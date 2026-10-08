@@ -538,9 +538,14 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
         // invalid once we leave it, so that counts as a failed attempt.
         if (!(await siteFlagsInvalid(cdp, field.pqId))) return true;
       }
+      const attrs = await cdp.evaluate<string>(`(el => ["type", "inputmode", "maxlength", "pattern", "placeholder"].map(a => el.getAttribute(a) && a + "=" + el.getAttribute(a)).filter(Boolean).join(" "))(${query(sel(field.pqId))})`);
+      // Nothing at all about a password: even its shape gives away its length and symbols.
+      if (field.inputType === "password" || (ctx.profile.accountPassword !== "" && answer.text === ctx.profile.accountPassword)) {
+        ctx.log(`${field.label}: the field didn't take what was typed (${attrs || "no input hints"})`);
+        return false;
+      }
       // Describe the mismatch by shape only (digits as 9, letters as a), never the values.
       const shape = (v: string) => v.replace(/\d/g, "9").replace(/[a-z]/gi, "a");
-      const attrs = await cdp.evaluate<string>(`(el => ["type", "inputmode", "maxlength", "pattern", "placeholder"].map(a => el.getAttribute(a) && a + "=" + el.getAttribute(a)).filter(Boolean).join(" "))(${query(sel(field.pqId))})`);
       ctx.log(`${field.label}: typed "${shape(answer.text)}" but the field shows "${shape(shown)}" (${attrs || "no input hints"})`);
       return false;
     }
