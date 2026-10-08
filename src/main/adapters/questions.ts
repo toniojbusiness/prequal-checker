@@ -276,6 +276,15 @@ export const QUESTIONS: Question[] = [
 
   // Contact
   { id: "email", ask: [/e-?mail/], controls: TEXT, answer: (p) => text(p.email) },
+  // A second number and its type (Synchrony's optional "Alternate Phone", with Home, Cell or
+  // Business radios): the profile holds one number, which belongs in the primary box.
+  // Before "phone" and "phoneType".
+  {
+    id: "alternatePhone",
+    ask: [/\b(alternate|alternative|secondary|additional|other|second) (phone|number|tel)/],
+    controls: TEXT_OR_CHOICE,
+    answer: () => ({ kind: "leave" }),
+  },
   // Before "phone": the profile's number is a personal one, not a work line.
   { id: "workPhone", ask: [/\bwork (phone|number|tel)/, /\b(business|office) (phone|number)/, /\bemployer.?s? (phone|number)/, /phone \(work\)/], controls: TEXT, answer: () => ({ kind: "leave" }) },
   // A number split into boxes (Upgrade: "Primary Phone Number area code", "... first 3

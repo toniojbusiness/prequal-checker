@@ -301,7 +301,8 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       }
       // A field with room for more characters than the bare digits expects separators
       // (Home Depot's SSN allows 11, for 123-45-6789): bare digits there aren't done. Only for
-      // numbers that have a separated form: Bank of America's ZIP allows 10 for ZIP+4.
+      // numbers that have a separated form: Bank of America's ZIP allows 10 for ZIP+4,
+      // Synchrony's income box 7 digits.
       const maxLength = await cdp.evaluate<number>(`${query(sel(field.pqId))}?.maxLength ?? -1`);
       const wantsSeparators = /^\d+$/.test(answer.text) && !!FORMATS[answer.text.length] && maxLength > answer.text.length;
       let shown = "";

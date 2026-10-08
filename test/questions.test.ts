@@ -55,6 +55,16 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["phoneType", field("select", "Phone type")],
   ["phoneType", field("radio", "Mobile", "What type of phone number is this?")],
   ["phoneType", field("radio", "Home", "Is this a home or cell number?")],
+  // Synchrony's second number and its type: the profile's one number goes in the primary box.
+  ["alternatePhone", field("text", "Alternate Phone")],
+  ["alternatePhone", field("radio", "Cell", "Alternate phone type")],
+  ["alternatePhone", field("text", "Secondary phone number (optional)")],
+  ["alternatePhone", field("text", "Additional phone")],
+  ["phone", { ...field("text", "Mobile Phone Number"), haystack: "mobile phone number | applyvto.applicantvo.mobilenumber | pflandingmobileno | off" }],
+  ["ssnLast4", { ...field("text", "Last 4 digits of your SSN"), haystack: "last 4 digits of your ssn | applyvto.applicantvo.last4ssndapply | pflandinglast4ssn | off" }],
+  ["ssn", field("text", "SSN/ITIN")],
+  ["phoneType", { ...field("radio", "Home", "Primary Phone type"), haystack: "home | primary phone type | applyvto.applicantvo.phonetypedapply | appprimaryphonetypehome" }],
+  ["alternatePhone", { ...field("radio", "Home", "Alternate phone type"), haystack: "home | alternate phone type | applyvto.applicantvo.alternatephonetypedapply | appaltphonetypehome" }],
   // Upgrade splits the number into three boxes; the last one's id says "suffix".
   ["phoneAreaCode", field("text", "Primary Phone Number area code", "Primary Phone Number")],
   ["phonePrefix", field("text", "Primary Phone Number first 3 digits", "Primary Phone Number")],
