@@ -33,7 +33,16 @@ export class Cdp {
 
   async goto(url: string): Promise<void> {
     this.signal.throwIfAborted();
-    await this.contents.loadURL(url);
+    try {
+      await this.contents.loadURL(url);
+    } catch (err) {
+      // A sign-in redirect the page replaces with its own navigation aborts the first load
+      // (Target's account page, now and then, as it hops through gsp.target.com). The page
+      // that took over is the one to use, once it has loaded.
+      if (this.signal.aborted || (err as { code?: string }).code !== "ERR_ABORTED") throw err;
+      const deadline = Date.now() + 15_000;
+      while (this.contents.isLoading() && Date.now() < deadline) await this.sleep(POLL_MS);
+    }
   }
 
   async evaluate<T>(expression: string): Promise<T> {

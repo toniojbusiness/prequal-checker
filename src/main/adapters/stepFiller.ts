@@ -34,13 +34,20 @@ export interface StepRules {
   maxSteps?: number;
 }
 
-export type FillOutcome = "final-step" | "results-page" | "unrecognized-page" | "submitted";
+export type FillOutcome = "final-step" | "results-page" | "unrecognized-page" | "submitted" | "existing-account";
 
 /** Buttons that mean "sign in or create an account", which only the user should do. */
 const ACCOUNT_WALL = /continue with (google|apple|facebook|microsoft)|sign in with|^(sign|log) ?in$|create (an |your )?account/i;
 
 /** Wording that means offers are showing. "If you're approved" and "see if you're..." are conditions, not results. */
 export const DEFAULT_RESULTS_PAGE = /congratulations|(?<!\bif )you(['’]| a)re (pre-?)?(approved|qualified)|your offers? (is|are) (ready|below|here)|(choose|select) (a|your) card/i;
+
+/**
+ * Sign-ups only: wording that means the site knows the email already (Target's email step leads
+ * to "Sign in to your account"), so there is no account to create. Read only on pages without a
+ * Next or create button: create forms often link "Already have an account? Sign in".
+ */
+const EXISTING_ACCOUNT = /\bsign in to your account\b|\bwelcome back\b|\baccount (with (this|that) e-?mail( address)? )?already exists\b|\be-?mail( address)? is already (registered|in use|taken)\b|\balready (have|has) an? (\w+ )?account with (this|that)\b/i;
 
 export interface PageField extends FieldInfo {
   pqId: string;
@@ -332,6 +339,20 @@ function readValue(cdp: Cdp, pqId: string): Promise<string> {
   return cdp.evaluate<string>(`${query(sel(pqId))}.value`);
 }
 
+/**
+ * A select's options, waiting a few seconds for a list the site fills in after the page shows
+ * (Bank of America's State, now and then, has only "Select one" at first).
+ */
+async function selectOptions(cdp: Cdp, field: PageField, timeoutMs = 5000): Promise<PageField["options"]> {
+  const deadline = Date.now() + timeoutMs;
+  let options = field.options;
+  while (!options.some((o) => o.value !== "") && Date.now() < deadline) {
+    await cdp.sleep(250);
+    options = await cdp.evaluate<PageField["options"]>(`[...(${query(sel(field.pqId))}?.options ?? [])].map(o => ({ value: o.value, text: o.text.trim() }))`);
+  }
+  return options;
+}
+
 async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField[], answer: Answer): Promise<boolean> {
   const { cdp } = ctx;
   switch (answer.kind) {
@@ -352,7 +373,7 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       if (field.custom) return pickCustomOption(ctx, field, (t) => t.toLowerCase() === answer.text.toLowerCase());
       if (field.control === "select") {
         const want = answer.text.toLowerCase();
-        const option = field.options.find((o) => o.value.toLowerCase() === want || o.text.toLowerCase() === want);
+        const option = (await selectOptions(cdp, field)).find((o) => o.value.toLowerCase() === want || o.text.toLowerCase() === want);
         if (!option) return false;
         if (field.value !== option.value) await cdp.select(sel(field.pqId), option.value);
         return true;
@@ -392,7 +413,7 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
     case "choice": {
       if (field.custom) return pickCustomOption(ctx, field, (t) => answer.option.test(t));
       if (field.control === "select") {
-        const option = field.options.find((o) => o.value !== "" && (answer.option.test(o.text) || answer.option.test(o.value)));
+        const option = (await selectOptions(cdp, field)).find((o) => o.value !== "" && (answer.option.test(o.text) || answer.option.test(o.value)));
         if (!option) {
           // Counts only: which option was wanted could say something about the person.
           ctx.log(`${field.label}: no option fits your profile (${field.options.length} options, ${field.options.filter((o) => o.value !== "").length} with values)`);
@@ -859,7 +880,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, sign
  * hands unknown required ones to the user, and clicks only `rules.next`
  * buttons. Stops without submitting on the final step (a submit button and
  * no Next), on results or offer pages, and on pages it can't act on. Sign-ups
- * (`rules.signUp`) are the one exception: their final step is submitted.
+ * (`rules.signUp`) are the one exception: their final step is submitted. A sign-up whose email
+ * the site already knows stops on the sign-in page it shows instead.
  */
 export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<FillOutcome> {
   const resultsPage = rules.resultsPage ?? DEFAULT_RESULTS_PAGE;
@@ -881,6 +903,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       ctx.recordPage?.({ page, url: scan.url, fields: [], buttons: scan.buttons.map((b) => redact(b.text)) });
       ctx.log(`Page ${page}: results are showing, stopping here`);
       return "results-page";
+    }
+    // Before filling: a sign-in page would otherwise get the saved password typed into it.
+    if (rules.signUp && !formStep && EXISTING_ACCOUNT.test(scan.text)) {
+      ctx.recordPage?.({ page, url: scan.url, fields: [], buttons: scan.buttons.map((b) => redact(b.text)) });
+      ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
+      return "existing-account";
     }
     const { recognised, filled, unknown, pending, fields } = await fillPage(ctx, redact, !!rules.signUp);
     const missing = pending.length ? ` Your profile has no answer for: ${listed(pending)}` : "";
@@ -921,6 +949,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         handedOff = scan.signature;
         continue; // rescan, then submit once nothing is left
       }
+      // Judged before a test run stops, so a test run stops only where a real run would click.
       const create = scan.buttons.find((b) => rules.submit.test(b.text))!;
       // Before a test run stops too: "ready" there means the create button would take a click.
       if (create.disabled && !(await waitForEnabled(ctx.cdp, create.pqId))) {
