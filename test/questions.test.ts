@@ -196,6 +196,8 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["paperless", field("checkbox", "I have read the Electronic Communications Disclosure and Consent and agree to receive all communications electronically rather than in paper and have the ability to do so.")],
   ["contactConsent", field("checkbox", "By checking this box, I confirm that I have read and agree to the Consent to be Contacted by Telephone, Text, Email, or Postal Mail.")],
   ["contactConsent", field("checkbox", "I agree to receive calls and text messages at the number provided")],
+  // Avant's one checkbox also names its Electronic Communications Agreement: still the user's consent, never ticked as paperless.
+  ["contactConsent", field("checkbox", "I read, understand, and consent to: the Electronic Communications Agreement, Terms of Use, Consent to Receive Calls & SMS Messages, Avant's Privacy Notice, and WebBank's Privacy Notice.")],
   ["creditRepair", field("radio", "No", "Have you used credit repair services before?")],
   ["creditReportConsent", field("checkbox", "I confirm that I am at least 18 years of age (21 in Puerto Rico). I authorize Citi to obtain a credit report on me to determine if I am pre-qualified for any credit card offers. I understand that this will not affect my credit score.")],
   ["creditReportConsent", field("checkbox", "I authorize the bank to pull my consumer report")],
@@ -465,6 +467,7 @@ test("credit repair and consent to calls and texts are recognised but always lef
   assert.equal(plan(field("radio", "", "Have you used credit repair services before?"), testProfile).answer, null);
   assert.equal(plan(field("checkbox", "I agree to the Consent to be Contacted by Telephone, Text, Email, or Postal Mail."), testProfile).answer, null);
   assert.equal(plan(field("checkbox", "I've read and agree to the above."), testProfile).answer, null);
+  assert.equal(plan(field("checkbox", "I read, understand, and consent to: the Electronic Communications Agreement, Terms of Use, Consent to Receive Calls & SMS Messages, Avant's Privacy Notice, and WebBank's Privacy Notice."), testProfile).answer, null);
   // Working doesn't rule out studying, so only a student employment status answers this.
   assert.equal(plan(field("radio", "", "Are you a student? *"), { ...testProfile, employmentStatus: "employed" }).answer, null);
 });

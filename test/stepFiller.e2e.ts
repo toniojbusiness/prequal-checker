@@ -1,8 +1,9 @@
 // Drives the real step filler through test/fixture.html inside Electron.
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, session } from "electron";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { avant } from "../src/main/adapters/avant";
 import { bankOfAmerica } from "../src/main/adapters/bankOfAmerica";
 import { handOffIfBlocked, requireSoftPullDisclosure } from "../src/main/adapters/guards";
 import { citi } from "../src/main/adapters/citi";
@@ -669,6 +670,97 @@ app.whenReady().then(async () => {
     assert.deepEqual(reasons, ["Please fill: Occupation, Would you like to transfer a balance? You can transfer balances* of $100 or more from up to 5 (...). Then click Continue."]);
   });
 
+  await check("opens Avant's onboarding from the card page, fills the phone, and leaves its consent, the text code and every later click to the user", async () => {
+    // Avant (recorded live, Oct 2026): the card page's "SEE IF YOU QUALIFY" (an <a role=button>)
+    // goes through www.avant.com/apply/?product_type=credit_card to id.avant.com, which lands on
+    // /member/onboarding?visitorToken=... and then routes to /member/onboarding/phone: the phone
+    // number, an ARIA checkbox consenting to its terms and to calls and texts, and Continue, which
+    // texts a code. An invisible reCAPTCHA's badge shows in the corner. The pages after the code
+    // haven't been seen, so the two here are stand-ins: the run must fill them and never click.
+    const card = `<meta charset="utf-8"><h2>CHECKING IF YOU QUALIFY WON’T IMPACT YOUR CREDIT SCORE.</h2>
+      <a class="button button--primary" data-test-id="seeifyouqualify" role="button" tabindex="0" onclick="location.href = '/apply/?product_type=credit_card'"><span>SEE IF YOU QUALIFY</span></a>
+      <a role="button" tabindex="0" href="https://id.avant.com/content/direct_mail/card"><span>REDEEM YOUR MAIL OFFER</span></a>`;
+    const apply = `<script>location.replace("https://id.avant.com/member/onboarding?visitorToken=t")</script>`;
+    const onboarding = `<meta charset="utf-8"><div role="main" id="page"></div>
+      <iframe title="reCAPTCHA" style="position:fixed;right:0;bottom:0;width:256px;height:60px;border:0" src="data:text/html,recaptcha/enterprise/anchor?ar=1&amp;size=invisible&amp;anchor-ms=20000"></iframe>
+      <script>
+        const pages = {
+          phone: '<h1 aria-level="1" role="heading">Welcome to Avant! Let’s get started</h1><div dir="auto">We’ll send you a verification code.</div>' +
+            '<div><div dir="auto">Phone Number</div></div><input id="ph" tabindex="0" aria-label="Phone Number" aria-required="true" autocomplete="tel" value="">' +
+            '<div><div id="consent" role="checkbox" aria-checked="false" aria-labelledby="_r_1b_" tabindex="0" style="width:24px;height:24px"></div>' +
+            '<label id="_r_1b_"><div dir="auto">I read, understand, and consent to: the <span role="link" tabindex="0">Electronic Communications Agreement</span>, <span role="link" tabindex="0">Terms of Use</span>, <span role="link" tabindex="0">Consent to Receive Calls &amp; SMS Messages</span>, <span role="link" tabindex="0">Avant&#39;s Privacy Notice</span>, and <span role="link" tabindex="0">WebBank&#39;s Privacy Notice</span>.</div></label></div>' +
+            '<button type="button" role="button" id="go"><span>Continue</span></button>',
+          code: '<h1>Enter your code</h1><input id="code" autocomplete="one-time-code"><button type="button" id="go">Continue</button>',
+          later: '<label for="dob">Date of birth</label><input id="dob"><button type="button" id="go">Continue</button>',
+          last: '<label for="inc">Annual income</label><input id="inc"><button type="button" id="go">See if you qualify</button>',
+        };
+        window.clicked = [];
+        window.show = (name) => {
+          history.replaceState(null, "", "/member/onboarding/" + name);
+          page.innerHTML = pages[name];
+          go.addEventListener("click", () => clicked.push(name));
+          if (name === "phone") consent.addEventListener("click", () => consent.setAttribute("aria-checked", String(consent.getAttribute("aria-checked") !== "true")));
+        };
+        if (location.pathname === "/member/onboarding") setTimeout(() => show("phone"), 500);
+      </script>`;
+    const avantSession = session.fromPartition("avant-e2e");
+    avantSession.protocol.handle("https", (request) => {
+      const url = new URL(request.url);
+      const html = url.hostname === "id.avant.com" ? onboarding : url.pathname.startsWith("/apply") ? apply : card;
+      return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+    });
+    const avantWin = new BrowserWindow({ show: false, width: 1000, height: 900, webPreferences: { sandbox: true, contextIsolation: true, session: avantSession } });
+    const avantCdp = new Cdp(avantWin.webContents, new AbortController().signal);
+    avantCdp.attach();
+    try {
+      const reasons: string[] = [];
+      const seen: Record<string, unknown> = {};
+      /** What the user did in each hand-off, standing in for them. */
+      const user = [
+        // Ticks the consent, having checked the run left it alone.
+        async () => {
+          seen.phone = await avantCdp.evaluate("ph.value");
+          seen.consent = await avantCdp.evaluate("consent.getAttribute('aria-checked')");
+          await avantCdp.evaluate("consent.click()");
+        },
+        // Clicks Continue, gets the text, enters the code and arrives on the next page.
+        () => avantCdp.evaluate("go.click(); show('code'); code.value = '123456'; go.click(); show('later')"),
+        // Moves on from a page the run filled but didn't advance.
+        async () => {
+          seen.dob = await avantCdp.evaluate("dob.value");
+          await avantCdp.evaluate("go.click(); show('last')");
+        },
+      ];
+      const avantCtx = {
+        ...ctx,
+        cdp: avantCdp,
+        handOff: async (reason: string) => {
+          reasons.push(reason);
+          await user[reasons.length - 1]?.();
+        },
+      };
+      await avantCdp.goto(avant.startUrl);
+      await handOffIfBlocked(avantCtx);
+      await requireSoftPullDisclosure(avantCdp, avant);
+      assert.equal(await avant.fill(avantCtx), "final-step");
+      assert.deepEqual(reasons, [
+        "Please fill: I read, understand, and consent to: the Electronic Communications Agreement, Terms of Use, Consent (...). Then click Continue.",
+        "Click Avant's Continue: it texts a verification code to your phone. Enter the code, and once the page after it shows, click Continue here.",
+        "I can't find a Next button on this page. Move to the next page yourself, then click Continue.",
+      ]);
+      assert.deepEqual(seen, { phone: "2065550100", consent: "false", dob: "01/15/1990" });
+      assert.deepEqual(
+        await avantCdp.evaluate(`({ path: location.pathname, clicked, inc: inc.value })`),
+        // Every click was the user's: none on the last page, whose button asks for the decision.
+        { path: "/member/onboarding/last", clicked: ["phone", "code", "later"], inc: "85000" },
+      );
+    } finally {
+      avantCdp.detach();
+      avantWin.destroy();
+      avantSession.protocol.unhandle("https");
+    }
+  });
+
   await check("reads a dropdown named by its own value, and options marked Selected (Wells Fargo)", async () => {
     // Wells Fargo (observed live): State's aria-labelledby names both its <label> and the value it
     // shows, both inside the combobox, and screen readers hear the chosen option as "WA Selected".
@@ -696,15 +788,18 @@ app.whenReady().then(async () => {
     assert.deepEqual(shapes.at(-1)?.fields.map((f) => f.label), ["State"]);
   });
 
-  await check("ignores an unrendered CAPTCHA frame but hands off a visible one", async () => {
-    // Citi loads a zero-size reCAPTCHA frame on every page for background scoring.
-    const page = (style: string) => "data:text/html," + encodeURIComponent(`<p>Form</p><iframe style="${style}" src="data:text/html,recaptcha"></iframe>`);
+  await check("ignores an unrendered CAPTCHA frame and an invisible reCAPTCHA's badge but hands off a visible one", async () => {
+    // Citi loads a zero-size reCAPTCHA frame on every page for background scoring; Avant shows
+    // an invisible reCAPTCHA's 256x60 badge, whose frame says size=invisible.
+    const page = (style: string, src = "recaptcha") => "data:text/html," + encodeURIComponent(`<p>Form</p><iframe style="${style}" src="data:text/html,${src}"></iframe>`);
     const reasons: string[] = [];
     const guardCtx = { ...ctx, handOff: async (reason: string) => void reasons.push(reason) };
     for (const style of ["width:0;height:0;border:0", "display:none", "visibility:hidden"]) {
       await cdp.goto(page(style));
       await handOffIfBlocked(guardCtx);
     }
+    await cdp.goto(page("width:256px;height:60px", "recaptcha/enterprise/anchor?ar=1&size=invisible&anchor-ms=20000"));
+    await handOffIfBlocked(guardCtx);
     assert.deepEqual(reasons, []);
     await cdp.goto(page("width:304px;height:78px"));
     await handOffIfBlocked(guardCtx);

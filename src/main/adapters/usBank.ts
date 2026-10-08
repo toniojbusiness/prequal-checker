@@ -17,6 +17,9 @@ export const usBank: Adapter = {
   async fill(ctx) {
     await clickButton(ctx.cdp, /^see if i['’]m pre-?approved$/i);
     await clickButton(ctx.cdp, /^apply manually$/i, 30_000);
+    // The form can take a moment to replace the prefill page. Read too early, the prefill's
+    // "Mobile number" (named phoneNumber, like the form's) counts as seen and the form's is skipped.
+    await ctx.cdp.waitUntil(`!/\\/prove$/.test(location.pathname) && !document.querySelector('input[name="ssn"]')`, 30_000, "U.S. Bank's application form");
     return fillSteps(ctx, {
       // Not "Continue to verification", which texts a code to the mobile number.
       next: /^(save (&|and) )?continue$|^next$/i,
