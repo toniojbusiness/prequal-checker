@@ -5,7 +5,7 @@ import { SIDEBAR_WIDTH, type Profile, type ProfileInput, type RunState } from ".
 import { adapters, findAdapter, isAllowedUrl } from "./adapters";
 import { handOffIfBlocked, requireSoftPullDisclosure } from "./adapters/guards";
 import type { Adapter, AdapterContext } from "./adapters/types";
-import { Cdp } from "./cdp";
+import { Cdp, DEEP } from "./cdp";
 import { scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { loadProfile, saveProfile, toView, validateProfile } from "./profile";
 
@@ -112,11 +112,12 @@ const testRun = process.argv.includes("--test-run");
 
 /** Page-side: labels of fields the site flags as invalid, and its visible error messages. No values. */
 const SITE_COMPLAINTS = `(() => {
+  ${DEEP}
   const shown = el => el.getClientRects().length > 0;
   const textOf = el => (el.innerText || "").trim().replace(/\\s+/g, " ");
-  const labelOf = el => (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]')?.innerText) || el.getAttribute("aria-label") || el.name || el.id || "";
-  const invalid = [...document.querySelectorAll('[aria-invalid="true"]')].filter(shown).map(el => labelOf(el).trim());
-  const errors = [...document.querySelectorAll('[role=alert], [aria-live], [class*="error" i], [class*="invalid" i], [class*="helper" i]')]
+  const labelOf = el => (el.id && el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]')?.innerText) || el.getAttribute("aria-label") || el.name || el.id || "";
+  const invalid = deepAll('[aria-invalid="true"]').filter(shown).map(el => labelOf(el).trim());
+  const errors = deepAll('[role=alert], [aria-live], [class*="error" i], [class*="invalid" i], [class*="helper" i]')
     .filter(el => shown(el) && !el.querySelector("input, select, textarea") && textOf(el).length > 3 && textOf(el).length < 200)
     .map(textOf);
   return { invalid: [...new Set(invalid)], errors: [...new Set(errors)].slice(0, 12) };

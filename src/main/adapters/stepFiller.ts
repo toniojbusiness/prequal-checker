@@ -1,5 +1,5 @@
 import type { Profile } from "../../shared/types";
-import type { Cdp } from "../cdp";
+import { DEEP, type Cdp } from "../cdp";
 import { handOffIfBlocked } from "./guards";
 import { plan, type Answer, type Control, type FieldInfo, type Matcher } from "./questions";
 import type { AdapterContext } from "./types";
@@ -85,30 +85,33 @@ export interface PageShape {
  * styled labels, and ARIA radio/checkbox widgets.
  */
 const SCAN = `(() => {
+  ${DEEP}
   const textOf = el => (el && el.innerText || "").trim().replace(/\\s+/g, " ");
   const shown = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
-  const byIds = ids => (ids || "").split(/\\s+/).filter(Boolean).map(id => textOf(document.getElementById(id))).join(" ");
+  const byIds = (el, ids) => (ids || "").split(/\\s+/).filter(Boolean).map(id => textOf(byId(el, id))).join(" ");
   const tag = el => (el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10));
   const isNative = el => el.matches("input, select, textarea");
-  const labelEl = el => (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]')) || el.closest("label");
+  const labelEl = el => (el.id && el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]')) || el.closest("label");
+  // A button that opens a listbox is a dropdown (the ARIA "select-only combobox", e.g. Chase's).
+  const isDropdown = el => (el.getAttribute("role") === "combobox" && !isNative(el)) || (el.tagName === "BUTTON" && el.getAttribute("aria-haspopup") === "listbox");
   const labelOf = el => {
     // An ARIA radio/checkbox is labelled by its own text; a custom dropdown's text is its value.
-    const ownText = isNative(el) || el.getAttribute("role") === "combobox" ? "" : textOf(el);
-    const parts = [ownText, textOf(labelEl(el)), el.getAttribute("aria-label") || "", byIds(el.getAttribute("aria-labelledby"))];
+    const ownText = isNative(el) || isDropdown(el) ? "" : textOf(el);
+    const parts = [ownText, textOf(labelEl(el)), el.getAttribute("aria-label") || "", byIds(el, el.getAttribute("aria-labelledby"))];
     return [...new Set(parts.filter(Boolean))].join(" ").trim();
   };
   const controlOf = el => {
     const role = el.getAttribute("role");
-    if (el.tagName === "SELECT" || (role === "combobox" && !isNative(el))) return "select";
+    if (el.tagName === "SELECT" || isDropdown(el)) return "select";
     if (el.type === "radio" || role === "radio" || (el.hasAttribute("aria-pressed") && el.closest("[role=radiogroup]"))) return "radio";
     if (el.type === "checkbox" || role === "checkbox" || role === "switch") return "checkbox";
     return "text";
   };
   const skipTypes = ["hidden", "submit", "button", "reset", "image", "file"];
   // Toggle buttons in a radiogroup (Carvana's "simple-select" tiles) behave as radios.
-  const all = [...document.querySelectorAll("input, select, textarea, [role=radio], [role=checkbox], [role=switch], [role=combobox]:not(input), [role=radiogroup] [aria-pressed]")]
-    // A button can be a dropdown (Citi's State is a <button role="combobox">).
-    .filter(el => (!skipTypes.includes(el.type) || el.getAttribute("role") === "combobox") && !el.disabled && el.getAttribute("aria-disabled") !== "true")
+  const all = deepAll("input, select, textarea, [role=radio], [role=checkbox], [role=switch], [role=combobox]:not(input), button[aria-haspopup=listbox], [role=radiogroup] [aria-pressed]")
+    // Only inputs: a <button> can be a dropdown or an ARIA radio, whatever its type.
+    .filter(el => !(el.tagName === "INPUT" && skipTypes.includes(el.type)) && !el.disabled && el.getAttribute("aria-disabled") !== "true")
     // An ARIA widget wrapping a native input is the same control.
     .filter(el => isNative(el) || !el.querySelector("input"));
 
@@ -131,7 +134,7 @@ const SCAN = `(() => {
       custom: control === "select" && !isNative(el),
       // A custom dropdown shows its choice as text; a placeholder, prompt ("Choose One") or its own label means unanswered.
       value: isNative(el) ? (toggle ? "" : el.value)
-        : control === "select" && !el.querySelector('[class*="placeholder" i]') ? textOf(el).replace(labelOf(el), "").trim().replace(/^(choose|select|please select)( one| an? option)?\\W*$/i, "") : "",
+        : control === "select" && !el.matches('[class*="placeholder" i]') && !el.querySelector('[class*="placeholder" i]') ? textOf(el).replace(labelOf(el), "").trim().replace(/^(choose|select|please select)( one| an? option)?\\W*$/i, "") : "",
       checked: el.checked === true || el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true",
       required: el.required || el.hasAttribute("required") || el.getAttribute("aria-required") === "true" || !!el.closest("[aria-required=true]"),
       options: el.tagName === "SELECT" ? [...el.options].map(o => ({ value: o.value, text: o.text.trim() })) : [],
@@ -148,7 +151,7 @@ const SCAN = `(() => {
     const legend = legendOf(first);
     if (legend) return textOf(legend);
     const groupEl = first.closest("[role=radiogroup]");
-    const groupLabel = groupEl && (groupEl.getAttribute("aria-label") || byIds(groupEl.getAttribute("aria-labelledby")));
+    const groupLabel = groupEl && (groupEl.getAttribute("aria-label") || byIds(groupEl, groupEl.getAttribute("aria-labelledby")));
     if (groupLabel) return groupLabel;
     let box = first.parentElement;
     while (box && !members.every(m => box.contains(m.el))) box = box.parentElement;
@@ -182,12 +185,13 @@ const SCAN = `(() => {
   // Only after every group's question is known: questionOf reads members' elements.
   for (const f of fields) delete f.el;
 
-  const buttons = [...document.querySelectorAll("button, [role=button], input[type=submit], input[type=button]")]
-    // A dropdown built on a button is a field, and its text is the answer, not a button label.
-    .filter(el => shown(el) && el.getAttribute("role") !== "combobox")
+  const buttons = deepAll("button, [role=button], input[type=submit], input[type=button]")
+    // A dropdown is a field, and its text is the answer chosen.
+    .filter(el => shown(el) && !isDropdown(el))
     .map(el => ({
       pqId: tag(el),
-      text: (textOf(el) || el.value || el.getAttribute("aria-label") || "").trim(),
+      // Web-component buttons (Chase's) repeat their text for screen readers: "Find my offers Find my offers".
+      text: (textOf(el) || el.value || el.getAttribute("aria-label") || "").trim().replace(/^(.+) \\1$/, "$1"),
       disabled: el.disabled || el.getAttribute("aria-disabled") === "true",
     }));
   const signature = location.pathname + "#" + fields.map(f => f.control + ":" + f.haystack).join("||");
@@ -218,6 +222,8 @@ async function waitForSettledPage(cdp: Cdp, previous: string | null, timeoutMs =
 }
 
 const sel = (pqId: string) => `[data-pq-id="${pqId}"]`;
+/** Page-side expression for the first element matching `selector`, inside shadow roots too. */
+const query = (selector: string) => `(() => { ${DEEP} return deepOne(${JSON.stringify(selector)}); })()`;
 const digits = (s: string) => s.replace(/\D/g, "");
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -229,8 +235,17 @@ function alreadyFilled(value: string, want: string): boolean {
   return value.trim().toLowerCase().startsWith(want.trim().toLowerCase());
 }
 
+/**
+ * Whether a field shows one bullet per character typed and nothing else readable, as
+ * secure fields do (Chase's SSN reads "•••-••-••••"): the value is in, just hidden.
+ */
+function masksTyped(shown: string, want: string): boolean {
+  const masks = shown.match(/[•●∙·*]/g)?.length ?? 0;
+  return masks > 0 && !/[a-z0-9]/i.test(shown) && masks === want.replace(/[^a-z0-9]/gi, "").length;
+}
+
 function isChecked(cdp: Cdp, pqId: string): Promise<boolean> {
-  return cdp.evaluate<boolean>(`(el => el.checked === true || el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true")(document.querySelector(${JSON.stringify(sel(pqId))}))`);
+  return cdp.evaluate<boolean>(`(el => el.checked === true || el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true")(${query(sel(pqId))})`);
 }
 
 /** Standard ways to write a number of a given length: 9 digits as an SSN, 10 as a US phone. */
@@ -242,11 +257,11 @@ const FORMATS: Record<number, Array<(d: string) => string>> = {
 /** Whether the site marks the field invalid shortly after it was filled and left. */
 async function siteFlagsInvalid(cdp: Cdp, pqId: string): Promise<boolean> {
   await cdp.sleep(250);
-  return cdp.evaluate<boolean>(`document.querySelector(${JSON.stringify(sel(pqId))})?.getAttribute("aria-invalid") === "true"`);
+  return cdp.evaluate<boolean>(`${query(sel(pqId))}?.getAttribute("aria-invalid") === "true"`);
 }
 
 function readValue(cdp: Cdp, pqId: string): Promise<string> {
-  return cdp.evaluate<string>(`document.querySelector(${JSON.stringify(sel(pqId))}).value`);
+  return cdp.evaluate<string>(`${query(sel(pqId))}.value`);
 }
 
 async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField[], answer: Answer): Promise<boolean> {
@@ -279,13 +294,13 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       }
       // A field with room for more characters than the bare digits expects separators
       // (Home Depot's SSN allows 11, for 123-45-6789): bare digits there aren't done.
-      const maxLength = await cdp.evaluate<number>(`document.querySelector(${JSON.stringify(sel(field.pqId))})?.maxLength ?? -1`);
+      const maxLength = await cdp.evaluate<number>(`${query(sel(field.pqId))}?.maxLength ?? -1`);
       const wantsSeparators = /^\d+$/.test(answer.text) && maxLength > answer.text.length;
       let shown = "";
       for (const attempt of attempts) {
         await cdp.fill(sel(field.pqId), attempt.text, { keyByKey: attempt.keyByKey });
         shown = await readValue(cdp, field.pqId);
-        if (!alreadyFilled(shown, answer.text)) continue;
+        if (!alreadyFilled(shown, answer.text) && !masksTyped(shown, answer.text)) continue;
         if (wantsSeparators && /^\d+$/.test(shown)) continue;
         // A masked field can show the digits yet not register them: the site then flags it
         // invalid once we leave it, so that counts as a failed attempt.
@@ -293,7 +308,7 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       }
       // Describe the mismatch by shape only (digits as 9, letters as a), never the values.
       const shape = (v: string) => v.replace(/\d/g, "9").replace(/[a-z]/gi, "a");
-      const attrs = await cdp.evaluate<string>(`(el => ["type", "inputmode", "maxlength", "pattern", "placeholder"].map(a => el.getAttribute(a) && a + "=" + el.getAttribute(a)).filter(Boolean).join(" "))(document.querySelector(${JSON.stringify(sel(field.pqId))}))`);
+      const attrs = await cdp.evaluate<string>(`(el => ["type", "inputmode", "maxlength", "pattern", "placeholder"].map(a => el.getAttribute(a) && a + "=" + el.getAttribute(a)).filter(Boolean).join(" "))(${query(sel(field.pqId))})`);
       ctx.log(`${field.label}: typed "${shape(answer.text)}" but the field shows "${shape(shown)}" (${attrs || "no input hints"})`);
       return false;
     }
@@ -320,12 +335,13 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
  * keeping the innermost match so each suggestion appears once.
  */
 const SUGGESTIONS = (key: string, inputSel: string) => `(() => {
+  ${DEEP}
   const key = ${JSON.stringify(key.toLowerCase())};
-  const input = document.querySelector(${JSON.stringify(inputSel)});
+  const input = deepOne(${JSON.stringify(inputSel)});
   const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
-  const matches = el => el !== input && !el.contains(input) && shown(el) && el.innerText.toLowerCase().includes(key) && el.innerText.length < 250;
+  const matches = el => el !== input && !deepContains(el, input) && shown(el) && el.innerText.toLowerCase().includes(key) && el.innerText.length < 250;
   const pickFrom = selector => {
-    const found = [...document.querySelectorAll(selector)].filter(matches);
+    const found = deepAll(selector).filter(matches);
     return found.filter(el => !found.some(other => other !== el && el.contains(other)));
   };
   let items = pickFrom('[role="option"]');
@@ -353,13 +369,15 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
     suggestions = await cdp.evaluate(SUGGESTIONS(key, input));
     if (suggestions.length) break;
   }
-  const leave = () => cdp.evaluate(`document.querySelector(${JSON.stringify(input)})?.blur()`);
+  const leave = () => cdp.evaluate(`${query(input)}?.blur()`);
   const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
   const typed = squash(text);
   // Everything else on the page, to tell whether a pick filled in other fields (city, ZIP).
-  const others = `JSON.stringify([...document.querySelectorAll("input, select")]
-    .filter(el => el !== document.querySelector(${JSON.stringify(input)}))
-    .map(el => el.type === "checkbox" || el.type === "radio" ? el.checked : el.value))`;
+  const others = `(() => {
+    ${DEEP}
+    const input = deepOne(${JSON.stringify(input)});
+    return JSON.stringify(deepAll("input, select").filter(el => el !== input).map(el => el.type === "checkbox" || el.type === "radio" ? el.checked : el.value));
+  })()`;
   /**
    * Whether a pick took effect: the field shows the suggestion or the site's expanded
    * address (Capital One, often a moment later), or it kept exactly what we typed and
@@ -412,6 +430,9 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
   return false;
 }
 
+/** Page-side: an option's text, said once, though web components (Chase's) repeat it for screen readers. */
+const OPTION_TEXT = `const optionText = el => el.innerText.trim().replace(/\\s+/g, " ").replace(/^(.+) \\1$/, "$1");`;
+
 /**
  * Answers a custom (ARIA) dropdown: opens it, picks the option whose text
  * matches, and checks the dropdown now shows it. Clicks the option first; some
@@ -423,11 +444,16 @@ async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: 
   const box = sel(field.pqId);
   if (field.value && matches(field.value)) return true;
   const listOptions = `(() => {
-    const box = document.querySelector(${JSON.stringify(box)});
-    const popup = box && document.getElementById(box.getAttribute("aria-controls") || "");
-    return [...(popup || document).querySelectorAll('[role="option"]')]
+    ${DEEP}
+    ${OPTION_TEXT}
+    const box = deepOne(${JSON.stringify(box)});
+    const popup = box && byId(box, box.getAttribute("aria-controls"));
+    // A dropdown inside a web component (Chase's) lists its options in that component, so
+    // another open list on the page (an address lookup's) can't be mistaken for its options.
+    const scope = popup || box?.getRootNode().host || document;
+    return deepAll('[role="option"]', scope)
       .filter(el => el.getClientRects().length > 0)
-      .map(el => ({ pqId: (el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10)), text: el.innerText.trim() }));
+      .map(el => ({ pqId: (el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10)), text: optionText(el) }));
   })()`;
   let options: Array<{ pqId: string; text: string }> = [];
   // A first click can be spent closing some other open list, so try opening twice.
@@ -445,17 +471,19 @@ async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: 
     await cdp.click(box); // close it again
     return false;
   }
-  const shows = async () => (await cdp.evaluate<string>(`document.querySelector(${JSON.stringify(box)})?.innerText ?? ""`)).includes(option.text);
+  const shows = async () => (await cdp.evaluate<string>(`${query(box)}?.innerText ?? ""`)).includes(option.text);
   await cdp.click(sel(option.pqId));
   await cdp.sleep(300);
   if (await shows()) return true;
 
-  await cdp.evaluate(`document.querySelector(${JSON.stringify(box)})?.focus()`);
+  await cdp.evaluate(`${query(box)}?.focus()`);
   await cdp.press("ArrowDown");
   const highlighted = `(() => {
-    const box = document.querySelector(${JSON.stringify(box)});
-    const active = document.getElementById(box?.getAttribute("aria-activedescendant") || "") || document.activeElement;
-    return active?.getAttribute("role") === "option" ? active.innerText.trim() : null;
+    ${DEEP}
+    ${OPTION_TEXT}
+    const box = deepOne(${JSON.stringify(box)});
+    const active = byId(box, box?.getAttribute("aria-activedescendant")) || deepActive();
+    return active?.getAttribute("role") === "option" ? optionText(active) : null;
   })()`;
   for (let step = 0; step <= options.length + 1; step++) {
     await cdp.sleep(60);
@@ -473,11 +501,12 @@ async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: 
 
 /** Highlights a lookup's suggestion with the arrow keys and picks it with Enter. */
 async function pickByKeyboard(cdp: Cdp, input: string, re: Matcher): Promise<boolean> {
-  await cdp.evaluate(`document.querySelector(${JSON.stringify(input)})?.focus()`);
+  await cdp.evaluate(`${query(input)}?.focus()`);
   const highlighted = `(() => {
-    const box = document.querySelector(${JSON.stringify(input)});
-    const active = document.getElementById(box?.getAttribute("aria-activedescendant") || "") ||
-      document.querySelector('[role="option"][aria-selected="true"], [role="option"].is-active, [role="option"][data-highlighted]');
+    ${DEEP}
+    const box = deepOne(${JSON.stringify(input)});
+    const active = byId(box, box?.getAttribute("aria-activedescendant")) ||
+      deepOne('[role="option"][aria-selected="true"], [role="option"].is-active, [role="option"][data-highlighted]');
     return active ? active.innerText.trim().replace(/\\s+/g, " ") : null;
   })()`;
   for (let step = 0; step < 10; step++) {
@@ -518,7 +547,7 @@ export function redactor(profile: Profile): (s: string) => string {
 /** Waits for a button the site enables once the step is complete; false if it stays disabled. */
 async function waitForEnabled(cdp: Cdp, pqId: string, timeoutMs = 5000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
-  const probe = `(el => !!el && !el.disabled && el.getAttribute("aria-disabled") !== "true")(document.querySelector(${JSON.stringify(sel(pqId))}))`;
+  const probe = `(el => !!el && !el.disabled && el.getAttribute("aria-disabled") !== "true")(${query(sel(pqId))})`;
   while (Date.now() < deadline) {
     if (await cdp.evaluate<boolean>(probe)) return true;
     await cdp.sleep(250);
@@ -659,7 +688,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     const shape: PageShape = { page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) };
     const next = scan.buttons.find((b) => rules.next.test(b.text));
     // Sites that ask for an account partway (Carvana) hand that step to the user.
-    const passwordField = await ctx.cdp.evaluate<boolean>(`[...document.querySelectorAll('input[type="password"]')].some(el => el.getClientRects().length > 0 && !/ssn|social|tax/i.test(el.name + el.id + (el.labels?.[0]?.innerText ?? "")))`);
+    const passwordField = await ctx.cdp.evaluate<boolean>(`(() => { ${DEEP} return deepAll('input[type="password"]').some(el => el.getClientRects().length > 0 && !/ssn|social|tax/i.test(el.name + el.id + (el.labels?.[0]?.innerText ?? ""))); })()`);
     if (!next && handedOff !== scan.signature && (passwordField || scan.buttons.some((b) => ACCOUNT_WALL.test(b.text)))) {
       ctx.recordPage?.({ page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) });
       const proceed = rules.account && ctx.profile.accountPassword && !unknown.length ? scan.buttons.find((b) => rules.account!.test(b.text)) : undefined;

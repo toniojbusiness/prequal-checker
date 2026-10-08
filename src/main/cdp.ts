@@ -98,15 +98,16 @@ export class Cdp {
     // Scroll instantly (pages with smooth scrolling would otherwise still be moving when we
     // measure), then click only once the element's centre is on screen and not covered.
     const locate = `(() => {
-      const el = [...document.querySelectorAll(${JSON.stringify(selector)})].filter(el => el.getClientRects().length > 0)[${index}];
+      ${DEEP}
+      const el = deepAll(${JSON.stringify(selector)}).filter(el => el.getClientRects().length > 0)[${index}];
       if (!el) return null;
       el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       const r = el.getBoundingClientRect();
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
       const onScreen = x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight;
-      const top = onScreen ? document.elementFromPoint(x, y) : null;
-      const label = el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
-      let hit = !!top && (el.contains(top) || top.contains(el) || (label && label.contains(top)) || top.closest("label")?.control === el);
+      const top = onScreen ? deepFromPoint(x, y) : null;
+      const label = el.id && el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      let hit = !!top && (deepContains(el, top) || deepContains(top, el) || (label && deepContains(label, top)) || top.closest("label")?.control === el);
       // Inside an iframe: mouse events take page coordinates, and the point must be
       // on screen and uncovered in every enclosing document too.
       let px = x, py = y, w = window;
@@ -234,7 +235,47 @@ export class Cdp {
 
 const KEY_CODES = { Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38 } as const;
 
+/**
+ * Page-side helpers (statements, for the start of a script's body) that also see inside
+ * open shadow roots, where web-component forms (Chase's design system) keep their inputs,
+ * labels and buttons:
+ * - deepAll(selector, root?): matches in tree order, each shadow root's right after its host
+ * - deepOne(selector): the first match, or null
+ * - byId(el, id): the element with that id in el's own tree (document or shadow root)
+ * - deepContains(a, b): whether b is a or inside it, across shadow boundaries
+ * - deepFromPoint(x, y): the innermost element at a point, not the shadow host
+ * - deepActive(): the focused element, inside shadow roots too
+ */
+export const DEEP = `
+  const deepAll = (selector, root = document) => {
+    const out = [];
+    const visit = (r) => {
+      const all = r.querySelectorAll("*");
+      if (![...all].some(el => el.shadowRoot)) { out.push(...r.querySelectorAll(selector)); return; }
+      for (const el of all) {
+        if (el.matches(selector)) out.push(el);
+        if (el.shadowRoot) visit(el.shadowRoot);
+      }
+    };
+    visit(root);
+    return out;
+  };
+  const deepOne = (selector) => deepAll(selector)[0] ?? null;
+  const byId = (el, id) => (id && ((el && el.getRootNode().getElementById?.(id)) || document.getElementById(id))) || null;
+  const deepContains = (a, b) => { for (let n = b; n; n = n.parentNode || n.host) if (n === a) return true; return false; };
+  const deepFromPoint = (x, y) => {
+    let top = document.elementFromPoint(x, y);
+    while (top && top.shadowRoot) {
+      const inner = top.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === top) break;
+      top = inner;
+    }
+    return top;
+  };
+  const deepActive = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; };
+`;
+
 /** Page-side expression returning the first visible element matching `selector`, or null. */
 function visibleQuery(selector: string): string {
-  return `[...document.querySelectorAll(${JSON.stringify(selector)})].find(el => el.getClientRects().length > 0) ?? null`;
+  return `(() => { ${DEEP} return deepAll(${JSON.stringify(selector)}).find(el => el.getClientRects().length > 0) ?? null; })()`;
 }

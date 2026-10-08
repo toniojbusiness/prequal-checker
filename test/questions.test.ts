@@ -34,6 +34,8 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["ssn", field("text", "Social Security number")],
   ["ssn", field("text", "SSN or ITIN")],
   ["ssn", field("text", "Social Security Number (SSN)")],
+  // Chase's SSN box is a password field: still the SSN, not an account password.
+  ["ssn", { ...field("text", "Social Security number (SSN)", "", "password"), haystack: "social security number (ssn) | skipappcap-taxidentifier-input | off" }],
   ["ssnLast4", field("text", "Last 4 digits of your SSN")],
   ["ssnLast4", field("text", "SSN (last four)")],
   ["email", field("text", "Email address")],
@@ -63,6 +65,7 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["addressLine2", field("text", "Apt/suite (if applicable)")],
   ["addressLine2", field("text", "Apartment, unit, etc.")],
   ["addressLine2", field("text", "Address line 2")],
+  ["addressLine2", field("text", "Suite/apt/other (optional)")],
   ["mailingAddress", field("checkbox", "Add mailing address (if different from residential address)")],
   ["mailingAddress", field("text", "Mailing address")],
   ["city", field("text", "City")],
@@ -74,6 +77,9 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["addressLine1", { ...field("text", "Street Address"), haystack: "street address | applyvto.applicantvo.streetaddressdapply | mailingaddress | off" }],
   ["state", field("select", "State")],
   ["state", field("text", "State")],
+  // Chase's dropdowns are labelled with their placeholder or current choice.
+  ["state", field("select", "State, Choose one")],
+  ["suffix", field("select", "Suffix (optional), None")],
   ["zip", field("text", "ZIP code")],
   ["zip", field("text", "Zip")],
   ["zip", field("text", "Postal code")],
@@ -90,6 +96,7 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["netIncome", field("text", "Annual income after taxes")],
   ["netIncome", field("text", "Take-home pay")],
   ["annualIncome", field("text", "Gross annual income")],
+  ["annualIncome", field("text", "Total gross annual income")],
   ["requestedCreditLine", field("text", "Requested Credit Line")],
   ["requestedCreditLine", field("text", "Requested credit limit (optional)")],
   ["requestedCreditLine", field("text", "Initial purchase amount")],
@@ -156,12 +163,15 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["creditReportConsent", field("checkbox", "I authorize the bank to pull my consumer report")],
   ["creditReportConsent", field("checkbox", "I consent to a soft credit check")],
 
+  ["termsAgreement", field("checkbox", "I agree to the Terms and Conditions")],
+  ["termsAgreement", field("checkbox", "I've read and agree to the above. I confirm that all the info I have given you is true.")],
+  ["termsAgreement", field("checkbox", "I have read and agree to the Terms and Conditions")],
+
   // Look-alikes that must not be answered.
   [null, field("checkbox", "Building credit")],
   [null, field("checkbox", "Email me special offers")],
   [null, field("text", "Mother's maiden name")],
   [null, field("radio", "Quicksilver", "Choose your card")],
-  [null, field("checkbox", "I agree to the Terms and Conditions")],
   [null, field("checkbox", "Credit inquiry authorization checkbox")],
   [null, field("radio", "Yes", "Do you have a retirement account?")],
   [null, field("radio", "Yes", "Do you have a disability that affects how you use this site?")],
@@ -374,4 +384,5 @@ test("phone type, net income and benefit income answer from the profile, or wait
 test("credit repair and consent to calls and texts are recognised but always left to the user", () => {
   assert.equal(plan(field("radio", "", "Have you used credit repair services before?"), testProfile).answer, null);
   assert.equal(plan(field("checkbox", "I agree to the Consent to be Contacted by Telephone, Text, Email, or Postal Mail."), testProfile).answer, null);
+  assert.equal(plan(field("checkbox", "I've read and agree to the above."), testProfile).answer, null);
 });

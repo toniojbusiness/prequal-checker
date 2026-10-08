@@ -190,6 +190,14 @@ export const QUESTIONS: Question[] = [
     controls: CHECKBOX,
     answer: () => null,
   },
+  // Agreeing to terms is the user's own to give too, but recognising it names it in the hand-off
+  // before submit even where the site doesn't mark it required (Chase's "I've read and agree").
+  {
+    id: "termsAgreement",
+    ask: [/\b(read|reviewed),? (and|&) (agree|accept)/, /\bi (agree|accept)\b.{0,20}\b(terms|conditions|above|disclosures?)\b/],
+    controls: CHECKBOX,
+    answer: () => null,
+  },
 
   // Identity
   {
