@@ -3,6 +3,8 @@ import { app, BrowserWindow } from "electron";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { requireSoftPullDisclosure } from "../src/main/adapters/guards";
+import type { Adapter } from "../src/main/adapters/types";
 import { fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
 import type { AdapterContext } from "../src/main/adapters/types";
 import { Cdp } from "../src/main/cdp";
@@ -111,6 +113,18 @@ app.whenReady().then(async () => {
       <button onclick="window.clicked=true">Continue</button>`));
     assert.equal(await fillSteps(ctx, RULES), "unrecognized-page");
     assert.equal(await cdp.evaluate<boolean>("!!window.clicked"), false);
+  });
+
+  const site = { name: "Test bank", softPullPhrases: ["no harm to your credit score"] } as Adapter;
+  await check("waits for a disclosure that renders after load", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<div id="root"></div>
+      <script>setTimeout(() => root.innerHTML = "See if you'll be approved with <b>no harm to your credit score</b>", 1500)</script>`));
+    await requireSoftPullDisclosure(cdp, site);
+  });
+
+  await check("refuses a page without the disclosure", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<p>Apply now. This is a hard inquiry.</p>`));
+    await assert.rejects(requireSoftPullDisclosure(cdp, site, 2000), /no longer shows its soft-pull disclosure/);
   });
 
   for (const [name, error] of results) console.log(`${error ? "FAIL" : "PASS"} ${name}${error ? `\n  ${error}` : ""}`);

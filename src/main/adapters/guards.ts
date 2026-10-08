@@ -1,10 +1,16 @@
 import type { Cdp } from "../cdp";
 import type { Adapter, AdapterContext } from "./types";
 
-export async function requireSoftPullDisclosure(cdp: Cdp, adapter: Adapter): Promise<void> {
-  const text = (await cdp.pageText()).toLowerCase();
-  if (!adapter.softPullPhrases.some((phrase) => text.includes(phrase.toLowerCase()))) {
-    throw new Error(`${adapter.name} no longer shows its soft-pull disclosure; stopping before entering any data`);
+/** Waits for the soft-pull disclosure; sites often render their content a moment after loading. */
+export async function requireSoftPullDisclosure(cdp: Cdp, adapter: Adapter, timeoutMs = 20_000): Promise<void> {
+  const phrases = JSON.stringify(adapter.softPullPhrases.map((p) => p.toLowerCase()));
+  try {
+    await cdp.waitUntil(`(t => ${phrases}.some(p => t.includes(p)))((document.body?.innerText ?? "").toLowerCase())`, timeoutMs, "the soft-pull disclosure");
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("Timed out")) {
+      throw new Error(`${adapter.name} no longer shows its soft-pull disclosure; stopping before entering any data`);
+    }
+    throw err;
   }
 }
 

@@ -154,14 +154,22 @@ export function scanPage(cdp: Cdp): Promise<PageScan> {
   return cdp.evaluate<PageScan>(SCAN);
 }
 
-/** Waits for the page to change after clicking Next; false if it stays put. */
+/**
+ * Waits for the page to change after clicking Next, then for it to finish
+ * rendering (its fields unchanged across consecutive checks). False if it stays put.
+ */
 async function waitForNewPage(cdp: Cdp, signature: string, timeoutMs = 15_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
+  let last = signature;
+  let stableFor = 0;
   while (Date.now() < deadline) {
     await cdp.sleep(250);
-    if ((await scanPage(cdp)).signature !== signature) return true;
+    const current = (await scanPage(cdp)).signature;
+    stableFor = current === last ? stableFor + 1 : 0;
+    last = current;
+    if (current !== signature && stableFor >= 2) return true;
   }
-  return false;
+  return last !== signature;
 }
 
 const sel = (pqId: string) => `[data-pq-id="${pqId}"]`;
