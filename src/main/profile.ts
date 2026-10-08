@@ -50,6 +50,7 @@ export function validateProfile(p: Partial<Profile>): Profile {
   const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   const clean: Profile = {
     firstName: str(p.firstName),
+    middleName: str(p.middleName),
     lastName: str(p.lastName),
     dateOfBirth: str(p.dateOfBirth),
     ssn: str(p.ssn),

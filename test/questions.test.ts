@@ -15,7 +15,11 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["firstName", field("text", "Legal first name")],
   ["firstName", field("text", "Given name")],
   ["middleName", field("text", "Middle name (optional)")],
-  ["middleName", field("text", "Middle initial")],
+  ["middleName", field("text", "Middle name")],
+  ["middleInitial", field("text", "Middle initial")],
+  ["middleInitial", field("text", "MI")],
+  ["noMiddleName", field("checkbox", "No middle name")],
+  ["noMiddleName", field("checkbox", "I don't have a middle name")],
   ["lastName", field("text", "Last name")],
   ["lastName", field("text", "Surname")],
   ["lastName", field("text", "Family name")],
@@ -193,3 +197,12 @@ for (const [text, expected] of RESULTS_WORDING) {
     assert.equal(DEFAULT_RESULTS_PAGE.test(text), expected);
   });
 }
+
+test("middle name: initial for MI, full name for Middle name, and 'No middle name' only when blank", () => {
+  const withMiddle = { ...testProfile, middleName: "Rae" };
+  assert.deepEqual(plan(field("text", "MI"), withMiddle).answer, { kind: "text", text: "R", pick: undefined });
+  assert.deepEqual(plan(field("text", "Middle name"), withMiddle).answer, { kind: "text", text: "Rae", pick: undefined });
+  assert.deepEqual(plan(field("checkbox", "No middle name"), withMiddle).answer, { kind: "leave" });
+  assert.deepEqual(plan(field("checkbox", "No middle name"), testProfile).answer, { kind: "check" });
+  assert.deepEqual(plan(field("text", "Middle name"), testProfile).answer, { kind: "leave" });
+});

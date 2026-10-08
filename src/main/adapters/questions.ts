@@ -140,7 +140,24 @@ export const QUESTIONS: Question[] = [
     controls: TEXT,
     answer: (p) => text(p.ssn),
   },
-  { id: "middleName", ask: [/middle (name|initial)/, /\bmname\b/, /^mi\b/, /middle_name/], controls: TEXT, answer: () => ({ kind: "leave" }) },
+  {
+    id: "noMiddleName",
+    ask: [/no middle (name|initial)/, /(don.?t|do not) have a middle/],
+    controls: CHECKBOX,
+    answer: (p) => (p.middleName ? { kind: "leave" } : { kind: "check" }),
+  },
+  {
+    id: "middleInitial",
+    ask: [/middle initial/, /^mi\b/],
+    controls: TEXT,
+    answer: (p) => (p.middleName ? text(p.middleName[0]!) : { kind: "leave" }),
+  },
+  {
+    id: "middleName",
+    ask: [/middle.?name/, /\bmname\b/],
+    controls: TEXT,
+    answer: (p) => (p.middleName ? text(p.middleName) : { kind: "leave" }),
+  },
   { id: "suffix", ask: [/\bsuffix\b/], controls: TEXT_OR_CHOICE, answer: () => ({ kind: "leave" }) },
   {
     id: "firstName",

@@ -32,7 +32,7 @@
     <label for="mn">MI</label><input id="mn" name="MIDDLE_NAME">
     <div id="ln-wrap" hidden><label for="ln">Legal last name</label><input id="ln" name="LAST_NAME" required></div>
     <button type="button" class="back">Back</button>
-    <button type="button" class="next">Next</button>
+    <button type="button" class="next" id="names-next" disabled>Next</button>
   </section>
 
   <section data-step="3" hidden>
@@ -166,6 +166,8 @@
 
   // Questions revealed by earlier answers, as on the live site.
   $("fn").addEventListener("input", () => setTimeout(() => ($("ln-wrap").hidden = !$("fn").value), 300));
+  // Like Carvana: Next stays disabled until the step is complete.
+  ["fn", "ln"].forEach((id) => $(id).addEventListener("input", () => ($("names-next").disabled = !($("fn").value && $("ln").value))));
   document.querySelectorAll("[name=EMPLOYMENT]").forEach((r) => r.addEventListener("change", () => ($("occ-wrap").hidden = false)));
   document.querySelectorAll("[name=US_CITIZENSHIP]").forEach((r) => r.addEventListener("change", () => ($("other-wrap").hidden = false)));
 

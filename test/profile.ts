@@ -3,6 +3,7 @@ import type { Profile } from "../src/shared/types";
 /** A fictional applicant used by every test. */
 export const testProfile: Profile = {
   firstName: "Zelinda",
+  middleName: "",
   lastName: "Quarrington",
   dateOfBirth: "1990-01-15",
   ssn: "123456789",

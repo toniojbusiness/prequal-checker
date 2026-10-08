@@ -57,7 +57,8 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
     title: "About you",
     fields: [
       { key: "firstName", label: "First name", autocomplete: "given-name" },
-      { key: "lastName", label: "Last name", autocomplete: "family-name" },
+      { key: "middleName", label: "Middle name (optional)", autocomplete: "additional-name" },
+      { key: "lastName", label: "Last name", wide: true, autocomplete: "family-name" },
       { key: "dateOfBirth", label: "Date of birth", type: "date" },
       { key: "ssn", label: "SSN", type: "password", autocomplete: "off" },
       { key: "email", label: "Email", type: "email", wide: true, autocomplete: "email" },

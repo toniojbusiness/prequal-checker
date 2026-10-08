@@ -44,7 +44,8 @@ export interface PageField extends FieldInfo {
 export interface PageScan {
   url: string;
   fields: PageField[];
-  buttons: Array<{ pqId: string; text: string }>;
+  /** Visible buttons, including disabled ones (many forms disable Next until the step is filled). */
+  buttons: Array<{ pqId: string; text: string; disabled: boolean }>;
   text: string;
   signature: string;
 }
@@ -161,8 +162,12 @@ const SCAN = `(() => {
   for (const f of fields) delete f.el;
 
   const buttons = [...document.querySelectorAll("button, [role=button], input[type=submit], input[type=button]")]
-    .filter(el => shown(el) && !el.disabled && el.getAttribute("aria-disabled") !== "true")
-    .map(el => ({ pqId: tag(el), text: (textOf(el) || el.value || el.getAttribute("aria-label") || "").trim() }));
+    .filter(el => shown(el))
+    .map(el => ({
+      pqId: tag(el),
+      text: (textOf(el) || el.value || el.getAttribute("aria-label") || "").trim(),
+      disabled: el.disabled || el.getAttribute("aria-disabled") === "true",
+    }));
   const signature = location.pathname + "#" + fields.map(f => f.control + ":" + f.haystack).join("||");
   return { url: location.origin + location.pathname, fields, buttons, text: document.body.innerText, signature };
 })()`;
@@ -315,7 +320,7 @@ function fieldName(field: PageField): string {
 
 /** Profile fields that identify the person; the multiple-choice answers do not. */
 export const PERSONAL_FIELDS = [
-  "firstName", "lastName", "dateOfBirth", "ssn", "email", "phone", "addressLine1", "addressLine2",
+  "firstName", "middleName", "lastName", "dateOfBirth", "ssn", "email", "phone", "addressLine1", "addressLine2",
   "city", "zip", "annualIncome", "monthlyHousingPayment", "occupation",
 ] as const satisfies ReadonlyArray<keyof Profile>;
 
@@ -326,6 +331,31 @@ export function redactor(profile: Profile): (s: string) => string {
     .sort((a, b) => b[1].length - a[1].length)
     .map(([key, value]) => [key, new RegExp(escapeRegExp(value), "gi")] as const);
   return (s) => secrets.reduce((out, [key, re]) => out.replace(re, `<${key}>`), s);
+}
+
+/** Waits for a button the site enables once the step is complete; false if it stays disabled. */
+async function waitForEnabled(cdp: Cdp, pqId: string, timeoutMs = 5000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  const probe = `(el => !!el && !el.disabled && el.getAttribute("aria-disabled") !== "true")(document.querySelector(${JSON.stringify(sel(pqId))}))`;
+  while (Date.now() < deadline) {
+    if (await cdp.evaluate<boolean>(probe)) return true;
+    await cdp.sleep(250);
+  }
+  return false;
+}
+
+/** Clicks the first visible button whose text matches, e.g. to open a site's form. */
+export async function clickButton(cdp: Cdp, text: RegExp, timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const button = (await scanPage(cdp)).buttons.find((b) => !b.disabled && text.test(b.text));
+    if (button) {
+      await cdp.click(sel(button.pqId));
+      return;
+    }
+    await cdp.sleep(300);
+  }
+  throw new Error(`Couldn't find the "${text.source}" button`);
 }
 
 /** Identifies a question across rescans: radio groups by group, other fields by name when they have one. */
@@ -420,7 +450,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
   for (let pass = 1; pass <= (rules.maxSteps ?? 15) * 2; pass++) {
     await handOffIfBlocked(ctx);
     let scan = await scanPage(ctx.cdp);
-    if (resultsPage.test(scan.text)) {
+    // A Next button means a form step, whatever marketing copy says; results pages have none.
+    if (!scan.buttons.some((b) => rules.next.test(b.text)) && resultsPage.test(scan.text)) {
       ctx.log(`Page ${page}: results are showing, stopping here`);
       return "results-page";
     }
@@ -453,6 +484,11 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     }
     if (!advance) {
       await ctx.handOff("I can't find a Next button on this page. Move to the next page yourself, then click Continue.");
+      handedOff = scan.signature;
+      continue;
+    }
+    if (advance.disabled && !(await waitForEnabled(ctx.cdp, advance.pqId))) {
+      await ctx.handOff(`"${advance.text}" is still greyed out, so the site wants something else on this page. Fix it, then click Continue.`);
       handedOff = scan.signature;
       continue;
     }

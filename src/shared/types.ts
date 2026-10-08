@@ -8,6 +8,8 @@ export type Language = "english" | "spanish";
 
 export interface Profile {
   firstName: string;
+  /** Optional; empty means "no middle name". */
+  middleName: string;
   lastName: string;
   /** YYYY-MM-DD */
   dateOfBirth: string;

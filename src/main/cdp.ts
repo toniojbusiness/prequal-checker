@@ -63,16 +63,33 @@ export class Cdp {
   /** Clicks the `index`th visible element matching `selector`. */
   async clickNth(selector: string, index: number): Promise<void> {
     await this.waitFor(selector);
-    const point = await this.evaluate<{ x: number; y: number }>(`(() => {
+    // Scroll instantly (pages with smooth scrolling would otherwise still be moving when we
+    // measure), then click only once the element's centre is on screen and not covered.
+    const locate = `(() => {
       const el = [...document.querySelectorAll(${JSON.stringify(selector)})].filter(el => el.getClientRects().length > 0)[${index}];
-      el.scrollIntoView({ block: "center", inline: "center" });
+      if (!el) return null;
+      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       const r = el.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    })()`);
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const onScreen = x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight;
+      const top = onScreen ? document.elementFromPoint(x, y) : null;
+      const label = el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      const hit = !!top && (el.contains(top) || top.contains(el) || (label && label.contains(top)) || top.closest("label")?.control === el);
+      return { x, y, hit };
+    })()`;
+    const deadline = Date.now() + 3000;
+    let point = await this.evaluate<{ x: number; y: number; hit: boolean } | null>(locate);
+    while (point && !point.hit && Date.now() < deadline) {
+      await this.sleep(150);
+      point = await this.evaluate(locate);
+    }
+    if (!point) throw new Error(`Nothing to click for ${selector}`);
+    if (!point.hit) throw new Error(`Couldn't click ${selector}: it is off screen or covered by something else`);
     for (const type of ["mouseMoved", "mousePressed", "mouseReleased"] as const) {
       await this.contents.debugger.sendCommand("Input.dispatchMouseEvent", {
         type,
-        ...point,
+        x: point.x,
+        y: point.y,
         button: "left",
         buttons: type === "mousePressed" ? 1 : 0,
         clickCount: type === "mouseMoved" ? 0 : 1,
