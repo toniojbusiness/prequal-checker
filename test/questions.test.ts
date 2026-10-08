@@ -42,6 +42,27 @@ const CASES: Array<[string | null, FieldInfo]> = [
   // A month or day without a birthday is some other date.
   [null, field("select", "Month")],
   [null, field("select", "Day")],
+  // Royal Caribbean asks in parts under one "Date of birth" label.
+  ["birthMonth", { ...field("select", "Month", "Date of birth"), haystack: "month | date of birth | input-select-month | input-select-month" }],
+  ["birthDay", { ...field("select", "Day", "Date of birth"), haystack: "day | date of birth | input-select-day | input-select-day" }],
+  ["birthYear", { ...field("text", "Year", "Date of birth", "number"), haystack: "year | date of birth | input-text-year | input-text-year | year" }],
+  ["birthMonth", field("select", "Birth month")],
+  ["birthYear", field("text", "Birth year")],
+  ["birthDay", field("select", "Birth day")],
+  ["dateOfBirth", field("text", "Birthday")],
+  [null, field("select", "Months at current address")],
+  [null, field("select", "Month", "Card expiration date")],
+  [null, field("text", "Year", "Year you started your job")],
+  ["securityQuestion", field("select", "Select one security question")],
+  ["securityQuestion", { ...field("text", "Answer"), haystack: "answer | securityanswer | securityanswer" }],
+  ["securityQuestion", field("text", "Security answer")],
+  ["accountPassword", { ...field("text", "Create new password", "", "password"), haystack: "create new password | newpassword | newpassword" }],
+  ["country", field("select", "Country/Region of residence")],
+  ["country", field("select", "Country")],
+  [null, field("select", "Country of citizenship")],
+  [null, field("select", "Country of birth")],
+  [null, field("select", "Country code")],
+  [null, field("select", "Passport issuing country")],
   ["ssn", field("text", "Social Security number")],
   ["ssn", field("text", "SSN or ITIN")],
   ["ssn", field("text", "Social Security Number (SSN)")],
@@ -363,6 +384,27 @@ test("a birthday asked in parts is answered part by part", () => {
   assert.deepEqual(pick(field("select", "Birth year"), ["1989", "1990", "19900"]), ["1990"]);
   assert.deepEqual(plan(field("text", "Birthday month"), testProfile).answer, { kind: "text", text: "01", pick: undefined });
   assert.deepEqual(plan(field("text", "Day of birth"), testProfile).answer, { kind: "text", text: "15", pick: undefined });
+});
+
+test("a birthday asked in parts gets each part; the country of residence is the United States", () => {
+  const pick = (f: FieldInfo, options: string[]) => {
+    const { answer } = plan(f, testProfile);
+    return answer?.kind === "choice" ? options.filter((o) => answer.option.test(o)) : answer;
+  };
+  const months = ["Month", "January", "February", "March"];
+  assert.deepEqual(pick(field("select", "Month", "Date of birth"), months), ["January"]);
+  assert.deepEqual(pick(field("select", "Month", "Date of birth"), ["MM", "01", "02"]), ["01"]);
+  assert.deepEqual(pick(field("select", "Birth month"), ["Jan", "Feb"]), ["Jan"]);
+  assert.deepEqual(pick(field("select", "Day", "Date of birth"), ["Day", "1", "5", "15", "25"]), ["15"]);
+  assert.deepEqual(plan(field("text", "Year", "Date of birth", "number"), testProfile).answer, { kind: "text", text: "1990", pick: undefined });
+  assert.deepEqual(plan(field("text", "MM", "Date of birth"), testProfile).answer, { kind: "text", text: "01", pick: undefined });
+  assert.deepEqual(plan(field("text", "DD", "Date of birth"), testProfile).answer, { kind: "text", text: "15", pick: undefined });
+  const countries = ["Country/Region of residence", "United States", "US Minor Out Island", "Virgin Islands US", "United Kingdom"];
+  assert.deepEqual(pick(field("select", "Country/Region of residence"), countries), ["United States"]);
+  assert.deepEqual(pick(field("select", "Country"), ["Canada", "USA", "United States of America"]), ["USA", "United States of America"]);
+  // The security question and its answer are the user's own.
+  assert.equal(plan(field("select", "Select one security question"), testProfile).answer, null);
+  assert.equal(plan(field("text", "Security answer"), testProfile).answer, null);
 });
 
 /** Address suggestions as lookups show them: Capital One's Google lookup gives street, then "City, ST, USA", no ZIP. */

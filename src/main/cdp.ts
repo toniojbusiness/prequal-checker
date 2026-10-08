@@ -218,10 +218,14 @@ export class Cdp {
       const want = ${JSON.stringify(valueOrLabel.toLowerCase())};
       const option = [...el.options].find(o => o.value.toLowerCase() === want || o.text.trim().toLowerCase() === want);
       if (!option) return false;
+      // Focused and left again, as a person picking does: some sites take the choice only when
+      // the dropdown is left (Royal Caribbean's birthday month and day).
+      el.focus();
       const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
       setter.call(el, option.value);
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
+      el.blur();
       return true;
     })()`);
     if (!ok) throw new Error(`No option "${valueOrLabel}" in ${selector}`);
