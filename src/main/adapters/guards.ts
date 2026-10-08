@@ -1,4 +1,4 @@
-import type { Cdp } from "../cdp";
+import { DEEP, type Cdp } from "../cdp";
 import type { Adapter, AdapterContext } from "./types";
 
 /** Waits for the soft-pull disclosure; sites often render their content a moment after loading. */
@@ -20,10 +20,11 @@ export async function requireSoftPullDisclosure(cdp: Cdp, adapter: Adapter, time
  * frame on every page for background scoring, which asks nothing of the user.
  */
 const BLOCKER_PROBE = `(() => {
+  ${DEEP}
   const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; };
-  const frames = [...document.querySelectorAll("iframe")].filter(shown).map(f => f.src).join(" ");
+  const frames = deepAll("iframe").filter(shown).map(f => f.src).join(" ");
   if (/recaptcha|hcaptcha|arkoselabs|funcaptcha|captcha/i.test(frames)) return "a CAPTCHA";
-  if (document.querySelector('input[autocomplete="one-time-code"]')) return "a verification code";
+  if (deepOne('input[autocomplete="one-time-code"]')) return "a verification code";
   return "";
 })()`;
 

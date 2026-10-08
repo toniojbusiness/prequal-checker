@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { handOffIfBlocked, requireSoftPullDisclosure } from "../src/main/adapters/guards";
+import { chase } from "../src/main/adapters/chase";
 import { homeDepot } from "../src/main/adapters/homeDepot";
 import type { Adapter } from "../src/main/adapters/types";
 import { fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
@@ -217,6 +218,107 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate<boolean>("!!window.submitted"), false);
     assert.equal(await cdp.evaluate<boolean>("agree.checked"), false);
     assert.deepEqual(reasons, ["Please fill: I have read and agree to the Terms and Conditions. Then click Continue."]);
+  });
+
+  await check("fills Chase's web-component form inside shadow roots and stops at Find my offers", async () => {
+    // Chase (observed live): one page of design-system components, each keeping its label and
+    // input in an open shadow root. Dropdowns are buttons opening a listbox of slotted options
+    // whose text is repeated for screen readers, the SSN box shows only bullets once typed, the
+    // address lookup's list stays open, and buttons repeat their text too.
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <p>See if you have pre-approved offers with no impact to your credit score</p>
+      <x-button text="Exit" id="exit"></x-button>
+      <x-text label="First name" name="skipAppCap.name.firstName" auto="given-name"></x-text>
+      <x-text label="Middle name (optional)" name="skipAppCap.name.middleName" auto="additional-name"></x-text>
+      <x-text label="Last name" name="skipAppCap.name.lastName" auto="family-name"></x-text>
+      <x-select label="Suffix (optional)" placeholder="None" id="suffix"><x-option label="JR"></x-option><x-option label="SR"></x-option></x-select>
+      <x-text label="Street address" name="skipAppCap.address.0.addressLine1" auto="street-address" id="street"></x-text>
+      <div id="pac" role="listbox"></div>
+      <x-text label="Suite/apt/other (optional)" name="skipAppCap.address.0.addressLine2" auto="address-line2"></x-text>
+      <x-text label="City" name="skipAppCap.address.0.addressCityName" auto="address-level2"></x-text>
+      <x-select label="State" placeholder="Choose one" id="state"><x-option label="Oregon"></x-option><x-option label="Washington"></x-option><x-option label="Wyoming"></x-option></x-select>
+      <x-text label="ZIP code" name="skipAppCap.address.0.addressPostalCode" auto="postal-code"></x-text>
+      <x-secure label="Social Security number (SSN)" id="ssn"></x-secure>
+      <x-text label="Total gross annual income" name="skipAppCap.financialInformation.incomeDetails.0.totalAnnualIncomeAmount-genericmoneyinput-input" auto="on"></x-text>
+      <x-check label="I've read and agree to the above. I confirm that all the info I have given you is true." id="agree"></x-check>
+      <x-button text="Find my offers" id="go"></x-button>
+      <script>
+        const shadow = (el, html) => { el.attachShadow({ mode: "open" }).innerHTML = html; return el.shadowRoot; };
+        const said = (t) => '<span>' + t + '</span><span style="display:block;height:0;overflow:hidden">' + t + '</span>';
+        customElements.define("x-text", class extends HTMLElement {
+          connectedCallback() {
+            const id = this.getAttribute("name").replace(/\\W/g, "-") + "-input";
+            shadow(this, '<label for="' + id + '">' + this.getAttribute("label") + '</label><input id="' + id + '" name="' + this.getAttribute("name") + '" autocomplete="' + this.getAttribute("auto") + '">');
+          }
+          get value() { return this.shadowRoot.querySelector("input").value; }
+        });
+        customElements.define("x-select", class extends HTMLElement {
+          connectedCallback() {
+            const label = this.getAttribute("label");
+            const root = shadow(this, '<label>' + label + '</label><span id="announce" hidden></span>' +
+              '<button type="button" class="select select--placeholder" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="announce">' + this.getAttribute("placeholder") + '</button>' +
+              '<div role="listbox" hidden><slot></slot></div>');
+            const button = root.querySelector("button"), list = root.querySelector("[role=listbox]");
+            const announce = () => (root.getElementById("announce").textContent = label + ", " + button.textContent);
+            announce();
+            button.addEventListener("click", () => { list.hidden = !list.hidden; button.setAttribute("aria-expanded", String(!list.hidden)); });
+            this.addEventListener("pick", (e) => { this.value = e.detail; button.textContent = e.detail; button.classList.remove("select--placeholder"); list.hidden = true; announce(); });
+          }
+        });
+        customElements.define("x-option", class extends HTMLElement {
+          connectedCallback() {
+            const label = this.getAttribute("label");
+            shadow(this, '<div role="option" tabindex="-1"><div>' + label + '</div><div style="height:0;overflow:hidden">' + label + '</div></div>')
+              .firstChild.addEventListener("click", () => this.dispatchEvent(new CustomEvent("pick", { detail: label, bubbles: true })));
+          }
+        });
+        customElements.define("x-secure", class extends HTMLElement {
+          connectedCallback() {
+            const input = shadow(this, '<label for="tax">' + this.getAttribute("label") + '</label><input id="tax" name="skipAppCap-taxIdentifier-input" type="password" inputmode="numeric" autocomplete="off">').querySelector("input");
+            this.real = "";
+            input.addEventListener("input", () => {
+              const kept = (input.value.match(/\\u2022/g) || []).length;
+              this.real = (this.real.slice(0, kept) + input.value.replace(/\\D/g, "")).slice(0, 9);
+              const m = "\\u2022".repeat(this.real.length);
+              input.type = "text";
+              input.value = [m.slice(0, 3), m.slice(3, 5), m.slice(5)].filter(Boolean).join("-");
+            });
+          }
+        });
+        customElements.define("x-check", class extends HTMLElement {
+          connectedCallback() { shadow(this, '<input id="box" type="checkbox" aria-labelledby="text"><label id="text" for="box">' + this.getAttribute("label") + '</label>'); }
+          get checked() { return this.shadowRoot.querySelector("input").checked; }
+        });
+        customElements.define("x-button", class extends HTMLElement {
+          connectedCallback() {
+            shadow(this, '<button type="button">' + said(this.getAttribute("text")) + '</button>')
+              .querySelector("button").addEventListener("click", () => (window.clicked = [...(window.clicked || []), this.id]));
+          }
+        });
+        // The address lookup lists matches as options and keeps the list open.
+        street.shadowRoot.querySelector("input").addEventListener("input", (e) => {
+          pac.innerHTML = '<div role="option">' + e.target.value + ', Seattle, WA, USA</div>';
+        });
+      </script>`));
+    await requireSoftPullDisclosure(cdp, chase);
+    const reasons: string[] = [];
+    const chaseCtx = { ...ctx, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await chase.fill(chaseCtx), "final-step");
+    const value = (label: string) => `document.querySelector('x-text[label="${label}"]').value`;
+    assert.deepEqual(await cdp.evaluate(`({
+      first: ${value("First name")}, middle: ${value("Middle name (optional)")}, last: ${value("Last name")},
+      street: ${value("Street address")}, apt: ${value("Suite/apt/other (optional)")}, city: ${value("City")},
+      zip: ${value("ZIP code")}, income: ${value("Total gross annual income")},
+      suffix: suffix.value ?? null, state: state.value ?? null, ssn: ssn.real, agree: agree.checked, clicked: window.clicked ?? [],
+    })`), {
+      first: "Zelinda", middle: "", last: "Quarrington", street: "1 Main St", apt: "Apt 2", city: "Seattle",
+      zip: "98101", income: "85000", suffix: null, state: "Washington", ssn: "123456789", agree: false, clicked: [],
+    });
+    // The agreement is the user's to give, and it isn't marked required: nothing to hand off.
+    assert.deepEqual(reasons, []);
+    const lastShape = shapes.at(-1);
+    assert.ok(lastShape?.buttons.includes("Find my offers"), `buttons read as ${JSON.stringify(lastShape?.buttons)}`);
+    assert.ok(!lastShape?.buttons.includes("Washington"), "a dropdown's choice was recorded as a button");
   });
 
   await check("ignores an unrendered CAPTCHA frame but hands off a visible one", async () => {
