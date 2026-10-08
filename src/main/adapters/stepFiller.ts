@@ -380,7 +380,12 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       }
       if (field.control !== "text") return false;
       if (alreadyFilled(field.value, answer.text)) return true;
-      if (field.combobox) return pickSuggestion(ctx, field, answer.text, answer.pick ?? []);
+      if (field.combobox) {
+        for (const typed of [answer.text, ...(answer.also ?? [])]) {
+          if (await pickSuggestion(ctx, field, typed, answer.pick ?? [])) return true;
+        }
+        return false;
+      }
       // Masked fields (dates, phones, SSNs) often refuse pasted text, or add their own
       // separators, so fall back to real key presses, then to the digits alone.
       const attempts = [{ text: answer.text, keyByKey: false }, { text: answer.text, keyByKey: true }];
@@ -528,6 +533,12 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
     for (;;) {
       const value = squash(await readValue(cdp, field.pqId));
       if (value === squash(chosen) || (value !== typed && value !== "")) return true;
+      // A react-select lookup (Costa's country) empties its box and shows the choice beside it,
+      // in its value container: within three levels up, below the container that holds the list.
+      if (value === "") {
+        const shownBeside = await cdp.evaluate<boolean>(`(el => { for (let b = el?.parentElement, i = 0; b && i < 3; b = b.parentElement, i++) if (b.innerText.includes(${JSON.stringify(chosen)})) return true; return false; })(${query(input)})`);
+        if (shownBeside) return true;
+      }
       // Give a late expansion time to arrive before settling for the typed street.
       if (value === typed && Date.now() - start >= 1200) {
         const listOpen = (await cdp.evaluate<unknown[]>(SUGGESTIONS(key, input))).length > 0;
