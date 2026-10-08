@@ -81,6 +81,7 @@ const OUTCOME_STATE: Record<FillOutcome, RunState> = {
   "results-page": "results",
   "unrecognized-page": "stopped",
   submitted: "submitted",
+  "existing-account": "stopped",
 };
 
 const OUTCOME_MESSAGE: Record<FillOutcome, string> = {
@@ -88,6 +89,7 @@ const OUTCOME_MESSAGE: Record<FillOutcome, string> = {
   "results-page": "Your results are showing in the panel. Nothing on that page was clicked.",
   "unrecognized-page": "Stopped on a page with no questions I recognise. Take a look in the panel.",
   submitted: "Sign-up sent. If the site asks for a verification code or shows an error, finish it in the panel.",
+  "existing-account": "This email already has an account here, so there is nothing to create. Sign in in the panel if you want to.",
 };
 
 /** Validates up front so the caller sees setup errors; progress then streams as status events. */

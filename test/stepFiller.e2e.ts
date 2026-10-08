@@ -10,6 +10,7 @@ import { chase } from "../src/main/adapters/chase";
 import { homeDepot } from "../src/main/adapters/homeDepot";
 import { missionLane } from "../src/main/adapters/missionLane";
 import { regions } from "../src/main/adapters/regions";
+import { target } from "../src/main/adapters/signups/target";
 import { synchrony } from "../src/main/adapters/synchrony";
 import { truist } from "../src/main/adapters/truist";
 import type { Adapter } from "../src/main/adapters/types";
@@ -853,6 +854,87 @@ app.whenReady().then(async () => {
     assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
     assert.deepEqual(reasons, ["Please fill: Favorite pet name. Then click Continue."]);
     assert.equal(await cdp.evaluate("window.created"), 1);
+  });
+
+  await check("a sign-up test run hands off a greyed-out create button rather than calling it ready", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace('<button id="create">', '<button id="create" disabled>')));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, handOff: async (reason: string) => {
+      reasons.push(reason);
+      throw new Error("handed off"); // as a test run does
+    } };
+    await assert.rejects(fillSteps(signupCtx, SIGNUP_RULES), /handed off/);
+    assert.deepEqual(reasons, [
+      '"Create Account" is still greyed out, so the site wants something else on this page. Your profile has no answer for: ' +
+        "I agree to receive calls and text messages at the number provided. Fill it in the panel, then click Continue.",
+    ]);
+    assert.equal(await cdp.evaluate("window.created"), 0);
+  });
+
+  // Target's email-first page, as recorded: Continue leads a new email to the create form and a
+  // known one to "Sign in to your account" (passkey, code or password).
+  const targetPage = (known: boolean) => `
+    <h1>Sign in or create account</h1>
+    <p>By continuing, you agree to Target's terms and privacy policy</p>
+    <div id="step">
+      <label for="username">Email or mobile phone</label><input id="username" name="username" autocomplete="username webauthn" required>
+      <button id="go">Continue</button>
+    </div>
+    <label><input type="checkbox" name="keepMeSignedIn" id="kmsi"> Keep me signed in</label>
+    <script>
+      window.created = 0; window.clicked = [];
+      go.addEventListener("click", () => {
+        step.innerHTML = ${known}
+          ? '<h1>Sign in to your account</h1><button>Edit</button><button>Use a passkey Face ID, fingerprint, PIN</button><button>Get a code</button>' +
+            '<label for="pw">Password</label><input id="pw" name="password" type="password"><button>Enter your password</button>'
+          : '<h1>Create your account</h1><form id="f" action="javascript:void(0)">' +
+            '<label for="fn">First name</label><input id="fn" name="firstname" required>' +
+            '<label for="ln">Last name</label><input id="ln" name="lastname" required>' +
+            '<label for="ph">Mobile phone number (optional)</label><input id="ph" name="phone" type="tel">' +
+            '<label for="pw">Create password</label><input id="pw" name="password" type="password" required>' +
+            '<button id="create">Create account</button></form>';
+        step.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => window.clicked.push(b.innerText)));
+        document.getElementById("f")?.addEventListener("submit", () => window.created++);
+      });
+    </script>`;
+  const READ_TARGET = `({ created: window.created, clicked: window.clicked, kmsi: kmsi.checked,
+    fn: document.getElementById("fn")?.value ?? null, ph: document.getElementById("ph")?.value ?? null, pw: document.getElementById("pw").value })`;
+
+  await check("walks Target's email-first sign-up to its create form and stops on Create account in a test run", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(targetPage(false)));
+    const reasons: string[] = [];
+    assert.equal(await target.fill({ ...ctx, profile: signupProfile, handOff: async (reason: string) => void reasons.push(reason) }), "final-step");
+    assert.deepEqual(reasons, []);
+    assert.deepEqual(await cdp.evaluate(READ_TARGET), {
+      created: 0, clicked: [], kmsi: false, fn: "Zelinda", ph: "2065550100", pw: "correct horse battery",
+    });
+  });
+
+  await check("stops a sign-up whose email already has an account, typing nothing into its sign-in page (Target)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(targetPage(true)));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await target.fill(signupCtx), "existing-account");
+    assert.deepEqual(reasons, []);
+    assert.deepEqual(await cdp.evaluate(READ_TARGET), { created: 0, clicked: [], kmsi: false, fn: null, ph: null, pw: "" });
+  });
+
+  await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <label for="st">State</label><select id="st" name="state" required><option value="">Select one</option></select>
+      <button>Submit</button>
+      <script>setTimeout(() => st.insertAdjacentHTML("beforeend", '<option value="AL">Alabama</option><option value="WA">Washington</option>'), 1500)</script>`));
+    const reasons: string[] = [];
+    assert.equal(await fillSteps({ ...ctx, handOff: async (reason: string) => void reasons.push(reason) }, { ...RULES, next: /(?!)/ }), "final-step");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("st.value"), "WA");
+  });
+
+  await check("opens a start page that a redirect replaces while it loads", async () => {
+    await cdp.goto(pathToFileURL(path.join(__dirname, "..", "test", "redirect.html")).href);
+    await cdp.waitUntil(`location.hash === "#landed"`, 5000);
+    // The page that took over is fully loaded, so the next page opens normally.
+    await cdp.goto("data:text/html,<p>next</p>");
   });
 
   await check("ignores an unrendered CAPTCHA frame but hands off a visible one", async () => {

@@ -1,0 +1,5 @@
+<!doctype html>
+<!-- A start page that navigates on while it is still loading (its frame never finishes), as
+     Target's account page does on its way to sign-in: the first load is aborted. -->
+<script>setTimeout(() => location.replace("fixture.html#landed"), 100);</script>
+<iframe src="https://192.0.2.1/"></iframe>
