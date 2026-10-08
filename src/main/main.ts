@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { SIDEBAR_WIDTH, type Profile, type ProfileInput, type RunState } from "../shared/types";
@@ -12,6 +13,18 @@ import { loadProfile, saveProfile, toView, validateProfile } from "./profile";
 // Snapshot mode must never see or overwrite the real profile.
 if (process.argv.includes("--snapshot")) {
   app.setPath("userData", path.join(app.getPath("temp"), `prequal-snapshot-${process.pid}`));
+}
+
+// `--isolated` (with --test-run or --dump-site): fresh browser storage and a copy of the saved
+// profile, so several test runs can go at once without sharing cookies or sessions. The copy
+// is removed on quit; page shapes stay in the printed folder.
+if (process.argv.includes("--isolated")) {
+  const real = path.join(app.getPath("userData"), "profile.bin");
+  const dir = mkdtempSync(path.join(app.getPath("temp"), "prequal-isolated-"));
+  if (existsSync(real)) copyFileSync(real, path.join(dir, "profile.bin"));
+  app.setPath("userData", dir);
+  app.on("will-quit", () => rmSync(path.join(dir, "profile.bin"), { force: true }));
+  console.log(`ISOLATED ${dir}`);
 }
 
 // Present as the Chromium it is, without the Electron/app tokens some sites reject.
