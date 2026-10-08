@@ -140,6 +140,25 @@ app.whenReady().then(async () => {
     assert.deepEqual(handOffs, []);
   });
 
+  await check("fills a form hosted in a same-origin iframe the outer page scrolls", async () => {
+    // Barclays (observed live): the form is an iframe sized to its content, so the
+    // outer page does the scrolling, and the iframe sits below the page's banner.
+    const form = `<label for="fn">Legal first name</label><input id="fn">
+      <div style="height:1400px"></div>
+      <label for="ln">Legal last name</label><input id="ln">
+      <button onclick="parent.submitted = true">Submit</button>`;
+    await cdp.goto("data:text/html," + encodeURIComponent(`<div style="height:600px">See if you pre-qualify</div>
+      <iframe id="f" style="width:600px;height:1600px;border:4px solid" srcdoc="${form.replace(/"/g, "&quot;")}"></iframe>`));
+    handOffs.length = 0;
+    const framed = { ...ctx, cdp: cdp.inFrame(/^about:srcdoc$/) };
+    assert.equal(await fillSteps(framed, { ...RULES, submit: /^submit$/i }), "final-step");
+    assert.deepEqual(
+      await framed.cdp.evaluate(`({ fn: fn.value, ln: ln.value, submitted: !!parent.submitted })`),
+      { fn: "Zelinda", ln: "Quarrington", submitted: false },
+    );
+    assert.deepEqual(handOffs, []);
+  });
+
   const site = { name: "Test bank", softPullPhrases: ["no harm to your credit score"] } as Adapter;
   await check("waits for a disclosure that renders after load", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<div id="root"></div>

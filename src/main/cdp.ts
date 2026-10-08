@@ -1,4 +1,4 @@
-import type { WebContents } from "electron";
+import type { WebContents, WebFrameMain } from "electron";
 
 const POLL_MS = 250;
 
@@ -11,7 +11,17 @@ export class Cdp {
   constructor(
     private readonly contents: WebContents,
     private readonly signal: AbortSignal,
+    /** When set, page scripts run in the first iframe whose URL matches (it must be same-origin to click in). */
+    private readonly frameUrl: RegExp | null = null,
   ) {}
+
+  /**
+   * The same page, but working inside a same-origin iframe, for sites that host
+   * their form in one. Keyboard and mouse input still go to the whole page.
+   */
+  inFrame(url: RegExp): Cdp {
+    return new Cdp(this.contents, this.signal, url);
+  }
 
   attach(): void {
     if (!this.contents.debugger.isAttached()) this.contents.debugger.attach("1.3");
@@ -28,6 +38,7 @@ export class Cdp {
 
   async evaluate<T>(expression: string): Promise<T> {
     this.signal.throwIfAborted();
+    if (this.frameUrl) return this.evaluateInFrame<T>(await this.frame(), expression);
     const result = await this.contents.debugger.sendCommand("Runtime.evaluate", {
       expression,
       returnByValue: true,
@@ -37,6 +48,27 @@ export class Cdp {
       throw new Error(`Page script failed: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text}`);
     }
     return result.result.value as T;
+  }
+
+  /** Waits for the iframe to load; sites often add it a moment after the page. */
+  private async frame(timeoutMs = 15_000): Promise<WebFrameMain> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const main = this.contents.mainFrame;
+      const frame = main.framesInSubtree.find((f) => f !== main && this.frameUrl!.test(f.url));
+      if (frame) return frame;
+      if (Date.now() > deadline) throw new Error(`Timed out waiting for the site's form frame (${this.frameUrl!.source})`);
+      await this.sleep(POLL_MS);
+    }
+  }
+
+  private async evaluateInFrame<T>(frame: WebFrameMain, expression: string): Promise<T> {
+    // Catch in the page: errors crossing executeJavaScript lose their message.
+    const result = (await frame.executeJavaScript(
+      `(async () => { try { return { value: await (${expression}) }; } catch (e) { return { error: String(e && e.stack || e) }; } })()`,
+    )) as { value?: T; error?: string };
+    if (result.error !== undefined) throw new Error(`Page script failed: ${result.error}`);
+    return result.value as T;
   }
 
   /** Polls `predicate` (a page-side JS expression) until it is truthy. */
@@ -74,8 +106,21 @@ export class Cdp {
       const onScreen = x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight;
       const top = onScreen ? document.elementFromPoint(x, y) : null;
       const label = el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
-      const hit = !!top && (el.contains(top) || top.contains(el) || (label && label.contains(top)) || top.closest("label")?.control === el);
-      return { x, y, hit };
+      let hit = !!top && (el.contains(top) || top.contains(el) || (label && label.contains(top)) || top.closest("label")?.control === el);
+      // Inside an iframe: mouse events take page coordinates, and the point must be
+      // on screen and uncovered in every enclosing document too.
+      let px = x, py = y, w = window;
+      for (; w.frameElement; w = w.parent) {
+        const frame = w.frameElement, fr = frame.getBoundingClientRect();
+        px += fr.left + frame.clientLeft;
+        py += fr.top + frame.clientTop;
+        const outer = w.parent;
+        const visible = px >= 0 && py >= 0 && px <= outer.innerWidth && py <= outer.innerHeight;
+        hit = hit && visible && outer.document.elementFromPoint(px, py) === frame;
+      }
+      // A cross-origin parent hides where the frame sits, so the point can't be placed.
+      if (w !== w.top) throw new Error("can't click inside a cross-origin frame");
+      return { x: px, y: py, hit };
     })()`;
     const deadline = Date.now() + 3000;
     let point = await this.evaluate<{ x: number; y: number; hit: boolean } | null>(locate);

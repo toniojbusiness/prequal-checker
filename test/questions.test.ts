@@ -38,6 +38,14 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["phone", field("text", "Mobile phone number")],
   ["phone", field("text", "Primary phone")],
   ["phone", field("text", "Cell number")],
+  ["phone", field("text", "Phone number")],
+  ["phone", field("text", "Home phone")],
+  ["phone", field("text", "Network phone number")],
+  ["workPhone", field("text", "Work phone number (optional)")],
+  ["workPhone", field("text", "Business phone")],
+  ["workPhone", field("text", "Office number")],
+  ["workPhone", field("text", "Employer's phone number")],
+  ["workPhone", field("text", "Phone (work)")],
 
   ["addressLine1", field("text", "Residential address")],
   ["addressLine1", field("text", "Home address")],
@@ -71,6 +79,11 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["housingStatus", field("select", "Residence type")],
   ["employmentStatus", field("select", "Employment status")],
   ["employmentStatus", field("radio", "Employed", "What's your employment status?")],
+  ["employmentStatus", field("select", "Primary source of income")],
+  ["benefitIncome", field("radio", "No", "Does your income come from sources such as disability, retirement or Social Security?")],
+  ["benefitIncome", field("radio", "Yes", "Is your primary source of income disability, retirement or Social Security?")],
+  ["benefitIncome", field("radio", "No", "Do you receive Social Security or pension income?")],
+  ["benefitIncome", field("select", "Disability income")],
   ["employmentStatus", field("select", "Primary source of income")],
   ["occupation", field("text", "Occupation")],
   ["occupation", field("text", "Job title")],
@@ -108,6 +121,9 @@ const CASES: Array<[string | null, FieldInfo]> = [
   [null, field("text", "Mother's maiden name")],
   [null, field("radio", "Quicksilver", "Choose your card")],
   [null, field("checkbox", "I agree to the Terms and Conditions")],
+  [null, field("checkbox", "Credit inquiry authorization checkbox")],
+  [null, field("radio", "Yes", "Do you have a retirement account?")],
+  [null, field("radio", "Yes", "Do you have a disability that affects how you use this site?")],
 ];
 
 for (const [expected, f] of CASES) {
