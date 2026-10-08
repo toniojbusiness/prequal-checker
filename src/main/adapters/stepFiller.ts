@@ -24,7 +24,8 @@ export interface StepRules {
 
 export type FillOutcome = "final-step" | "results-page" | "unrecognized-page";
 
-const DEFAULT_RESULTS_PAGE = /congratulations|you('| a)re (pre-?)?approved|you('| a)re pre-?qualified|your offers? (is|are) (ready|below|here)|(choose|select) (a|your) card/i;
+/** Wording that means offers are showing. "If you're approved" and "see if you're..." are conditions, not results. */
+export const DEFAULT_RESULTS_PAGE = /congratulations|(?<!\bif )you(['’]| a)re (pre-?)?(approved|qualified)|your offers? (is|are) (ready|below|here)|(choose|select) (a|your) card/i;
 
 export interface PageField extends FieldInfo {
   pqId: string;
@@ -171,21 +172,22 @@ export function scanPage(cdp: Cdp): Promise<PageScan> {
 }
 
 /**
- * Waits for the page to change after clicking Next, then for it to finish
- * rendering (its fields unchanged across consecutive checks). False if it stays put.
+ * Waits until the page differs from `previous` (if given) and has finished
+ * rendering: its fields unchanged across consecutive checks. Returns false if
+ * it never moved off `previous`.
  */
-async function waitForNewPage(cdp: Cdp, signature: string, timeoutMs = 15_000): Promise<boolean> {
+async function waitForSettledPage(cdp: Cdp, previous: string | null, timeoutMs = 15_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
-  let last = signature;
+  let last = previous ?? (await scanPage(cdp)).signature;
   let stableFor = 0;
   while (Date.now() < deadline) {
     await cdp.sleep(250);
     const current = (await scanPage(cdp)).signature;
     stableFor = current === last ? stableFor + 1 : 0;
     last = current;
-    if (current !== signature && stableFor >= 2) return true;
+    if (current !== previous && stableFor >= 3) return true;
   }
-  return last !== signature;
+  return last !== previous;
 }
 
 const sel = (pqId: string) => `[data-pq-id="${pqId}"]`;
@@ -326,6 +328,79 @@ export function redactor(profile: Profile): (s: string) => string {
   return (s) => secrets.reduce((out, [key, re]) => out.replace(re, `<${key}>`), s);
 }
 
+/** Identifies a question across rescans: radio groups by group, other fields by name when they have one. */
+const fieldKey = (f: PageField) => f.group || (f.name ? `name:${f.control}:${f.name}` : f.pqId);
+
+function isAnswered(field: PageField, all: PageField[]): boolean {
+  if (field.group) return all.some((f) => f.group === field.group && f.checked);
+  return field.control === "checkbox" ? field.checked : field.value !== "";
+}
+
+/**
+ * Answers every recognised question on the current page, including ones that
+ * appear only after earlier answers (e.g. "Last name" after "First name", or
+ * city and ZIP after an address pick), rescanning until nothing new shows up.
+ * Unanswerable required questions are judged on the page's final state.
+ */
+async function fillPage(ctx: AdapterContext, redact: (s: string) => string): Promise<{
+  recognised: number;
+  filled: number;
+  unknown: string[];
+  fields: PageShape["fields"];
+}> {
+  const seen = new Set<string>();
+  const failed = new Set<string>();
+  const fields: PageShape["fields"] = [];
+  let recognised = 0;
+  let filled = 0;
+  let scan = await scanPage(ctx.cdp);
+  for (let round = 0; round < 6; round++) {
+    let acted = 0;
+    for (const field of scan.fields) {
+      const key = fieldKey(field);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const members = field.group ? scan.fields.filter((f) => f.group === field.group) : [field];
+      const { question, answer } = plan(field, ctx.profile);
+      fields.push({
+        control: field.control,
+        inputType: field.inputType,
+        label: redact(members.map((f) => f.label).join(" / ")),
+        question: redact(field.question),
+        name: field.name,
+        required: field.required,
+        combobox: field.combobox,
+        options: field.control === "select" ? field.options.map((o) => o.text) : undefined,
+        matched: question,
+      });
+      if (!question || !answer || answer.kind === "leave") continue;
+      recognised++;
+      acted++;
+      if (await applyAnswer(ctx, field, scan.fields, answer)) filled++;
+      else {
+        ctx.log(`Couldn't answer "${fieldName(field)}" from your profile`);
+        failed.add(key);
+      }
+    }
+    if (!acted) break;
+    await waitForSettledPage(ctx.cdp, null, 4000);
+    scan = await scanPage(ctx.cdp);
+  }
+
+  const unknown: string[] = [];
+  const judged = new Set<string>();
+  for (const field of scan.fields) {
+    const key = fieldKey(field);
+    if (judged.has(key)) continue;
+    judged.add(key);
+    const answered = isAnswered(field, scan.fields);
+    const { question, answer } = plan(field, ctx.profile);
+    const known = question !== null && answer !== null;
+    if (failed.has(key) ? field.required || !answered : !known && field.required && !answered) unknown.push(fieldName(field));
+  }
+  return { recognised, filled, unknown, fields };
+}
+
 /**
  * Walks a multi-step form: answers recognised questions from the profile,
  * hands unknown required ones to the user, and clicks only `rules.next`
@@ -338,54 +413,23 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
   let page = 1;
   /** The page the user last worked on during a hand-off: it may be advanced even if nothing was recognised. */
   let handedOff: string | null = null;
+  // Sites keep rendering after their first content appears; read the form once it is complete.
+  await waitForSettledPage(ctx.cdp, null, 10_000);
 
   // Each pass either advances a page or waits on the user, so bound passes rather than pages.
   for (let pass = 1; pass <= (rules.maxSteps ?? 15) * 2; pass++) {
     await handOffIfBlocked(ctx);
-    const scan = await scanPage(ctx.cdp);
+    let scan = await scanPage(ctx.cdp);
     if (resultsPage.test(scan.text)) {
       ctx.log(`Page ${page}: results are showing, stopping here`);
       return "results-page";
     }
+    const { recognised, filled, unknown, fields } = await fillPage(ctx, redact);
+    // Answers can reveal more questions and buttons, so judge the page as it is now.
+    scan = await scanPage(ctx.cdp);
+    const shape: PageShape = { page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) };
     const next = scan.buttons.find((b) => rules.next.test(b.text));
     const final = !next && scan.buttons.some((b) => rules.submit.test(b.text));
-
-    const unknown: string[] = [];
-    const shape: PageShape = { page, url: scan.url, fields: [], buttons: scan.buttons.map((b) => redact(b.text)) };
-    let recognised = 0;
-    let filled = 0;
-    const seenGroups = new Set<string>();
-    for (const field of scan.fields) {
-      const members = field.group ? scan.fields.filter((f) => f.group === field.group) : [field];
-      if (field.group) {
-        if (seenGroups.has(field.group)) continue;
-        seenGroups.add(field.group);
-      }
-      const answered = field.group ? members.some((f) => f.checked) : field.control === "checkbox" ? field.checked : field.value !== "";
-      const { question, answer } = plan(field, ctx.profile);
-      shape.fields.push({
-        control: field.control,
-        inputType: field.inputType,
-        label: redact(members.map((f) => f.label).join(" / ")),
-        question: redact(field.question),
-        name: field.name,
-        required: field.required,
-        combobox: field.combobox,
-        options: field.control === "select" ? field.options.map((o) => o.text) : undefined,
-        matched: question,
-      });
-      if (!question || !answer) {
-        if (field.required && !answered) unknown.push(fieldName(field));
-        continue;
-      }
-      if (answer.kind === "leave") continue;
-      recognised++;
-      if (await applyAnswer(ctx, field, scan.fields, answer)) filled++;
-      else {
-        ctx.log(`Couldn't answer "${fieldName(field)}" from your profile`);
-        if (field.required || !answered) unknown.push(fieldName(field));
-      }
-    }
     ctx.recordPage?.(shape);
     ctx.log(`Page ${page}: filled ${filled} of ${recognised} recognised question${recognised === 1 ? "" : "s"}`);
 
@@ -413,7 +457,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       continue;
     }
     await ctx.cdp.click(sel(advance.pqId));
-    if (await waitForNewPage(ctx.cdp, scan.signature)) {
+    if (await waitForSettledPage(ctx.cdp, scan.signature)) {
       page++;
     } else {
       await ctx.handOff("The site didn't move on. Fix anything it highlighted, then click Continue.");

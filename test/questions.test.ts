@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { classify, plan, type Control, type FieldInfo } from "../src/main/adapters/questions";
+import { DEFAULT_RESULTS_PAGE } from "../src/main/adapters/stepFiller";
 import { testProfile } from "./profile";
 
 function field(control: Control, label: string, question = "", inputType = control === "text" ? "text" : control): FieldInfo {
@@ -172,5 +173,23 @@ for (const { street, city, suggestions, pick } of ADDRESS_CASES) {
     assert.equal(answer.text, street.split(",")[0]);
     const chosen = (answer.pick ?? []).map((re) => suggestions.find((s) => re.test(s))).find(Boolean) ?? null;
     assert.equal(chosen, pick);
+  });
+}
+
+const RESULTS_WORDING: Array<[string, boolean]> = [
+  ["Congratulations! You're pre-approved for these cards", true],
+  ["You’re approved for the Quicksilver card", true],
+  ["You are prequalified", true],
+  ["Your offers are ready", true],
+  ["Choose your card", true],
+  ["Discover is part of Capital One. If you're approved, you'll manage your account using the Capital One website", false],
+  ["See if you’re pre-approved", false],
+  ["See if you'll be approved for card offers in as little as 90 seconds", false],
+  ["Accept your card, knowing you'll be approved", false],
+];
+
+for (const [text, expected] of RESULTS_WORDING) {
+  test(`results page wording: ${JSON.stringify(text)} -> ${expected}`, () => {
+    assert.equal(DEFAULT_RESULTS_PAGE.test(text), expected);
   });
 }
