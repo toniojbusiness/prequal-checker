@@ -23,11 +23,15 @@ export async function requireSoftPullDisclosure(cdp: Cdp, adapter: Adapter, time
  */
 const BLOCKER_PROBE = `(() => {
   ${DEEP}
-  const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; };
+  // A page can patch getBoundingClientRect to return nothing for frames (Bath & Body Works').
+  const shown = el => { const r = el.getBoundingClientRect(); return !!r && r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; };
   // Nor does an invisible reCAPTCHA's badge (Avant's, size=invisible): a challenge it raises
   // opens in a separate frame, which counts.
   const frames = deepAll("iframe").filter(shown).map(f => f.src).filter(src => !/[?&]size=invisible(&|$)/.test(src)).join(" ");
   if (/recaptcha|hcaptcha|arkoselabs|funcaptcha|captcha/i.test(frames)) return "a CAPTCHA";
+  // Bot checks drawn without a CAPTCHA frame (Bath & Body Works' "Press & Hold to confirm you are
+  // a human (and not a bot)"), which replace the page.
+  if (/\\bpress (&|and) hold\\b|\\b(confirm|verify) (that )?you('| a)re (a )?human\\b/i.test(document.body?.innerText ?? "")) return "a bot check";
   if (deepOne('input[autocomplete="one-time-code"]')) return "a verification code";
   // Code boxes the site doesn't mark up as such (Upgrade's "passcode", one box per digit).
   const codeBox = /passcode|one.?time|\\botp\\b|verification.?code/i;

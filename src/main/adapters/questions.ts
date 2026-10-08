@@ -250,7 +250,8 @@ export const QUESTIONS: Question[] = [
   {
     id: "termsAgreement",
     // Bank of America: "I have read and consent to these terms."
-    ask: [/\b(read|reviewed),? (and|&) (agree|accept|consent)\b/, /\bi (agree|accept)\b.{0,20}\b(terms|conditions|above|disclosures?)\b/],
+    // Bath & Body Works labels its terms box only "Join My Bath & Body Works Rewards.", but names it "tac".
+    ask: [/\b(read|reviewed),? (and|&) (agree|accept|consent)\b/, /\bi (agree|accept)\b.{0,20}\b(terms|conditions|above|disclosures?)\b/, /\| (tac|terms)( \||$)/],
     controls: CHECKBOX,
     answer: () => null,
   },
@@ -342,11 +343,11 @@ export const QUESTIONS: Question[] = [
   },
   // A birthday asked in parts: Sephora's Month and Day dropdowns (autocomplete "bday-month" and
   // "bday-day"), Royal Caribbean's "Month" and "Day" dropdowns and "Year" box under one "Date of
-  // birth" label, OneMain's boxes named "date[applicant[birth_date][month]]". Before
-  // "dateOfBirth", which would type the whole date.
+  // birth" label, OneMain's boxes named "date[applicant[birth_date][month]]", Bath & Body Works'
+  // dropdowns named "birthday--month". Before "dateOfBirth", which would type the whole date.
   {
     id: "birthMonth",
-    ask: [/bday-month/, /\bbirth(day|date)? month\b/, /\bmonth of birth\b/, /^(month|mm)\b.*\b(birth|dob)/, /\b(birth|dob)[ _-]?month\b/, /^month\s*(\||$).*birth/, /birth([\s_]?date)?[\s_\-[\]]+month\b/],
+    ask: [/bday-month/, /\bbirth(day|date)? month\b/, /\bmonth of birth\b/, /^(month|mm)\b.*\b(birth|dob)/, /\b(birth|dob)[ _-]?month\b/, /^month\s*(\||$).*birth/, /birth(day|[\s_]?date)?[\s_\-[\]]+month\b/],
     controls: TEXT_OR_CHOICE,
     answer: (p, f) => {
       const month = Number(p.dateOfBirth.slice(5, 7));
@@ -357,7 +358,7 @@ export const QUESTIONS: Question[] = [
   },
   {
     id: "birthDay",
-    ask: [/bday-day/, /\bbirth(day|date)? day\b/, /\bday of birth\b/, /^(day|dd)\b.*\b(birth|dob)/, /\b(birth|dob)[ _-]day\b/, /\bdob_?day\b/, /^day\s*(\||$).*birth/, /birth([\s_]?date)?[\s_\-[\]]+day\b/],
+    ask: [/bday-day/, /\bbirth(day|date)? day\b/, /\bday of birth\b/, /^(day|dd)\b.*\b(birth|dob)/, /\b(birth|dob)[ _-]day\b/, /\bdob_?day\b/, /^day\s*(\||$).*birth/, /birth(day|[\s_]?date)?[\s_\-[\]]+day\b/],
     controls: TEXT_OR_CHOICE,
     answer: (p, f) => {
       const day = Number(p.dateOfBirth.slice(8, 10));
@@ -366,7 +367,7 @@ export const QUESTIONS: Question[] = [
   },
   {
     id: "birthYear",
-    ask: [/bday-year/, /\bbirth(day|date)? year\b/, /\byear of birth\b/, /^(year|yyyy|yy)\b.*\b(birth|dob)/, /\b(birth|dob)[ _-]?year\b/, /^year\s*(\||$).*birth/, /birth([\s_]?date)?[\s_\-[\]]+year\b/],
+    ask: [/bday-year/, /\bbirth(day|date)? year\b/, /\byear of birth\b/, /^(year|yyyy|yy)\b.*\b(birth|dob)/, /\b(birth|dob)[ _-]?year\b/, /^year\s*(\||$).*birth/, /birth(day|[\s_]?date)?[\s_\-[\]]+year\b/],
     controls: TEXT_OR_CHOICE,
     answer: (p, f) => {
       const year = p.dateOfBirth.slice(0, 4);
