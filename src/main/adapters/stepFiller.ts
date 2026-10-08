@@ -150,12 +150,22 @@ const SCAN = `(() => {
     .filter(el => isNative(el) || !el.querySelector("input:not([type=hidden])"))
     .filter(reachable);
 
+  // A box lying under another one is out of a person's reach: Nordstrom's email-first sign-in
+  // tucks a password box for password managers beneath its email box.
+  const coveredByField = el => {
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return false;
+    const top = deepFromPoint(x, y);
+    return !!top && top !== el && top.matches("input, select, textarea") && !deepContains(el, top);
+  };
   const fields = [];
   for (const el of all) {
     const control = controlOf(el);
     const label = labelEl(el);
     const toggle = control === "radio" || control === "checkbox";
     if (!shown(el) && !(toggle && shown(label))) continue;
+    if (control === "text" && coveredByField(el)) continue;
     const r = el.getBoundingClientRect();
     const clickEl = toggle && (r.width < 8 || r.height < 8 || !shown(el)) && shown(label) ? label : el;
     const groupEl = el.closest("[role=radiogroup]");
