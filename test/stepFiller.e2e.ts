@@ -146,6 +146,45 @@ app.whenReady().then(async () => {
     assert.deepEqual(handOffs, []);
   });
 
+  await check("handles a Carvana-style step: lookup list stays open and State only takes the keyboard", async () => {
+    // Carvana (observed live): the address list stays open after a pick, City/ZIP fill but
+    // State does not, and State is an ARIA dropdown that ignores mouse clicks on options.
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <label for="a">Home address</label><input id="a" name="address.street" role="combobox" aria-autocomplete="list" aria-controls="list">
+      <div id="list" role="listbox"></div>
+      <label for="c">City</label><input id="c" name="address.city"><label for="z">ZIP code</label><input id="z" name="address.zip">
+      <div id="state-label" hidden>State</div>
+      <div id="st" role="combobox" tabindex="0" aria-labelledby="state-label" aria-controls="st-pop" aria-expanded="false"><span class="placeholder">State</span></div>
+      <div id="st-pop" role="listbox" hidden></div>
+      <button id="next" disabled>Next</button><button>Get my terms</button>
+      <script>
+        const states = ["AL", "AK", "OR", "WA", "WY"];
+        let active = -1;
+        a.addEventListener("keyup", () => {
+          list.innerHTML = a.value.length < 3 ? "" : '<div role="option">' + a.value + ', Seattle, WA 98101</div>';
+          list.firstChild?.addEventListener("click", () => { c.value = "Seattle"; z.value = "98101"; check(); });
+        });
+        const render = () => {
+          st.setAttribute("aria-expanded", String(!st.hidden && !document.getElementById("st-pop").hidden));
+          document.getElementById("st-pop").innerHTML = states.map((s, i) => '<div role="option" id="o' + i + '">' + s + '</div>').join("");
+          st.setAttribute("aria-activedescendant", active >= 0 ? "o" + active : "");
+        };
+        st.addEventListener("click", () => { const pop = document.getElementById("st-pop"); pop.hidden = !pop.hidden; render(); });
+        st.addEventListener("keydown", (e) => {
+          const pop = document.getElementById("st-pop");
+          if (e.key === "ArrowDown") { pop.hidden = false; active = Math.min(active + 1, states.length - 1); render(); }
+          if (e.key === "Enter" && active >= 0) { st.innerHTML = "<span>" + states[active] + "</span>"; pop.hidden = true; render(); check(); }
+        });
+        const check = () => { next.disabled = !(c.value && z.value && !st.querySelector(".placeholder")); };
+        next.addEventListener("click", () => { document.body.innerHTML = "<p>Review</p><button>Get my terms</button>"; window.advanced = true; });
+      </script>`));
+    handOffs.length = 0;
+    const carvanaRules = { ...RULES, submit: /get (my )?terms/i };
+    assert.equal(await fillSteps({ ...ctx, profile: { ...testProfile, addressLine2: "" } }, carvanaRules), "final-step");
+    assert.deepEqual(handOffs, []);
+    assert.equal(await cdp.evaluate<boolean>("!!window.advanced"), true);
+  });
+
   const site = { name: "Test bank", softPullPhrases: ["no harm to your credit score"] } as Adapter;
   await check("waits for a disclosure that renders after load", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<div id="root"></div>

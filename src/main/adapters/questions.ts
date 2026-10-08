@@ -104,7 +104,8 @@ function addressSuggestionRanking(street: string, city: string): RegExp[] {
       return spellings ? `(?:${spellings.join("|")})\\.?` : escape(w);
     })
     .join("\\s+");
-  const town = escape(city);
+  // Spacing in city names varies by site ("McLean" vs "Mc Lean").
+  const town = [...city.replace(/\s+/g, "")].map(escape).join("\\s*");
   return [new RegExp(`^${pattern}[\\s,]+${town}\\b`, "i"), new RegExp(`^${pattern}\\b.*\\b${town}\\b`, "i")];
 }
 

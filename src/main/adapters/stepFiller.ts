@@ -35,6 +35,8 @@ export interface PageField extends FieldInfo {
   group: string;
   name: string;
   combobox: boolean;
+  /** A dropdown built from ARIA roles rather than a <select>: options exist only once opened. */
+  custom: boolean;
   value: string;
   checked: boolean;
   required: boolean;
@@ -86,13 +88,13 @@ const SCAN = `(() => {
   };
   const controlOf = el => {
     const role = el.getAttribute("role");
-    if (el.tagName === "SELECT") return "select";
+    if (el.tagName === "SELECT" || (role === "combobox" && !isNative(el))) return "select";
     if (el.type === "radio" || role === "radio") return "radio";
     if (el.type === "checkbox" || role === "checkbox" || role === "switch") return "checkbox";
     return "text";
   };
   const skipTypes = ["hidden", "submit", "button", "reset", "image", "file"];
-  const all = [...document.querySelectorAll("input, select, textarea, [role=radio], [role=checkbox], [role=switch]")]
+  const all = [...document.querySelectorAll("input, select, textarea, [role=radio], [role=checkbox], [role=switch], [role=combobox]:not(input)")]
     .filter(el => !skipTypes.includes(el.type) && !el.disabled && el.getAttribute("aria-disabled") !== "true")
     // An ARIA widget wrapping a native input is the same control.
     .filter(el => isNative(el) || !el.querySelector("input"));
@@ -112,8 +114,11 @@ const SCAN = `(() => {
       label: labelOf(el),
       group: control !== "radio" ? "" : (isNative(el) && el.name) ? "name:" + el.name : "grp:" + tag(groupEl || el.parentElement),
       name: el.name || el.id || "",
-      combobox: el.getAttribute("role") === "combobox" || el.hasAttribute("aria-autocomplete") || el.hasAttribute("list"),
-      value: isNative(el) && !toggle ? el.value : "",
+      combobox: isNative(el) && (el.getAttribute("role") === "combobox" || el.hasAttribute("aria-autocomplete") || el.hasAttribute("list")),
+      custom: control === "select" && !isNative(el),
+      // A custom dropdown shows its choice as text; a placeholder or its own label means unanswered.
+      value: isNative(el) ? (toggle ? "" : el.value)
+        : control === "select" && !el.querySelector('[class*="placeholder" i]') ? textOf(el).replace(labelOf(el), "").trim() : "",
       checked: el.checked === true || el.getAttribute("aria-checked") === "true",
       required: el.required || el.getAttribute("aria-required") === "true" || !!el.closest("[aria-required=true]"),
       options: el.tagName === "SELECT" ? [...el.options].map(o => ({ value: o.value, text: o.text.trim() })) : [],
@@ -225,6 +230,7 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       if (!field.checked) await cdp.click(sel(field.clickId));
       return isChecked(cdp, field.pqId);
     case "text": {
+      if (field.custom) return pickCustomOption(ctx, field, (t) => t.toLowerCase() === answer.text.toLowerCase());
       if (field.control === "select") {
         const want = answer.text.toLowerCase();
         const option = field.options.find((o) => o.value.toLowerCase() === want || o.text.toLowerCase() === want);
@@ -239,6 +245,7 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       return alreadyFilled(await readValue(cdp, field.pqId), answer.text);
     }
     case "choice": {
+      if (field.custom) return pickCustomOption(ctx, field, (t) => answer.option.test(t));
       if (field.control === "select") {
         const option = field.options.find((o) => o.value !== "" && (answer.option.test(o.text) || answer.option.test(o.value)));
         if (!option) return false;
@@ -298,30 +305,84 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
     if (match) {
       await cdp.click(sel(match.pqId));
       ctx.log(`${field.label}: picked suggestion ${suggestions.indexOf(match) + 1} of ${suggestions.length}`);
-      // The pick took when the field shows the suggestion or the site's expanded address
-      // (Capital One, often a moment later), or when the list has closed with exactly what
-      // we typed still in place (Discover keeps the street and moves city/ZIP to own fields).
+      // The click is known to have landed on the suggestion (clicks are hit-tested). It took
+      // when the field shows the suggestion or the site's expanded address (Capital One, often
+      // a moment later), or still holds exactly what we typed: Discover and Carvana keep the
+      // street and move city/ZIP to their own fields, and Carvana leaves the list open.
       const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
       const typed = squash(text);
-      const settled = Date.now() + 5000;
-      let closedSince: number | null = null;
-      while (Date.now() < settled) {
+      const settled = Date.now() + 1500;
+      let took = false;
+      while (Date.now() < settled && !took) {
         const value = squash(await readValue(cdp, field.pqId));
-        if (value === squash(match.text) || (value !== typed && value !== "")) return true;
-        const listOpen = (await cdp.evaluate<unknown[]>(SUGGESTIONS(key, input))).length > 0;
-        if (value === typed && !listOpen) {
-          closedSince ??= Date.now();
-          // Leave time for a site to expand the address before settling for the street.
-          if (Date.now() - closedSince >= 1500) return true;
-        } else {
-          closedSince = null;
-        }
-        await cdp.sleep(250);
+        took = value === squash(match.text) || (value !== typed && value !== "");
+        if (!took) await cdp.sleep(250);
       }
-      return false;
+      took ||= squash(await readValue(cdp, field.pqId)) === typed;
+      // Leave the field so a list left open (Carvana) can't swallow the next click.
+      await cdp.evaluate(`document.querySelector(${JSON.stringify(input)})?.blur()`);
+      return took;
     }
   }
   ctx.log(`${field.label}: none of ${suggestions.length} suggestions matched your profile`);
+  return false;
+}
+
+/**
+ * Answers a custom (ARIA) dropdown: opens it, picks the option whose text
+ * matches, and checks the dropdown now shows it. Clicks the option first; some
+ * dropdowns (Carvana's) only take a choice from the keyboard, so it then moves
+ * the highlight with the arrow keys and presses Enter. Never guesses.
+ */
+async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: (text: string) => boolean): Promise<boolean> {
+  const { cdp } = ctx;
+  const box = sel(field.pqId);
+  if (field.value && matches(field.value)) return true;
+  const listOptions = `(() => {
+    const box = document.querySelector(${JSON.stringify(box)});
+    const popup = box && document.getElementById(box.getAttribute("aria-controls") || "");
+    return [...(popup || document).querySelectorAll('[role="option"]')]
+      .filter(el => el.getClientRects().length > 0)
+      .map(el => ({ pqId: (el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10)), text: el.innerText.trim() }));
+  })()`;
+  let options: Array<{ pqId: string; text: string }> = [];
+  // A first click can be spent closing some other open list, so try opening twice.
+  for (let attempt = 0; attempt < 2 && !options.length; attempt++) {
+    await cdp.click(box);
+    const deadline = Date.now() + 2500;
+    while (Date.now() < deadline && !options.length) {
+      await cdp.sleep(200);
+      options = await cdp.evaluate(listOptions);
+    }
+  }
+  const option = options.find((o) => matches(o.text));
+  if (!option) {
+    await cdp.click(box); // close it again
+    return false;
+  }
+  const shows = async () => (await cdp.evaluate<string>(`document.querySelector(${JSON.stringify(box)})?.innerText ?? ""`)).includes(option.text);
+  await cdp.click(sel(option.pqId));
+  await cdp.sleep(300);
+  if (await shows()) return true;
+
+  await cdp.evaluate(`document.querySelector(${JSON.stringify(box)})?.focus()`);
+  await cdp.press("ArrowDown");
+  const highlighted = `(() => {
+    const box = document.querySelector(${JSON.stringify(box)});
+    const active = document.getElementById(box?.getAttribute("aria-activedescendant") || "") || document.activeElement;
+    return active?.getAttribute("role") === "option" ? active.innerText.trim() : null;
+  })()`;
+  for (let step = 0; step <= options.length + 1; step++) {
+    await cdp.sleep(60);
+    const current = await cdp.evaluate<string | null>(highlighted);
+    if (current !== null && matches(current)) {
+      await cdp.press("Enter");
+      await cdp.sleep(300);
+      return shows();
+    }
+    await cdp.press("ArrowDown");
+  }
+  await cdp.click(box); // close it; Escape could close the whole dialog the form lives in
   return false;
 }
 

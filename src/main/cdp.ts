@@ -119,6 +119,14 @@ export class Cdp {
     }
   }
 
+  /** Presses a non-character key (e.g. "ArrowDown", "Enter") on whatever has focus. */
+  async press(key: keyof typeof KEY_CODES): Promise<void> {
+    this.signal.throwIfAborted();
+    const windowsVirtualKeyCode = KEY_CODES[key];
+    await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, windowsVirtualKeyCode });
+    await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode });
+  }
+
   /** Picks a native <select> option by value or visible label (case-insensitive). */
   async select(selector: string, valueOrLabel: string): Promise<void> {
     await this.waitFor(selector);
@@ -155,6 +163,8 @@ export class Cdp {
     });
   }
 }
+
+const KEY_CODES = { Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38 } as const;
 
 /** Page-side expression returning the first visible element matching `selector`, or null. */
 function visibleQuery(selector: string): string {
