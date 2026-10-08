@@ -932,6 +932,33 @@ app.whenReady().then(async () => {
     assert.deepEqual(await cdp.evaluate("({ created: window.created, terms: terms.checked })"), { created: 0, terms: false });
   });
 
+  await check("fills only an open modal dialog, not the page behind it (Sephora)", async () => {
+    // Sephora (observed live): the sign-up dialog opens over a page whose footer has its own
+    // "Sign up for emails" box and button. Citi keeps 1x1 aria-hidden "dialogs" as focus traps.
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <footer><label for="news">Sign up for emails</label><input id="news" name="newsletterEmail" type="email" required><button>Sign Up</button></footer>
+      <div role="dialog" aria-modal="true" aria-hidden="true" tabindex="-1" style="width:1px;height:1px"></div>
+      <div role="dialog" aria-modal="true" style="position:fixed;inset:40px;background:#fff">${SIGNUP_FORM}</div>
+      <div role="dialog" aria-modal="true" aria-hidden="true" tabindex="-1" style="width:1px;height:1px"></div>`));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, { ...SIGNUP_RULES, submit: /^(create account|sign up)$/i }), "final-step");
+    assert.deepEqual(reasons, []);
+    assert.deepEqual(await cdp.evaluate("({ news: news.value, em: em.value, created: window.created })"), { news: "", em: "test@example.com", created: 0 });
+  });
+
+  await check("hands a refused sign-up back to the user instead of calling it sent", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
+      'f.addEventListener("submit", () => { window.created++;',
+      'f.addEventListener("submit", () => { window.created++; em.setAttribute("aria-invalid", "true"); return;',
+    )));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+    assert.equal(await cdp.evaluate("window.created"), 1);
+    assert.deepEqual(reasons, [`The site hasn't created the account yet. Fix anything it highlighted and click "Create Account" in the panel yourself, then click Continue.`]);
+  });
+
   await check("hands a sign-up's required question to the user, then creates the account", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
       '<button id="create">',

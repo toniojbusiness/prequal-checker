@@ -124,13 +124,24 @@ const SCAN = `(() => {
     return "text";
   };
   const skipTypes = ["hidden", "submit", "button", "reset", "image", "file"];
+  // An open modal dialog is all the user can reach, so only its fields and buttons count
+  // (Sephora's sign-up opens over a page with a newsletter box of its own). Not an empty or
+  // hidden one: Citi keeps a 1x1 aria-hidden "dialog" as a focus trap on every page.
+  const modal = deepAll("dialog, [aria-modal=true]")
+    .filter(el => (el.matches(":modal") || el.getAttribute("aria-modal") === "true") && shown(el)
+      && !el.closest("[aria-hidden=true]")
+      && el.getBoundingClientRect().width >= 50 && el.getBoundingClientRect().height >= 50
+      && deepAll("input, select, textarea, button, [role=button], [role=combobox]", el).some(shown))
+    .at(-1);
+  const reachable = el => !modal || deepContains(modal, el);
   // Toggle buttons in a radiogroup (Carvana's "simple-select" tiles) behave as radios.
   const all = deepAll("input, select, textarea, [role=radio], [role=checkbox], [role=switch], [role=combobox]:not(input), button[aria-haspopup=listbox], [role=radiogroup] [aria-pressed]")
     // Only inputs: a <button> can be a dropdown or an ARIA radio, whatever its type.
     .filter(el => !(el.tagName === "INPUT" && skipTypes.includes(el.type) && !isDropdown(el)) && !el.disabled && el.getAttribute("aria-disabled") !== "true")
     // An ARIA widget wrapping a native input is the same control. A hidden input inside only
     // carries its value to the form (Wells Fargo's consent checkbox): the widget is the control.
-    .filter(el => isNative(el) || !el.querySelector("input:not([type=hidden])"));
+    .filter(el => isNative(el) || !el.querySelector("input:not([type=hidden])"))
+    .filter(reachable);
 
   const fields = [];
   for (const el of all) {
@@ -206,7 +217,7 @@ const SCAN = `(() => {
 
   const buttons = deepAll("button, [role=button], input[type=submit], input[type=button]")
     // A dropdown is a field, and its text is the answer chosen.
-    .filter(el => shown(el) && !isDropdown(el))
+    .filter(el => shown(el) && !isDropdown(el) && reachable(el))
     .map(el => ({
       pqId: tag(el),
       // Web-component buttons (Chase's) repeat their text for screen readers: "Find my offers Find my offers".
@@ -837,7 +848,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     // that also shows the submit button (Upgrade creates the account on its final step) is
     // the final step instead: it is filled like any other and the user submits it.
     const passwordField = await ctx.cdp.evaluate<boolean>(`(() => { ${DEEP} return deepAll('input[type="password"]').some(el => el.getClientRects().length > 0 && !/ssn|social|tax/i.test(el.name + el.id + (el.labels?.[0]?.innerText ?? ""))); })()`);
-    if (!next && !submitShowing && handedOff !== scan.signature && (passwordField || scan.buttons.some((b) => ACCOUNT_WALL.test(b.text)))) {
+    if (!rules.signUp && !next && !submitShowing && handedOff !== scan.signature && (passwordField || scan.buttons.some((b) => ACCOUNT_WALL.test(b.text)))) {
       ctx.recordPage?.({ page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) });
       const proceed = rules.account && ctx.profile.accountPassword && !unknown.length ? scan.buttons.find((b) => rules.account!.test(b.text)) : undefined;
       if (proceed && (!proceed.disabled || (await waitForEnabled(ctx.cdp, proceed.pqId)))) {
@@ -876,6 +887,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       ctx.log(`Page ${page}: everything is filled, clicking "${create.text}"`);
       await ctx.cdp.click(sel(create.pqId));
       await waitForSettledPage(ctx.cdp, scan.signature);
+      // Sites often challenge the click itself (a CAPTCHA or a code), or refuse it with an error.
+      await handOffIfBlocked(ctx);
+      const after = await scanPage(ctx.cdp);
+      if (after.signature === scan.signature && after.buttons.some((b) => rules.submit.test(b.text))) {
+        await ctx.handOff(`The site hasn't created the account yet. Fix anything it highlighted and click "${create.text}" in the panel yourself, then click Continue.`);
+      }
       return "submitted";
     }
     if (final) {
@@ -901,7 +918,9 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       return "unrecognized-page";
     }
     if (!advance) {
-      await ctx.handOff("I can't find a Next button on this page. Move to the next page yourself, then click Continue.");
+      await ctx.handOff(rules.signUp
+        ? "I can't find the button that continues or creates the account on this page. Move on yourself, then click Continue."
+        : "I can't find a Next button on this page. Move to the next page yourself, then click Continue.");
       handedOff = scan.signature;
       continue;
     }
