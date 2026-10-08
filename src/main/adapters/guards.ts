@@ -14,9 +14,14 @@ export async function requireSoftPullDisclosure(cdp: Cdp, adapter: Adapter, time
   }
 }
 
-/** Page-side check for CAPTCHAs and one-time-code prompts that a person has to handle. */
+/**
+ * Page-side check for CAPTCHAs and one-time-code prompts that a person has to handle.
+ * Only CAPTCHA frames on screen count: sites such as Citi load an unrendered reCAPTCHA
+ * frame on every page for background scoring, which asks nothing of the user.
+ */
 const BLOCKER_PROBE = `(() => {
-  const frames = [...document.querySelectorAll("iframe")].map(f => f.src).join(" ");
+  const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; };
+  const frames = [...document.querySelectorAll("iframe")].filter(shown).map(f => f.src).join(" ");
   if (/recaptcha|hcaptcha|arkoselabs|funcaptcha|captcha/i.test(frames)) return "a CAPTCHA";
   if (document.querySelector('input[autocomplete="one-time-code"]')) return "a verification code";
   return "";

@@ -3,7 +3,8 @@ import { app, BrowserWindow } from "electron";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { requireSoftPullDisclosure } from "../src/main/adapters/guards";
+import { handOffIfBlocked, requireSoftPullDisclosure } from "../src/main/adapters/guards";
+import { homeDepot } from "../src/main/adapters/homeDepot";
 import type { Adapter } from "../src/main/adapters/types";
 import { fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
 import type { AdapterContext } from "../src/main/adapters/types";
@@ -138,6 +139,48 @@ app.whenReady().then(async () => {
     const discoverRules = { ...RULES, next: /^(next|continue)$/i };
     assert.equal(await fillSteps({ ...ctx, profile: { ...testProfile, addressLine2: "" } }, discoverRules), "final-step");
     assert.deepEqual(handOffs, []);
+  });
+
+  await check("walks a Home Depot-style flow and stops at Check if I Prequalify", async () => {
+    // Step 1 as observed live; the review and terms pages as the site's own code lays them out.
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <p>See if you pre-qualify. This will not impact your credit score.</p>
+      <div id="page"><button onclick="show(1)">Continue</button></div>
+      <script>
+        const pages = [
+          "",
+          '<p>Step 1 of 4</p><label for="f">First Name</label><input id="f" name="cui_first_name" autocomplete="given-name" required>' +
+            '<label for="m">Middle Initial (Optional)</label><input id="m" name="cui_middle_initial" autocomplete="additional-name">' +
+            '<label for="l">Last Name</label><input id="l" name="cui_last_name" autocomplete="family-name" required>' +
+            '<p>Clicking "Continue" will not impact your credit score.</p><button onclick="show(2)">Continue</button>',
+          '<h2>Review</h2><button>Edit</button><button>Save for Later</button><button onclick="show(3)">Continue to Terms</button>',
+          '<label><input type="checkbox" id="agree" required> I have read and agree to the Terms and Conditions</label>' +
+            '<button>Review My Info</button><button id="go" onclick="window.submitted = true">Check if I Prequalify</button>',
+        ];
+        const show = (n) => (document.getElementById("page").innerHTML = pages[n]);
+      </script>`));
+    const reasons: string[] = [];
+    const hdCtx = { ...ctx, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await homeDepot.fill(hdCtx), "final-step");
+    assert.equal(await cdp.evaluate<boolean>("!!window.submitted"), false);
+    assert.equal(await cdp.evaluate<boolean>("agree.checked"), false);
+    assert.deepEqual(reasons, ["Please fill: I have read and agree to the Terms and Conditions. Then click Continue."]);
+  });
+
+  await check("ignores an unrendered CAPTCHA frame but hands off a visible one", async () => {
+    // Citi loads a zero-size reCAPTCHA frame on every page for background scoring.
+    const page = (style: string) => "data:text/html," + encodeURIComponent(`<p>Form</p><iframe style="${style}" src="data:text/html,recaptcha"></iframe>`);
+    const reasons: string[] = [];
+    const guardCtx = { ...ctx, handOff: async (reason: string) => void reasons.push(reason) };
+    for (const style of ["width:0;height:0;border:0", "display:none", "visibility:hidden"]) {
+      await cdp.goto(page(style));
+      await handOffIfBlocked(guardCtx);
+    }
+    assert.deepEqual(reasons, []);
+    await cdp.goto(page("width:304px;height:78px"));
+    await handOffIfBlocked(guardCtx);
+    assert.equal(reasons.length, 1);
+    assert.match(reasons[0] ?? "", /CAPTCHA/);
   });
 
   const site = { name: "Test bank", softPullPhrases: ["no harm to your credit score"] } as Adapter;
