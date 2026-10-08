@@ -301,7 +301,14 @@ export const QUESTIONS: Question[] = [
   {
     id: "termsAgreement",
     // Bank of America: "I have read and consent to these terms."
-    ask: [/\b(read|reviewed),? (and|&) (agree|accept|consent)\b/, /\bi (agree|accept)\b.{0,20}\b(terms|conditions|above|disclosures?)\b/],
+    // New Balance: "By checking the box, you are creating an account with New Balance and you
+    // agree to the Terms & Conditions and Privacy Policy." Not where the box also signs up for
+    // emails, texts or offers, which stay the user's choice.
+    ask: [
+      /\b(read|reviewed),? (and|&) (agree|accept|consent)\b/,
+      /\bi (agree|accept)\b.{0,20}\b(terms|conditions|above|disclosures?)\b/,
+      /^(?!.*\b(e-?mails?|texts?|sms|messages|marketing|promotion(al|s)?|offers|news(letters?)?)\b).*\byou (agree|accept) to (the|our|its|these)\b.{0,60}\b(terms|conditions)\b/,
+    ],
     controls: CHECKBOX,
     answer: (p) => (p.agreeToTerms === "yes" ? { kind: "check" } : null),
   },
@@ -431,7 +438,8 @@ export const QUESTIONS: Question[] = [
   },
   {
     id: "dateOfBirth",
-    ask: [/birth/, /\bdob\b/, /birthday/, /\bbday\b(?!-)/],
+    // Converse names its date box "dwfrm_profile_customer_dob".
+    ask: [/birth/, /(\b|_)dob\b/, /birthday/, /\bbday\b(?!-)/],
     controls: TEXT,
     answer: (p, f) => text(f.inputType === "date" ? p.dateOfBirth : formatDob(p.dateOfBirth)),
   },
