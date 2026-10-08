@@ -244,8 +244,21 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       if (field.control !== "text") return false;
       if (alreadyFilled(field.value, answer.text)) return true;
       if (field.combobox) return pickSuggestion(ctx, field, answer.text, answer.pick ?? []);
-      await cdp.fill(sel(field.pqId), answer.text);
-      return alreadyFilled(await readValue(cdp, field.pqId), answer.text);
+      // Masked fields (dates, phones, SSNs) often refuse pasted text, or add their own
+      // separators, so fall back to real key presses, then to the digits alone.
+      const attempts = [{ text: answer.text, keyByKey: false }, { text: answer.text, keyByKey: true }];
+      if (/\d/.test(answer.text) && /[^\d]/.test(answer.text)) attempts.push({ text: digits(answer.text), keyByKey: true });
+      let shown = "";
+      for (const attempt of attempts) {
+        await cdp.fill(sel(field.pqId), attempt.text, { keyByKey: attempt.keyByKey });
+        shown = await readValue(cdp, field.pqId);
+        if (alreadyFilled(shown, answer.text)) return true;
+      }
+      // Describe the mismatch by shape only (digits as 9, letters as a), never the values.
+      const shape = (v: string) => v.replace(/\d/g, "9").replace(/[a-z]/gi, "a");
+      const attrs = await cdp.evaluate<string>(`(el => ["type", "inputmode", "maxlength", "pattern", "placeholder"].map(a => el.getAttribute(a) && a + "=" + el.getAttribute(a)).filter(Boolean).join(" "))(document.querySelector(${JSON.stringify(sel(field.pqId))}))`);
+      ctx.log(`${field.label}: typed "${shape(answer.text)}" but the field shows "${shape(shown)}" (${attrs || "no input hints"})`);
+      return false;
     }
     case "choice": {
       if (field.custom) return pickCustomOption(ctx, field, (t) => answer.option.test(t));

@@ -277,6 +277,28 @@ app.whenReady().then(async () => {
     assert.deepEqual(handOffs, []);
   });
 
+  await check("types into a masked date field that ignores pasted text (Home Depot)", async () => {
+    // Home Depot's Date of Birth (observed live): pasted text leaves it empty; it takes
+    // key presses, digits only, and adds its own slashes.
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <label for="d">Date of Birth</label><input id="d" placeholder="MM/DD/YYYY" required>
+      <button>Check my eligibility</button>
+      <script>
+        let lastKey = "";
+        d.addEventListener("keydown", (e) => { lastKey = e.key; if (!/^\\d$/.test(e.key) && e.key !== "Backspace") e.preventDefault(); });
+        // Only text that a key press just produced gets in: pasted text is refused.
+        d.addEventListener("beforeinput", (e) => { if (e.inputType === "insertText" && e.data !== lastKey) e.preventDefault(); lastKey = ""; });
+        d.addEventListener("input", () => {
+          const v = d.value.replace(/\\D/g, "").slice(0, 8);
+          d.value = [v.slice(0, 2), v.slice(2, 4), v.slice(4)].filter(Boolean).join("/");
+        });
+      </script>`));
+    handOffs.length = 0;
+    assert.equal(await fillSteps(ctx, RULES), "final-step");
+    assert.equal(await cdp.evaluate<string>("d.value"), "01/15/1990");
+    assert.deepEqual(handOffs, []);
+  });
+
   const site = { name: "Test bank", softPullPhrases: ["no harm to your credit score"] } as Adapter;
   await check("waits for a disclosure that renders after load", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<div id="root"></div>

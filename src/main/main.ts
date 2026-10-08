@@ -72,6 +72,7 @@ function layout(): void {
 }
 
 function sendStatus(siteId: string, state: RunState, message: string): void {
+  if (testRun) console.log(`TEST ${siteId} ${state}: ${message}`);
   sidebar.webContents.send("run:status", { siteId, state, message });
 }
 
@@ -103,6 +104,24 @@ async function startRun(siteId: string): Promise<void> {
   void runSite(adapter, profile);
 }
 
+/**
+ * In `--test-run` mode a hand-off ends the run instead of waiting, so problems are
+ * reported rather than left for a person; status lines also go to stdout.
+ */
+const testRun = process.argv.includes("--test-run");
+
+/** Page-side: labels of fields the site flags as invalid, and its visible error messages. No values. */
+const SITE_COMPLAINTS = `(() => {
+  const shown = el => el.getClientRects().length > 0;
+  const textOf = el => (el.innerText || "").trim().replace(/\\s+/g, " ");
+  const labelOf = el => (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]')?.innerText) || el.getAttribute("aria-label") || el.name || el.id || "";
+  const invalid = [...document.querySelectorAll('[aria-invalid="true"]')].filter(shown).map(el => labelOf(el).trim());
+  const errors = [...document.querySelectorAll('[role=alert], [aria-live], [class*="error" i], [class*="invalid" i], [class*="helper" i]')]
+    .filter(el => shown(el) && !el.querySelector("input, select, textarea") && textOf(el).length > 3 && textOf(el).length < 200)
+    .map(textOf);
+  return { invalid: [...new Set(invalid)], errors: [...new Set(errors)].slice(0, 12) };
+})()`;
+
 async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
   const siteId = adapter.id;
   const run: NonNullable<typeof activeRun> = { controller: new AbortController(), resume: null };
@@ -120,6 +139,7 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
     log: (message) => status("running", message),
     handOff: async (reason) => {
       status("needs-user", reason);
+      if (testRun) throw new Error(`Needs you: ${reason}`);
       await new Promise<void>((resolve, reject) => {
         run.resume = resolve;
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
@@ -146,6 +166,10 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
     if (signal.aborted) status("cancelled", "Stopped");
     else status("failed", err instanceof Error ? err.message : String(err));
   } finally {
+    if (testRun) {
+      const complaints = await cdp.evaluate(SITE_COMPLAINTS).catch((err) => `unavailable (${err})`);
+      console.log(`TEST ${siteId} SITE SAYS ${JSON.stringify(complaints)}`);
+    }
     cdp.detach();
     activeRun = null;
   }
@@ -250,6 +274,22 @@ app.whenReady().then(async () => {
   const snapshotIndex = process.argv.indexOf("--snapshot");
   if (snapshotIndex !== -1) {
     await snapshotUi(process.argv[snapshotIndex + 1] ?? path.join(app.getPath("temp"), "prequal-snapshots"));
+    app.quit();
+    return;
+  }
+  if (testRun) {
+    // `--test-run <site>[,<site>...]`: runs each site with the saved profile, never submitting.
+    const ids = (process.argv[process.argv.indexOf("--test-run") + 1] ?? "").split(",").filter(Boolean);
+    await new Promise<void>((resolve) => sidebar.webContents.once("did-finish-load", () => resolve()));
+    for (const id of ids.length ? ids : adapters.map((a) => a.id)) {
+      try {
+        const stored = await loadProfile();
+        if (!stored) throw new Error("no saved profile");
+        await runSite(findAdapter(id), validateProfile(stored));
+      } catch (err) {
+        console.log(`TEST ${id} failed: ${err instanceof Error ? err.message : err}`);
+      }
+    }
     app.quit();
     return;
   }
