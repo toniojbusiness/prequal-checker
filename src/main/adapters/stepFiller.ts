@@ -107,7 +107,8 @@ const SCAN = `(() => {
   const skipTypes = ["hidden", "submit", "button", "reset", "image", "file"];
   // Toggle buttons in a radiogroup (Carvana's "simple-select" tiles) behave as radios.
   const all = [...document.querySelectorAll("input, select, textarea, [role=radio], [role=checkbox], [role=switch], [role=combobox]:not(input), [role=radiogroup] [aria-pressed]")]
-    .filter(el => !skipTypes.includes(el.type) && !el.disabled && el.getAttribute("aria-disabled") !== "true")
+    // A button can be a dropdown (Citi's State is a <button role="combobox">).
+    .filter(el => (!skipTypes.includes(el.type) || el.getAttribute("role") === "combobox") && !el.disabled && el.getAttribute("aria-disabled") !== "true")
     // An ARIA widget wrapping a native input is the same control.
     .filter(el => isNative(el) || !el.querySelector("input"));
 
@@ -128,11 +129,11 @@ const SCAN = `(() => {
       name: el.name || el.id || "",
       combobox: isNative(el) && (el.getAttribute("role") === "combobox" || el.hasAttribute("aria-autocomplete") || el.hasAttribute("list")),
       custom: control === "select" && !isNative(el),
-      // A custom dropdown shows its choice as text; a placeholder or its own label means unanswered.
+      // A custom dropdown shows its choice as text; a placeholder, prompt ("Choose One") or its own label means unanswered.
       value: isNative(el) ? (toggle ? "" : el.value)
-        : control === "select" && !el.querySelector('[class*="placeholder" i]') ? textOf(el).replace(labelOf(el), "").trim() : "",
+        : control === "select" && !el.querySelector('[class*="placeholder" i]') ? textOf(el).replace(labelOf(el), "").trim().replace(/^(choose|select|please select)( one| an? option)?\\W*$/i, "") : "",
       checked: el.checked === true || el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true",
-      required: el.required || el.getAttribute("aria-required") === "true" || !!el.closest("[aria-required=true]"),
+      required: el.required || el.hasAttribute("required") || el.getAttribute("aria-required") === "true" || !!el.closest("[aria-required=true]"),
       options: el.tagName === "SELECT" ? [...el.options].map(o => ({ value: o.value, text: o.text.trim() })) : [],
     });
   }
@@ -179,7 +180,8 @@ const SCAN = `(() => {
   for (const f of fields) delete f.el;
 
   const buttons = [...document.querySelectorAll("button, [role=button], input[type=submit], input[type=button]")]
-    .filter(el => shown(el))
+    // A dropdown built on a button is a field, and its text is the answer, not a button label.
+    .filter(el => shown(el) && el.getAttribute("role") !== "combobox")
     .map(el => ({
       pqId: tag(el),
       text: (textOf(el) || el.value || el.getAttribute("aria-label") || "").trim(),
@@ -488,7 +490,9 @@ async function pickByKeyboard(cdp: Cdp, input: string, re: Matcher): Promise<boo
 }
 
 function fieldName(field: PageField): string {
-  return (field.control === "radio" ? field.question : field.label) || field.name || "an unlabeled field";
+  const name = (field.control === "radio" ? field.question : field.label) || field.name || "an unlabeled field";
+  // Consent checkboxes are labelled by a whole paragraph (Citi's runs to 500 characters).
+  return name.length <= 100 ? name : `${name.slice(0, 100).replace(/\s+\S*$/, "")} (...)`;
 }
 
 /** Profile fields that identify the person; the multiple-choice answers do not. */
@@ -673,7 +677,11 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     ctx.log(`Page ${page}: filled ${filled} of ${recognised} recognised question${recognised === 1 ? "" : "s"}`);
 
     if (final) {
-      if (unknown.length) await ctx.handOff(`Please fill: ${unknown.join(", ")}. Then click Continue.`);
+      // A greyed-out submit is waiting on something: name the questions left to the user,
+      // even ones the page doesn't mark required (Citi's credit report authorization).
+      const blocked = scan.buttons.filter((b) => rules.submit.test(b.text)).every((b) => b.disabled);
+      const toFill = [...unknown, ...(blocked ? pending.filter((p) => !unknown.includes(p)) : [])];
+      if (toFill.length) await ctx.handOff(`Please fill: ${toFill.join(", ")}. Then click Continue.`);
       return "final-step";
     }
     if (unknown.length) {

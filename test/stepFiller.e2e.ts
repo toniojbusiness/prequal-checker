@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { handOffIfBlocked, requireSoftPullDisclosure } from "../src/main/adapters/guards";
+import { citi } from "../src/main/adapters/citi";
 import { homeDepot } from "../src/main/adapters/homeDepot";
 import type { Adapter } from "../src/main/adapters/types";
 import { fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
@@ -217,6 +218,53 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate<boolean>("!!window.submitted"), false);
     assert.equal(await cdp.evaluate<boolean>("agree.checked"), false);
     assert.deepEqual(reasons, ["Please fill: I have read and agree to the Terms and Conditions. Then click Continue."]);
+  });
+
+  await check("fills Citi's one-page form, picks State from a button dropdown, and leaves the credit report authorization to the user", async () => {
+    // Citi (observed live): one page; State is a <button role="combobox"> showing "Choose One";
+    // the authorization checkbox isn't marked required, but "See offers" stays greyed out until it
+    // is ticked. The site menu also has a "See If You're Pre-Qualified" button.
+    const states = ["Alabama", "Alaska", "Washington", "West Virginia"];
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <a role="button" href="#" onclick="window.menu = true">See If You’re Pre-Qualified</a>
+      <p>See if you’re pre-qualified for a Citi card with no impact to your credit score</p>
+      <form id="f" action="javascript:void(0)">
+        <label for="i0">First Name</label><input id="i0" name="cds-input-0" required>
+        <label for="i1">Last Name</label><input id="i1" name="cds-input-1" required>
+        <label for="em">Email</label><input id="em" name="email-input" required>
+        <label for="i2">Last 4 digits of SSN or ITIN</label><input id="i2" name="cds-input-2" type="tel" maxlength="4" required>
+        <label for="i3">Street Address</label><input id="i3" name="streetAddress" class="pac-target-input" autocomplete="off" required>
+        <label for="i4">Apt/Suite (optional)</label><input id="i4" name="cds-input-4">
+        <label for="i5">Zip Code</label><input id="i5" name="cds-input-5" type="tel" required>
+        <label for="i6">City</label><input id="i6" name="cds-input-6" required>
+        <label id="stateLabel" for="st">State</label>
+        <button type="button" id="st" role="combobox" aria-labelledby="stateLabel" aria-expanded="false" aria-controls="st-list" required><div>Choose One</div></button>
+        <ul id="st-list" role="listbox" hidden>${states.map((s) => `<li role="option">${s}</li>`).join("")}</ul>
+        <fieldset><input type="checkbox" id="auth" name="cds-checkbox-0"><label for="auth">I confirm that I am at least 18 years of age (21 in Puerto Rico).
+          I authorize Citi to obtain a credit report on me to determine if I am pre-qualified for any credit card offers. I understand that this will not affect my credit score.</label></fieldset>
+        <button id="go" disabled>See offers</button>
+      </form>
+      <script>
+        st.addEventListener("click", () => { st_list().hidden = !st_list().hidden; st.setAttribute("aria-expanded", String(!st_list().hidden)); });
+        function st_list() { return document.getElementById("st-list"); }
+        st_list().querySelectorAll("li").forEach((li) => li.addEventListener("click", () => {
+          st.innerHTML = "<div>" + li.innerText + "</div>"; st_list().hidden = true; update();
+        }));
+        const update = () => { go.disabled = !(f.checkValidity() && auth.checked && !/Choose One/.test(st.innerText)); };
+        f.addEventListener("input", update);
+        f.addEventListener("submit", () => { window.submitted = true; });
+      </script>`));
+    const reasons: string[] = [];
+    const citiCtx = { ...ctx, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await citi.fill(citiCtx), "final-step");
+    assert.deepEqual(
+      await cdp.evaluate(`({ fn: i0.value, ln: i1.value, em: em.value, ssn: i2.value, street: i3.value, apt: i4.value, zip: i5.value, city: i6.value,
+        state: st.innerText.trim(), auth: auth.checked, submitted: !!window.submitted, menu: !!window.menu })`),
+      { fn: "Zelinda", ln: "Quarrington", em: "test@example.com", ssn: "6789", street: "1 Main St", apt: "Apt 2", zip: "98101", city: "Seattle",
+        state: "Washington", auth: false, submitted: false, menu: false },
+    );
+    assert.equal(reasons.length, 1, JSON.stringify(reasons));
+    assert.match(reasons[0] ?? "", /^Please fill: I confirm that I am at least 18 years of age \(21 in Puerto Rico\)\. I authorize Citi to obtain a \(\.\.\.\)\. Then click Continue\.$/);
   });
 
   await check("ignores an unrendered CAPTCHA frame but hands off a visible one", async () => {
