@@ -64,6 +64,7 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
       { key: "email", label: "Email", type: "email", wide: true, autocomplete: "email" },
       { key: "phone", label: "Phone", type: "tel", wide: true, autocomplete: "tel" },
       { key: "phoneType", label: "Phone type", wide: true, radios: [["mobile", "Mobile"], ["home", "Home"], ["work", "Work"]] },
+      { key: "accountPassword", label: "Password for sites that need an account (optional, 8+ characters)", type: "password", wide: true, autocomplete: "new-password" },
     ],
   },
   {
@@ -156,7 +157,10 @@ function renderControl(spec: FieldSpec, current: string): HTMLElement {
         name: spec.key,
         type: spec.type ?? "text",
         value: current,
-        placeholder: spec.key === "ssn" && profile?.ssnLast4 ? `Saved, ending ${profile.ssnLast4}` : spec.placeholder ?? "",
+        placeholder:
+          spec.key === "ssn" && profile?.ssnLast4 ? `Saved, ending ${profile.ssnLast4}`
+          : spec.key === "accountPassword" && profile?.hasAccountPassword ? "Saved"
+          : spec.placeholder ?? "",
         autocomplete: spec.autocomplete ?? "off",
       });
   return h("label", { className: spec.wide ? "field wide" : "field" }, h("span", { textContent: spec.label }), control);
@@ -182,7 +186,7 @@ function openForm(): void {
   const form = $("profile-form") as HTMLFormElement;
   const controls = SECTIONS.flatMap(({ title, fields }) => [
     h("h3", { className: "form-section", textContent: title }),
-    ...fields.map((spec) => renderControl(spec, spec.key === "ssn" || !profile ? "" : String(profile[spec.key as keyof ProfileView] ?? ""))),
+    ...fields.map((spec) => renderControl(spec, spec.key === "ssn" || spec.key === "accountPassword" || !profile ? "" : String(profile[spec.key as keyof ProfileView] ?? ""))),
   ]);
   const error = h("div", { className: "form-error", hidden: true });
   const cancel = h("button", { className: "secondary", type: "button", textContent: "Cancel" });

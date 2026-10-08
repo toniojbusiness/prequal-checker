@@ -349,6 +349,37 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate<boolean>("!!window.continued"), false);
   });
 
+  await check("creates the account on an opted-in site with the saved password (Carvana)", async () => {
+    // Carvana (per the user): email with CONTINUE / CONTINUE WITH GOOGLE, then a password, then submit.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<div id="page"></div>
+      <script>
+        const pages = [
+          '<label for="e">Email</label><input id="e" type="email"><button id="go">CONTINUE</button><button id="g">CONTINUE WITH GOOGLE</button>',
+          '<label for="p">Create a password</label><input id="p" type="password"><label for="p2">Confirm password</label><input id="p2" type="password"><button id="go">CONTINUE</button>',
+          '<p>Review</p><button>Submit app</button>',
+        ];
+        let n = 0;
+        const show = () => {
+          page.innerHTML = pages[n];
+          document.getElementById("go")?.addEventListener("click", () => {
+            if (n === 0) window.email = e.value;
+            if (n === 1) window.passwordsMatch = p.value === p2.value && p.value === "correct horse battery";
+            n++; show();
+          });
+          document.getElementById("g")?.addEventListener("click", () => { window.google = true; });
+        };
+        show();
+      </script>`));
+    handOffs.length = 0;
+    const withPassword = { ...ctx, profile: { ...testProfile, accountPassword: "correct horse battery" } };
+    const rules = { ...RULES, submit: /^submit( (my )?app(lication)?)?$/i, account: /^(continue|create (my |an )?account|sign up)$/i };
+    assert.equal(await fillSteps(withPassword, rules), "final-step");
+    assert.deepEqual(handOffs, []);
+    assert.equal(await cdp.evaluate<string>("window.email"), "test@example.com");
+    assert.equal(await cdp.evaluate<boolean>("window.passwordsMatch"), true);
+    assert.equal(await cdp.evaluate<boolean>("!!window.google"), false);
+  });
+
   const site = { name: "Test bank", softPullPhrases: ["no harm to your credit score"] } as Adapter;
   await check("waits for a disclosure that renders after load", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<div id="root"></div>

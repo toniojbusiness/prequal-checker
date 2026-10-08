@@ -188,6 +188,13 @@ export const QUESTIONS: Question[] = [
     controls: TEXT,
     answer: (p) => text(p.ssn),
   },
+  // After the SSN rules: some sites mask the SSN as a password field.
+  {
+    id: "accountPassword",
+    ask: [/\bpassword\b/, /\bpasscode\b/],
+    controls: TEXT,
+    answer: (p) => (p.accountPassword ? text(p.accountPassword) : null),
+  },
   {
     id: "noMiddleName",
     ask: [/no middle (name|initial)/, /(don.?t|do not) have a middle/],

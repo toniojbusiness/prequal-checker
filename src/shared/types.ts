@@ -50,12 +50,17 @@ export interface Profile {
   /** "Do you have citizenship in another country?" */
   otherCitizenship: YesNo;
   preferredLanguage: Language;
+  /**
+   * Password for an account a site requires partway through its prequalification (Carvana).
+   * Empty means none: those steps are handed to the user. Never shown in the sidebar.
+   */
+  accountPassword: string;
 }
 
 /** What the sidebar is allowed to see: the SSN never leaves the main process. */
-export type ProfileView = Omit<Profile, "ssn"> & { ssnLast4: string | null };
+export type ProfileView = Omit<Profile, "ssn" | "accountPassword"> & { ssnLast4: string | null; hasAccountPassword: boolean };
 
-/** An empty `ssn` keeps the stored one. */
+/** An empty `ssn` or `accountPassword` keeps the stored one. */
 export type ProfileInput = Omit<Profile, "ssn"> & { ssn: string };
 
 export interface SiteInfo {

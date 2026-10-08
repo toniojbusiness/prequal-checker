@@ -14,7 +14,9 @@ export const carvana: Adapter = {
     return fillSteps(ctx, {
       next: /^next$/i,
       // Anchored: the Financing page behind the dialog has a "Get Pre-Qualified Today" button.
-      submit: /^(get|see) (my )?terms$|^submit$/i,
+      submit: /^(get|see) (my )?terms$|^submit( (my )?app(lication)?)?$/i,
+      // Carvana asks for an account before showing terms: email, then a password.
+      account: /^(continue|create (my |an )?account|sign up)$/i,
       maxSteps: 16,
     });
   },

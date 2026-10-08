@@ -17,6 +17,12 @@ export interface StepRules {
    * button is the final step: the run fills it and stops, so the user submits.
    */
   submit: RegExp;
+  /**
+   * For sites whose prequalification can't finish without an account (Carvana): the button
+   * that continues its sign-up or sign-in step once email and password are filled from the
+   * profile. Without it, or without a saved password, account steps go to the user.
+   */
+  account?: RegExp;
   /** Page text that means offers or results are showing. The run stops without touching the page. */
   resultsPage?: RegExp;
   maxSteps?: number;
@@ -465,7 +471,7 @@ function fieldName(field: PageField): string {
 /** Profile fields that identify the person; the multiple-choice answers do not. */
 export const PERSONAL_FIELDS = [
   "firstName", "middleName", "lastName", "dateOfBirth", "ssn", "email", "phone", "addressLine1", "addressLine2",
-  "city", "zip", "annualIncome", "monthlyHousingPayment", "occupation",
+  "city", "zip", "annualIncome", "monthlyHousingPayment", "occupation", "accountPassword",
 ] as const satisfies ReadonlyArray<keyof Profile>;
 
 /** Replaces the profile's personal values in recorded text, so page shapes never hold them. */
@@ -624,6 +630,17 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     const passwordField = await ctx.cdp.evaluate<boolean>(`[...document.querySelectorAll('input[type="password"]')].some(el => el.getClientRects().length > 0 && !/ssn|social|tax/i.test(el.name + el.id + (el.labels?.[0]?.innerText ?? "")))`);
     if (!next && handedOff !== scan.signature && (passwordField || scan.buttons.some((b) => ACCOUNT_WALL.test(b.text)))) {
       ctx.recordPage?.({ page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) });
+      const proceed = rules.account && ctx.profile.accountPassword && !unknown.length ? scan.buttons.find((b) => rules.account!.test(b.text)) : undefined;
+      if (proceed && (!proceed.disabled || (await waitForEnabled(ctx.cdp, proceed.pqId)))) {
+        ctx.log(`Page ${page}: account step, continuing with the email and password from your profile`);
+        await ctx.cdp.click(sel(proceed.pqId));
+        if (await waitForSettledPage(ctx.cdp, scan.signature)) page++;
+        else {
+          await ctx.handOff(`The site didn't move on from its account step.${missing} Fix anything it highlighted, then click Continue.`);
+          handedOff = scan.signature;
+        }
+        continue;
+      }
       await ctx.handOff("The site wants you to sign in or create an account. Do that in the panel, then click Continue.");
       handedOff = scan.signature;
       continue;

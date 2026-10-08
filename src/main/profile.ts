@@ -32,15 +32,16 @@ export async function loadProfile(): Promise<Profile | null> {
 }
 
 export function toView(profile: Profile): ProfileView {
-  const { ssn, ...rest } = profile;
-  return { ...rest, ssnLast4: ssn ? ssn.slice(-4) : null };
+  const { ssn, accountPassword, ...rest } = profile;
+  return { ...rest, ssnLast4: ssn ? ssn.slice(-4) : null, hasAccountPassword: accountPassword !== "" };
 }
 
 export async function saveProfile(input: ProfileInput): Promise<Profile> {
   requireEncryption();
   const existing = await loadProfile();
   const ssn = input.ssn.replace(/\D/g, "") || existing?.ssn || "";
-  const profile = validateProfile({ ...input, ssn });
+  const accountPassword = input.accountPassword || existing?.accountPassword || "";
+  const profile = validateProfile({ ...input, ssn, accountPassword });
   await writeFile(profilePath(), safeStorage.encryptString(JSON.stringify(profile)), { mode: 0o600 });
   return profile;
 }
@@ -79,6 +80,8 @@ export function validateProfile(p: Partial<Profile>): Profile {
     usCitizen: p.usCitizen as YesNo,
     otherCitizenship: p.otherCitizenship as YesNo,
     preferredLanguage: p.preferredLanguage as Language,
+    // Not trimmed: spaces can be part of a password.
+    accountPassword: typeof p.accountPassword === "string" ? p.accountPassword : "",
   };
   const errors: string[] = [];
   if (!clean.firstName || !clean.lastName) errors.push("first and last name are required");
@@ -104,6 +107,7 @@ export function validateProfile(p: Partial<Profile>): Profile {
   if (!YES_NO.includes(clean.usCitizen)) errors.push("answer whether you are a U.S. citizen");
   if (!YES_NO.includes(clean.otherCitizenship)) errors.push("answer whether you have citizenship in another country");
   if (!LANGUAGES.includes(clean.preferredLanguage)) errors.push("choose a preferred language");
+  if (clean.accountPassword && clean.accountPassword.length < 8) errors.push("account password must be at least 8 characters");
   if (errors.length) throw new Error(`Profile not saved: ${errors.join("; ")}`);
   return clean;
 }

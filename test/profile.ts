@@ -29,4 +29,5 @@ export const testProfile: Profile = {
   usCitizen: "yes",
   otherCitizenship: "no",
   preferredLanguage: "english",
+  accountPassword: "",
 };
