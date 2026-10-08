@@ -75,6 +75,31 @@ const LANGUAGE: Record<Language, RegExp> = {
   spanish: /spanish|espa[ñn]ol/i,
 };
 
+/** Street suffixes and directions as sites and Google may spell them. */
+const STREET_WORDS: string[][] = [
+  ["st", "street"], ["ave", "av", "avenue"], ["rd", "road"], ["dr", "drive"], ["blvd", "boulevard"], ["ln", "lane"],
+  ["ct", "court"], ["cir", "circle"], ["pl", "place"], ["pkwy", "parkway"], ["hwy", "highway"], ["ter", "terrace"],
+  ["trl", "trail"], ["sq", "square"], ["n", "north"], ["s", "south"], ["e", "east"], ["w", "west"],
+  ["ne", "northeast"], ["nw", "northwest"], ["se", "southeast"], ["sw", "southwest"],
+];
+
+/**
+ * Ranks address suggestions: first the exact street in our city, then the
+ * street with extra words (e.g. a direction Google adds) in our city. Never
+ * a city-only match, which could be a different street.
+ */
+function addressSuggestionRanking(street: string, city: string): RegExp[] {
+  const words = street.toLowerCase().replace(/[.,#]/g, " ").split(/\s+/).filter(Boolean);
+  const pattern = words
+    .map((w) => {
+      const spellings = STREET_WORDS.find((group) => group.includes(w));
+      return spellings ? `(?:${spellings.join("|")})\\.?` : escape(w);
+    })
+    .join("\\s+");
+  const town = escape(city);
+  return [new RegExp(`^${pattern}[\\s,]+${town}\\b`, "i"), new RegExp(`^${pattern}\\b.*\\b${town}\\b`, "i")];
+}
+
 function formatDob(iso: string): string {
   const [year, month, day] = iso.split("-");
   return `${month}/${day}/${year}`;
@@ -158,8 +183,9 @@ export const QUESTIONS: Question[] = [
     ask: [/street/, /address.?line.?1/, /address-line1/, /address1/, /(residential|home|physical|current|primary|permanent) address/, /^address\b/],
     controls: TEXT,
     answer: (p) => {
-      const city = escape(p.city);
-      return text(p.addressLine1, [new RegExp(`(?=.*${city})(?=.*${p.zip})`, "i"), new RegExp(city, "i")]);
+      // Only the street is typed; the site's lookup supplies city, state and ZIP.
+      const street = p.addressLine1.split(",")[0]!.trim();
+      return text(street, addressSuggestionRanking(street, p.city));
     },
   },
   { id: "city", ask: [/\bcity\b/, /\btown\b/, /address-level2/], controls: TEXT, answer: (p) => text(p.city) },

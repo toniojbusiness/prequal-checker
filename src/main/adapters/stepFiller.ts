@@ -192,7 +192,8 @@ function readValue(cdp: Cdp, pqId: string): Promise<string> {
   return cdp.evaluate<string>(`document.querySelector(${JSON.stringify(sel(pqId))}).value`);
 }
 
-async function applyAnswer(cdp: Cdp, field: PageField, all: PageField[], answer: Answer): Promise<boolean> {
+async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField[], answer: Answer): Promise<boolean> {
+  const { cdp } = ctx;
   switch (answer.kind) {
     case "leave":
       return true;
@@ -210,7 +211,7 @@ async function applyAnswer(cdp: Cdp, field: PageField, all: PageField[], answer:
       }
       if (field.control !== "text") return false;
       if (alreadyFilled(field.value, answer.text)) return true;
-      if (field.combobox) return pickSuggestion(cdp, field, answer.text, answer.pick ?? []);
+      if (field.combobox) return pickSuggestion(ctx, field, answer.text, answer.pick ?? []);
       await cdp.fill(sel(field.pqId), answer.text);
       return alreadyFilled(await readValue(cdp, field.pqId), answer.text);
     }
@@ -246,7 +247,9 @@ const SUGGESTIONS = (key: string, inputSel: string) => `(() => {
   };
   let items = pickFrom('[role="option"]');
   if (!items.length) items = pickFrom('[role="listbox"] > *, li, .pac-item, [class*="suggestion" i], [class*="option" i], [data-testid*="suggestion" i], [data-testid*="option" i]');
-  return items.map(el => ({ pqId: (el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10)), text: el.innerText.trim().replace(/\\s+/g, " ") }));
+  // Join child parts with spaces: "<b>1 Main St</b><span>Seattle, WA</span>" reads "1 Main StSeattle" otherwise.
+  const textOf = el => (el.children.length ? [...el.children].map(c => c.innerText) : [el.innerText]).join(" ").trim().replace(/\\s+/g, " ");
+  return items.map(el => ({ pqId: (el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10)), text: textOf(el) }));
 })()`;
 
 /**
@@ -254,7 +257,8 @@ const SUGGESTIONS = (key: string, inputSel: string) => `(() => {
  * presses), then picks the suggestion ranked first by `pick`. Returns false,
  * handing the field to the user, when no suggestion matches: never guesses.
  */
-async function pickSuggestion(cdp: Cdp, field: PageField, text: string, pick: RegExp[]): Promise<boolean> {
+async function pickSuggestion(ctx: AdapterContext, field: PageField, text: string, pick: RegExp[]): Promise<boolean> {
+  const { cdp } = ctx;
   const input = sel(field.pqId);
   await cdp.fill(input, text, { blur: false, keyByKey: true });
   // Suggestions repeat the start of what was typed, e.g. the house number and street name.
@@ -270,10 +274,20 @@ async function pickSuggestion(cdp: Cdp, field: PageField, text: string, pick: Re
     const match = suggestions.find((s) => re.test(s.text));
     if (match) {
       await cdp.click(sel(match.pqId));
-      const value = await readValue(cdp, field.pqId);
-      return pick.some((p) => p.test(value)) || value.toLowerCase() !== text.toLowerCase();
+      ctx.log(`${field.label}: picked suggestion ${suggestions.indexOf(match) + 1} of ${suggestions.length}`);
+      // The field then shows the suggestion, or (for addresses) the site's expanded
+      // version of it, often a moment later after a lookup.
+      const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const settled = Date.now() + 5000;
+      while (Date.now() < settled) {
+        const value = squash(await readValue(cdp, field.pqId));
+        if (value === squash(match.text) || (value !== squash(text) && value !== "")) return true;
+        await cdp.sleep(250);
+      }
+      return false;
     }
   }
+  ctx.log(`${field.label}: none of ${suggestions.length} suggestions matched your profile`);
   return false;
 }
 
@@ -349,7 +363,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       }
       if (answer.kind === "leave") continue;
       recognised++;
-      if (await applyAnswer(ctx.cdp, field, scan.fields, answer)) filled++;
+      if (await applyAnswer(ctx, field, scan.fields, answer)) filled++;
       else if (field.required || !answered) unknown.push(fieldName(field));
     }
     ctx.recordPage?.(shape);

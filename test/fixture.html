@@ -37,7 +37,7 @@
     <p>Nice to meet you, <span class="echo-first"></span>. Let us know where you live so we can verify your identity.</p>
     <label for="a1">Residential address</label>
     <input id="a1" role="combobox" aria-autocomplete="list" aria-expanded="false" required>
-    <div id="suggest" class="suggestions"></div>
+    <ul id="suggest" role="listbox"></ul>
     <label for="a2">Apt/suite (if applicable)</label><input id="a2">
     <label><input type="checkbox" id="mailing"> Add mailing address (if different from residential address)</label>
     <button type="button" class="back">Back</button>
@@ -147,20 +147,24 @@
       }));
     });
   };
-  // Address lookup like Capital One's: reacts only to key presses (not pasted text), renders
-  // plain items with no ARIA roles, and the form refuses Next until a suggestion is picked.
+  // Address lookup like Capital One's (observed on the live page): reacts to key presses,
+  // shows role="option" items as <span>street</span><span>City, ST, USA</span> with no ZIP,
+  // fills the full address a moment after a pick, and blocks Next until one is picked.
   $("a1").addEventListener("keyup", () => {
     const v = $("a1").value;
-    $("suggest").replaceChildren(...(v.length < 3 ? [] : [`${v}, Portland, OR 97201, USA`, `${v}, Seattle, WA 98101, USA`]).map((t) => {
-      const item = document.createElement("div");
-      item.className = "suggestion-item";
-      const street = document.createElement("span");
-      street.textContent = t.split(", ")[0];
-      const rest = document.createElement("span");
-      rest.textContent = ", " + t.split(", ").slice(1).join(", ");
-      item.append(street, rest);
-      item.addEventListener("click", () => { $("a1").value = t; $("a1").dataset.picked = "1"; $("suggest").replaceChildren(); });
-      return item;
+    const street = v.replace(/ St$/, "");
+    const items = v.length < 3 ? [] : [[`${street} St`, "Portland, OR, USA", "97201"], [`${street} Ave`, "Seattle, WA, USA", "98109"], [`${street} St`, "Seattle, WA, USA", "98101"]];
+    $("suggest").replaceChildren(...items.map(([main, secondary, zip]) => {
+      const li = document.createElement("li");
+      li.setAttribute("role", "option");
+      const a = document.createElement("span"), b = document.createElement("span");
+      a.textContent = main; b.textContent = secondary;
+      li.append(a, b);
+      li.addEventListener("click", () => {
+        $("suggest").replaceChildren();
+        setTimeout(() => { $("a1").value = `${main}, ${secondary.replace(", USA", "")} ${zip}, USA`; $("a1").dataset.picked = "1"; }, 800);
+      });
+      return li;
     }));
   });
   $("a1").addEventListener("input", () => delete $("a1").dataset.picked);

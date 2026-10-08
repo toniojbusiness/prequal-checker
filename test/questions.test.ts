@@ -143,3 +143,34 @@ test("date of birth is typed as MM/DD/YYYY, or ISO for date inputs", () => {
   assert.deepEqual(plan(field("text", "Date of birth"), testProfile).answer, { kind: "text", text: "01/15/1990", pick: undefined });
   assert.deepEqual(plan(field("text", "Date of birth", "", "date"), testProfile).answer, { kind: "text", text: "1990-01-15", pick: undefined });
 });
+
+/** Address suggestions exactly as Capital One's Google lookup shows them: street, then "City, ST, USA", no ZIP. */
+const ADDRESS_CASES: Array<{ street: string; city: string; suggestions: string[]; pick: string | null }> = [
+  {
+    street: "1 Main St", city: "Seattle",
+    suggestions: ["1 Main St Portland, OR, USA", "1 Main Ave Seattle, WA, USA", "1 Main St Seattle, WA, USA"],
+    pick: "1 Main St Seattle, WA, USA",
+  },
+  {
+    street: "1680 Capital One Dr", city: "McLean",
+    suggestions: ["1680 Capital One Dr N McLean, VA, USA", "1680 Capital One Drive South McLean, VA, USA", "1680 Capital One Drive Tysons, VA, USA"],
+    pick: "1680 Capital One Dr N McLean, VA, USA",
+  },
+  { street: "22 Oak Street", city: "Austin", suggestions: ["22 Oak St Austin, TX, USA"], pick: "22 Oak St Austin, TX, USA" },
+  { street: "5 W Elm Rd", city: "Denver", suggestions: ["5 West Elm Road Denver, CO, USA"], pick: "5 West Elm Road Denver, CO, USA" },
+  // A full address pasted into the street field still types and matches only the street.
+  { street: "1 Main St, Seattle, WA 98101, USA", city: "Seattle", suggestions: ["1 Main St Seattle, WA, USA"], pick: "1 Main St Seattle, WA, USA" },
+  // Same city, different street: never picked.
+  { street: "1 Main St", city: "Seattle", suggestions: ["1 Main Ave Seattle, WA, USA", "10 Main St Seattle, WA, USA"], pick: null },
+];
+
+for (const { street, city, suggestions, pick } of ADDRESS_CASES) {
+  test(`address "${street}" in ${city} picks ${pick ? `"${pick}"` : "nothing"}`, () => {
+    const { answer } = plan(field("text", "Residential address"), { ...testProfile, addressLine1: street, city });
+    assert.equal(answer?.kind, "text");
+    if (answer?.kind !== "text") return;
+    assert.equal(answer.text, street.split(",")[0]);
+    const chosen = (answer.pick ?? []).map((re) => suggestions.find((s) => re.test(s))).find(Boolean) ?? null;
+    assert.equal(chosen, pick);
+  });
+}
