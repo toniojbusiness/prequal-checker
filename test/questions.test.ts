@@ -120,6 +120,8 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["addressLine2", field("text", "Address line 2")],
   ["addressLine2", field("text", "Suite/apt/other (optional)")],
   ["addressLine2", field("text", "Address (apt, suite)")],
+  // Ollo's (Merrick Bank), with its placeholder.
+  ["addressLine2", { ...field("text", "Address Line 2 (Optional)"), haystack: "address line 2 (optional) | addressline2 | apt, suite, floor" }],
   // Upgrade's street box invites the unit too: still the street, typed into a lookup.
   ["addressLine1", field("text", "Home address (APT#, Unit, Suite, Etc.)")],
   ["mailingAddress", field("checkbox", "Add mailing address (if different from residential address)")],
