@@ -947,6 +947,71 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.created"), 1);
   });
 
+  // Sephora's shape: a dialog asks for the email, Continue shows the rest, "Join Now" creates the
+  // account (agreeing to the terms by the click: no terms box). Birthday is a Month and a Day dropdown.
+  const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const EMAIL_FIRST_SIGNUP = `
+    <label for="news">Sign up for Sephora Emails</label><input id="news" name="email" type="email" required><button>Sign Up</button>
+    <div role="dialog" aria-modal="true">
+      <form id="f" action="javascript:void(0)">
+        <label for="em">Email Address</label><input id="em" name="email" type="email" required>
+        <div id="more" hidden>
+          <label for="fn">First Name</label><input id="fn" name="firstName" required>
+          <label for="ln">Last Name</label><input id="ln" name="lastName" required>
+          <label for="pw">Password (6 to 12 characters)</label><input id="pw" name="password" type="password" required>
+          <label for="ph">Phone Number</label><input id="ph" name="mobilePhone" type="tel">
+          <label><input type="checkbox" id="texts" name="isMarketingEnabled"> Sign me up for Sephora marketing text alerts.</label>
+          <fieldset><p>Enter your birthday to receive a free gift every year.</p>
+            <select id="mo" name="biRegMonth" autocomplete="bday-month" required><option></option><option></option>${months.map((m) => `<option>${m}</option>`).join("")}</select><label for="mo">Month</label>
+            <select id="dy" name="biRegDay" autocomplete="bday-day" required><option></option><option></option>${Array.from({ length: 31 }, (_, i) => `<option>${i + 1}</option>`).join("")}</select><label for="dy">Day</label>
+          </fieldset>
+          <label for="zip">ZIP/Postal Code (optional)</label><input id="zip" name="zipCode">
+          <label><input type="checkbox" id="ssi" name="isSSIEnabled"> Keep me signed in</label>
+          <p>By clicking "Join Now" you agree to TERMS OF USE and BEAUTY INSIDER TERMS.</p>
+          <button id="join" disabled>Join Now</button>
+        </div>
+        <button type="button" id="cont">Continue</button>
+      </form>
+    </div>
+    <script>
+      window.created = 0;
+      cont.addEventListener("click", () => { more.hidden = false; cont.remove(); });
+      f.addEventListener("input", () => { join.disabled = !(fn.value && ln.value && pw.value && mo.selectedIndex > 1 && dy.selectedIndex > 1); });
+      f.addEventListener("change", () => f.dispatchEvent(new Event("input")));
+      f.addEventListener("submit", () => {
+        window.sent = { em: em.value, fn: fn.value, pw: pw.value, mo: mo.value, dy: dy.value, texts: texts.checked, ssi: ssi.checked };
+        window.created++;
+      });
+    </script>`;
+  const EMAIL_FIRST_RULES: StepRules = { next: /^continue$/i, submit: /^join now$/i, signUp: true };
+
+  await check("walks an email-first sign-up, picks the birthday month and day, and stops on Join Now in a test run (Sephora)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(EMAIL_FIRST_SIGNUP));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, EMAIL_FIRST_RULES), "final-step");
+    assert.deepEqual(reasons, []);
+    assert.deepEqual(await cdp.evaluate("({ created: window.created, mo: mo.value, dy: dy.value, texts: texts.checked, ssi: ssi.checked, join: join.disabled })"), {
+      created: 0, mo: "January", dy: "15", texts: false, ssi: false, join: false,
+    });
+    await cdp.goto("data:text/html," + encodeURIComponent(EMAIL_FIRST_SIGNUP));
+    assert.equal(await fillSteps({ ...signupCtx, allowSubmit: true }, EMAIL_FIRST_RULES), "submitted");
+    assert.deepEqual(await cdp.evaluate("({ created: window.created, sent: window.sent })"), {
+      created: 1,
+      sent: { em: "test@example.com", fn: "Zelinda", pw: "correct horse battery", mo: "January", dy: "15", texts: false, ssi: false },
+    });
+  });
+
+  await check("a sign-up test run whose create button stays greyed out hands off rather than reporting ready", async () => {
+    // The site wants something the filler can't see (here, the birthday has no autocomplete tokens or wording).
+    await cdp.goto("data:text/html," + encodeURIComponent(EMAIL_FIRST_SIGNUP.replace(/ autocomplete="bday-(month|day)" required/g, "")));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, handOff: async (reason: string) => void reasons.push(reason) };
+    await assert.rejects(fillSteps(signupCtx, { ...EMAIL_FIRST_RULES, maxSteps: 1 }), /more pages than expected/);
+    assert.equal(reasons[0], '"Join Now" is still greyed out, so the site wants something else on this page. Fill it in the panel, then click Continue.');
+    assert.equal(await cdp.evaluate("window.created"), 0);
+  });
+
   await check("ignores an unrendered CAPTCHA frame and an invisible reCAPTCHA's badge but hands off a visible one", async () => {
     // Citi loads a zero-size reCAPTCHA frame on every page for background scoring; Avant shows
     // an invisible reCAPTCHA's 256x60 badge, whose frame says size=invisible.

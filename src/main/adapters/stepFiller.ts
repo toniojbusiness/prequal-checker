@@ -865,13 +865,14 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         handedOff = scan.signature;
         continue; // rescan, then submit once nothing is left
       }
-      if (!ctx.allowSubmit) return "final-step";
       const create = scan.buttons.find((b) => rules.submit.test(b.text))!;
+      // Before a test run stops too: "ready" there means the create button would take a click.
       if (create.disabled && !(await waitForEnabled(ctx.cdp, create.pqId))) {
         await ctx.handOff(`"${create.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue.`);
         handedOff = scan.signature;
         continue;
       }
+      if (!ctx.allowSubmit) return "final-step";
       ctx.log(`Page ${page}: everything is filled, clicking "${create.text}"`);
       await ctx.cdp.click(sel(create.pqId));
       await waitForSettledPage(ctx.cdp, scan.signature);

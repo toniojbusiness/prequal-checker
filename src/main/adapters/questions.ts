@@ -177,6 +177,8 @@ function addressSuggestionRanking(street: string, city: string, state: string, z
   return [ranked(right, true), ranked(anywhere, true), ranked(right, false), ranked(anywhere, false)];
 }
 
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
 function formatDob(iso: string): string {
   const [year, month, day] = iso.split("-");
   return `${month}/${day}/${year}`;
@@ -319,9 +321,39 @@ export const QUESTIONS: Question[] = [
     controls: TEXT,
     answer: (p) => text(`${p.firstName} ${p.lastName}`),
   },
+  // A birthday asked in parts (Sephora's Month and Day dropdowns, marked autocomplete
+  // "bday-month" and "bday-day"). Before "dateOfBirth", which "birth" would otherwise match.
+  {
+    id: "birthMonth",
+    ask: [/bday-month/, /\bbirth(day|date)? month\b/, /\bmonth of birth\b/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p, f) => {
+      const month = Number(p.dateOfBirth.split("-")[1]);
+      const name = MONTHS[month - 1]!;
+      return f.control === "text" ? text(String(month).padStart(2, "0")) : choice(new RegExp(`^(0?${month}|${name}|${name.slice(0, 3)}\\.?)$`, "i"));
+    },
+  },
+  {
+    id: "birthDay",
+    ask: [/bday-day/, /\bbirth(day|date)? day\b/, /\bday of birth\b/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p, f) => {
+      const day = Number(p.dateOfBirth.split("-")[2]);
+      return f.control === "text" ? text(String(day).padStart(2, "0")) : choice(new RegExp(`^0?${day}$`));
+    },
+  },
+  {
+    id: "birthYear",
+    ask: [/bday-year/, /\bbirth(day|date)? year\b/, /\byear of birth\b/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p, f) => {
+      const year = p.dateOfBirth.split("-")[0]!;
+      return f.control === "text" ? text(year) : choice(new RegExp(`^${year}$`));
+    },
+  },
   {
     id: "dateOfBirth",
-    ask: [/birth/, /\bdob\b/, /birthday/],
+    ask: [/birth/, /\bdob\b/, /birthday/, /\bbday\b(?!-)/],
     controls: TEXT,
     answer: (p, f) => text(f.inputType === "date" ? p.dateOfBirth : formatDob(p.dateOfBirth)),
   },
