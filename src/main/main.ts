@@ -150,6 +150,8 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
   const cdp = new Cdp(site.webContents, signal);
   const status = (state: RunState, message: string) => sendStatus(siteId, state, message);
   const shapesDir = path.join(app.getPath("userData"), "page-shapes", siteId, new Date().toISOString().replace(/[:.]/g, "-"));
+  /** Page shapes still being written: a test run quits right after its last page, so they are awaited. */
+  const shapeWrites: Promise<void>[] = [];
 
   const ctx: AdapterContext = {
     cdp,
@@ -172,9 +174,9 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
       status("running", "Continuing");
     },
     recordPage: (shape) => {
-      void mkdir(shapesDir, { recursive: true })
+      shapeWrites.push(mkdir(shapesDir, { recursive: true })
         .then(() => writeFile(path.join(shapesDir, `page-${shape.page}-${Date.now()}.json`), JSON.stringify(shape, null, 2)))
-        .catch((err) => console.error("Could not record page shape", err));
+        .catch((err) => console.error("Could not record page shape", err)));
     },
   };
 
@@ -195,6 +197,7 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
       console.log(`TEST ${siteId} SITE SAYS ${JSON.stringify(complaints)}`);
     }
     cdp.detach();
+    await Promise.all(shapeWrites);
     activeRun = null;
   }
 }

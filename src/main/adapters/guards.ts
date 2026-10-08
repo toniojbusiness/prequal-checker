@@ -23,11 +23,14 @@ export async function requireSoftPullDisclosure(cdp: Cdp, adapter: Adapter, time
  */
 const BLOCKER_PROBE = `(() => {
   ${DEEP}
-  const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; };
+  // HUMAN's bot check page (Wayfair's) hands out frames that can't be measured.
+  const shown = el => { try { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; } catch { return false; } };
   // Nor does an invisible reCAPTCHA's badge (Avant's, size=invisible): a challenge it raises
   // opens in a separate frame, which counts.
   const frames = deepAll("iframe").filter(shown).map(f => f.src).filter(src => !/[?&]size=invisible(&|$)/.test(src)).join(" ");
   if (/recaptcha|hcaptcha|arkoselabs|funcaptcha|captcha/i.test(frames)) return "a CAPTCHA";
+  // HUMAN (PerimeterX)'s "Press & Hold" check (Wayfair's) draws its frames without a src.
+  if (deepAll("#px-captcha").some(shown)) return "a bot check";
   if (deepOne('input[autocomplete="one-time-code"]')) return "a verification code";
   // Code boxes the site doesn't mark up as such (Upgrade's "passcode", one box per digit).
   const codeBox = /passcode|one.?time|\\botp\\b|verification.?code/i;

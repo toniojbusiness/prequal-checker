@@ -59,6 +59,13 @@ export interface PageField extends FieldInfo {
   combobox: boolean;
   /** A dropdown built from ARIA roles rather than a <select>: options exist only once opened. */
   custom: boolean;
+  /**
+   * In a form that asks for an existing password (autocomplete="current-password"): a sign-in
+   * form. Overstock shows its sign-in form beside the create-account one; a sign-up leaves it be.
+   */
+  signIn: boolean;
+  /** The <form> holding the field (a tag naming it), or "" outside any form. */
+  form: string;
   value: string;
   checked: boolean;
   required: boolean;
@@ -69,7 +76,7 @@ export interface PageScan {
   url: string;
   fields: PageField[];
   /** Visible buttons, including disabled ones (many forms disable Next until the step is filled). */
-  buttons: Array<{ pqId: string; text: string; disabled: boolean }>;
+  buttons: Array<{ pqId: string; text: string; disabled: boolean; form: string }>;
   text: string;
   signature: string;
 }
@@ -105,6 +112,7 @@ const SCAN = `(() => {
   const byIds = (el, ids) => (ids || "").split(/\\s+/).filter(Boolean).map(id => textOf(byId(el, id))).join(" ");
   const tag = el => (el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10));
   const isNative = el => el.matches("input, select, textarea");
+  const formOf = el => { const f = el.form || el.closest("form"); return f ? tag(f) : ""; };
   const labelEl = el => (el.id && el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]')) || el.closest("label");
   // A button that opens a listbox is a dropdown (the ARIA "select-only combobox", e.g. Chase's).
   // Truist's are <input type="button" role="combobox">, showing the choice as their value.
@@ -133,9 +141,11 @@ const SCAN = `(() => {
   const skipTypes = ["hidden", "submit", "button", "reset", "image", "file"];
   // An open modal dialog is all the user can reach, so only its fields and buttons count
   // (Sephora's sign-up opens over a page with a newsletter box of its own). Not an empty or
-  // hidden one: Citi keeps a 1x1 aria-hidden "dialog" as a focus trap on every page.
+  // hidden one: Citi keeps a 1x1 aria-hidden "dialog" as a focus trap on every page. Nor a
+  // button marked aria-modal, which only dialogs can be (Sally Beauty's newsletter teaser).
   const modal = deepAll("dialog, [aria-modal=true]")
     .filter(el => (el.matches(":modal") || el.getAttribute("aria-modal") === "true") && shown(el)
+      && !/^(button|link)$/.test(el.getAttribute("role") || "")
       && !el.closest("[aria-hidden=true]")
       && el.getBoundingClientRect().width >= 50 && el.getBoundingClientRect().height >= 50
       && deepAll("input, select, textarea, button, [role=button], [role=combobox]", el).some(shown))
@@ -168,6 +178,8 @@ const SCAN = `(() => {
       // Google's Places lookup (Truist's street) marks its box only with the class it adds.
       combobox: isNative(el) && !isDropdown(el) && (el.getAttribute("role") === "combobox" || el.hasAttribute("aria-autocomplete") || el.hasAttribute("list") || el.classList.contains("pac-target-input")),
       custom: control === "select" && el.tagName !== "SELECT",
+      signIn: !!el.closest("form")?.querySelector('input[autocomplete="current-password"]'),
+      form: formOf(el),
       // A custom dropdown shows its choice as text; a placeholder, prompt ("Choose One") or its own label means unanswered.
       value: isNative(el) ? (toggle ? "" : el.value)
         : control === "select" && !el.matches('[class*="placeholder" i]') && !el.querySelector('[class*="placeholder" i]') ? textOf(el).replace(labelOf(el), "").trim().replace(/^(choose|select|please select)( one| an? option)?\\W*$/i, "") : "",
@@ -233,13 +245,17 @@ const SCAN = `(() => {
   for (const f of fields) delete f.el;
 
   const buttons = deepAll("button, [role=button], input[type=submit], input[type=button]")
-    // A dropdown is a field, and its text is the answer chosen.
-    .filter(el => shown(el) && !isDropdown(el) && reachable(el))
+    // A dropdown is a field, and its text is the answer chosen. A button hidden from people and
+    // screen readers alike isn't one to press: Ulta's sign-up form has a transparent, unclickable
+    // copy of its CONTINUE button ahead of the real one, for the Enter key.
+    .filter(el => shown(el) && !isDropdown(el) && reachable(el)
+      && !(el.getAttribute("aria-hidden") === "true" && (getComputedStyle(el).opacity === "0" || getComputedStyle(el).pointerEvents === "none")))
     .map(el => ({
       pqId: tag(el),
       // Web-component buttons (Chase's) repeat their text for screen readers: "Find my offers Find my offers".
       text: (textOf(el) || el.value || el.getAttribute("aria-label") || "").trim().replace(/^(.+) \\1$/, "$1"),
       disabled: el.disabled || el.getAttribute("aria-disabled") === "true",
+      form: formOf(el),
     }));
   const signature = location.pathname + "#" + fields.map(f => f.control + ":" + f.haystack).join("||");
   // An open dialog is what the user sees: the page behind it (Carvana's Financing page, whose
@@ -345,10 +361,13 @@ function readValue(cdp: Cdp, pqId: string): Promise<string> {
  */
 async function selectOptions(cdp: Cdp, field: PageField, timeoutMs = 5000): Promise<PageField["options"]> {
   const deadline = Date.now() + timeoutMs;
-  let options = field.options;
+  // Read afresh: a list can be rebuilt after the page was scanned (Sally Beauty's birthday Day,
+  // once the Month is picked), and a value from the old list is then no longer there.
+  const read = () => cdp.evaluate<PageField["options"]>(`[...(${query(sel(field.pqId))}?.options ?? [])].map(o => ({ value: o.value, text: o.text.trim() }))`);
+  let options = await read();
   while (!options.some((o) => o.value !== "") && Date.now() < deadline) {
     await cdp.sleep(250);
-    options = await cdp.evaluate<PageField["options"]>(`[...(${query(sel(field.pqId))}?.options ?? [])].map(o => ({ value: o.value, text: o.text.trim() }))`);
+    options = await read();
   }
   return options;
 }
@@ -818,7 +837,7 @@ function planFor(field: PageField, profile: Profile, signUp: boolean): ReturnTyp
  * city and ZIP after an address pick), rescanning until nothing new shows up.
  * Unanswerable required questions are judged on the page's final state.
  */
-async function fillPage(ctx: AdapterContext, redact: (s: string) => string, signUp: boolean): Promise<{
+async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rules: StepRules): Promise<{
   recognised: number;
   filled: number;
   unknown: string[];
@@ -834,7 +853,19 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, sign
   const fields: PageShape["fields"] = [];
   let recognised = 0;
   let filled = 0;
-  let scan = await scanPage(ctx.cdp);
+  const signUp = !!rules.signUp;
+  /**
+   * A sign-up fills only the form that creates the account: never a sign-in form beside it, nor
+   * a newsletter box elsewhere on the page (Ashley's footer, Sally Beauty's pop-up), whose scripts
+   * can take an email as it is typed. When the Next or create button sits in a form, that form.
+   */
+  const scanOwn = async (): Promise<PageScan> => {
+    const all = await scanPage(ctx.cdp);
+    if (!signUp) return all;
+    const own = new Set(all.buttons.filter((b) => b.form && (rules.next.test(b.text) || rules.submit.test(b.text))).map((b) => b.form));
+    return { ...all, fields: all.fields.filter((f) => !f.signIn && (!own.size || !f.form || own.has(f.form))) };
+  };
+  let scan = await scanOwn();
   for (let round = 0; round < 6; round++) {
     let acted = 0;
     for (const field of scan.fields) {
@@ -874,7 +905,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, sign
     }
     if (!acted) break;
     await waitForSettledPage(ctx.cdp, null, 4000);
-    scan = await scanPage(ctx.cdp);
+    scan = await scanOwn();
   }
 
   const unknown: string[] = [];
@@ -930,7 +961,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
       return "existing-account";
     }
-    const { recognised, filled, unknown, pending, fields, asked } = await fillPage(ctx, redact, !!rules.signUp);
+    const { recognised, filled, unknown, pending, fields, asked } = await fillPage(ctx, redact, rules);
     // Whatever the user picks for questions the profile can't answer is saved for next time.
     const handOff = async (reason: string) => {
       await ctx.handOff(reason);

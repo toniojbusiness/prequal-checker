@@ -1,7 +1,7 @@
 // Every phrasing a site might use must land on the right question, and look-alikes must not.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { classify, plan, tenureRange, type Control, type FieldInfo } from "../src/main/adapters/questions";
+import { ageOn, classify, plan, tenureRange, type Control, type FieldInfo } from "../src/main/adapters/questions";
 import { DEFAULT_RESULTS_PAGE, redactor } from "../src/main/adapters/stepFiller";
 import { testProfile } from "./profile";
 
@@ -255,6 +255,7 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["termsAgreement", field("checkbox", "I've read and agree to the above. I confirm that all the info I have given you is true.")],
   ["termsAgreement", field("checkbox", "I have read and agree to the Terms and Conditions")],
   ["termsAgreement", field("checkbox", "I have read and consent to these terms. *")],
+  ["termsAgreement", field("checkbox", "I have read and understood the Terms & Conditions and IKEA Family Terms and Conditions")],
 
   // OneMain (live, Oct 2026): the date of birth in three boxes, the street box marked
   // autocomplete="new-password" against browser autofill, and the employer and vehicle questions.
@@ -265,6 +266,9 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["birthYear", field("text", "Year", "Date of birth")],
   ["dateOfBirth", field("text", "Birthday")],
   ["dateOfBirth", field("text", "Date of birth (Month/Day/Year)")],
+  // Ulta (live, Oct 2026): a birthday without the year, placeholder "MM/DD".
+  ["birthMonthDay", { ...field("text", "Date of birth (optional)"), haystack: "date of birth (optional) | birthdate | mm/dd" }],
+  ["birthMonthDay", field("text", "Birthday (MM/DD)")],
   ["addressLine1", { ...field("text", "Street address"), haystack: "street address | applicant[current_address][line1] | applicant_current_address_line1 | new-password" }],
   ["addressLine2", { ...field("text", "Address 2"), haystack: "address 2 | applicant[current_address][line2] | applicant_current_address_line2" }],
   ["addressLine2", field("text", "Address 2")],
@@ -604,7 +608,7 @@ test("credit repair and consent to calls and texts are recognised but always lef
 
 test("new profile answers and answers saved from sites fill what the profile used to leave", () => {
   const p = { ...testProfile, jobCategory: "Engineer", balanceTransfer: "no" as const, cardPreference: "cash-back" as const, agreeToTerms: "yes" as const };
-  const pick = (f: FieldInfo, options: string[], profile = p) => {
+  const pick = (f: FieldInfo, options: string[], profile: typeof testProfile = p) => {
     const answer = plan(f, profile).answer;
     return answer?.kind === "choice" ? options.filter((o) => answer.option.test(o)) : answer;
   };
@@ -618,6 +622,14 @@ test("new profile answers and answers saved from sites fill what the profile use
 
 test("a balance transfer is the user's choice for each application (U.S. Bank)", () => {
   assert.equal(plan(field("radio", "Yes", "Would you like to transfer a balance?"), testProfile).answer, null);
+});
+
+test("an age affirmation is ticked only when the date of birth reaches the oldest age it names (Ashley)", () => {
+  const affirm = field("checkbox", "I affirm I am 13 years of age or older. CA Residents: I affirm I am 18 years of age or older.");
+  assert.deepEqual(plan(affirm, testProfile), { question: "ageAffirmation", answer: { kind: "check" } });
+  assert.equal(plan(affirm, { ...testProfile, dateOfBirth: `${new Date().getFullYear() - 15}-01-01` }).answer, null);
+  assert.equal(ageOn("1990-06-15", new Date(2026, 5, 14)), 35);
+  assert.equal(ageOn("1990-06-15", new Date(2026, 5, 15)), 36);
 });
 
 test("Regions' attestation and income confirmation follow the profile, as do its phone and student checkboxes", () => {
