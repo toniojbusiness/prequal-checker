@@ -18,12 +18,15 @@ export async function requireSoftPullDisclosure(cdp: Cdp, adapter: Adapter, time
 /**
  * Page-side check for CAPTCHAs and one-time-code prompts that a person has to handle.
  * Only CAPTCHA frames on screen count: sites such as Citi load an unrendered reCAPTCHA
- * frame on every page for background scoring, which asks nothing of the user.
+ * frame on every page for background scoring, which asks nothing of the user, and Avant an
+ * invisible reCAPTCHA's badge.
  */
 const BLOCKER_PROBE = `(() => {
   ${DEEP}
   const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; };
-  const frames = deepAll("iframe").filter(shown).map(f => f.src).join(" ");
+  // Nor does an invisible reCAPTCHA's badge (Avant's, size=invisible): a challenge it raises
+  // opens in a separate frame, which counts.
+  const frames = deepAll("iframe").filter(shown).map(f => f.src).filter(src => !/[?&]size=invisible(&|$)/.test(src)).join(" ");
   if (/recaptcha|hcaptcha|arkoselabs|funcaptcha|captcha/i.test(frames)) return "a CAPTCHA";
   if (deepOne('input[autocomplete="one-time-code"]')) return "a verification code";
   // Code boxes the site doesn't mark up as such (Upgrade's "passcode", one box per digit).
