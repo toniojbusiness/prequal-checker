@@ -25,6 +25,10 @@ const BLOCKER_PROBE = `(() => {
   const frames = deepAll("iframe").filter(shown).map(f => f.src).join(" ");
   if (/recaptcha|hcaptcha|arkoselabs|funcaptcha|captcha/i.test(frames)) return "a CAPTCHA";
   if (deepOne('input[autocomplete="one-time-code"]')) return "a verification code";
+  // Code boxes the site doesn't mark up as such (Upgrade's "passcode", one box per digit).
+  const codeBox = /passcode|one.?time|\\botp\\b|verification.?code/i;
+  const named = el => [el.name, el.id, el.getAttribute("aria-label"), el.labels?.[0]?.innerText].filter(Boolean).join(" ");
+  if (deepAll("input").some(el => el.type !== "password" && el.type !== "hidden" && shown(el) && codeBox.test(named(el)))) return "a verification code";
   return "";
 })()`;
 

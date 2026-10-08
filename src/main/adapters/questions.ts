@@ -212,6 +212,14 @@ export const QUESTIONS: Question[] = [
     controls: TEXT,
     answer: (p) => text(p.ssn),
   },
+  // A code the site sent by text or email (Upgrade's "passcode input digit 1"): only the
+  // user has it. Before "accountPassword", which "passcode" would otherwise match.
+  {
+    id: "oneTimeCode",
+    ask: [/one.?time/, /\botp\b/, /verification code/, /(pass|security|access) ?code.*\bdigit\b/, /\bdigit\b.*(pass|security|access) ?code/],
+    controls: TEXT,
+    answer: () => null,
+  },
   // After the SSN rules: some sites mask the SSN as a password field.
   {
     id: "accountPassword",
@@ -237,7 +245,8 @@ export const QUESTIONS: Question[] = [
     controls: TEXT,
     answer: (p) => (p.middleName ? text(p.middleName) : { kind: "leave" }),
   },
-  { id: "suffix", ask: [/\bsuffix\b/], controls: TEXT_OR_CHOICE, answer: () => ({ kind: "leave" }) },
+  // A name suffix, not a phone number's last box (Upgrade's id for "last 4 digits" says suffix).
+  { id: "suffix", ask: [/^(?!.*\bphone\b).*\bsuffix\b/], controls: TEXT_OR_CHOICE, answer: () => ({ kind: "leave" }) },
   {
     id: "firstName",
     ask: [/first.?name/, /given.?name/, /\bfname\b/, /legal first/],
@@ -267,6 +276,11 @@ export const QUESTIONS: Question[] = [
   { id: "email", ask: [/e-?mail/], controls: TEXT, answer: (p) => text(p.email) },
   // Before "phone": the profile's number is a personal one, not a work line.
   { id: "workPhone", ask: [/\bwork (phone|number|tel)/, /\b(business|office) (phone|number)/, /\bemployer.?s? (phone|number)/, /phone \(work\)/], controls: TEXT, answer: () => ({ kind: "leave" }) },
+  // A number split into boxes (Upgrade: "Primary Phone Number area code", "... first 3
+  // digits", "... last 4 digits"): each box gets its part. Before "phone".
+  { id: "phoneAreaCode", ask: [/area code/], controls: TEXT, answer: (p) => text(p.phone.slice(0, 3)) },
+  { id: "phonePrefix", ask: [/phone.*\b(first|middle) (3|three)\b/, /phone.*\b(prefix|exchange)\b/], controls: TEXT, answer: (p) => text(p.phone.slice(3, 6)) },
+  { id: "phoneLineNumber", ask: [/phone.*\b(last|final) (4|four)\b/, /phone.*\bline number\b/], controls: TEXT, answer: (p) => text(p.phone.slice(6)) },
   { id: "phone", ask: [/phone/, /mobile/, /\btel\b/, /\bcell\b/], controls: TEXT, answer: (p) => text(p.phone) },
   // Home, cell or business: the profile doesn't say which kind of number it holds.
   {
@@ -279,7 +293,8 @@ export const QUESTIONS: Question[] = [
   // Address
   {
     id: "addressLine2",
-    ask: [/\bapt\b/, /apartment/, /suite/, /\bunit\b/, /address.?line.?2/, /address-line2/, /address2/],
+    // Not a street box that merely invites the unit too: Upgrade's "Home address (APT#, Unit, Suite, Etc.)".
+    ask: [/^(?!(home|residential|street|physical|current|primary|permanent) address\b).*(\bapt\b|apartment|suite|\bunit\b)/, /address.?line.?2/, /address-line2/, /address2/],
     controls: TEXT,
     answer: (p) => text(p.addressLine2),
   },
@@ -325,7 +340,7 @@ export const QUESTIONS: Question[] = [
     answer: (p) => text(String(p.monthlyHousingPayment)),
   },
   // Must come before "income": answering it with total income would misreport.
-  { id: "otherIncome", ask: [/other income/, /additional income/, /non.?employment income/], controls: TEXT, answer: () => null },
+  { id: "otherIncome", ask: [/(other|additional|supplemental|extra) (annual |yearly |monthly )?income/, /non.?employment income/], controls: TEXT, answer: () => null },
   // The profile holds total (gross) income; typing it as net would overstate it. Also before "income".
   {
     id: "netIncome",
@@ -340,6 +355,19 @@ export const QUESTIONS: Question[] = [
     ask: [/requested credit (line|limit)/, /credit (line|limit) request/, /desired credit (line|limit)/, /initial purchase amount/],
     controls: TEXT,
     answer: () => ({ kind: "leave" }),
+  },
+  // How much to borrow and what for are choices made for each application, not profile facts.
+  {
+    id: "loanAmount",
+    ask: [/loan amount/, /desired ?amount/, /amount (you('d| would) like )?to borrow/, /how much (would you like|do you want|do you need) to borrow/],
+    controls: TEXT,
+    answer: () => null,
+  },
+  {
+    id: "loanPurpose",
+    ask: [/loan purpose/, /purpose of (the |your |this )?loan/, /what (is|will) (the|this|your) loan (for|be used for)/],
+    controls: ["text", "select", "radio"],
+    answer: () => null,
   },
   {
     id: "monthlyIncome",

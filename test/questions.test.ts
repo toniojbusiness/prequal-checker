@@ -55,6 +55,17 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["phoneType", field("select", "Phone type")],
   ["phoneType", field("radio", "Mobile", "What type of phone number is this?")],
   ["phoneType", field("radio", "Home", "Is this a home or cell number?")],
+  // Upgrade splits the number into three boxes; the last one's id says "suffix".
+  ["phoneAreaCode", field("text", "Primary Phone Number area code", "Primary Phone Number")],
+  ["phonePrefix", field("text", "Primary Phone Number first 3 digits", "Primary Phone Number")],
+  ["phoneLineNumber", field("text", "Primary Phone Number last 4 digits", "Primary Phone Number")],
+  ["phoneLineNumber", { ...field("text", "Primary Phone Number last 4 digits"), haystack: "primary phone number last 4 digits | borrowerphonenumber | borrowerphonenumber-suffix" }],
+  ["suffix", { ...field("text", "Suffix"), haystack: "suffix | namesuffix" }],
+  ["oneTimeCode", field("text", "passcode input digit 1")],
+  ["oneTimeCode", field("text", "Enter the verification code")],
+  ["oneTimeCode", field("text", "One-time passcode")],
+  ["accountPassword", { ...field("text", "Password", "", "password"), haystack: "password | password" }],
+  ["accountPassword", field("text", "Create a password")],
 
   ["addressLine1", field("text", "Residential address")],
   ["addressLine1", field("text", "Home address")],
@@ -66,6 +77,9 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["addressLine2", field("text", "Apartment, unit, etc.")],
   ["addressLine2", field("text", "Address line 2")],
   ["addressLine2", field("text", "Suite/apt/other (optional)")],
+  ["addressLine2", field("text", "Address (apt, suite)")],
+  // Upgrade's street box invites the unit too: still the street, typed into a lookup.
+  ["addressLine1", field("text", "Home address (APT#, Unit, Suite, Etc.)")],
   ["mailingAddress", field("checkbox", "Add mailing address (if different from residential address)")],
   ["mailingAddress", field("text", "Mailing address")],
   ["city", field("text", "City")],
@@ -90,6 +104,13 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["annualIncome", field("text", "How much do you make per year?")],
   ["monthlyIncome", field("text", "Monthly income")],
   ["otherIncome", field("text", "Other income (optional)")],
+  // Upgrade (observed live): typing total income here would count it twice.
+  ["otherIncome", field("text", "$ Additional Annual Income (Optional)")],
+  ["annualIncome", field("text", "$ Individual Annual Income")],
+  ["loanAmount", field("text", "Loan amount ($1,000 to $75,000)")],
+  ["loanAmount", field("text", "How much would you like to borrow?")],
+  ["loanPurpose", field("select", "Loan purpose")],
+  ["loanPurpose", field("radio", "Debt consolidation", "What is the purpose of the loan?")],
   ["netIncome", field("text", "Annual Net Income")],
   ["netIncome", field("text", "Net annual income")],
   ["netIncome", field("text", "Monthly net income")],
@@ -311,6 +332,18 @@ for (const [text, expected] of RESULTS_WORDING) {
     assert.equal(DEFAULT_RESULTS_PAGE.test(text), expected);
   });
 }
+
+test("a phone number split into boxes gets its parts; codes, loan amount and purpose wait for the user", () => {
+  const answer = (label: string) => plan(field("text", label, "Primary Phone Number"), testProfile).answer;
+  assert.deepEqual(answer("Primary Phone Number area code"), { kind: "text", text: "206", pick: undefined });
+  assert.deepEqual(answer("Primary Phone Number first 3 digits"), { kind: "text", text: "555", pick: undefined });
+  assert.deepEqual(answer("Primary Phone Number last 4 digits"), { kind: "text", text: "0100", pick: undefined });
+  // Never the saved account password typed into a code box.
+  const withPassword = { ...testProfile, accountPassword: "correct horse battery" };
+  assert.equal(plan(field("text", "passcode input digit 1"), withPassword).answer, null);
+  assert.equal(plan(field("text", "Loan amount"), testProfile).answer, null);
+  assert.equal(plan(field("select", "Loan purpose"), testProfile).answer, null);
+});
 
 test('a combined "City & State" box gets "City, ST"', () => {
   assert.deepEqual(plan(field("text", "City & State"), testProfile).answer, { kind: "text", text: "Seattle, WA", pick: undefined });

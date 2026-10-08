@@ -9,6 +9,7 @@ import { chase } from "../src/main/adapters/chase";
 import { homeDepot } from "../src/main/adapters/homeDepot";
 import { missionLane } from "../src/main/adapters/missionLane";
 import type { Adapter } from "../src/main/adapters/types";
+import { upgradeLoan } from "../src/main/adapters/upgradeLoan";
 import { fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
 import type { AdapterContext } from "../src/main/adapters/types";
 import { Cdp } from "../src/main/cdp";
@@ -596,6 +597,93 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate<string>("window.email"), "test@example.com");
     assert.equal(await cdp.evaluate<boolean>("window.passwordsMatch"), true);
     assert.equal(await cdp.evaluate<boolean>("!!window.google"), false);
+  });
+
+  await check("walks Upgrade's recorded flow and stops at Check Your Rate on the account step", async () => {
+    // Upgrade's personal loan funnel as recorded live (Oct 2026): loan choices and personal
+    // details, then income, then "Create an Account" with the agreements and the submit button.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<meta charset="utf-8"><div id="page"></div>
+      <p>Checking your rate won’t impact your credit score.*</p>
+      <script>
+        const pages = [
+          '<h1>Let\\'s get started with some basic information</h1>' +
+            '<label for="amt">Loan amount ($1,000 to $75,000)</label><input id="amt" name="desiredAmount" inputmode="numeric">' +
+            '<div id="pl">Loan purpose</div><div id="purpose" role="combobox" tabindex="0" aria-labelledby="pl"><span class="placeholder"></span></div>' +
+            '<label for="fn">First name</label><input id="fn" name="borrowerFirstName">' +
+            '<label for="ln">Last name</label><input id="ln" name="borrowerLastName">' +
+            '<label for="st">Home address (APT#, Unit, Suite, Etc.)</label><input id="st" name="borrowerStreet" role="combobox" aria-autocomplete="list"><ul id="list" role="listbox"></ul>' +
+            '<label for="c">City</label><input id="c" name="borrowerCity"><label for="s">State</label><input id="s" name="borrowerState">' +
+            '<label for="z">ZIP code</label><input id="z" name="borrowerZipCode">' +
+            '<label for="d">Date of birth (MM/DD/YYYY)</label><input id="d" name="borrowerDateOfBirth">' +
+            '<fieldset><legend>Primary Phone Number</legend>' +
+            '<input id="p1" name="borrowerPhoneNumber" aria-label="Primary Phone Number area code" maxlength="3" required>' +
+            '<input id="p2" name="borrowerPhoneNumber" aria-label="Primary Phone Number first 3 digits" maxlength="3" required>' +
+            '<input id="p3" name="borrowerPhoneNumber" aria-label="Primary Phone Number last 4 digits" maxlength="4" required></fieldset>' +
+            '<button>Add mobile phone (Optional)</button><button id="go">Continue</button>',
+          '<label for="inc">$ Individual Annual Income</label><input id="inc" name="borrowerIncome">' +
+            '<label for="add">$ Additional Annual Income (Optional)</label><input id="add" name="borrowerAdditionalIncome">' +
+            '<button id="go">Continue</button>',
+          '<p>Last step before you get your rate</p><h2>Create an Account</h2>' +
+            '<label for="em">Email Address</label><input id="em" name="username" type="email">' +
+            '<label for="pw">Password</label><input id="pw" name="password" type="password">' +
+            '<label><input type="checkbox" id="agree" name="agreements"> I have read and agree to the ESIGN Act Consent, Terms of Use, Credit Profile Authorization, Privacy Policy, and I authorize Upgrade to verify my income.</label>' +
+            '<button>Terms of Use</button><button id="rate" onclick="window.submitted = true">Check Your Rate</button>',
+        ];
+        window.seen = {};
+        let n = 0;
+        const show = () => {
+          page.innerHTML = pages[n];
+          if (n === 0) st.addEventListener("keyup", () => {
+            list.innerHTML = st.value.length < 3 ? "" : '<li role="option">' + st.value + ', Seattle, WA, USA</li>';
+            list.querySelector("li")?.addEventListener("click", (e) => { st.value = e.target.innerText; list.innerHTML = ""; c.value = "Seattle"; s.value = "WA"; z.value = "98101"; });
+          });
+          document.getElementById("go")?.addEventListener("click", () => {
+            if (n === 0) {
+              if (!amt.value || purpose.querySelector(".placeholder")) return;
+              Object.assign(window.seen, { amt: amt.value, phone: [p1.value, p2.value, p3.value], street: st.value, dob: d.value });
+            }
+            if (n === 1) Object.assign(window.seen, { inc: inc.value, add: add.value });
+            n++; show();
+          });
+        };
+        show();
+      </script>`));
+    const reasons: string[] = [];
+    const upgradeCtx = {
+      ...ctx,
+      profile: { ...testProfile, addressLine2: "", accountPassword: "correct horse battery" },
+      handOff: async (reason: string) => {
+        reasons.push(reason);
+        // Stand in for the user choosing how much to borrow and what for (the first hand-off).
+        if (reasons.length > 1) return;
+        await cdp.fill("#amt", "10000");
+        await cdp.evaluate(`purpose.innerHTML = "<span>Debt Consolidation</span>"`);
+      },
+    };
+    await requireSoftPullDisclosure(cdp, upgradeLoan); // the page's curly apostrophe
+    assert.equal(await upgradeLoan.fill(upgradeCtx), "final-step");
+    assert.deepEqual(reasons, [
+      "Enter the loan amount and purpose you want in the panel, then click Continue.",
+      "Please fill: I have read and agree to the ESIGN Act Consent, Terms of Use, Credit Profile Authorization, Privacy (...). Then click Continue.",
+    ]);
+    assert.deepEqual(await cdp.evaluate("window.seen"), {
+      amt: "10000", phone: ["206", "555", "0100"], street: "1 Main St, Seattle, WA, USA", dob: "01/15/1990", inc: "85000", add: "",
+    });
+    assert.deepEqual(
+      await cdp.evaluate(`({ em: em.value, pw: pw.value, agree: agree.checked, submitted: !!window.submitted })`),
+      { em: "test@example.com", pw: "correct horse battery", agree: false, submitted: false },
+    );
+  });
+
+  await check("hands a code box the site doesn't mark up to the user, never the saved password (Upgrade)", async () => {
+    // Upgrade (observed live): an emailed passcode, one box per digit, plain text inputs.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<p>Enter the code we sent you</p>
+      <input name="passcode" aria-label="passcode input digit 1" inputmode="numeric" maxlength="1">
+      <input name="passcode" aria-label="passcode input digit 2" inputmode="numeric" maxlength="1">`));
+    const reasons: string[] = [];
+    await handOffIfBlocked({ ...ctx, handOff: async (reason: string) => void reasons.push(reason) });
+    assert.equal(reasons.length, 1);
+    assert.match(reasons[0] ?? "", /verification code/);
   });
 
   await check("formats an SSN for a field that expects dashes (Home Depot)", async () => {

@@ -569,8 +569,12 @@ export async function clickButton(cdp: Cdp, text: RegExp, timeoutMs = 15_000): P
   throw new Error(`Couldn't find the "${text.source}" button`);
 }
 
-/** Identifies a question across rescans: radio groups by group, other fields by name when they have one. */
-const fieldKey = (f: PageField) => f.group || (f.name ? `name:${f.control}:${f.name}` : f.pqId);
+/**
+ * Identifies a question across rescans: radio groups by group, other fields by name and
+ * label when they have a name. The label tells apart boxes sharing one name (Upgrade's
+ * phone number: area code, first 3 digits, last 4 digits).
+ */
+const fieldKey = (f: PageField) => f.group || (f.name ? `name:${f.control}:${f.name}:${f.label}` : f.pqId);
 
 function isAnswered(field: PageField, all: PageField[]): boolean {
   if (field.group) return all.some((f) => f.group === field.group && f.checked);
@@ -687,9 +691,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     scan = await scanPage(ctx.cdp);
     const shape: PageShape = { page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) };
     const next = scan.buttons.find((b) => rules.next.test(b.text));
-    // Sites that ask for an account partway (Carvana) hand that step to the user.
+    const submitShowing = scan.buttons.some((b) => rules.submit.test(b.text));
+    // Sites that ask for an account partway (Carvana) hand that step to the user. A page
+    // that also shows the submit button (Upgrade creates the account on its final step) is
+    // the final step instead: it is filled like any other and the user submits it.
     const passwordField = await ctx.cdp.evaluate<boolean>(`(() => { ${DEEP} return deepAll('input[type="password"]').some(el => el.getClientRects().length > 0 && !/ssn|social|tax/i.test(el.name + el.id + (el.labels?.[0]?.innerText ?? ""))); })()`);
-    if (!next && handedOff !== scan.signature && (passwordField || scan.buttons.some((b) => ACCOUNT_WALL.test(b.text)))) {
+    if (!next && !submitShowing && handedOff !== scan.signature && (passwordField || scan.buttons.some((b) => ACCOUNT_WALL.test(b.text)))) {
       ctx.recordPage?.({ page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) });
       const proceed = rules.account && ctx.profile.accountPassword && !unknown.length ? scan.buttons.find((b) => rules.account!.test(b.text)) : undefined;
       if (proceed && (!proceed.disabled || (await waitForEnabled(ctx.cdp, proceed.pqId)))) {
@@ -706,7 +713,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       handedOff = scan.signature;
       continue;
     }
-    const final = !next && scan.buttons.some((b) => rules.submit.test(b.text));
+    const final = !next && submitShowing;
     ctx.recordPage?.(shape);
     ctx.log(`Page ${page}: filled ${filled} of ${recognised} recognised question${recognised === 1 ? "" : "s"}`);
 

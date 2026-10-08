@@ -7,8 +7,9 @@ import { discover } from "./discover";
 import { homeDepot } from "./homeDepot";
 import { missionLane } from "./missionLane";
 import type { Adapter } from "./types";
+import { upgradeLoan } from "./upgradeLoan";
 
-export const adapters: Adapter[] = [capitalOne, discover, carvana, homeDepot, carnival, missionLane, citi, chase];
+export const adapters: Adapter[] = [capitalOne, discover, carvana, homeDepot, carnival, missionLane, citi, chase, upgradeLoan];
 
 export function findAdapter(id: string): Adapter {
   const adapter = adapters.find((a) => a.id === id);
