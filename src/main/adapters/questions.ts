@@ -201,6 +201,8 @@ export const QUESTIONS: Question[] = [
 
   // Contact
   { id: "email", ask: [/e-?mail/], controls: TEXT, answer: (p) => text(p.email) },
+  // Before "phone": the profile's number is a personal one, not a work line.
+  { id: "workPhone", ask: [/\bwork (phone|number|tel)/, /\b(business|office) (phone|number)/, /\bemployer.?s? (phone|number)/, /phone \(work\)/], controls: TEXT, answer: () => ({ kind: "leave" }) },
   { id: "phone", ask: [/phone/, /mobile/, /\btel\b/, /\bcell\b/], controls: TEXT, answer: (p) => text(p.phone) },
 
   // Address
@@ -230,6 +232,14 @@ export const QUESTIONS: Question[] = [
   { id: "zip", ask: [/\bzip/, /postal/], controls: TEXT, answer: (p) => text(p.zip) },
 
   // Money and work
+  // Before "employmentStatus", which "source of income" would match: whether income
+  // comes from benefits (disability, retirement, Social Security) isn't in the profile.
+  {
+    id: "benefitIncome",
+    ask: [/income.*\b(disability|retirement|social security|pension)/, /\b(disability|retirement|social security|pension)\b.*income/],
+    controls: CHOICE,
+    answer: () => null,
+  },
   {
     id: "housingPayment",
     ask: [/monthly.*(rent|housing|mortgage)/, /(rent|mortgage).*(payment|amount|monthly|per month|cost)/, /housing (payment|cost|expense)/],
