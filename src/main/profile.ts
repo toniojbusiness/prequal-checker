@@ -2,13 +2,14 @@ import { app, safeStorage } from "electron";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { BankAccounts, EmploymentStatus, HousingStatus, Language, Profile, ProfileInput, ProfileView, YesNo } from "../shared/types";
+import type { BankAccounts, Education, EmploymentStatus, HousingStatus, Language, Profile, ProfileInput, ProfileView, YesNo } from "../shared/types";
 
 const HOUSING: HousingStatus[] = ["rent", "own", "other"];
 const EMPLOYMENT: EmploymentStatus[] = ["employed", "self-employed", "unemployed", "retired", "student", "other"];
 const BANK_ACCOUNTS: BankAccounts[] = ["checking-and-savings", "checking", "savings", "none"];
 const YES_NO: YesNo[] = ["yes", "no"];
 const LANGUAGES: Language[] = ["english", "spanish"];
+const EDUCATION: Education[] = ["", "less-than-high-school", "high-school", "some-college", "bachelors", "graduate"];
 
 function profilePath(): string {
   return path.join(app.getPath("userData"), "profile.bin");
@@ -66,6 +67,7 @@ export function validateProfile(p: Partial<Profile>): Profile {
     housingStatus: p.housingStatus as HousingStatus,
     employmentStatus: p.employmentStatus as EmploymentStatus,
     occupation: str(p.occupation),
+    education: (p.education ?? "") as Education,
     bankAccounts: p.bankAccounts as BankAccounts,
     cashAdvance: p.cashAdvance as YesNo,
     usCitizen: p.usCitizen as YesNo,
@@ -86,6 +88,7 @@ export function validateProfile(p: Partial<Profile>): Profile {
   if (!HOUSING.includes(clean.housingStatus)) errors.push("housing status is invalid");
   if (!EMPLOYMENT.includes(clean.employmentStatus)) errors.push("employment status is invalid");
   if (!clean.occupation) errors.push("occupation is required");
+  if (!EDUCATION.includes(clean.education)) errors.push("education level is invalid");
   if (!BANK_ACCOUNTS.includes(clean.bankAccounts)) errors.push("choose which bank accounts you have");
   if (!YES_NO.includes(clean.cashAdvance)) errors.push("answer the cash advance question");
   if (!YES_NO.includes(clean.usCitizen)) errors.push("answer whether you are a U.S. citizen");

@@ -52,7 +52,7 @@ app.whenReady().then(async () => {
     a1: a1.value, a1Picked: a1.dataset.picked === "1", a2: a2.value, mailing: !!window.mailingClicked,
     em: em.value, ph: ph.value, mmn: mmn.value,
     emp: document.querySelector("[name=EMPLOYMENT]:checked")?.value, occ: occ.value,
-    education: !!document.querySelector("[name=HIGHEST_LEVEL_OF_EDUCATION]:checked"),
+    education: document.querySelector("[name=HIGHEST_LEVEL_OF_EDUCATION]:checked")?.value ?? null,
     inc: inc.value, rent: rent.value,
     bank: document.querySelector("[name=BANK_ACCOUNT]:checked")?.value, cash: document.querySelector("[name=CASH_ADVANCE]:checked")?.value,
     us: document.querySelector("[name=US_CITIZENSHIP]:checked")?.value, other: document.querySelector("[name=SECONDARY_CITIZENSHIP]:checked")?.value,
@@ -71,7 +71,7 @@ app.whenReady().then(async () => {
       fn: "Zelinda", mn: "", ln: "Quarrington",
       a1: "1 Main St, Seattle, WA 98101, USA", a1Picked: true, a2: "Apt 2", mailing: false,
       em: "test@example.com", ph: "2065550100", mmn: "Smith",
-      emp: "EMP", occ: "Software Engineer", education: false,
+      emp: "EMP", occ: "Software Engineer", education: "BA",
       inc: "85000", rent: "1800", bank: "CAS", cash: "false",
       us: "yes", other: "no", dob: "01/15/1990", ssn: "123456789", ssn2: "123456789",
       ssnauth: true, paperless: true, lang: "en",
@@ -82,14 +82,20 @@ app.whenReady().then(async () => {
   });
 
   await check("answers the other choices when the profile says so", async () => {
-    const other = { ...ctx, profile: { ...testProfile, preferredLanguage: "spanish" as const, bankAccounts: "none" as const, cashAdvance: "yes" as const, employmentStatus: "self-employed" as const, usCitizen: "no" as const, otherCitizenship: "yes" as const } };
+    const other = { ...ctx, profile: { ...testProfile, preferredLanguage: "spanish" as const, bankAccounts: "none" as const, cashAdvance: "yes" as const, employmentStatus: "self-employed" as const, usCitizen: "no" as const, otherCitizenship: "yes" as const, education: "graduate" as const } };
     await cdp.goto(fixture);
     assert.equal(await fillSteps(other, RULES), "final-step");
     const values = await cdp.evaluate<Record<string, unknown>>(READ_FORM);
     assert.deepEqual(
-      { lang: values.lang, bank: values.bank, cash: values.cash, emp: values.emp, us: values.us, other: values.other, submitted: values.submitted },
-      { lang: "es", bank: "NON", cash: "true", emp: "SEP", us: "no", other: "yes", submitted: false },
+      { lang: values.lang, bank: values.bank, cash: values.cash, emp: values.emp, us: values.us, other: values.other, education: values.education, submitted: values.submitted },
+      { lang: "es", bank: "NON", cash: "true", emp: "SEP", us: "no", other: "yes", education: "GR", submitted: false },
     );
+  });
+
+  await check("skips the education question when the profile prefers not to say", async () => {
+    await cdp.goto(fixture);
+    assert.equal(await fillSteps({ ...ctx, profile: { ...testProfile, education: "" } }, RULES), "final-step");
+    assert.equal((await cdp.evaluate<Record<string, unknown>>(READ_FORM)).education, null);
   });
 
   await check("recorded page shapes contain no personal data", async () => {

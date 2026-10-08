@@ -77,6 +77,11 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["occupation", field("select", "Profession")],
   ["occupation", field("text", "What do you do for work?")],
 
+  ["education", field("radio", "Bachelor's degree", "What's the highest level of education you've completed?")],
+  ["education", field("select", "Highest level of education")],
+  ["education", field("select", "Education")],
+  // Capital One shows only the options, which then serve as the question text.
+  ["education", field("radio", "Bachelor's degree Select Bachelor's degree", "Less than a high school diploma High school diploma or GED Some college or associate degree Bachelor's degree Advanced/Graduate degree")],
   ["bankAccounts", field("radio", "Checking & Savings", "Do you have any bank accounts?")],
   ["bankAccounts", field("radio", "Checking only", "Which bank accounts do you have?")],
   ["bankAccounts", field("select", "Bank accounts")],
@@ -131,6 +136,25 @@ const OPTION_CASES: Array<{ f: FieldInfo; options: string[]; profile: Partial<ty
   { f: field("radio", "", "Which language would you prefer?"), options: ["English", "Spanish"], profile: { preferredLanguage: "spanish" }, pick: "Spanish" },
   { f: field("radio", "", "Which language would you prefer?"), options: ["English", "Español"], profile: { preferredLanguage: "spanish" }, pick: "Español" },
   { f: field("radio", "", "Do you rent or own?"), options: ["Rent", "Own", "Other"], profile: { housingStatus: "own" }, pick: "Own" },
+  ...([
+    ["less-than-high-school", "Less than a high school diploma Select Less than a high school diploma"],
+    ["high-school", "High school diploma or GED Select High school diploma or GED"],
+    ["some-college", "Some college or associate degree Select Some college or associate degree"],
+    ["bachelors", "Bachelor's degree Select Bachelor's degree"],
+    ["graduate", "Advanced/Graduate degree Select Advanced/Graduate degree"],
+  ] as const).map(([education, pick]) => ({
+    f: field("radio", "", "What's the highest level of education you've completed?"),
+    options: [
+      "Less than a high school diploma Select Less than a high school diploma",
+      "High school diploma or GED Select High school diploma or GED",
+      "Some college or associate degree Select Some college or associate degree",
+      "Bachelor's degree Select Bachelor's degree",
+      "Advanced/Graduate degree Select Advanced/Graduate degree",
+    ],
+    profile: { education },
+    pick,
+  })),
+  { f: field("select", "Highest level of education"), options: ["High school", "Associate degree", "Bachelor's degree", "Master's degree", "Doctorate"], profile: { education: "graduate" }, pick: "Master's degree" },
   { f: field("select", "Employment status"), options: ["Employed full-time", "Self-employed", "Retired"], profile: { employmentStatus: "employed" }, pick: "Employed full-time" },
   { f: field("select", "Employment status"), options: ["Employed", "Self-employed", "Retired"], profile: { employmentStatus: "self-employed" }, pick: "Self-employed" },
 ];

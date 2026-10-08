@@ -93,6 +93,19 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
         ],
       },
       { key: "occupation", label: "Occupation", placeholder: "e.g. Teacher" },
+      {
+        key: "education",
+        label: "Highest level of education",
+        wide: true,
+        options: [
+          ["", "Prefer not to say"],
+          ["less-than-high-school", "Less than a high school diploma"],
+          ["high-school", "High school diploma or GED"],
+          ["some-college", "Some college or associate degree"],
+          ["bachelors", "Bachelor's degree"],
+          ["graduate", "Advanced/Graduate degree"],
+        ],
+      },
       { key: "annualIncome", label: "Annual income ($)", type: "number", wide: true },
       {
         key: "bankAccounts",

@@ -1,4 +1,4 @@
-import type { BankAccounts, EmploymentStatus, HousingStatus, Language, Profile, YesNo } from "../../shared/types";
+import type { BankAccounts, Education, EmploymentStatus, HousingStatus, Language, Profile, YesNo } from "../../shared/types";
 
 export type Control = "text" | "select" | "radio" | "checkbox";
 
@@ -68,6 +68,14 @@ const BANK: Record<BankAccounts, RegExp> = {
   checking: /^checking( account)?( only)?$|^checking only/i,
   savings: /^savings?( account)?( only)?$|^savings? only/i,
   none: /^none|^neither|^no\b|don.?t have|do not have/i,
+};
+
+const EDUCATION: Record<Exclude<Education, "">, RegExp> = {
+  "less-than-high-school": /less than (a )?high school|some high school|no (high school )?diploma/i,
+  "high-school": /^(high school|ged)/i,
+  "some-college": /some college|associate/i,
+  bachelors: /bachelor/i,
+  graduate: /advanced|\bgraduate|master|doctor|ph\.?d|professional degree/i,
 };
 
 const LANGUAGE: Record<Language, RegExp> = {
@@ -244,6 +252,13 @@ export const QUESTIONS: Question[] = [
       const contains = new RegExp(escape(p.occupation), "i");
       return f.control === "text" ? text(p.occupation, [exact, contains]) : choice(contains);
     },
+  },
+  {
+    id: "education",
+    // Sites often show only the options, so the option wording counts as the question too.
+    ask: [/education/, /highest (level|degree)/, /high school/, /bachelor/, /\bdegree\b/],
+    controls: CHOICE,
+    answer: (p) => (p.education ? choice(EDUCATION[p.education]) : { kind: "leave" }),
   },
   {
     id: "employmentStatus",

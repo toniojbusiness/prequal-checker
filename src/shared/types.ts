@@ -5,6 +5,8 @@ export type EmploymentStatus = "employed" | "self-employed" | "unemployed" | "re
 export type BankAccounts = "checking-and-savings" | "checking" | "savings" | "none";
 export type YesNo = "yes" | "no";
 export type Language = "english" | "spanish";
+/** Empty means "prefer not to say": the question is skipped. */
+export type Education = "" | "less-than-high-school" | "high-school" | "some-college" | "bachelors" | "graduate";
 
 export interface Profile {
   firstName: string;
@@ -30,6 +32,7 @@ export interface Profile {
   housingStatus: HousingStatus;
   employmentStatus: EmploymentStatus;
   occupation: string;
+  education: Education;
   bankAccounts: BankAccounts;
   /** "If approved, do you intend to use your card for cash advances?" */
   cashAdvance: YesNo;

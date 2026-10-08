@@ -68,8 +68,11 @@
 
   <section data-step="6" hidden>
     <h2>What's the highest level of education you've completed? (Optional question)</h2>
-    <label><input type="radio" name="HIGHEST_LEVEL_OF_EDUCATION" value="1"> Less than a high school diploma</label>
-    <label><input type="radio" name="HIGHEST_LEVEL_OF_EDUCATION" value="2"> Bachelor's degree</label>
+    <input type="radio" class="sr-only" id="ed1" name="HIGHEST_LEVEL_OF_EDUCATION" value="LHS"><label class="tile" for="ed1">Less than a high school diploma <span class="sr-only">Select Less than a high school diploma</span></label>
+    <input type="radio" class="sr-only" id="ed2" name="HIGHEST_LEVEL_OF_EDUCATION" value="HS"><label class="tile" for="ed2">High school diploma or GED <span class="sr-only">Select High school diploma or GED</span></label>
+    <input type="radio" class="sr-only" id="ed3" name="HIGHEST_LEVEL_OF_EDUCATION" value="SC"><label class="tile" for="ed3">Some college or associate degree <span class="sr-only">Select Some college or associate degree</span></label>
+    <input type="radio" class="sr-only" id="ed4" name="HIGHEST_LEVEL_OF_EDUCATION" value="BA"><label class="tile" for="ed4">Bachelor's degree <span class="sr-only">Select Bachelor's degree</span></label>
+    <input type="radio" class="sr-only" id="ed5" name="HIGHEST_LEVEL_OF_EDUCATION" value="GR"><label class="tile" for="ed5">Advanced/Graduate degree <span class="sr-only">Select Advanced/Graduate degree</span></label>
     <button type="button" class="next">Next</button>
     <button type="button" class="skip">Skip question</button>
   </section>

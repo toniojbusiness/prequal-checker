@@ -224,6 +224,8 @@ async function snapshotUi(dir: string): Promise<void> {
   await shot("1-initial");
   await ui.executeJavaScript(`document.getElementById("profile-edit").click()`);
   await shot("2-profile-form");
+  await ui.executeJavaScript(`document.querySelector("[name=occupation]").scrollIntoView({ block: "start" })`);
+  await shot("2a-profile-form-work");
   await ui.executeJavaScript(`document.querySelector(".sidebar").scrollTop = 1e6`);
   await shot("2b-profile-form-bottom");
   await ui.executeJavaScript(`document.querySelector("[name=bankAccounts][value=checking]").click(); document.querySelector("[name=preferredLanguage][value=english]").click()`);
