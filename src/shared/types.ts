@@ -18,6 +18,7 @@ export type LoanPurpose =
   | "business" | "moving" | "vacation" | "wedding" | "other";
 /** Whether the user has a vehicle, and how it's paid for (OneMain secures loans with one). */
 export type Vehicle = "" | "paid-off" | "loan" | "leasing" | "none";
+export type Gender = "" | "female" | "male" | "non-binary" | "prefer-not";
 /** A name's title; "none" picks a site's "No title" option. */
 export type NamePrefix = "" | "mr" | "ms" | "mrs" | "miss" | "mx" | "dr" | "none";
 
@@ -88,6 +89,8 @@ export interface Profile {
 
   // More answers some sites ask for. Empty (or null) means "not set": the question goes to the user.
   namePrefix: NamePrefix;
+  /** For sign-ups that require one; "prefer-not" picks a site's "Prefer not to say". */
+  gender: Gender;
   /** Monthly expenses besides housing (bills, loan payments), in dollars. */
   monthlyExpenses: number | null;
   /** One of JOB_CATEGORIES, for sites that list categories rather than take a job title. */

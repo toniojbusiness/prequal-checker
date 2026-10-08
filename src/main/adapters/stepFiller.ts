@@ -74,7 +74,7 @@ const EXISTING_ACCOUNT = /\bsign in to your account\b|\bwelcome back\b|\bchoose 
  * already have an account with us!"). Never the "Already have an account?" link of a create form,
  * nor the "Sign in to your account" one some show beside it.
  */
-const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) e-?mail( address)? )?already exists\b|\be-?mail( address)? is already (registered|in use|taken)\b/i;
+const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) e-?mail( address)? )?already exists\b|\be-?mail( address)? (is )?already (registered|in use|taken)\b|\bthat e-?mail( address)? is already in use\b|\balready (been )?registered with (another|an) account\b/i;
 
 export interface PageField extends FieldInfo {
   pqId: string;

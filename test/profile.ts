@@ -31,6 +31,7 @@ export const testProfile: Profile = {
   preferredLanguage: "english",
   accountPassword: "",
   namePrefix: "",
+  gender: "",
   monthlyExpenses: null,
   jobCategory: "",
   employerName: "",

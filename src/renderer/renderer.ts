@@ -145,6 +145,11 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
         label: "Title",
         options: [["", "Not set"], ["mr", "Mr."], ["ms", "Ms."], ["mrs", "Mrs."], ["miss", "Miss"], ["mx", "Mx."], ["dr", "Dr."], ["none", "No title"]],
       },
+      {
+        key: "gender",
+        label: "Gender",
+        options: [["", "Not set"], ["female", "Female"], ["male", "Male"], ["non-binary", "Non-binary"], ["prefer-not", "Prefer not to say"]],
+      },
       { key: "monthlyExpenses", label: "Other monthly bills ($)", type: "number" },
       { key: "jobCategory", label: "Job category", wide: true, options: [["", "Not set"], ...JOB_CATEGORIES.map((c): [string, string] => [c, c])] },
       { key: "employerName", label: "Employer name", wide: true, autocomplete: "organization" },

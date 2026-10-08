@@ -1,7 +1,7 @@
 import {
   answerKey,
   type BankAccounts, type CardPreference, type Education, type EmploymentLength, type EmploymentStatus, type HousingStatus, type Language,
-  type LoanPurpose, type NamePrefix, type PhoneType, type Profile, type Vehicle, type YesNo,
+  type Gender, type LoanPurpose, type NamePrefix, type PhoneType, type Profile, type Vehicle, type YesNo,
 } from "../../shared/types";
 
 export type Control = "text" | "select" | "radio" | "checkbox";
@@ -203,6 +203,13 @@ function formatDob(iso: string): string {
   return `${month}/${day}/${year}`;
 }
 
+const GENDER: Record<Exclude<Gender, "">, RegExp> = {
+  female: /^(f|female|woman|women('s)?)\b/i,
+  male: /^(m|male|man|men('s)?)\b/i,
+  "non-binary": /non.?binary|another gender|other/i,
+  "prefer-not": /prefer not|rather not|decline|not (to )?say/i,
+};
+
 const NAME_PREFIX: Record<Exclude<NamePrefix, "">, RegExp> = {
   mr: /^mr\.?$/i, ms: /^ms\.?$/i, mrs: /^mrs\.?$/i, miss: /^miss$/i, mx: /^mx\.?$/i, dr: /^dr\.?$|^doctor$/i,
   none: /^no(ne| title)|^n\/a$/i,
@@ -341,7 +348,9 @@ export const QUESTIONS: Question[] = [
     ask: [/\b(read|reviewed),? (and|&) (agree|accept|consent)\b/, /\bi (agree|accept)\b.{0,20}\b(terms|conditions|above|disclosures?)\b/, /\| (tac|terms)( \||$)/, /\b(read|reviewed),? (and|&) understood\b.{0,20}\bterms\b/, /\bread, understand,? and (agree|consent|accept)\b/, /\bconsent for electronic (transactions|records|signatures?)\b/, /\besign (act )?(consent|disclosure)\b/,
       // New Balance: "By checking the box, you are creating an account ... and you agree to the Terms". Not
       // where the box also signs up for emails, texts or offers, which stay the user's choice.
-      /^(?!.*\b(e-?mails?|texts?|sms|messages|marketing|promotion(al|s)?|offers|news(letters?)?)\b).*\byou (agree|accept) to (the|our|its|these)\b.{0,60}\b(terms|conditions)\b/],
+      /^(?!.*\b(e-?mails?|texts?|sms|messages|marketing|promotion(al|s)?|offers|news(letters?)?)\b).*\byou (agree|accept) to (the|our|its|these)\b.{0,60}\b(terms|conditions)\b/,
+      // Carnival: "... and accept the Carnival Rewards Loyalty Program Terms and Conditions".
+      /\baccept (the )?(\S+ ){0,6}terms (and|&) conditions\b/],
     controls: CHECKBOX,
     answer: (p) => (p.agreeToTerms === "yes" ? { kind: "check" } : null),
   },
@@ -401,7 +410,8 @@ export const QUESTIONS: Question[] = [
   {
     id: "accountPassword",
     // Also a label that runs straight into a hint: Best Buy's reads 'Passwordex. "Nine+twelve=21"'.
-    ask: [/(?<!(new|current)-)\bpassword\b/, /^password/, /\bpasscode\b/],
+    // Carnival's box has no label, only the id "accountSetupPassword".
+    ask: [/(?<!(new|current)-)\bpassword\b/, /^password/, /\bpasscode\b/, /[a-z]password\b/],
     controls: TEXT,
     answer: (p, f) => (p.accountPassword && f.inputType === "password" ? text(p.accountPassword) : null),
   },
@@ -425,6 +435,13 @@ export const QUESTIONS: Question[] = [
   },
   // A name suffix, not a phone number's last box (Upgrade's id for "last 4 digits" says suffix).
   { id: "suffix", ask: [/^(?!.*\bphone\b).*\bsuffix\b/], controls: TEXT_OR_CHOICE, answer: () => ({ kind: "leave" }) },
+  // Carnival, Anthropologie, Free People.
+  {
+    id: "gender",
+    ask: [/\bgender\b/, /^sex\b/],
+    controls: CHOICE,
+    answer: (p) => (p.gender ? choice(GENDER[p.gender]) : null),
+  },
   // A name's title (Vacations To Go: Mr., Ms., Mrs., Miss, Dr., "No Title Please"). Not a job title.
   {
     id: "namePrefix",
@@ -470,7 +487,11 @@ export const QUESTIONS: Question[] = [
       const month = Number(p.dateOfBirth.slice(5, 7));
       if (f.control === "text") return text(String(month).padStart(2, "0"));
       const name = MONTHS[month - 1]!;
-      return choice({ test: (o) => [name, name.slice(0, 3), String(month), String(month).padStart(2, "0")].includes(o.trim().toLowerCase().replace(/\.$/, "")) });
+      // Any start of the name from 3 letters ("Sep", "Sept", "September") or the number.
+      return choice({ test: (o) => {
+        const t = o.trim().toLowerCase().replace(/\.$/, "");
+        return [String(month), String(month).padStart(2, "0")].includes(t) || (t.length >= 3 && name.startsWith(t));
+      } });
     },
   },
   {
@@ -565,7 +586,17 @@ export const QUESTIONS: Question[] = [
       test: (o) => /\+\s?1(?![\d-])/.test(o) && !/[a-z]{2,}/i.test(o.replace(/\b(us|usa|u\.s\.(a\.)?|united states( of america)?)\b/gi, "")),
     }),
   },
-  { id: "phone", ask: [/phone/, /mobile/, /\btel\b/, /\bcell\b/], controls: TEXT, answer: (p) => text(p.phone) },
+  // Where a form has a box per kind of phone (Princess: "Mobile phone", "Home phone"), only the
+  // profile's kind gets the number, unless the other box is required.
+  {
+    id: "phone",
+    ask: [/phone/, /mobile/, /\btel\b/, /\bcell\b/],
+    controls: TEXT,
+    answer: (p, f) => {
+      const kind = /\b(mobile|cell)\b/.test(f.label.toLowerCase()) ? "mobile" : /\bhome\b/.test(f.label.toLowerCase()) ? "home" : null;
+      return kind && p.phoneType && kind !== p.phoneType && !f.required ? { kind: "leave" } : text(p.phone);
+    },
+  },
   // Home, cell or business: the profile doesn't say which kind of number it holds.
   {
     id: "phoneType",
