@@ -1,4 +1,5 @@
 import type { Adapter } from "../types";
+import { celebrityCruises } from "./celebrityCruises";
 import { royalCaribbean } from "./royalCaribbean";
 import { sephora } from "./sephora";
 import { target } from "./target";
@@ -8,4 +9,5 @@ export const signups: Adapter[] = [
   sephora,
   royalCaribbean,
   target,
+  celebrityCruises,
 ];
