@@ -64,7 +64,7 @@ app.whenReady().then(async () => {
       progress: "8 of 8",
       benefits: false,
       fn: "Zelinda", mn: "", ln: "Quarrington", sfx: "", dob: "01/15/1990",
-      a1: "1 Main St, Seattle, WA 98101", a1Picked: true, a2: "Apt 2", mailing: false,
+      a1: "1 Main St, Seattle, WA 98101, USA", a1Picked: true, a2: "Apt 2", mailing: false,
       em: "test@example.com", ph: "2065550100", mmn: "Smith",
       inc: "85000", housing: "rent", rent: "1800", emp: "FT", occ: "Software Engineer", occPicked: true,
       bank: "cs", cash: "n", citizen: "y", other: "n", lang: "en",

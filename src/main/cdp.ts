@@ -80,14 +80,26 @@ export class Cdp {
     }
   }
 
-  /** Replaces the field's value with `text`, as if typed. */
-  async fill(selector: string, text: string, { blur = true } = {}): Promise<void> {
+  /**
+   * Replaces the field's value with `text`, as if typed. `keyByKey` sends a
+   * key press per character instead of inserting the text in one go.
+   */
+  async fill(selector: string, text: string, { blur = true, keyByKey = false } = {}): Promise<void> {
     await this.click(selector);
     await this.evaluate(`(() => { const el = ${visibleQuery(selector)}; el.select?.(); })()`);
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Backspace", windowsVirtualKeyCode: 8 });
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", windowsVirtualKeyCode: 8 });
-    if (text) await this.contents.debugger.sendCommand("Input.insertText", { text });
+    if (text && keyByKey) await this.typeKeys(text);
+    else if (text) await this.contents.debugger.sendCommand("Input.insertText", { text });
     if (blur) await this.evaluate(`(() => { ${visibleQuery(selector)}.blur(); })()`);
+  }
+
+  private async typeKeys(text: string): Promise<void> {
+    for (const char of text) {
+      this.signal.throwIfAborted();
+      await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: char, text: char, unmodifiedText: char });
+      await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: char });
+    }
   }
 
   /** Picks a native <select> option by value or visible label (case-insensitive). */

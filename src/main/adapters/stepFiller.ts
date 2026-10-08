@@ -230,26 +230,51 @@ async function applyAnswer(cdp: Cdp, field: PageField, all: PageField[], answer:
   }
 }
 
-/** Types into a lookup field and picks the suggestion ranked first by `pick`, if a list appears. */
+/**
+ * Page-side: visible suggestions containing `key`, tagged for clicking. Uses
+ * role="option" when the site marks them up, else common list-item markup,
+ * keeping the innermost match so each suggestion appears once.
+ */
+const SUGGESTIONS = (key: string, inputSel: string) => `(() => {
+  const key = ${JSON.stringify(key.toLowerCase())};
+  const input = document.querySelector(${JSON.stringify(inputSel)});
+  const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+  const matches = el => el !== input && !el.contains(input) && shown(el) && el.innerText.toLowerCase().includes(key) && el.innerText.length < 250;
+  const pickFrom = selector => {
+    const found = [...document.querySelectorAll(selector)].filter(matches);
+    return found.filter(el => !found.some(other => other !== el && el.contains(other)));
+  };
+  let items = pickFrom('[role="option"]');
+  if (!items.length) items = pickFrom('[role="listbox"] > *, li, .pac-item, [class*="suggestion" i], [class*="option" i], [data-testid*="suggestion" i], [data-testid*="option" i]');
+  return items.map(el => ({ pqId: (el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10)), text: el.innerText.trim().replace(/\\s+/g, " ") }));
+})()`;
+
+/**
+ * Types into a lookup field key by key (lookups often only react to key
+ * presses), then picks the suggestion ranked first by `pick`. Returns false,
+ * handing the field to the user, when no suggestion matches: never guesses.
+ */
 async function pickSuggestion(cdp: Cdp, field: PageField, text: string, pick: RegExp[]): Promise<boolean> {
-  await cdp.fill(sel(field.pqId), text, { blur: false });
-  const option = '[role="option"]';
-  try {
-    await cdp.waitFor(option, 4000);
-  } catch {
-    return alreadyFilled(await readValue(cdp, field.pqId), text); // no list: free text after all
+  const input = sel(field.pqId);
+  await cdp.fill(input, text, { blur: false, keyByKey: true });
+  // Suggestions repeat the start of what was typed, e.g. the house number and street name.
+  const key = text.trim().split(/\s+/).slice(0, 2).join(" ");
+  const deadline = Date.now() + 6000;
+  let suggestions: Array<{ pqId: string; text: string }> = [];
+  while (Date.now() < deadline) {
+    await cdp.sleep(300);
+    suggestions = await cdp.evaluate(SUGGESTIONS(key, input));
+    if (suggestions.length) break;
   }
-  const texts = await cdp.evaluate<string[]>(
-    `[...document.querySelectorAll(${JSON.stringify(option)})].filter(el => el.getClientRects().length > 0).map(el => el.innerText.trim())`,
-  );
   for (const re of pick) {
-    const index = texts.findIndex((t) => re.test(t));
-    if (index !== -1) {
-      await cdp.clickNth(option, index);
-      return (await readValue(cdp, field.pqId)) !== "";
+    const match = suggestions.find((s) => re.test(s.text));
+    if (match) {
+      await cdp.click(sel(match.pqId));
+      const value = await readValue(cdp, field.pqId);
+      return pick.some((p) => p.test(value)) || value.toLowerCase() !== text.toLowerCase();
     }
   }
-  return false; // never guess between suggestions
+  return false;
 }
 
 function fieldName(field: PageField): string {

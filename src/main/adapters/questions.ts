@@ -115,7 +115,7 @@ export const QUESTIONS: Question[] = [
     controls: TEXT,
     answer: (p) => text(p.ssn),
   },
-  { id: "middleName", ask: [/middle (name|initial)/, /\bmname\b/], controls: TEXT, answer: () => ({ kind: "leave" }) },
+  { id: "middleName", ask: [/middle (name|initial)/, /\bmname\b/, /^mi\b/, /middle_name/], controls: TEXT, answer: () => ({ kind: "leave" }) },
   { id: "suffix", ask: [/\bsuffix\b/], controls: TEXT_OR_CHOICE, answer: () => ({ kind: "leave" }) },
   {
     id: "firstName",

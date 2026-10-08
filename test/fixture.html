@@ -37,7 +37,7 @@
     <p>Nice to meet you, <span class="echo-first"></span>. Let us know where you live so we can verify your identity.</p>
     <label for="a1">Residential address</label>
     <input id="a1" role="combobox" aria-autocomplete="list" aria-expanded="false" required>
-    <ul id="suggest" role="listbox"></ul>
+    <div id="suggest" class="suggestions"></div>
     <label for="a2">Apt/suite (if applicable)</label><input id="a2">
     <label><input type="checkbox" id="mailing"> Add mailing address (if different from residential address)</label>
     <button type="button" class="back">Back</button>
@@ -147,7 +147,23 @@
       }));
     });
   };
-  lookup($("a1"), $("suggest"), (v) => v ? [`${v}, Portland, OR 97201`, `${v}, Seattle, WA 98101`] : []);
+  // Address lookup like Capital One's: reacts only to key presses (not pasted text), renders
+  // plain items with no ARIA roles, and the form refuses Next until a suggestion is picked.
+  $("a1").addEventListener("keyup", () => {
+    const v = $("a1").value;
+    $("suggest").replaceChildren(...(v.length < 3 ? [] : [`${v}, Portland, OR 97201, USA`, `${v}, Seattle, WA 98101, USA`]).map((t) => {
+      const item = document.createElement("div");
+      item.className = "suggestion-item";
+      const street = document.createElement("span");
+      street.textContent = t.split(", ")[0];
+      const rest = document.createElement("span");
+      rest.textContent = ", " + t.split(", ").slice(1).join(", ");
+      item.append(street, rest);
+      item.addEventListener("click", () => { $("a1").value = t; $("a1").dataset.picked = "1"; $("suggest").replaceChildren(); });
+      return item;
+    }));
+  });
+  $("a1").addEventListener("input", () => delete $("a1").dataset.picked);
   lookup($("occ"), $("occ-suggest"), (v) => v ? ["Software Developer", "Software Engineer", "Software Tester"] : []);
 
   // ARIA radio widgets.
@@ -165,6 +181,7 @@
     if (el.getAttribute("role") === "radiogroup") return !!el.dataset.value;
     if (el.type === "radio") return !!section.querySelector(`[name="${el.name}"]:checked`);
     if (el.type === "checkbox") return el.checked;
+    if (el.id === "a1") return el.dataset.picked === "1";
     return el.value !== "";
   });
   document.querySelectorAll(".next, .skip, .back").forEach((b) => b.addEventListener("click", () => {
