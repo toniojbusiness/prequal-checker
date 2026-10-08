@@ -24,6 +24,8 @@ interface PageField {
   /** The enclosing fieldset legend or radiogroup label, e.g. a radio group's question. */
   legend: string;
   name: string;
+  /** Typing shows a suggestion list that must be picked from (e.g. address lookup). */
+  combobox: boolean;
   /** Label, group legend, name, id, autocomplete and placeholder, lowercased, for matching. */
   haystack: string;
   value: string;
@@ -59,6 +61,7 @@ const SCAN = `(() => {
       label: labelOf(el),
       legend: legendOf(el).trim(),
       name: el.name || el.id || "",
+      combobox: el.getAttribute("role") === "combobox" || el.hasAttribute("aria-autocomplete") || el.hasAttribute("aria-owns"),
       haystack: [labelOf(el), legendOf(el), el.name, el.id, el.getAttribute("autocomplete"), el.placeholder].filter(Boolean).join(" | ").toLowerCase(),
       value: el.value ?? "",
       checked: !!el.checked,
@@ -113,7 +116,8 @@ function planFill(field: PageField, p: Profile): Fill | null {
   if (/e-?mail/.test(h)) return text(p.email);
   if (/phone|mobile|\btel\b/.test(h)) return text(p.phone);
   if (/apt|suite|unit|address.?line.?2|address-line2/.test(h)) return text(p.addressLine2);
-  if (/street|address.?line.?1|address-line1|home address|^address/.test(h)) return text(p.addressLine1);
+  if (/mailing/.test(h)) return null; // only ever differs from residential on purpose
+  if (/street|address.?line.?1|address-line1|(residential|home|physical) address|^address/.test(h)) return text(p.addressLine1);
   if (/\bcity\b|address-level2/.test(h)) return text(p.city);
   if (/\bstate\b|address-level1/.test(h)) return isChoice ? choice(new RegExp(`^${p.state}$|^${stateName(p.state)}$`, "i")) : text(p.state);
   if (/\bzip\b|postal/.test(h)) return text(p.zip);
@@ -122,6 +126,29 @@ function planFill(field: PageField, p: Profile): Fill | null {
   if (isChoice && /employ/.test(h)) return choice(EMPLOYMENT_CHOICE[p.employmentStatus]);
   if (isChoice && /rent|own|housing|residen/.test(h)) return choice(HOUSING_CHOICE[p.housingStatus]);
   return null;
+}
+
+/** Types into a lookup field and picks the suggestion that matches the profile, if one appears. */
+async function pickSuggestion(ctx: AdapterContext, sel: string, text: string): Promise<boolean> {
+  const { cdp, profile } = ctx;
+  await cdp.fill(sel, text, { blur: false });
+  const option = '[role="option"]';
+  try {
+    await cdp.waitFor(option, 4000);
+  } catch {
+    // No suggestion list: the field takes free text after all.
+    return true;
+  }
+  // Prefer the suggestion naming our city and ZIP, then our city; never guess beyond that.
+  const index = await cdp.evaluate<number>(`(() => {
+    const opts = [...document.querySelectorAll(${JSON.stringify(option)})].filter(el => el.getClientRects().length > 0).map(el => el.innerText.toLowerCase());
+    const city = ${JSON.stringify(profile.city.toLowerCase())}, zip = ${JSON.stringify(profile.zip)};
+    const best = opts.findIndex(t => t.includes(city) && t.includes(zip));
+    return best !== -1 ? best : opts.findIndex(t => t.includes(city));
+  })()`);
+  if (index === -1) return false;
+  await cdp.clickNth(option, index);
+  return true;
 }
 
 function fieldName(field: PageField): string {
@@ -133,7 +160,9 @@ const digits = (s: string) => s.replace(/\D/g, "");
 /** True when the field already holds what we would type (sites reformat, so compare loosely). */
 function alreadyFilled(field: PageField, want: string): boolean {
   if (!field.value) return want === "";
-  return /\d/.test(want) && !/[a-z]/i.test(want) ? digits(field.value) === digits(want) : field.value.trim().toLowerCase() === want.trim().toLowerCase();
+  if (/\d/.test(want) && !/[a-z]/i.test(want)) return digits(field.value) === digits(want);
+  // Lookup fields expand what was typed ("1 Main St" becomes "1 Main St, Seattle, WA 98101").
+  return field.value.trim().toLowerCase().startsWith(want.trim().toLowerCase());
 }
 
 async function applyFill(ctx: AdapterContext, field: PageField, all: PageField[], fill: Fill): Promise<boolean> {
@@ -147,6 +176,7 @@ async function applyFill(ctx: AdapterContext, field: PageField, all: PageField[]
   if (fill.kind === "text") {
     if (field.type === "radio") return false;
     if (alreadyFilled(field, fill.text)) return true;
+    if (field.combobox) return pickSuggestion(ctx, sel, fill.text);
     await ctx.cdp.fill(sel, fill.text);
     const value = await ctx.cdp.evaluate<string>(`document.querySelector(${JSON.stringify(sel)}).value`);
     return alreadyFilled({ ...field, value }, fill.text);

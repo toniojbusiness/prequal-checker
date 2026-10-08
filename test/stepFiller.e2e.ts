@@ -51,14 +51,14 @@ app.whenReady().then(async () => {
     const values = await cdp.evaluate<Record<string, string>>(`({
       step: document.querySelector("section:not([hidden])").dataset.step,
       fn: fn.value, ln: ln.value, dob: dob.value, em: em.value, ph: ph.value,
-      a1: a1.value, a2: a2.value, city: city.value, st: st.value, zip: zip.value,
+      a1: a1.value + (a1.dataset.picked ? " (picked)" : ""), a2: a2.value, city: city.value, st: st.value, zip: zip.value,
       housing: document.querySelector("[name=housing]:checked")?.value ?? "",
       rent: rent.value, inc: inc.value, emp: emp.value, ssn: ssn.value,
       submitted: String(window.submitted),
     })`);
     assert.deepEqual(values, {
       step: "4", fn: "Test", ln: "Person", dob: "01/15/1990", em: "test@example.com", ph: "2065550100",
-      a1: "1 Main St", a2: "Apt 2", city: "Seattle", st: "WA", zip: "98101", housing: "R",
+      a1: "1 Main St, Seattle, WA 98101 (picked)", a2: "Apt 2", city: "Seattle", st: "WA", zip: "98101", housing: "R",
       rent: "1800", inc: "85000", emp: "Employed", ssn: "123456789", submitted: "false",
     });
     assert.equal(handOffs.length, 1, `expected one hand-off, got ${JSON.stringify(handOffs)}`);

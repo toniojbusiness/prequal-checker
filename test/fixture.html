@@ -18,7 +18,8 @@
     <button type="button" class="next">Next</button>
   </section>
   <section data-step="3" hidden>
-    <label for="a1">Street address</label><input id="a1" required>
+    <label for="a1">Residential address</label><input id="a1" role="combobox" aria-autocomplete="list" required>
+    <ul id="suggest" role="listbox"></ul>
     <label for="a2">Apt / Suite</label><input id="a2">
     <label for="city">City</label><input id="city" required>
     <label for="st">State</label>
@@ -46,6 +47,17 @@
   document.getElementById("dob").addEventListener("input", (e) => {
     const d = e.target.value.replace(/\D/g, "").slice(0, 8);
     e.target.value = [d.slice(0, 2), d.slice(2, 4), d.slice(4)].filter(Boolean).join("/");
+  });
+  // Mimic an address lookup: typing shows suggestions, picking one fills the field.
+  const a1 = document.getElementById("a1"), suggest = document.getElementById("suggest");
+  a1.addEventListener("input", () => {
+    suggest.replaceChildren(...["1 Main St, Portland, OR 97201", "1 Main St, Seattle, WA 98101"].map((t) => {
+      const li = document.createElement("li");
+      li.setAttribute("role", "option");
+      li.textContent = t;
+      li.addEventListener("click", () => { a1.value = t; a1.dataset.picked = "1"; suggest.replaceChildren(); });
+      return li;
+    }));
   });
   window.submitted = false;
   document.getElementById("submit").addEventListener("click", () => { window.submitted = true; });

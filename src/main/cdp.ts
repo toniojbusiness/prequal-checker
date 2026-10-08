@@ -56,10 +56,15 @@ export class Cdp {
     return this.evaluate<boolean>(`!!${visibleQuery(selector)}`);
   }
 
-  async click(selector: string): Promise<void> {
+  click(selector: string): Promise<void> {
+    return this.clickNth(selector, 0);
+  }
+
+  /** Clicks the `index`th visible element matching `selector`. */
+  async clickNth(selector: string, index: number): Promise<void> {
     await this.waitFor(selector);
     const point = await this.evaluate<{ x: number; y: number }>(`(() => {
-      const el = ${visibleQuery(selector)};
+      const el = [...document.querySelectorAll(${JSON.stringify(selector)})].filter(el => el.getClientRects().length > 0)[${index}];
       el.scrollIntoView({ block: "center", inline: "center" });
       const r = el.getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
@@ -76,13 +81,13 @@ export class Cdp {
   }
 
   /** Replaces the field's value with `text`, as if typed. */
-  async fill(selector: string, text: string): Promise<void> {
+  async fill(selector: string, text: string, { blur = true } = {}): Promise<void> {
     await this.click(selector);
     await this.evaluate(`(() => { const el = ${visibleQuery(selector)}; el.select?.(); })()`);
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Backspace", windowsVirtualKeyCode: 8 });
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", windowsVirtualKeyCode: 8 });
     if (text) await this.contents.debugger.sendCommand("Input.insertText", { text });
-    await this.evaluate(`(() => { ${visibleQuery(selector)}.blur(); })()`);
+    if (blur) await this.evaluate(`(() => { ${visibleQuery(selector)}.blur(); })()`);
   }
 
   /** Picks a native <select> option by value or visible label (case-insensitive). */
