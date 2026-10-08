@@ -236,12 +236,17 @@ function alreadyFilled(value: string, want: string): boolean {
 }
 
 /**
- * Whether a field shows one bullet per character typed and nothing else readable, as
- * secure fields do (Chase's SSN reads "•••-••-••••"): the value is in, just hidden.
+ * Whether a secure field shows what was typed, hidden: every character it shows is a mask or
+ * matches the one typed there, separators aside. Chase's SSN reads "•••-••-••••", Mission
+ * Lane's "***-**-6789" and Carnival's email "j•••e@example.com".
  */
 function masksTyped(shown: string, want: string): boolean {
-  const masks = shown.match(/[•●∙·*]/g)?.length ?? 0;
-  return masks > 0 && !/[a-z0-9]/i.test(shown) && masks === want.replace(/[^a-z0-9]/gi, "").length;
+  const mask = /[•●∙·*]/;
+  const chars = (s: string) => [...s].filter((c) => mask.test(c) || /[a-z0-9]/i.test(c));
+  const seen = chars(shown);
+  const typed = chars(want);
+  return seen.some((c) => mask.test(c)) && seen.length === typed.length
+    && seen.every((c, i) => mask.test(c) || c.toLowerCase() === typed[i]?.toLowerCase());
 }
 
 function isChecked(cdp: Cdp, pqId: string): Promise<boolean> {
@@ -570,11 +575,16 @@ export async function clickButton(cdp: Cdp, text: RegExp, timeoutMs = 15_000): P
 }
 
 /**
- * Identifies a question across rescans: radio groups by group, other fields by name and
- * label when they have a name. The label tells apart boxes sharing one name (Upgrade's
- * phone number: area code, first 3 digits, last 4 digits).
+ * Identifies a question across rescans: radio groups by group, other fields by name when they
+ * have one, numbered among the boxes sharing that name (Upgrade's phone number is three boxes
+ * all named "borrowerPhoneNumber"). Not by label: sites relabel a box once it is filled.
  */
-const fieldKey = (f: PageField) => f.group || (f.name ? `name:${f.control}:${f.name}:${f.label}` : f.pqId);
+function fieldKey(f: PageField, all: PageField[]): string {
+  if (f.group) return f.group;
+  if (!f.name) return f.pqId;
+  const twins = all.filter((o) => !o.group && o.control === f.control && o.name === f.name);
+  return `name:${f.control}:${f.name}#${twins.indexOf(f)}`;
+}
 
 function isAnswered(field: PageField, all: PageField[]): boolean {
   if (field.group) return all.some((f) => f.group === field.group && f.checked);
@@ -605,7 +615,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string): Pro
   for (let round = 0; round < 6; round++) {
     let acted = 0;
     for (const field of scan.fields) {
-      const key = fieldKey(field);
+      const key = fieldKey(field, scan.fields);
       if (seen.has(key)) continue;
       seen.add(key);
       const members = field.group ? scan.fields.filter((f) => f.group === field.group) : [field];
@@ -647,7 +657,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string): Pro
   const unknown: string[] = [];
   const judged = new Set<string>();
   for (const field of scan.fields) {
-    const key = fieldKey(field);
+    const key = fieldKey(field, scan.fields);
     if (judged.has(key)) continue;
     judged.add(key);
     const answered = isAnswered(field, scan.fields);
