@@ -1,4 +1,5 @@
 import type { Adapter } from "../types";
+import { converse } from "./converse";
 import { puma } from "./puma";
 import { royalCaribbean } from "./royalCaribbean";
 import { sephora } from "./sephora";
@@ -12,4 +13,5 @@ export const signups: Adapter[] = [
   target,
   underArmour,
   puma,
+  converse,
 ];
