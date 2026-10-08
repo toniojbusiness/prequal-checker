@@ -550,6 +550,116 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate<boolean>("window.submitted"), false);
   });
 
+  // Hand-offs recorded without the stand-in user answering, for pages with no #mmn box.
+  const noUser = { ...ctx, profile: { ...testProfile, addressLine2: "" }, handOff: async (reason: string) => { handOffs.push(reason); } };
+
+  await check("asks a lookup again when a late answer to a shorter query replaces its list (Barclays)", async () => {
+    // Barclays (observed live): every key press sends a query and answers come back out of
+    // order, so the list often ends up answering "12 M" rather than the whole street: five
+    // other streets with our house number. Asking again for the whole street lists ours.
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <form id="f" action="javascript:void(0)">
+        <label for="a">Address line 1</label><input id="a" role="combobox" aria-autocomplete="list" aria-controls="list" aria-expanded="false" autocomplete="off" required>
+        <ul id="list" role="listbox"></ul>
+        <button type="submit">Submit</button>
+      </form>
+      <script>
+        window.submitted = false;
+        f.addEventListener("submit", () => { window.submitted = true; });
+        // The service answers with its first five matches.
+        const known = ["1 Madison Ave New York, NY 10010", "1 Magnolia Dr Austin, TX 78701", "1 Maple Ave Portland, OR 97201",
+          "1 Market St San Francisco, CA 94105", "1 Marina Blvd Miami, FL 33131", "1 Main St Seattle, WA 98101", "1 Main St Boise, ID 83702"];
+        const show = (q) => {
+          const found = known.filter((k) => k.toLowerCase().startsWith(q.toLowerCase())).slice(0, 5);
+          list.innerHTML = found.map((t) => '<li role="option"><span>' + t + '</span></li>').join("");
+          a.setAttribute("aria-expanded", String(found.length > 0));
+          for (const li of list.children) li.addEventListener("click", () => { window.picked = li.innerText; list.innerHTML = ""; a.setAttribute("aria-expanded", "false"); });
+        };
+        a.addEventListener("input", () => {
+          const q = a.value;
+          // The answer to the first three characters is slow, so it arrives last.
+          if (q.length >= 3) setTimeout(() => show(q), q.length === 3 ? 200 : 60);
+        });
+      </script>`));
+    handOffs.length = 0;
+    assert.equal(await fillSteps(noUser, RULES), "final-step");
+    assert.equal(await cdp.evaluate<string>("window.picked"), "1 Main St Seattle, WA 98101");
+    assert.deepEqual(handOffs, []);
+    assert.equal(await cdp.evaluate<boolean>("window.submitted"), false);
+  });
+
+  await check("clicks a suggestion list that repositions itself after a scroll (Carvana)", async () => {
+    // Carvana (observed live): the form is a fixed dialog over a page that scrolls, and the
+    // address list sits on the page, put back under the box whenever the page scrolls.
+    // Scrolling to the suggestion first moved it, and the press then missed it.
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <div style="height: 3000px">Financing</div>
+      <div style="position: fixed; inset: 0; padding: 560px 40px 0; background: #fff">
+        <label for="a">Home address</label><input id="a" name="address.street" role="combobox" aria-autocomplete="list" aria-controls="pop">
+        <div style="height: 80px"></div>
+        <label for="c">City</label><input id="c" name="address.city"><label for="z">ZIP code</label><input id="z" name="address.zip">
+        <button>Get my terms</button>
+      </div>
+      <div id="pop" role="listbox" style="position: absolute; z-index: 1; background: #eee"></div>
+      <script>
+        const place = () => { const r = a.getBoundingClientRect(); pop.style.top = (r.bottom + scrollY) + "px"; pop.style.left = (r.left + scrollX) + "px"; };
+        addEventListener("scroll", () => setTimeout(place, 0));
+        a.addEventListener("keyup", () => {
+          pop.innerHTML = a.value.length < 3 ? "" : '<div role="option" style="padding: 12px">' + a.value + ', Seattle, WA 98101</div>';
+          place();
+          // The list stays open after a pick.
+          pop.firstChild?.addEventListener("click", (e) => { window.picked = e.currentTarget.innerText; c.value = "Seattle"; z.value = "98101"; });
+        });
+      </script>`));
+    handOffs.length = 0;
+    assert.equal(await fillSteps(noUser, { ...RULES, submit: /^get my terms$/i }), "final-step");
+    assert.equal(await cdp.evaluate<string>("window.picked"), "1 Main St, Seattle, WA 98101");
+    assert.deepEqual(handOffs, []);
+  });
+
+  await check("picks by keyboard when the list, not the box, names the highlighted suggestion (Carvana)", async () => {
+    // Carvana (observed live): arrowing down sets aria-activedescendant on the list, while
+    // the box has none and the option keeps aria-selected="false".
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <label for="a">Home address</label><input id="a" name="address.street" role="combobox" aria-autocomplete="list">
+      <div id="pop" role="listbox"></div>
+      <label for="c">City</label><input id="c" name="address.city"><label for="z">ZIP code</label><input id="z" name="address.zip">
+      <button>Get my terms</button>
+      <script>
+        a.addEventListener("keyup", (e) => {
+          if (e.key.length !== 1) return;
+          pop.removeAttribute("aria-activedescendant");
+          // A click on the option does nothing here: only the keyboard picks.
+          pop.innerHTML = a.value.length < 3 ? "" : '<div role="option" id="o0" aria-selected="false">' + a.value + ', Seattle, WA 98101</div>';
+        });
+        a.addEventListener("keydown", (e) => {
+          if (e.key === "ArrowDown" && pop.firstChild) pop.setAttribute("aria-activedescendant", "o0");
+          if (e.key === "Enter" && pop.getAttribute("aria-activedescendant")) { window.picked = o0.innerText; c.value = "Seattle"; z.value = "98101"; }
+        });
+      </script>`));
+    handOffs.length = 0;
+    assert.equal(await fillSteps(noUser, { ...RULES, submit: /^get my terms$/i }), "final-step");
+    assert.equal(await cdp.evaluate<string>("window.picked"), "1 Main St, Seattle, WA 98101");
+    assert.deepEqual(handOffs, []);
+  });
+
+  await check("scrolls to a Next button that a scrolling dialog clips (Carvana)", async () => {
+    // Carvana (observed live): on the income step, Next sits below the visible part of the
+    // dialog's scrolling body, so a press where it is lands on the page behind the dialog.
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <div style="position: fixed; top: 0; left: 0; width: 600px; height: 300px; overflow: auto; background: #fff">
+        <label for="fn">First name</label><input id="fn">
+        <div style="height: 360px"></div>
+        <button id="next">Next</button>
+        <div style="height: 400px"></div>
+      </div>
+      <script>next.addEventListener("click", () => { document.body.innerHTML = "<p>Review</p><button>Submit</button>"; window.advanced = true; });</script>`));
+    handOffs.length = 0;
+    assert.equal(await fillSteps(noUser, { ...RULES, maxSteps: 2 }), "final-step");
+    assert.equal(await cdp.evaluate<boolean>("!!window.advanced"), true);
+    assert.deepEqual(handOffs, []);
+  });
+
   await check("hands an account sign-in step to the user (Carvana)", async () => {
     // Carvana (observed live): after income it asks for an email to sign in or create an
     // account, with CONTINUE and CONTINUE WITH GOOGLE; only the user should do that.

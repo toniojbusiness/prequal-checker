@@ -356,6 +356,12 @@ const SUGGESTIONS = (key: string, inputSel: string) => `(() => {
   return items.map(el => ({ pqId: (el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10)), text: textOf(el) }));
 })()`;
 
+/** Page-side: the text of every visible ARIA option, whatever it says. */
+const OPTIONS_SHOWN = `(() => {
+  ${DEEP}
+  return deepAll('[role="option"]').filter(el => el.getClientRects().length > 0).map(el => el.innerText.trim()).join("\\n");
+})()`;
+
 /**
  * Types into a lookup field key by key (lookups often only react to key
  * presses), then picks the suggestion ranked first by `pick`. Returns false,
@@ -367,16 +373,48 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
   await cdp.fill(input, text, { blur: false, keyByKey: true });
   // Suggestions repeat the start of what was typed, e.g. the house number and street name.
   const key = text.trim().split(/\s+/).slice(0, 2).join(" ");
-  const deadline = Date.now() + 6000;
-  let suggestions: Array<{ pqId: string; text: string }> = [];
-  while (Date.now() < deadline) {
-    await cdp.sleep(300);
-    suggestions = await cdp.evaluate(SUGGESTIONS(key, input));
-    if (suggestions.length) break;
-  }
-  const leave = () => cdp.evaluate(`${query(input)}?.blur()`);
   const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
   const typed = squash(text);
+  type Suggestion = { pqId: string; text: string };
+  /**
+   * The suggestions once the list stops changing. Lookups that query on every key press
+   * (Barclays) redraw the list as each answer arrives, and answers arrive out of order.
+   * `listed` tells whether the lookup showed any list at all, even one without our street.
+   */
+  const settle = async (timeoutMs: number): Promise<{ found: Suggestion[]; listed: boolean }> => {
+    const deadline = Date.now() + timeoutMs;
+    let found: Suggestion[] = [];
+    let shown = "";
+    let last = "";
+    let still = 0;
+    while (Date.now() < deadline) {
+      await cdp.sleep(250);
+      found = await cdp.evaluate<Suggestion[]>(SUGGESTIONS(key, input));
+      shown = await cdp.evaluate<string>(OPTIONS_SHOWN);
+      const now = `${found.map((s) => s.text).join("\n")}\n\n${shown}`;
+      still = now === last ? still + 1 : 0;
+      last = now;
+      if ((found.length || shown) && still >= 3) break;
+    }
+    return { found, listed: found.length > 0 || shown !== "" };
+  };
+  /**
+   * Asks the lookup again for the whole street: deletes the last character and types it
+   * again, once the answer to the shorter query is in, so the answer shown is the latest.
+   * Typing a street key by key sends a query per key press, and on Barclays the answer to a
+   * shorter one ("12 M") often arrives last and replaces the list for the whole street.
+   */
+  const askAgain = async (): Promise<void> => {
+    await cdp.evaluate(`(el => { el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch {} })(${query(input)})`);
+    if (squash(await readValue(cdp, field.pqId)) !== typed) {
+      await cdp.fill(input, text, { blur: false, keyByKey: true });
+      return;
+    }
+    await cdp.press("Backspace");
+    await settle(2000);
+    await cdp.typeKeys(text.slice(-1));
+  };
+  const leave = () => cdp.evaluate(`${query(input)}?.blur()`);
   // Everything else on the page, to tell whether a pick filled in other fields (city, ZIP).
   const others = `(() => {
     ${DEEP}
@@ -405,33 +443,58 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
       await cdp.sleep(250);
     }
   };
-  for (const re of pick) {
-    let match = suggestions.find((s) => re.test(s.text));
-    if (!match) continue;
+  let suggestions: Suggestion[] = [];
+  /** Why the last matching suggestion wasn't picked, if one was found. */
+  let failure: "changed" | "ignored" | null = null;
+  // A list without our street may answer an earlier, shorter query: ask again, twice at most.
+  for (let round = 0; round < 3; round++) {
+    if (round > 0) await askAgain();
+    const { found, listed } = await settle(6000);
+    suggestions = found;
+    const re = pick.find((r) => suggestions.some((s) => r.test(s.text)));
+    if (!re) {
+      if (!listed) break; // the lookup has nothing to offer
+      continue;
+    }
+    let match = suggestions.find((s) => re.test(s.text))!;
     const chosen = match.text;
     const position = suggestions.indexOf(match) + 1;
     const before = await cdp.evaluate<string>(others);
-    // Lists often redraw as results arrive (Barclays), so re-find the suggestion and retry
-    // the click, then fall back to the keyboard: arrow down to it and press Enter.
+    // Lists can redraw as late answers arrive, so re-find the suggestion and retry the
+    // click, then fall back to the keyboard: arrow down to it and press Enter.
     let took = false;
-    for (let attempt = 0; attempt < 3 && match && !took; attempt++) {
+    let vanished = false;
+    for (let attempt = 0; attempt < 3 && !took; attempt++) {
       try {
         await cdp.click(sel(match.pqId), 1500);
         took = await tookEffect(chosen, before);
       } catch {
         await cdp.sleep(300);
       }
-      if (!took) match = (await cdp.evaluate<Array<{ pqId: string; text: string }>>(SUGGESTIONS(key, input))).find((s) => re.test(s.text));
+      if (took) break;
+      const again = (await cdp.evaluate<Suggestion[]>(SUGGESTIONS(key, input))).find((s) => re.test(s.text));
+      if (!again) {
+        vanished = true;
+        break;
+      }
+      match = again;
     }
-    if (!took) took = (await pickByKeyboard(cdp, input, re)) && (await tookEffect(chosen, before));
-    // Leave the field so a list left open (Carvana) can't swallow the next click.
-    await leave();
-    if (took) ctx.log(`${field.label}: picked suggestion ${position} of ${suggestions.length}`);
-    else ctx.log(`${field.label}: the suggestion list kept changing, so it couldn't be picked`);
-    return took;
+    if (!took && !vanished) took = (await pickByKeyboard(cdp, input, re)) && (await tookEffect(chosen, before));
+    if (took) {
+      // Leave the field so a list left open (Carvana) can't swallow the next click.
+      await leave();
+      ctx.log(`${field.label}: picked suggestion ${position} of ${suggestions.length}`);
+      return true;
+    }
+    failure = vanished ? "changed" : "ignored";
+    // Our suggestion was replaced by a late answer: ask again. One that stays but won't take
+    // a pick won't take one after asking again either.
+    if (!vanished) break;
   }
-  ctx.log(`${field.label}: none of ${suggestions.length} suggestions matched your profile`);
   await leave();
+  if (failure === "changed") ctx.log(`${field.label}: the suggestion list kept changing, so it couldn't be picked`);
+  else if (failure === "ignored") ctx.log(`${field.label}: the site didn't take the matching suggestion when it was picked`);
+  else ctx.log(`${field.label}: none of ${suggestions.length} suggestions matched your profile`);
   return false;
 }
 
@@ -507,10 +570,12 @@ async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: 
 /** Highlights a lookup's suggestion with the arrow keys and picks it with Enter. */
 async function pickByKeyboard(cdp: Cdp, input: string, re: Matcher): Promise<boolean> {
   await cdp.evaluate(`${query(input)}?.focus()`);
+  // The highlight is named by the input's aria-activedescendant, or by its list's (Carvana's).
   const highlighted = `(() => {
     ${DEEP}
     const box = deepOne(${JSON.stringify(input)});
-    const active = byId(box, box?.getAttribute("aria-activedescendant")) ||
+    const lists = deepAll('[role="listbox"]').filter(el => el.getClientRects().length > 0);
+    const active = [box, ...lists].map(el => byId(box, el?.getAttribute("aria-activedescendant"))).find(Boolean) ||
       deepOne('[role="option"][aria-selected="true"], [role="option"].is-active, [role="option"][data-highlighted]');
     return active ? active.innerText.trim().replace(/\\s+/g, " ") : null;
   })()`;

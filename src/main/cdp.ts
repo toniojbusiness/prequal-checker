@@ -95,37 +95,50 @@ export class Cdp {
   /** Clicks the `index`th visible element matching `selector`. */
   async clickNth(selector: string, index: number, timeoutMs?: number): Promise<void> {
     await this.waitFor(selector, timeoutMs);
-    // Scroll instantly (pages with smooth scrolling would otherwise still be moving when we
-    // measure), then click only once the element's centre is on screen and not covered.
-    const locate = `(() => {
+    // Click only once the element's centre is on screen, not covered, and staying put. Scroll
+    // instantly (smooth-scrolling pages would still be moving when we measure), and only when
+    // the element isn't right under its centre point already: a scroll can move things a frame
+    // later (Carvana's floating address list repositions itself, so every press missed it).
+    const locate = `(async () => {
       ${DEEP}
       const el = deepAll(${JSON.stringify(selector)}).filter(el => el.getClientRects().length > 0)[${index}];
       if (!el) return null;
-      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-      const r = el.getBoundingClientRect();
-      const x = r.left + r.width / 2, y = r.top + r.height / 2;
-      const onScreen = x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight;
-      const top = onScreen ? deepFromPoint(x, y) : null;
-      const label = el.id && el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]');
-      let hit = !!top && (deepContains(el, top) || deepContains(top, el) || (label && deepContains(label, top)) || top.closest("label")?.control === el);
-      // Inside an iframe: mouse events take page coordinates, and the point must be
-      // on screen and uncovered in every enclosing document too.
-      let px = x, py = y, w = window;
-      for (; w.frameElement; w = w.parent) {
-        const frame = w.frameElement, fr = frame.getBoundingClientRect();
-        px += fr.left + frame.clientLeft;
-        py += fr.top + frame.clientTop;
-        const outer = w.parent;
-        const visible = px >= 0 && py >= 0 && px <= outer.innerWidth && py <= outer.innerHeight;
-        hit = hit && visible && outer.document.elementFromPoint(px, py) === frame;
-      }
-      // A cross-origin parent hides where the frame sits, so the point can't be placed.
-      if (w !== w.top) throw new Error("can't click inside a cross-origin frame");
-      return { x: px, y: py, hit };
+      const measure = () => {
+        const r = el.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        const onScreen = x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight;
+        const top = onScreen ? deepFromPoint(x, y) : null;
+        const label = el.id && el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]');
+        // Exactly on it: not merely on something that contains it, which is also what shows
+        // where a scrolling box clips it (Carvana's Next, below the dialog's visible part).
+        let exact = !!top && (deepContains(el, top) || (label && deepContains(label, top)) || top.closest("label")?.control === el);
+        let hit = exact || (!!top && deepContains(top, el));
+        // Inside an iframe: mouse events take page coordinates, and the point must be
+        // on screen and uncovered in every enclosing document too.
+        let px = x, py = y, w = window;
+        for (; w.frameElement; w = w.parent) {
+          const frame = w.frameElement, fr = frame.getBoundingClientRect();
+          px += fr.left + frame.clientLeft;
+          py += fr.top + frame.clientTop;
+          const outer = w.parent;
+          const visible = px >= 0 && py >= 0 && px <= outer.innerWidth && py <= outer.innerHeight && outer.document.elementFromPoint(px, py) === frame;
+          hit = hit && visible;
+          exact = exact && visible;
+        }
+        // A cross-origin parent hides where the frame sits, so the point can't be placed.
+        if (w !== w.top) throw new Error("can't click inside a cross-origin frame");
+        return { x: px, y: py, hit, exact };
+      };
+      if (!measure().exact) el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      const first = measure();
+      // Two frames, or a moment when frames don't run (hidden windows).
+      await new Promise(done => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 100); });
+      const point = measure();
+      return { ...point, still: point.x === first.x && point.y === first.y };
     })()`;
     const deadline = Date.now() + 3000;
-    let point = await this.evaluate<{ x: number; y: number; hit: boolean } | null>(locate);
-    while (point && !point.hit && Date.now() < deadline) {
+    let point = await this.evaluate<{ x: number; y: number; hit: boolean; exact: boolean; still: boolean } | null>(locate);
+    while (point && !(point.hit && point.still) && Date.now() < deadline) {
       await this.sleep(150);
       point = await this.evaluate(locate);
     }
@@ -163,7 +176,8 @@ export class Cdp {
     if (blur) await this.evaluate(`(() => { ${visibleQuery(selector)}.blur(); })()`);
   }
 
-  private async typeKeys(text: string): Promise<void> {
+  /** Types `text` key by key into whatever has focus, without clearing it first. */
+  async typeKeys(text: string): Promise<void> {
     for (const char of text) {
       this.signal.throwIfAborted();
       await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: char, text: char, unmodifiedText: char });
@@ -233,7 +247,7 @@ export class Cdp {
   }
 }
 
-const KEY_CODES = { Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38 } as const;
+const KEY_CODES = { Backspace: 8, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38 } as const;
 
 /**
  * Page-side helpers (statements, for the start of a script's body) that also see inside
