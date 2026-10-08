@@ -1,6 +1,6 @@
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
-import { rejectOneTrust } from "../adapters/kit/oneTrust";
+import { declineCookies } from "../adapters/kit/cookieBanner";
 
 /**
  * Bath & Body Works' "Create a Rewards Account" page is one form (email, name, ZIP, phone, an
@@ -17,7 +17,7 @@ export default {
   startUrl: "https://www.bathandbodyworks.com/registration",
   allowedDomains: ["bathandbodyworks.com"],
   async fill(ctx) {
-    await rejectOneTrust(ctx.cdp);
+    await declineCookies(ctx.cdp, { oneTrust: true });
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^send verification email$/i, signUp: true, maxSteps: 2 });
   },

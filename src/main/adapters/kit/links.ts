@@ -1,22 +1,23 @@
 import { DEEP, type Cdp } from "../../cdp";
 
 /**
- * Clicks the first visible link whose text matches, e.g. a sign-in page's "Join Now" that opens
- * the create-account form. clickButton() only sees buttons; these are plain <a> links.
+ * Clicks the first visible link whose text, aria-label or title matches, e.g. a sign-in page's
+ * "Create an account" or "Join Now" that opens the create-account form: clickButton() reads
+ * buttons only, and many sites make that a plain link. Any <a> counts, with or without an
+ * address: Norwegian Cruise Line's account menu is links run by its scripts.
  */
 export async function clickLink(cdp: Cdp, text: RegExp, timeoutMs = 15_000): Promise<void> {
   const find = `(() => {
     ${DEEP}
     const re = new RegExp(${JSON.stringify(text.source)}, ${JSON.stringify(text.flags)});
-    const link = deepAll("a[href]").find(a => a.getClientRects().length > 0 && re.test((a.innerText || "").trim().replace(/\\s+/g, " ")));
-    if (!link) return null;
-    link.dataset.pqLink ??= "l" + Math.random().toString(36).slice(2, 10);
-    return link.dataset.pqLink;
+    const said = a => [(a.innerText || "").trim().replace(/\\s+/g, " "), (a.getAttribute("aria-label") || "").trim(), (a.title || "").trim()];
+    const a = deepAll("a").find(a => a.getClientRects().length > 0 && said(a).some(t => t && re.test(t)));
+    return a ? (a.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10)) : null;
   })()`;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const id = await cdp.evaluate<string | null>(find);
-    if (id) return cdp.click(`[data-pq-link="${id}"]`);
+    if (id) return cdp.click(`[data-pq-id="${id}"]`);
     await cdp.sleep(300);
   }
   throw new Error(`Couldn't find the "${text.source}" link`);

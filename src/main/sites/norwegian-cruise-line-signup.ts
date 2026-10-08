@@ -1,22 +1,7 @@
-import { DEEP, type Cdp } from "../cdp";
+import { DEEP } from "../cdp";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
-
-/** Clicks the first visible link whose text or title matches: NCL's account menu is links, not buttons. */
-async function clickLink(cdp: Cdp, text: RegExp, timeoutMs = 15_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const id = await cdp.evaluate<string | null>(`(() => {
-      ${DEEP}
-      const re = new RegExp(${JSON.stringify(text.source)}, ${JSON.stringify(text.flags)});
-      const a = deepAll("a").find(a => a.getClientRects().length > 0 && [a.innerText.trim(), a.title, a.getAttribute("aria-label") || ""].some(t => re.test(t)));
-      return a ? (a.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10)) : null;
-    })()`);
-    if (id) return cdp.click(`[data-pq-id="${id}"]`);
-    await cdp.sleep(300);
-  }
-  throw new Error(`Couldn't find the "${text.source}" link`);
-}
+import { clickLink } from "../adapters/kit/links";
 
 /** The sign-up boxes the site's login-register app validates as required. */
 const REQUIRED = ["firstName", "lastName", "dateOfBirth", "phoneNumber", "emailUsername", "password"];

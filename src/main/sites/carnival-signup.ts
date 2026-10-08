@@ -1,6 +1,6 @@
 import { clickButton, fillSteps, scanPage } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
-import { rejectCookies } from "../adapters/kit/cookieBanner";
+import { declineCookies } from "../adapters/kit/cookieBanner";
 
 /** What the email step led to: the site's checks run when its CONTINUE is clicked. */
 const AFTER_EMAIL = `(() => {
@@ -32,7 +32,7 @@ export default {
   async fill(ctx) {
     const { cdp } = ctx;
     // The cookie banner is a modal: the account setup form behind it can't be filled.
-    await rejectCookies(cdp);
+    await declineCookies(cdp);
     await cdp.waitFor("#signUpEmailAddress", 30_000);
     await cdp.fill("#signUpEmailAddress", ctx.profile.email);
     await clickButton(cdp, /^continue$/i);

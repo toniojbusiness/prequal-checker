@@ -1,6 +1,6 @@
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
-import { rejectCookies } from "../adapters/kit/cookieBanner";
+import { declineCookies } from "../adapters/kit/cookieBanner";
 
 /**
  * Holland America's sign-in page links "Create An Account" (REGISTER) to one registration
@@ -14,7 +14,7 @@ export default {
   startUrl: "https://www.hollandamerica.com/en/us/plan-a-cruise/post-booking/registration",
   allowedDomains: ["hollandamerica.com"],
   async fill(ctx) {
-    await rejectCookies(ctx.cdp);
+    await declineCookies(ctx.cdp);
     await ctx.cdp.waitFor('input[name="firstName"]', 30_000);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^submit$/i, signUp: true, maxSteps: 2 });

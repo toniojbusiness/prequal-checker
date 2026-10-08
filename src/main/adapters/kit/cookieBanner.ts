@@ -9,11 +9,40 @@ const SETTINGS = /^(manage cookie settings|cookie settings|manage preferences)$/
 const CONFIRM = /^(confirm my choices|save (my )?(choices|preferences|settings))$/i;
 
 /**
- * Answers a cookie banner with the choice that shares the least, if one shows within a few
- * seconds. Carnival's brands use OneTrust, whose banner is marked as a modal dialog, so while
- * it shows the form behind it can't be reached.
+ * How a site's cookie banner is answered. With nothing set, by the common wording above: its
+ * reject button, else its settings and then their confirm button. Wording a site sets replaces
+ * that: a banner given only `reject` is answered only with that button, one given `settings`
+ * (and `confirm`, which defaults to the common wording) only through its settings.
  */
-export async function rejectCookies(cdp: Cdp, timeoutMs = 8000): Promise<void> {
+export interface CookieBanner {
+  /** The button refusing every optional cookie, e.g. /^decline$/i. */
+  reject?: RegExp;
+  /** The button opening the banner's settings, for a banner without a reject button. */
+  settings?: RegExp;
+  /** The settings' button confirming the choices as they are. */
+  confirm?: RegExp;
+  /**
+   * A OneTrust banner, answered through OneTrust's own element ids instead of its wording:
+   * "Reject All" where it offers it, else every optional category switched off in its
+   * preference center and saved.
+   */
+  oneTrust?: boolean;
+  /** How long to wait for the banner, which may not show at all (an earlier visit answered it). */
+  timeoutMs?: number;
+}
+
+/**
+ * Answers a cookie banner that covers the form with the choice that shares the least, if one
+ * shows within a few seconds; does nothing if it doesn't. Many banners are modal (Carnival's
+ * brands' OneTrust banner): while one shows, the form behind it can't be reached.
+ */
+export async function declineCookies(cdp: Cdp, banner: CookieBanner = {}): Promise<void> {
+  const { timeoutMs = 8000 } = banner;
+  if (banner.oneTrust) return declineOneTrust(cdp, timeoutMs);
+  const own = banner.reject || banner.settings;
+  const reject = own ? banner.reject : REJECT;
+  const settings = own ? banner.settings : SETTINGS;
+  const confirm = banner.confirm ?? CONFIRM;
   const deadline = Date.now() + timeoutMs;
   let rejected = false;
   while (Date.now() < deadline) {
@@ -21,9 +50,9 @@ export async function rejectCookies(cdp: Cdp, timeoutMs = 8000): Promise<void> {
     // Holland America's page carries the banner twice, one copy under the other: each is
     // answered in turn, the one on top first.
     let clicked = false;
-    for (const reject of buttons.filter((b) => REJECT.test(b.text))) {
+    for (const button of reject ? buttons.filter((b) => reject.test(b.text)) : []) {
       try {
-        await cdp.click(`[data-pq-id="${reject.pqId}"]`, 2000);
+        await cdp.click(`[data-pq-id="${button.pqId}"]`, 2000);
         clicked = true;
         break;
       } catch (err) {
@@ -36,14 +65,46 @@ export async function rejectCookies(cdp: Cdp, timeoutMs = 8000): Promise<void> {
       continue;
     }
     if (rejected) return;
-    const settings = buttons.find((b) => SETTINGS.test(b.text));
-    if (settings) {
-      await cdp.click(`[data-pq-id="${settings.pqId}"]`);
+    const open = settings && buttons.find((b) => settings.test(b.text));
+    if (open) {
+      await cdp.click(`[data-pq-id="${open.pqId}"]`);
       await cdp.sleep(500);
       // Untick any optional category that starts ticked (OneTrust's preference center).
       await cdp.evaluate(`document.querySelectorAll("#onetrust-pc-sdk input[type=checkbox]:checked:not(:disabled)").forEach(el => el.click())`);
-      return clickButton(cdp, CONFIRM, 5000);
+      await clickButton(cdp, confirm);
+      // The banner takes a moment to close; until then it may still cover the form.
+      await cdp.sleep(1000);
+      return;
     }
     await cdp.sleep(250);
   }
+}
+
+const shown = (selector: string) => `(el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden")(document.querySelector(${JSON.stringify(selector)}))`;
+
+/** OneTrust's banner by its ids. Its modal banner (Victoria's Secret's) otherwise covers the whole form. */
+async function declineOneTrust(cdp: Cdp, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await cdp.evaluate<boolean>(shown("#onetrust-banner-sdk")))) {
+    if (Date.now() > deadline) return;
+    await cdp.sleep(250);
+  }
+  if (await cdp.evaluate<boolean>(shown("#onetrust-reject-all-handler"))) {
+    await cdp.click("#onetrust-reject-all-handler");
+    return;
+  }
+  await cdp.click("#onetrust-pc-btn-handler");
+  await cdp.waitFor("#onetrust-pc-sdk .save-preference-btn-handler", 5000);
+  // Each switch on is an optional category (required ones show no switch): click its label.
+  const on = await cdp.evaluate<string[]>(`[...document.querySelectorAll("#onetrust-pc-sdk input[type=checkbox].category-switch-handler")]
+    .filter(el => el.checked && !el.disabled).map(el => el.id)`);
+  for (const id of on) {
+    const label = `#onetrust-pc-sdk label[for="${id}"]`;
+    await cdp.click(label);
+    if (await cdp.evaluate<boolean>(`document.getElementById(${JSON.stringify(id)}).checked`)) {
+      throw new Error("Couldn't switch off a cookie category in the site's cookie settings");
+    }
+  }
+  await cdp.click("#onetrust-pc-sdk .save-preference-btn-handler");
+  await cdp.sleep(500);
 }

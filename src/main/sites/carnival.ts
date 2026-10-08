@@ -1,22 +1,9 @@
-import type { Cdp } from "../cdp";
-import { clickButton, fillSteps, scanPage } from "../adapters/stepFiller";
+import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { PrequalAdapter } from "../adapters/types";
+import { declineCookies } from "../adapters/kit/cookieBanner";
 
 /** Barclays hosts the pre-qualification form in a same-origin iframe sized to its content. */
 const FORM_FRAME = /^https:\/\/cards\.barclaycardus\.com\/credit-card\//;
-
-/**
- * The cookie banner covers the form's buttons on short pages. Answers it with
- * "Reject all", the choice that shares the least, if it shows within a few seconds.
- */
-async function rejectCookies(cdp: Cdp, timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const button = (await scanPage(cdp)).buttons.find((b) => !b.disabled && /^reject all$/i.test(b.text));
-    if (button) return cdp.click(`[data-pq-id="${button.pqId}"]`);
-    await cdp.sleep(250);
-  }
-}
 
 // The Carnival card is issued by Barclays. Its pre-qualification first offers to
 // prefill from the last 4 of the SSN and a text message; entering the details by
@@ -28,7 +15,8 @@ export default {
   allowedDomains: ["barclaycardus.com"],
   softPullPhrases: ["no impact to your credit score"],
   async fill(ctx) {
-    await rejectCookies(ctx.cdp);
+    // The cookie banner covers the form's buttons on short pages.
+    await declineCookies(ctx.cdp, { reject: /^reject all$/i, timeoutMs: 5000 });
     const form = { ...ctx, cdp: ctx.cdp.inFrame(FORM_FRAME) };
     await clickButton(form.cdp, /^enter info manually$/i);
     return fillSteps(form, {

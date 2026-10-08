@@ -1,6 +1,6 @@
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
-import { rejectOneTrust } from "../adapters/kit/oneTrust";
+import { declineCookies } from "../adapters/kit/cookieBanner";
 
 /**
  * Victoria's Secret (with PINK, one account) signs in and creates accounts from one email-first
@@ -17,7 +17,7 @@ export default {
   startUrl: "https://www.victoriassecret.com/us/account/signin",
   allowedDomains: ["victoriassecret.com"],
   async fill(ctx) {
-    await rejectOneTrust(ctx.cdp);
+    await declineCookies(ctx.cdp, { oneTrust: true });
     return fillSteps(ctx, {
       next: /^continue$/i,
       submit: /^continue$/i,

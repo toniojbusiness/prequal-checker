@@ -1,30 +1,4 @@
-import type { Cdp } from "../../cdp";
 import type { AdapterContext } from "../types";
-import { clickButton, scanPage } from "../stepFiller";
-
-/**
- * Answers a cookie banner that covers the sign-up form with the choice that shares the least:
- * waits a few seconds for the banner's first button (`steps[0]`), then clicks each button of
- * `steps` in turn, e.g. "Manage cookies" and then "Confirm my choices" with only the required
- * cookies on. Does nothing if the banner doesn't show, as when an earlier visit answered it.
- */
-export async function declineCookies(cdp: Cdp, steps: RegExp[], timeoutMs = 8000): Promise<void> {
-  const [first, ...rest] = steps;
-  if (!first) return;
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const button = (await scanPage(cdp)).buttons.find((b) => !b.disabled && first.test(b.text));
-    if (button) {
-      await cdp.click(`[data-pq-id="${button.pqId}"]`);
-      break;
-    }
-    if (Date.now() > deadline) return;
-    await cdp.sleep(250);
-  }
-  for (const step of rest) await clickButton(cdp, step);
-  // The banner takes a moment to close; until then it may still cover the form.
-  await cdp.sleep(1000);
-}
 
 /** Attentive's "Sign Up via Text for Offers" popup: a frame over the whole page. */
 const OFFER_POPUP = "iframe#attentive_creative";

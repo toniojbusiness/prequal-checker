@@ -1,6 +1,6 @@
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
-import { rejectCookies } from "../adapters/kit/cookieBanner";
+import { declineCookies } from "../adapters/kit/cookieBanner";
 
 /**
  * Cunard's "Create your account" asks for a title (Dr., Miss, Mr., Mrs., Ms., Mstr.), name,
@@ -19,7 +19,7 @@ export default {
   startUrl: "https://www.cunard.com/en-us/my-account-registration",
   allowedDomains: ["cunard.com"],
   async fill(ctx) {
-    await rejectCookies(ctx.cdp);
+    await declineCookies(ctx.cdp);
     await ctx.cdp.waitFor('input[name="firstName"]', 30_000);
     // The title is required, though not marked so, and the profile doesn't hold it.
     if (!(await ctx.cdp.evaluate<string>(`document.querySelector('input[name="title"]')?.value ?? ""`))) {

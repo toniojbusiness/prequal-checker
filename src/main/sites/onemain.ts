@@ -3,16 +3,7 @@ import { DEEP } from "../cdp";
 import { classify } from "../adapters/questions";
 import { fillSteps, scanPage, type PageField } from "../adapters/stepFiller";
 import type { PrequalAdapter } from "../adapters/types";
-
-/** Answers the cookie banner with "Reject all optional", the choice that shares the least, if it shows. */
-async function rejectCookies(cdp: Cdp, timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const button = (await scanPage(cdp)).buttons.find((b) => !b.disabled && /^reject all( optional)?$/i.test(b.text));
-    if (button) return cdp.click(`[data-pq-id="${button.pqId}"]`);
-    await cdp.sleep(250);
-  }
-}
+import { declineCookies } from "../adapters/kit/cookieBanner";
 
 /** Follows the home page's "Check for offers" (or "Show me loan options") link into the flow: a plain link, not a button. */
 async function openFlow(cdp: Cdp): Promise<void> {
@@ -68,7 +59,7 @@ export default {
     "this won’t affect your credit score",
   ],
   async fill(ctx) {
-    await rejectCookies(ctx.cdp);
+    await declineCookies(ctx.cdp, { reject: /^reject all( optional)?$/i, timeoutMs: 5000 });
     await openFlow(ctx.cdp);
     const amount = await loanAmount(ctx.cdp);
     if (amount && !amount.value) {

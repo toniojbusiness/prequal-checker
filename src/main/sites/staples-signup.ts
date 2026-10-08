@@ -1,6 +1,6 @@
 import { fillSteps } from "../adapters/stepFiller";
 import type { AdapterContext, SignupAdapter } from "../adapters/types";
-import { followLink } from "../adapters/kit/signupSteps";
+import { clickLink } from "../adapters/kit/links";
 
 const PASSWORD = 'input[type="password"]';
 
@@ -39,7 +39,7 @@ export default {
   startUrl: "https://www.staples.com/idm/com/login",
   allowedDomains: ["staples.com"],
   async fill(ctx) {
-    await followLink(ctx.cdp, /^create account$/i, 30_000);
+    await clickLink(ctx.cdp, /^create account$/i, 30_000);
     // The form loads a few seconds after the page does, behind a spinner.
     await ctx.cdp.waitUntil(`document.title === "Registration" && !!document.querySelector('input[type="password"]')`, 30_000, "Staples' create-account form");
     await typePasswordFirst(ctx);

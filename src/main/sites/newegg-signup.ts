@@ -1,6 +1,6 @@
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
-import { followLink } from "../adapters/kit/signupSteps";
+import { clickLink } from "../adapters/kit/links";
 
 /**
  * Newegg's sign-in page (secure.newegg.com/identity/signin) works only with the token the shop
@@ -24,7 +24,7 @@ export default {
     // The link is a script's ("#"), which does nothing until the page has finished setting up.
     for (let attempt = 1; ; attempt++) {
       await ctx.cdp.sleep(2000);
-      await followLink(ctx.cdp, /^sign up$/i);
+      await clickLink(ctx.cdp, /^sign up$/i);
       try {
         await ctx.cdp.waitUntil(`location.pathname === "/identity/signup"`, 8000, "Newegg's sign-up page");
         break;

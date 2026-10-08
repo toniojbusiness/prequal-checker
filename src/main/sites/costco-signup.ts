@@ -1,7 +1,7 @@
 import { DEEP } from "../cdp";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
-import { followLink } from "../adapters/kit/signupSteps";
+import { clickLink } from "../adapters/kit/links";
 
 /** Page-side: whether the box for the emailed verification code is showing. */
 const CODE_BOX = `(() => {
@@ -27,7 +27,7 @@ export default {
   allowedDomains: ["costco.com"],
   testRunSideEffect: "emails you a verification code",
   async fill(ctx) {
-    await followLink(ctx.cdp, /^create account$/i);
+    await clickLink(ctx.cdp, /^create account$/i);
     const rules = { submit: /^create account$/i, signUp: true, maxSteps: 4 } as const;
     const outcome = await fillSteps(ctx, { ...rules, next: /^send verification code$/i });
     if (outcome !== "unrecognized-page") return outcome;

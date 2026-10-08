@@ -1,20 +1,6 @@
-import type { Cdp } from "../../cdp";
-import { fillSteps, scanPage } from "../../adapters/stepFiller";
+import { fillSteps } from "../../adapters/stepFiller";
 import type { AdapterContext } from "../../adapters/types";
-
-/**
- * The cookie notice is a modal over the form ("By continuing to use our website or by closing
- * this notice, you acknowledge that you agree to our use of cookies"). Answers it with Decline,
- * the choice that shares the least, if it shows within a few seconds.
- */
-async function declineCookies(cdp: Cdp, timeoutMs = 8000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const button = (await scanPage(cdp)).buttons.find((b) => !b.disabled && /^decline$/i.test(b.text));
-    if (button) return cdp.click(`[data-pq-id="${button.pqId}"]`);
-    await cdp.sleep(250);
-  }
-}
+import { declineCookies } from "../../adapters/kit/cookieBanner";
 
 /**
  * Continental Finance markets several Mastercards (Surge, Reflex, Fit, Verve, ...) from one web
@@ -28,7 +14,9 @@ async function declineCookies(cdp: Cdp, timeoutMs = 8000): Promise<void> {
  * application, getafitcard.com, ending at "Verify and Submit".)
  */
 export async function fillContinentalFinance(ctx: AdapterContext) {
-  await declineCookies(ctx.cdp);
+  // The cookie notice is a modal over the form ("By continuing to use our website or by closing
+  // this notice, you acknowledge that you agree to our use of cookies"): Decline shares the least.
+  await declineCookies(ctx.cdp, { reject: /^decline$/i });
   // Declining redraws the page, which is blank for a moment: read the form once it is back.
   await ctx.cdp.waitUntil(`!!document.querySelector('input[name="FirstName"]')?.getClientRects().length`, 20_000, "the prequalification form");
   return fillSteps(ctx, {

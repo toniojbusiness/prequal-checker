@@ -1,6 +1,6 @@
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
-import { followLink } from "../adapters/kit/signupSteps";
+import { clickLink } from "../adapters/kit/links";
 
 /**
  * Best Buy's create-account form (/identity/newAccount) works only with the token its sign-in
@@ -17,7 +17,7 @@ export default {
   startUrl: "https://www.bestbuy.com/identity/global/signin",
   allowedDomains: ["bestbuy.com"],
   async fill(ctx) {
-    await followLink(ctx.cdp, /^create an account$/i);
+    await clickLink(ctx.cdp, /^create an account$/i);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create an account$/i, signUp: true, maxSteps: 2 });
   },

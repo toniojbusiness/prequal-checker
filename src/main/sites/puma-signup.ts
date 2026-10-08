@@ -1,6 +1,6 @@
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
-import { declineCookies } from "../adapters/kit/overlays";
+import { declineCookies } from "../adapters/kit/cookieBanner";
 
 /**
  * Puma's account page opens on its "Join Us" tab with ?action=register: first and last name,
@@ -15,7 +15,7 @@ export default {
   startUrl: "https://us.puma.com/us/en/account/login?action=register",
   allowedDomains: ["puma.com"],
   async fill(ctx) {
-    await declineCookies(ctx.cdp, [/^manage cookies$/i, /^confirm my choices$/i]);
+    await declineCookies(ctx.cdp, { settings: /^manage cookies$/i, confirm: /^confirm my choices$/i });
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });
   },
