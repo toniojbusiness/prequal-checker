@@ -8,6 +8,7 @@ import { citi } from "../src/main/adapters/citi";
 import { chase } from "../src/main/adapters/chase";
 import { homeDepot } from "../src/main/adapters/homeDepot";
 import { missionLane } from "../src/main/adapters/missionLane";
+import { synchrony } from "../src/main/adapters/synchrony";
 import type { Adapter } from "../src/main/adapters/types";
 import { upgradeLoan } from "../src/main/adapters/upgradeLoan";
 import { fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
@@ -684,6 +685,111 @@ app.whenReady().then(async () => {
     await handOffIfBlocked({ ...ctx, handOff: async (reason: string) => void reasons.push(reason) });
     assert.equal(reasons.length, 1);
     assert.match(reasons[0] ?? "", /verification code/);
+  });
+
+  // Synchrony's pages as recorded live (Oct 2026): the lookup page, a page while the text is
+  // followed, and the one-page form, prefilled from the lookup, with Synchrony's own markup.
+  const synchronyPages = String.raw`<meta charset="utf-8"><div id="page"></div>
+    <script>
+      const radios = (group, name, label) => '<div role="radiogroup" aria-label="' + label + '">' +
+        ["Home", "Cell", "Business"].map(t => '<input type="radio" name="' + name + '" id="' + group + t + '" value="' + t + '" required><label for="' + group + t + '">' + t + '</label>').join("") + '</div>';
+      const pages = {
+        lookup: '<h2>See if you prequalify for a Synchrony Premier World Mastercard</h2>' +
+          '<p>Get a decision in seconds with no impact to your credit bureau score.</p>' +
+          '<h3>Let\'s begin by finding your info.</h3>' +
+          '<label for="pflandinglast4ssn">Last 4 digits of your SSN</label><input type="tel" id="pflandinglast4ssn" name="applyVTO.applicantVO.last4SSNDapply" autocomplete="off">' +
+          '<label for="pflandingmobileno">Mobile Phone Number</label><input type="tel" id="pflandingmobileno" name="applyVTO.applicantVO.mobileNumber" autocomplete="off">' +
+          '<button type="button" id="go">CONTINUE</button><a href="#" id="nomobile">I don\'t have a mobile phone number</a>',
+        texted: '<p>We sent a text message to your mobile phone.</p><button type="button">Resend</button>',
+        form: '<h2>Your Information</h2><p>All fields are required unless stated otherwise. Again, prequalifying does not impact your credit.</p>' +
+          '<form id="f" action="javascript:void(0)">' +
+          '<input id="firstName" name="applyVTO.applicantVO.firstName" maxlength="20" required value="ZELINDA"><label for="firstName">First Name</label>' +
+          '<input id="middleIntiateDapply" name="applyVTO.applicantVO.middleIntiateDapply" maxlength="1" required><label for="middleIntiateDapply">M.I.</label>' +
+          '<input id="lastName" name="applyVTO.applicantVO.lastName" maxlength="25" required value="QUARRINGTON"><label for="lastName">Last Name</label>' +
+          '<select id="nameSuffix" name="applyVTO.applicantVO.suffix"><option></option><option>II</option><option>JR</option></select><label for="nameSuffix">Suffix</label>' +
+          '<input id="mailingAddress" name="applyVTO.applicantVO.streetAddressDapply" maxlength="35" required value="1 MAIN ST"><label for="mailingAddress">Street Address</label>' +
+          '<input id="appAptmtNumber" name="applyVTO.applicantVO.aptmtNumber" maxlength="35" required><label for="appAptmtNumber">Apt #</label>' +
+          '<input type="tel" id="zip" name="applyVTO.applicantVO.zip" maxlength="5" required value="98101"><label for="zip">Zip Code</label>' +
+          '<input id="cityState" name="applyVTO.applicantVO.cityAndStateDapply" maxlength="24" required value="SEATTLE, WA"><label for="cityState">City &amp; State</label>' +
+          '<select id="housing" name="applyVTO.applicantVO.housingDapply" aria-required="true"><option value=""></option><option value="O">Own</option><option value="L">Other</option><option value="R">Rent</option></select><label for="housing"> Housing</label>' +
+          '<input type="tel" id="appPrimaryPhone" name="applyVTO.applicantVO.primaryPhoneDapply" required value="(206) 555-0100"><label for="appPrimaryPhone">Primary Phone</label>' +
+          radios("appPrimaryPhoneType", "applyVTO.applicantVO.phoneTypeDapply", "Primary Phone type") +
+          '<input type="tel" id="appAlterPhone" name="applyVTO.applicantVO.alternatePhoneDapply" placeholder=" " required><label for="appAlterPhone">Alternate Phone</label><div>Optional</div>' +
+          radios("appAltPhoneType", "applyVTO.applicantVO.alternatePhoneTypeDapply", "Alternate phone type") +
+          '<input id="emailCheck" name="applyVTO.applicantVO.email" maxlength="40" required><label for="emailCheck"> Email Address </label>' +
+          '<input id="confirmEmailCheck" name="applyVTO.applicantVO.confirmEmail" maxlength="40" required><label for="confirmEmailCheck">Confirm Email Address</label>' +
+          '<input type="tel" id="appSSN" name="applyVTO.applicantVO.socialSecurityNumberDapply" title="SSN/ITIN" required><label for="appSSN">SSN/ITIN</label>' +
+          '<input type="tel" id="appDOB" name="applyVTO.applicantVO.dob" title="Date of Birth" required><label for="appDOB">Date of Birth</label>' +
+          '<input type="tel" id="appNetIncome" name="applyVTO.applicantVO.annualNetIncomeDapply" maxlength="7" required><label for="appNetIncome"> Annual Net Income</label>' +
+          '<label><input type="checkbox" id="prequalWaterfallDisConfirm" checked required><span></span></label>' +
+          '<p>This is a request to determine if I prequalify for credit from Synchrony Bank ("SYNCB"), and ... I direct SYNCB to share my request with such other lenders.</p>' +
+          '<button type="submit">SEE IF I PREQUALIFY</button></form>',
+      };
+      const show = (name) => {
+        page.innerHTML = pages[name];
+        window.shown = name;
+        if (name === "lookup") {
+          go.addEventListener("click", () => { window.lookup = { last4: pflandinglast4ssn.value, mobile: pflandingmobileno.value }; show("texted"); });
+          nomobile.addEventListener("click", (e) => { e.preventDefault(); window.saidNoMobile = true; });
+        }
+        if (name === "form") f.addEventListener("submit", () => { window.submitted = true; });
+      };
+      show("lookup");
+    </script>`;
+
+  await check("walks Synchrony's lookup, hands the text to the user, fills the form and stops at See if I prequalify", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(synchronyPages));
+    await requireSoftPullDisclosure(cdp, synchrony);
+    const reasons: string[] = [];
+    const syfCtx = {
+      ...ctx,
+      handOff: async (reason: string) => {
+        reasons.push(reason);
+        // Stand in for the user following the text, after which Synchrony shows its form.
+        if (reasons.length === 1) await cdp.evaluate(`show("form")`);
+      },
+    };
+    assert.equal(await synchrony.fill(syfCtx), "final-step");
+    assert.deepEqual(reasons, ["Synchrony has texted your mobile. Follow the text's steps in the panel; once its form shows, click Continue."]);
+    const picked = (name: string) => `document.querySelector('[name="applyVTO.applicantVO.${name}"]:checked')?.value ?? null`;
+    assert.deepEqual(
+      await cdp.evaluate(`({
+        lookup: window.lookup, saidNoMobile: !!window.saidNoMobile,
+        fn: firstName.value, mi: middleIntiateDapply.value, ln: lastName.value, suffix: nameSuffix.value,
+        st: mailingAddress.value, apt: appAptmtNumber.value, zip: zip.value, cityState: cityState.value, housing: housing.value,
+        phone: appPrimaryPhone.value, phoneType: ${picked("phoneTypeDapply")}, alt: appAlterPhone.value, altType: ${picked("alternatePhoneTypeDapply")},
+        em: emailCheck.value, em2: confirmEmailCheck.value, ssn: appSSN.value, dob: appDOB.value, net: appNetIncome.value,
+        waterfall: prequalWaterfallDisConfirm.checked, submitted: !!window.submitted,
+      })`),
+      {
+        lookup: { last4: "6789", mobile: "2065550100" }, saidNoMobile: false,
+        fn: "ZELINDA", mi: "", ln: "QUARRINGTON", suffix: "",
+        st: "1 MAIN ST", apt: "Apt 2", zip: "98101", cityState: "SEATTLE, WA", housing: "R",
+        phone: "(206) 555-0100", phoneType: "Cell", alt: "", altType: null,
+        em: "test@example.com", em2: "test@example.com", ssn: "123456789", dob: "01/15/1990", net: "64000",
+        waterfall: true, submitted: false,
+      },
+    );
+  });
+
+  await check("hands Synchrony's lookup page to the user when the profile's number isn't a mobile", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(synchronyPages));
+    const reasons: string[] = [];
+    const syfCtx = {
+      ...ctx,
+      profile: { ...testProfile, phoneType: "home" as const },
+      handOff: async (reason: string) => {
+        reasons.push(reason);
+        if (reasons.length === 1) await cdp.evaluate(`show("form")`);
+      },
+    };
+    assert.equal(await synchrony.fill(syfCtx), "final-step");
+    assert.equal(reasons.length, 1);
+    assert.match(reasons[0] ?? "", /I don't have a mobile phone number/);
+    assert.deepEqual(
+      await cdp.evaluate(`({ lookup: window.lookup ?? null, saidNoMobile: !!window.saidNoMobile, phoneType: document.querySelector('[name="applyVTO.applicantVO.phoneTypeDapply"]:checked')?.value, submitted: !!window.submitted })`),
+      { lookup: null, saidNoMobile: false, phoneType: "Home", submitted: false },
+    );
   });
 
   await check("leaves filled boxes alone once the site masks and relabels them (Carnival, Mission Lane)", async () => {

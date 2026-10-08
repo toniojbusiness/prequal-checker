@@ -298,9 +298,10 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
         if (/^\d+$/.test(answer.text)) attempts.push({ text: formatted(answer.text), keyByKey: true });
       }
       // A field with room for more characters than the bare digits expects separators
-      // (Home Depot's SSN allows 11, for 123-45-6789): bare digits there aren't done.
+      // (Home Depot's SSN allows 11, for 123-45-6789): bare digits there aren't done. Only
+      // for numbers written with separators: Synchrony's income box allows 7 digits.
       const maxLength = await cdp.evaluate<number>(`${query(sel(field.pqId))}?.maxLength ?? -1`);
-      const wantsSeparators = /^\d+$/.test(answer.text) && maxLength > answer.text.length;
+      const wantsSeparators = /^\d+$/.test(answer.text) && answer.text.length in FORMATS && maxLength > answer.text.length;
       let shown = "";
       for (const attempt of attempts) {
         await cdp.fill(sel(field.pqId), attempt.text, { keyByKey: attempt.keyByKey });
