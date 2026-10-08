@@ -2,15 +2,16 @@ import { clickButton, fillSteps } from "../stepFiller";
 import type { SignupAdapter } from "../types";
 
 /**
- * A free STATUS rewards account. "Join Now" on the STATUS page opens Finish Line's
- * account.finishline.com form (name, birth date, email, phone, password), ending in "Create
- * Account", whose click enrolls in STATUS and agrees to its terms. The register page can't be
- * opened directly: it sends a fresh visitor home.
+ * Finish Line and JD Sports share one free STATUS rewards account. "Join Now" on Finish Line's
+ * STATUS page opens its account.finishline.com form (name, birth date, email, phone, password),
+ * ending in "Create Account", whose click enrolls in STATUS and agrees to its terms. The
+ * register page can't be opened directly: it sends a fresh visitor home. Its reCAPTCHA checkbox
+ * goes to the user before anything is filled.
  */
 export const finishLine: SignupAdapter = {
   kind: "signup",
   id: "finish-line-signup",
-  name: "Finish Line",
+  name: "Finish Line, JD Sports",
   startUrl: "https://www.finishline.com/status",
   allowedDomains: ["finishline.com"],
   async fill(ctx) {
