@@ -1,6 +1,7 @@
 import type { Adapter } from "../types";
 import { converse } from "./converse";
 import { crocs } from "./crocs";
+import { fabletics } from "./fabletics";
 import { newBalance } from "./newBalance";
 import { puma } from "./puma";
 import { royalCaribbean } from "./royalCaribbean";
@@ -22,4 +23,5 @@ export const signups: Adapter[] = [
   skechers,
   crocs,
   vans,
+  fabletics,
 ];
