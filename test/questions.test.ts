@@ -604,7 +604,7 @@ test("credit repair and consent to calls and texts are recognised but always lef
 
 test("new profile answers and answers saved from sites fill what the profile used to leave", () => {
   const p = { ...testProfile, jobCategory: "Engineer", balanceTransfer: "no" as const, cardPreference: "cash-back" as const, agreeToTerms: "yes" as const };
-  const pick = (f: FieldInfo, options: string[], profile = p) => {
+  const pick = (f: FieldInfo, options: string[], profile: typeof testProfile = p) => {
     const answer = plan(f, profile).answer;
     return answer?.kind === "choice" ? options.filter((o) => answer.option.test(o)) : answer;
   };
