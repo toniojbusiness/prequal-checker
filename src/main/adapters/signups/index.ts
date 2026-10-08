@@ -5,6 +5,7 @@ import { target } from "./target";
 import { nordstrom } from "./nordstrom";
 import { jcpenney } from "./jcpenney";
 import { bloomingdales } from "./bloomingdales";
+import { victoriasSecret } from "./victoriasSecret";
 
 /** Site account sign-ups, one file per site (or per brand family sharing one account), one per line. */
 export const signups: Adapter[] = [
@@ -14,4 +15,5 @@ export const signups: Adapter[] = [
   nordstrom,
   jcpenney,
   bloomingdales,
+  victoriasSecret,
 ];
