@@ -633,12 +633,17 @@ export const PERSONAL_FIELDS = [
   "city", "zip", "annualIncome", "monthlyHousingPayment", "occupation", "accountPassword",
 ] as const satisfies ReadonlyArray<keyof Profile>;
 
-/** Replaces the profile's personal values in recorded text, so page shapes never hold them. */
+/**
+ * Replaces the profile's personal values in recorded text, so page shapes never hold them.
+ * Amounts also match with thousands separators: Regions labels a checkbox "Confirm Income:
+ * $ 85,000.00" with the income just typed.
+ */
 export function redactor(profile: Profile): (s: string) => string {
+  const pattern = (value: string) => (/^\d{4,}$/.test(value) ? value.replace(/\B(?=(\d{3})+$)/g, ",?") : escapeRegExp(value));
   const secrets = PERSONAL_FIELDS.map((key) => [key, String(profile[key])] as const)
     .filter(([, value]) => value.length >= 3)
     .sort((a, b) => b[1].length - a[1].length)
-    .map(([key, value]) => [key, new RegExp(escapeRegExp(value), "gi")] as const);
+    .map(([key, value]) => [key, new RegExp(pattern(value), "gi")] as const);
   return (s) => secrets.reduce((out, [key, re]) => out.replace(re, `<${key}>`), s);
 }
 
@@ -699,8 +704,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string): Pro
 }> {
   const seen = new Set<string>();
   const failed = new Set<string>();
-  /** Questions we recognise but have no profile answer for. */
-  const pending = new Set<string>();
+  /** Questions we recognise but have no profile answer for, by field key. */
+  const pending = new Map<string, string>();
   const fields: PageShape["fields"] = [];
   let recognised = 0;
   let filled = 0;
@@ -724,7 +729,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string): Pro
         options: field.control === "select" ? field.options.map((o) => o.text) : undefined,
         matched: question,
       });
-      if (question && !answer && !isAnswered(field, scan.fields)) pending.add(fieldName(field));
+      if (question && !answer && !isAnswered(field, scan.fields)) pending.set(key, redact(fieldName(field)));
       if (!question || !answer || answer.kind === "leave") continue;
       recognised++;
       acted++;
@@ -734,11 +739,11 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string): Pro
       } catch (err) {
         // A page that fights one answer (e.g. a covered control) shouldn't end the run.
         if (err instanceof DOMException && err.name === "AbortError") throw err;
-        ctx.log(`${fieldName(field)}: ${err instanceof Error ? err.message : String(err)}`);
+        ctx.log(`${redact(fieldName(field))}: ${err instanceof Error ? err.message : String(err)}`);
       }
       if (ok) filled++;
       else {
-        ctx.log(`Couldn't answer "${fieldName(field)}" from your profile`);
+        ctx.log(`Couldn't answer "${redact(fieldName(field))}" from your profile`);
         failed.add(key);
       }
     }
@@ -753,12 +758,14 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string): Pro
     const key = fieldKey(field, scan.fields);
     if (judged.has(key)) continue;
     judged.add(key);
+    // Named as the page shows it now: Regions' "Confirm Income: $ ..." repeats the income typed.
+    if (pending.has(key)) pending.set(key, redact(fieldName(field)));
     const answered = isAnswered(field, scan.fields);
     const { question, answer } = plan(field, ctx.profile);
     const known = question !== null && answer !== null;
-    if (failed.has(key) ? field.required || !answered : !known && field.required && !answered) unknown.push(fieldName(field));
+    if (failed.has(key) ? field.required || !answered : !known && field.required && !answered) unknown.push(redact(fieldName(field)));
   }
-  return { recognised, filled, unknown, pending: [...pending], fields };
+  return { recognised, filled, unknown, pending: [...new Set(pending.values())], fields };
 }
 
 /**

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { classify, plan, tenureRange, type Control, type FieldInfo } from "../src/main/adapters/questions";
-import { DEFAULT_RESULTS_PAGE } from "../src/main/adapters/stepFiller";
+import { DEFAULT_RESULTS_PAGE, redactor } from "../src/main/adapters/stepFiller";
 import { testProfile } from "./profile";
 
 function field(control: Control, label: string, question = "", inputType = control === "text" ? "text" : control): FieldInfo {
@@ -150,6 +150,7 @@ const CASES: Array<[string | null, FieldInfo]> = [
   // Bank of America asks this as its own Yes/No question.
   ["student", field("radio", "No", "Are you a student? *")],
   ["student", field("radio", "Yes", "Are you currently a full-time student?")],
+  ["student", field("checkbox", "I am a student")],
   [null, field("select", "What kind of card are you interested in? *")],
   // U.S. Bank.
   ["employmentStatus", field("select", "Source of annual income")],
@@ -201,6 +202,15 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["creditReportConsent", field("checkbox", "I authorize the bank to pull my consumer report")],
   ["creditReportConsent", field("checkbox", "I consent to a soft credit check")],
   ["creditReportConsent", field("checkbox", "I authorize Wells Fargo Bank, N.A. to conduct a \"soft pull\" of my credit report to determine if I'm prequalified for an offer. I understand this isn't a credit card application and my credit score will not be affected. required")],
+  ["creditReportConsent", field("checkbox", "You understand this is not a credit card application. To determine your eligibility for an offer, Regions may obtain certain information from your personal credit report, but this soft inquiry should not affect your credit score. You authorize Regions to verify your income with third parties as part of this determination. Receipt of credit card offers does not guarantee account approval.")],
+  // Regions' first page.
+  ["politicalExposure", field("checkbox", "I am not a current or former foreign political official, or an associate or family member of one.")],
+  ["politicalExposure", field("radio", "No", "Are you a politically exposed person?")],
+  ["termsAgreement", field("checkbox", "I confirm that (i) I am able to view, print and/or save the Consent for Electronic Transactions, Records and Signatures, and (ii) I have read and accept the terms of this agreement.")],
+  ["notMobilePhone", field("checkbox", "This is not a mobile phone number")],
+  ["usCitizen", field("radio", "Non U.S. Citizen", "U.S. Citizenship")],
+  ["otherCitizenship", field("radio", "Yes", "Dual Citizenship")],
+  ["incomeConfirmation", field("checkbox", "Confirm Income: $ 85,000.00")],
 
   ["termsAgreement", field("checkbox", "I agree to the Terms and Conditions")],
   ["termsAgreement", field("checkbox", "I've read and agree to the above. I confirm that all the info I have given you is true.")],
@@ -238,6 +248,12 @@ const OPTION_CASES: Array<{ f: FieldInfo; options: string[]; profile: Partial<ty
   { f: field("radio", "", "Are you a U.S. citizen?"), options: ["Yes", "No"], profile: { usCitizen: "yes" }, pick: "Yes" },
   { f: field("radio", "", "Are you a U.S. citizen?"), options: ["Yes", "No"], profile: { usCitizen: "no" }, pick: "No" },
   { f: field("select", "Citizenship status"), options: ["U.S. citizen", "Permanent resident", "Other"], profile: { usCitizen: "yes" }, pick: "U.S. citizen" },
+  // Regions: "Non U.S. Citizen" also says "U.S. Citizen".
+  { f: field("radio", "", "U.S. Citizenship"), options: ["Non U.S. Citizen", "U.S. Citizen"], profile: { usCitizen: "yes" }, pick: "U.S. Citizen" },
+  { f: field("radio", "", "U.S. Citizenship"), options: ["U.S. Citizen", "Non U.S. Citizen"], profile: { usCitizen: "no" }, pick: "Non U.S. Citizen" },
+  { f: field("select", "Citizenship status"), options: ["Not a U.S. citizen", "U.S. citizen"], profile: { usCitizen: "yes" }, pick: "U.S. citizen" },
+  { f: field("select", "Employment status"), options: ["Employed", "Self-employed", "Retired", "Not Employed"], profile: { employmentStatus: "unemployed" }, pick: "Not Employed" },
+  { f: field("select", "Housing status"), options: ["Own/Buying", "Rent", "Other"], profile: { housingStatus: "own" }, pick: "Own/Buying" },
   { f: field("radio", "", "Do you have citizenship in another country?"), options: ["Yes", "No"], profile: { otherCitizenship: "no" }, pick: "No" },
   { f: field("radio", "", "...for cash advances? (Optional)"), options: ["Yes", "No"], profile: { cashAdvance: "no" }, pick: "No" },
   { f: field("radio", "", "Which language would you prefer?"), options: ["English", "Spanish"], profile: { preferredLanguage: "spanish" }, pick: "Spanish" },
@@ -471,4 +487,25 @@ test("credit repair and consent to calls and texts are recognised but always lef
 
 test("a balance transfer is the user's choice for each application (U.S. Bank)", () => {
   assert.equal(plan(field("radio", "Yes", "Would you like to transfer a balance?"), testProfile).answer, null);
+});
+
+test("Regions' attestations and income confirmation wait for the user; its phone and student checkboxes follow the profile", () => {
+  for (const label of ["I am not a current or former foreign political official, or an associate or family member of one.", "Confirm Income: $ 85,000.00"]) {
+    assert.equal(plan(field("checkbox", label), testProfile).answer, null);
+  }
+  const notMobile = field("checkbox", "This is not a mobile phone number");
+  assert.deepEqual(plan(notMobile, { ...testProfile, phoneType: "mobile" }).answer, { kind: "leave" });
+  assert.deepEqual(plan(notMobile, { ...testProfile, phoneType: "home" }).answer, { kind: "check" });
+  assert.deepEqual(plan(notMobile, { ...testProfile, phoneType: "work" }).answer, { kind: "check" });
+  assert.equal(plan(notMobile, { ...testProfile, phoneType: "" }).answer, null);
+  const student = field("checkbox", "I am a student");
+  assert.deepEqual(plan(student, { ...testProfile, employmentStatus: "student" }).answer, { kind: "check" });
+  assert.equal(plan(student, testProfile).answer, null);
+});
+
+test("page shapes and hand-offs never hold the income, even with thousands separators (Regions)", () => {
+  const redact = redactor(testProfile);
+  assert.equal(redact("Confirm Income: $ 85,000.00"), "Confirm Income: $ <annualIncome>.00");
+  assert.equal(redact("Income 85000"), "Income <annualIncome>");
+  assert.equal(redact("Payment $1,800"), "Payment $<monthlyHousingPayment>");
 });

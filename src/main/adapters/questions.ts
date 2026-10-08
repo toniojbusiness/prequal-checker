@@ -216,7 +216,28 @@ export const QUESTIONS: Question[] = [
   {
     id: "creditReportConsent",
     // Wells Fargo: "I authorize Wells Fargo Bank, N.A. to conduct a "soft pull" of my credit report".
-    ask: [/authori[sz]e .{0,40}\b(obtain|pull|get|access|request|review|conduct)\b.{0,30}\b(credit|consumer) (report|file|history)/, /consent to .{0,40}\b(credit|consumer) (report|check|inquiry)/],
+    // Regions: "... Regions may obtain certain information from your personal credit report".
+    ask: [
+      /authori[sz]e .{0,40}\b(obtain|pull|get|access|request|review|conduct)\b.{0,30}\b(credit|consumer) (report|file|history)/,
+      /consent to .{0,40}\b(credit|consumer) (report|check|inquiry)/,
+      /\bmay (obtain|pull|review|access)\b.{0,50}\b(your|my) (personal )?(credit|consumer) (report|file)/,
+    ],
+    controls: CHECKBOX,
+    answer: () => null,
+  },
+  // Attestations only the user can make (Regions' "I am not a current or former foreign
+  // political official, or an associate or family member of one"): never ticked for them.
+  {
+    id: "politicalExposure",
+    ask: [/(political|public) (official|figure)/, /politically exposed/],
+    controls: ANY,
+    answer: () => null,
+  },
+  // Regions' "Confirm Income: $ 85,000.00", next to the income typed from the profile: the
+  // user confirms the figure. Before "student" and anything else asking about income.
+  {
+    id: "incomeConfirmation",
+    ask: [/^confirm (your )?(annual |total )?income\b/, /^i confirm (that )?(my |the )?(annual |total )?income\b/],
     controls: CHECKBOX,
     answer: () => null,
   },
@@ -328,6 +349,14 @@ export const QUESTIONS: Question[] = [
     ask: [/phone (number )?type/, /type of (phone|number)/, /kind of (phone|number)/, /is this (a )?(home|cell|mobile)/],
     controls: CHOICE,
     answer: (p) => (p.phoneType ? choice(PHONE_TYPE[p.phoneType]) : null),
+  },
+  // Regions' "This is not a mobile phone number" checkbox under the phone box: ticked for a
+  // home or work number, left alone for a mobile, and left to the user when the type isn't set.
+  {
+    id: "notMobilePhone",
+    ask: [/\bnot an? (mobile|cell)/],
+    controls: CHECKBOX,
+    answer: (p) => (!p.phoneType ? null : p.phoneType === "mobile" ? { kind: "leave" } : { kind: "check" }),
   },
 
   // Address
@@ -456,12 +485,13 @@ export const QUESTIONS: Question[] = [
     },
   },
   // Bank of America: "Are you a student?" A student employment status says yes; any other
-  // status doesn't say no (people work while studying), so then the user answers.
+  // status doesn't say no (people work while studying), so then the user answers. Regions
+  // asks with an "I am a student" checkbox instead.
   {
     id: "student",
-    ask: [/\bare you (currently )?(an? )?((full|part).?time )?(college |university )?student\b/, /\bstudent status\b/],
-    controls: CHOICE,
-    answer: (p) => (p.employmentStatus === "student" ? yesNo("yes") : null),
+    ask: [/\bare you (currently )?(an? )?((full|part).?time )?(college |university )?student\b/, /\bstudent status\b/, /^i am (currently )?an? ((full|part).?time )?(college |university )?student\b/],
+    controls: [...CHOICE, "checkbox"],
+    answer: (p, f) => (p.employmentStatus !== "student" ? null : f.control === "checkbox" ? { kind: "check" } : yesNo("yes")),
   },
   {
     id: "employmentStatus",
@@ -502,7 +532,11 @@ export const QUESTIONS: Question[] = [
     id: "usCitizen",
     ask: [/u\.?\s?s\.? citizen/, /united states citizen/, /citizen of the (u\.?s|united states)/, /\bus citizenship/, /american citizen/, /citizenship status/],
     controls: CHOICE,
-    answer: (p) => (p.usCitizen === "yes" ? choice(/^yes\b|u\.?\s?s\.? citizen|united states citizen/i) : choice(NO)),
+    // Not "Non U.S. Citizen" (Regions), which also says "U.S. Citizen".
+    answer: (p) =>
+      p.usCitizen === "yes"
+        ? choice(/^yes\b|^(?!.*\bnon\b|.*\bnot\b).*(u\.?\s?s\.?|united states) citizen/i)
+        : choice(/^(no|n)\b|\bnon[- ]?(u\.?\s?s\.?|united states)?\s?citizen|\bnot an? (u\.?\s?s\.? |united states )?citizen/i),
   },
   {
     id: "preferredLanguage",

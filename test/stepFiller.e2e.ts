@@ -9,6 +9,7 @@ import { citi } from "../src/main/adapters/citi";
 import { chase } from "../src/main/adapters/chase";
 import { homeDepot } from "../src/main/adapters/homeDepot";
 import { missionLane } from "../src/main/adapters/missionLane";
+import { regions } from "../src/main/adapters/regions";
 import { synchrony } from "../src/main/adapters/synchrony";
 import type { Adapter } from "../src/main/adapters/types";
 import { upgradeLoan } from "../src/main/adapters/upgradeLoan";
@@ -667,6 +668,107 @@ app.whenReady().then(async () => {
     });
     // A free-text occupation doesn't pick one of the site's categories, and the balance transfer is the user's call.
     assert.deepEqual(reasons, ["Please fill: Occupation, Would you like to transfer a balance? You can transfer balances* of $100 or more from up to 5 (...). Then click Continue."]);
+  });
+
+  await check("walks Regions' three pages, leaves its attestations and confirmations to the user, and stops at Check for Offers", async () => {
+    // Regions: "Check for preapproved offers" as recorded live (Oct 2026), then "Your Address"
+    // and "Employment & Income" as the site's own code lays them out for preapproval. Employment
+    // status starts on "Employed" and housing status on "Own/Buying"; "Confirm Income" repeats
+    // the income typed above it.
+    const text = (name: string, label: string, required = true, type = "text") =>
+      `<label for="${name}">${label}${required ? "" : " <span>Optional</span>"}</label><input id="${name}" name="${name}" type="${type}"${required ? " required" : ""}>`;
+    const box = (name: string, label: string, required = false) =>
+      `<input type="checkbox" id="${name}" name="${name}"${required ? " required" : ""}><label for="${name}">${label}</label>`;
+    const radios = (name: string, legend: string, options: string[]) =>
+      `<fieldset><legend>${legend}</legend>${options.map((o, i) => `<input type="radio" id="${name}${i}" name="${name}" required><label for="${name}${i}">${o}</label>`).join("")}</fieldset>`;
+    const select = (name: string, label: string, options: string[], required = true) =>
+      `<label for="${name}">${label}</label><select id="${name}" name="${name}"${required ? " required" : ""}>${options.map((o) => `<option>${o}</option>`).join("")}</select>`;
+    await cdp.goto("data:text/html," + encodeURIComponent(`<meta charset="utf-8"><div id="page"></div>
+      <script>
+        const pages = {
+          start: '<h1>Check for preapproved offers</h1><p>Already a Regions customer? <button type="button">Log in and save time</button></p>' +
+            '<ul><li>No impact to your credit score</li><li>Results in just a few moments</li></ul>' +
+            '${text("firstName", "First name")}${text("middleInitial", "MI", false)}${text("lastName", "Last name")}' +
+            '${select("suffix", "Suffix <span>Optional</span>", ["", "Jr", "Sr", "II"], false)}' +
+            '${radios("radioUSCitizenship", "U.S. Citizenship", ["U.S. Citizen", "Non U.S. Citizen"])}${radios("radioDualCitizenship", "Dual Citizenship", ["Yes", "No"])}' +
+            '${text("dateOfBirth", "Date of birth")}${text("ssn", "Social Security number", true, "password")}<button type="button">Show</button>' +
+            '${text("phone", "Primary phone", true, "tel")}${box("isNotMobilePhone", "This is not a mobile phone number")}${text("email", "Email", true, "email")}' +
+            '${box("isNotForeignPoliticalOfficial", "I am not a current or former foreign political official, or an associate or family member of one.", true)}' +
+            '${box("hasAcceptedTerms", "I confirm that (i) I am able to view, print and/or save the Consent for Electronic Transactions, Records and Signatures, and (ii) I have read and accept the terms of this agreement.", true)}' +
+            '<button type="button" id="next1">Continue</button>',
+          address: '<h1>Your Address</h1>${text("currentStreetAddress", "Current street address")}${text("aptOrSuite", "Apartment/suite", false)}' +
+            '${text("city", "City")}${select("state", "State", ["", "Alabama", "Washington", "West Virginia"])}${text("zip", "Zip")}' +
+            '${box("isLessThanYear", "I\\u2019ve been at this address for less than a year")}${box("isMailingDifferent", "My mailing address is different from my current address")}' +
+            '<button type="button" id="next2">Continue</button><button type="button">Back</button>',
+          income: '<h1>Employment &amp; Income</h1>${select("employmentStatus", "Employment status", ["Employed", "Self-employed", "Retired", "Not Employed"])}' +
+            '<div id="employer">${text("employerName", "Employer name")}</div>${box("isStudent", "I am a student")}' +
+            '${text("totalAnnualIncome", "Total annual income")}<input type="checkbox" id="incomeConfirmation" required><label for="incomeConfirmation" id="confirmLabel">Confirm Income: $ 0.00</label>' +
+            '${select("housingStatus", "Housing status", ["Own/Buying", "Rent", "Other"], false)}${text("housingMonthlyPayment", "Monthly housing payment")}' +
+            '${box("acknowledgementConfirmation", "You understand this is not a credit card application. To determine your eligibility for an offer, Regions may obtain certain information from your personal credit report, but this soft inquiry should not affect your credit score. You authorize Regions to verify your income with third parties as part of this determination. Receipt of credit card offers does not guarantee account approval.", true)}' +
+            '<button type="button" id="go">Check for Offers</button><button type="button">Back</button>',
+        };
+        window.clicked = [];
+        window.seen = {};
+        const show = (name) => {
+          page.innerHTML = pages[name];
+          window.view = name;
+          page.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => clicked.push(b.id || b.innerText)));
+          if (name === "start") next1.addEventListener("click", () => {
+            // The site won't move on until both attestations are ticked.
+            if (!isNotForeignPoliticalOfficial.checked || !hasAcceptedTerms.checked) return;
+            seen.start = {
+              first: firstName.value, mi: middleInitial.value, last: lastName.value, suffix: suffix.value,
+              us: document.querySelector("[name=radioUSCitizenship]:checked")?.nextElementSibling.innerText ?? null,
+              dual: document.querySelector("[name=radioDualCitizenship]:checked")?.nextElementSibling.innerText ?? null,
+              dob: dateOfBirth.value, ssn: ssn.value, phone: phone.value, notMobile: isNotMobilePhone.checked, email: email.value,
+            };
+            show("address");
+          });
+          if (name === "address") next2.addEventListener("click", () => {
+            seen.address = { street: currentStreetAddress.value, apt: aptOrSuite.value, city: city.value, state: state.value, zip: zip.value, underYear: isLessThanYear.checked, mailing: isMailingDifferent.checked };
+            show("income");
+          });
+          if (name === "income") {
+            employmentStatus.addEventListener("change", () => { employer.hidden = employmentStatus.value !== "Employed"; });
+            totalAnnualIncome.addEventListener("input", () => {
+              const n = Number(totalAnnualIncome.value.replace(/\\D/g, ""));
+              confirmLabel.innerText = "Confirm Income: $ " + n.toLocaleString("en-US") + ".00";
+            });
+          }
+        };
+        show("start");
+      </script>`));
+    await requireSoftPullDisclosure(cdp, regions);
+    const reasons: string[] = [];
+    shapes.length = 0;
+    const regionsCtx = {
+      ...ctx,
+      handOff: async (reason: string) => {
+        reasons.push(reason);
+        // Stand in for the user ticking the attestations on the first page.
+        if ((await cdp.evaluate("window.view")) === "start") await cdp.evaluate("isNotForeignPoliticalOfficial.click(); hasAcceptedTerms.click()");
+      },
+    };
+    assert.equal(await regions.fill(regionsCtx), "final-step");
+    assert.deepEqual(await cdp.evaluate(`({
+      view: window.view, seen: window.seen, clicked: window.clicked,
+      status: employmentStatus.value, employer: employerName.value, student: isStudent.checked, income: totalAnnualIncome.value,
+      confirmed: incomeConfirmation.checked, housing: housingStatus.value, payment: housingMonthlyPayment.value, ack: acknowledgementConfirmation.checked,
+    })`), {
+      view: "income",
+      seen: {
+        start: { first: "Zelinda", mi: "", last: "Quarrington", suffix: "", us: "U.S. Citizen", dual: "No", dob: "01/15/1990", ssn: "123456789", phone: "2065550100", notMobile: false, email: "test@example.com" },
+        address: { street: "1 Main St", apt: "Apt 2", city: "Seattle", state: "Washington", zip: "98101", underYear: false, mailing: false },
+      },
+      clicked: ["next1", "next2"],
+      status: "Employed", employer: "", student: false, income: "85000", confirmed: false, housing: "Rent", payment: "1800", ack: false,
+    });
+    assert.deepEqual(reasons, [
+      "Please fill: I am not a current or former foreign political official, or an associate or family member of one, I confirm that (i) I am able to view, print and/or save the Consent for Electronic Transactions, (...). Then click Continue.",
+      // The income in "Confirm Income" is the profile's, so it is named without the figure.
+      "Please fill: Employer name, Confirm Income: $ <annualIncome>.00, You understand this is not a credit card application. To determine your eligibility for an offer, (...), I am a student. Then click Continue.",
+    ]);
+    assert.ok(!JSON.stringify(shapes).includes("85,000"), "a page shape held the income");
   });
 
   await check("reads a dropdown named by its own value, and options marked Selected (Wells Fargo)", async () => {
