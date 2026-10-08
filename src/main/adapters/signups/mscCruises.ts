@@ -1,0 +1,18 @@
+import { fillSteps } from "../stepFiller";
+import type { SignupAdapter } from "../types";
+
+/**
+ * MSC Cruises' "Create account" leads to its Azure AD B2C sign-up page (on b2clogin.com): email,
+ * password twice and a terms box, ending in "Create". The email must be verified first: "Send
+ * verification code" emails a code, which the user types in and verifies before "Create" works.
+ * The account also enrolls in MSC Voyagers Club, which is free.
+ */
+export const mscCruises: SignupAdapter = {
+  kind: "signup",
+  id: "msc-cruises-signup",
+  name: "MSC Cruises",
+  // Redirects to the B2C sign-up page.
+  startUrl: "https://www.msccruisesusa.com/my-msc/registration/registration-redirect",
+  allowedDomains: ["msccruisesusa.com", "b2clogin.com"],
+  fill: (ctx) => fillSteps(ctx, { next: /^send verification code$/i, submit: /^create$/i, signUp: true, maxSteps: 3 }),
+};

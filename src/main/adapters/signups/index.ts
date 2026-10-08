@@ -34,6 +34,11 @@ import { ikea } from "./ikea";
 import { wayfair } from "./wayfair";
 import { overstock } from "./overstock";
 import { ashleyFurniture } from "./ashleyFurniture";
+import { celebrityCruises } from "./celebrityCruises";
+import { mscCruises } from "./mscCruises";
+import { norwegianCruiseLine } from "./norwegianCruiseLine";
+import { vacationsToGo } from "./vacationsToGo";
+import { virginVoyages } from "./virginVoyages";
 
 /** Site account sign-ups, one file per site (or per brand family sharing one account), one per line. */
 export const signups: Adapter[] = [
@@ -72,4 +77,9 @@ export const signups: Adapter[] = [
   wayfair,
   overstock,
   ashleyFurniture,
+  celebrityCruises,
+  norwegianCruiseLine,
+  mscCruises,
+  virginVoyages,
+  vacationsToGo,
 ];
