@@ -156,6 +156,7 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
     profile,
     // A test run stops on a sign-up's create button rather than making the account.
     allowSubmit: adapter.kind === "signup" && !testRun,
+    captchaAtSubmit: adapter.kind !== "signup" && !!adapter.captchaAtSubmit,
     log: (message) => status("running", message),
     handOff: async (reason) => {
       status("needs-user", reason);

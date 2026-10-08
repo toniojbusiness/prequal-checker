@@ -1,6 +1,6 @@
 import type { Profile } from "../../shared/types";
 import { DEEP, type Cdp } from "../cdp";
-import { handOffIfBlocked } from "./guards";
+import { blockerShowing, handOffIfBlocked } from "./guards";
 import { plan, type Answer, type Control, type FieldInfo, type Matcher } from "./questions";
 import type { AdapterContext } from "./types";
 
@@ -105,7 +105,20 @@ const SCAN = `(() => {
   const byIds = (el, ids) => (ids || "").split(/\\s+/).filter(Boolean).map(id => textOf(byId(el, id))).join(" ");
   const tag = el => (el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10));
   const isNative = el => el.matches("input, select, textarea");
-  const labelEl = el => (el.id && el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]')) || el.closest("label");
+  // Continental Finance's React forms point a label's "for" at the box's name, the box having
+  // no id: a label naming no element by id names the box with that name. Not radios or
+  // checkboxes, whose names a whole group shares.
+  const forName = el => {
+    if (el.id || !el.name || el.type === "radio" || el.type === "checkbox") return null;
+    const label = el.getRootNode().querySelector('label[for="' + CSS.escape(el.name) + '"]');
+    return label && !byId(label, el.name) ? label : null;
+  };
+  // Their radios are each followed by a label tied to nothing ("<input type=radio><label>Yes</label>").
+  const nextLabel = el => {
+    const next = el.nextElementSibling;
+    return (el.type === "radio" || el.type === "checkbox") && next?.tagName === "LABEL" && !next.htmlFor && !next.querySelector("input, select, textarea") ? next : null;
+  };
+  const labelEl = el => (el.id && el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]')) || el.closest("label") || forName(el) || nextLabel(el);
   // A button that opens a listbox is a dropdown (the ARIA "select-only combobox", e.g. Chase's).
   // Truist's are <input type="button" role="combobox">, showing the choice as their value.
   const isDropdown = el => (el.getAttribute("role") === "combobox" && (!isNative(el) || el.type === "button")) || (el.tagName === "BUTTON" && el.getAttribute("aria-haspopup") === "listbox");
@@ -169,7 +182,8 @@ const SCAN = `(() => {
       combobox: isNative(el) && !isDropdown(el) && (el.getAttribute("role") === "combobox" || el.hasAttribute("aria-autocomplete") || el.hasAttribute("list") || el.classList.contains("pac-target-input")),
       custom: control === "select" && el.tagName !== "SELECT",
       // A custom dropdown shows its choice as text; a placeholder, prompt ("Choose One") or its own label means unanswered.
-      value: isNative(el) ? (toggle ? "" : el.value)
+      // A box holding only a mask's symbols is empty (Continental Finance's amounts start as "$").
+      value: isNative(el) ? (toggle || !/[\\p{L}\\p{N}]/u.test(el.value) ? "" : el.value)
         : control === "select" && !el.matches('[class*="placeholder" i]') && !el.querySelector('[class*="placeholder" i]') ? textOf(el).replace(labelOf(el), "").trim().replace(/^(choose|select|please select)( one| an? option)?\\W*$/i, "") : "",
       checked: el.checked === true || el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true",
       required: el.required || el.hasAttribute("required") || el.getAttribute("aria-required") === "true" || !!el.closest("[aria-required=true]"),
@@ -974,6 +988,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // them required (Mission Lane marks nothing; Citi greys out submit until its credit report
       // authorization is ticked): the next click is the user's own submit.
       const toFill = [...unknown, ...pending.filter((name) => !unknown.includes(name))];
+      // A CAPTCHA left for the submit (ctx.captchaAtSubmit) is named with the rest.
+      if (ctx.captchaAtSubmit && (await blockerShowing(ctx.cdp)) === "a CAPTCHA") toFill.push("the CAPTCHA");
       if (toFill.length) await ctx.handOff(`Please fill: ${listed(toFill)} Then click Continue.`);
       return "final-step";
     }

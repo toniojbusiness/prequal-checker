@@ -36,8 +36,17 @@ const BLOCKER_PROBE = `(() => {
   return "";
 })()`;
 
-/** Hands off to the user whenever the page is showing something only a person should complete. */
+/** What the page is showing that only a person should complete ("a CAPTCHA"), or "" for nothing. */
+export function blockerShowing(cdp: Cdp): Promise<string> {
+  return cdp.evaluate<string>(BLOCKER_PROBE);
+}
+
+/**
+ * Hands off to the user whenever the page is showing something only a person should complete.
+ * Not a CAPTCHA on a site that has it ticked with the submit (ctx.captchaAtSubmit).
+ */
 export async function handOffIfBlocked(ctx: AdapterContext): Promise<void> {
-  const blocker = await ctx.cdp.evaluate<string>(BLOCKER_PROBE);
+  const blocker = await blockerShowing(ctx.cdp);
+  if (blocker === "a CAPTCHA" && ctx.captchaAtSubmit) return;
   if (blocker) await ctx.handOff(`The site is asking for ${blocker}. Complete it in the panel, then click Continue.`);
 }

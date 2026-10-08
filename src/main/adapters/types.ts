@@ -15,6 +15,8 @@ export interface AdapterContext {
    * test runs, which stop on that button instead. Prequalification runs never submit.
    */
   allowSubmit?: boolean;
+  /** From the adapter's `captchaAtSubmit`: a CAPTCHA on the page is the user's, done with the submit. */
+  captchaAtSubmit?: boolean;
 }
 
 interface BaseAdapter {
@@ -33,6 +35,12 @@ export interface PrequalAdapter extends BaseAdapter {
    * Matching is case-insensitive; any one phrase is enough.
    */
   softPullPhrases: string[];
+  /**
+   * The site's CAPTCHA is a checkbox beside its final button, which stays greyed out until it is
+   * ticked (Continental Finance's reCAPTCHA): the user ticks it with the submit, so the run fills
+   * the form rather than handing the page over first.
+   */
+  captchaAtSubmit?: boolean;
   /** Fills the form and stops on the final review step. Must never submit. */
   fill(ctx: AdapterContext): Promise<FillOutcome>;
 }
