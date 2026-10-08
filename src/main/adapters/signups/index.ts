@@ -2,6 +2,7 @@ import type { Adapter } from "../types";
 import { anthropologie } from "./anthropologie";
 import { forever21 } from "./forever21";
 import { freePeople } from "./freePeople";
+import { levis } from "./levis";
 import { royalCaribbean } from "./royalCaribbean";
 import { sephora } from "./sephora";
 import { target } from "./target";
@@ -16,4 +17,5 @@ export const signups: Adapter[] = [
   urbanOutfitters,
   anthropologie,
   freePeople,
+  levis,
 ];

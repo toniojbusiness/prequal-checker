@@ -243,8 +243,9 @@ const SCAN = `(() => {
   for (const f of fields) delete f.el;
 
   const buttons = deepAll("button, [role=button], input[type=submit], input[type=button]")
-    // A dropdown is a field, and its text is the answer chosen.
-    .filter(el => shown(el) && !isDropdown(el) && reachable(el))
+    // A dropdown is a field, and its text is the answer chosen. Not a see-through one: Levi's
+    // sign-up keeps an invisible "Continue" at the top of its form, for the Enter key.
+    .filter(el => shown(el) && getComputedStyle(el).opacity !== "0" && !isDropdown(el) && reachable(el))
     .map(el => ({
       pqId: tag(el),
       // Web-component buttons (Chase's) repeat their text for screen readers: "Find my offers Find my offers".
