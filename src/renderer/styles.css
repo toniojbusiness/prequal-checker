@@ -294,6 +294,43 @@ fieldset.field legend {
   padding-top: 2px;
 }
 
+.saved-answers {
+  grid-column: 1 / -1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.saved-answers li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 10px;
+  align-items: baseline;
+}
+
+.saved-question {
+  grid-column: 1;
+  color: var(--muted);
+}
+
+.saved-answer {
+  grid-column: 1;
+  font-weight: 550;
+}
+
+.saved-answers .link {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+
+.saved-answers .saved-empty {
+  display: block;
+  color: var(--muted);
+}
+
 /* Hand-off banner */
 
 .banner {

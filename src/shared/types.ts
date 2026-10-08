@@ -12,6 +12,34 @@ export type EmploymentLength = "" | "under-1" | "1-2" | "2-5" | "5-plus";
 /** Empty means "prefer not to say": the question is skipped. */
 export type Education = "" | "less-than-high-school" | "high-school" | "some-college" | "bachelors" | "graduate";
 
+export type CardPreference = "" | "cash-back" | "travel" | "airline" | "cruise" | "low-interest" | "student" | "building-credit" | "no-preference";
+export type LoanPurpose =
+  | "" | "debt-consolidation" | "credit-card-refinancing" | "home-improvement" | "major-purchase" | "car" | "medical"
+  | "business" | "moving" | "vacation" | "wedding" | "other";
+/** Whether the user has a vehicle, and how it's paid for (OneMain secures loans with one). */
+export type Vehicle = "" | "paid-off" | "loan" | "leasing" | "none";
+
+/** Job categories as sites list them (U.S. Bank's list); matched to a site's own wording. */
+export const JOB_CATEGORIES = [
+  "Accountant", "Actor/Artist/Dancer", "Administrative/Clerical/Human Resources", "Architect", "Attorney/Judge/Legal",
+  "Banking/Investments", "Cashier/Clerk", "Casino/Gaming", "CEO/Executive", "Construction/Electrician/Plumbing",
+  "Conv. Store Mgr/Owner", "Counselor/Psychologist", "Doctor/Dentist", "EMT/Fire/Police", "Engineer", "Farming/Agriculture",
+  "Fitness/Health/Professional Sports", "Food Services/Server/Cook/Bartender", "Government Official/Politician",
+  "Hair Stylist/Salon/Spa", "Homemaker", "Hospitality/Travel", "Information Technology/Software Development", "Insurance",
+  "Jeweler", "Journalist", "Landscaping", "Manufacturing", "Marketing", "Mechanic/Automotive", "Military", "Musician",
+  "Nurse/Medical Technician/Healthcare", "Pharmacist/Scientist", "Pilot/Flight Attendant", "Project Management",
+  "Real Estate/Property Mgmt", "Religious Professionals", "Restaurant Owner", "Retail Store Owner", "Sales/Retail",
+  "School/College Administration", "Student", "Social Worker", "Teacher/Professor", "Transportation", "Unemployed", "Other",
+] as const;
+
+/** An answer the user gave on a site to a multiple-choice question the profile had no field for. */
+export interface SavedAnswer {
+  /** The question as the site words it, normalised by answerKey(). */
+  question: string;
+  /** The option's text, as the site showed it. */
+  answer: string;
+}
+
 export interface Profile {
   firstName: string;
   /** Optional; empty means "no middle name". */
@@ -55,12 +83,42 @@ export interface Profile {
    * Empty means none: those steps are handed to the user. Never shown in the sidebar.
    */
   accountPassword: string;
+
+  // More answers some sites ask for. Empty (or null) means "not set": the question goes to the user.
+  /** One of JOB_CATEGORIES, for sites that list categories rather than take a job title. */
+  jobCategory: string;
+  employerName: string;
+  /** 10 digits, no formatting. */
+  employerPhone: string;
+  student: "" | YesNo;
+  /** "Have you used credit repair services before?" */
+  creditRepair: "" | YesNo;
+  /** The kind of card wanted, for sites that ask (Bank of America). */
+  cardPreference: CardPreference;
+  /** "Would you like to transfer a balance?" */
+  balanceTransfer: "" | YesNo;
+  /** The loan amount to ask for on loan sites, in dollars. */
+  loanAmount: number | null;
+  loanPurpose: LoanPurpose;
+  vehicle: Vehicle;
+  /** "Are you a current or former senior foreign political official, or related to one?" */
+  politicallyExposed: "" | YesNo;
+  /** A few words naming the account security question to pick, e.g. "first pet". */
+  securityQuestion: string;
+  /** Its answer. Like the password, never shown in the sidebar. */
+  securityAnswer: string;
+  /** Tick required terms and soft-pull credit check authorization boxes for the user. */
+  agreeToTerms: "" | YesNo;
+  /** Agree to be contacted by phone and text where a form asks. */
+  contactConsent: "" | YesNo;
+  /** Answers given on sites to questions with no field above, reused on later runs. */
+  savedAnswers: SavedAnswer[];
 }
 
 /** What the sidebar is allowed to see: the SSN never leaves the main process. */
-export type ProfileView = Omit<Profile, "ssn" | "accountPassword"> & { ssnLast4: string | null; hasAccountPassword: boolean };
+export type ProfileView = Omit<Profile, "ssn" | "accountPassword" | "securityAnswer"> & { ssnLast4: string | null; hasAccountPassword: boolean; hasSecurityAnswer: boolean };
 
-/** An empty `ssn` or `accountPassword` keeps the stored one. */
+/** An empty `ssn`, `accountPassword` or `securityAnswer` keeps the stored one. */
 export type ProfileInput = Omit<Profile, "ssn"> & { ssn: string };
 
 export interface SiteInfo {
@@ -76,6 +134,11 @@ export interface RunStatus {
   siteId: string;
   state: RunState;
   message: string;
+}
+
+/** Normalises a question's wording for matching saved answers: "Gender *" and "gender" are one. */
+export function answerKey(question: string): string {
+  return question.toLowerCase().replace(/\(optional\)|\brequired\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
 }
 
 export interface Api {

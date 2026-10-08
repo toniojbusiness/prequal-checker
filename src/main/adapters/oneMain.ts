@@ -72,7 +72,7 @@ export const oneMain: Adapter = {
     await openFlow(ctx.cdp);
     const amount = await loanAmount(ctx.cdp);
     if (amount && !amount.value) {
-      await ctx.handOff("Enter the loan amount you want in the panel, then click Continue.");
+      await ctx.handOff("Enter the loan amount you want in the panel, then click Continue in the sidebar.");
     }
     return fillSteps(ctx, {
       next: /^continue$/i,

@@ -15,6 +15,8 @@ export interface AdapterContext {
    * test runs, which stop on that button instead. Prequalification runs never submit.
    */
   allowSubmit?: boolean;
+  /** Saves the user's answer to a multiple-choice question the profile has no field for. */
+  saveAnswer?(question: string, answer: string): Promise<void>;
 }
 
 interface BaseAdapter {

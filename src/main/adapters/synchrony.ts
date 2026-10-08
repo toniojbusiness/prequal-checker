@@ -37,7 +37,7 @@ export const synchrony: Adapter = {
     if (await onLookupPage(ctx.cdp)) {
       if (ctx.profile.phoneType !== "mobile") {
         await ctx.handOff(
-          `Synchrony texts a mobile number to prefill its form. Enter yours with the last 4 of your SSN and click CONTINUE, or choose "I don't have a mobile phone number". Once its form shows, click Continue.`,
+          `Synchrony texts a mobile number to prefill its form. Enter yours with the last 4 of your SSN and click CONTINUE, or choose "I don't have a mobile phone number". Once its form shows, click Continue in the sidebar.`,
         );
       } else {
         // Fills the last 4 and the mobile number. CONTINUE counts as this page's final button
@@ -53,9 +53,9 @@ export const synchrony: Adapter = {
           movedOn = false;
         }
         if (!movedOn) {
-          await ctx.handOff("Synchrony didn't move on from its first page. Fix anything it highlighted and click CONTINUE; once its form shows, click Continue.");
+          await ctx.handOff("Synchrony didn't move on from its first page. Fix anything it highlighted and click CONTINUE; once its form shows, click Continue in the sidebar.");
         } else if (!(await scanPage(ctx.cdp)).buttons.some((b) => SUBMIT.test(b.text))) {
-          await ctx.handOff("Synchrony has texted your mobile. Follow the text's steps in the panel; once its form shows, click Continue.");
+          await ctx.handOff("Synchrony has texted your mobile. Follow the text's steps in the panel; once its form shows, click Continue in the sidebar.");
         }
       }
     }

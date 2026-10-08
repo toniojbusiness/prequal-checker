@@ -1,4 +1,8 @@
-import type { BankAccounts, Education, EmploymentLength, EmploymentStatus, HousingStatus, Language, PhoneType, Profile, YesNo } from "../../shared/types";
+import {
+  answerKey,
+  type BankAccounts, type CardPreference, type Education, type EmploymentLength, type EmploymentStatus, type HousingStatus, type Language,
+  type LoanPurpose, type PhoneType, type Profile, type Vehicle, type YesNo,
+} from "../../shared/types";
 
 export type Control = "text" | "select" | "radio" | "checkbox";
 
@@ -13,6 +17,8 @@ export interface FieldInfo {
   question: string;
   /** Label, question, name, id, autocomplete and placeholder, lowercased, for matching. */
   haystack: string;
+  /** Whether the site marks it required, where known. */
+  required?: boolean;
 }
 
 /** Decides whether an option's text is the answer: a RegExp, or a custom test. */
@@ -184,6 +190,44 @@ function formatDob(iso: string): string {
   return `${month}/${day}/${year}`;
 }
 
+const CARD_PREFERENCE: Record<Exclude<CardPreference, "">, RegExp> = {
+  "cash-back": /cash ?back/i,
+  travel: /^travel|travel rewards/i,
+  airline: /airline|miles/i,
+  cruise: /cruise/i,
+  "low-interest": /low(er)? (interest|intro|apr|rate)|interest rate/i,
+  student: /student/i,
+  "building-credit": /build(ing)? credit|secured/i,
+  "no-preference": /no preference|not sure|any/i,
+};
+
+const LOAN_PURPOSE_TEXT: Record<Exclude<LoanPurpose, "">, string> = {
+  "debt-consolidation": "Debt consolidation", "credit-card-refinancing": "Credit card refinancing", "home-improvement": "Home improvement",
+  "major-purchase": "Major purchase", car: "Car", medical: "Medical", business: "Business", moving: "Moving", vacation: "Vacation",
+  wedding: "Wedding", other: "Other",
+};
+
+const LOAN_PURPOSE: Record<Exclude<LoanPurpose, "">, RegExp> = {
+  "debt-consolidation": /debt|consolidat/i,
+  "credit-card-refinancing": /credit card|refinanc/i,
+  "home-improvement": /home (improvement|repair|renovation)/i,
+  "major-purchase": /(major|large|big) purchase/i,
+  car: /\b(car|auto|vehicle)\b/i,
+  medical: /medical|health/i,
+  business: /business/i,
+  moving: /moving|relocat/i,
+  vacation: /vacation|travel/i,
+  wedding: /wedding/i,
+  other: /^other/i,
+};
+
+const VEHICLE: Record<Exclude<Vehicle, "">, RegExp> = {
+  "paid-off": /paid (it )?(in full|off)|own (it )?outright/i,
+  loan: /(auto|car) loan|financ/i,
+  leasing: /leas/i,
+  none: /^no\b|don'?t have|do not have/i,
+};
+
 /** Ordered most-specific first: the first question whose phrasing matches wins. */
 export const QUESTIONS: Question[] = [
   // Agreeing to be called or texted is the user's own choice, never ticked for them. First, so
@@ -192,7 +236,7 @@ export const QUESTIONS: Question[] = [
     id: "contactConsent",
     ask: [/consent to be contacted/, /(agree|consent) to (be contacted|receive (calls|texts|text messages))/],
     controls: CHECKBOX,
-    answer: () => null,
+    answer: (p) => (p.contactConsent === "yes" ? { kind: "check" } : p.contactConsent === "no" ? { kind: "leave" } : null),
   },
   // Checkboxes the user has asked to always tick when present.
   {
@@ -227,7 +271,7 @@ export const QUESTIONS: Question[] = [
       /\b(agree|consent) to (check|look|search) for .{0,30}\boffers?\b.{0,40}\bcredit\b/,
     ],
     controls: CHECKBOX,
-    answer: () => null,
+    answer: (p) => (p.agreeToTerms === "yes" ? { kind: "check" } : null),
   },
   // Attestations only the user can make (Regions' "I am not a current or former foreign
   // political official, or an associate or family member of one"): never ticked for them.
@@ -235,7 +279,13 @@ export const QUESTIONS: Question[] = [
     id: "politicalExposure",
     ask: [/(political|public) (official|figure)/, /politically exposed/],
     controls: ANY,
-    answer: () => null,
+    // "I am not a ... political official" is ticked for someone who isn't one; a question is answered.
+    answer: (p, f) => {
+      if (!p.politicallyExposed) return null;
+      if (f.control !== "checkbox") return yesNo(p.politicallyExposed);
+      const denies = /\b(not|never)\b/.test(f.label.toLowerCase());
+      return (p.politicallyExposed === "no") === denies ? { kind: "check" } : { kind: "leave" };
+    },
   },
   // Regions' "Confirm Income: $ 85,000.00", next to the income typed from the profile: the
   // user confirms the figure. Before "student" and anything else asking about income.
@@ -243,7 +293,8 @@ export const QUESTIONS: Question[] = [
     id: "incomeConfirmation",
     ask: [/^confirm (your )?(annual |total )?income\b/, /^i confirm (that )?(my |the )?(annual |total )?income\b/],
     controls: CHECKBOX,
-    answer: () => null,
+    // Ticked when the figure shown is the profile's own income.
+    answer: (p, f) => (Number((f.label.match(/[\d,]+(\.\d+)?/)?.[0] ?? "").replace(/,/g, "")) === p.annualIncome ? { kind: "check" } : null),
   },
   // Agreeing to terms is the user's own to give too, but recognising it names it in the hand-off
   // before submit even where the site doesn't mark it required (Chase's "I've read and agree").
@@ -252,7 +303,7 @@ export const QUESTIONS: Question[] = [
     // Bank of America: "I have read and consent to these terms."
     ask: [/\b(read|reviewed),? (and|&) (agree|accept|consent)\b/, /\bi (agree|accept)\b.{0,20}\b(terms|conditions|above|disclosures?)\b/],
     controls: CHECKBOX,
-    answer: () => null,
+    answer: (p) => (p.agreeToTerms === "yes" ? { kind: "check" } : null),
   },
 
   // Identity
@@ -283,7 +334,12 @@ export const QUESTIONS: Question[] = [
     id: "securityQuestion",
     ask: [/\b(security|secret|challenge)[ _-]?(question|answer)/],
     controls: TEXT_OR_CHOICE,
-    answer: () => null,
+    // The question whose wording has every word the profile names ("first pet"); then its answer.
+    answer: (p, f) => {
+      if (f.control === "text") return p.securityAnswer ? text(p.securityAnswer) : null;
+      const words = p.securityQuestion.toLowerCase().split(/[^a-z0-9']+/).filter(Boolean);
+      return words.length ? choice({ test: (o) => words.every((w) => o.toLowerCase().includes(w)) }) : null;
+    },
   },
   // After the SSN rules: some sites mask the SSN as a password field. Not autocomplete's
   // "new-password", which sites put on other boxes to keep browsers from autofilling them
@@ -332,7 +388,7 @@ export const QUESTIONS: Question[] = [
     id: "employerName",
     ask: [/\b(employer|company)('?s)? name\b/, /\bname of (your )?(current )?(employer|company)\b/],
     controls: TEXT,
-    answer: () => null,
+    answer: (p) => (p.employerName ? text(p.employerName) : null),
   },
   {
     id: "fullName",
@@ -392,7 +448,13 @@ export const QUESTIONS: Question[] = [
     answer: () => ({ kind: "leave" }),
   },
   // Before "phone": the profile's number is a personal one, not a work line.
-  { id: "workPhone", ask: [/\bwork (phone|number|tel)/, /\b(business|office) (phone|number)/, /\bemployer.?s? (phone|number)/, /phone \(work\)/], controls: TEXT, answer: () => ({ kind: "leave" }) },
+  // The employer's number when the profile has one; otherwise left empty, or to the user if required.
+  {
+    id: "workPhone",
+    ask: [/\bwork (phone|number|tel)/, /\b(business|office) (phone|number)/, /\bemployer.?s? (phone|number)/, /phone \(work\)/],
+    controls: TEXT,
+    answer: (p, f) => (p.employerPhone ? text(p.employerPhone) : f.required ? null : { kind: "leave" }),
+  },
   // A number split into boxes (Upgrade: "Primary Phone Number area code", "... first 3
   // digits", "... last 4 digits"): each box gets its part. Before "phone".
   { id: "phoneAreaCode", ask: [/area code/], controls: TEXT, answer: (p) => text(p.phone.slice(0, 3)) },
@@ -496,20 +558,20 @@ export const QUESTIONS: Question[] = [
     id: "loanAmount",
     ask: [/loan amount/, /desired ?amount/, /amount (you('d| would) like )?to borrow/, /how much (would you like|do you want|do you need) to borrow/],
     controls: TEXT,
-    answer: () => null,
+    answer: (p) => (p.loanAmount ? text(String(p.loanAmount)) : null),
   },
   {
     id: "loanPurpose",
     ask: [/loan purpose/, /purpose of (the |your |this )?loan/, /what (is|will) (the|this|your) loan (for|be used for)/],
     controls: ["text", "select", "radio"],
-    answer: () => null,
+    answer: (p, f) => (!p.loanPurpose ? null : f.control === "text" ? text(LOAN_PURPOSE_TEXT[p.loanPurpose]) : choice(LOAN_PURPOSE[p.loanPurpose])),
   },
   // U.S. Bank: "Would you like to transfer a balance?" Also a choice for each application.
   {
     id: "balanceTransfer",
     ask: [/transfer (a |your )?balance/, /balance transfer/],
     controls: CHOICE,
-    answer: () => null,
+    answer: (p) => (p.balanceTransfer ? yesNo(p.balanceTransfer) : null),
   },
   {
     id: "monthlyIncome",
@@ -530,7 +592,11 @@ export const QUESTIONS: Question[] = [
     answer: (p, f) => {
       const exact = new RegExp(`^${escape(p.occupation)}$`, "i");
       const contains = new RegExp(escape(p.occupation), "i");
-      return f.control === "text" ? text(p.occupation, [exact, contains]) : choice(contains);
+      if (f.control === "text") return text(p.occupation, [exact, contains]);
+      // A list of categories (U.S. Bank's): the profile's job category, else the job title itself.
+      if (!p.jobCategory) return choice(contains);
+      const category = answerKey(p.jobCategory);
+      return choice({ test: (o) => answerKey(o) === category || answerKey(o).startsWith(category) || contains.test(o) });
     },
   },
   {
@@ -557,7 +623,12 @@ export const QUESTIONS: Question[] = [
     id: "student",
     ask: [/\bare you (currently )?(an? )?((full|part).?time )?(college |university )?student\b/, /\bstudent status\b/, /^i am (currently )?an? ((full|part).?time )?(college |university )?student\b/],
     controls: [...CHOICE, "checkbox"],
-    answer: (p, f) => (p.employmentStatus !== "student" ? null : f.control === "checkbox" ? { kind: "check" } : yesNo("yes")),
+    answer: (p, f) => {
+      // The profile's answer, else a student employment status (working doesn't rule out studying).
+      const student = p.student || (p.employmentStatus === "student" ? "yes" : "");
+      if (!student) return null;
+      return f.control === "checkbox" ? { kind: student === "yes" ? "check" : "leave" } : yesNo(student);
+    },
   },
   {
     id: "employmentStatus",
@@ -585,9 +656,21 @@ export const QUESTIONS: Question[] = [
     answer: (p) => yesNo(p.cashAdvance),
   },
   // Mission Lane: "Have you used credit repair services before?" Not in the profile.
-  { id: "creditRepair", ask: [/credit repair/], controls: CHOICE, answer: () => null },
+  { id: "creditRepair", ask: [/credit repair/], controls: CHOICE, answer: (p) => (p.creditRepair ? yesNo(p.creditRepair) : null) },
   // OneMain: "Do you have a car or other vehicle?" (paid off, leased, auto loan or none). Not in the profile.
-  { id: "vehicle", ask: [/\b(have|own) a (car|vehicle)\b/, /\bcar or (other )?vehicle\b/, /\b(car|vehicle).?ownership\b/], controls: CHOICE, answer: () => null },
+  {
+    id: "vehicle",
+    ask: [/\b(have|own) a (car|vehicle)\b/, /\bcar or (other )?vehicle\b/, /\b(car|vehicle).?ownership\b/],
+    controls: CHOICE,
+    answer: (p) => (p.vehicle ? choice(VEHICLE[p.vehicle]) : null),
+  },
+  // Bank of America: "What kind of card are you interested in?"
+  {
+    id: "cardPreference",
+    ask: [/\b(kind|type) of (credit )?card\b/, /\bcard (are you )?(most )?interested in\b/],
+    controls: CHOICE,
+    answer: (p) => (p.cardPreference ? choice(CARD_PREFERENCE[p.cardPreference]) : null),
+  },
 
   // Citizenship: "another country" first, since its wording also mentions citizenship.
   {
@@ -622,8 +705,22 @@ export function classify(field: FieldInfo): Question | null {
 /** The answer to give a field, plus what the field was recognised as. */
 export function plan(field: FieldInfo, profile: Profile): { question: string | null; answer: Answer | null } {
   const question = classify(field);
-  if (!question) return { question: null, answer: null };
-  return { question: question.id, answer: question.answer(profile, field) };
+  const answer = question ? question.answer(profile, field) : null;
+  if (answer) return { question: question!.id, answer };
+  // A multiple-choice question the user answered on an earlier run (see SavedAnswer).
+  const saved = field.control === "radio" || field.control === "select" ? savedAnswer(field, profile) : undefined;
+  if (saved) return { question: question?.id ?? "savedAnswer", answer: choice({ test: (o) => o.trim().toLowerCase() === saved.toLowerCase() }) };
+  return { question: question?.id ?? null, answer: null };
+}
+
+/** The wording a saved answer is keyed by: a radio group's question, another control's label. */
+export function questionText(field: Pick<FieldInfo, "control" | "label" | "question">): string {
+  return field.control === "radio" ? field.question : field.label;
+}
+
+function savedAnswer(field: FieldInfo, profile: Profile): string | undefined {
+  const key = answerKey(questionText(field));
+  return key ? profile.savedAnswers.find((s) => s.question === key)?.answer : undefined;
 }
 
 const STATE_NAMES: Record<string, string> = {

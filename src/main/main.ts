@@ -8,7 +8,7 @@ import { handOffIfBlocked, requireSoftPullDisclosure } from "./adapters/guards";
 import type { Adapter, AdapterContext } from "./adapters/types";
 import { Cdp, DEEP } from "./cdp";
 import { scanPage, type FillOutcome } from "./adapters/stepFiller";
-import { loadProfile, saveProfile, toView, validateProfile } from "./profile";
+import { loadProfile, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 
 // Snapshot mode must never see or overwrite the real profile.
 if (process.argv.includes("--snapshot")) {
@@ -156,6 +156,10 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
     profile,
     // A test run stops on a sign-up's create button rather than making the account.
     allowSubmit: adapter.kind === "signup" && !testRun,
+    saveAnswer: async (question, answer) => {
+      await rememberAnswer(question, answer);
+      status("running", `Saved your answer to "${question}" to your profile`);
+    },
     log: (message) => status("running", message),
     handOff: async (reason) => {
       status("needs-user", reason);
@@ -272,6 +276,10 @@ async function snapshotUi(dir: string): Promise<void> {
   await shot("2-profile-form-phone");
   await ui.executeJavaScript(`document.querySelector("[name=occupation]").scrollIntoView({ block: "start" })`);
   await shot("2a-profile-form-work");
+  await ui.executeJavaScript(`document.querySelector("[name=jobCategory]").scrollIntoView({ block: "start" })`);
+  await shot("2a2-profile-form-more");
+  await ui.executeJavaScript(`document.querySelector("[name=loanPurpose]").scrollIntoView({ block: "start" })`);
+  await shot("2a3-profile-form-more-2");
   await ui.executeJavaScript(`document.querySelector(".sidebar").scrollTop = 1e6`);
   await shot("2b-profile-form-bottom");
   await ui.executeJavaScript(`document.querySelector("[name=bankAccounts][value=checking]").click(); document.querySelector("[name=preferredLanguage][value=english]").click()`);
@@ -281,7 +289,7 @@ async function snapshotUi(dir: string): Promise<void> {
   await ui.executeJavaScript(`document.querySelector(".profile-form .secondary").click()`);
   sendStatus("capital-one", "running", "Opening Capital One");
   sendStatus("capital-one", "running", "Page 1: 0 fields filled");
-  sendStatus("capital-one", "needs-user", "Please fill: Mother's maiden name. Then click Continue.");
+  sendStatus("capital-one", "needs-user", "Please fill: Mother's maiden name. Then click Continue in the sidebar.");
   await shot("4-needs-user");
   sendStatus("capital-one", "ready-to-submit", "Form filled. Review it in the panel, and submit it yourself if it looks right.");
   await shot("5-ready");

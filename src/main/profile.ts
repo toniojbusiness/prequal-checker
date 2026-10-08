@@ -2,7 +2,11 @@ import { app, safeStorage } from "electron";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { BankAccounts, Education, EmploymentLength, EmploymentStatus, HousingStatus, Language, PhoneType, Profile, ProfileInput, ProfileView, YesNo } from "../shared/types";
+import {
+  answerKey, JOB_CATEGORIES,
+  type BankAccounts, type CardPreference, type Education, type EmploymentLength, type EmploymentStatus, type HousingStatus, type Language,
+  type LoanPurpose, type PhoneType, type Profile, type ProfileInput, type ProfileView, type SavedAnswer, type Vehicle, type YesNo,
+} from "../shared/types";
 
 const HOUSING: HousingStatus[] = ["rent", "own", "other"];
 const EMPLOYMENT: EmploymentStatus[] = ["employed", "self-employed", "unemployed", "retired", "student", "other"];
@@ -12,6 +16,9 @@ const PHONE_TYPES: PhoneType[] = ["", "mobile", "home", "work"];
 const LANGUAGES: Language[] = ["english", "spanish"];
 const EMPLOYMENT_LENGTH: EmploymentLength[] = ["", "under-1", "1-2", "2-5", "5-plus"];
 const EDUCATION: Education[] = ["", "less-than-high-school", "high-school", "some-college", "bachelors", "graduate"];
+const CARD_PREFERENCES: CardPreference[] = ["", "cash-back", "travel", "airline", "cruise", "low-interest", "student", "building-credit", "no-preference"];
+const LOAN_PURPOSES: LoanPurpose[] = ["", "debt-consolidation", "credit-card-refinancing", "home-improvement", "major-purchase", "car", "medical", "business", "moving", "vacation", "wedding", "other"];
+const VEHICLES: Vehicle[] = ["", "paid-off", "loan", "leasing", "none"];
 
 function profilePath(): string {
   return path.join(app.getPath("userData"), "profile.bin");
@@ -32,8 +39,8 @@ export async function loadProfile(): Promise<Profile | null> {
 }
 
 export function toView(profile: Profile): ProfileView {
-  const { ssn, accountPassword, ...rest } = profile;
-  return { ...rest, ssnLast4: ssn ? ssn.slice(-4) : null, hasAccountPassword: accountPassword !== "" };
+  const { ssn, accountPassword, securityAnswer, ...rest } = profile;
+  return { ...rest, ssnLast4: ssn ? ssn.slice(-4) : null, hasAccountPassword: accountPassword !== "", hasSecurityAnswer: securityAnswer !== "" };
 }
 
 export async function saveProfile(input: ProfileInput): Promise<Profile> {
@@ -41,9 +48,26 @@ export async function saveProfile(input: ProfileInput): Promise<Profile> {
   const existing = await loadProfile();
   const ssn = input.ssn.replace(/\D/g, "") || existing?.ssn || "";
   const accountPassword = input.accountPassword || existing?.accountPassword || "";
-  const profile = validateProfile({ ...input, ssn, accountPassword });
-  await writeFile(profilePath(), safeStorage.encryptString(JSON.stringify(profile)), { mode: 0o600 });
+  const securityAnswer = input.securityAnswer || existing?.securityAnswer || "";
+  const profile = validateProfile({ ...input, ssn, accountPassword, securityAnswer });
+  await writeProfile(profile);
   return profile;
+}
+
+async function writeProfile(profile: Profile): Promise<void> {
+  await writeFile(profilePath(), safeStorage.encryptString(JSON.stringify(profile)), { mode: 0o600 });
+}
+
+/** Remembers the user's answer to a site question the profile has no field for. */
+export async function rememberAnswer(question: string, answer: string): Promise<void> {
+  requireEncryption();
+  const stored = await loadProfile();
+  if (!stored) return;
+  const profile = validateProfile(stored);
+  const key = answerKey(question);
+  if (!key || !answer.trim()) return;
+  profile.savedAnswers = [...profile.savedAnswers.filter((s) => s.question !== key), { question: key, answer: answer.trim() }];
+  await writeProfile(profile);
 }
 
 /**
@@ -82,6 +106,24 @@ export function validateProfile(p: Partial<Profile>): Profile {
     preferredLanguage: p.preferredLanguage as Language,
     // Not trimmed: spaces can be part of a password.
     accountPassword: typeof p.accountPassword === "string" ? p.accountPassword : "",
+    jobCategory: str(p.jobCategory),
+    employerName: str(p.employerName),
+    employerPhone: str(p.employerPhone).replace(/\D/g, ""),
+    student: (p.student ?? "") as "" | YesNo,
+    creditRepair: (p.creditRepair ?? "") as "" | YesNo,
+    cardPreference: (p.cardPreference ?? "") as CardPreference,
+    balanceTransfer: (p.balanceTransfer ?? "") as "" | YesNo,
+    loanAmount: p.loanAmount === null || p.loanAmount === undefined || String(p.loanAmount) === "" ? null : Math.round(Number(p.loanAmount)),
+    loanPurpose: (p.loanPurpose ?? "") as LoanPurpose,
+    vehicle: (p.vehicle ?? "") as Vehicle,
+    politicallyExposed: (p.politicallyExposed ?? "") as "" | YesNo,
+    securityQuestion: str(p.securityQuestion),
+    securityAnswer: str(p.securityAnswer),
+    agreeToTerms: (p.agreeToTerms ?? "") as "" | YesNo,
+    contactConsent: (p.contactConsent ?? "") as "" | YesNo,
+    savedAnswers: Array.isArray(p.savedAnswers)
+      ? p.savedAnswers.filter((s): s is SavedAnswer => typeof s?.question === "string" && typeof s?.answer === "string" && s.question !== "" && s.answer !== "")
+      : [],
   };
   const errors: string[] = [];
   if (!clean.firstName || !clean.lastName) errors.push("first and last name are required");
@@ -108,6 +150,16 @@ export function validateProfile(p: Partial<Profile>): Profile {
   if (!YES_NO.includes(clean.otherCitizenship)) errors.push("answer whether you have citizenship in another country");
   if (!LANGUAGES.includes(clean.preferredLanguage)) errors.push("choose a preferred language");
   if (clean.accountPassword && clean.accountPassword.length < 8) errors.push("account password must be at least 8 characters");
+  const optionalYesNo = { student: "student", creditRepair: "credit repair", balanceTransfer: "balance transfer", politicallyExposed: "political official", agreeToTerms: "terms", contactConsent: "calls and texts" } as const;
+  for (const [key, name] of Object.entries(optionalYesNo)) {
+    if (!["", ...YES_NO].includes(clean[key as keyof typeof optionalYesNo])) errors.push(`answer about ${name} is invalid`);
+  }
+  if (clean.jobCategory && !(JOB_CATEGORIES as readonly string[]).includes(clean.jobCategory)) errors.push("job category is invalid");
+  if (clean.employerPhone && !/^\d{10}$/.test(clean.employerPhone)) errors.push("employer phone must be 10 digits");
+  if (!CARD_PREFERENCES.includes(clean.cardPreference)) errors.push("kind of card is invalid");
+  if (clean.loanAmount !== null && (!Number.isFinite(clean.loanAmount) || clean.loanAmount <= 0)) errors.push("loan amount must be a positive number");
+  if (!LOAN_PURPOSES.includes(clean.loanPurpose)) errors.push("loan purpose is invalid");
+  if (!VEHICLES.includes(clean.vehicle)) errors.push("vehicle answer is invalid");
   if (errors.length) throw new Error(`Profile not saved: ${errors.join("; ")}`);
   return clean;
 }

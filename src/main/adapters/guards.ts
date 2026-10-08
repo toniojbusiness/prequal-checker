@@ -39,5 +39,5 @@ const BLOCKER_PROBE = `(() => {
 /** Hands off to the user whenever the page is showing something only a person should complete. */
 export async function handOffIfBlocked(ctx: AdapterContext): Promise<void> {
   const blocker = await ctx.cdp.evaluate<string>(BLOCKER_PROBE);
-  if (blocker) await ctx.handOff(`The site is asking for ${blocker}. Complete it in the panel, then click Continue.`);
+  if (blocker) await ctx.handOff(`The site is asking for ${blocker}. Complete it in the panel, then click Continue in the sidebar.`);
 }

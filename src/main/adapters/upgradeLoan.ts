@@ -32,7 +32,7 @@ export const upgradeLoan: Adapter = {
   async fill(ctx) {
     const choices = await loanChoices(ctx.cdp);
     if (choices.some((f) => !f.value)) {
-      await ctx.handOff("Enter the loan amount and purpose you want in the panel, then click Continue.");
+      await ctx.handOff("Enter the loan amount and purpose you want in the panel, then click Continue in the sidebar.");
     }
     return fillSteps(ctx, {
       next: /^continue$/i,

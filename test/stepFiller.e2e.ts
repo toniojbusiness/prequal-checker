@@ -231,7 +231,7 @@ app.whenReady().then(async () => {
     assert.equal(await homeDepot.fill(hdCtx), "final-step");
     assert.equal(await cdp.evaluate<boolean>("!!window.submitted"), false);
     assert.equal(await cdp.evaluate<boolean>("agree.checked"), false);
-    assert.deepEqual(reasons, ["Please fill: I have read and agree to the Terms and Conditions. Then click Continue."]);
+    assert.deepEqual(reasons, ["Please fill: I have read and agree to the Terms and Conditions. Then click Continue in the sidebar."]);
   });
 
   await check("fills Mission Lane's one-page form, leaves credit repair and call consent to the user, and stops at See if I'll be approved", async () => {
@@ -297,7 +297,7 @@ app.whenReady().then(async () => {
       },
     );
     assert.deepEqual(reasons, [
-      "Please fill: Have you used credit repair services before?, By checking this box, I confirm that I have read and agree to the Consent to be Contacted by (...). Then click Continue.",
+      "Please fill: Have you used credit repair services before?, By checking this box, I confirm that I have read and agree to the Consent to be Contacted by (...). Then click Continue in the sidebar.",
     ]);
   });
 
@@ -345,7 +345,7 @@ app.whenReady().then(async () => {
         state: "Washington", auth: false, submitted: false, menu: false },
     );
     assert.equal(reasons.length, 1, JSON.stringify(reasons));
-    assert.match(reasons[0] ?? "", /^Please fill: I confirm that I am at least 18 years of age \(21 in Puerto Rico\)\. I authorize Citi to obtain a \(\.\.\.\)\. Then click Continue\.$/);
+    assert.match(reasons[0] ?? "", /^Please fill: I confirm that I am at least 18 years of age \(21 in Puerto Rico\)\. I authorize Citi to obtain a \(\.\.\.\)\. Then click Continue in the sidebar\.$/);
   });
 
   await check("fills Chase's web-component form inside shadow roots and stops at Find my offers", async () => {
@@ -443,7 +443,7 @@ app.whenReady().then(async () => {
       zip: "98101", income: "85000", suffix: null, state: "Washington", ssn: "123456789", agree: false, clicked: [],
     });
     // The agreement is the user's to give: named before submit even though it isn't marked required.
-    assert.deepEqual(reasons, ["Please fill: I've read and agree to the above. I confirm that all the info I have given you is true. Then click Continue."]);
+    assert.deepEqual(reasons, ["Please fill: I've read and agree to the above. I confirm that all the info I have given you is true. Then click Continue in the sidebar."]);
     const lastShape = shapes.at(-1);
     assert.ok(lastShape?.buttons.includes("Find my offers"), `buttons read as ${JSON.stringify(lastShape?.buttons)}`);
     assert.ok(!lastShape?.buttons.includes("Washington"), "a dropdown's choice was recorded as a button");
@@ -540,7 +540,7 @@ app.whenReady().then(async () => {
     );
     assert.ok(logs.includes("Home/permanent address: no suggestions came up, keeping it as typed"), JSON.stringify(logs));
     // The authorization is the user's to give, and the next click (Continue) is their submit.
-    assert.deepEqual(reasons, [`Please fill: I authorize Wells Fargo Bank, N.A. to conduct a "soft pull" of my credit report to determine if I'm (...). Then click Continue.`]);
+    assert.deepEqual(reasons, [`Please fill: I authorize Wells Fargo Bank, N.A. to conduct a "soft pull" of my credit report to determine if I'm (...). Then click Continue in the sidebar.`]);
   });
 
   await check("skips Bank of America's prefill, fills its one-page form and stops at See if I prequalify", async () => {
@@ -603,7 +603,7 @@ app.whenReady().then(async () => {
     );
     // The kind of card is the user's choice, the terms are theirs to accept, and an employed
     // profile doesn't say whether they also study.
-    assert.deepEqual(reasons, ["Please fill: What kind of card are you interested in?, Are you a student?, I have read and consent to these terms. Then click Continue."]);
+    assert.deepEqual(reasons, ["Please fill: What kind of card are you interested in?, Are you a student?, I have read and consent to these terms. Then click Continue in the sidebar."]);
   });
 
   await check("waits for the previous step to leave once the address changes (U.S. Bank)", async () => {
@@ -699,7 +699,7 @@ app.whenReady().then(async () => {
       housing: "1800", us: "Yes", income: "85000", source: "Full time employment", occupation: "", bt: null,
     });
     // A free-text occupation doesn't pick one of the site's categories, and the balance transfer is the user's call.
-    assert.deepEqual(reasons, ["Please fill: Occupation, Would you like to transfer a balance? You can transfer balances* of $100 or more from up to 5 (...). Then click Continue."]);
+    assert.deepEqual(reasons, ["Please fill: Occupation, Would you like to transfer a balance? You can transfer balances* of $100 or more from up to 5 (...). Then click Continue in the sidebar."]);
   });
 
   await check("walks Regions' three pages, leaves its attestations and confirmations to the user, and stops at Check for Offers", async () => {
@@ -796,9 +796,9 @@ app.whenReady().then(async () => {
       status: "Employed", employer: "", student: false, income: "85000", confirmed: false, housing: "Rent", payment: "1800", ack: false,
     });
     assert.deepEqual(reasons, [
-      "Please fill: I am not a current or former foreign political official, or an associate or family member of one, I confirm that (i) I am able to view, print and/or save the Consent for Electronic Transactions, (...). Then click Continue.",
+      "Please fill: I am not a current or former foreign political official, or an associate or family member of one, I confirm that (i) I am able to view, print and/or save the Consent for Electronic Transactions, (...). Then click Continue in the sidebar.",
       // The income in "Confirm Income" is the profile's, so it is named without the figure.
-      "Please fill: Employer name, Confirm Income: $ <annualIncome>.00, You understand this is not a credit card application. To determine your eligibility for an offer, (...), I am a student. Then click Continue.",
+      "Please fill: Employer name, You understand this is not a credit card application. To determine your eligibility for an offer, (...), I am a student, Confirm Income: $ <annualIncome>.00. Then click Continue in the sidebar.",
     ]);
     assert.ok(!JSON.stringify(shapes).includes("85,000"), "a page shape held the income");
   });
@@ -877,9 +877,9 @@ app.whenReady().then(async () => {
       await requireSoftPullDisclosure(avantCdp, avant);
       assert.equal(await avant.fill(avantCtx), "final-step");
       assert.deepEqual(reasons, [
-        "Please fill: I read, understand, and consent to: the Electronic Communications Agreement, Terms of Use, Consent (...). Then click Continue.",
-        "Click Avant's Continue: it texts a verification code to your phone. Enter the code, and once the page after it shows, click Continue here.",
-        "I can't find a Next button on this page. Move to the next page yourself, then click Continue.",
+        "Please fill: I read, understand, and consent to: the Electronic Communications Agreement, Terms of Use, Consent (...). Then click Continue in the sidebar.",
+        "Click Avant's Continue: it texts a verification code to your phone. Enter the code, and once the page after it shows, click Continue in the sidebar.",
+        "I can't find a Next button on this page. Move to the next page yourself, then click Continue in the sidebar.",
       ]);
       assert.deepEqual(seen, { phone: "2065550100", consent: "false", dob: "01/15/1990" });
       assert.deepEqual(
@@ -975,10 +975,10 @@ app.whenReady().then(async () => {
     };
     assert.equal(await oneMain.fill(oneMainCtx), "final-step");
     assert.deepEqual(reasons, [
-      "Enter the loan amount you want in the panel, then click Continue.",
-      "The site didn't move on. Your profile has no answer for: Employer name. Fix anything it highlighted, then click Continue.",
-      "The site didn't move on. Your profile has no answer for: Do you have a car or other vehicle? Fix anything it highlighted, then click Continue.",
-      "Please fill: By checking this box: I have reviewed, agree to and acknowledge receipt of the Terms of Use, (...). Then click Continue.",
+      "Enter the loan amount you want in the panel, then click Continue in the sidebar.",
+      "The site didn't move on. Your profile has no answer for: Employer name. Fix anything it highlighted, then click Continue in the sidebar.",
+      "The site didn't move on. Your profile has no answer for: Do you have a car or other vehicle? Fix anything it highlighted, then click Continue in the sidebar.",
+      "Please fill: By checking this box: I have reviewed, agree to and acknowledge receipt of the Terms of Use, (...). Then click Continue in the sidebar.",
     ]);
     assert.deepEqual(await cdp.evaluate(`({ view: window.view, seen: window.seen, consents: consents.checked, cookies: !!document.getElementById("cookies"), submitted: !!window.submitted })`), {
       view: "consents",
@@ -1089,7 +1089,7 @@ app.whenReady().then(async () => {
     const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
     assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
     assert.equal(await cdp.evaluate("window.created"), 1);
-    assert.deepEqual(reasons, [`The site hasn't created the account yet. Fix anything it highlighted and click "Create Account" in the panel yourself, then click Continue.`]);
+    assert.deepEqual(reasons, [`The site hasn't created the account yet. Fix anything it highlighted and click "Create Account" in the panel yourself, then click Continue in the sidebar.`]);
   });
 
   await check("hands a sign-up's required question to the user, then creates the account", async () => {
@@ -1103,7 +1103,7 @@ app.whenReady().then(async () => {
       await cdp.fill("#pet", "Rex");
     } };
     assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
-    assert.deepEqual(reasons, ["Please fill: Favorite pet name. Then click Continue."]);
+    assert.deepEqual(reasons, ["Please fill: Favorite pet name. Then click Continue in the sidebar."]);
     assert.equal(await cdp.evaluate("window.created"), 1);
   });
 
@@ -1168,7 +1168,7 @@ app.whenReady().then(async () => {
     const reasons: string[] = [];
     const signupCtx = { ...ctx, profile: signupProfile, handOff: async (reason: string) => void reasons.push(reason) };
     await assert.rejects(fillSteps(signupCtx, { ...EMAIL_FIRST_RULES, maxSteps: 1 }), /more pages than expected/);
-    assert.equal(reasons[0], '"Join Now" is still greyed out, so the site wants something else on this page. Fill it in the panel, then click Continue.');
+    assert.equal(reasons[0], '"Join Now" is still greyed out, so the site wants something else on this page. Fill it in the panel, then click Continue in the sidebar.');
     assert.equal(await cdp.evaluate("window.created"), 0);
   });
 
@@ -1247,7 +1247,7 @@ app.whenReady().then(async () => {
     // A test run stops on Continue once the user has answered the security question.
     await cdp.goto("data:text/html," + encodeURIComponent(ROYAL_CARIBBEAN));
     assert.equal(await royalCaribbean.fill({ ...ctx, profile: signupProfile, handOff: pickSecurityQuestion }), "final-step");
-    assert.deepEqual(reasons, ["Please fill: Select one security question, Answer. Then click Continue."]);
+    assert.deepEqual(reasons, ["Please fill: Select one security question, Answer. Then click Continue in the sidebar."]);
     assert.deepEqual(await cdp.evaluate("({ created: window.created, dob: window.dob, offers: offers.input.checked, terms: terms.input.checked })"), {
       created: 0, dob: { month: "January", day: "15", year: "1990" }, offers: false, terms: true,
     });
@@ -1275,7 +1275,7 @@ app.whenReady().then(async () => {
     await assert.rejects(fillSteps(signupCtx, SIGNUP_RULES), /handed off/);
     assert.deepEqual(reasons, [
       '"Create Account" is still greyed out, so the site wants something else on this page. Your profile has no answer for: ' +
-        "I agree to receive calls and text messages at the number provided. Fill it in the panel, then click Continue.",
+        "I agree to receive calls and text messages at the number provided. Fill it in the panel, then click Continue in the sidebar.",
     ]);
     assert.equal(await cdp.evaluate("window.created"), 0);
   });
@@ -1703,8 +1703,8 @@ app.whenReady().then(async () => {
     await requireSoftPullDisclosure(cdp, upgradeLoan); // the page's curly apostrophe
     assert.equal(await upgradeLoan.fill(upgradeCtx), "final-step");
     assert.deepEqual(reasons, [
-      "Enter the loan amount and purpose you want in the panel, then click Continue.",
-      "Please fill: I have read and agree to the ESIGN Act Consent, Terms of Use, Credit Profile Authorization, Privacy (...). Then click Continue.",
+      "Enter the loan amount and purpose you want in the panel, then click Continue in the sidebar.",
+      "Please fill: I have read and agree to the ESIGN Act Consent, Terms of Use, Credit Profile Authorization, Privacy (...). Then click Continue in the sidebar.",
     ]);
     assert.deepEqual(await cdp.evaluate("window.seen"), {
       amt: "10000", phone: ["206", "555", "0100"], street: "1 Main St, Seattle, WA, USA", dob: "01/15/1990", inc: "85000", add: "",
@@ -1789,7 +1789,7 @@ app.whenReady().then(async () => {
       },
     };
     assert.equal(await synchrony.fill(syfCtx), "final-step");
-    assert.deepEqual(reasons, ["Synchrony has texted your mobile. Follow the text's steps in the panel; once its form shows, click Continue."]);
+    assert.deepEqual(reasons, ["Synchrony has texted your mobile. Follow the text's steps in the panel; once its form shows, click Continue in the sidebar."]);
     const picked = (name: string) => `document.querySelector('[name="applyVTO.applicantVO.${name}"]:checked')?.value ?? null`;
     assert.deepEqual(
       await cdp.evaluate(`({
@@ -1952,7 +1952,7 @@ app.whenReady().then(async () => {
       ok: false, backdrop: false, submitted: false,
     });
     // The authorization is the user's to give, and the next click (Continue) is their submit.
-    assert.deepEqual(reasons, ["Please fill: I agree to check for available offers without impacting my credit score. Then click Continue."]);
+    assert.deepEqual(reasons, ["Please fill: I agree to check for available offers without impacting my credit score. Then click Continue in the sidebar."]);
   });
 
   await check("closes a dropdown behind its backdrop when it doesn't list the profile's state (Truist)", async () => {
@@ -1961,7 +1961,7 @@ app.whenReady().then(async () => {
     assert.equal(await truist.fill({ ...ctx, handOff: async (reason: string) => void reasons.push(reason) }), "final-step");
     const form = await cdp.evaluate<{ st: string; backdrop: boolean; zip: string; submitted: boolean }>(READ_TRUIST);
     assert.deepEqual([form.st, form.backdrop, form.zip, form.submitted], ["", false, "98101", false]);
-    assert.deepEqual(reasons, ["Please fill: State, I agree to check for available offers without impacting my credit score. Then click Continue."]);
+    assert.deepEqual(reasons, ["Please fill: State, I agree to check for available offers without impacting my credit score. Then click Continue in the sidebar."]);
   });
 
   await check("opens Ollo's pre-approval from its offer-check page, fills it and stops at Check for Pre-Approval (Merrick Bank)", async () => {

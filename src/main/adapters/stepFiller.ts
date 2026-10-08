@@ -1,7 +1,7 @@
 import type { Profile } from "../../shared/types";
 import { DEEP, type Cdp } from "../cdp";
 import { handOffIfBlocked } from "./guards";
-import { plan, type Answer, type Control, type FieldInfo, type Matcher } from "./questions";
+import { plan, questionText, type Answer, type Control, type FieldInfo, type Matcher } from "./questions";
 import type { AdapterContext } from "./types";
 
 export interface StepRules {
@@ -748,6 +748,22 @@ export function redactor(profile: Profile): (s: string) => string {
   return (s) => secrets.reduce((out, [key, re]) => out.replace(re, `<${key}>`), s);
 }
 
+/** Saves the options the user picked, during a hand-off, for questions the profile had no answer for. */
+async function learnAnswers(ctx: AdapterContext, asked: PageField[]): Promise<void> {
+  if (!asked.length || !ctx.saveAnswer) return;
+  const now = (await scanPage(ctx.cdp)).fields;
+  for (const field of asked) {
+    let picked = "";
+    if (field.group) picked = now.find((f) => f.group === field.group && f.checked)?.label ?? "";
+    else {
+      const current = now.find((f) => f.pqId === field.pqId);
+      if (current?.custom) picked = current.value;
+      else if (current) picked = current.options.find((o) => o.value !== "" && o.value === current.value)?.text ?? "";
+    }
+    if (picked.trim() && questionText(field).trim()) await ctx.saveAnswer(questionText(field), picked.trim());
+  }
+}
+
 /** Waits for a button the site enables once the step is complete; false if it stays disabled. */
 async function waitForEnabled(cdp: Cdp, pqId: string, timeoutMs = 5000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
@@ -808,6 +824,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, sign
   unknown: string[];
   pending: string[];
   fields: PageShape["fields"];
+  /** Multiple-choice questions left unanswered, whose answers the user gives are saved. */
+  asked: PageField[];
 }> {
   const seen = new Set<string>();
   const failed = new Set<string>();
@@ -860,6 +878,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, sign
   }
 
   const unknown: string[] = [];
+  const asked: PageField[] = [];
   const judged = new Set<string>();
   for (const field of scan.fields) {
     const key = fieldKey(field, scan.fields);
@@ -871,8 +890,9 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, sign
     const { question, answer } = planFor(field, ctx.profile, signUp);
     const known = question !== null && answer !== null;
     if (failed.has(key) ? field.required || !answered : !known && field.required && !answered) unknown.push(redact(fieldName(field)));
+    if (!answered && answer === null && (field.control === "radio" || field.control === "select")) asked.push(field);
   }
-  return { recognised, filled, unknown, pending: [...new Set(pending.values())], fields };
+  return { recognised, filled, unknown, pending: [...new Set(pending.values())], fields, asked };
 }
 
 /**
@@ -910,7 +930,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
       return "existing-account";
     }
-    const { recognised, filled, unknown, pending, fields } = await fillPage(ctx, redact, !!rules.signUp);
+    const { recognised, filled, unknown, pending, fields, asked } = await fillPage(ctx, redact, !!rules.signUp);
+    // Whatever the user picks for questions the profile can't answer is saved for next time.
+    const handOff = async (reason: string) => {
+      await ctx.handOff(reason);
+      await learnAnswers(ctx, asked);
+    };
     const missing = pending.length ? ` Your profile has no answer for: ${listed(pending)}` : "";
     // Answers can reveal more questions and buttons, so judge the page as it is now.
     scan = await scanPage(ctx.cdp);
@@ -929,12 +954,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         await ctx.cdp.click(sel(proceed.pqId));
         if (await waitForSettledPage(ctx.cdp, scan.signature)) page++;
         else {
-          await ctx.handOff(`The site didn't move on from its account step.${missing} Fix anything it highlighted, then click Continue.`);
+          await handOff(`The site didn't move on from its account step.${missing} Fix anything it highlighted, then click Continue in the sidebar.`);
           handedOff = scan.signature;
         }
         continue;
       }
-      await ctx.handOff("The site wants you to sign in or create an account. Do that in the panel, then click Continue.");
+      await handOff("The site wants you to sign in or create an account. Do that in the panel, then click Continue in the sidebar.");
       handedOff = scan.signature;
       continue;
     }
@@ -945,7 +970,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     if (final && rules.signUp) {
       // Only what the site requires goes to the user; optional consents stay as they are.
       if (unknown.length) {
-        await ctx.handOff(`Please fill: ${unknown.join(", ")}. Then click Continue.`);
+        await handOff(`Please fill: ${unknown.join(", ")}. Then click Continue in the sidebar.`);
         handedOff = scan.signature;
         continue; // rescan, then submit once nothing is left
       }
@@ -953,7 +978,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       const create = scan.buttons.find((b) => rules.submit.test(b.text))!;
       // Before a test run stops too: "ready" there means the create button would take a click.
       if (create.disabled && !(await waitForEnabled(ctx.cdp, create.pqId))) {
-        await ctx.handOff(`"${create.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue.`);
+        await handOff(`"${create.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue in the sidebar.`);
         handedOff = scan.signature;
         continue;
       }
@@ -965,7 +990,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       await handOffIfBlocked(ctx);
       const after = await scanPage(ctx.cdp);
       if (after.signature === scan.signature && after.buttons.some((b) => rules.submit.test(b.text))) {
-        await ctx.handOff(`The site hasn't created the account yet. Fix anything it highlighted and click "${create.text}" in the panel yourself, then click Continue.`);
+        await handOff(`The site hasn't created the account yet. Fix anything it highlighted and click "${create.text}" in the panel yourself, then click Continue in the sidebar.`);
       }
       return "submitted";
     }
@@ -974,11 +999,11 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // them required (Mission Lane marks nothing; Citi greys out submit until its credit report
       // authorization is ticked): the next click is the user's own submit.
       const toFill = [...unknown, ...pending.filter((name) => !unknown.includes(name))];
-      if (toFill.length) await ctx.handOff(`Please fill: ${listed(toFill)} Then click Continue.`);
+      if (toFill.length) await handOff(`Please fill: ${listed(toFill)} Then click Continue in the sidebar.`);
       return "final-step";
     }
     if (unknown.length) {
-      await ctx.handOff(`Please fill: ${listed(unknown)} Then click Continue.`);
+      await handOff(`Please fill: ${listed(unknown)} Then click Continue in the sidebar.`);
       handedOff = scan.signature;
       continue; // rescan: the user may also have moved to the next page
     }
@@ -992,14 +1017,14 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       return "unrecognized-page";
     }
     if (!advance) {
-      await ctx.handOff(rules.signUp
-        ? "I can't find the button that continues or creates the account on this page. Move on yourself, then click Continue."
-        : "I can't find a Next button on this page. Move to the next page yourself, then click Continue.");
+      await handOff(rules.signUp
+        ? "I can't find the button that continues or creates the account on this page. Move on yourself, then click Continue in the sidebar."
+        : "I can't find a Next button on this page. Move to the next page yourself, then click Continue in the sidebar.");
       handedOff = scan.signature;
       continue;
     }
     if (advance.disabled && !(await waitForEnabled(ctx.cdp, advance.pqId))) {
-      await ctx.handOff(`"${advance.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue.`);
+      await handOff(`"${advance.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue in the sidebar.`);
       handedOff = scan.signature;
       continue;
     }
@@ -1008,7 +1033,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       await waitForPreviousStepGone(ctx.cdp, scan);
       page++;
     } else {
-      await ctx.handOff(`The site didn't move on.${missing} Fix anything it highlighted, then click Continue.`);
+      await handOff(`The site didn't move on.${missing} Fix anything it highlighted, then click Continue in the sidebar.`);
       handedOff = scan.signature;
     }
   }

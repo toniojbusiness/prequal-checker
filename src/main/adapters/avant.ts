@@ -34,8 +34,8 @@ export const avant: Adapter = {
       if (outcome !== "final-step") return outcome;
       await ctx.handOff(
         (await onPhoneStep(ctx.cdp))
-          ? "Click Avant's Continue: it texts a verification code to your phone. Enter the code, and once the page after it shows, click Continue here."
-          : "Enter the code Avant texted you, and once the page after it shows, click Continue here.",
+          ? "Click Avant's Continue: it texts a verification code to your phone. Enter the code, and once the page after it shows, click Continue in the sidebar."
+          : "Enter the code Avant texted you, and once the page after it shows, click Continue in the sidebar.",
       );
     }
     return fillSteps(ctx, {

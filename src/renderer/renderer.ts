@@ -1,4 +1,4 @@
-import type { Api, ProfileInput, ProfileView, RunState, RunStatus, SiteInfo } from "../shared/types";
+import { JOB_CATEGORIES, type Api, type ProfileInput, type ProfileView, type RunState, type RunStatus, type SavedAnswer, type SiteInfo } from "../shared/types";
 
 declare global {
   interface Window {
@@ -52,6 +52,8 @@ type FieldSpec = {
 };
 
 const YES_NO: Array<[string, string]> = [["yes", "Yes"], ["no", "No"]];
+/** For optional questions: "Not set" leaves them to you on the site. */
+const MAYBE_YES_NO: Array<[string, string]> = [["", "Not set"], ...YES_NO];
 
 const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
   {
@@ -135,7 +137,55 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
       { key: "preferredLanguage", label: "Preferred language", wide: true, radios: [["english", "English"], ["spanish", "Spanish"]] },
     ],
   },
+  {
+    title: "More answers (optional: sites ask you these when not set)",
+    fields: [
+      { key: "jobCategory", label: "Job category", wide: true, options: [["", "Not set"], ...JOB_CATEGORIES.map((c): [string, string] => [c, c])] },
+      { key: "employerName", label: "Employer name", wide: true, autocomplete: "organization" },
+      { key: "employerPhone", label: "Employer phone", type: "tel", wide: true },
+      { key: "student", label: "Student?", options: MAYBE_YES_NO },
+      { key: "creditRepair", label: "Used credit repair?", options: MAYBE_YES_NO },
+      { key: "politicallyExposed", label: "Senior foreign political official, or related to one?", wide: true, options: MAYBE_YES_NO },
+      {
+        key: "cardPreference",
+        label: "Kind of card wanted",
+        wide: true,
+        options: [
+          ["", "Not set"], ["cash-back", "Cash back"], ["travel", "Travel"], ["airline", "Airline"], ["cruise", "Cruise"],
+          ["low-interest", "Low interest rate"], ["student", "Student"], ["building-credit", "Building credit"], ["no-preference", "No preference"],
+        ],
+      },
+      { key: "balanceTransfer", label: "Want a balance transfer?", wide: true, options: MAYBE_YES_NO },
+      { key: "loanAmount", label: "Loan amount ($)", type: "number" },
+      {
+        key: "loanPurpose",
+        label: "Loan purpose",
+        options: [
+          ["", "Not set"], ["debt-consolidation", "Debt consolidation"], ["credit-card-refinancing", "Credit card refinancing"],
+          ["home-improvement", "Home improvement"], ["major-purchase", "Major purchase"], ["car", "Car"], ["medical", "Medical"],
+          ["business", "Business"], ["moving", "Moving"], ["vacation", "Vacation"], ["wedding", "Wedding"], ["other", "Other"],
+        ],
+      },
+      {
+        key: "vehicle",
+        label: "Vehicle",
+        wide: true,
+        options: [["", "Not set"], ["paid-off", "Own it, paid off"], ["loan", "Have an auto loan"], ["leasing", "Leasing"], ["none", "No vehicle"]],
+      },
+      { key: "securityQuestion", label: "Account security question to pick", placeholder: "A few words, e.g. first pet", wide: true },
+      { key: "securityAnswer", label: "Its answer", type: "password", wide: true, autocomplete: "off" },
+    ],
+  },
+  {
+    title: "Permissions",
+    fields: [
+      { key: "agreeToTerms", label: "Tick required terms and soft-pull credit check authorizations for me", wide: true, options: MAYBE_YES_NO },
+      { key: "contactConsent", label: "Agree to calls and texts where a form asks", wide: true, options: MAYBE_YES_NO },
+    ],
+  },
 ];
+
+const SECRET_KEYS = ["ssn", "accountPassword", "securityAnswer"] as const;
 
 function renderControl(spec: FieldSpec, current: string): HTMLElement {
   if (spec.radios) {
@@ -161,6 +211,7 @@ function renderControl(spec: FieldSpec, current: string): HTMLElement {
         placeholder:
           spec.key === "ssn" && profile?.ssnLast4 ? `Saved, ending ${profile.ssnLast4}`
           : spec.key === "accountPassword" && profile?.hasAccountPassword ? "Saved"
+          : spec.key === "securityAnswer" && profile?.hasSecurityAnswer ? "Saved"
           : spec.placeholder ?? "",
         autocomplete: spec.autocomplete ?? "off",
       });
@@ -187,13 +238,14 @@ function openForm(): void {
   const form = $("profile-form") as HTMLFormElement;
   const controls = SECTIONS.flatMap(({ title, fields }) => [
     h("h3", { className: "form-section", textContent: title }),
-    ...fields.map((spec) => renderControl(spec, spec.key === "ssn" || spec.key === "accountPassword" || !profile ? "" : String(profile[spec.key as keyof ProfileView] ?? ""))),
+    ...fields.map((spec) => renderControl(spec, (SECRET_KEYS as readonly string[]).includes(spec.key) || !profile ? "" : String(profile[spec.key as keyof ProfileView] ?? ""))),
   ]);
+  const saved = renderSavedAnswers(profile?.savedAnswers ?? []);
   const error = h("div", { className: "form-error", hidden: true });
   const cancel = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
   const save = h("button", { className: "primary", type: "submit", textContent: "Save" });
   cancel.addEventListener("click", closeForm);
-  form.replaceChildren(...controls, error, h("div", { className: "form-actions" }, cancel, save));
+  form.replaceChildren(...controls, ...saved.nodes, error, h("div", { className: "form-actions" }, cancel, save));
   form.onsubmit = async (event) => {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(form)) as Record<string, string>;
@@ -202,6 +254,8 @@ function openForm(): void {
       annualIncome: Number(data.annualIncome),
       netAnnualIncome: data.netAnnualIncome ? Number(data.netAnnualIncome) : null,
       monthlyHousingPayment: Number(data.monthlyHousingPayment),
+      loanAmount: data.loanAmount ? Number(data.loanAmount) : null,
+      savedAnswers: saved.current(),
     } as unknown as ProfileInput;
     save.disabled = true;
     try {
@@ -216,6 +270,29 @@ function openForm(): void {
   form.hidden = false;
   $("profile-summary").hidden = true;
   $("profile-edit").hidden = true;
+}
+
+/** The answers saved from sites, each removable (the site then asks again). */
+function renderSavedAnswers(answers: SavedAnswer[]): { nodes: HTMLElement[]; current: () => SavedAnswer[] } {
+  let kept = [...answers];
+  const list = h("ul", { className: "saved-answers" });
+  const render = () => {
+    list.replaceChildren(
+      ...(kept.length
+        ? kept.map((answer) => {
+            const remove = h("button", { className: "link danger", type: "button", textContent: "Remove" });
+            remove.addEventListener("click", () => {
+              kept = kept.filter((a) => a !== answer);
+              render();
+            });
+            const question = answer.question.charAt(0).toUpperCase() + answer.question.slice(1);
+            return h("li", {}, h("span", { className: "saved-question", textContent: question }), h("span", { className: "saved-answer", textContent: answer.answer }), remove);
+          })
+        : [h("li", { className: "saved-empty", textContent: "None yet. When you answer a site's question that your profile has no field for, your choice is saved here and used next time." })]),
+    );
+  };
+  render();
+  return { nodes: [h("h3", { className: "form-section", textContent: "Answers saved from sites" }), list], current: () => kept };
 }
 
 function closeForm(): void {
@@ -300,6 +377,13 @@ function addLog(message: string, failed = false): void {
 
 function onStatus(status: RunStatus): void {
   states.set(status.siteId, status.state);
+  // A run can save answers to the profile; show them once it's done.
+  if (status.state !== "running" && status.state !== "needs-user" && ($("profile-form") as HTMLFormElement).hidden) {
+    void api.getProfile().then((p) => {
+      profile = p;
+      renderSummary();
+    });
+  }
   const site = sites.find((s) => s.id === status.siteId);
   addLog(`${site?.name ?? status.siteId}: ${status.message}`, status.state === "failed");
   $("handoff").hidden = status.state !== "needs-user";

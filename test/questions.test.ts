@@ -187,7 +187,7 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["student", field("radio", "No", "Are you a student? *")],
   ["student", field("radio", "Yes", "Are you currently a full-time student?")],
   ["student", field("checkbox", "I am a student")],
-  [null, field("select", "What kind of card are you interested in? *")],
+  ["cardPreference", field("select", "What kind of card are you interested in? *")],
   // U.S. Bank.
   ["employmentStatus", field("select", "Source of annual income")],
   ["balanceTransfer", field("radio", "Yes", "Would you like to transfer a balance? You can transfer balances* of $100 or more from up to 5 non-U.S. Bank credit cards Yes No *Fees will apply for balance transfers")],
@@ -602,14 +602,32 @@ test("credit repair and consent to calls and texts are recognised but always lef
   assert.equal(plan(field("radio", "", "Are you a student? *"), { ...testProfile, employmentStatus: "employed" }).answer, null);
 });
 
+test("new profile answers and answers saved from sites fill what the profile used to leave", () => {
+  const p = { ...testProfile, jobCategory: "Engineer", balanceTransfer: "no" as const, cardPreference: "cash-back" as const, agreeToTerms: "yes" as const };
+  const pick = (f: FieldInfo, options: string[], profile = p) => {
+    const answer = plan(f, profile).answer;
+    return answer?.kind === "choice" ? options.filter((o) => answer.option.test(o)) : answer;
+  };
+  assert.deepEqual(pick(field("select", "Occupation"), ["Accountant", "Engineer", "Other"]), ["Engineer"]);
+  assert.deepEqual(pick(field("radio", "", "Would you like to transfer a balance?"), ["Yes", "No"]), ["No"]);
+  assert.deepEqual(pick(field("select", "What kind of card are you interested in? *"), ["Cash back", "Travel / Premium"]), ["Cash back"]);
+  assert.deepEqual(plan(field("checkbox", "I agree to the Terms and Conditions"), p).answer, { kind: "check" });
+  const saved = { ...testProfile, savedAnswers: [{ question: "gender", answer: "Prefer not to say" }] };
+  assert.deepEqual(pick(field("select", "Gender *"), ["Female", "Male", "Prefer not to say"], saved), ["Prefer not to say"]);
+});
+
 test("a balance transfer is the user's choice for each application (U.S. Bank)", () => {
   assert.equal(plan(field("radio", "Yes", "Would you like to transfer a balance?"), testProfile).answer, null);
 });
 
-test("Regions' attestations and income confirmation wait for the user; its phone and student checkboxes follow the profile", () => {
-  for (const label of ["I am not a current or former foreign political official, or an associate or family member of one.", "Confirm Income: $ 85,000.00"]) {
-    assert.equal(plan(field("checkbox", label), testProfile).answer, null);
-  }
+test("Regions' attestation and income confirmation follow the profile, as do its phone and student checkboxes", () => {
+  const official = field("checkbox", "I am not a current or former foreign political official, or an associate or family member of one.");
+  assert.equal(plan(official, testProfile).answer, null);
+  assert.deepEqual(plan(official, { ...testProfile, politicallyExposed: "no" }).answer, { kind: "check" });
+  assert.deepEqual(plan(official, { ...testProfile, politicallyExposed: "yes" }).answer, { kind: "leave" });
+  // Confirmed only when the figure shown is the profile's income.
+  assert.deepEqual(plan(field("checkbox", "Confirm Income: $ 85,000.00"), testProfile).answer, { kind: "check" });
+  assert.equal(plan(field("checkbox", "Confirm Income: $ 0.00"), testProfile).answer, null);
   const notMobile = field("checkbox", "This is not a mobile phone number");
   assert.deepEqual(plan(notMobile, { ...testProfile, phoneType: "mobile" }).answer, { kind: "leave" });
   assert.deepEqual(plan(notMobile, { ...testProfile, phoneType: "home" }).answer, { kind: "check" });
