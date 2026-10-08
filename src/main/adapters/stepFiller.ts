@@ -236,6 +236,24 @@ async function waitForSettledPage(cdp: Cdp, previous: string | null, timeoutMs =
   return last !== previous;
 }
 
+/**
+ * After a step moves to a new address, waits for the previous step's fields to leave the page.
+ * U.S. Bank's app keeps its previous step on screen for a moment while the next one renders,
+ * long enough to look settled, and the run then filled both. Pages that reveal more questions
+ * at the same address (Discover) keep the earlier ones, so only a new address waits.
+ */
+async function waitForPreviousStepGone(cdp: Cdp, before: PageScan, timeoutMs = 5000): Promise<void> {
+  const old = new Set(before.fields.map((f) => f.pqId));
+  const deadline = Date.now() + timeoutMs;
+  let scan = await scanPage(cdp);
+  if (scan.url === before.url || !scan.fields.some((f) => old.has(f.pqId))) return;
+  while (Date.now() < deadline && scan.fields.some((f) => old.has(f.pqId))) {
+    await cdp.sleep(250);
+    scan = await scanPage(cdp);
+  }
+  await waitForSettledPage(cdp, null, 4000);
+}
+
 const sel = (pqId: string) => `[data-pq-id="${pqId}"]`;
 /** Page-side expression for the first element matching `selector`, inside shadow roots too. */
 const query = (selector: string) => `(() => { ${DEEP} return deepOne(${JSON.stringify(selector)}); })()`;
@@ -338,7 +356,11 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       if (field.custom) return pickCustomOption(ctx, field, (t) => answer.option.test(t));
       if (field.control === "select") {
         const option = field.options.find((o) => o.value !== "" && (answer.option.test(o.text) || answer.option.test(o.value)));
-        if (!option) return false;
+        if (!option) {
+          // Counts only: which option was wanted could say something about the person.
+          ctx.log(`${field.label}: no option fits your profile (${field.options.length} options, ${field.options.filter((o) => o.value !== "").length} with values)`);
+          return false;
+        }
         if (field.value !== option.value) await cdp.select(sel(field.pqId), option.value);
         return true;
       }
@@ -627,6 +649,12 @@ function fieldName(field: PageField): string {
   return short.replace(/[\s.*]+$/, "");
 }
 
+/** Question names as a sentence's end: "A, B." but "Do you have a car?" keeps its own mark. */
+function listed(names: string[]): string {
+  const text = names.join(", ");
+  return /[?!]$/.test(text) ? text : `${text}.`;
+}
+
 /** Profile fields that identify the person; the multiple-choice answers do not. */
 export const PERSONAL_FIELDS = [
   "firstName", "middleName", "lastName", "dateOfBirth", "ssn", "email", "phone", "addressLine1", "addressLine2",
@@ -789,7 +817,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       return "results-page";
     }
     const { recognised, filled, unknown, pending, fields } = await fillPage(ctx, redact);
-    const missing = pending.length ? ` Your profile has no answer for: ${pending.join(", ")}.` : "";
+    const missing = pending.length ? ` Your profile has no answer for: ${listed(pending)}` : "";
     // Answers can reveal more questions and buttons, so judge the page as it is now.
     scan = await scanPage(ctx.cdp);
     const shape: PageShape = { page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) };
@@ -825,11 +853,11 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // them required (Mission Lane marks nothing; Citi greys out submit until its credit report
       // authorization is ticked): the next click is the user's own submit.
       const toFill = [...unknown, ...pending.filter((name) => !unknown.includes(name))];
-      if (toFill.length) await ctx.handOff(`Please fill: ${toFill.join(", ")}. Then click Continue.`);
+      if (toFill.length) await ctx.handOff(`Please fill: ${listed(toFill)} Then click Continue.`);
       return "final-step";
     }
     if (unknown.length) {
-      await ctx.handOff(`Please fill: ${unknown.join(", ")}. Then click Continue.`);
+      await ctx.handOff(`Please fill: ${listed(unknown)} Then click Continue.`);
       handedOff = scan.signature;
       continue; // rescan: the user may also have moved to the next page
     }
@@ -854,6 +882,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     }
     await ctx.cdp.click(sel(advance.pqId));
     if (await waitForSettledPage(ctx.cdp, scan.signature)) {
+      await waitForPreviousStepGone(ctx.cdp, scan);
       page++;
     } else {
       await ctx.handOff(`The site didn't move on.${missing} Fix anything it highlighted, then click Continue.`);

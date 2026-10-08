@@ -251,12 +251,14 @@ export const QUESTIONS: Question[] = [
     controls: TEXT,
     answer: () => null,
   },
-  // After the SSN rules: some sites mask the SSN as a password field.
+  // After the SSN rules: some sites mask the SSN as a password field. Not autocomplete's
+  // "new-password", which sites put on other boxes to keep browsers from autofilling them
+  // (OneMain's street address). The saved password only ever goes into a password box.
   {
     id: "accountPassword",
-    ask: [/\bpassword\b/, /\bpasscode\b/],
+    ask: [/(?<!(new|current)-)\bpassword\b/, /\bpasscode\b/],
     controls: TEXT,
-    answer: (p) => (p.accountPassword ? text(p.accountPassword) : null),
+    answer: (p, f) => (p.accountPassword && f.inputType === "password" ? text(p.accountPassword) : null),
   },
   {
     id: "noMiddleName",
@@ -290,11 +292,40 @@ export const QUESTIONS: Question[] = [
     controls: TEXT,
     answer: (p) => text(p.lastName),
   },
+  // OneMain asks for the employer's name once "Employed" is picked. Not in the profile. Before
+  // "fullName", which "Name of your current employer" would otherwise match.
+  {
+    id: "employerName",
+    ask: [/\b(employer|company)('?s)? name\b/, /\bname of (your )?(current )?(employer|company)\b/],
+    controls: TEXT,
+    answer: () => null,
+  },
   {
     id: "fullName",
     ask: [/full name/, /legal name/, /^name\b/, /^your name/],
     controls: TEXT,
     answer: (p) => text(`${p.firstName} ${p.lastName}`),
+  },
+  // A date of birth split into boxes (OneMain: "Month", "Day" and "Year", named
+  // "date[applicant[birth_date][month]]"): each box gets its part. Not "Birthday", one box.
+  // Before "dateOfBirth".
+  {
+    id: "birthMonth",
+    ask: [/^month\s*(\||$).*birth/, /birth([\s_]?date)?[\s_\-[\]]+month\b/, /\bbday-month\b/],
+    controls: TEXT,
+    answer: (p) => text(p.dateOfBirth.slice(5, 7)),
+  },
+  {
+    id: "birthDay",
+    ask: [/^day\s*(\||$).*birth/, /birth([\s_]?date)?[\s_\-[\]]+day\b/, /\bbday-day\b/],
+    controls: TEXT,
+    answer: (p) => text(p.dateOfBirth.slice(8, 10)),
+  },
+  {
+    id: "birthYear",
+    ask: [/^year\s*(\||$).*birth/, /birth([\s_]?date)?[\s_\-[\]]+year\b/, /\bbday-year\b/],
+    controls: TEXT,
+    answer: (p) => text(p.dateOfBirth.slice(0, 4)),
   },
   {
     id: "dateOfBirth",
@@ -334,7 +365,7 @@ export const QUESTIONS: Question[] = [
   {
     id: "addressLine2",
     // Not a street box that merely invites the unit too: Upgrade's "Home address (APT#, Unit, Suite, Etc.)".
-    ask: [/^(?!(home|residential|street|physical|current|primary|permanent) address\b).*(\bapt\b|apartment|suite|\bunit\b)/, /address.?line.?2/, /address-line2/, /address2/],
+    ask: [/^(?!(home|residential|street|physical|current|primary|permanent) address\b).*(\bapt\b|apartment|suite|\bunit\b)/, /address.?line.?2/, /^address\s*(line\s*)?(2|two)\b/, /address-line2/, /address2/],
     controls: TEXT,
     answer: (p) => text(p.addressLine2),
   },
@@ -490,6 +521,8 @@ export const QUESTIONS: Question[] = [
   },
   // Mission Lane: "Have you used credit repair services before?" Not in the profile.
   { id: "creditRepair", ask: [/credit repair/], controls: CHOICE, answer: () => null },
+  // OneMain: "Do you have a car or other vehicle?" (paid off, leased, auto loan or none). Not in the profile.
+  { id: "vehicle", ask: [/\b(have|own) a (car|vehicle)\b/, /\bcar or (other )?vehicle\b/, /\b(car|vehicle).?ownership\b/], controls: CHOICE, answer: () => null },
 
   // Citizenship: "another country" first, since its wording also mentions citizenship.
   {

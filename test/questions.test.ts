@@ -207,6 +207,27 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["termsAgreement", field("checkbox", "I have read and agree to the Terms and Conditions")],
   ["termsAgreement", field("checkbox", "I have read and consent to these terms. *")],
 
+  // OneMain (live, Oct 2026): the date of birth in three boxes, the street box marked
+  // autocomplete="new-password" against browser autofill, and the employer and vehicle questions.
+  ["birthMonth", { ...field("text", "Month"), haystack: "month | date[applicant[birth_date][month]] | date_applicant_birth_date_month" }],
+  ["birthDay", { ...field("text", "Day"), haystack: "day | date[applicant[birth_date][day]] | date_applicant_birth_date_day" }],
+  ["birthYear", { ...field("text", "Year"), haystack: "year | date[applicant[birth_date][year]] | date_applicant_birth_date_year | bday-year" }],
+  ["birthMonth", field("text", "Birth month")],
+  ["birthYear", field("text", "Year", "Date of birth")],
+  ["dateOfBirth", field("text", "Birthday")],
+  ["dateOfBirth", field("text", "Date of birth (Month/Day/Year)")],
+  ["addressLine1", { ...field("text", "Street address"), haystack: "street address | applicant[current_address][line1] | applicant_current_address_line1 | new-password" }],
+  ["addressLine2", { ...field("text", "Address 2"), haystack: "address 2 | applicant[current_address][line2] | applicant_current_address_line2" }],
+  ["addressLine2", field("text", "Address 2")],
+  ["ssnLast4", field("text", "Last 4 of SSN or ITIN")],
+  ["netIncome", field("text", "Monthly take-home pay")],
+  ["employerName", { ...field("text", "Employer name"), haystack: "employer name | applicant[current_employment][name] | applicant_current_employment_name" }],
+  ["employerName", field("text", "Name of your current employer")],
+  ["workPhone", { ...field("text", "Employer phone number"), haystack: "employer phone number | applicant[current_employment][phone_mask] | applicant_current_employment_phone_mask | off" }],
+  ["vehicle", field("radio", "Yes, and I've paid it in full.", "Do you have a car or other vehicle?")],
+  ["vehicle", field("radio", "No, I don't have a vehicle.", "Do you have a car or other vehicle?")],
+  ["creditReportConsent", field("checkbox", "By checking this box: I have reviewed, agree to and acknowledge receipt of the Terms of Use, Electronic Consent Agreement, Privacy Notice, Privacy Policy, Informational Communications Authorization, SMS Terms of Use, Method Privacy Policy and Method Terms of Service. I authorize OneMain Financial (\"OneMain\") to share information I provide with service providers for purposes of obtaining and verifying my vehicle registration information, if any, from State DMVs. I also authorize OneMain to obtain my credit report to review my loan application")],
+
   // Look-alikes that must not be answered.
   [null, field("checkbox", "Building credit")],
   [null, field("checkbox", "Email me special offers")],
@@ -312,6 +333,24 @@ for (const { f, options, profile, pick } of OPTION_CASES) {
     assert.deepEqual(options.filter((o) => answer.option.test(o)).slice(0, 1), [pick]);
   });
 }
+
+test("a date of birth split into Month, Day and Year boxes gets its parts (OneMain)", () => {
+  const box = (label: string) => ({ ...field("text", label), haystack: `${label.toLowerCase()} | date[applicant[birth_date][${label.toLowerCase()}]]` });
+  assert.deepEqual(["Month", "Day", "Year"].map((l) => plan(box(l), testProfile).answer), [
+    { kind: "text", text: "01", pick: undefined },
+    { kind: "text", text: "15", pick: undefined },
+    { kind: "text", text: "1990", pick: undefined },
+  ]);
+});
+
+test("the saved password only goes into a password box, never a street box marked new-password (OneMain)", () => {
+  const withPassword = { ...testProfile, accountPassword: "correct horse battery" };
+  const street = { ...field("text", "Street address"), haystack: "street address | applicant[current_address][line1] | new-password" };
+  assert.equal(plan(street, withPassword).question, "addressLine1");
+  assert.equal(plan(field("text", "Create a password"), withPassword).answer, null);
+  assert.deepEqual(plan(field("text", "Password", "", "password"), withPassword).answer, { kind: "text", text: "correct horse battery", pick: undefined });
+  assert.deepEqual(plan({ ...field("text", "Password", "", "password"), haystack: "password | new-password" }, withPassword).answer, { kind: "text", text: "correct horse battery", pick: undefined });
+});
 
 test("date of birth is typed as MM/DD/YYYY, or ISO for date inputs", () => {
   assert.deepEqual(plan(field("text", "Date of birth"), testProfile).answer, { kind: "text", text: "01/15/1990", pick: undefined });
