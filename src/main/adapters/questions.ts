@@ -456,7 +456,8 @@ export const QUESTIONS: Question[] = [
     ask: [/^(?!.*(citizen|national|birth|born|passport|issu|another|other country|code|language)).*\bcountry\b/],
     controls: CHOICE,
     // Not "US Minor Outlying Islands" or "U.S. Virgin Islands".
-    answer: () => choice(/^(the )?(united states( of america)?|usa?|u\.s\.(a\.)?)( \((us|usa)\))?$/i),
+    // Zumiez's phone country list reads "United States +1".
+    answer: () => choice(/^(the )?(united states( of america)?|usa?|u\.s\.(a\.)?)( \((us|usa)\))?( \+1)?$/i),
   },
 
   // Money and work

@@ -140,7 +140,12 @@ const SCAN = `(() => {
       && el.getBoundingClientRect().width >= 50 && el.getBoundingClientRect().height >= 50
       && deepAll("input, select, textarea, button, [role=button], [role=combobox]", el).some(shown))
     .at(-1);
-  const reachable = el => !modal || deepContains(modal, el);
+  // A form the adapter scoped the page to (scopeTo): controls outside it, such as a newsletter
+  // box whose button reads the same as the form's own, don't count. Ignored while missing.
+  // No document element at all while a navigation is replacing the page.
+  const scopeSel = document.documentElement?.dataset.pqScope;
+  const scope = scopeSel ? deepAll(scopeSel).find(shown) : null;
+  const reachable = el => (!modal || deepContains(modal, el)) && (!scope || deepContains(scope, el));
   // Toggle buttons in a radiogroup (Carvana's "simple-select" tiles) behave as radios.
   const all = deepAll("input, select, textarea, [role=radio], [role=checkbox], [role=switch], [role=combobox]:not(input), button[aria-haspopup=listbox], [role=radiogroup] [aria-pressed]")
     // Only inputs: a <button> can be a dropdown or an ARIA radio, whatever its type.
@@ -216,7 +221,9 @@ const SCAN = `(() => {
   // date, tied to none of them (Royal Caribbean's "Date of birth"): that label is their question.
   const DATE_PART = /^(month|day|year|mm|dd|yy|yyyy)$/i;
   const sharedLabelOf = el => {
-    for (let box = el.parentElement, i = 0; box && i < 4; box = box.parentElement, i++) {
+    // Up through boxes holding the date's parts and nothing else (Zumiez nests its Month six
+    // levels under "Birthday"): a box with more controls holds other questions' labels.
+    for (let box = el.parentElement, i = 0; box && i < 6 && box.querySelectorAll("input:not([type=hidden]), select, textarea").length <= 3; box = box.parentElement, i++) {
       const orphan = [...box.querySelectorAll("label")].find(l => !l.control && !l.querySelector("input, select, textarea") && textOf(l));
       if (orphan) return textOf(orphan);
     }
@@ -225,7 +232,10 @@ const SCAN = `(() => {
   const groups = new Map();
   for (const f of fields) if (f.group) groups.set(f.group, [...(groups.get(f.group) || []), f]);
   for (const f of fields) {
-    f.question = f.group ? questionOf(groups.get(f.group)) : textOf(legendOf(f.el)) || (DATE_PART.test(f.label) ? sharedLabelOf(f.el) : "");
+    // A date part's own heading before the fieldset's: Zumiez's Month, Day and Year sit under
+    // "Birthday (must be 13yr or older)" inside a "Personal Information" fieldset.
+    const legend = textOf(legendOf(f.el));
+    f.question = f.group ? questionOf(groups.get(f.group)) : (DATE_PART.test(f.label) && sharedLabelOf(f.el)) || legend;
     f.haystack = [f.label, f.question, f.name, f.el.id, f.el.getAttribute("autocomplete"), f.el.placeholder]
       .filter(Boolean).join(" | ").toLowerCase();
   }
@@ -252,6 +262,16 @@ const SCAN = `(() => {
 
 export function scanPage(cdp: Cdp): Promise<PageScan> {
   return cdp.evaluate<PageScan>(SCAN);
+}
+
+/**
+ * Limits what scans see to the first visible element matching `selector`, for pages whose
+ * other forms ask the same things (Zumiez's footer newsletter has its own email box and a
+ * "SIGN UP" button like the account form's). Lasts until the page navigates.
+ */
+export async function scopeTo(cdp: Cdp, selector: string): Promise<void> {
+  await cdp.waitFor(selector);
+  await cdp.evaluate(`void (document.documentElement.dataset.pqScope = ${JSON.stringify(selector)})`);
 }
 
 /**
