@@ -1,0 +1,21 @@
+import { clickButton, fillSteps } from "../stepFiller";
+import type { SignupAdapter } from "../types";
+
+/**
+ * IKEA's US sign-up address sends a new visitor to its login page on us.accounts.ikea.com, whose
+ * Continue sends a one-time sign-in code, so it is never clicked. "I'm buying for my home" opens
+ * the free IKEA Family profile form instead (name, birthdate, address, email, an optional
+ * preferred store), ending in "Continue to email verification": that sends the form and an
+ * email code, so it is the create button. The marketing email box is left as it is.
+ */
+export const ikea: SignupAdapter = {
+  kind: "signup",
+  id: "ikea-signup",
+  name: "IKEA",
+  startUrl: "https://www.ikea.com/us/en/profile/signup/regular/",
+  allowedDomains: ["ikea.com"],
+  async fill(ctx) {
+    await clickButton(ctx.cdp, /^i['’]m buying for my home$/i, 30_000);
+    return fillSteps(ctx, { next: /(?!)/, submit: /^continue to email verification$/i, signUp: true, maxSteps: 2 });
+  },
+};

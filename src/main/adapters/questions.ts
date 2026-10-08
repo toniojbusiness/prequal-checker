@@ -185,6 +185,13 @@ function addressSuggestionRanking(street: string, city: string, state: string, z
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
+/** Whole years from an ISO date of birth to `today`. */
+export function ageOn(iso: string, today: Date): number {
+  const [year, month, day] = iso.split("-").map(Number) as [number, number, number];
+  const birthdayPassed = today.getMonth() + 1 > month || (today.getMonth() + 1 === month && today.getDate() >= day);
+  return today.getFullYear() - year - (birthdayPassed ? 0 : 1);
+}
+
 function formatDob(iso: string): string {
   const [year, month, day] = iso.split("-");
   return `${month}/${day}/${year}`;
@@ -311,10 +318,23 @@ export const QUESTIONS: Question[] = [
   {
     id: "termsAgreement",
     // Bank of America: "I have read and consent to these terms."
-    // Bath & Body Works labels its terms box only "Join My Bath & Body Works Rewards.", but names it "tac".
-    ask: [/\b(read|reviewed),? (and|&) (agree|accept|consent)\b/, /\bi (agree|accept)\b.{0,20}\b(terms|conditions|above|disclosures?)\b/, /\| (tac|terms)( \||$)/],
+    // IKEA: "I have read and understood the Terms & Conditions". Bath & Body Works labels its terms box only "Join My Bath & Body Works Rewards.", but names it "tac".
+    ask: [/\b(read|reviewed),? (and|&) (agree|accept|consent)\b/, /\bi (agree|accept)\b.{0,20}\b(terms|conditions|above|disclosures?)\b/, /\| (tac|terms)( \||$)/, /\b(read|reviewed),? (and|&) understood\b.{0,20}\bterms\b/],
     controls: CHECKBOX,
     answer: (p) => (p.agreeToTerms === "yes" ? { kind: "check" } : null),
+  },
+  // A box affirming an age (Ashley's "I affirm I am 13 years of age or older. CA Residents: I
+  // affirm I am 18 years of age or older."): ticked when the profile's date of birth makes the
+  // person at least the oldest age it names. Not one that also agrees to terms, which is the
+  // user's to give.
+  {
+    id: "ageAffirmation",
+    ask: [/^(?!.*\b(terms|agree|consent|authori[sz]e)\b).*\bi(['’]m| am) (at least )?\d{2}\+? (years|yrs)( of age| old)?( or older)?\b/],
+    controls: CHECKBOX,
+    answer: (p, f) => {
+      const ages = [...f.label.matchAll(/\b(\d{2})\+? (years|yrs)\b/gi)].map((m) => Number(m[1]));
+      return ages.length && ageOn(p.dateOfBirth, new Date()) >= Math.max(...ages) ? { kind: "check" } : null;
+    },
   },
 
   // Identity
@@ -452,6 +472,14 @@ export const QUESTIONS: Question[] = [
       const year = p.dateOfBirth.slice(0, 4);
       return f.control === "text" ? text(year) : choice({ test: (o) => o.trim() === year });
     },
+  },
+  // A birthday without the year, in one box (Ulta's "Date of birth (optional)", placeholder
+  // "MM/DD"): typing the whole date leaves the year cut off. Before "dateOfBirth".
+  {
+    id: "birthMonthDay",
+    ask: [/\b(birth|dob|bday).*(\| |\()mm ?\/ ?dd($| \||\))/],
+    controls: TEXT,
+    answer: (p) => text(`${p.dateOfBirth.slice(5, 7)}/${p.dateOfBirth.slice(8, 10)}`),
   },
   {
     id: "dateOfBirth",

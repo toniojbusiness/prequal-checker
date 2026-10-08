@@ -80,6 +80,11 @@ export interface PageField extends FieldInfo {
   combobox: boolean;
   /** A dropdown built from ARIA roles rather than a <select>: options exist only once opened. */
   custom: boolean;
+  /**
+   * In a form that asks for an existing password (autocomplete="current-password"): a sign-in
+   * form. Overstock shows its sign-in form beside the create-account one; a sign-up leaves it be.
+   */
+  signIn: boolean;
   /** The <form> holding the control (its data-pq-id), or "" outside any form. */
   form: string;
   value: string;
@@ -171,10 +176,12 @@ const SCAN = `(() => {
   // An open modal dialog is all the user can reach, so only its fields and buttons count
   // (Sephora's sign-up opens over a page with a newsletter box of its own). Not an empty or
   // hidden one: Citi keeps a 1x1 aria-hidden "dialog" as a focus trap on every page. Nor one
-  // parked off screen: H&M's cookie settings panel waits beside the page until it slides in.
+  // parked off screen: H&M's cookie settings panel waits beside the page until it slides in. Nor
+  // a button marked aria-modal, which only dialogs can be (Sally Beauty's newsletter teaser).
   const onScreen = r => r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
   const modal = deepAll("dialog, [aria-modal=true]")
     .filter(el => (el.matches(":modal") || el.getAttribute("aria-modal") === "true") && shown(el)
+      && !/^(button|link)$/.test(el.getAttribute("role") || "")
       && !el.closest("[aria-hidden=true]") && onScreen(el.getBoundingClientRect())
       && el.getBoundingClientRect().width >= 50 && el.getBoundingClientRect().height >= 50
       && deepAll("input, select, textarea, button, [role=button], [role=combobox]", el).some(shown))
@@ -222,6 +229,7 @@ const SCAN = `(() => {
       // Google's Places lookup (Truist's street) marks its box only with the class it adds.
       combobox: isNative(el) && !isDropdown(el) && (el.getAttribute("role") === "combobox" || el.hasAttribute("aria-autocomplete") || el.hasAttribute("list") || el.classList.contains("pac-target-input")),
       custom: control === "select" && el.tagName !== "SELECT",
+      signIn: !!el.closest("form")?.querySelector('input[autocomplete="current-password"]'),
       // A custom dropdown shows its choice as text; a placeholder, prompt ("Choose One") or its own label means unanswered.
       // A box holding only a mask's symbols is empty (Continental Finance's amounts start as "$").
       value: isNative(el) ? (toggle || !/[\\p{L}\\p{N}]/u.test(el.value) ? "" : el.value)
@@ -293,9 +301,10 @@ const SCAN = `(() => {
   for (const f of fields) delete f.el;
 
   const buttons = deepAll("button, [role=button], input[type=submit], input[type=button]")
-    // A dropdown is a field, and its text is the answer chosen. Not a see-through one: Levi's
-    // sign-up keeps an invisible "Continue" at the top of its form, for the Enter key.
-    .filter(el => shown(el) && getComputedStyle(el).opacity !== "0" && !isDropdown(el) && reachable(el))
+    // A dropdown is a field, and its text is the answer chosen. Not a see-through one: Levi's and
+    // Ulta's sign-ups keep an invisible copy of their button ahead of the real one, for the Enter key.
+    .filter(el => shown(el) && getComputedStyle(el).opacity !== "0" && !isDropdown(el) && reachable(el)
+      && !(el.getAttribute("aria-hidden") === "true" && getComputedStyle(el).pointerEvents === "none"))
     .map(el => ({
       pqId: tag(el),
       // Web-component buttons (Chase's) repeat their text for screen readers: "Find my offers Find my offers".
@@ -419,10 +428,13 @@ function readValue(cdp: Cdp, pqId: string): Promise<string> {
  */
 async function selectOptions(cdp: Cdp, field: PageField, timeoutMs = 5000): Promise<PageField["options"]> {
   const deadline = Date.now() + timeoutMs;
-  let options = field.options;
+  // Read afresh: a list can be rebuilt after the page was scanned (Sally Beauty's birthday Day,
+  // once the Month is picked), and a value from the old list is then no longer there.
+  const read = () => cdp.evaluate<PageField["options"]>(`[...(${query(sel(field.pqId))}?.options ?? [])].map(o => ({ value: o.value, text: o.text.trim() }))`);
+  let options = await read();
   while (!options.some((o) => o.value !== "") && Date.now() < deadline) {
     await cdp.sleep(250);
-    options = await cdp.evaluate<PageField["options"]>(`[...(${query(sel(field.pqId))}?.options ?? [])].map(o => ({ value: o.value, text: o.text.trim() }))`);
+    options = await read();
   }
   return options;
 }
@@ -891,6 +903,11 @@ function planFor(field: PageField, profile: Profile, signUp: boolean): ReturnTyp
  * Next button. Footer sign-ups for texts and emails (Journeys', REI's) are forms of their own,
  * never filled. Fields outside any form stay.
  */
+/** Leaves out sign-in forms, which a sign-up must not fill (Overstock shows one beside its create form). */
+function withoutSignIn(scan: PageScan): PageScan {
+  return { ...scan, fields: scan.fields.filter((f) => !f.signIn) };
+}
+
 function inActionForm(scan: PageScan, actions: RegExp[]): PageScan {
   const form = scan.buttons.find((b) => b.form && actions.some((re) => re.test(b.text)))?.form;
   return form ? { ...scan, fields: scan.fields.filter((f) => !f.form || f.form === form) } : scan;
@@ -918,7 +935,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, sign
   const fields: PageShape["fields"] = [];
   let recognised = 0;
   let filled = 0;
-  const rescan = async () => (signUp ? inActionForm(await scanPage(ctx.cdp), actions) : scanPage(ctx.cdp));
+  const rescan = async () => (signUp ? inActionForm(withoutSignIn(await scanPage(ctx.cdp)), actions) : scanPage(ctx.cdp));
   let scan = await rescan();
   for (let round = 0; round < 6; round++) {
     let acted = 0;
