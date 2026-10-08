@@ -35,6 +35,8 @@ let site: WebContentsView;
 /** The site whose domains the panel may currently navigate within. */
 let currentAdapter: Adapter | null = null;
 let activeRun: { controller: AbortController; resume: (() => void) | null } | null = null;
+/** Page shapes still being written, so a test run quits only once they are on disk. */
+const shapeWrites = new Set<Promise<void>>();
 
 function createWindow(): void {
   sidebar = new BrowserWindow({
@@ -172,9 +174,11 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
       status("running", "Continuing");
     },
     recordPage: (shape) => {
-      void mkdir(shapesDir, { recursive: true })
+      const write = mkdir(shapesDir, { recursive: true })
         .then(() => writeFile(path.join(shapesDir, `page-${shape.page}-${Date.now()}.json`), JSON.stringify(shape, null, 2)))
-        .catch((err) => console.error("Could not record page shape", err));
+        .catch((err) => console.error("Could not record page shape", err))
+        .finally(() => shapeWrites.delete(write));
+      shapeWrites.add(write);
     },
   };
 
@@ -320,6 +324,7 @@ app.whenReady().then(async () => {
         console.log(`TEST ${id} failed: ${err instanceof Error ? err.message : err}`);
       }
     }
+    await Promise.all(shapeWrites);
     app.quit();
     return;
   }

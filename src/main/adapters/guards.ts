@@ -28,9 +28,13 @@ const BLOCKER_PROBE = `(() => {
   // opens in a separate frame, which counts.
   const frames = deepAll("iframe").filter(shown).map(f => f.src).filter(src => !/[?&]size=invisible(&|$)/.test(src)).join(" ");
   if (/recaptcha|hcaptcha|arkoselabs|funcaptcha|captcha/i.test(frames)) return "a CAPTCHA";
+  // Cloudflare's interstitial (Famous Footwear's "Performing security verification ... Verify
+  // you are human") keeps its checkbox frame in a closed shadow root, so it is known by its page.
+  if (document.title === "Just a moment..." || /\\bverify you are human\\b/i.test(document.body?.innerText ?? "")) return "a check that you are human";
   if (deepOne('input[autocomplete="one-time-code"]')) return "a verification code";
   // Code boxes the site doesn't mark up as such (Upgrade's "passcode", one box per digit).
-  const codeBox = /passcode|one.?time|\\botp\\b|verification.?code/i;
+  // Dick's: "Enter the 6-digit code", in a box named "code".
+  const codeBox = /passcode|one.?time|\\botp\\b|verification.?code|\\b\\d-digit code\\b/i;
   const named = el => [el.name, el.id, el.getAttribute("aria-label"), el.labels?.[0]?.innerText].filter(Boolean).join(" ");
   if (deepAll("input").some(el => el.type !== "password" && el.type !== "hidden" && shown(el) && codeBox.test(named(el)))) return "a verification code";
   return "";
