@@ -15,7 +15,7 @@ import type { Adapter } from "./types";
 // credit score"), which the run never clicks. Nothing is texted or emailed on the way.
 export const merrick: Adapter = {
   id: "merrick",
-  name: "Merrick Bank",
+  name: "Merrick Bank (Ollo)",
   startUrl: "https://www.ollocard.com/credit-cards/pre-qualify/",
   // applyforollo.com only redirects "Check my offer" to apply.ollocard.com.
   allowedDomains: ["ollocard.com", "applyforollo.com"],
