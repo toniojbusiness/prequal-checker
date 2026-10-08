@@ -1,0 +1,22 @@
+import { capitalOne } from "./capitalOne";
+import type { Adapter } from "./types";
+
+export const adapters: Adapter[] = [capitalOne];
+
+export function findAdapter(id: string): Adapter {
+  const adapter = adapters.find((a) => a.id === id);
+  if (!adapter) throw new Error(`Unknown site "${id}"`);
+  return adapter;
+}
+
+export function isAllowedUrl(adapter: Adapter, url: string): boolean {
+  let host: string;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:") return false;
+    host = parsed.hostname;
+  } catch {
+    return false;
+  }
+  return adapter.allowedDomains.some((domain) => host === domain || host.endsWith(`.${domain}`));
+}

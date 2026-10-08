@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'" />
+    <title>Prequal Checker</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <aside class="sidebar">
+      <header class="brand">
+        <h1>Prequal Checker</h1>
+        <p>Soft-pull prequalification, filled from your profile</p>
+      </header>
+
+      <section class="card" id="profile-card">
+        <div class="card-head">
+          <h2>Profile</h2>
+          <button class="link" id="profile-edit" type="button">Edit</button>
+        </div>
+        <div id="profile-summary" class="summary"></div>
+        <form id="profile-form" class="profile-form" hidden novalidate></form>
+      </section>
+
+      <section class="banner" id="handoff" hidden>
+        <p id="handoff-message"></p>
+        <div class="banner-actions">
+          <button class="primary" id="handoff-continue" type="button">Continue</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Sites</h2>
+          <button class="link danger" id="stop" type="button" hidden>Stop</button>
+        </div>
+        <ul id="sites" class="sites"></ul>
+      </section>
+
+      <section class="card log-card">
+        <div class="card-head"><h2>Activity</h2></div>
+        <ol id="log" class="log"></ol>
+      </section>
+    </aside>
+
+    <main class="stage">
+      <div class="empty">
+        <p class="empty-title">No site open</p>
+        <p class="empty-body">Run a site from the left and its page opens here. You can type into it at any time.</p>
+      </div>
+    </main>
+
+    <script src="renderer.js"></script>
+  </body>
+</html>

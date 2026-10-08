@@ -1,0 +1,213 @@
+import type { Api, ProfileInput, ProfileView, RunState, RunStatus, SiteInfo } from "../shared/types";
+
+declare global {
+  interface Window {
+    api: Api;
+  }
+}
+
+const api = window.api;
+
+const STATE_LABELS: Record<RunState, string> = {
+  idle: "Not run",
+  running: "Running",
+  "needs-user": "Needs you",
+  "ready-to-submit": "Ready to submit",
+  failed: "Failed",
+  cancelled: "Stopped",
+};
+
+function $(id: string): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`Missing #${id}`);
+  return el;
+}
+
+function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Partial<HTMLElementTagNameMap[K]> & { className?: string } = {},
+  ...children: Array<Node | string>
+): HTMLElementTagNameMap[K] {
+  const el = Object.assign(document.createElement(tag), props);
+  el.append(...children);
+  return el;
+}
+
+// Profile
+
+type FieldSpec = {
+  key: keyof ProfileInput;
+  label: string;
+  wide?: boolean;
+  type?: string;
+  placeholder?: string;
+  autocomplete?: AutoFill;
+  options?: Array<[string, string]>;
+};
+
+const FIELDS: FieldSpec[] = [
+  { key: "firstName", label: "First name", autocomplete: "given-name" },
+  { key: "lastName", label: "Last name", autocomplete: "family-name" },
+  { key: "dateOfBirth", label: "Date of birth", type: "date" },
+  { key: "ssn", label: "SSN", type: "password", autocomplete: "off" },
+  { key: "email", label: "Email", type: "email", wide: true, autocomplete: "email" },
+  { key: "phone", label: "Phone", type: "tel", autocomplete: "tel" },
+  { key: "zip", label: "ZIP", autocomplete: "postal-code" },
+  { key: "addressLine1", label: "Street address", wide: true, autocomplete: "address-line1" },
+  { key: "addressLine2", label: "Apt, suite (optional)", wide: true, autocomplete: "address-line2" },
+  { key: "city", label: "City", autocomplete: "address-level2" },
+  { key: "state", label: "State", placeholder: "WA", autocomplete: "address-level1" },
+  { key: "annualIncome", label: "Annual income ($)", type: "number" },
+  { key: "monthlyHousingPayment", label: "Monthly housing ($)", type: "number" },
+  {
+    key: "housingStatus",
+    label: "Housing",
+    options: [["rent", "Rent"], ["own", "Own"], ["other", "Other"]],
+  },
+  {
+    key: "employmentStatus",
+    label: "Employment",
+    options: [
+      ["employed", "Employed"],
+      ["self-employed", "Self-employed"],
+      ["unemployed", "Unemployed"],
+      ["retired", "Retired"],
+      ["student", "Student"],
+      ["other", "Other"],
+    ],
+  },
+];
+
+let profile: ProfileView | null = null;
+
+function renderSummary(): void {
+  const summary = $("profile-summary");
+  if (!profile) {
+    summary.replaceChildren(h("p", { className: "empty-profile", textContent: "No profile yet. Add yours to start." }));
+    $("profile-edit").textContent = "Add";
+    return;
+  }
+  summary.replaceChildren(
+    h("p", { className: "name", textContent: `${profile.firstName} ${profile.lastName}` }),
+    h("p", { className: "meta", textContent: `${profile.city}, ${profile.state} · SSN ending ${profile.ssnLast4 ?? "----"}` }),
+  );
+  $("profile-edit").textContent = "Edit";
+}
+
+function openForm(): void {
+  const form = $("profile-form") as HTMLFormElement;
+  const controls = FIELDS.map((spec) => {
+    const current = spec.key === "ssn" ? "" : profile ? String(profile[spec.key as keyof ProfileView] ?? "") : "";
+    const control = spec.options
+      ? h("select", { name: spec.key }, ...spec.options.map(([value, text]) => h("option", { value, textContent: text, selected: value === current })))
+      : h("input", {
+          name: spec.key,
+          type: spec.type ?? "text",
+          value: current,
+          placeholder: spec.key === "ssn" && profile?.ssnLast4 ? `Saved, ending ${profile.ssnLast4}` : spec.placeholder ?? "",
+          autocomplete: spec.autocomplete ?? "off",
+        });
+    return h("label", { className: spec.wide ? "field wide" : "field" }, h("span", { textContent: spec.label }), control);
+  });
+  const error = h("p", { className: "form-error", hidden: true });
+  const cancel = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
+  const save = h("button", { className: "primary", type: "submit", textContent: "Save" });
+  cancel.addEventListener("click", closeForm);
+  form.replaceChildren(...controls, error, h("div", { className: "form-actions" }, cancel, save));
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(form)) as Record<string, string>;
+    const input = { ...data, annualIncome: Number(data.annualIncome), monthlyHousingPayment: Number(data.monthlyHousingPayment) } as unknown as ProfileInput;
+    save.disabled = true;
+    try {
+      profile = await api.saveProfile(input);
+      closeForm();
+    } catch (err) {
+      error.textContent = cleanIpcError(err);
+      error.hidden = false;
+    } finally {
+      save.disabled = false;
+    }
+  };
+  form.hidden = false;
+  $("profile-summary").hidden = true;
+  $("profile-edit").hidden = true;
+}
+
+function closeForm(): void {
+  ($("profile-form") as HTMLFormElement).hidden = true;
+  $("profile-summary").hidden = false;
+  $("profile-edit").hidden = false;
+  renderSummary();
+  renderSites();
+}
+
+/** Strips Electron's "Error invoking remote method 'x': Error: " prefix. */
+function cleanIpcError(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+}
+
+// Sites and runs
+
+let sites: SiteInfo[] = [];
+const states = new Map<string, RunState>();
+
+function isBusy(): boolean {
+  return [...states.values()].some((s) => s === "running" || s === "needs-user");
+}
+
+function renderSites(): void {
+  const busy = isBusy();
+  $("sites").replaceChildren(
+    ...sites.map((site) => {
+      const state = states.get(site.id) ?? "idle";
+      const run = h("button", { className: "secondary", type: "button", textContent: state === "idle" ? "Run" : "Run again", disabled: busy || !profile });
+      run.addEventListener("click", async () => {
+        try {
+          await api.runSite(site.id);
+        } catch (err) {
+          addLog(cleanIpcError(err), true);
+        }
+      });
+      return h(
+        "li",
+        { className: "site" },
+        h("span", { className: "site-name", textContent: site.name }),
+        h("span", { className: `pill ${state}`, textContent: STATE_LABELS[state] }),
+        run,
+      );
+    }),
+  );
+  $("stop").hidden = !busy;
+}
+
+function addLog(message: string, failed = false): void {
+  const log = $("log");
+  log.querySelector(".log-empty")?.remove();
+  const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  log.append(h("li", { className: failed ? "failed" : "" }, h("time", { textContent: time }), h("span", { textContent: message })));
+  log.lastElementChild?.scrollIntoView({ block: "nearest" });
+}
+
+function onStatus(status: RunStatus): void {
+  states.set(status.siteId, status.state);
+  const site = sites.find((s) => s.id === status.siteId);
+  addLog(`${site?.name ?? status.siteId}: ${status.message}`, status.state === "failed");
+  $("handoff").hidden = status.state !== "needs-user";
+  if (status.state === "needs-user") $("handoff-message").textContent = status.message;
+  renderSites();
+}
+
+async function init(): Promise<void> {
+  $("profile-edit").addEventListener("click", openForm);
+  $("handoff-continue").addEventListener("click", () => api.resume());
+  $("stop").addEventListener("click", () => api.cancel());
+  $("log").append(h("li", { className: "log-empty", textContent: "Nothing yet." }));
+  api.onStatus(onStatus);
+  [profile, sites] = await Promise.all([api.getProfile(), api.listSites()]);
+  renderSummary();
+  renderSites();
+}
+
+void init();

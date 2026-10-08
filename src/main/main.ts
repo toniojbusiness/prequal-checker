@@ -1,0 +1,195 @@
+import { app, BrowserWindow, ipcMain, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { SIDEBAR_WIDTH, type Profile, type ProfileInput, type RunState } from "../shared/types";
+import { adapters, findAdapter, isAllowedUrl } from "./adapters";
+import { handOffIfBlocked, requireSoftPullDisclosure } from "./adapters/guards";
+import type { Adapter, AdapterContext } from "./adapters/types";
+import { Cdp } from "./cdp";
+import { dumpForm } from "./dumpForm";
+import { loadProfile, saveProfile, toView } from "./profile";
+
+// Present as the Chromium it is, without the Electron/app tokens some sites reject.
+app.userAgentFallback = app.userAgentFallback.replace(/ (Electron|prequal-checker)\/\S+/g, "");
+
+let sidebar: BrowserWindow;
+let site: WebContentsView;
+/** The site whose domains the panel may currently navigate within. */
+let currentAdapter: Adapter | null = null;
+let activeRun: { controller: AbortController; resume: (() => void) | null } | null = null;
+
+function createWindow(): void {
+  sidebar = new BrowserWindow({
+    width: 1360,
+    height: 900,
+    minWidth: 1000,
+    minHeight: 640,
+    title: "Prequal Checker",
+    backgroundColor: "#f6f7f9",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  sidebar.loadFile(path.join(__dirname, "renderer", "index.html"));
+
+  site = new WebContentsView({
+    webPreferences: {
+      partition: "persist:profile-default",
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  site.setVisible(false);
+  sidebar.contentView.addChildView(site);
+  layout();
+  sidebar.on("resize", layout);
+
+  const contents = site.webContents;
+  contents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  const guard = (event: { preventDefault(): void }, url: string) => {
+    if (!currentAdapter || !isAllowedUrl(currentAdapter, url)) {
+      event.preventDefault();
+      console.warn(`Blocked navigation to ${url}`);
+    }
+  };
+  contents.on("will-navigate", guard);
+  contents.on("will-redirect", guard);
+}
+
+function layout(): void {
+  const [width, height] = sidebar.getContentSize() as [number, number];
+  site.setBounds({ x: SIDEBAR_WIDTH, y: 0, width: width - SIDEBAR_WIDTH, height });
+}
+
+function sendStatus(siteId: string, state: RunState, message: string): void {
+  sidebar.webContents.send("run:status", { siteId, state, message });
+}
+
+/** Validates up front so the caller sees setup errors; progress then streams as status events. */
+async function startRun(siteId: string): Promise<void> {
+  if (activeRun) throw new Error("A site is already running");
+  const adapter = findAdapter(siteId);
+  const profile = await loadProfile();
+  if (!profile) throw new Error("Save your profile before running a site");
+  void runSite(adapter, profile);
+}
+
+async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
+  const siteId = adapter.id;
+  const run: NonNullable<typeof activeRun> = { controller: new AbortController(), resume: null };
+  const { signal } = run.controller;
+  activeRun = run;
+  currentAdapter = adapter;
+  site.setVisible(true);
+  const cdp = new Cdp(site.webContents, signal);
+  const status = (state: RunState, message: string) => sendStatus(siteId, state, message);
+
+  const ctx: AdapterContext = {
+    cdp,
+    profile,
+    log: (message) => status("running", message),
+    handOff: async (reason) => {
+      status("needs-user", reason);
+      await new Promise<void>((resolve, reject) => {
+        run.resume = resolve;
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+      run.resume = null;
+      status("running", "Continuing");
+    },
+  };
+
+  try {
+    cdp.attach();
+    status("running", `Opening ${adapter.name}`);
+    await cdp.goto(adapter.startUrl);
+    await handOffIfBlocked(ctx);
+    await requireSoftPullDisclosure(cdp, adapter);
+    await adapter.fill(ctx);
+    status("ready-to-submit", "Form filled. Review it in the panel, and submit it yourself if it looks right.");
+  } catch (err) {
+    if (signal.aborted) status("cancelled", "Stopped");
+    else status("failed", err instanceof Error ? err.message : String(err));
+  } finally {
+    cdp.detach();
+    activeRun = null;
+  }
+}
+
+/** Only the sidebar's own page may call the privileged IPC handlers. */
+function fromSidebar(event: IpcMainInvokeEvent | IpcMainEvent): void {
+  if (event.sender !== sidebar.webContents) throw new Error("IPC from untrusted sender");
+}
+
+function registerIpc(): void {
+  ipcMain.handle("profile:get", async (event) => {
+    fromSidebar(event);
+    const profile = await loadProfile();
+    return profile && toView(profile);
+  });
+  ipcMain.handle("profile:save", async (event, input: ProfileInput) => {
+    fromSidebar(event);
+    return toView(await saveProfile(input));
+  });
+  ipcMain.handle("sites:list", (event) => {
+    fromSidebar(event);
+    return adapters.map(({ id, name }) => ({ id, name }));
+  });
+  ipcMain.handle("sites:run", async (event, siteId: string) => {
+    fromSidebar(event);
+    await startRun(siteId);
+  });
+  ipcMain.on("run:resume", (event) => {
+    fromSidebar(event);
+    activeRun?.resume?.();
+  });
+  ipcMain.on("run:cancel", (event) => {
+    fromSidebar(event);
+    if (!activeRun) return;
+    activeRun.controller.abort(new Error("Cancelled"));
+    site.webContents.stop();
+  });
+}
+
+/**
+ * `--dump-site <id>`: loads the site's start page and writes its visible form
+ * controls and a screenshot to userData/dumps, for writing the adapter.
+ */
+async function dumpSite(siteId: string): Promise<void> {
+  const adapter = findAdapter(siteId);
+  currentAdapter = adapter;
+  site.setVisible(true);
+  const cdp = new Cdp(site.webContents, new AbortController().signal);
+  cdp.attach();
+  await cdp.goto(adapter.startUrl);
+  await cdp.sleep(5000);
+  const dir = path.join(app.getPath("userData"), "dumps");
+  await mkdir(dir, { recursive: true });
+  const base = path.join(dir, `${siteId}-${Date.now()}`);
+  await writeFile(`${base}.json`, JSON.stringify(await dumpForm(cdp), null, 2));
+  await writeFile(`${base}.png`, await cdp.screenshot());
+  console.log(`DUMP ${base}.json`);
+  console.log(`DUMP ${base}.png`);
+  cdp.detach();
+}
+
+app.whenReady().then(async () => {
+  registerIpc();
+  createWindow();
+  const dumpIndex = process.argv.indexOf("--dump-site");
+  if (dumpIndex !== -1) {
+    try {
+      await dumpSite(process.argv[dumpIndex + 1] ?? "");
+    } catch (err) {
+      console.error(err);
+    }
+    app.quit();
+  }
+});
+
+app.on("window-all-closed", () => app.quit());

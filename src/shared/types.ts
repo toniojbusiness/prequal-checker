@@ -1,0 +1,56 @@
+export const SIDEBAR_WIDTH = 360;
+
+export type HousingStatus = "rent" | "own" | "other";
+export type EmploymentStatus = "employed" | "self-employed" | "unemployed" | "retired" | "student" | "other";
+
+export interface Profile {
+  firstName: string;
+  lastName: string;
+  /** YYYY-MM-DD */
+  dateOfBirth: string;
+  /** 9 digits, no dashes */
+  ssn: string;
+  email: string;
+  /** 10 digits, no formatting */
+  phone: string;
+  addressLine1: string;
+  addressLine2: string;
+  city: string;
+  /** 2-letter USPS code */
+  state: string;
+  /** 5 digits */
+  zip: string;
+  annualIncome: number;
+  monthlyHousingPayment: number;
+  housingStatus: HousingStatus;
+  employmentStatus: EmploymentStatus;
+}
+
+/** What the sidebar is allowed to see: the SSN never leaves the main process. */
+export type ProfileView = Omit<Profile, "ssn"> & { ssnLast4: string | null };
+
+/** An empty `ssn` keeps the stored one. */
+export type ProfileInput = Omit<Profile, "ssn"> & { ssn: string };
+
+export interface SiteInfo {
+  id: string;
+  name: string;
+}
+
+export type RunState = "idle" | "running" | "needs-user" | "ready-to-submit" | "failed" | "cancelled";
+
+export interface RunStatus {
+  siteId: string;
+  state: RunState;
+  message: string;
+}
+
+export interface Api {
+  getProfile(): Promise<ProfileView | null>;
+  saveProfile(input: ProfileInput): Promise<ProfileView>;
+  listSites(): Promise<SiteInfo[]>;
+  runSite(siteId: string): Promise<void>;
+  resume(): void;
+  cancel(): void;
+  onStatus(callback: (status: RunStatus) => void): void;
+}

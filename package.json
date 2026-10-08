@@ -1,0 +1,20 @@
+{
+  "name": "prequal-checker",
+  "version": "1.0.0",
+  "description": "Fills soft-pull prequalification forms from a locally encrypted profile",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p .",
+    "start": "node build.mjs && electron .",
+    "dump": "node build.mjs && electron . --dump-site"
+  },
+  "type": "commonjs",
+  "devDependencies": {
+    "@types/node": "^26.6.4",
+    "electron": "^44.7.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  },
+  "private": true
+}
