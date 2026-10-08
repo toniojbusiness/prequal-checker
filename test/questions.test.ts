@@ -152,6 +152,9 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["contactConsent", field("checkbox", "By checking this box, I confirm that I have read and agree to the Consent to be Contacted by Telephone, Text, Email, or Postal Mail.")],
   ["contactConsent", field("checkbox", "I agree to receive calls and text messages at the number provided")],
   ["creditRepair", field("radio", "No", "Have you used credit repair services before?")],
+  ["creditReportConsent", field("checkbox", "I confirm that I am at least 18 years of age (21 in Puerto Rico). I authorize Citi to obtain a credit report on me to determine if I am pre-qualified for any credit card offers. I understand that this will not affect my credit score.")],
+  ["creditReportConsent", field("checkbox", "I authorize the bank to pull my consumer report")],
+  ["creditReportConsent", field("checkbox", "I consent to a soft credit check")],
 
   // Look-alikes that must not be answered.
   [null, field("checkbox", "Building credit")],
@@ -310,6 +313,10 @@ test("middle name: initial for MI, full name for Middle name, and 'No middle nam
   assert.deepEqual(plan(field("checkbox", "No middle name"), withMiddle).answer, { kind: "leave" });
   assert.deepEqual(plan(field("checkbox", "No middle name"), testProfile).answer, { kind: "check" });
   assert.deepEqual(plan(field("text", "Middle name"), testProfile).answer, { kind: "leave" });
+});
+
+test("permission to pull a credit report is never ticked for the user (Citi)", () => {
+  assert.equal(plan(field("checkbox", "I authorize Citi to obtain a credit report on me"), testProfile).answer, null);
 });
 
 test("tenure options read as year ranges", () => {
