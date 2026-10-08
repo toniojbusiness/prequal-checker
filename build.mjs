@@ -1,9 +1,11 @@
 import { build } from "esbuild";
 import { cp, mkdir, rm } from "node:fs/promises";
+import { checkSites } from "./scripts/check-sites.mjs";
 import { writeSites } from "./scripts/sites.mjs";
 
-// The site registry first: src/main/sites.generated.ts.
+// The site registry first: src/main/sites.generated.ts, then the rules every site file must meet.
 writeSites();
+await checkSites();
 
 await rm("dist", { recursive: true, force: true });
 await mkdir("dist/renderer", { recursive: true });
