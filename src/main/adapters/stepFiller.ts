@@ -86,7 +86,8 @@ export interface PageShape {
  */
 const SCAN = `(() => {
   ${DEEP}
-  const textOf = el => (el && el.innerText || "").trim().replace(/\\s+/g, " ");
+  // Without invisible joiners (Bank of America's consent label ends "terms.\\u2060 \\u2060*").
+  const textOf = el => (el && el.innerText || "").replace(/[\\u200b-\\u200d\\u2060\\ufeff]/g, "").trim().replace(/\\s+/g, " ");
   const shown = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
   const byIds = (el, ids) => (ids || "").split(/\\s+/).filter(Boolean).map(id => textOf(byId(el, id))).join(" ");
   const tag = el => (el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10));
@@ -196,7 +197,7 @@ const SCAN = `(() => {
       disabled: el.disabled || el.getAttribute("aria-disabled") === "true",
     }));
   const signature = location.pathname + "#" + fields.map(f => f.control + ":" + f.haystack).join("||");
-  return { url: location.origin + location.pathname, fields, buttons, text: document.body.innerText, signature };
+  return { url: location.origin + location.pathname, fields, buttons, text: document.body?.innerText ?? "", signature };
 })()`;
 
 export function scanPage(cdp: Cdp): Promise<PageScan> {
@@ -299,9 +300,10 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
         if (/^\d+$/.test(answer.text)) attempts.push({ text: formatted(answer.text), keyByKey: true });
       }
       // A field with room for more characters than the bare digits expects separators
-      // (Home Depot's SSN allows 11, for 123-45-6789): bare digits there aren't done.
+      // (Home Depot's SSN allows 11, for 123-45-6789): bare digits there aren't done. Only for
+      // numbers that have a separated form: Bank of America's ZIP allows 10 for ZIP+4.
       const maxLength = await cdp.evaluate<number>(`${query(sel(field.pqId))}?.maxLength ?? -1`);
-      const wantsSeparators = /^\d+$/.test(answer.text) && maxLength > answer.text.length;
+      const wantsSeparators = /^\d+$/.test(answer.text) && !!FORMATS[answer.text.length] && maxLength > answer.text.length;
       let shown = "";
       for (const attempt of attempts) {
         await cdp.fill(sel(field.pqId), attempt.text, { keyByKey: attempt.keyByKey });
@@ -540,8 +542,8 @@ function fieldName(field: PageField): string {
   const name = (field.control === "radio" ? field.question : field.label) || field.name || "an unlabeled field";
   // Consent checkboxes are labelled by a whole paragraph (Citi's runs to 500 characters).
   const short = name.length <= 100 ? name : `${name.slice(0, 100).replace(/\s+\S*$/, "")} (...)`;
-  // Without a closing period: names are listed inside sentences.
-  return short.replace(/[\s.]+$/, "");
+  // Without a closing period or required-field asterisk: names are listed inside sentences.
+  return short.replace(/[\s.*]+$/, "");
 }
 
 /** Profile fields that identify the person; the multiple-choice answers do not. */

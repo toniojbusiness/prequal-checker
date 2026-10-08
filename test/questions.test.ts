@@ -137,6 +137,10 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["benefitIncome", field("radio", "No", "Do you receive Social Security or pension income?")],
   ["benefitIncome", field("select", "Disability income")],
   ["employmentStatus", field("select", "Primary source of income")],
+  // Bank of America asks this as its own Yes/No question.
+  ["student", field("radio", "No", "Are you a student? *")],
+  ["student", field("radio", "Yes", "Are you currently a full-time student?")],
+  [null, field("select", "What kind of card are you interested in? *")],
   ["occupation", field("text", "Occupation")],
   ["occupation", field("text", "Job title")],
   ["occupation", field("select", "Profession")],
@@ -188,6 +192,7 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["termsAgreement", field("checkbox", "I agree to the Terms and Conditions")],
   ["termsAgreement", field("checkbox", "I've read and agree to the above. I confirm that all the info I have given you is true.")],
   ["termsAgreement", field("checkbox", "I have read and agree to the Terms and Conditions")],
+  ["termsAgreement", field("checkbox", "I have read and consent to these terms. *")],
 
   // Look-alikes that must not be answered.
   [null, field("checkbox", "Building credit")],
@@ -269,6 +274,7 @@ const OPTION_CASES: Array<{ f: FieldInfo; options: string[]; profile: Partial<ty
     profile: { employmentStatus },
     pick,
   })),
+  { f: field("radio", "", "Are you a student? *"), options: ["Yes", "No"], profile: { employmentStatus: "student" }, pick: "Yes" },
 ];
 
 for (const { f, options, profile, pick } of OPTION_CASES) {
@@ -420,4 +426,6 @@ test("credit repair and consent to calls and texts are recognised but always lef
   assert.equal(plan(field("radio", "", "Have you used credit repair services before?"), testProfile).answer, null);
   assert.equal(plan(field("checkbox", "I agree to the Consent to be Contacted by Telephone, Text, Email, or Postal Mail."), testProfile).answer, null);
   assert.equal(plan(field("checkbox", "I've read and agree to the above."), testProfile).answer, null);
+  // Working doesn't rule out studying, so only a student employment status answers this.
+  assert.equal(plan(field("radio", "", "Are you a student? *"), { ...testProfile, employmentStatus: "employed" }).answer, null);
 });

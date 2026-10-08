@@ -3,6 +3,7 @@ import { app, BrowserWindow } from "electron";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { bankOfAmerica } from "../src/main/adapters/bankOfAmerica";
 import { handOffIfBlocked, requireSoftPullDisclosure } from "../src/main/adapters/guards";
 import { citi } from "../src/main/adapters/citi";
 import { chase } from "../src/main/adapters/chase";
@@ -531,6 +532,69 @@ app.whenReady().then(async () => {
     assert.ok(logs.includes("Home/permanent address: no suggestions came up, keeping it as typed"), JSON.stringify(logs));
     // The authorization is the user's to give, and the next click (Continue) is their submit.
     assert.deepEqual(reasons, [`Please fill: I authorize Wells Fargo Bank, N.A. to conduct a "soft pull" of my credit report to determine if I'm (...). Then click Continue.`]);
+  });
+
+  await check("skips Bank of America's prefill, fills its one-page form and stops at See if I prequalify", async () => {
+    // Bank of America (observed live): the first page offers "Log in" and a prefill from the last
+    // 4 of the SSN and a mobile number ("Next"); "Skip prefill" loads the form a moment later. Its
+    // ZIP box allows 10 characters for ZIP+4 and its consent label ends in invisible word joiners.
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <h1>See if you prequalify for one of our credit cards</h1>
+      <h3>No credit score impact</h3><p>A soft credit check is all we need.</p>
+      <button onclick="window.clicked = 'login'">Log in</button>
+      <label for="p1">Social Security number (last 4 digits) *</label><input id="p1" name="txt_ssn" required>
+      <label for="p2">Mobile number *</label><input id="p2" name="txt_mobile" required>
+      <button onclick="window.clicked = 'prefill'">Next</button>
+      <button id="skip">Skip prefill</button>
+      <template id="form">
+        <form id="f" action="javascript:void(0)">
+          <label for="card">What kind of card are you interested in? *</label>
+          <select id="card" name="cardInterestDropDown" required><option value="">Select one</option><option>Cash back</option><option>Student</option><option>No preference</option></select>
+          <label for="fn">First name *</label><input id="fn" name="firstName" required>
+          <label for="mn">Middle name</label><input id="mn" name="middleName">
+          <label for="ln">Last name *</label><input id="ln" name="lastName" required>
+          <label for="sfx">Suffix</label><select id="sfx" name="suffix"><option value=""></option><option>Junior</option></select>
+          <label for="dob">Date of birth *</label><input id="dob" name="dateOfBirth" required>
+          <label for="ssn">Social Security number *</label><input id="ssn" name="ssnNumber" required>
+          <label for="ph">Phone number *</label><input id="ph" name="phoneNumber" required>
+          <label for="em">Email address *</label><input id="em" name="emailAddress" required>
+          <label for="a1">Home address *</label><input id="a1" name="addressLineOne" required>
+          <label for="a2">Apartment #, suite #, etc.</label><input id="a2" name="addressLineTwo">
+          <label for="city">City *</label><input id="city" name="city" required>
+          <label for="st">State *</label>
+          <select id="st" name="state" required><option value="">Select one</option><option value="AL">Alabama</option><option value="WA">Washington</option></select>
+          <label for="zip">ZIP code * <span>Enter only 5 digits.</span></label>
+          <input id="zip" name="zipExtended" inputmode="numeric" maxlength="10" pattern="^\\d{5}(-\\d{4})?$" required>
+          <fieldset><legend>Are you a student? *</legend>
+            <input type="radio" id="sy" name="areYouStudentRadioButton" value="Y" required><label for="sy">Yes</label>
+            <input type="radio" id="sn" name="areYouStudentRadioButton" value="N"><label for="sn">No</label>
+          </fieldset>
+          <label for="inc">Total gross annual income * <span>Enter $ amount.</span></label><input id="inc" name="totalGrossAnnualIncome" required>
+          <input type="checkbox" id="consent" name="readAndConsentCheckbox" required><label for="consent">I have read and consent to these terms.&#x2060; &#x2060;<span>*</span></label>
+          <button id="go">See if I prequalify</button>
+        </form>
+      </template>
+      <script>
+        skip.addEventListener("click", () => setTimeout(() => {
+          document.body.replaceChildren(document.getElementById("form").content.cloneNode(true));
+          f.addEventListener("submit", () => { window.submitted = true; });
+        }, 500));
+      </script>`));
+    await requireSoftPullDisclosure(cdp, bankOfAmerica);
+    const reasons: string[] = [];
+    const bofaCtx = { ...ctx, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await bankOfAmerica.fill(bofaCtx), "final-step");
+    assert.deepEqual(
+      await cdp.evaluate(`({ card: card.value, fn: fn.value, mn: mn.value, ln: ln.value, sfx: sfx.value, dob: dob.value, ssn: ssn.value, ph: ph.value,
+        em: em.value, a1: a1.value, a2: a2.value, city: city.value, st: st.value, zip: zip.value, student: sn.checked && !sy.checked, inc: inc.value,
+        consent: consent.checked, submitted: !!window.submitted, clicked: window.clicked ?? null })`),
+      { card: "", fn: "Zelinda", mn: "", ln: "Quarrington", sfx: "", dob: "01/15/1990", ssn: "123456789", ph: "2065550100",
+        em: "test@example.com", a1: "1 Main St", a2: "Apt 2", city: "Seattle", st: "WA", zip: "98101", student: false, inc: "85000",
+        consent: false, submitted: false, clicked: null },
+    );
+    // The kind of card is the user's choice, the terms are theirs to accept, and an employed
+    // profile doesn't say whether they also study.
+    assert.deepEqual(reasons, ["Please fill: What kind of card are you interested in?, Are you a student?, I have read and consent to these terms. Then click Continue."]);
   });
 
   await check("ignores an unrendered CAPTCHA frame but hands off a visible one", async () => {
