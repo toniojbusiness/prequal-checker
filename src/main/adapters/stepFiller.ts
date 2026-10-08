@@ -139,9 +139,12 @@ const SCAN = `(() => {
 
   // A radio group's question: its legend or group label, else the nearest
   // surrounding text that says more than the option labels themselves.
+  // A fieldset's own legend only: Mission Lane nests each question's fieldset in a section
+  // fieldset, where the first legend inside belongs to the section's first question.
+  const legendOf = el => el.closest("fieldset")?.querySelector(":scope > legend");
   const questionOf = members => {
     const first = members[0].el;
-    const legend = first.closest("fieldset")?.querySelector("legend");
+    const legend = legendOf(first);
     if (legend) return textOf(legend);
     const groupEl = first.closest("[role=radiogroup]");
     const groupLabel = groupEl && (groupEl.getAttribute("aria-label") || byIds(groupEl.getAttribute("aria-labelledby")));
@@ -171,7 +174,7 @@ const SCAN = `(() => {
   const groups = new Map();
   for (const f of fields) if (f.group) groups.set(f.group, [...(groups.get(f.group) || []), f]);
   for (const f of fields) {
-    f.question = f.group ? questionOf(groups.get(f.group)) : textOf(f.el.closest("fieldset")?.querySelector("legend"));
+    f.question = f.group ? questionOf(groups.get(f.group)) : textOf(legendOf(f.el));
     f.haystack = [f.label, f.question, f.name, f.el.id, f.el.getAttribute("autocomplete"), f.el.placeholder]
       .filter(Boolean).join(" | ").toLowerCase();
   }
@@ -488,7 +491,9 @@ async function pickByKeyboard(cdp: Cdp, input: string, re: Matcher): Promise<boo
 }
 
 function fieldName(field: PageField): string {
-  return (field.control === "radio" ? field.question : field.label) || field.name || "an unlabeled field";
+  // Without a closing period: names are listed inside sentences.
+  const name = (field.control === "radio" ? field.question : field.label).replace(/[\s.]+$/, "");
+  return name || field.name || "an unlabeled field";
 }
 
 /** Profile fields that identify the person; the multiple-choice answers do not. */
@@ -673,7 +678,14 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     ctx.log(`Page ${page}: filled ${filled} of ${recognised} recognised question${recognised === 1 ? "" : "s"}`);
 
     if (final) {
-      if (unknown.length) await ctx.handOff(`Please fill: ${unknown.join(", ")}. Then click Continue.`);
+      // Questions the profile can't answer go to the user here even when the site doesn't mark
+      // them required (Mission Lane marks nothing): the next click is the user's own submit.
+      const unanswerable = pending.filter((name) => !unknown.includes(name));
+      const ask = [
+        unknown.length ? `Please fill: ${unknown.join(", ")}.` : "",
+        unanswerable.length ? `Your profile has no answer for: ${unanswerable.join(", ")}, so answer ${unanswerable.length === 1 ? "it" : "them"} in the panel.` : "",
+      ].filter(Boolean);
+      if (ask.length) await ctx.handOff(`${ask.join(" ")} Then click Continue.`);
       return "final-step";
     }
     if (unknown.length) {

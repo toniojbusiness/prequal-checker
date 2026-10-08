@@ -54,7 +54,8 @@ const yesNo = (v: YesNo): Answer => choice(v === "yes" ? YES : NO);
 const HOUSING: Record<HousingStatus, RegExp> = {
   rent: /\brent/i,
   own: /\bown|mortgage|homeowner/i,
-  other: /other|live with|family|rent.?free/i,
+  // Mission Lane: "Rent", "Own" or "Neither".
+  other: /other|live with|family|rent.?free|^neither$/i,
 };
 
 /**
@@ -154,6 +155,14 @@ function formatDob(iso: string): string {
 
 /** Ordered most-specific first: the first question whose phrasing matches wins. */
 export const QUESTIONS: Question[] = [
+  // Agreeing to be called or texted is the user's own choice, never ticked for them. First, so
+  // a consent that also mentions email or electronic delivery isn't taken for paperless.
+  {
+    id: "contactConsent",
+    ask: [/consent to be contacted/, /(agree|consent) to (be contacted|receive (calls|texts|text messages))/],
+    controls: CHECKBOX,
+    answer: () => null,
+  },
   // Checkboxes the user has asked to always tick when present.
   {
     id: "ssnAuthorization",
@@ -380,6 +389,8 @@ export const QUESTIONS: Question[] = [
     controls: CHOICE,
     answer: (p) => yesNo(p.cashAdvance),
   },
+  // Mission Lane: "Have you used credit repair services before?" Not in the profile.
+  { id: "creditRepair", ask: [/credit repair/], controls: CHOICE, answer: () => null },
 
   // Citizenship: "another country" first, since its wording also mentions citizenship.
   {

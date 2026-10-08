@@ -5,6 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { handOffIfBlocked, requireSoftPullDisclosure } from "../src/main/adapters/guards";
 import { homeDepot } from "../src/main/adapters/homeDepot";
+import { missionLane } from "../src/main/adapters/missionLane";
 import type { Adapter } from "../src/main/adapters/types";
 import { fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
 import type { AdapterContext } from "../src/main/adapters/types";
@@ -217,6 +218,73 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate<boolean>("!!window.submitted"), false);
     assert.equal(await cdp.evaluate<boolean>("agree.checked"), false);
     assert.deepEqual(reasons, ["Please fill: I have read and agree to the Terms and Conditions. Then click Continue."]);
+  });
+
+  await check("fills Mission Lane's one-page form, leaves credit repair and call consent to the user, and stops at See if I'll be approved", async () => {
+    // As recorded live: one page, nothing marked required, and a "Financial Information"
+    // fieldset whose first legend belongs to the nested housing fieldset only.
+    const radios = (name: string, options: string[]) =>
+      options.map((o) => `<label><input type="radio" name="${name}" value="${o.replace(/\W/g, "")}"><span>${o}</span></label>`).join("");
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <p>See what you qualify for with no hit to your credit score.</p>
+      <form id="f" action="javascript:void(0)">
+        <fieldset><h2>Personal Information</h2>
+          <label for="fn">Legal First Name</label><input id="fn" name="names.firstName">
+          <label for="mi">M.I.</label><input id="mi" name="names.middleInitial">
+          <label for="ln">Legal Last Name</label><input id="ln" name="names.lastName">
+          <label for="dob">Date of Birth</label><input id="dob" name="dateOfBirth" placeholder="MM/DD/YYYY">
+          <label for="ssn">SSN or ITIN</label><input id="ssn" name="socialSecurityNumber">
+          <label for="st">Street Address</label><input id="st" name="streetAddress" autocomplete="address-line1">
+          <label for="unit">Unit / Apartment #</label><input id="unit" name="unit">
+          <label for="city">City</label><input id="city" name="city">
+          <label for="state">State</label><select id="state" name="state"><option value=""></option><option value="OR">Oregon</option><option value="WA">Washington</option></select>
+          <label for="zip">Zip Code</label><input id="zip" name="zip">
+        </fieldset>
+        <fieldset><h2>Financial Information</h2>
+          <div><fieldset id="housing-radio-group"><legend>Do you rent or own your home?</legend><div>${radios("housing", ["Rent", "Own", "Neither"])}</div></fieldset></div>
+          <div><label for="pay">Monthly Rent / Mortgage Payment</label><input id="pay" name="payment"></div>
+          <div><label for="emp">Employment Status</label><select id="emp" name="employmentStatus"><option value=""></option><option value="student">Student</option><option value="employed">Employed</option><option value="self_employed">Self-Employed</option></select></div>
+          <div><label for="inc">Total Annual Income</label><input id="inc" name="totalAnnualIncome"></div>
+          <div><p>Which types of bank accounts do you have?</p><div>${radios("accounts", ["Checking and Savings", "Checking Only", "Savings Only", "Neither"])}</div></div>
+          <div><p>If approved, would you be interested in using this card for cash advances?</p><div>${radios("cashAdvance", ["Yes", "No"])}</div></div>
+          <div><fieldset><legend>Have you used credit repair services before?</legend>${radios("creditRepair", ["Yes", "No"])}</fieldset></div>
+        </fieldset>
+        <fieldset><h2>Contact Information</h2>
+          <label for="em">Email Address</label><input id="em" name="emails.email">
+          <label for="em2">Confirm Email Address</label><input id="em2" name="emails.confirmEmail">
+          <label for="ph">Personal Phone Number</label><input id="ph" name="phoneNumber" type="tel">
+          <label><input type="checkbox" id="ecdc" name="communicationConsent"> I have read the Electronic Communications Disclosure and Consent and agree to receive all communications electronically rather than in paper and have the ability to do so.</label>
+          <label><input type="checkbox" id="tcpa" name="contactConsent"> By checking this box, I confirm that I have read and agree to the Consent to be Contacted by Telephone, Text, Email, or Postal Mail.</label>
+          <p>Unable to check the boxes? <button type="button" onclick="window.agreedAll = true">Click here to agree to the disclosures above.</button></p>
+        </fieldset>
+        <p>By selecting See if I'll be approved, I acknowledge: No Credit Score Impact. I understand that this is a prequalification inquiry, and it will have no impact on my credit score.</p>
+        <button type="submit">See if I'll be approved</button>
+      </form>
+      <script>window.submitted = false; f.addEventListener("submit", () => { window.submitted = true; });</script>`));
+    await requireSoftPullDisclosure(cdp, missionLane);
+    const reasons: string[] = [];
+    const mlCtx = { ...ctx, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await missionLane.fill(mlCtx), "final-step");
+    const picked = (name: string) => `document.querySelector("[name=${name}]:checked")?.value ?? null`;
+    assert.deepEqual(
+      await cdp.evaluate(`({
+        fn: fn.value, mi: mi.value, ln: ln.value, dob: dob.value, ssn: ssn.value, st: st.value, unit: unit.value, city: city.value, state: state.value, zip: zip.value,
+        housing: ${picked("housing")}, pay: pay.value, emp: emp.value, inc: inc.value,
+        accounts: ${picked("accounts")}, cash: ${picked("cashAdvance")}, repair: ${picked("creditRepair")},
+        em: em.value, em2: em2.value, ph: ph.value, ecdc: ecdc.checked, tcpa: tcpa.checked,
+        agreedAll: !!window.agreedAll, submitted: window.submitted,
+      })`),
+      {
+        fn: "Zelinda", mi: "", ln: "Quarrington", dob: "01/15/1990", ssn: "123456789", st: "1 Main St", unit: "Apt 2", city: "Seattle", state: "WA", zip: "98101",
+        housing: "Rent", pay: "1800", emp: "employed", inc: "85000",
+        accounts: "CheckingandSavings", cash: "No", repair: null,
+        em: "test@example.com", em2: "test@example.com", ph: "2065550100", ecdc: true, tcpa: false,
+        agreedAll: false, submitted: false,
+      },
+    );
+    assert.deepEqual(reasons, [
+      "Your profile has no answer for: Have you used credit repair services before?, By checking this box, I confirm that I have read and agree to the Consent to be Contacted by Telephone, Text, Email, or Postal Mail, so answer them in the panel. Then click Continue.",
+    ]);
   });
 
   await check("ignores an unrendered CAPTCHA frame but hands off a visible one", async () => {
