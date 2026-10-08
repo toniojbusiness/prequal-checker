@@ -909,6 +909,25 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate<boolean>("!!window.continued"), false);
   });
 
+  await check("reads an open dialog, not the marketing copy behind it, for results (Carvana)", async () => {
+    // Carvana (observed live): the account step is a dialog over the Financing page, whose copy
+    // says "in less than 5 minutes you're pre-qualified!"; that is not a results page.
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <h1>Financing</h1><p>Answer a few questions and in less than 5 minutes you're pre-qualified! No hit to your credit.</p>
+      <div role="dialog" aria-modal="true">
+        <label for="e">Email</label><input id="e" type="email">
+        <button id="c">CONTINUE</button><button>CONTINUE WITH GOOGLE</button>
+      </div>`));
+    const reasons: string[] = [];
+    const dialogCtx = { ...ctx, handOff: async (reason: string) => {
+      reasons.push(reason);
+      await cdp.evaluate(`document.querySelector("[role=dialog]").innerHTML = "<p>Review</p><button>Get my terms</button>"`);
+    } };
+    assert.equal(await fillSteps(dialogCtx, { ...RULES, submit: /^get (my )?terms$/i }), "final-step");
+    assert.equal(reasons.length, 1);
+    assert.match(reasons[0] ?? "", /sign in or create an account/);
+  });
+
   await check("creates the account on an opted-in site with the saved password (Carvana)", async () => {
     // Carvana (per the user): email with CONTINUE / CONTINUE WITH GOOGLE, then a password, then submit.
     await cdp.goto("data:text/html," + encodeURIComponent(`<div id="page"></div>

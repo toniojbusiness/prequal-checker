@@ -198,8 +198,12 @@ const SCAN = `(() => {
       disabled: el.disabled || el.getAttribute("aria-disabled") === "true",
     }));
   const signature = location.pathname + "#" + fields.map(f => f.control + ":" + f.haystack).join("||");
+  // An open dialog is what the user sees: the page behind it (Carvana's Financing page, whose
+  // copy says "you're pre-qualified!") doesn't tell where the form is.
+  const dialog = deepAll('dialog[open], [role=dialog], [aria-modal=true]').filter(shown).at(-1);
   // No body yet while a navigation is replacing the page (U.S. Bank's card page opening its application).
-  return { url: location.origin + location.pathname, fields, buttons, text: document.body?.innerText ?? "", signature };
+  const text = dialog ? dialog.innerText : document.body?.innerText ?? "";
+  return { url: location.origin + location.pathname, fields, buttons, text, signature };
 })()`;
 
 export function scanPage(cdp: Cdp): Promise<PageScan> {
