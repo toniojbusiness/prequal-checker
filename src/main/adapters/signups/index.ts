@@ -4,6 +4,7 @@ import { sephora } from "./sephora";
 import { target } from "./target";
 import { rei } from "./rei";
 import { dicks } from "./dicks";
+import { footLocker } from "./footLocker";
 
 /** Site account sign-ups, one file per site (or per brand family sharing one account), one per line. */
 export const signups: Adapter[] = [
@@ -12,4 +13,5 @@ export const signups: Adapter[] = [
   target,
   rei,
   dicks,
+  footLocker,
 ];
