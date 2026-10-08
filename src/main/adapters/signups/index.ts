@@ -5,6 +5,7 @@ import { norwegianCruiseLine } from "./norwegianCruiseLine";
 import { royalCaribbean } from "./royalCaribbean";
 import { sephora } from "./sephora";
 import { target } from "./target";
+import { virginVoyages } from "./virginVoyages";
 
 /** Site account sign-ups, one file per site (or per brand family sharing one account), one per line. */
 export const signups: Adapter[] = [
@@ -14,4 +15,5 @@ export const signups: Adapter[] = [
   celebrityCruises,
   norwegianCruiseLine,
   mscCruises,
+  virginVoyages,
 ];
