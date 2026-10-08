@@ -386,7 +386,7 @@ export const QUESTIONS: Question[] = [
   {
     id: "oneTimeCode",
     // Dick's: "Enter the 6-digit code".
-    ask: [/one.?time/, /\botp\b/, /verification code/, /(pass|security|access) ?code.*\bdigit\b/, /\bdigit\b.*(pass|security|access) ?code/, /\b\d-digit code\b/],
+    ask: [/one.?time/, /\botp\b/, /verification code/, /(pass|security|access) ?code.*\bdigit\b/, /\bdigit\b.*(pass|security|access) ?code/, /\b\d[- ]?digit code\b/],
     controls: TEXT,
     answer: () => null,
   },
@@ -448,6 +448,13 @@ export const QUESTIONS: Question[] = [
     ask: [/^(?!.*\bjob\b)(title|salutation|prefix|name prefix|honorific)\b/, /\bhonorific-prefix\b/],
     controls: CHOICE,
     answer: (p) => (p.namePrefix ? choice(NAME_PREFIX[p.namePrefix]) : null),
+  },
+  // One box for both (Newegg's "First and Last Name"). Before "firstName" and "lastName".
+  {
+    id: "firstAndLastName",
+    ask: [/\bfirst (and|&) last name\b/, /\bfirst.{0,6}last name\b/],
+    controls: TEXT,
+    answer: (p) => text(`${p.firstName} ${p.lastName}`),
   },
   {
     id: "firstName",

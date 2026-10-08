@@ -44,7 +44,7 @@ const BLOCKER_PROBE = `(() => {
   if (deepAll('input[autocomplete="one-time-code"]').some(el => !el.value)) return "a verification code";
   // Code boxes the site doesn't mark up as such (Upgrade's "passcode", one box per digit).
   // Dick's: "Enter the 6-digit code", in a box named "code".
-  const codeBox = /passcode|one.?time|\\botp\\b|verification.?code|\\b\\d-digit code\\b/i;
+  const codeBox = /passcode|one.?time|\\botp\\b|verification.?code|\\b\\d[- ]?digit code\\b/i;
   const named = el => [el.name, el.id, el.getAttribute("aria-label"), el.labels?.[0]?.innerText].filter(Boolean).join(" ");
   if (deepAll("input").some(el => el.type !== "password" && el.type !== "hidden" && shown(el) && !el.value && codeBox.test(named(el)))) return "a verification code";
   return "";
