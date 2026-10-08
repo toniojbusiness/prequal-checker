@@ -3,8 +3,16 @@ import { anthropologie } from "./anthropologie";
 import { forever21 } from "./forever21";
 import { freePeople } from "./freePeople";
 import { levis } from "./levis";
+import { converse } from "./converse";
+import { crocs } from "./crocs";
+import { fabletics } from "./fabletics";
+import { lululemon } from "./lululemon";
+import { newBalance } from "./newBalance";
+import { nike } from "./nike";
+import { puma } from "./puma";
 import { royalCaribbean } from "./royalCaribbean";
 import { sephora } from "./sephora";
+import { skechers } from "./skechers";
 import { target } from "./target";
 import { urbanOutfitters } from "./urbanOutfitters";
 import { aeropostale } from "./aeropostale";
@@ -44,6 +52,8 @@ import { princess } from "./princess";
 import { hollandAmerica } from "./hollandAmerica";
 import { cunard } from "./cunard";
 import { costa } from "./costa";
+import { underArmour } from "./underArmour";
+import { vans } from "./vans";
 
 /** Site account sign-ups, one file per site (or per brand family sharing one account), one per line. */
 export const signups: Adapter[] = [
@@ -92,4 +102,14 @@ export const signups: Adapter[] = [
   hollandAmerica,
   cunard,
   costa,
+  underArmour,
+  puma,
+  converse,
+  newBalance,
+  skechers,
+  crocs,
+  vans,
+  fabletics,
+  nike,
+  lululemon,
 ];

@@ -43,6 +43,12 @@ export interface StepRules {
    * create-account page. There only `submit` counts and nothing advances; elsewhere only `next`.
    */
   createPage?: RegExp;
+  /**
+   * CSS selector for the element holding the form, where the page has other forms too (a
+   * newsletter box in the footer, a sign-in form beside the sign-up one): fields and buttons
+   * outside it are left alone. A page without it is read whole.
+   */
+  form?: string;
   maxSteps?: number;
 }
 
@@ -125,7 +131,7 @@ export interface PageShape {
  * addressed, and describes it. Handles native inputs, inputs hidden behind
  * styled labels, and ARIA radio/checkbox widgets.
  */
-const SCAN = `(() => {
+const SCAN = (form?: string) => `(() => {
   ${DEEP}
   // Without invisible joiners (Bank of America's consent label ends "terms.\\u2060 \\u2060*").
   const textOf = el => (el && el.innerText || "").replace(/[\\u200b-\\u200d\\u2060\\ufeff]/g, "").trim().replace(/\\s+/g, " ");
@@ -157,12 +163,35 @@ const SCAN = `(() => {
     const outside = isDropdown(el) ? refs.filter(r => !el.contains(r) || r.tagName === "LABEL") : refs;
     return (outside.length ? outside : refs).map(textOf).join(" ");
   };
+  // A checkbox whose label is empty (New Balance's terms box: an empty <label> draws the box, and
+  // its wording sits beside it) reads the nearest surrounding text holding no other control.
+  const besideText = el => {
+    for (let box = el.parentElement, i = 0; box && i < 3; box = box.parentElement, i++) {
+      const others = [...box.querySelectorAll("input, select, textarea, button, [role=checkbox], [role=radio], [role=switch]")]
+        .some(c => c !== el && c.type !== "hidden");
+      if (others) return "";
+      const t = textOf(box);
+      if (t) return t.slice(0, 400);
+    }
+    return "";
+  };
   const labelOf = el => {
     // An ARIA radio/checkbox is labelled by its own text; a custom dropdown's text is its value.
     const ownText = isNative(el) || isDropdown(el) ? "" : textOf(el);
     const parts = [ownText, textOf(labelEl(el)), el.getAttribute("aria-label") || "", labelledBy(el)];
     // Truist's street box has no label element, only aria-placeholder="Street".
-    return [...new Set(parts.filter(Boolean))].join(" ").trim() || (el.getAttribute("aria-placeholder") || "").trim();
+    const label = [...new Set(parts.filter(Boolean))].join(" ").trim() || (el.getAttribute("aria-placeholder") || "").trim();
+    if (label) return label;
+    if (controlOf(el) === "checkbox") return besideText(el);
+    // A dropdown can carry its label inside its own button, tied to nothing (Fabletics' "How
+    // did you hear about us?*"): the label nearest to it that belongs to no other control.
+    if (isDropdown(el)) {
+      for (let box = el, i = 0; box && i < 3; box = box.parentElement, i++) {
+        const own = [...box.querySelectorAll("label")].find(l => !l.control && textOf(l));
+        if (own) return textOf(own);
+      }
+    }
+    return "";
   };
   const controlOf = el => {
     const role = el.getAttribute("role");
@@ -186,10 +215,10 @@ const SCAN = `(() => {
       && el.getBoundingClientRect().width >= 50 && el.getBoundingClientRect().height >= 50
       && deepAll("input, select, textarea, button, [role=button], [role=combobox]", el).some(shown))
     .at(-1);
-  // A form the adapter scoped the page to (scopeTo): controls outside it, such as a newsletter
-  // box whose button reads the same as the form's own, don't count. Ignored while missing.
-  // No document element at all while a navigation is replacing the page.
-  const scopeSel = document.documentElement?.dataset.pqScope;
+  // The form an adapter names (StepRules.form) or scoped the page to (scopeTo): controls outside
+  // it, such as a newsletter box whose button reads the same as the form's own, don't count.
+  // Ignored while missing. No document element at all while a navigation is replacing the page.
+  const scopeSel = ${form ? JSON.stringify(form) : "document.documentElement?.dataset.pqScope"};
   const scope = scopeSel ? deepAll(scopeSel).find(shown) : null;
   const reachable = el => (!modal || deepContains(modal, el)) && (!scope || deepContains(scope, el));
   // Toggle buttons in a radiogroup (Carvana's "simple-select" tiles) behave as radios.
@@ -235,7 +264,9 @@ const SCAN = `(() => {
       value: isNative(el) ? (toggle || !/[\\p{L}\\p{N}]/u.test(el.value) ? "" : el.value)
         : control === "select" && !el.matches('[class*="placeholder" i]') && !el.querySelector('[class*="placeholder" i]') ? textOf(el).replace(labelOf(el), "").trim().replace(/^(choose|select|please select)( one| an? option)?\\W*$/i, "") : "",
       checked: el.checked === true || el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true",
-      required: el.required || el.hasAttribute("required") || el.getAttribute("aria-required") === "true" || !!el.closest("[aria-required=true]"),
+      // Or marked with the asterisk alone (Fabletics' "How did you hear about us?*").
+      required: el.required || el.hasAttribute("required") || el.getAttribute("aria-required") === "true" || !!el.closest("[aria-required=true]")
+        || (control !== "radio" && /\\*$/.test(labelOf(el))),
       options: el.tagName === "SELECT" ? [...el.options].map(o => ({ value: o.value, text: o.text.trim() })) : [],
     });
   }
@@ -321,8 +352,8 @@ const SCAN = `(() => {
   return { url: location.origin + location.pathname, fields, buttons, text, signature };
 })()`;
 
-export function scanPage(cdp: Cdp): Promise<PageScan> {
-  return cdp.evaluate<PageScan>(SCAN);
+export function scanPage(cdp: Cdp, form?: string): Promise<PageScan> {
+  return cdp.evaluate<PageScan>(SCAN(form));
 }
 
 /**
@@ -340,13 +371,13 @@ export async function scopeTo(cdp: Cdp, selector: string): Promise<void> {
  * rendering: its fields unchanged across consecutive checks. Returns false if
  * it never moved off `previous`.
  */
-async function waitForSettledPage(cdp: Cdp, previous: string | null, timeoutMs = 15_000): Promise<boolean> {
+async function waitForSettledPage(cdp: Cdp, previous: string | null, timeoutMs = 15_000, form?: string): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
-  let last = previous ?? (await scanPage(cdp)).signature;
+  let last = previous ?? (await scanPage(cdp, form)).signature;
   let stableFor = 0;
   while (Date.now() < deadline) {
     await cdp.sleep(250);
-    const current = (await scanPage(cdp)).signature;
+    const current = (await scanPage(cdp, form)).signature;
     stableFor = current === last ? stableFor + 1 : 0;
     last = current;
     if (current !== previous && stableFor >= 3) return true;
@@ -360,16 +391,16 @@ async function waitForSettledPage(cdp: Cdp, previous: string | null, timeoutMs =
  * long enough to look settled, and the run then filled both. Pages that reveal more questions
  * at the same address (Discover) keep the earlier ones, so only a new address waits.
  */
-async function waitForPreviousStepGone(cdp: Cdp, before: PageScan, timeoutMs = 5000): Promise<void> {
+async function waitForPreviousStepGone(cdp: Cdp, before: PageScan, timeoutMs = 5000, form?: string): Promise<void> {
   const old = new Set(before.fields.map((f) => f.pqId));
   const deadline = Date.now() + timeoutMs;
-  let scan = await scanPage(cdp);
+  let scan = await scanPage(cdp, form);
   if (scan.url === before.url || !scan.fields.some((f) => old.has(f.pqId))) return;
   while (Date.now() < deadline && scan.fields.some((f) => old.has(f.pqId))) {
     await cdp.sleep(250);
-    scan = await scanPage(cdp);
+    scan = await scanPage(cdp, form);
   }
-  await waitForSettledPage(cdp, null, 4000);
+  await waitForSettledPage(cdp, null, 4000, form);
 }
 
 const sel = (pqId: string) => `[data-pq-id="${pqId}"]`;
@@ -471,6 +502,18 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
           if (await pickSuggestion(ctx, field, typed, answer.pick ?? [])) return true;
         }
         return false;
+      }
+      // A date box's parts follow the browser's locale, so typed digits land in the wrong parts
+      // (Converse's date of birth): it takes the date as a date picker gives it.
+      if (field.inputType === "date" && /^\d{4}-\d{2}-\d{2}$/.test(answer.text)) {
+        await cdp.evaluate(`(el => {
+          el.focus();
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, ${JSON.stringify(answer.text)});
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          el.blur();
+        })(${query(sel(field.pqId))})`);
+        if ((await readValue(cdp, field.pqId)) === answer.text && !(await siteFlagsInvalid(cdp, field.pqId))) return true;
       }
       // Masked fields (dates, phones, SSNs) often refuse pasted text, or add their own
       // separators, so fall back to real key presses, then to the digits alone.
@@ -846,9 +889,9 @@ export function redactor(profile: Profile): (s: string) => string {
 }
 
 /** Saves the options the user picked, during a hand-off, for questions the profile had no answer for. */
-async function learnAnswers(ctx: AdapterContext, asked: PageField[]): Promise<void> {
+async function learnAnswers(ctx: AdapterContext, asked: PageField[], form?: string): Promise<void> {
   if (!asked.length || !ctx.saveAnswer) return;
-  const now = (await scanPage(ctx.cdp)).fields;
+  const now = (await scanPage(ctx.cdp, form)).fields;
   for (const field of asked) {
     let picked = "";
     if (field.group) picked = now.find((f) => f.group === field.group && f.checked)?.label ?? "";
@@ -938,7 +981,7 @@ function inActionForm(scan: PageScan, actions: RegExp[]): PageScan {
  * city and ZIP after an address pick), rescanning until nothing new shows up.
  * Unanswerable required questions are judged on the page's final state.
  */
-async function fillPage(ctx: AdapterContext, redact: (s: string) => string, signUp: boolean, actions: RegExp[]): Promise<{
+async function fillPage(ctx: AdapterContext, redact: (s: string) => string, signUp: boolean, actions: RegExp[], form?: string): Promise<{
   recognised: number;
   filled: number;
   unknown: string[];
@@ -954,7 +997,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, sign
   const fields: PageShape["fields"] = [];
   let recognised = 0;
   let filled = 0;
-  const rescan = async () => (signUp ? inActionForm(withoutSignIn(await scanPage(ctx.cdp)), actions) : scanPage(ctx.cdp));
+  const rescan = async () => (signUp ? inActionForm(withoutSignIn(await scanPage(ctx.cdp, form)), actions) : scanPage(ctx.cdp, form));
   let scan = await rescan();
   for (let round = 0; round < 6; round++) {
     let acted = 0;
@@ -994,7 +1037,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, sign
       }
     }
     if (!acted) break;
-    await waitForSettledPage(ctx.cdp, null, 4000);
+    await waitForSettledPage(ctx.cdp, null, 4000, form);
     scan = await rescan();
   }
 
@@ -1030,16 +1073,17 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     rules.next.test(b.text) && !rules.createPage?.test(page.url) && (!rules.nextOnlyAt || rules.nextOnlyAt.test(page.url));
   const isSubmit = (b: PageScan["buttons"][number], page: PageScan) => rules.submit.test(b.text) && (!rules.createPage || rules.createPage.test(page.url));
   const redact = redactor(ctx.profile);
+  const { form } = rules;
   let page = 1;
   /** The page the user last worked on during a hand-off: it may be advanced even if nothing was recognised. */
   let handedOff: string | null = null;
   // Sites keep rendering after their first content appears; read the form once it is complete.
-  await waitForSettledPage(ctx.cdp, null, 10_000);
+  await waitForSettledPage(ctx.cdp, null, 10_000, form);
 
   // Each pass either advances a page or waits on the user, so bound passes rather than pages.
   for (let pass = 1; pass <= (rules.maxSteps ?? 15) * 2; pass++) {
     await handOffIfBlocked(ctx);
-    let scan = await scanPage(ctx.cdp);
+    let scan = await scanPage(ctx.cdp, form);
     // A Next or submit button means a form step, whatever marketing copy says; results pages
     // have neither.
     const formStep = scan.buttons.some((b) => isNext(b, scan) || isSubmit(b, scan));
@@ -1054,15 +1098,15 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
       return "existing-account";
     }
-    const { recognised, filled, unknown, pending, fields, asked } = await fillPage(ctx, redact, !!rules.signUp, [rules.next, rules.submit]);
+    const { recognised, filled, unknown, pending, fields, asked } = await fillPage(ctx, redact, !!rules.signUp, [rules.next, rules.submit], form);
     // Whatever the user picks for questions the profile can't answer is saved for next time.
     const handOff = async (reason: string) => {
       await ctx.handOff(reason);
-      await learnAnswers(ctx, asked);
+      await learnAnswers(ctx, asked, form);
     };
     const missing = pending.length ? ` Your profile has no answer for: ${listed(pending)}` : "";
     // Answers can reveal more questions and buttons, so judge the page as it is now.
-    scan = await scanPage(ctx.cdp);
+    scan = await scanPage(ctx.cdp, form);
     const shape: PageShape = { page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) };
     const next = scan.buttons.find((b) => isNext(b, scan));
     const submitShowing = scan.buttons.some((b) => isSubmit(b, scan));
@@ -1076,7 +1120,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       if (proceed && (!proceed.disabled || (await waitForEnabled(ctx.cdp, proceed.pqId)))) {
         ctx.log(`Page ${page}: account step, continuing with the email and password from your profile`);
         await ctx.cdp.click(sel(proceed.pqId));
-        if (await waitForSettledPage(ctx.cdp, scan.signature)) page++;
+        if (await waitForSettledPage(ctx.cdp, scan.signature, undefined, form)) page++;
         else {
           await handOff(`The site didn't move on from its account step.${missing} Fix anything it highlighted, then click Continue in the sidebar.`);
           handedOff = scan.signature;
@@ -1094,7 +1138,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     if (final && rules.signUp) {
       // Only what the site requires goes to the user; optional consents stay as they are.
       if (unknown.length) {
-        await handOff(`Please fill: ${unknown.join(", ")}. Then click Continue in the sidebar.`);
+        await handOff(`Please fill: ${listed(unknown)} Then click Continue in the sidebar.`);
         handedOff = scan.signature;
         continue; // rescan, then submit once nothing is left
       }
@@ -1111,10 +1155,10 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       if (!ctx.allowSubmit) return "final-step";
       ctx.log(`Page ${page}: everything is filled, clicking "${create.text}"`);
       await ctx.cdp.click(sel(create.pqId));
-      await waitForSettledPage(ctx.cdp, scan.signature);
+      await waitForSettledPage(ctx.cdp, scan.signature, undefined, form);
       // Sites often challenge the click itself (a CAPTCHA or a code), or refuse it with an error.
       await handOffIfBlocked(ctx);
-      const after = await scanPage(ctx.cdp);
+      const after = await scanPage(ctx.cdp, form);
       if (after.signature === scan.signature && after.buttons.some((b) => isSubmit(b, after))) {
         await handOff(`The site hasn't created the account yet. Fix anything it highlighted and click "${create.text}" in the panel yourself, then click Continue in the sidebar.`);
       }
@@ -1157,8 +1201,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       continue;
     }
     await ctx.cdp.click(sel(advance.pqId));
-    if (await waitForSettledPage(ctx.cdp, scan.signature)) {
-      await waitForPreviousStepGone(ctx.cdp, scan);
+    if (await waitForSettledPage(ctx.cdp, scan.signature, undefined, form)) {
+      await waitForPreviousStepGone(ctx.cdp, scan, undefined, form);
       page++;
     } else {
       // A sign-up form can answer its own Next with "Looks like you already have an account!"

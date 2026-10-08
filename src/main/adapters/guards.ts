@@ -36,14 +36,17 @@ const BLOCKER_PROBE = `(() => {
   // Bot checks drawn without a CAPTCHA frame (Bath & Body Works' "Press & Hold to confirm you are
   // a human (and not a bot)"), which replace the page.
   if (/\\bpress (&|and) hold\\b|\\b(confirm|verify) (that )?you('| a)re (a )?human\\b/i.test(document.body?.innerText ?? "")) return "a bot check";
-  // HUMAN (PerimeterX)'s "Press & Hold" check (Wayfair's) draws its frames without a src.
-  if (deepAll("#px-captcha").some(shown)) return "a bot check";
-  if (deepOne('input[autocomplete="one-time-code"]')) return "a verification code";
+  // HUMAN (PerimeterX)'s "press and hold" check: frames without a source (Wayfair's, Vans' over
+  // the whole page).
+  if (deepAll("#px-captcha, #px-captcha-modal, [id^=px-captcha]").some(shown)) return "a bot check";
+  // Only while the code is still to be entered: Nike's join form keeps its code box on the page
+  // with the rest of the form, which is filled once the user has typed the code.
+  if (deepAll('input[autocomplete="one-time-code"]').some(el => !el.value)) return "a verification code";
   // Code boxes the site doesn't mark up as such (Upgrade's "passcode", one box per digit).
   // Dick's: "Enter the 6-digit code", in a box named "code".
   const codeBox = /passcode|one.?time|\\botp\\b|verification.?code|\\b\\d-digit code\\b/i;
   const named = el => [el.name, el.id, el.getAttribute("aria-label"), el.labels?.[0]?.innerText].filter(Boolean).join(" ");
-  if (deepAll("input").some(el => el.type !== "password" && el.type !== "hidden" && shown(el) && codeBox.test(named(el)))) return "a verification code";
+  if (deepAll("input").some(el => el.type !== "password" && el.type !== "hidden" && shown(el) && !el.value && codeBox.test(named(el)))) return "a verification code";
   return "";
 })()`;
 

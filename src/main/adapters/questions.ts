@@ -338,7 +338,10 @@ export const QUESTIONS: Question[] = [
     id: "termsAgreement",
     // Bank of America: "I have read and consent to these terms."
     // IKEA: "I have read and understood the Terms & Conditions". Bath & Body Works labels its terms box only "Join My Bath & Body Works Rewards.", but names it "tac".
-    ask: [/\b(read|reviewed),? (and|&) (agree|accept|consent)\b/, /\bi (agree|accept)\b.{0,20}\b(terms|conditions|above|disclosures?)\b/, /\| (tac|terms)( \||$)/, /\b(read|reviewed),? (and|&) understood\b.{0,20}\bterms\b/, /\bread, understand,? and (agree|consent|accept)\b/, /\bconsent for electronic (transactions|records|signatures?)\b/, /\besign (act )?(consent|disclosure)\b/],
+    ask: [/\b(read|reviewed),? (and|&) (agree|accept|consent)\b/, /\bi (agree|accept)\b.{0,20}\b(terms|conditions|above|disclosures?)\b/, /\| (tac|terms)( \||$)/, /\b(read|reviewed),? (and|&) understood\b.{0,20}\bterms\b/, /\bread, understand,? and (agree|consent|accept)\b/, /\bconsent for electronic (transactions|records|signatures?)\b/, /\besign (act )?(consent|disclosure)\b/,
+      // New Balance: "By checking the box, you are creating an account ... and you agree to the Terms". Not
+      // where the box also signs up for emails, texts or offers, which stay the user's choice.
+      /^(?!.*\b(e-?mails?|texts?|sms|messages|marketing|promotion(al|s)?|offers|news(letters?)?)\b).*\byou (agree|accept) to (the|our|its|these)\b.{0,60}\b(terms|conditions)\b/],
     controls: CHECKBOX,
     answer: (p) => (p.agreeToTerms === "yes" ? { kind: "check" } : null),
   },
@@ -510,7 +513,8 @@ export const QUESTIONS: Question[] = [
   },
   {
     id: "dateOfBirth",
-    ask: [/birth/, /\bdob\b/, /birthday/, /\bbday\b(?!-)/],
+    // Converse names its date box "dwfrm_profile_customer_dob".
+    ask: [/birth/, /(\b|_)dob\b/, /birthday/, /\bbday\b(?!-)/],
     controls: TEXT,
     answer: (p, f) => text(f.inputType === "date" ? p.dateOfBirth : formatDob(p.dateOfBirth)),
   },
