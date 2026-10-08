@@ -7,6 +7,7 @@ import { citi } from "./citi";
 import { chase } from "./chase";
 import { discover } from "./discover";
 import { homeDepot } from "./homeDepot";
+import { merrick } from "./merrick";
 import { missionLane } from "./missionLane";
 import { regions } from "./regions";
 import { signups } from "./signups";
@@ -18,7 +19,7 @@ import { usBank } from "./usBank";
 import { wellsFargo } from "./wellsFargo";
 
 export const adapters: Adapter[] = [
-  capitalOne, discover, carvana, homeDepot, carnival, missionLane, citi, chase, upgradeLoan, wellsFargo, bankOfAmerica, synchrony, usBank, regions, truist, avant,
+  capitalOne, discover, carvana, homeDepot, carnival, missionLane, citi, chase, upgradeLoan, wellsFargo, bankOfAmerica, synchrony, usBank, regions, truist, avant, merrick,
   ...signups,
 ];
 

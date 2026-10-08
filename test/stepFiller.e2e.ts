@@ -9,6 +9,7 @@ import { handOffIfBlocked, requireSoftPullDisclosure } from "../src/main/adapter
 import { citi } from "../src/main/adapters/citi";
 import { chase } from "../src/main/adapters/chase";
 import { homeDepot } from "../src/main/adapters/homeDepot";
+import { merrick } from "../src/main/adapters/merrick";
 import { missionLane } from "../src/main/adapters/missionLane";
 import { regions } from "../src/main/adapters/regions";
 import { synchrony } from "../src/main/adapters/synchrony";
@@ -1563,6 +1564,60 @@ app.whenReady().then(async () => {
     const form = await cdp.evaluate<{ st: string; backdrop: boolean; zip: string; submitted: boolean }>(READ_TRUIST);
     assert.deepEqual([form.st, form.backdrop, form.zip, form.submitted], ["", false, "98101", false]);
     assert.deepEqual(reasons, ["Please fill: State, I agree to check for available offers without impacting my credit score. Then click Continue."]);
+  });
+
+  await check("opens Ollo's pre-approval from its offer-check page, fills it and stops at Check for Pre-Approval (Merrick Bank)", async () => {
+    // Merrick Bank's Ollo (recorded live, Oct 2026): ollocard.com/credit-cards/pre-qualify's
+    // "Check my offer" goes through applyforollo.com/HPO000D01 to
+    // apply.ollocard.com/Application/Verify?utm_source=..., which drops its query once shown. One
+    // page: First Name, M.I. (Optional), Last Name, Address Line 1 and 2, City, a State <select>
+    // of codes and ZIP Code, none marked required, all with short maxlengths, and the submit
+    // "CHECK FOR PRE-APPROVAL", with a hidden "View My Offer" button beside it.
+    const start = `<meta charset="utf-8"><p>OLLO CARD OFFER CHECK</p><h1>See your Ollo offer in about 60 seconds</h1>
+      <p>No impact to your credit score</p><p>Enter a few pieces of information to see available card offers designed for you. Checking won’t affect your credit score.</p>
+      <button onclick="location.href = 'https://applyforollo.com/HPO000D01'">Check my offer</button><button>Learn More</button>`;
+    const link = `<script>location.replace("https://apply.ollocard.com/Application/Verify?utm_source=hpo&utm_campaign=d01")</script>`;
+    const states = ["AK", "AL", "WA", "WI"].map((s) => `<option value="${s}">${s}</option>`).join("");
+    const box = (name: string, label: string, max: number) => `<label for="${name}">${label}</label><input type="text" id="${name}" name="${name}" maxlength="${max}">`;
+    const verify = `<meta charset="utf-8"><script>history.replaceState(null, "", "/Application/Verify"); window.submitted = false;</script>
+      <h1>Find your Ollo card</h1><h2>Check if You’re Pre-Approved</h2>
+      <form id="f" onsubmit="submitted = true; return false"><input type="hidden" name="__RequestVerificationToken" value="t">
+        ${box("FirstName", "First Name", 11)}${box("MiddleInitial", "M.I. (Optional)", 1)}${box("LastName", "Last Name", 14)}
+        ${box("AddressLine1", "Address Line 1", 26)}<label for="AddressLine2">Address Line 2 (Optional)</label><input type="text" id="AddressLine2" name="AddressLine2" maxlength="26" placeholder="Apt, suite, floor">
+        ${box("City", "City", 18)}<label for="StateSelect">State</label><select id="StateSelect" name="State"><option value="">Select</option>${states}</select>
+        ${box("ZipCode", "ZIP Code", 5)}
+        <p>By clicking 'Check for Pre-Approval', you authorize us to obtain information from your credit report through a soft inquiry to determine offer eligibility. This will not affect your credit score.</p>
+        <button type="submit">CHECK FOR PRE-APPROVAL</button><button type="button" style="display:none">View My Offer</button>
+      </form>`;
+    const olloSession = session.fromPartition("merrick-e2e");
+    olloSession.protocol.handle("https", (request) => {
+      const url = new URL(request.url);
+      const html = url.hostname === "apply.ollocard.com" ? verify : url.hostname === "applyforollo.com" ? link : start;
+      return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+    });
+    const olloWin = new BrowserWindow({ show: false, width: 1000, height: 900, webPreferences: { sandbox: true, contextIsolation: true, session: olloSession } });
+    const olloCdp = new Cdp(olloWin.webContents, new AbortController().signal);
+    olloCdp.attach();
+    try {
+      const reasons: string[] = [];
+      const olloShapes: PageShape[] = [];
+      const olloCtx = { ...ctx, cdp: olloCdp, handOff: async (reason: string) => void reasons.push(reason), recordPage: (s: PageShape) => void olloShapes.push(s) };
+      await olloCdp.goto(merrick.startUrl);
+      await requireSoftPullDisclosure(olloCdp, merrick);
+      assert.equal(await merrick.fill(olloCtx), "final-step");
+      assert.deepEqual(reasons, []);
+      assert.deepEqual(
+        await olloCdp.evaluate(`Object.fromEntries([...f.elements].filter(e => e.name && e.type !== "hidden").map(e => [e.name, e.value]).concat([["submitted", submitted]]))`),
+        { FirstName: "Zelinda", MiddleInitial: "", LastName: "Quarrington", AddressLine1: "1 Main St", AddressLine2: "Apt 2", City: "Seattle", State: "WA", ZipCode: "98101", submitted: false },
+      );
+      assert.deepEqual(olloShapes.map((s) => [s.url, s.fields.map((f) => f.matched), s.buttons]), [
+        ["https://apply.ollocard.com/Application/Verify", ["firstName", "middleInitial", "lastName", "addressLine1", "addressLine2", "city", "state", "zip"], ["CHECK FOR PRE-APPROVAL"]],
+      ]);
+    } finally {
+      olloCdp.detach();
+      olloWin.destroy();
+      olloSession.protocol.unhandle("https");
+    }
   });
 
   const site = { name: "Test bank", softPullPhrases: ["no harm to your credit score"] } as Adapter;
