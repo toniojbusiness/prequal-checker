@@ -19,6 +19,7 @@ export function urbnSignup(id: string, name: string, domain: string, createLink:
     name,
     startUrl: `https://www.${domain}/login`,
     allowedDomains: [domain],
+    testRunSideEffect: "texts a code to your phone once past its bot check",
     async fill(ctx) {
       await clickButton(ctx.cdp, createLink, 30_000);
       await ctx.cdp.waitFor("#create-account-emailAddress", 15_000);

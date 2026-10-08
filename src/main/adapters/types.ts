@@ -27,6 +27,11 @@ interface BaseAdapter {
   startUrl: string;
   /** Registrable domains the site panel may navigate within, e.g. "capitalone.com". */
   allowedDomains: string[];
+  /**
+   * What even a test run of this site does outside the app, e.g. "texts a code to your phone".
+   * Sweeps of every site (npm run test:sites) skip it unless asked to include it.
+   */
+  testRunSideEffect?: string;
 }
 
 /** A soft-pull prequalification: filled up to its final step, which the user submits. */

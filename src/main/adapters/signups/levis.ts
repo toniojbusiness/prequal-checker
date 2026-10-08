@@ -16,6 +16,7 @@ export const levis: SignupAdapter = {
   name: "Levi's",
   startUrl: "https://www.levi.com/US/en_US/login",
   allowedDomains: ["levi.com"],
+  testRunSideEffect: "emails you a verification code",
   async fill(ctx) {
     const { cdp } = ctx;
     // The link carries the sign-in's state; following it is what a click on it does.

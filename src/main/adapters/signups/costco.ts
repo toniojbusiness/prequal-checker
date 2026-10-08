@@ -25,6 +25,7 @@ export const costco: SignupAdapter = {
   name: "Costco",
   startUrl: "https://www.costco.com/LogonForm",
   allowedDomains: ["costco.com"],
+  testRunSideEffect: "emails you a verification code",
   async fill(ctx) {
     await followLink(ctx.cdp, /^create account$/i);
     const rules = { submit: /^create account$/i, signUp: true, maxSteps: 4 } as const;

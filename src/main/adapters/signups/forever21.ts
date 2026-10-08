@@ -17,6 +17,7 @@ export const forever21: SignupAdapter = {
   // Redirects to Shopify's sign-in page for the store (shopify.com/authentication/70278479906/login).
   startUrl: "https://www.forever21.com/account",
   allowedDomains: ["forever21.com", "shopify.com", "shop.app"],
+  testRunSideEffect: "emails you a verification code",
   async fill(ctx) {
     const outcome = await fillSteps(ctx, { next: /^continue$/i, submit: /^submit$/i, signUp: true, maxSteps: 3 });
     // Once the user has entered the code during the hand-off, the run may find itself on the

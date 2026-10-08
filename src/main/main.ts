@@ -189,7 +189,11 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
     await handOffIfBlocked(ctx);
     await requireSoftPullDisclosure(cdp, adapter);
     const outcome = await adapter.fill(ctx);
-    status(OUTCOME_STATE[outcome], OUTCOME_MESSAGE[outcome]);
+    // A sign-up reaches its final step only in a test run, which stops on the create button.
+    const message = adapter.kind === "signup" && outcome === "final-step"
+      ? "Sign-up form filled; this test run stopped on the create button. A real run creates the account."
+      : OUTCOME_MESSAGE[outcome];
+    status(OUTCOME_STATE[outcome], message);
   } catch (err) {
     if (signal.aborted) status("cancelled", "Stopped");
     else status("failed", err instanceof Error ? err.message : String(err));
@@ -324,6 +328,12 @@ app.whenReady().then(async () => {
         console.log(`TEST ${id} failed: ${err instanceof Error ? err.message : err}`);
       }
     }
+    app.quit();
+    return;
+  }
+  if (process.argv.includes("--list-sites")) {
+    // For scripts/test-sites.mjs: every site, and what a test run of it does outside the app.
+    console.log(`SITES ${JSON.stringify(adapters.map(({ id, name, kind, testRunSideEffect }) => ({ id, name, kind: kind ?? "prequal", testRunSideEffect })))}`);
     app.quit();
     return;
   }

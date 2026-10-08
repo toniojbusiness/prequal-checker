@@ -16,6 +16,7 @@ export const dicks: SignupAdapter = {
   name: "DICK'S Sporting Goods, Golf Galaxy, Public Lands",
   startUrl: "https://www.dickssportinggoods.com/MyAccount/AccountSummary",
   allowedDomains: ["dickssportinggoods.com"],
+  testRunSideEffect: "emails you a verification code",
   async fill(ctx) {
     await ctx.cdp.waitUntil(`location.pathname === "/u/login/identifier"`, 30_000, "the sign-in page");
     await clickLink(ctx.cdp, /^join now$/i);

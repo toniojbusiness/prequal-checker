@@ -31,6 +31,7 @@ export const synchrony: Adapter = {
   name: "Synchrony",
   startUrl: "https://apply.syf.com/eapply/eapply.action?clientCode=SYFMCPREM&Prequal=Y",
   allowedDomains: ["syf.com"],
+  testRunSideEffect: "texts a code to your phone",
   // The first on page 1, the second on the form.
   softPullPhrases: ["no impact to your credit bureau score", "prequalifying does not impact your credit"],
   async fill(ctx) {

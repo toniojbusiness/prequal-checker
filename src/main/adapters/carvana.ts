@@ -7,6 +7,7 @@ export const carvana: Adapter = {
   name: "Carvana",
   startUrl: "https://www.carvana.com/financing",
   allowedDomains: ["carvana.com"],
+  testRunSideEffect: "creates a Carvana account with your saved password",
   softPullPhrases: ["no hit to your credit", "no impact to your credit score"],
   async fill(ctx) {
     await clickButton(ctx.cdp, /^get pre-?qualified today$/i);
