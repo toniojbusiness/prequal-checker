@@ -1,7 +1,7 @@
 import type { Cdp } from "../cdp";
-import { classify } from "./questions";
-import { fillSteps, scanPage, type PageField } from "./stepFiller";
-import type { Adapter } from "./types";
+import { classify } from "../adapters/questions";
+import { fillSteps, scanPage, type PageField } from "../adapters/stepFiller";
+import type { PrequalAdapter } from "../adapters/types";
 
 /** The loan amount and purpose boxes on the first page, once it has rendered (none if it never does). */
 async function loanChoices(cdp: Cdp, timeoutMs = 15_000): Promise<PageField[]> {
@@ -22,7 +22,7 @@ async function loanChoices(cdp: Cdp, timeoutMs = 15_000): Promise<PageField[]> {
 // 3. "Last step before you get your rate": create an account (email and password), tick the
 //    agreements, and "Check Your Rate", the soft pull, which the run never clicks.
 // The amount and purpose are the user's choice for each application, so the run asks for them.
-export const upgradeLoan: Adapter = {
+export default {
   id: "upgrade-loan",
   name: "Upgrade Personal Loan",
   startUrl: "https://www.upgrade.com/funnel/personal-information-1",
@@ -41,4 +41,4 @@ export const upgradeLoan: Adapter = {
       maxSteps: 6,
     });
   },
-};
+} satisfies PrequalAdapter;

@@ -1,6 +1,6 @@
 import type { Cdp } from "../cdp";
-import { fillSteps, scanPage } from "./stepFiller";
-import type { Adapter } from "./types";
+import { fillSteps, scanPage } from "../adapters/stepFiller";
+import type { PrequalAdapter } from "../adapters/types";
 
 /**
  * The page opens on "Are you a Wells Fargo Online customer?" with No chosen, which shows the
@@ -19,7 +19,7 @@ async function keepFillingByHand(cdp: Cdp): Promise<void> {
 // lookup, but none comes up), city, State dropdown, ZIP and the last 4 of the SSN, then a
 // checkbox authorizing a "soft pull" of the credit report, left for the user. Its submit button
 // says only "Continue", so the run never clicks a Continue here: there is no step after it.
-export const wellsFargo: Adapter = {
+export default {
   id: "wells-fargo",
   name: "Wells Fargo",
   startUrl: "https://web.secure.wellsfargo.com/credit-cards/yourinfo/?sub_channel=WEB&vendor_code=WF&lang=en",
@@ -35,4 +35,4 @@ export const wellsFargo: Adapter = {
       maxSteps: 2,
     });
   },
-};
+} satisfies PrequalAdapter;

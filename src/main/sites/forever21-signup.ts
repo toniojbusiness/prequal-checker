@@ -1,5 +1,5 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * Forever 21's US online store still sells after the 2025 store closures (Brands Online, LLC,
@@ -10,7 +10,7 @@ import type { SignupAdapter } from "../types";
  * to look for a Shop session, so that domain is allowed; "Continue with" Shop is never clicked.
  * The "Email me with news and offers" box is left as it is.
  */
-export const forever21: SignupAdapter = {
+export default {
   kind: "signup",
   id: "forever21-signup",
   name: "Forever 21",
@@ -25,4 +25,4 @@ export const forever21: SignupAdapter = {
     const url = await ctx.cdp.evaluate<string>("location.href");
     return outcome === "unrecognized-page" && /^https:\/\/(shopify\.com\/70278479906\/account|www\.forever21\.com\/account)/.test(url) ? "submitted" : outcome;
   },
-};
+} satisfies SignupAdapter;

@@ -1,5 +1,5 @@
-import { clickButton, fillSteps, scanPage, type FillOutcome } from "../stepFiller";
-import type { AdapterContext } from "../types";
+import { clickButton, fillSteps, scanPage, type FillOutcome } from "../../adapters/stepFiller";
+import type { AdapterContext } from "../../adapters/types";
 
 /**
  * Both sites show a OneTrust cookie notice that covers part of the join form (Hollister's as a

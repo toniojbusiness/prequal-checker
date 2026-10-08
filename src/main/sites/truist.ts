@@ -1,6 +1,6 @@
 import type { Cdp } from "../cdp";
-import { fillSteps } from "./stepFiller";
-import type { Adapter } from "./types";
+import { fillSteps } from "../adapters/stepFiller";
+import type { PrequalAdapter } from "../adapters/types";
 
 /**
  * The street box turns into Google's address lookup only once Google's script has loaded, a
@@ -25,7 +25,7 @@ async function lookupReady(cdp: Cdp, timeoutMs = 10_000): Promise<void> {
 // without impacting my credit score", which authorizes the soft pull and is left to the user.
 // Its submit button says only "Continue", so the run never clicks a Continue here: there is no
 // step after it.
-export const truist: Adapter = {
+export default {
   id: "truist",
   name: "Truist",
   startUrl: "https://creditcard.digitalcommerce.truist.com/product/dcfo",
@@ -41,4 +41,4 @@ export const truist: Adapter = {
       maxSteps: 2,
     });
   },
-};
+} satisfies PrequalAdapter;

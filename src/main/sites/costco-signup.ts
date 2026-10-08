@@ -1,7 +1,7 @@
-import { DEEP } from "../../cdp";
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
-import { followLink } from "./signupSteps";
+import { DEEP } from "../cdp";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+import { followLink } from "../adapters/kit/signupSteps";
 
 /** Page-side: whether the box for the emailed verification code is showing. */
 const CODE_BOX = `(() => {
@@ -19,7 +19,7 @@ const CODE_BOX = `(() => {
  * it to the user (the guard does, as for any code). The rest of the form, ending in "Create
  * Account", follows the code.
  */
-export const costco: SignupAdapter = {
+export default {
   kind: "signup",
   id: "costco-signup",
   name: "Costco",
@@ -35,4 +35,4 @@ export const costco: SignupAdapter = {
     // The code is sent: Send Verification Code is never clicked again (the page offers "Send New Code").
     return fillSteps(ctx, { ...rules, next: /(?!)/ });
   },
-};
+} satisfies SignupAdapter;

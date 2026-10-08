@@ -1,10 +1,10 @@
-import { fillSteps } from "./stepFiller";
-import type { Adapter } from "./types";
+import { fillSteps } from "../adapters/stepFiller";
+import type { PrequalAdapter } from "../adapters/types";
 
 // Mission Lane's "See if I'm Approved" buttons on missionlane.com open this prequalification
 // (the invite code is the home page's own). The whole form is one page ending in
 // "See if I'll be approved", which the run never clicks.
-export const missionLane: Adapter = {
+export default {
   id: "mission-lane",
   name: "Mission Lane",
   startUrl: "https://apply.missionlane.com/prequalification?inviteCode=MLPQDT8081",
@@ -17,4 +17,4 @@ export const missionLane: Adapter = {
       submit: /^see if i(['’]ll| will) be approved$/i,
       maxSteps: 2,
     }),
-};
+} satisfies PrequalAdapter;

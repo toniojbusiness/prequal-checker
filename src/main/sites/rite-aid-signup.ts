@@ -1,5 +1,5 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * Rite Aid closed its stores in 2025; riteaid.com now sells lab tests online under Rite Aid
@@ -8,7 +8,7 @@ import type { SignupAdapter } from "../types";
  * Google" is a separate button and never clicked). The page carries an invisible reCAPTCHA,
  * which asks nothing of the user unless it raises a challenge.
  */
-export const riteAid: SignupAdapter = {
+export default {
   kind: "signup",
   id: "rite-aid-signup",
   name: "Rite Aid",
@@ -16,4 +16,4 @@ export const riteAid: SignupAdapter = {
   allowedDomains: ["riteaid.com"],
   // One page, so there is never a button to advance with.
   fill: (ctx) => fillSteps(ctx, { next: /(?!)/, submit: /^sign up$/i, signUp: true, maxSteps: 2 }),
-};
+} satisfies SignupAdapter;

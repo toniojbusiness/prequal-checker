@@ -1,5 +1,5 @@
-import type { SignupAdapter } from "../types";
-import { fillRoyalCaribbeanGroupSignup } from "./royalCaribbean";
+import type { SignupAdapter } from "../adapters/types";
+import { fillRoyalCaribbeanGroupSignup } from "./families/royal-caribbean-group";
 
 /**
  * Celebrity Cruises runs Royal Caribbean Group's account app (brand "C"), so its sign-up is
@@ -7,11 +7,11 @@ import { fillRoyalCaribbeanGroupSignup } from "./royalCaribbean";
  * The app signs in per brand (its identity service gets brand "C"), so the account is
  * Celebrity's own and gets its own adapter.
  */
-export const celebrityCruises: SignupAdapter = {
+export default {
   kind: "signup",
   id: "celebrity-cruises-signup",
   name: "Celebrity Cruises",
   startUrl: "https://www.celebritycruises.com/myaccount/signin",
   allowedDomains: ["celebritycruises.com"],
   fill: fillRoyalCaribbeanGroupSignup,
-};
+} satisfies SignupAdapter;

@@ -1,6 +1,6 @@
-import type { Cdp } from "../cdp";
-import { fillSteps, scanPage } from "./stepFiller";
-import type { AdapterContext } from "./types";
+import type { Cdp } from "../../cdp";
+import { fillSteps, scanPage } from "../../adapters/stepFiller";
+import type { AdapterContext } from "../../adapters/types";
 
 /**
  * The cookie notice is a modal over the form ("By continuing to use our website or by closing

@@ -1,12 +1,12 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * Target signs in and creates accounts from one email-first page ("Sign in or create account"):
  * after Continue, a new email gets the create-account form (first and last name, an optional
  * mobile number, a password) and a known one gets "Sign in to your account".
  */
-export const target: SignupAdapter = {
+export default {
   kind: "signup",
   id: "target-signup",
   name: "Target",
@@ -18,4 +18,4 @@ export const target: SignupAdapter = {
     await ctx.cdp.waitFor('input[name="username"]', 30_000);
     return fillSteps(ctx, { next: /^continue$/i, submit: /^create account$/i, signUp: true, maxSteps: 4 });
   },
-};
+} satisfies SignupAdapter;

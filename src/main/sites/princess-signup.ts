@@ -1,11 +1,11 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * Princess's "Create an account" is one page (login details, profile with title and birthday,
  * address, phones, whether you have cruised before, offers by email), ending in CREATE ACCOUNT.
  */
-export const princess: SignupAdapter = {
+export default {
   kind: "signup",
   id: "princess-signup",
   name: "Princess Cruises",
@@ -17,4 +17,4 @@ export const princess: SignupAdapter = {
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

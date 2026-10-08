@@ -1,7 +1,7 @@
 import type { Cdp } from "../cdp";
-import { classify } from "./questions";
-import { clickButton, fillSteps, scanPage } from "./stepFiller";
-import type { Adapter } from "./types";
+import { classify } from "../adapters/questions";
+import { clickButton, fillSteps, scanPage } from "../adapters/stepFiller";
+import type { PrequalAdapter } from "../adapters/types";
 
 const SUBMIT = /^see if i pre-?qualify$/i;
 
@@ -26,7 +26,7 @@ async function onLookupPage(cdp: Cdp, timeoutMs = 15_000): Promise<boolean> {
 // The first page's "I don't have a mobile phone number" link skips the text, but that is the
 // user's statement to make, so a profile whose number isn't a mobile hands the page over.
 // What the text asks for has not been seen, so the run never fills or clicks anything there.
-export const synchrony: Adapter = {
+export default {
   id: "synchrony",
   name: "Synchrony",
   startUrl: "https://apply.syf.com/eapply/eapply.action?clientCode=SYFMCPREM&Prequal=Y",
@@ -66,4 +66,4 @@ export const synchrony: Adapter = {
       maxSteps: 4,
     });
   },
-};
+} satisfies PrequalAdapter;

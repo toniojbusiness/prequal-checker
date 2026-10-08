@@ -1,7 +1,7 @@
-import { fillSteps } from "./stepFiller";
-import type { Adapter } from "./types";
+import { fillSteps } from "../adapters/stepFiller";
+import type { PrequalAdapter } from "../adapters/types";
 
-export const capitalOne: Adapter = {
+export default {
   id: "capital-one",
   name: "Capital One",
   startUrl: "https://www.capitalone.com/credit-cards/preapprove/",
@@ -15,4 +15,4 @@ export const capitalOne: Adapter = {
       submit: /check my eligibility|see my offers|submit/i,
       maxSteps: 16, // 8 numbered steps, some revealing extra questions as they are answered
     }),
-};
+} satisfies PrequalAdapter;

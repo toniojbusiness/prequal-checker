@@ -3,3 +3,4 @@ dist/
 dist-test/
 .claude/
 test-results/
+src/main/sites.generated.ts

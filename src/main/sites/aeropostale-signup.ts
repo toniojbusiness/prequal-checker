@@ -1,12 +1,12 @@
-import { fillSteps, scopeTo } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { fillSteps, scopeTo } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * Aeropostale's create-account page (its sign-in page's "Create an Account" leads there) is one
  * form: name, phone, email, password twice, birth month and day, and optional email and text
  * sign-ups, ending in "Create Account". The footer's newsletter box is left out of the scan.
  */
-export const aeropostale: SignupAdapter = {
+export default {
   kind: "signup",
   id: "aeropostale-signup",
   name: "Aeropostale",
@@ -17,4 +17,4 @@ export const aeropostale: SignupAdapter = {
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

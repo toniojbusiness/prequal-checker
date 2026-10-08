@@ -1,6 +1,6 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
-import { declineCookies } from "./overlays";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+import { declineCookies } from "../adapters/kit/overlays";
 
 /**
  * Puma's account page opens on its "Join Us" tab with ?action=register: first and last name,
@@ -8,7 +8,7 @@ import { declineCookies } from "./overlays";
  * Account" agrees to the terms by the click itself. A cookie notice covers the page first:
  * "Manage Cookies" then "Confirm My Choices" keeps the optional cookies off.
  */
-export const puma: SignupAdapter = {
+export default {
   kind: "signup",
   id: "puma-signup",
   name: "Puma",
@@ -19,4 +19,4 @@ export const puma: SignupAdapter = {
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

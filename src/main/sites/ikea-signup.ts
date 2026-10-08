@@ -1,5 +1,5 @@
-import { clickButton, fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { clickButton, fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * IKEA's US sign-up address sends a new visitor to its login page on us.accounts.ikea.com, whose
@@ -8,7 +8,7 @@ import type { SignupAdapter } from "../types";
  * preferred store), ending in "Continue to email verification": that sends the form and an
  * email code, so it is the create button. The marketing email box is left as it is.
  */
-export const ikea: SignupAdapter = {
+export default {
   kind: "signup",
   id: "ikea-signup",
   name: "IKEA",
@@ -18,4 +18,4 @@ export const ikea: SignupAdapter = {
     await clickButton(ctx.cdp, /^i['’]m buying for my home$/i, 30_000);
     return fillSteps(ctx, { next: /(?!)/, submit: /^continue to email verification$/i, signUp: true, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

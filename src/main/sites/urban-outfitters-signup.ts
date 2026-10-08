@@ -1,3 +1,3 @@
-import { urbnSignup } from "./urbn";
+import { urbnSignup } from "./families/urbn";
 
-export const urbanOutfitters = urbnSignup("urban-outfitters-signup", "Urban Outfitters", "urbanoutfitters.com", /^create an account$/i);
+export default urbnSignup("urban-outfitters-signup", "Urban Outfitters", "urbanoutfitters.com", /^create an account$/i);

@@ -1,5 +1,5 @@
-import { fillSteps } from "./stepFiller";
-import type { Adapter } from "./types";
+import { fillSteps } from "../adapters/stepFiller";
+import type { PrequalAdapter } from "../adapters/types";
 
 // Regions' "Check for preapproved offers", linked as "Check for preapproval" from
 // regions.com/personal-banking/credit-cards ("Check to see if you are preapproved for a Regions
@@ -11,7 +11,7 @@ import type { Adapter } from "./types";
 // "Confirm Income" checkbox, housing status and payment, and an acknowledgement that Regions
 // may make a soft inquiry, both left to the user), ending at "Check for Offers", which the run
 // never clicks. Nothing is texted or emailed on the way.
-export const regions: Adapter = {
+export default {
   id: "regions",
   name: "Regions",
   startUrl: "https://apply.regions.com/creditcards/",
@@ -24,4 +24,4 @@ export const regions: Adapter = {
       submit: /^check for offers$/i,
       maxSteps: 6, // three pages today
     }),
-};
+} satisfies PrequalAdapter;

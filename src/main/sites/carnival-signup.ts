@@ -1,6 +1,6 @@
-import { clickButton, fillSteps, scanPage } from "../stepFiller";
-import type { SignupAdapter } from "../types";
-import { rejectCookies } from "./cookieBanner";
+import { clickButton, fillSteps, scanPage } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+import { rejectCookies } from "../adapters/kit/cookieBanner";
 
 /** What the email step led to: the site's checks run when its CONTINUE is clicked. */
 const AFTER_EMAIL = `(() => {
@@ -23,7 +23,7 @@ const AFTER_EMAIL = `(() => {
  * box by itself: that is the site's doing, and the run leaves it as the site has it. After the
  * create button, the site emails a link that completes the account.
  */
-export const carnival: SignupAdapter = {
+export default {
   kind: "signup",
   id: "carnival-signup",
   name: "Carnival Cruise Line",
@@ -68,4 +68,4 @@ export const carnival: SignupAdapter = {
     // One page, so there is never a button to advance with: its CONTINUE creates the account.
     return fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

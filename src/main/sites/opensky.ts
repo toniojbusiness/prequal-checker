@@ -1,6 +1,6 @@
 import type { Cdp } from "../cdp";
-import { fillSteps, scanPage } from "./stepFiller";
-import type { Adapter, AdapterContext } from "./types";
+import { fillSteps, scanPage } from "../adapters/stepFiller";
+import type { PrequalAdapter, AdapterContext } from "../adapters/types";
 
 /** The application's final button, on its Terms and Conditions page. Never clicked. */
 const SUBMIT = /^submit application$/i;
@@ -56,7 +56,7 @@ async function advance(ctx: AdapterContext, from: string): Promise<boolean> {
 //  /terms-and-conditions, ending at "Submit Application". "Submit Application" appears nowhere
 //  else in the app, and every other step moves on with "Next" or "Looks Good".
 // The deposit and funding pages go to the user untouched: no payment or bank details are typed.
-export const opensky: Adapter = {
+export default {
   id: "opensky",
   name: "OpenSky (application, no credit check)",
   startUrl: "https://app.openskycc.com/Secured/Apply",
@@ -88,4 +88,4 @@ export const opensky: Adapter = {
     }
     throw new Error("OpenSky had more pages than expected; stopping");
   },
-};
+} satisfies PrequalAdapter;

@@ -1,5 +1,5 @@
-import { clickButton, fillSteps } from "./stepFiller";
-import type { Adapter } from "./types";
+import { clickButton, fillSteps } from "../adapters/stepFiller";
+import type { PrequalAdapter } from "../adapters/types";
 
 // U.S. Bank's card pages offer "See if I'm pre-approved" ("See if you're pre-approved without
 // affecting your credit") next to "Apply". It opens the card's application at
@@ -8,7 +8,7 @@ import type { Adapter } from "./types";
 // birth, SSN and home address ("Save & continue"), and "Just a bit more info" (housing payment,
 // citizenship, income and its source, occupation, balance transfer), ending at "See if you're
 // pre-approved".
-export const usBank: Adapter = {
+export default {
   id: "us-bank",
   name: "U.S. Bank",
   startUrl: "https://www.usbank.com/credit-cards/cash-plus-visa-signature-credit-card.html",
@@ -27,4 +27,4 @@ export const usBank: Adapter = {
       maxSteps: 6, // two pages today
     });
   },
-};
+} satisfies PrequalAdapter;

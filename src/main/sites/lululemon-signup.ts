@@ -1,6 +1,6 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
-import { enterEmail } from "./emailFirst";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+import { enterEmail } from "../adapters/kit/emailFirst";
 
 /**
  * Lululemon signs in and creates accounts from one email-first page ("Sign in or create an
@@ -8,7 +8,7 @@ import { enterEmail } from "./emailFirst";
  * "Create an account"; a known one gets its password or one-time code sign-in instead.
  * Membership is free.
  */
-export const lululemon: SignupAdapter = {
+export default {
   kind: "signup",
   id: "lululemon-signup",
   name: "Lululemon",
@@ -27,4 +27,4 @@ export const lululemon: SignupAdapter = {
     }
     return fillSteps(ctx, { next: /(?!)/, submit: /^create an account$/i, signUp: true, maxSteps: 3 });
   },
-};
+} satisfies SignupAdapter;

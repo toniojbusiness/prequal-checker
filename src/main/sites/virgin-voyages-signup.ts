@@ -1,6 +1,6 @@
-import { DEEP } from "../../cdp";
-import { clickButton, fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { DEEP } from "../cdp";
+import { clickButton, fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * Page-side: readies the page for the filler. The footer's newsletter form (its own <form>,
@@ -26,7 +26,7 @@ const PREPARE = `(() => {
  * reads "Sign up with email" too; it creates the account, agreeing to the terms by the click
  * ("By Continuing, you are accepting our Terms of Service").
  */
-export const virginVoyages: SignupAdapter = {
+export default {
   kind: "signup",
   id: "virgin-voyages-signup",
   name: "Virgin Voyages",
@@ -39,4 +39,4 @@ export const virginVoyages: SignupAdapter = {
     // One form, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^sign up with email$/i, signUp: true, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

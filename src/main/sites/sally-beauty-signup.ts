@@ -1,6 +1,6 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
-import { clickIfShown } from "./popups";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+import { clickIfShown } from "../adapters/kit/popups";
 
 /**
  * Sally Beauty's login page has a "New Customers" tab with the whole create-account form (name,
@@ -9,7 +9,7 @@ import { clickIfShown } from "./popups";
  * newsletter pop-up opens over the page a moment after it loads, and a cookie banner covers the
  * bottom; both are closed first, the banner with "Reject Optional Cookies".
  */
-export const sallyBeauty: SignupAdapter = {
+export default {
   kind: "signup",
   id: "sally-beauty-signup",
   name: "Sally Beauty",
@@ -32,4 +32,4 @@ export const sallyBeauty: SignupAdapter = {
     await clickIfShown(ctx.cdp, "[data-evg-dismissal]", 2000);
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 4 });
   },
-};
+} satisfies SignupAdapter;

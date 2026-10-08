@@ -1,6 +1,6 @@
-import { DEEP, type Cdp } from "../../cdp";
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { DEEP, type Cdp } from "../cdp";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /** Clicks the first visible link whose text or title matches: NCL's account menu is links, not buttons. */
 async function clickLink(cdp: Cdp, text: RegExp, timeoutMs = 15_000): Promise<void> {
@@ -31,7 +31,7 @@ const PASSWORD_RULE = /^\S{5,12}$/;
  * "Register" button, which creates the account ("Your NCL account has been successfully
  * created"). No field is marked required and its password rule is stricter than most.
  */
-export const norwegianCruiseLine: SignupAdapter = {
+export default {
   kind: "signup",
   id: "norwegian-cruise-line-signup",
   name: "Norwegian Cruise Line",
@@ -55,4 +55,4 @@ export const norwegianCruiseLine: SignupAdapter = {
     // One form, so there is never a button to advance with.
     return fillSteps(run, { next: /(?!)/, submit: /^register$/i, signUp: true, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

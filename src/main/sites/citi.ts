@@ -1,11 +1,11 @@
-import { fillSteps } from "./stepFiller";
-import type { Adapter } from "./types";
+import { fillSteps } from "../adapters/stepFiller";
+import type { PrequalAdapter } from "../adapters/types";
 
 // Citi's own pre-qualification for its credit cards, linked as "See if You're Pre-qualified"
 // from the card pages on citi.com. It asks for name, email, the last 4 of the SSN and the
 // home address on one page, under an authorization to pull a credit report that "will not
 // affect my credit score", and ends at "See offers".
-export const citi: Adapter = {
+export default {
   id: "citi",
   name: "Citi",
   startUrl: "https://online.citi.com/US/nga/cards/pre-qualify",
@@ -19,4 +19,4 @@ export const citi: Adapter = {
       submit: /^see (my )?offers$/i,
       maxSteps: 2,
     }),
-};
+} satisfies PrequalAdapter;

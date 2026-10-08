@@ -1,6 +1,6 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
-import { clickLink } from "./links";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+import { clickLink } from "../adapters/kit/links";
 
 /**
  * DICK'S Sporting Goods, Golf Galaxy and Public Lands share one free account (with ScoreCard
@@ -10,7 +10,7 @@ import { clickLink } from "./links";
  * 6-digit code the site emails, which the user enters (/u/email-identifier/challenge), then
  * the password step, whose Continue creates the account.
  */
-export const dicks: SignupAdapter = {
+export default {
   kind: "signup",
   id: "dicks-signup",
   name: "DICK'S Sporting Goods, Golf Galaxy, Public Lands",
@@ -29,4 +29,4 @@ export const dicks: SignupAdapter = {
       maxSteps: 4,
     });
   },
-};
+} satisfies SignupAdapter;

@@ -1,5 +1,5 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /** The title dropdown still on its prompt, "Select title", whose value is "N" rather than empty. */
 const TITLE_UNCHOSEN = `document.querySelector('#newUserForm [name="Title"]')?.value === "N"`;
@@ -11,7 +11,7 @@ const TITLE_UNCHOSEN = `document.querySelector('#newUserForm [name="Title"]')?.v
  * requires every box though none is marked, the title too (Mr., Ms., Mrs., Miss, Dr., Rev.,
  * "Other -- Specify" or "No Title Please"), which the profile doesn't hold.
  */
-export const vacationsToGo: SignupAdapter = {
+export default {
   kind: "signup",
   id: "vacations-to-go-signup",
   name: "Vacations To Go",
@@ -27,4 +27,4 @@ export const vacationsToGo: SignupAdapter = {
     // One form, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^submit$/i, signUp: true, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

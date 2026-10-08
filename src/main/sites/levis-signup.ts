@@ -1,6 +1,6 @@
-import { handOffIfBlocked } from "../guards";
-import { clickButton, fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { handOffIfBlocked } from "../adapters/guards";
+import { clickButton, fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * A Levi's account is a free Red Tab membership, on Levi's Auth0 sign-in (auth.levi.com). The
@@ -10,7 +10,7 @@ import type { SignupAdapter } from "../types";
  * the code goes to fillSteps, where "Continue" is the create button. Continuing agrees to the
  * terms by the click itself; the "New subscribers get 15% off" email box is left as it is.
  */
-export const levis: SignupAdapter = {
+export default {
   kind: "signup",
   id: "levis-signup",
   name: "Levi's",
@@ -47,4 +47,4 @@ export const levis: SignupAdapter = {
     }
     return fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

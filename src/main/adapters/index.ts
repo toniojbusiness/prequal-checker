@@ -1,31 +1,17 @@
-import { avant } from "./avant";
-import { bankOfAmerica } from "./bankOfAmerica";
-import { capitalOne } from "./capitalOne";
-import { carnival } from "./carnival";
-import { carvana } from "./carvana";
-import { citi } from "./citi";
-import { chase } from "./chase";
-import { discover } from "./discover";
-import { firstProgress } from "./firstProgress";
-import { homeDepot } from "./homeDepot";
-import { merrick } from "./merrick";
-import { missionLane } from "./missionLane";
-import { oneMain } from "./oneMain";
-import { opensky } from "./opensky";
-import { regions } from "./regions";
-import { signups } from "./signups";
-import { surge } from "./surge";
-import { synchrony } from "./synchrony";
-import { truist } from "./truist";
+import { siteFiles } from "../sites.generated";
 import type { Adapter } from "./types";
-import { upgradeLoan } from "./upgradeLoan";
-import { usBank } from "./usBank";
-import { wellsFargo } from "./wellsFargo";
 
-export const adapters: Adapter[] = [
-  capitalOne, discover, carvana, homeDepot, carnival, missionLane, citi, chase, upgradeLoan, wellsFargo, bankOfAmerica, synchrony, usBank, regions, truist, avant, merrick, oneMain, surge, firstProgress, opensky,
-  ...signups,
-];
+/**
+ * Every site, from the generated registry of src/main/sites/ (see docs/adding-a-site.md):
+ * prequalifications first, then sign-ups, each alphabetical by name.
+ */
+export const adapters: Adapter[] = siteFiles
+  .map(([, adapter]) => adapter)
+  .sort((a, b) => kindOrder(a) - kindOrder(b) || a.name.localeCompare(b.name, "en") || a.id.localeCompare(b.id, "en"));
+
+function kindOrder(adapter: Adapter): number {
+  return adapter.kind === "signup" ? 1 : 0;
+}
 
 export function findAdapter(id: string): Adapter {
   const adapter = adapters.find((a) => a.id === id);

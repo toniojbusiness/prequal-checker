@@ -1,5 +1,5 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * Vans' "Register or Sign In" page shows its sign-in form beside "Get in the Vans Family", the
@@ -7,7 +7,7 @@ import type { SignupAdapter } from "../types";
  * and the privacy policy, and an optional email-offers box, left as it is. The footer's
  * newsletter form asks for a marketing consent of its own, so only the sign-up form is filled.
  */
-export const vans: SignupAdapter = {
+export default {
   kind: "signup",
   id: "vans-signup",
   name: "Vans",
@@ -20,4 +20,4 @@ export const vans: SignupAdapter = {
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, form, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

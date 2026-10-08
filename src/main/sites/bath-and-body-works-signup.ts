@@ -1,6 +1,6 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
-import { rejectOneTrust } from "./oneTrust";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+import { rejectOneTrust } from "../adapters/kit/oneTrust";
 
 /**
  * Bath & Body Works' "Create a Rewards Account" page is one form (email, name, ZIP, phone, an
@@ -10,7 +10,7 @@ import { rejectOneTrust } from "./oneTrust";
  * creates the account, which the user then confirms from the email. The text offers box is
  * left as it is; the cookie banner covers the bottom of the form until it is answered.
  */
-export const bathAndBodyWorks: SignupAdapter = {
+export default {
   kind: "signup",
   id: "bath-and-body-works-signup",
   name: "Bath & Body Works",
@@ -21,4 +21,4 @@ export const bathAndBodyWorks: SignupAdapter = {
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^send verification email$/i, signUp: true, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

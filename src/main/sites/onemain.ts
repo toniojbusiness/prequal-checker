@@ -1,8 +1,8 @@
 import type { Cdp } from "../cdp";
 import { DEEP } from "../cdp";
-import { classify } from "./questions";
-import { fillSteps, scanPage, type PageField } from "./stepFiller";
-import type { Adapter } from "./types";
+import { classify } from "../adapters/questions";
+import { fillSteps, scanPage, type PageField } from "../adapters/stepFiller";
+import type { PrequalAdapter } from "../adapters/types";
 
 /** Answers the cookie banner with "Reject all optional", the choice that shares the least, if it shows. */
 async function rejectCookies(cdp: Cdp, timeoutMs = 5000): Promise<void> {
@@ -54,7 +54,7 @@ async function loanAmount(cdp: Cdp, timeoutMs = 20_000): Promise<PageField | und
 //    and "Check for Prequalified Offers", which the run never clicks.
 // The full application that may follow the offers ends at "Submit loan application" ("may affect
 // your credit score"): neither a Continue nor this submit, so the run never acts on it.
-export const oneMain: Adapter = {
+export default {
   id: "onemain",
   name: "OneMain Financial",
   startUrl: "https://www.onemainfinancial.com/",
@@ -80,4 +80,4 @@ export const oneMain: Adapter = {
       maxSteps: 12, // nine pages today
     });
   },
-};
+} satisfies PrequalAdapter;

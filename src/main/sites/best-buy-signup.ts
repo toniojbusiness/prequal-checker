@@ -1,6 +1,6 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
-import { followLink } from "./signupSteps";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+import { followLink } from "../adapters/kit/signupSteps";
 
 /**
  * Best Buy's create-account form (/identity/newAccount) works only with the token its sign-in
@@ -10,7 +10,7 @@ import { followLink } from "./signupSteps";
  * are), and ends in "Create an Account", which agrees to the terms by the click itself. "Create
  * a business account" is a different link and never followed.
  */
-export const bestBuy: SignupAdapter = {
+export default {
   kind: "signup",
   id: "best-buy-signup",
   name: "Best Buy",
@@ -21,4 +21,4 @@ export const bestBuy: SignupAdapter = {
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create an account$/i, signUp: true, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

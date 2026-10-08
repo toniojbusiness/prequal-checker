@@ -1,5 +1,9 @@
 import { build } from "esbuild";
 import { cp, mkdir, rm } from "node:fs/promises";
+import { writeSites } from "./scripts/sites.mjs";
+
+// The site registry first: src/main/sites.generated.ts.
+writeSites();
 
 await rm("dist", { recursive: true, force: true });
 await mkdir("dist/renderer", { recursive: true });

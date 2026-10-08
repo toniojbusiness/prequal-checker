@@ -1,7 +1,7 @@
-import { DEEP } from "../../cdp";
-import { clickButton, fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
-import { submitEmailStep } from "./signupSteps";
+import { DEEP } from "../cdp";
+import { clickButton, fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+import { submitEmailStep } from "../adapters/kit/signupSteps";
 
 /** Page-side: where the email step led, once it has: the create-account form or a sign-in. */
 const AFTER_EMAIL = `(() => {
@@ -26,7 +26,7 @@ const AFTER_EMAIL = `(() => {
  * The site's bot checks often refuse the email step ("We're sorry. There was a temporary
  * technical issue. Please try again later."); the run then stops with that showing.
  */
-export const homeDepotSignup: SignupAdapter = {
+export default {
   kind: "signup",
   id: "home-depot-signup",
   name: "The Home Depot",
@@ -55,4 +55,4 @@ export const homeDepotSignup: SignupAdapter = {
     await clickButton(cdp, /^a password$/i);
     return fillSteps(ctx, { next: /(?!)/, submit: /^create my account$/i, signUp: true, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

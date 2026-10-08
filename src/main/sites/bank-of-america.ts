@@ -1,6 +1,6 @@
 import type { Cdp } from "../cdp";
-import { clickButton, fillSteps, scanPage } from "./stepFiller";
-import type { Adapter } from "./types";
+import { clickButton, fillSteps, scanPage } from "../adapters/stepFiller";
+import type { PrequalAdapter } from "../adapters/types";
 
 /** Waits for the form's questions to render once the prefill step is skipped. */
 async function formShowing(cdp: Cdp, timeoutMs = 30_000): Promise<void> {
@@ -19,7 +19,7 @@ async function formShowing(cdp: Cdp, timeoutMs = 30_000): Promise<void> {
 // date of birth, SSN, phone, email, home address, "Are you a student?", gross annual income
 // and "I have read and consent to these terms" (left to the user), ending at
 // "See if I prequalify", which the run never clicks.
-export const bankOfAmerica: Adapter = {
+export default {
   id: "bank-of-america",
   name: "Bank of America",
   startUrl: "https://secure.bankofamerica.com/apply-now-services/cards-prequal/initialize-prequal?requesttype=CCAPQ&appflow=USA&locale=en_US&lobchannelcode=BPCSHL",
@@ -36,4 +36,4 @@ export const bankOfAmerica: Adapter = {
       maxSteps: 2,
     });
   },
-};
+} satisfies PrequalAdapter;

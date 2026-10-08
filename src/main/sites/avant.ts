@@ -1,6 +1,6 @@
 import type { Cdp } from "../cdp";
-import { clickButton, fillSteps } from "./stepFiller";
-import type { Adapter } from "./types";
+import { clickButton, fillSteps } from "../adapters/stepFiller";
+import type { PrequalAdapter } from "../adapters/types";
 
 /** Buttons that would ask Avant for a decision. Only ever stopped on, never clicked. */
 const SUBMIT = /qualify|\boffers?\b|check (my|your) rate|^submit/i;
@@ -17,7 +17,7 @@ const onPhoneStep = (cdp: Cdp) => cdp.evaluate<boolean>(`location.pathname.start
 // 2. Everything after the code (onboarding, then the card application) has not been seen live,
 //    so the run fills what it recognises on each page but never clicks: the user moves on with
 //    Avant's own buttons. A page offering the decision ("qualify", "offers") is the final step.
-export const avant: Adapter = {
+export default {
   id: "avant",
   name: "Avant",
   startUrl: "https://www.avant.com/credit-card/",
@@ -45,4 +45,4 @@ export const avant: Adapter = {
       maxSteps: 12,
     });
   },
-};
+} satisfies PrequalAdapter;

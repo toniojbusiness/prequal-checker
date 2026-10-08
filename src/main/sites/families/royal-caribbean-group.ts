@@ -1,5 +1,5 @@
-import { clickButton, fillSteps, type FillOutcome } from "../stepFiller";
-import type { AdapterContext, SignupAdapter } from "../types";
+import { clickButton, fillSteps, type FillOutcome } from "../../adapters/stepFiller";
+import type { AdapterContext } from "../../adapters/types";
 
 /**
  * Royal Caribbean Group's brands share one account app (each at its brand's /myaccount, with
@@ -14,12 +14,3 @@ export async function fillRoyalCaribbeanGroupSignup(ctx: AdapterContext): Promis
   // One page, so there is never a button to advance with.
   return fillSteps(ctx, { next: /(?!)/, submit: /^(continue|create account)$/i, signUp: true, maxSteps: 2 });
 }
-
-export const royalCaribbean: SignupAdapter = {
-  kind: "signup",
-  id: "royal-caribbean-signup",
-  name: "Royal Caribbean",
-  startUrl: "https://www.royalcaribbean.com/myaccount/signin",
-  allowedDomains: ["royalcaribbean.com"],
-  fill: fillRoyalCaribbeanGroupSignup,
-};

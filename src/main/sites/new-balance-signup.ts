@@ -1,5 +1,5 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * New Balance's login page has a "Create account" tab (a link, #register): first and last name,
@@ -8,7 +8,7 @@ import type { SignupAdapter } from "../types";
  * and you agree to the Terms & Conditions"). "Create account" stays greyed out until it's ticked.
  * The footer's "Sign up" button is the newsletter's, never clicked.
  */
-export const newBalance: SignupAdapter = {
+export default {
   kind: "signup",
   id: "new-balance-signup",
   name: "New Balance",
@@ -27,4 +27,4 @@ export const newBalance: SignupAdapter = {
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

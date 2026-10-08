@@ -1,3 +1,3 @@
-import { urbnSignup } from "./urbn";
+import { urbnSignup } from "./families/urbn";
 
-export const anthropologie = urbnSignup("anthropologie-signup", "Anthropologie", "anthropologie.com", /^create an account$/i);
+export default urbnSignup("anthropologie-signup", "Anthropologie", "anthropologie.com", /^create an account$/i);

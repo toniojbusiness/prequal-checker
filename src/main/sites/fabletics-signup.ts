@@ -1,5 +1,5 @@
-import { clickButton, fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { clickButton, fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * A free Fabletics account comes from its style quiz: "Skip quiz" goes straight to its last step
@@ -9,7 +9,7 @@ import type { SignupAdapter } from "../types";
  * that opts into it, so the run never goes past this page. Submitting with a phone number also
  * agrees to marketing texts, so the phone box is left empty.
  */
-export const fabletics: SignupAdapter = {
+export default {
   kind: "signup",
   id: "fabletics-signup",
   name: "Fabletics",
@@ -24,4 +24,4 @@ export const fabletics: SignupAdapter = {
     // One page, so there is never a button to advance with.
     return fillSteps(withoutPhone, { next: /(?!)/, submit: /^unlock offer!?$/i, signUp: true, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

@@ -1,9 +1,9 @@
-import { fillSteps } from "./stepFiller";
-import type { Adapter } from "./types";
+import { fillSteps } from "../adapters/stepFiller";
+import type { PrequalAdapter } from "../adapters/types";
 
 // Discover is part of Capital One and runs the same preapproval platform, laid out
 // as one long page that reveals more questions with each "Continue".
-export const discover: Adapter = {
+export default {
   id: "discover",
   name: "Discover",
   startUrl: "https://cards.discover.com/apply/credit-cards/discover/preapprove/",
@@ -16,4 +16,4 @@ export const discover: Adapter = {
       submit: /check my eligibility|see my offers|submit/i,
       maxSteps: 16,
     }),
-};
+} satisfies PrequalAdapter;

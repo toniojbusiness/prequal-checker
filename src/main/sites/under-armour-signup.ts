@@ -1,5 +1,5 @@
-import { clickButton, fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { clickButton, fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * Under Armour's sign-in page (its Okta login at login.shop.underarmour.com) has a "Create
@@ -7,7 +7,7 @@ import type { SignupAdapter } from "../types";
  * own button also reads "Create Account" and agrees to the terms by the click itself. Armour
  * Access, the loyalty program, is free.
  */
-export const underArmour: SignupAdapter = {
+export default {
   kind: "signup",
   id: "under-armour-signup",
   name: "Under Armour",
@@ -21,4 +21,4 @@ export const underArmour: SignupAdapter = {
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

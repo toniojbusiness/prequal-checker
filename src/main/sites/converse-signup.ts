@@ -1,5 +1,5 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * Converse keeps its own accounts, apart from Nike's. Its sign-up page is one form: email, first
@@ -8,7 +8,7 @@ import type { SignupAdapter } from "../types";
  * agrees to the terms by the click itself ("By creating an account, you agree to the Converse
  * Terms of Use"). The footer's newsletter box has a button of its own, never clicked.
  */
-export const converse: SignupAdapter = {
+export default {
   kind: "signup",
   id: "converse-signup",
   name: "Converse",
@@ -19,4 +19,4 @@ export const converse: SignupAdapter = {
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^sign up$/i, signUp: true, form: "form#RegistrationForm", maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

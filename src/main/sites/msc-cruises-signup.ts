@@ -1,5 +1,5 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * MSC Cruises' "Create account" leads to its Azure AD B2C sign-up page (on b2clogin.com): email,
@@ -7,7 +7,7 @@ import type { SignupAdapter } from "../types";
  * verification code" emails a code, which the user types in and verifies before "Create" works.
  * The account also enrolls in MSC Voyagers Club, which is free.
  */
-export const mscCruises: SignupAdapter = {
+export default {
   kind: "signup",
   id: "msc-cruises-signup",
   name: "MSC Cruises",
@@ -15,4 +15,4 @@ export const mscCruises: SignupAdapter = {
   startUrl: "https://www.msccruisesusa.com/my-msc/registration/registration-redirect",
   allowedDomains: ["msccruisesusa.com", "b2clogin.com"],
   fill: (ctx) => fillSteps(ctx, { next: /^send verification code$/i, submit: /^create$/i, signUp: true, maxSteps: 3 }),
-};
+} satisfies SignupAdapter;

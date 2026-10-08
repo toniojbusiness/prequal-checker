@@ -1,5 +1,5 @@
-import { clickButton, fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { clickButton, fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * An Ulta Beauty account comes with Ulta Beauty Rewards, which is free. The rewards page sends a
@@ -10,7 +10,7 @@ import type { SignupAdapter } from "../types";
  * ("By creating an account, you agree to our Terms and Conditions"). The email offers box and
  * the rewards choice are left as they are.
  */
-export const ultaBeauty: SignupAdapter = {
+export default {
   kind: "signup",
   id: "ulta-beauty-signup",
   name: "Ulta Beauty",
@@ -23,4 +23,4 @@ export const ultaBeauty: SignupAdapter = {
     await ctx.cdp.click('a[href*="/u/signup"]');
     return fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, maxSteps: 4 });
   },
-};
+} satisfies SignupAdapter;

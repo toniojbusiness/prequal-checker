@@ -5,10 +5,10 @@
   "main": "dist/main.js",
   "scripts": {
     "build": "node build.mjs",
-    "typecheck": "tsc -p .",
+    "typecheck": "node scripts/sites.mjs && tsc -p .",
     "start": "node build.mjs && electron .",
     "dump": "node build.mjs && electron . --dump-site",
-    "test": "esbuild test/questions.test.ts test/stepFiller.e2e.ts --bundle --platform=node --format=cjs --external:electron --outdir=dist-test --log-level=warning && node --test dist-test/questions.test.js && electron dist-test/stepFiller.e2e.js",
+    "test": "node scripts/sites.mjs && esbuild test/questions.test.ts test/stepFiller.e2e.ts --bundle --platform=node --format=cjs --external:electron --outdir=dist-test --log-level=warning && node --test dist-test/questions.test.js && electron dist-test/stepFiller.e2e.js",
     "test:sites": "node scripts/test-sites.mjs"
   },
   "type": "commonjs",

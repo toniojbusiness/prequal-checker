@@ -1,5 +1,5 @@
-import { clickButton, fillSteps } from "./stepFiller";
-import type { Adapter } from "./types";
+import { clickButton, fillSteps } from "../adapters/stepFiller";
+import type { PrequalAdapter } from "../adapters/types";
 
 // Merrick Bank's own site has no prequalification for a card it issues: its Everpath cards
 // take only a mailed offer ("Respond to offer", mailoffer.merrickbank.com, by Acceptance
@@ -13,7 +13,7 @@ import type { Adapter } from "./types";
 // State dropdown and ZIP, ending at "Check for Pre-Approval" ("you authorize us to obtain
 // information from your credit report through a soft inquiry ... This will not affect your
 // credit score"), which the run never clicks. Nothing is texted or emailed on the way.
-export const merrick: Adapter = {
+export default {
   id: "merrick",
   name: "Merrick Bank (Ollo)",
   startUrl: "https://www.ollocard.com/credit-cards/pre-qualify/",
@@ -31,4 +31,4 @@ export const merrick: Adapter = {
       maxSteps: 2,
     });
   },
-};
+} satisfies PrequalAdapter;

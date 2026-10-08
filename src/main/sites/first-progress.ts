@@ -1,5 +1,5 @@
-import { fillSteps, scanPage } from "./stepFiller";
-import type { Adapter, AdapterContext } from "./types";
+import { fillSteps, scanPage } from "../adapters/stepFiller";
+import type { PrequalAdapter, AdapterContext } from "../adapters/types";
 
 /** Page 1's one required box: a U.S. residency and age certification, the privacy policy, marketing texts and the terms. */
 const CERTIFY = "#certify_resident_age";
@@ -39,7 +39,7 @@ async function certify(ctx: AdapterContext): Promise<void> {
 // Pages 2 and on haven't been seen yet (a test run stops on page 1's certification unless the
 // profile agrees to both terms and texts), so the run fills each from the profile and leaves its
 // button to the user, whichever step it is; it never clicks anything past page 1.
-export const firstProgress: Adapter = {
+export default {
   id: "first-progress",
   name: "First Progress (application, soft pull only)",
   startUrl: "https://www.firstprogress.com/",
@@ -79,4 +79,4 @@ export const firstProgress: Adapter = {
     }
     return "final-step";
   },
-};
+} satisfies PrequalAdapter;

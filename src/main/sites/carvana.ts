@@ -1,8 +1,8 @@
-import { clickButton, fillSteps } from "./stepFiller";
-import type { Adapter } from "./types";
+import { clickButton, fillSteps } from "../adapters/stepFiller";
+import type { PrequalAdapter } from "../adapters/types";
 
 // Carvana's auto loan pre-qualification opens as a dialog over its Financing page.
-export const carvana: Adapter = {
+export default {
   id: "carvana",
   name: "Carvana",
   startUrl: "https://www.carvana.com/financing",
@@ -21,4 +21,4 @@ export const carvana: Adapter = {
       maxSteps: 16,
     });
   },
-};
+} satisfies PrequalAdapter;

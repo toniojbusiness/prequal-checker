@@ -1,6 +1,6 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
-import { rejectCookies } from "./cookieBanner";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+import { rejectCookies } from "../adapters/kit/cookieBanner";
 
 /**
  * Cunard's "Create your account" asks for a title (Dr., Miss, Mr., Mrs., Ms., Mstr.), name,
@@ -12,7 +12,7 @@ import { rejectCookies } from "./cookieBanner";
  * Conditions and Privacy Policy, with no box to tick. Neither required radio is marked
  * required, nor is the title.
  */
-export const cunard: SignupAdapter = {
+export default {
   kind: "signup",
   id: "cunard-signup",
   name: "Cunard",
@@ -27,4 +27,4 @@ export const cunard: SignupAdapter = {
     }
     return fillSteps(ctx, { next: /^continue$/i, submit: /^create (my |your )?account$/i, signUp: true, maxSteps: 3 });
   },
-};
+} satisfies SignupAdapter;

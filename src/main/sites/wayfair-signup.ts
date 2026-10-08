@@ -1,6 +1,6 @@
-import { handOffIfBlocked } from "../guards";
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { handOffIfBlocked } from "../adapters/guards";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * Wayfair signs in and creates accounts from one email-first page ("Enter your email address to
@@ -10,7 +10,7 @@ import type { SignupAdapter } from "../types";
  * occurred". So the run opens the home page first, where the check goes to the user if it
  * shows, then goes on to sign in.
  */
-export const wayfair: SignupAdapter = {
+export default {
   kind: "signup",
   id: "wayfair-signup",
   name: "Wayfair",
@@ -23,4 +23,4 @@ export const wayfair: SignupAdapter = {
     await ctx.cdp.goto("https://www.wayfair.com/v/account/authentication/login");
     return fillSteps(ctx, { next: /^continue$/i, submit: /^create account$/i, signUp: true, maxSteps: 4 });
   },
-};
+} satisfies SignupAdapter;

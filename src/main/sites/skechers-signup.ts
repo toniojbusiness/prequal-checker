@@ -1,6 +1,6 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
-import { closeOfferPopup } from "./overlays";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+import { closeOfferPopup } from "../adapters/kit/overlays";
 
 /**
  * Skechers' login page opens on its "Create Account" tab with ?action=register: first and last
@@ -9,7 +9,7 @@ import { closeOfferPopup } from "./overlays";
  * agrees to the terms by the click itself. The newsletter box in the page footer has its own
  * "Sign Up" button, which is never clicked.
  */
-export const skechers: SignupAdapter = {
+export default {
   kind: "signup",
   id: "skechers-signup",
   name: "Skechers",
@@ -21,4 +21,4 @@ export const skechers: SignupAdapter = {
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^join now$/i, signUp: true, form: 'form:has([name="dwfrm_profile_customer_firstname"])', maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;

@@ -1,5 +1,5 @@
-import { clickButton, fillSteps, scanPage } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { clickButton, fillSteps, scanPage } from "../../adapters/stepFiller";
+import type { SignupAdapter } from "../../adapters/types";
 
 /**
  * Urban Outfitters, Anthropologie and Free People (URBN) share one storefront app but not

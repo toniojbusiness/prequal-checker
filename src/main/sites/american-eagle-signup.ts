@@ -1,5 +1,5 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * American Eagle and Aerie share one account (and one Real Rewards membership, which is free).
@@ -8,7 +8,7 @@ import type { SignupAdapter } from "../types";
  * text sign-ups, and the Real Rewards terms box. "Create Account" stays greyed out until every
  * required box is filled.
  */
-export const americanEagle: SignupAdapter = {
+export default {
   kind: "signup",
   id: "american-eagle-signup",
   name: "American Eagle and Aerie",
@@ -16,4 +16,4 @@ export const americanEagle: SignupAdapter = {
   allowedDomains: ["ae.com"],
   // One page, so there is never a button to advance with.
   fill: (ctx) => fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 }),
-};
+} satisfies SignupAdapter;

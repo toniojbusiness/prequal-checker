@@ -1,6 +1,6 @@
-import { fillSteps } from "../stepFiller";
-import type { SignupAdapter } from "../types";
-import { enterEmail } from "./emailFirst";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+import { enterEmail } from "../adapters/kit/emailFirst";
 
 /**
  * Nike's join page asks for the email first ("Enter your email to join us or sign in"). A new
@@ -8,9 +8,9 @@ import { enterEmail } from "./emailFirst";
  * user types it), first and last name, password, shopping preference (Men's or Women's), date
  * of birth, an email-offers box left as it is, and a box agreeing to Nike's Privacy Policy and
  * Terms of Use, then "Create Account". A known email gets "What's your password?" or a sign-in
- * code instead. Converse keeps accounts of its own (see converse.ts).
+ * code instead. Converse keeps accounts of its own (see converse-signup.ts).
  */
-export const nike: SignupAdapter = {
+export default {
   kind: "signup",
   id: "nike-signup",
   name: "Nike",
@@ -31,4 +31,4 @@ export const nike: SignupAdapter = {
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 3 });
   },
-};
+} satisfies SignupAdapter;

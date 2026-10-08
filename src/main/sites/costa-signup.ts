@@ -1,5 +1,5 @@
-import { clickButton, fillSteps, scanPage } from "../stepFiller";
-import type { SignupAdapter } from "../types";
+import { clickButton, fillSteps, scanPage } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
 
 /**
  * A Costa account is a C|Club profile, which is free. "Sign up" on the C|Club page opens
@@ -9,7 +9,7 @@ import type { SignupAdapter } from "../types";
  * (the drawer's own button, not a newsletter's: the newsletter lives elsewhere on the site), and
  * the site then emails a link for creating the password. Continuing accepts the privacy policy.
  */
-export const costa: SignupAdapter = {
+export default {
   kind: "signup",
   id: "costa-signup",
   name: "Costa Cruises",
@@ -30,4 +30,4 @@ export const costa: SignupAdapter = {
     // One drawer, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^subscribe$/i, signUp: true, maxSteps: 2 });
   },
-};
+} satisfies SignupAdapter;
