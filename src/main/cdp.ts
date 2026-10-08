@@ -88,13 +88,13 @@ export class Cdp {
     return this.evaluate<boolean>(`!!${visibleQuery(selector)}`);
   }
 
-  click(selector: string): Promise<void> {
-    return this.clickNth(selector, 0);
+  click(selector: string, timeoutMs?: number): Promise<void> {
+    return this.clickNth(selector, 0, timeoutMs);
   }
 
   /** Clicks the `index`th visible element matching `selector`. */
-  async clickNth(selector: string, index: number): Promise<void> {
-    await this.waitFor(selector);
+  async clickNth(selector: string, index: number, timeoutMs?: number): Promise<void> {
+    await this.waitFor(selector, timeoutMs);
     // Scroll instantly (pages with smooth scrolling would otherwise still be moving when we
     // measure), then click only once the element's centre is on screen and not covered.
     const locate = `(() => {
@@ -147,7 +147,13 @@ export class Cdp {
    * key press per character instead of inserting the text in one go.
    */
   async fill(selector: string, text: string, { blur = true, keyByKey = false } = {}): Promise<void> {
-    await this.click(selector);
+    try {
+      await this.click(selector);
+    } catch (err) {
+      // Something (often another field's suggestion list) covers the box: focus it directly.
+      if (!(err instanceof Error && /off screen or covered/.test(err.message))) throw err;
+      await this.evaluate(`(() => { const el = ${visibleQuery(selector)}; el.scrollIntoView({ block: "center", behavior: "instant" }); el.focus(); })()`);
+    }
     await this.evaluate(`(() => { const el = ${visibleQuery(selector)}; el.select?.(); })()`);
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Backspace", windowsVirtualKeyCode: 8 });
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", windowsVirtualKeyCode: 8 });
@@ -170,6 +176,23 @@ export class Cdp {
     const windowsVirtualKeyCode = KEY_CODES[key];
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, windowsVirtualKeyCode });
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode });
+  }
+
+  /**
+   * Presses Enter to choose a highlighted option, with the page's form submission blocked
+   * meanwhile: in a field that doesn't handle Enter itself, it would submit the form.
+   */
+  async pressEnterSafely(): Promise<void> {
+    await this.evaluate(`(() => {
+      window.__pqBlockSubmit = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+      document.addEventListener("submit", window.__pqBlockSubmit, true);
+    })()`);
+    try {
+      await this.press("Enter");
+      await this.sleep(300);
+    } finally {
+      await this.evaluate(`document.removeEventListener("submit", window.__pqBlockSubmit, true)`);
+    }
   }
 
   /** Picks a native <select> option by value or visible label (case-insensitive). */

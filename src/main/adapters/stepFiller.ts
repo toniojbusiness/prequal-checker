@@ -1,7 +1,7 @@
 import type { Profile } from "../../shared/types";
 import type { Cdp } from "../cdp";
 import { handOffIfBlocked } from "./guards";
-import { plan, type Answer, type Control, type FieldInfo } from "./questions";
+import { plan, type Answer, type Control, type FieldInfo, type Matcher } from "./questions";
 import type { AdapterContext } from "./types";
 
 export interface StepRules {
@@ -316,31 +316,59 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
     suggestions = await cdp.evaluate(SUGGESTIONS(key, input));
     if (suggestions.length) break;
   }
-  for (const re of pick) {
-    const match = suggestions.find((s) => re.test(s.text));
-    if (match) {
-      await cdp.click(sel(match.pqId));
-      ctx.log(`${field.label}: picked suggestion ${suggestions.indexOf(match) + 1} of ${suggestions.length}`);
-      // The click is known to have landed on the suggestion (clicks are hit-tested). It took
-      // when the field shows the suggestion or the site's expanded address (Capital One, often
-      // a moment later), or still holds exactly what we typed: Discover and Carvana keep the
-      // street and move city/ZIP to their own fields, and Carvana leaves the list open.
-      const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-      const typed = squash(text);
-      const settled = Date.now() + 1500;
-      let took = false;
-      while (Date.now() < settled && !took) {
-        const value = squash(await readValue(cdp, field.pqId));
-        took = value === squash(match.text) || (value !== typed && value !== "");
-        if (!took) await cdp.sleep(250);
+  const leave = () => cdp.evaluate(`document.querySelector(${JSON.stringify(input)})?.blur()`);
+  const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const typed = squash(text);
+  // Everything else on the page, to tell whether a pick filled in other fields (city, ZIP).
+  const others = `JSON.stringify([...document.querySelectorAll("input, select")]
+    .filter(el => el !== document.querySelector(${JSON.stringify(input)}))
+    .map(el => el.type === "checkbox" || el.type === "radio" ? el.checked : el.value))`;
+  /**
+   * Whether a pick took effect: the field shows the suggestion or the site's expanded
+   * address (Capital One, often a moment later), or it kept exactly what we typed and
+   * the list closed (Discover) or other fields filled in (Carvana keeps its list open).
+   */
+  const tookEffect = async (chosen: string, before: string): Promise<boolean> => {
+    const start = Date.now();
+    for (;;) {
+      const value = squash(await readValue(cdp, field.pqId));
+      if (value === squash(chosen) || (value !== typed && value !== "")) return true;
+      // Give a late expansion time to arrive before settling for the typed street.
+      if (value === typed && Date.now() - start >= 1200) {
+        const listOpen = (await cdp.evaluate<unknown[]>(SUGGESTIONS(key, input))).length > 0;
+        if (!listOpen || (await cdp.evaluate<string>(others)) !== before) return true;
       }
-      took ||= squash(await readValue(cdp, field.pqId)) === typed;
-      // Leave the field so a list left open (Carvana) can't swallow the next click.
-      await cdp.evaluate(`document.querySelector(${JSON.stringify(input)})?.blur()`);
-      return took;
+      if (Date.now() - start > 2500) return false;
+      await cdp.sleep(250);
     }
+  };
+  for (const re of pick) {
+    let match = suggestions.find((s) => re.test(s.text));
+    if (!match) continue;
+    const chosen = match.text;
+    const position = suggestions.indexOf(match) + 1;
+    const before = await cdp.evaluate<string>(others);
+    // Lists often redraw as results arrive (Barclays), so re-find the suggestion and retry
+    // the click, then fall back to the keyboard: arrow down to it and press Enter.
+    let took = false;
+    for (let attempt = 0; attempt < 3 && match && !took; attempt++) {
+      try {
+        await cdp.click(sel(match.pqId), 1500);
+        took = await tookEffect(chosen, before);
+      } catch {
+        await cdp.sleep(300);
+      }
+      if (!took) match = (await cdp.evaluate<Array<{ pqId: string; text: string }>>(SUGGESTIONS(key, input))).find((s) => re.test(s.text));
+    }
+    if (!took) took = (await pickByKeyboard(cdp, input, re)) && (await tookEffect(chosen, before));
+    // Leave the field so a list left open (Carvana) can't swallow the next click.
+    await leave();
+    if (took) ctx.log(`${field.label}: picked suggestion ${position} of ${suggestions.length}`);
+    else ctx.log(`${field.label}: the suggestion list kept changing, so it couldn't be picked`);
+    return took;
   }
   ctx.log(`${field.label}: none of ${suggestions.length} suggestions matched your profile`);
+  await leave();
   return false;
 }
 
@@ -393,13 +421,34 @@ async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: 
     await cdp.sleep(60);
     const current = await cdp.evaluate<string | null>(highlighted);
     if (current !== null && matches(current)) {
-      await cdp.press("Enter");
+      await cdp.pressEnterSafely();
       await cdp.sleep(300);
       return shows();
     }
     await cdp.press("ArrowDown");
   }
   await cdp.click(box); // close it; Escape could close the whole dialog the form lives in
+  return false;
+}
+
+/** Highlights a lookup's suggestion with the arrow keys and picks it with Enter. */
+async function pickByKeyboard(cdp: Cdp, input: string, re: Matcher): Promise<boolean> {
+  await cdp.evaluate(`document.querySelector(${JSON.stringify(input)})?.focus()`);
+  const highlighted = `(() => {
+    const box = document.querySelector(${JSON.stringify(input)});
+    const active = document.getElementById(box?.getAttribute("aria-activedescendant") || "") ||
+      document.querySelector('[role="option"][aria-selected="true"], [role="option"].is-active, [role="option"][data-highlighted]');
+    return active ? active.innerText.trim().replace(/\\s+/g, " ") : null;
+  })()`;
+  for (let step = 0; step < 10; step++) {
+    await cdp.press("ArrowDown");
+    await cdp.sleep(120);
+    const current = await cdp.evaluate<string | null>(highlighted);
+    if (current !== null && re.test(current)) {
+      await cdp.pressEnterSafely();
+      return true;
+    }
+  }
   return false;
 }
 
@@ -465,10 +514,13 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string): Pro
   recognised: number;
   filled: number;
   unknown: string[];
+  pending: string[];
   fields: PageShape["fields"];
 }> {
   const seen = new Set<string>();
   const failed = new Set<string>();
+  /** Questions we recognise but have no profile answer for. */
+  const pending = new Set<string>();
   const fields: PageShape["fields"] = [];
   let recognised = 0;
   let filled = 0;
@@ -492,10 +544,19 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string): Pro
         options: field.control === "select" ? field.options.map((o) => o.text) : undefined,
         matched: question,
       });
+      if (question && !answer && !isAnswered(field, scan.fields)) pending.add(fieldName(field));
       if (!question || !answer || answer.kind === "leave") continue;
       recognised++;
       acted++;
-      if (await applyAnswer(ctx, field, scan.fields, answer)) filled++;
+      let ok = false;
+      try {
+        ok = await applyAnswer(ctx, field, scan.fields, answer);
+      } catch (err) {
+        // A page that fights one answer (e.g. a covered control) shouldn't end the run.
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+        ctx.log(`${fieldName(field)}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      if (ok) filled++;
       else {
         ctx.log(`Couldn't answer "${fieldName(field)}" from your profile`);
         failed.add(key);
@@ -517,7 +578,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string): Pro
     const known = question !== null && answer !== null;
     if (failed.has(key) ? field.required || !answered : !known && field.required && !answered) unknown.push(fieldName(field));
   }
-  return { recognised, filled, unknown, fields };
+  return { recognised, filled, unknown, pending: [...pending], fields };
 }
 
 /**
@@ -544,7 +605,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       ctx.log(`Page ${page}: results are showing, stopping here`);
       return "results-page";
     }
-    const { recognised, filled, unknown, fields } = await fillPage(ctx, redact);
+    const { recognised, filled, unknown, pending, fields } = await fillPage(ctx, redact);
+    const missing = pending.length ? ` Your profile has no answer for: ${pending.join(", ")}.` : "";
     // Answers can reveal more questions and buttons, so judge the page as it is now.
     scan = await scanPage(ctx.cdp);
     const shape: PageShape = { page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) };
@@ -577,7 +639,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       continue;
     }
     if (advance.disabled && !(await waitForEnabled(ctx.cdp, advance.pqId))) {
-      await ctx.handOff(`"${advance.text}" is still greyed out, so the site wants something else on this page. Fix it, then click Continue.`);
+      await ctx.handOff(`"${advance.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue.`);
       handedOff = scan.signature;
       continue;
     }
@@ -585,7 +647,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     if (await waitForSettledPage(ctx.cdp, scan.signature)) {
       page++;
     } else {
-      await ctx.handOff("The site didn't move on. Fix anything it highlighted, then click Continue.");
+      await ctx.handOff(`The site didn't move on.${missing} Fix anything it highlighted, then click Continue.`);
       handedOff = scan.signature;
     }
   }

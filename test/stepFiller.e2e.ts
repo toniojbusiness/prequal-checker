@@ -299,6 +299,38 @@ app.whenReady().then(async () => {
     assert.deepEqual(handOffs, []);
   });
 
+  await check("picks from a constantly redrawn lookup by keyboard without submitting the form (Barclays)", async () => {
+    // Barclays (observed live): the suggestion list redraws so often a click can't land, and the
+    // whole application is one <form>, where an unhandled Enter would submit it.
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <form id="f" action="javascript:void(0)">
+        <label for="a">Address line 1</label><input id="a" role="combobox" aria-autocomplete="list" aria-controls="list" required>
+        <div id="list" role="listbox"></div>
+        <button type="submit">Submit</button>
+      </form>
+      <script>
+        window.submitted = false;
+        f.addEventListener("submit", () => { window.submitted = true; });
+        let active = -1, items = [];
+        const draw = () => {
+          list.innerHTML = items.map((t, i) => '<div role="option" id="s' + i + '" aria-selected="' + (i === active) + '">' + t + '</div>').join("");
+          a.setAttribute("aria-activedescendant", active >= 0 ? "s" + active : "");
+        };
+        a.addEventListener("keyup", (e) => {
+          if (e.key.length === 1 || e.key === "Backspace") { items = a.value.length < 3 ? [] : [a.value + ", Portland, OR, USA", a.value + ", Seattle, WA, USA"]; active = -1; }
+        });
+        setInterval(draw, 40); // redraw constantly: elements never survive long enough to click
+        a.addEventListener("keydown", (e) => {
+          if (e.key === "ArrowDown") { active = Math.min(active + 1, items.length - 1); draw(); }
+          if (e.key === "Enter" && active >= 0) { a.value = items[active]; items = []; active = -1; draw(); window.picked = a.value; } // no preventDefault, like a careless widget
+        });
+      </script>`));
+    handOffs.length = 0;
+    assert.equal(await fillSteps({ ...ctx, profile: { ...testProfile, addressLine2: "" } }, RULES), "final-step");
+    assert.equal(await cdp.evaluate<string>("window.picked"), "1 Main St, Seattle, WA, USA");
+    assert.equal(await cdp.evaluate<boolean>("window.submitted"), false);
+  });
+
   const site = { name: "Test bank", softPullPhrases: ["no harm to your credit score"] } as Adapter;
   await check("waits for a disclosure that renders after load", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<div id="root"></div>
