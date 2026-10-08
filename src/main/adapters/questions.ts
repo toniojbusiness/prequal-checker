@@ -462,6 +462,16 @@ export const QUESTIONS: Question[] = [
   { id: "phoneAreaCode", ask: [/area code/], controls: TEXT, answer: (p) => text(p.phone.slice(0, 3)) },
   { id: "phonePrefix", ask: [/phone.*\b(first|middle) (3|three)\b/, /phone.*\b(prefix|exchange)\b/], controls: TEXT, answer: (p) => text(p.phone.slice(3, 6)) },
   { id: "phoneLineNumber", ask: [/phone.*\b(last|final) (4|four)\b/, /phone.*\bline number\b/], controls: TEXT, answer: (p) => text(p.phone.slice(6)) },
+  // The dialing code chosen beside a phone box (Urban Outfitters' "Country Code"): the profile's
+  // number is a US one, so +1, named as the US or alone. Not Canada's or another +1 country's.
+  {
+    id: "phoneCountryCode",
+    ask: [/country.?code/, /calling code/, /dial(l?ing)? code/],
+    controls: CHOICE,
+    answer: () => choice({
+      test: (o) => /\+\s?1(?![\d-])/.test(o) && !/[a-z]{2,}/i.test(o.replace(/\b(us|usa|u\.s\.(a\.)?|united states( of america)?)\b/gi, "")),
+    }),
+  },
   { id: "phone", ask: [/phone/, /mobile/, /\btel\b/, /\bcell\b/], controls: TEXT, answer: (p) => text(p.phone) },
   // Home, cell or business: the profile doesn't say which kind of number it holds.
   {

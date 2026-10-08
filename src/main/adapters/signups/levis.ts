@@ -1,0 +1,49 @@
+import { handOffIfBlocked } from "../guards";
+import { clickButton, fillSteps } from "../stepFiller";
+import type { SignupAdapter } from "../types";
+
+/**
+ * A Levi's account is a free Red Tab membership, on Levi's Auth0 sign-in (auth.levi.com). The
+ * login page's "Join Now" link opens the sign-up: an email page, whose "Continue" emails a
+ * 6-digit code (/u/email-identifier/challenge), then the step that sets up the account. Every
+ * one of these buttons says "Continue", so the email step is done here and only the step after
+ * the code goes to fillSteps, where "Continue" is the create button. Continuing agrees to the
+ * terms by the click itself; the "New subscribers get 15% off" email box is left as it is.
+ */
+export const levis: SignupAdapter = {
+  kind: "signup",
+  id: "levis-signup",
+  name: "Levi's",
+  startUrl: "https://www.levi.com/US/en_US/login",
+  allowedDomains: ["levi.com"],
+  async fill(ctx) {
+    const { cdp } = ctx;
+    // The link carries the sign-in's state; following it is what a click on it does.
+    await cdp.waitFor('a[href*="/u/signup"]', 30_000);
+    await cdp.goto(await cdp.evaluate<string>(`document.querySelector('a[href*="/u/signup"]').href`));
+    await cdp.waitFor('input[name="email"]', 30_000);
+    await cdp.fill('input[name="email"]', ctx.profile.email);
+    await clickButton(cdp, /^continue$/i);
+    await cdp.sleep(1500);
+    await handOffIfBlocked(ctx);
+    const leftEmailStep = `!location.pathname.startsWith("/u/signup/identifier")`;
+    try {
+      await cdp.waitUntil(leftEmailStep, 20_000, "the step after the email");
+    } catch {
+      await ctx.handOff("Levi's didn't move on from its email step. Fix anything it highlighted and click Continue in the panel, then click Continue here.");
+      await cdp.waitUntil(leftEmailStep, 5_000, "the step after the email");
+    }
+    // The code Levi's emailed is the user's to enter.
+    const onCodeStep = `location.pathname.startsWith("/u/email-identifier")`;
+    while (await cdp.evaluate<boolean>(onCodeStep)) {
+      await ctx.handOff("Levi's emailed you a verification code. Enter it in the panel and click its Continue, then click Continue here.");
+      await cdp.waitUntil(`!(${onCodeStep})`, 10_000).catch(() => undefined);
+    }
+    // A known email ends up on Auth0's sign-in pages instead, which are never filled.
+    if (await cdp.evaluate<boolean>(`location.pathname.startsWith("/u/login")`)) {
+      ctx.log("Levi's already has an account for this email, so there is nothing to create");
+      return "existing-account";
+    }
+    return fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, maxSteps: 2 });
+  },
+};

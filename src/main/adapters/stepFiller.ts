@@ -49,6 +49,14 @@ export const DEFAULT_RESULTS_PAGE = /congratulations|(?<!\bif )you(['’]| a)re 
  */
 const EXISTING_ACCOUNT = /\bsign in to your account\b|\bwelcome back\b|\baccount (with (this|that) e-?mail( address)? )?already exists\b|\be-?mail( address)? is already (registered|in use|taken)\b|\balready (have|has) an? (\w+ )?account with (this|that)\b/i;
 
+/**
+ * Sign-ups only: the site's reply to a Next click that says the email has an account already
+ * (Urban Outfitters: "Looks like you already have an account!", Free People: "It looks like you
+ * already have an account with us!"). Never the "Already have an account?" link of a create form,
+ * nor the "Sign in to your account" one some show beside it.
+ */
+const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) e-?mail( address)? )?already exists\b|\be-?mail( address)? is already (registered|in use|taken)\b/i;
+
 export interface PageField extends FieldInfo {
   pqId: string;
   /** Element to click for radios and checkboxes (the label when the input itself is hidden). */
@@ -146,10 +154,12 @@ const SCAN = `(() => {
   const skipTypes = ["hidden", "submit", "button", "reset", "image", "file"];
   // An open modal dialog is all the user can reach, so only its fields and buttons count
   // (Sephora's sign-up opens over a page with a newsletter box of its own). Not an empty or
-  // hidden one: Citi keeps a 1x1 aria-hidden "dialog" as a focus trap on every page.
+  // hidden one: Citi keeps a 1x1 aria-hidden "dialog" as a focus trap on every page. Nor one
+  // parked off screen: H&M's cookie settings panel waits beside the page until it slides in.
+  const onScreen = r => r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
   const modal = deepAll("dialog, [aria-modal=true]")
     .filter(el => (el.matches(":modal") || el.getAttribute("aria-modal") === "true") && shown(el)
-      && !el.closest("[aria-hidden=true]")
+      && !el.closest("[aria-hidden=true]") && onScreen(el.getBoundingClientRect())
       && el.getBoundingClientRect().width >= 50 && el.getBoundingClientRect().height >= 50
       && deepAll("input, select, textarea, button, [role=button], [role=combobox]", el).some(shown))
     .at(-1);
@@ -247,8 +257,9 @@ const SCAN = `(() => {
   for (const f of fields) delete f.el;
 
   const buttons = deepAll("button, [role=button], input[type=submit], input[type=button]")
-    // A dropdown is a field, and its text is the answer chosen.
-    .filter(el => shown(el) && !isDropdown(el) && reachable(el))
+    // A dropdown is a field, and its text is the answer chosen. Not a see-through one: Levi's
+    // sign-up keeps an invisible "Continue" at the top of its form, for the Enter key.
+    .filter(el => shown(el) && getComputedStyle(el).opacity !== "0" && !isDropdown(el) && reachable(el))
     .map(el => ({
       pqId: tag(el),
       // Web-component buttons (Chase's) repeat their text for screen readers: "Find my offers Find my offers".
@@ -258,7 +269,7 @@ const SCAN = `(() => {
   const signature = location.pathname + "#" + fields.map(f => f.control + ":" + f.haystack).join("||");
   // An open dialog is what the user sees: the page behind it (Carvana's Financing page, whose
   // copy says "you're pre-qualified!") doesn't tell where the form is.
-  const dialog = deepAll('dialog[open], [role=dialog], [aria-modal=true]').filter(shown).at(-1);
+  const dialog = deepAll('dialog[open], [role=dialog], [aria-modal=true]').filter(el => shown(el) && onScreen(el.getBoundingClientRect())).at(-1);
   // No body yet while a navigation is replacing the page (U.S. Bank's card page opening its application).
   const text = dialog ? dialog.innerText : document.body?.innerText ?? "";
   return { url: location.origin + location.pathname, fields, buttons, text, signature };
@@ -1049,6 +1060,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       await waitForPreviousStepGone(ctx.cdp, scan);
       page++;
     } else {
+      // A sign-up form can answer its own Next with "Looks like you already have an account!"
+      // and stay put (Urban Outfitters'): the form's buttons still show, so only now does it count.
+      if (rules.signUp && EXISTING_ACCOUNT_REPLY.test((await scanPage(ctx.cdp)).text)) {
+        ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
+        return "existing-account";
+      }
       await handOff(`The site didn't move on.${missing} Fix anything it highlighted, then click Continue in the sidebar.`);
       handedOff = scan.signature;
     }
