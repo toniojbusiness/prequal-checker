@@ -100,7 +100,8 @@ const SCAN = `(() => {
   const isNative = el => el.matches("input, select, textarea");
   const labelEl = el => (el.id && el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]')) || el.closest("label");
   // A button that opens a listbox is a dropdown (the ARIA "select-only combobox", e.g. Chase's).
-  const isDropdown = el => (el.getAttribute("role") === "combobox" && !isNative(el)) || (el.tagName === "BUTTON" && el.getAttribute("aria-haspopup") === "listbox");
+  // Truist's are <input type="button" role="combobox">, showing the choice as their value.
+  const isDropdown = el => (el.getAttribute("role") === "combobox" && (!isNative(el) || el.type === "button")) || (el.tagName === "BUTTON" && el.getAttribute("aria-haspopup") === "listbox");
   // A dropdown can list its own value display among the elements naming it (Wells Fargo's names
   // its label and the chosen state): inside the dropdown, only <label> elements label it.
   const labelledBy = el => {
@@ -112,7 +113,8 @@ const SCAN = `(() => {
     // An ARIA radio/checkbox is labelled by its own text; a custom dropdown's text is its value.
     const ownText = isNative(el) || isDropdown(el) ? "" : textOf(el);
     const parts = [ownText, textOf(labelEl(el)), el.getAttribute("aria-label") || "", labelledBy(el)];
-    return [...new Set(parts.filter(Boolean))].join(" ").trim();
+    // Truist's street box has no label element, only aria-placeholder="Street".
+    return [...new Set(parts.filter(Boolean))].join(" ").trim() || (el.getAttribute("aria-placeholder") || "").trim();
   };
   const controlOf = el => {
     const role = el.getAttribute("role");
@@ -125,7 +127,7 @@ const SCAN = `(() => {
   // Toggle buttons in a radiogroup (Carvana's "simple-select" tiles) behave as radios.
   const all = deepAll("input, select, textarea, [role=radio], [role=checkbox], [role=switch], [role=combobox]:not(input), button[aria-haspopup=listbox], [role=radiogroup] [aria-pressed]")
     // Only inputs: a <button> can be a dropdown or an ARIA radio, whatever its type.
-    .filter(el => !(el.tagName === "INPUT" && skipTypes.includes(el.type)) && !el.disabled && el.getAttribute("aria-disabled") !== "true")
+    .filter(el => !(el.tagName === "INPUT" && skipTypes.includes(el.type) && !isDropdown(el)) && !el.disabled && el.getAttribute("aria-disabled") !== "true")
     // An ARIA widget wrapping a native input is the same control. A hidden input inside only
     // carries its value to the form (Wells Fargo's consent checkbox): the widget is the control.
     .filter(el => isNative(el) || !el.querySelector("input:not([type=hidden])"));
@@ -145,8 +147,9 @@ const SCAN = `(() => {
       label: labelOf(el),
       group: control !== "radio" ? "" : (isNative(el) && el.name) ? "name:" + el.name : "grp:" + tag(groupEl || el.parentElement),
       name: el.name || el.id || "",
-      combobox: isNative(el) && (el.getAttribute("role") === "combobox" || el.hasAttribute("aria-autocomplete") || el.hasAttribute("list")),
-      custom: control === "select" && !isNative(el),
+      // Google's Places lookup (Truist's street) marks its box only with the class it adds.
+      combobox: isNative(el) && !isDropdown(el) && (el.getAttribute("role") === "combobox" || el.hasAttribute("aria-autocomplete") || el.hasAttribute("list") || el.classList.contains("pac-target-input")),
+      custom: control === "select" && el.tagName !== "SELECT",
       // A custom dropdown shows its choice as text; a placeholder, prompt ("Choose One") or its own label means unanswered.
       value: isNative(el) ? (toggle ? "" : el.value)
         : control === "select" && !el.matches('[class*="placeholder" i]') && !el.querySelector('[class*="placeholder" i]') ? textOf(el).replace(labelOf(el), "").trim().replace(/^(choose|select|please select)( one| an? option)?\\W*$/i, "") : "",
@@ -567,13 +570,28 @@ async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: 
       options = await cdp.evaluate(listOptions);
     }
   }
+  /**
+   * Closes the list again by clicking its box, as a person would; Escape could close the whole
+   * dialog the form lives in. An open list can lay a transparent backdrop over the page (Angular
+   * CDK's, on Truist's) that covers the box: a click on the backdrop is what closes it then.
+   */
+  const close = async () => {
+    try {
+      await cdp.click(box);
+    } catch (err) {
+      if (!(err instanceof Error && /off screen or covered/.test(err.message))) throw err;
+      const closed = await cdp.evaluate<boolean>(`(el => { el?.click(); return !!el; })(${query(".cdk-overlay-backdrop-showing")})`);
+      if (!closed) throw err;
+    }
+  };
   const option = options.find((o) => matches(o.text));
   if (!option) {
     ctx.log(`${field.label}: no option fits your profile (options: ${options.map((o) => `"${o.text}"`).join(", ") || "none appeared"})`);
-    await cdp.click(box); // close it again
+    await close();
     return false;
   }
-  const shows = async () => (await cdp.evaluate<string>(`${query(box)}?.innerText ?? ""`)).includes(option.text);
+  // An <input type="button"> dropdown (Truist's) shows its choice as its value.
+  const shows = async () => (await cdp.evaluate<string>(`(el => el ? (el.tagName === "INPUT" ? el.value : el.innerText) : "")(${query(box)})`)).includes(option.text);
   await cdp.click(sel(option.pqId));
   await cdp.sleep(300);
   if (await shows()) return true;
@@ -597,7 +615,7 @@ async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: 
     }
     await cdp.press("ArrowDown");
   }
-  await cdp.click(box); // close it; Escape could close the whole dialog the form lives in
+  await close();
   return false;
 }
 

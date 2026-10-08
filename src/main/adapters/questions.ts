@@ -217,10 +217,12 @@ export const QUESTIONS: Question[] = [
     id: "creditReportConsent",
     // Wells Fargo: "I authorize Wells Fargo Bank, N.A. to conduct a "soft pull" of my credit report".
     // Regions: "... Regions may obtain certain information from your personal credit report".
+    // Truist: "I agree to check for available offers without impacting my credit score."
     ask: [
       /authori[sz]e .{0,40}\b(obtain|pull|get|access|request|review|conduct)\b.{0,30}\b(credit|consumer) (report|file|history)/,
       /consent to .{0,40}\b(credit|consumer) (report|check|inquiry)/,
       /\bmay (obtain|pull|review|access)\b.{0,50}\b(your|my) (personal )?(credit|consumer) (report|file)/,
+      /\b(agree|consent) to (check|look|search) for .{0,30}\boffers?\b.{0,40}\bcredit\b/,
     ],
     controls: CHECKBOX,
     answer: () => null,
