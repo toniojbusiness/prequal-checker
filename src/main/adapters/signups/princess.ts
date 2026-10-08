@@ -1,0 +1,20 @@
+import { fillSteps } from "../stepFiller";
+import type { SignupAdapter } from "../types";
+
+/**
+ * Princess's "Create an account" is one page (login details, profile with title and birthday,
+ * address, phones, whether you have cruised before, offers by email), ending in CREATE ACCOUNT.
+ */
+export const princess: SignupAdapter = {
+  kind: "signup",
+  id: "princess-signup",
+  name: "Princess Cruises",
+  // /my-princess/register/ redirects here.
+  startUrl: "https://www.princess.com/my-princess/create-account/",
+  allowedDomains: ["princess.com"],
+  async fill(ctx) {
+    await ctx.cdp.waitFor('input[name="contactEmail"]', 30_000);
+    // One page, so there is never a button to advance with.
+    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });
+  },
+};

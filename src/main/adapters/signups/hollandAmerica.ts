@@ -1,0 +1,22 @@
+import { fillSteps } from "../stepFiller";
+import type { SignupAdapter } from "../types";
+import { rejectCookies } from "./cookieBanner";
+
+/**
+ * Holland America's sign-in page links "Create An Account" (REGISTER) to one registration
+ * page: name, an optional booking number, birthday, country, ZIP, email and password, and an
+ * email offers box, ending in SUBMIT. No booking is needed.
+ */
+export const hollandAmerica: SignupAdapter = {
+  kind: "signup",
+  id: "holland-america-signup",
+  name: "Holland America Line",
+  startUrl: "https://www.hollandamerica.com/en/us/plan-a-cruise/post-booking/registration",
+  allowedDomains: ["hollandamerica.com"],
+  async fill(ctx) {
+    await rejectCookies(ctx.cdp);
+    await ctx.cdp.waitFor('input[name="firstName"]', 30_000);
+    // One page, so there is never a button to advance with.
+    return fillSteps(ctx, { next: /(?!)/, submit: /^submit$/i, signUp: true, maxSteps: 2 });
+  },
+};

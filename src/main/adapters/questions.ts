@@ -25,8 +25,11 @@ export interface FieldInfo {
 export type Matcher = Pick<RegExp, "test">;
 
 export type Answer =
-  /** Type this. `pick` ranks suggestions if the field turns out to be a lookup. */
-  | { kind: "text"; text: string; pick?: Matcher[] }
+  /**
+   * Type this. `pick` ranks suggestions if the field turns out to be a lookup; `also` are other
+   * spellings to type into a lookup that offers nothing for `text` (Costa lists "USA").
+   */
+  | { kind: "text"; text: string; pick?: Matcher[]; also?: string[] }
   /** Choose the select option or radio whose text matches. */
   | { kind: "choice"; option: Matcher }
   /** Tick this checkbox. */
@@ -49,7 +52,7 @@ const TEXT_OR_CHOICE: Control[] = ["text", "select", "radio"];
 const CHECKBOX: Control[] = ["checkbox"];
 const ANY: Control[] = ["text", "select", "radio", "checkbox"];
 
-const text = (t: string, pick?: Matcher[]): Answer => ({ kind: "text", text: t, pick });
+const text = (t: string, pick?: Matcher[], also?: string[]): Answer => ({ kind: "text", text: t, pick, ...(also ? { also } : {}) });
 const choice = (option: Matcher): Answer => ({ kind: "choice", option });
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -182,6 +185,9 @@ function addressSuggestionRanking(street: string, city: string, state: string, z
   // Best first: naming our state or ZIP, then naming none; the city right after the street first.
   return [ranked(right, true), ranked(anywhere, true), ranked(right, false), ranked(anywhere, false)];
 }
+
+/** The United States as a country list names it. Not "US Minor Outlying Islands" or "U.S. Virgin Islands". */
+const US_COUNTRY = /^(the )?(united states( of america)?|usa?|u\.s\.(a\.)?)( \((us|usa)\))?( \+1)?$/i;
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
@@ -466,7 +472,8 @@ export const QUESTIONS: Question[] = [
   },
   {
     id: "birthDay",
-    ask: [/bday-day/, /\bbirth(day|date)? day\b/, /\bday of birth\b/, /^(day|dd)\b.*\b(birth|dob)/, /\b(birth|dob)[ _-]day\b/, /\bdob_?day\b/, /^day\s*(\||$).*birth/, /birth(day|[\s_]?date)?[\s_\-[\]]+day\b/],
+    // Holland America's day box says only "Birth Date", but its placeholder (last in the haystack) is "DD".
+    ask: [/bday-day/, /\bbirth(day|date)? day\b/, /\bday of birth\b/, /^(day|dd)\b.*\b(birth|dob)/, /\b(birth|dob)[ _-]day\b/, /\bdob_?day\b/, /^day\s*(\||$).*birth/, /birth(day|[\s_]?date)?[\s_\-[\]]+day\b/, /\b(birth|dob).*\| dd$/],
     controls: TEXT_OR_CHOICE,
     answer: (p, f) => {
       const day = Number(p.dateOfBirth.slice(8, 10));
@@ -529,6 +536,18 @@ export const QUESTIONS: Question[] = [
   },
   // A number split into boxes (Upgrade: "Primary Phone Number area code", "... first 3
   // digits", "... last 4 digits"): each box gets its part. Before "phone".
+  // The country calling code before the number: the profile's number is a US one. Only Costa's
+  // react-select lookup so far, labelled just "Prefix" and listing "USA (001)" (elsewhere a bare
+  // "Prefix" can be a name prefix, and other sites' "Country code" waits for the user).
+  {
+    id: "phoneCountryCode",
+    ask: [/^prefix \| react-select/],
+    controls: TEXT_OR_CHOICE,
+    answer: (_p, f) => {
+      const us = /^(\+?1|001|(the )?(united states( of america)?|usa?|u\.s\.(a\.)?) ?\((\+?1|001)\)|\+?1 ?\(?(united states|usa?)\)?)$/i;
+      return f.control === "text" ? text("United States", [us], ["USA"]) : choice(us);
+    },
+  },
   { id: "phoneAreaCode", ask: [/area code/], controls: TEXT, answer: (p) => text(p.phone.slice(0, 3)) },
   { id: "phonePrefix", ask: [/phone.*\b(first|middle) (3|three)\b/, /phone.*\b(prefix|exchange)\b/], controls: TEXT, answer: (p) => text(p.phone.slice(3, 6)) },
   { id: "phoneLineNumber", ask: [/phone.*\b(last|final) (4|four)\b/, /phone.*\bline number\b/], controls: TEXT, answer: (p) => text(p.phone.slice(6)) },
@@ -598,10 +617,10 @@ export const QUESTIONS: Question[] = [
     id: "country",
     // Nor a phone number's country code, nor a "country and language" for marketing (Sephora's).
     ask: [/^(?!.*(citizen|national|birth|born|passport|issu|another|other country|code|language)).*\bcountry\b/],
-    controls: CHOICE,
-    // Not "US Minor Outlying Islands" or "U.S. Virgin Islands".
-    // Zumiez's phone country list reads "United States +1".
-    answer: () => choice(/^(the )?(united states( of america)?|usa?|u\.s\.(a\.)?)( \((us|usa)\))?( \+1)?$/i),
+    // Not "US Minor Outlying Islands" or "U.S. Virgin Islands"; Zumiez's phone country list reads
+    // "United States +1". Also a lookup box (Costa's react-select "Country of residence").
+    controls: TEXT_OR_CHOICE,
+    answer: (_p, f) => (f.control === "text" ? text("United States", [US_COUNTRY], ["USA"]) : choice(US_COUNTRY)),
   },
 
   // Money and work
