@@ -10,7 +10,7 @@
     <aside class="sidebar">
       <header class="brand">
         <h1>Prequal Checker</h1>
-        <p>Soft-pull prequalification, filled from your profile</p>
+        <p>Prequal checks and sign-ups, filled from your profile</p>
       </header>
 
       <section class="card" id="profile-card">
@@ -34,7 +34,12 @@
           <h2>Sites</h2>
           <button class="link danger" id="stop" type="button" hidden>Stop</button>
         </div>
-        <ul id="sites" class="sites"></ul>
+        <div class="tabs" role="tablist" aria-label="Kind of site">
+          <button class="tab" id="tab-prequal" type="button" role="tab" aria-selected="true" aria-controls="sites">Prequalification</button>
+          <button class="tab" id="tab-signup" type="button" role="tab" aria-selected="false" aria-controls="sites">Sign-ups</button>
+        </div>
+        <input class="filter" id="site-filter" type="search" placeholder="Filter sites" aria-label="Filter sites" autocomplete="off" />
+        <ul id="sites" class="sites" role="tabpanel"></ul>
       </section>
 
       <section class="card log-card">

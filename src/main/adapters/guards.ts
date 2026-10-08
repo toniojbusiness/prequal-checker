@@ -3,6 +3,7 @@ import type { Adapter, AdapterContext } from "./types";
 
 /** Waits for the soft-pull disclosure; sites often render their content a moment after loading. */
 export async function requireSoftPullDisclosure(cdp: Cdp, adapter: Adapter, timeoutMs = 20_000): Promise<void> {
+  if (adapter.kind === "signup") return; // a sign-up makes no credit check
   const phrases = JSON.stringify(adapter.softPullPhrases.map((p) => p.toLowerCase()));
   try {
     await cdp.waitUntil(`(t => ${phrases}.some(p => t.includes(p)))((document.body?.innerText ?? "").toLowerCase())`, timeoutMs, "the soft-pull disclosure");

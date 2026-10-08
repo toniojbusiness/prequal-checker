@@ -66,9 +66,11 @@ export type ProfileInput = Omit<Profile, "ssn"> & { ssn: string };
 export interface SiteInfo {
   id: string;
   name: string;
+  /** A soft-pull prequalification, or a site account sign-up. */
+  kind: "prequal" | "signup";
 }
 
-export type RunState = "idle" | "running" | "needs-user" | "ready-to-submit" | "results" | "stopped" | "failed" | "cancelled";
+export type RunState = "idle" | "running" | "needs-user" | "ready-to-submit" | "results" | "submitted" | "stopped" | "failed" | "cancelled";
 
 export interface RunStatus {
   siteId: string;

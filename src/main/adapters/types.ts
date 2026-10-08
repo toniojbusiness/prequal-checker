@@ -10,14 +10,24 @@ export interface AdapterContext {
   handOff(reason: string): Promise<void>;
   /** Saves a page's structure (never its values) for building test fixtures. */
   recordPage?(shape: PageShape): void;
+  /**
+   * Sign-up sites only: whether the run may click the button that creates the account. Off in
+   * test runs, which stop on that button instead. Prequalification runs never submit.
+   */
+  allowSubmit?: boolean;
 }
 
-export interface Adapter {
+interface BaseAdapter {
   id: string;
   name: string;
   startUrl: string;
   /** Registrable domains the site panel may navigate within, e.g. "capitalone.com". */
   allowedDomains: string[];
+}
+
+/** A soft-pull prequalification: filled up to its final step, which the user submits. */
+export interface PrequalAdapter extends BaseAdapter {
+  kind?: "prequal";
   /**
    * Phrases the site must show before anything is filled, proving the check is a soft pull.
    * Matching is case-insensitive; any one phrase is enough.
@@ -26,3 +36,14 @@ export interface Adapter {
   /** Fills the form and stops on the final review step. Must never submit. */
   fill(ctx: AdapterContext): Promise<FillOutcome>;
 }
+
+/**
+ * A site account sign-up: filled from the profile, with the saved account password, and
+ * submitted once every question the site requires is answered (see StepRules.signUp).
+ */
+export interface SignupAdapter extends BaseAdapter {
+  kind: "signup";
+  fill(ctx: AdapterContext): Promise<FillOutcome>;
+}
+
+export type Adapter = PrequalAdapter | SignupAdapter;

@@ -14,6 +14,7 @@ const STATE_LABELS: Record<RunState, string> = {
   "needs-user": "Needs you",
   "ready-to-submit": "Ready to submit",
   results: "Results shown",
+  submitted: "Submitted",
   stopped: "Stopped",
   failed: "Failed",
   cancelled: "Stopped",
@@ -246,6 +247,7 @@ function cleanIpcError(err: unknown): string {
 
 let sites: SiteInfo[] = [];
 const states = new Map<string, RunState>();
+let kind: SiteInfo["kind"] = "prequal";
 
 function isBusy(): boolean {
   return [...states.values()].some((s) => s === "running" || s === "needs-user");
@@ -253,8 +255,18 @@ function isBusy(): boolean {
 
 function renderSites(): void {
   const busy = isBusy();
+  for (const tab of ["prequal", "signup"] as const) {
+    const count = sites.filter((s) => s.kind === tab).length;
+    const button = $(`tab-${tab}`);
+    button.setAttribute("aria-selected", String(tab === kind));
+    button.replaceChildren(tab === "prequal" ? "Prequalification" : "Sign-ups", h("span", { className: "tab-count", textContent: String(count) }));
+  }
+  const filter = ($("site-filter") as HTMLInputElement).value.trim().toLowerCase();
+  const shown = sites.filter((s) => s.kind === kind && s.name.toLowerCase().includes(filter));
+  const empty = h("li", { className: "sites-empty", textContent: filter ? "No sites match." : "No sites yet." });
   $("sites").replaceChildren(
-    ...sites.map((site) => {
+    ...(shown.length ? [] : [empty]),
+    ...shown.map((site) => {
       const state = states.get(site.id) ?? "idle";
       const active = state === "running" || state === "needs-user";
       const label = active ? "Running" : state === "idle" ? "Run" : "Run again";
@@ -299,6 +311,13 @@ async function init(): Promise<void> {
   $("profile-edit").addEventListener("click", openForm);
   $("handoff-continue").addEventListener("click", () => api.resume());
   $("stop").addEventListener("click", () => api.cancel());
+  for (const tab of ["prequal", "signup"] as const) {
+    $(`tab-${tab}`).addEventListener("click", () => {
+      kind = tab;
+      renderSites();
+    });
+  }
+  $("site-filter").addEventListener("input", renderSites);
   $("log").append(h("li", { className: "log-empty", textContent: "Nothing yet." }));
   api.onStatus(onStatus);
   [profile, sites] = await Promise.all([api.getProfile(), api.listSites()]);

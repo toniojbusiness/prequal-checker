@@ -696,6 +696,62 @@ app.whenReady().then(async () => {
     assert.deepEqual(shapes.at(-1)?.fields.map((f) => f.label), ["State"]);
   });
 
+  const SIGNUP_FORM = `
+    <h1>Create an account</h1>
+    <form id="f" action="javascript:void(0)">
+      <label for="fn">First name</label><input id="fn" name="firstName" required>
+      <label for="ln">Last name</label><input id="ln" name="lastName" required>
+      <label for="em">Email address</label><input id="em" name="email" type="email" required>
+      <label for="pw">Create a password</label><input id="pw" name="password" type="password" required>
+      <label for="pw2">Confirm password</label><input id="pw2" name="confirmPassword" type="password" required>
+      <label><input type="checkbox" id="offers" name="offers"> Email me special offers</label>
+      <label><input type="checkbox" id="texts" name="sms"> I agree to receive calls and text messages at the number provided</label>
+      <label><input type="checkbox" id="terms" name="terms" required> I agree to the Terms of Use and Privacy Policy</label>
+      <button id="create">Create Account</button>
+    </form>
+    <script>window.created = 0; f.addEventListener("submit", () => { window.created++; document.body.innerHTML = "<p>Welcome! Check your email.</p>"; });</script>`;
+  const SIGNUP_RULES: StepRules = { next: /(?!)/, submit: /^create (an )?account$/i, signUp: true };
+  const signupProfile = { ...testProfile, accountPassword: "correct horse battery" };
+
+  await check("creates a sign-up's account once it is filled: terms agreed, optional consents left alone", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+    // Read the form as it is just before the click that creates the account.
+    await cdp.evaluate(`f.addEventListener("submit", () => { window.sent = { fn: fn.value, em: em.value, pw: pw.value, pw2: pw2.value, offers: offers.checked, texts: texts.checked, terms: terms.checked }; }, { capture: true })`);
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+    assert.deepEqual(reasons, []);
+    assert.deepEqual(await cdp.evaluate("({ created: window.created, sent: window.sent })"), {
+      created: 1,
+      sent: { fn: "Zelinda", em: "test@example.com", pw: "correct horse battery", pw2: "correct horse battery", offers: false, texts: false, terms: true },
+    });
+  });
+
+  await check("a sign-up test run stops on the create button, and a prequalification never agrees to terms", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM));
+    const signupCtx = { ...ctx, profile: signupProfile, handOff: async () => {} };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "final-step");
+    assert.deepEqual(await cdp.evaluate("({ created: window.created, terms: terms.checked })"), { created: 0, terms: true });
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM));
+    assert.equal(await fillSteps({ ...signupCtx, allowSubmit: true }, { ...SIGNUP_RULES, signUp: false }), "final-step");
+    assert.deepEqual(await cdp.evaluate("({ created: window.created, terms: terms.checked })"), { created: 0, terms: false });
+  });
+
+  await check("hands a sign-up's required question to the user, then creates the account", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
+      '<button id="create">',
+      '<label for="pet">Favorite pet name</label><input id="pet" name="pet" required><button id="create">',
+    )));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => {
+      reasons.push(reason);
+      await cdp.fill("#pet", "Rex");
+    } };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+    assert.deepEqual(reasons, ["Please fill: Favorite pet name. Then click Continue."]);
+    assert.equal(await cdp.evaluate("window.created"), 1);
+  });
+
   await check("ignores an unrendered CAPTCHA frame but hands off a visible one", async () => {
     // Citi loads a zero-size reCAPTCHA frame on every page for background scoring.
     const page = (style: string) => "data:text/html," + encodeURIComponent(`<p>Form</p><iframe style="${style}" src="data:text/html,recaptcha"></iframe>`);

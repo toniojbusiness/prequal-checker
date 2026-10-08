@@ -80,12 +80,14 @@ const OUTCOME_STATE: Record<FillOutcome, RunState> = {
   "final-step": "ready-to-submit",
   "results-page": "results",
   "unrecognized-page": "stopped",
+  submitted: "submitted",
 };
 
 const OUTCOME_MESSAGE: Record<FillOutcome, string> = {
   "final-step": "Form filled up to the final step. Review it in the panel, and submit it yourself if it looks right.",
   "results-page": "Your results are showing in the panel. Nothing on that page was clicked.",
   "unrecognized-page": "Stopped on a page with no questions I recognise. Take a look in the panel.",
+  submitted: "Sign-up sent. If the site asks for a verification code or shows an error, finish it in the panel.",
 };
 
 /** Validates up front so the caller sees setup errors; progress then streams as status events. */
@@ -137,6 +139,8 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
   const ctx: AdapterContext = {
     cdp,
     profile,
+    // A test run stops on a sign-up's create button rather than making the account.
+    allowSubmit: adapter.kind === "signup" && !testRun,
     log: (message) => status("running", message),
     handOff: async (reason) => {
       status("needs-user", reason);
@@ -193,7 +197,7 @@ function registerIpc(): void {
   });
   ipcMain.handle("sites:list", (event) => {
     fromSidebar(event);
-    return adapters.map(({ id, name }) => ({ id, name }));
+    return adapters.map(({ id, name, kind }) => ({ id, name, kind: kind ?? "prequal" }));
   });
   ipcMain.handle("sites:run", async (event, siteId: string) => {
     fromSidebar(event);
@@ -266,6 +270,8 @@ async function snapshotUi(dir: string): Promise<void> {
   await shot("4-needs-user");
   sendStatus("capital-one", "ready-to-submit", "Form filled. Review it in the panel, and submit it yourself if it looks right.");
   await shot("5-ready");
+  await ui.executeJavaScript(`document.getElementById("tab-signup").click()`);
+  await shot("6-signups");
   console.log(`SNAPSHOTS ${dir}`);
 }
 

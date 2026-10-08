@@ -25,10 +25,16 @@ export interface StepRules {
   account?: RegExp;
   /** Page text that means offers or results are showing. The run stops without touching the page. */
   resultsPage?: RegExp;
+  /**
+   * Sign-up sites only: on the final step, tick required terms-of-service boxes (creating the
+   * account means agreeing to them), leave optional consents (texts, offers) as they are, and
+   * click `submit` once nothing the site requires is left, when ctx.allowSubmit says so.
+   */
+  signUp?: boolean;
   maxSteps?: number;
 }
 
-export type FillOutcome = "final-step" | "results-page" | "unrecognized-page";
+export type FillOutcome = "final-step" | "results-page" | "unrecognized-page" | "submitted";
 
 /** Buttons that mean "sign in or create an account", which only the user should do. */
 const ACCOUNT_WALL = /continue with (google|apple|facebook|microsoft)|sign in with|^(sign|log) ?in$|create (an |your )?account/i;
@@ -684,13 +690,19 @@ function isAnswered(field: PageField, all: PageField[]): boolean {
   return field.control === "checkbox" ? field.checked : field.value !== "";
 }
 
+/** The profile's answer, except that a sign-up agrees to the site's terms, as creating the account does. */
+function planFor(field: PageField, profile: Profile, signUp: boolean): ReturnType<typeof plan> {
+  const planned = plan(field, profile);
+  return signUp && planned.question === "termsAgreement" ? { question: planned.question, answer: { kind: "check" } } : planned;
+}
+
 /**
  * Answers every recognised question on the current page, including ones that
  * appear only after earlier answers (e.g. "Last name" after "First name", or
  * city and ZIP after an address pick), rescanning until nothing new shows up.
  * Unanswerable required questions are judged on the page's final state.
  */
-async function fillPage(ctx: AdapterContext, redact: (s: string) => string): Promise<{
+async function fillPage(ctx: AdapterContext, redact: (s: string) => string, signUp: boolean): Promise<{
   recognised: number;
   filled: number;
   unknown: string[];
@@ -712,7 +724,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string): Pro
       if (seen.has(key)) continue;
       seen.add(key);
       const members = field.group ? scan.fields.filter((f) => f.group === field.group) : [field];
-      const { question, answer } = plan(field, ctx.profile);
+      const { question, answer } = planFor(field, ctx.profile, signUp);
       fields.push({
         control: field.control,
         inputType: field.inputType,
@@ -754,7 +766,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string): Pro
     if (judged.has(key)) continue;
     judged.add(key);
     const answered = isAnswered(field, scan.fields);
-    const { question, answer } = plan(field, ctx.profile);
+    const { question, answer } = planFor(field, ctx.profile, signUp);
     const known = question !== null && answer !== null;
     if (failed.has(key) ? field.required || !answered : !known && field.required && !answered) unknown.push(fieldName(field));
   }
@@ -765,7 +777,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string): Pro
  * Walks a multi-step form: answers recognised questions from the profile,
  * hands unknown required ones to the user, and clicks only `rules.next`
  * buttons. Stops without submitting on the final step (a submit button and
- * no Next), on results or offer pages, and on pages it can't act on.
+ * no Next), on results or offer pages, and on pages it can't act on. Sign-ups
+ * (`rules.signUp`) are the one exception: their final step is submitted.
  */
 export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<FillOutcome> {
   const resultsPage = rules.resultsPage ?? DEFAULT_RESULTS_PAGE;
@@ -788,7 +801,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       ctx.log(`Page ${page}: results are showing, stopping here`);
       return "results-page";
     }
-    const { recognised, filled, unknown, pending, fields } = await fillPage(ctx, redact);
+    const { recognised, filled, unknown, pending, fields } = await fillPage(ctx, redact, !!rules.signUp);
     const missing = pending.length ? ` Your profile has no answer for: ${pending.join(", ")}.` : "";
     // Answers can reveal more questions and buttons, so judge the page as it is now.
     scan = await scanPage(ctx.cdp);
@@ -820,6 +833,25 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     ctx.recordPage?.(shape);
     ctx.log(`Page ${page}: filled ${filled} of ${recognised} recognised question${recognised === 1 ? "" : "s"}`);
 
+    if (final && rules.signUp) {
+      // Only what the site requires goes to the user; optional consents stay as they are.
+      if (unknown.length) {
+        await ctx.handOff(`Please fill: ${unknown.join(", ")}. Then click Continue.`);
+        handedOff = scan.signature;
+        continue; // rescan, then submit once nothing is left
+      }
+      if (!ctx.allowSubmit) return "final-step";
+      const create = scan.buttons.find((b) => rules.submit.test(b.text))!;
+      if (create.disabled && !(await waitForEnabled(ctx.cdp, create.pqId))) {
+        await ctx.handOff(`"${create.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue.`);
+        handedOff = scan.signature;
+        continue;
+      }
+      ctx.log(`Page ${page}: everything is filled, clicking "${create.text}"`);
+      await ctx.cdp.click(sel(create.pqId));
+      await waitForSettledPage(ctx.cdp, scan.signature);
+      return "submitted";
+    }
     if (final) {
       // Questions the profile can't answer go to the user here even when the site doesn't mark
       // them required (Mission Lane marks nothing; Citi greys out submit until its credit report
