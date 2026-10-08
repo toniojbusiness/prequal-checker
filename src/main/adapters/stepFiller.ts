@@ -148,8 +148,9 @@ const SCAN = `(() => {
   const legendOf = el => el.closest("fieldset")?.querySelector(":scope > legend");
   const questionOf = members => {
     const first = members[0].el;
-    const legend = legendOf(first);
-    if (legend) return textOf(legend);
+    // An empty legend says nothing (U.S. Bank's balance transfer question sits beside its fieldset).
+    const legend = textOf(legendOf(first));
+    if (legend) return legend;
     const groupEl = first.closest("[role=radiogroup]");
     const groupLabel = groupEl && (groupEl.getAttribute("aria-label") || byIds(groupEl, groupEl.getAttribute("aria-labelledby")));
     if (groupLabel) return groupLabel;
@@ -195,7 +196,8 @@ const SCAN = `(() => {
       disabled: el.disabled || el.getAttribute("aria-disabled") === "true",
     }));
   const signature = location.pathname + "#" + fields.map(f => f.control + ":" + f.haystack).join("||");
-  return { url: location.origin + location.pathname, fields, buttons, text: document.body.innerText, signature };
+  // No body yet while a navigation is replacing the page (U.S. Bank's card page opening its application).
+  return { url: location.origin + location.pathname, fields, buttons, text: document.body?.innerText ?? "", signature };
 })()`;
 
 export function scanPage(cdp: Cdp): Promise<PageScan> {

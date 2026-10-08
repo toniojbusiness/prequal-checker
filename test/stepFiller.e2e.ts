@@ -10,6 +10,7 @@ import { homeDepot } from "../src/main/adapters/homeDepot";
 import { missionLane } from "../src/main/adapters/missionLane";
 import type { Adapter } from "../src/main/adapters/types";
 import { upgradeLoan } from "../src/main/adapters/upgradeLoan";
+import { usBank } from "../src/main/adapters/usBank";
 import { fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
 import type { AdapterContext } from "../src/main/adapters/types";
 import { Cdp } from "../src/main/cdp";
@@ -436,6 +437,76 @@ app.whenReady().then(async () => {
     const lastShape = shapes.at(-1);
     assert.ok(lastShape?.buttons.includes("Find my offers"), `buttons read as ${JSON.stringify(lastShape?.buttons)}`);
     assert.ok(!lastShape?.buttons.includes("Washington"), "a dropdown's choice was recorded as a button");
+  });
+
+  await check("opens U.S. Bank's pre-approval from the card page, applies manually, and stops at See if you're pre-approved", async () => {
+    // U.S. Bank (recorded live, Oct 2026): the card page's "See if I'm pre-approved" opens the
+    // application, which first offers to prefill by text message; "Apply manually" skips that.
+    // Then "Let's get started" (Save & continue) and "Just a bit more info", whose balance transfer
+    // radios sit in a fieldset with an empty legend, the question in the text beside it, and whose
+    // Occupation list appears once the source of income is chosen.
+    const radios = (name: string) => ["Yes", "No"].map((o, i) =>
+      `<div class="usb--radio-wrapper"><input type="radio" id="${name}Choice${i + 1}" name="${name}" value="${o}" required><div class="usb--radio-label_container"><label for="${name}Choice${i + 1}">${o}</label></div></div>`).join("");
+    const select = (id: string, label: string, options: string[]) =>
+      `<label for="${id}">${label}</label><select id="${id}" name="${id}" required><option value="">${options[0]}</option>${options.slice(1).map((o) => `<option>${o}</option>`).join("")}</select>`;
+    const text = (id: string, label: string, required = true) => `<label for="${id}">${label}</label><input id="${id}" name="${id}"${required ? " required" : ""}>`;
+    await cdp.goto("data:text/html," + encodeURIComponent(`<meta charset="utf-8"><div id="page"></div>
+      <script>
+        const pages = {
+          card: '<h1>U.S. Bank Cash+® Visa Signature® Card</h1><a href="#" role="button" id="apply">Next step: Apply</a>' +
+            '<a href="#" role="button" id="pre">See if I’m pre-approved</a><p>See if you’re pre-approved without affecting your credit</p>',
+          prove: '<h1>Want a quick &amp; secure way to apply?</h1><p>Prefilling won’t affect your credit.</p>${text("phoneNumber", "Mobile number")}${text("ssn", "Last 4 digits of SSN")}' +
+            '<button type="button">Apply manually</button><button type="button" id="verify">Continue to verification</button>',
+          start: '<h1>Let’s get started.</h1><button type="button">Login</button>' +
+            '${text("firstName", "First name")}${text("middleName", "Middle name", false)}${text("lastName", "Last name")}' +
+            '${select("suffix", "Suffix", ["Select suffix", "II", "III", "Jr", "Sr"])}' +
+            '<label for="email">Email</label><input id="email" name="email" type="email" required><label for="phoneNumber">Mobile number</label><input id="phoneNumber" name="phoneNumber" type="tel" required>' +
+            '${text("dateInputDateOfBirth", "Date of birth")}<button type="button">Show<span hidden>Date of birth</span></button>' +
+            '${text("taxNumberInputSsn", "SSN")}<button type="button">Show<span hidden>SSN</span></button>' +
+            '${text("address-collection-input_address1", "Street address")}${text("address-collection-input_address2", "Apt/Unit/Suite", false)}${text("address-collection-input_city", "City")}' +
+            '${select("address-collection-input_state", "State", ["Choose a state", "Virginia", "Washington", "Washington D.C.", "West Virginia"])}' +
+            '${text("address-collection-input_postalCode", "Zip code")}<button type="button" id="save">Save &amp; continue</button>',
+          more: '<h1>Just a bit more info</h1><p>We need a few more details to see if you’re pre-approved.</p>' +
+            '<h2>Housing</h2>${text("housingPayment", "Monthly housing payment")}' +
+            '<div><h2>Country</h2><fieldset role="radiogroup"><legend>Are you a citizen of the United States of America?</legend><div class="usb--radio-list">${radios("usCitizenRadioGroup")}</div></fieldset></div>' +
+            '<h2>Employment &amp; income</h2>${text("totalAnnualIncome", "Total annual income")}' +
+            '${select("sourceOfAnnualIncome", "Source of annual income", ["Select primary source of income", "Full time employment", "Part time employment", "Pension/retirement income", "Self-employed", "Social Security"])}' +
+            '<div id="occ" hidden>${select("occupation", "Occupation", ["Select an occupation", "Accountant", "Engineer", "Information Technology/Software Development", "Other"])}</div>' +
+            '<div><div>Would you like to transfer a balance?</div><div>You can transfer balances* of $100 or more from up to 5 non-U.S. Bank credit cards</div>' +
+            '<fieldset role="radiogroup"><legend class="usb--radio-legend"></legend><div class="usb--radio-list">${radios("btRadioGroup")}</div></fieldset><div>*Fees will apply for balance transfers</div></div>' +
+            '<button type="button">Information</button><button type="button" id="go">See if you’re pre-approved</button>',
+        };
+        window.clicked = [];
+        const show = (name) => {
+          page.innerHTML = pages[name];
+          window.view = name;
+          page.querySelectorAll("button, a").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); clicked.push(b.id || b.innerText); }));
+          if (name === "card") pre.addEventListener("click", () => setTimeout(() => show("prove"), 300));
+          if (name === "prove") page.querySelector("button").addEventListener("click", () => show("start"));
+          if (name === "start") save.addEventListener("click", () => {
+            window.seen = { dob: dateInputDateOfBirth.value, ssn: taxNumberInputSsn.value, state: document.getElementById("address-collection-input_state").value, suffix: suffix.value };
+            show("more");
+          });
+          if (name === "more") sourceOfAnnualIncome.addEventListener("change", () => { occ.hidden = !/employ/i.test(sourceOfAnnualIncome.value); });
+        };
+        show("card");
+      </script>`));
+    await requireSoftPullDisclosure(cdp, usBank);
+    const reasons: string[] = [];
+    const usbCtx = { ...ctx, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await usBank.fill(usbCtx), "final-step");
+    assert.deepEqual(await cdp.evaluate(`({
+      view: window.view, seen: window.seen, clicked: window.clicked,
+      housing: housingPayment.value, us: document.querySelector("[name=usCitizenRadioGroup]:checked")?.value ?? null,
+      income: totalAnnualIncome.value, source: sourceOfAnnualIncome.value, occupation: occupation.value,
+      bt: document.querySelector("[name=btRadioGroup]:checked")?.value ?? null,
+    })`), {
+      view: "more", seen: { dob: "01/15/1990", ssn: "123456789", state: "Washington", suffix: "" },
+      clicked: ["pre", "Apply manually", "save"],
+      housing: "1800", us: "Yes", income: "85000", source: "Full time employment", occupation: "", bt: null,
+    });
+    // A free-text occupation doesn't pick one of the site's categories, and the balance transfer is the user's call.
+    assert.deepEqual(reasons, ["Please fill: Occupation, Would you like to transfer a balance? You can transfer balances* of $100 or more from up to 5 (...). Then click Continue."]);
   });
 
   await check("ignores an unrendered CAPTCHA frame but hands off a visible one", async () => {

@@ -68,7 +68,8 @@ const EMPLOYMENT: Record<EmploymentStatus, RegExp> = {
   // Sites without a self-employed option (Carvana) count it as employed.
   "self-employed": /self.?employed|business owner|own (my|a) business|^(i['’]?m |i am )employed \(full or part/i,
   unemployed: /unemployed|furlough|not (currently )?employed|not working/i,
-  retired: /retired|primary income is fixed|fixed income/i,
+  // U.S. Bank's income sources say "Pension/retirement income".
+  retired: /retire(d|ment)|primary income is fixed|fixed income/i,
   student: /student/i,
   other: /^other/i,
 };
@@ -369,6 +370,13 @@ export const QUESTIONS: Question[] = [
     controls: ["text", "select", "radio"],
     answer: () => null,
   },
+  // U.S. Bank: "Would you like to transfer a balance?" Also a choice for each application.
+  {
+    id: "balanceTransfer",
+    ask: [/transfer (a |your )?balance/, /balance transfer/],
+    controls: CHOICE,
+    answer: () => null,
+  },
   {
     id: "monthlyIncome",
     ask: [/monthly (gross )?income/, /income (per|a|each) month/, /monthly (salary|earnings|pay)/],
@@ -410,7 +418,8 @@ export const QUESTIONS: Question[] = [
   },
   {
     id: "employmentStatus",
-    ask: [/employ/, /work status/, /job status/, /source of income/, /income source/],
+    // U.S. Bank: "Source of annual income".
+    ask: [/employ/, /work status/, /job status/, /source of (\w+ )?income/, /income source/],
     controls: CHOICE,
     answer: (p) => choice(EMPLOYMENT[p.employmentStatus]),
   },
