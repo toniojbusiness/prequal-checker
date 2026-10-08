@@ -133,10 +133,12 @@ const SCAN = `(() => {
   const skipTypes = ["hidden", "submit", "button", "reset", "image", "file"];
   // An open modal dialog is all the user can reach, so only its fields and buttons count
   // (Sephora's sign-up opens over a page with a newsletter box of its own). Not an empty or
-  // hidden one: Citi keeps a 1x1 aria-hidden "dialog" as a focus trap on every page.
+  // hidden one: Citi keeps a 1x1 aria-hidden "dialog" as a focus trap on every page. Nor one
+  // parked off screen: H&M's cookie settings panel waits beside the page until it slides in.
+  const onScreen = r => r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
   const modal = deepAll("dialog, [aria-modal=true]")
     .filter(el => (el.matches(":modal") || el.getAttribute("aria-modal") === "true") && shown(el)
-      && !el.closest("[aria-hidden=true]")
+      && !el.closest("[aria-hidden=true]") && onScreen(el.getBoundingClientRect())
       && el.getBoundingClientRect().width >= 50 && el.getBoundingClientRect().height >= 50
       && deepAll("input, select, textarea, button, [role=button], [role=combobox]", el).some(shown))
     .at(-1);
@@ -244,7 +246,7 @@ const SCAN = `(() => {
   const signature = location.pathname + "#" + fields.map(f => f.control + ":" + f.haystack).join("||");
   // An open dialog is what the user sees: the page behind it (Carvana's Financing page, whose
   // copy says "you're pre-qualified!") doesn't tell where the form is.
-  const dialog = deepAll('dialog[open], [role=dialog], [aria-modal=true]').filter(shown).at(-1);
+  const dialog = deepAll('dialog[open], [role=dialog], [aria-modal=true]').filter(el => shown(el) && onScreen(el.getBoundingClientRect())).at(-1);
   // No body yet while a navigation is replacing the page (U.S. Bank's card page opening its application).
   const text = dialog ? dialog.innerText : document.body?.innerText ?? "";
   return { url: location.origin + location.pathname, fields, buttons, text, signature };
