@@ -183,6 +183,7 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["creditReportConsent", field("checkbox", "I confirm that I am at least 18 years of age (21 in Puerto Rico). I authorize Citi to obtain a credit report on me to determine if I am pre-qualified for any credit card offers. I understand that this will not affect my credit score.")],
   ["creditReportConsent", field("checkbox", "I authorize the bank to pull my consumer report")],
   ["creditReportConsent", field("checkbox", "I consent to a soft credit check")],
+  ["creditReportConsent", field("checkbox", "I authorize Wells Fargo Bank, N.A. to conduct a \"soft pull\" of my credit report to determine if I'm prequalified for an offer. I understand this isn't a credit card application and my credit score will not be affected. required")],
 
   ["termsAgreement", field("checkbox", "I agree to the Terms and Conditions")],
   ["termsAgreement", field("checkbox", "I've read and agree to the above. I confirm that all the info I have given you is true.")],
@@ -358,8 +359,9 @@ test("middle name: initial for MI, full name for Middle name, and 'No middle nam
   assert.deepEqual(plan(field("text", "Middle name"), testProfile).answer, { kind: "leave" });
 });
 
-test("permission to pull a credit report is never ticked for the user (Citi)", () => {
+test("permission to pull a credit report is never ticked for the user (Citi, Wells Fargo)", () => {
   assert.equal(plan(field("checkbox", "I authorize Citi to obtain a credit report on me"), testProfile).answer, null);
+  assert.equal(plan(field("checkbox", "I authorize Wells Fargo Bank, N.A. to conduct a \"soft pull\" of my credit report"), testProfile).answer, null);
 });
 
 test("tenure options read as year ranges", () => {

@@ -10,6 +10,7 @@ import { homeDepot } from "../src/main/adapters/homeDepot";
 import { missionLane } from "../src/main/adapters/missionLane";
 import type { Adapter } from "../src/main/adapters/types";
 import { upgradeLoan } from "../src/main/adapters/upgradeLoan";
+import { wellsFargo } from "../src/main/adapters/wellsFargo";
 import { fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
 import type { AdapterContext } from "../src/main/adapters/types";
 import { Cdp } from "../src/main/cdp";
@@ -436,6 +437,100 @@ app.whenReady().then(async () => {
     const lastShape = shapes.at(-1);
     assert.ok(lastShape?.buttons.includes("Find my offers"), `buttons read as ${JSON.stringify(lastShape?.buttons)}`);
     assert.ok(!lastShape?.buttons.includes("Washington"), "a dropdown's choice was recorded as a button");
+  });
+
+  await check("fills Wells Fargo's one-page form by hand, keeps the typed street when no lookup comes up, and stops at its Continue submit", async () => {
+    // Wells Fargo (observed live): "Are you a Wells Fargo Online customer?" as ARIA radios (No
+    // chosen; Yes swaps in a sign-on, here with its own Continue), the street box marked up as a
+    // lookup that never lists anything, State as a div combobox holding its own label, the last
+    // 4 of the SSN, and the soft pull authorization as an ARIA checkbox wrapping the hidden input
+    // that carries its value. The form's submit says only "Continue" and is greyed out until the
+    // authorization is ticked. This copy starts on Yes, as for a returning online customer.
+    const states = ["Alabama", "Alaska", "Washington", "West Virginia"];
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <p>Check for prequalified credit card offers</p><p>No impact to your credit score</p>
+      <h2>Sign on to prefill the form?</h2>
+      <div role="radiogroup" aria-labelledby="q"><p id="q">Are you a Wells Fargo Online® customer?</p>
+        <div role="radio" id="radio-undefined-existingCustomer" aria-checked="true" tabindex="0">Yes</div>
+        <div role="radio" id="radio-undefined-newCustomer" aria-checked="false" tabindex="-1">No</div>
+      </div>
+      <div id="signon"><label for="user">Username</label><input id="user" name="username">
+        <label for="pw">Password</label><input id="pw" name="password" type="password"><button type="button" onclick="window.signedOn = true">Continue</button></div>
+      <form id="f" action="javascript:void(0)" hidden>
+        <h2>About you</h2>
+        ${[["firstName", "First name", true], ["middleInitial", "Middle initial (optional)", false], ["lastName", "Last name", true]]
+          .map(([n, l, r]) => `<label id="labelfor${n}" for="OffersCustomer.${n}">${l}</label><input id="OffersCustomer.${n}" name="OffersCustomer.${n}" aria-labelledby="labelfor${n}" ${r ? 'aria-required="true" required' : ""}>`).join("")}
+        <label id="labelforA1" for="OffersCustomer.addressLine1">Home/permanent address</label>
+        <input id="OffersCustomer.addressLine1" name="OffersCustomer.addressLine1" autocomplete="address-line1" role="combobox" aria-controls="ul-listbox" aria-haspopup="true" aria-expanded="false" aria-autocomplete="list" aria-labelledby="labelforA1" maxlength="26" aria-required="true" required>
+        <label id="labelforA2" for="OffersCustomer.addressLine2">Address line 2 (optional)</label><input id="OffersCustomer.addressLine2" name="OffersCustomer.addressLine2" aria-labelledby="labelforA2">
+        <label id="labelforCity" for="OffersCustomer.cityName">City</label><input id="OffersCustomer.cityName" name="OffersCustomer.cityName" aria-labelledby="labelforCity" maxlength="18" required>
+        <div data-testid="OffersCustomer.stateCode"><input type="hidden" name="OffersCustomer.stateCode" value="">
+          <div tabindex="0" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-haspopup="listbox" aria-labelledby="BDTHLRIW" id="dropdown-OffersCustomer.stateCode" aria-required="true">
+            <div aria-hidden="true"><label id="BDTHLRIW">State</label></div><div id="chosen"></div>
+          </div>
+          <ul id="st-list" role="listbox" hidden>${states.map((s) => `<li role="option">${s}</li>`).join("")}</ul>
+        </div>
+        <label id="labelforZip" for="OffersCustomer.zipCode">ZIP Code</label><input id="OffersCustomer.zipCode" name="OffersCustomer.zipCode" type="tel" maxlength="5" aria-labelledby="labelforZip" required>
+        <label id="labelforSsn" for="OffersCustomer.socialSecurityNumber">Last 4 digits of Social Security number</label>
+        <input id="OffersCustomer.socialSecurityNumber" name="OffersCustomer.socialSecurityNumber" type="tel" maxlength="4" autocomplete="off" aria-labelledby="labelforSsn" required>
+        <div role="checkbox" tabindex="0" id="checkbox-OffersCustomer.consent" aria-checked="false" aria-labelledby="FDNJSPLY">
+          <div aria-hidden="true" id="FDNJSPLY"><span>I authorize Wells Fargo Bank, N.A. to conduct a "soft pull" of my credit report to determine if I'm prequalified for an offer. I understand this isn't a credit card application and my credit score will not be affected.</span><span hidden>required</span></div>
+          <input type="hidden" name="OffersCustomer.consent" value="false">
+        </div>
+        <button id="customer-info-submit-button" type="submit" disabled>Continue</button>
+      </form>
+      <script>
+        const $ = (id) => document.getElementById(id);
+        const radios = [...document.querySelectorAll("[role=radio]")];
+        radios.forEach((r) => r.addEventListener("click", () => {
+          radios.forEach((o) => o.setAttribute("aria-checked", String(o === r)));
+          const byHand = r.id.endsWith("newCustomer");
+          $("signon").hidden = byHand; $("f").hidden = !byHand;
+        }));
+        const st = $("dropdown-OffersCustomer.stateCode"), list = $("st-list");
+        st.addEventListener("click", () => { list.hidden = !list.hidden; st.setAttribute("aria-expanded", String(!list.hidden)); });
+        list.querySelectorAll("li").forEach((li) => li.addEventListener("click", () => {
+          $("chosen").textContent = li.innerText; document.querySelector("[name='OffersCustomer.stateCode']").value = li.innerText; list.hidden = true; update();
+        }));
+        const consent = $("checkbox-OffersCustomer.consent");
+        consent.addEventListener("click", () => {
+          const on = consent.getAttribute("aria-checked") !== "true";
+          consent.setAttribute("aria-checked", String(on)); consent.querySelector("input").value = String(on); update();
+        });
+        const go = $("customer-info-submit-button");
+        const update = () => { go.disabled = !($("f").checkValidity() && $("chosen").textContent && consent.getAttribute("aria-checked") === "true"); };
+        $("f").addEventListener("input", update);
+        $("f").addEventListener("submit", () => { window.submitted = true; });
+      </script>`));
+    await requireSoftPullDisclosure(cdp, wellsFargo);
+    const reasons: string[] = [];
+    const logs: string[] = [];
+    const wfCtx = {
+      ...ctx,
+      profile: { ...testProfile, accountPassword: "a saved password" },
+      log: (m: string) => { logs.push(m); ctx.log(m); },
+      handOff: async (reason: string) => void reasons.push(reason),
+    };
+    assert.equal(await wellsFargo.fill(wfCtx), "final-step");
+    const value = (name: string) => `document.getElementById("OffersCustomer.${name}").value`;
+    assert.deepEqual(
+      await cdp.evaluate(`({
+        byHand: document.getElementById("radio-undefined-newCustomer").getAttribute("aria-checked"),
+        pw: pw.value, signedOn: !!window.signedOn,
+        fn: ${value("firstName")}, mi: ${value("middleInitial")}, ln: ${value("lastName")}, street: ${value("addressLine1")}, apt: ${value("addressLine2")},
+        city: ${value("cityName")}, state: document.querySelector("[name='OffersCustomer.stateCode']").value, zip: ${value("zipCode")}, ssn: ${value("socialSecurityNumber")},
+        consent: document.querySelector("[name='OffersCustomer.consent']").value, submitted: !!window.submitted,
+      })`),
+      {
+        byHand: "true", pw: "", signedOn: false,
+        fn: "Zelinda", mi: "", ln: "Quarrington", street: "1 Main St", apt: "Apt 2",
+        city: "Seattle", state: "Washington", zip: "98101", ssn: "6789",
+        consent: "false", submitted: false,
+      },
+    );
+    assert.ok(logs.includes("Home/permanent address: no suggestions came up, keeping it as typed"), JSON.stringify(logs));
+    // The authorization is the user's to give, and the next click (Continue) is their submit.
+    assert.deepEqual(reasons, [`Please fill: I authorize Wells Fargo Bank, N.A. to conduct a "soft pull" of my credit report to determine if I'm (...). Then click Continue.`]);
   });
 
   await check("ignores an unrendered CAPTCHA frame but hands off a visible one", async () => {

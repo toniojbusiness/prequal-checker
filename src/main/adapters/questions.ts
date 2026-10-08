@@ -186,7 +186,8 @@ export const QUESTIONS: Question[] = [
   // Permission to pull a credit report is the user's own to give, like submitting: left to them.
   {
     id: "creditReportConsent",
-    ask: [/authori[sz]e .{0,40}\b(obtain|pull|get|access|request|review)\b.{0,30}\b(credit|consumer) (report|file|history)/, /consent to .{0,40}\b(credit|consumer) (report|check|inquiry)/],
+    // Wells Fargo: "I authorize Wells Fargo Bank, N.A. to conduct a "soft pull" of my credit report".
+    ask: [/authori[sz]e .{0,40}\b(obtain|pull|get|access|request|review|conduct)\b.{0,30}\b(credit|consumer) (report|file|history)/, /consent to .{0,40}\b(credit|consumer) (report|check|inquiry)/],
     controls: CHECKBOX,
     answer: () => null,
   },

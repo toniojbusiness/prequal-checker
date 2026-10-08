@@ -112,8 +112,9 @@ const SCAN = `(() => {
   const all = deepAll("input, select, textarea, [role=radio], [role=checkbox], [role=switch], [role=combobox]:not(input), button[aria-haspopup=listbox], [role=radiogroup] [aria-pressed]")
     // Only inputs: a <button> can be a dropdown or an ARIA radio, whatever its type.
     .filter(el => !(el.tagName === "INPUT" && skipTypes.includes(el.type)) && !el.disabled && el.getAttribute("aria-disabled") !== "true")
-    // An ARIA widget wrapping a native input is the same control.
-    .filter(el => isNative(el) || !el.querySelector("input"));
+    // An ARIA widget wrapping a native input is the same control. A hidden input inside only
+    // carries its value to the form (Wells Fargo's consent checkbox): the widget is the control.
+    .filter(el => isNative(el) || !el.querySelector("input:not([type=hidden])"));
 
   const fields = [];
   for (const el of all) {
@@ -405,6 +406,15 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
       await cdp.sleep(250);
     }
   };
+  if (!suggestions.length) {
+    // The lookup offered nothing at all (Wells Fargo marks its address box as a lookup, but
+    // none comes up): the box is a plain one, so the street stays as typed, unless the site
+    // won't take it without a pick.
+    await leave();
+    const kept = squash(await readValue(cdp, field.pqId)) === typed && !(await siteFlagsInvalid(cdp, field.pqId));
+    ctx.log(`${field.label}: no suggestions came up, ${kept ? "keeping it as typed" : "and the site won't take it as typed"}`);
+    return kept;
+  }
   for (const re of pick) {
     let match = suggestions.find((s) => re.test(s.text));
     if (!match) continue;
