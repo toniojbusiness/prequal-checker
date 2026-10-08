@@ -30,6 +30,8 @@ export const testProfile: Profile = {
   otherCitizenship: "no",
   preferredLanguage: "english",
   accountPassword: "",
+  namePrefix: "",
+  monthlyExpenses: null,
   jobCategory: "",
   employerName: "",
   employerPhone: "",

@@ -18,6 +18,8 @@ export type LoanPurpose =
   | "business" | "moving" | "vacation" | "wedding" | "other";
 /** Whether the user has a vehicle, and how it's paid for (OneMain secures loans with one). */
 export type Vehicle = "" | "paid-off" | "loan" | "leasing" | "none";
+/** A name's title; "none" picks a site's "No title" option. */
+export type NamePrefix = "" | "mr" | "ms" | "mrs" | "miss" | "mx" | "dr" | "none";
 
 /** Job categories as sites list them (U.S. Bank's list); matched to a site's own wording. */
 export const JOB_CATEGORIES = [
@@ -85,6 +87,9 @@ export interface Profile {
   accountPassword: string;
 
   // More answers some sites ask for. Empty (or null) means "not set": the question goes to the user.
+  namePrefix: NamePrefix;
+  /** Monthly expenses besides housing (bills, loan payments), in dollars. */
+  monthlyExpenses: number | null;
   /** One of JOB_CATEGORIES, for sites that list categories rather than take a job title. */
   jobCategory: string;
   employerName: string;

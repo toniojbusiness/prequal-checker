@@ -56,8 +56,10 @@ export function blockerShowing(cdp: Cdp): Promise<string> {
  * Hands off to the user whenever the page is showing something only a person should complete.
  * Not a CAPTCHA on a site that has it ticked with the submit (ctx.captchaAtSubmit).
  */
-export async function handOffIfBlocked(ctx: AdapterContext): Promise<void> {
+/** Returns whether it handed off. */
+export async function handOffIfBlocked(ctx: AdapterContext): Promise<boolean> {
   const blocker = await blockerShowing(ctx.cdp);
-  if (blocker === "a CAPTCHA" && ctx.captchaAtSubmit) return;
-  if (blocker) await ctx.handOff(`The site is asking for ${blocker}. Complete it in the panel, then click Continue in the sidebar.`);
+  if (!blocker || (blocker === "a CAPTCHA" && ctx.captchaAtSubmit)) return false;
+  await ctx.handOff(`The site is asking for ${blocker}. Complete it in the panel, then click Continue in the sidebar.`);
+  return true;
 }

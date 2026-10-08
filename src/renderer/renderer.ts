@@ -140,6 +140,12 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
   {
     title: "More answers (optional: sites ask you these when not set)",
     fields: [
+      {
+        key: "namePrefix",
+        label: "Title",
+        options: [["", "Not set"], ["mr", "Mr."], ["ms", "Ms."], ["mrs", "Mrs."], ["miss", "Miss"], ["mx", "Mx."], ["dr", "Dr."], ["none", "No title"]],
+      },
+      { key: "monthlyExpenses", label: "Other monthly bills ($)", type: "number" },
       { key: "jobCategory", label: "Job category", wide: true, options: [["", "Not set"], ...JOB_CATEGORIES.map((c): [string, string] => [c, c])] },
       { key: "employerName", label: "Employer name", wide: true, autocomplete: "organization" },
       { key: "employerPhone", label: "Employer phone", type: "tel", wide: true },
@@ -255,6 +261,7 @@ function openForm(): void {
       netAnnualIncome: data.netAnnualIncome ? Number(data.netAnnualIncome) : null,
       monthlyHousingPayment: Number(data.monthlyHousingPayment),
       loanAmount: data.loanAmount ? Number(data.loanAmount) : null,
+      monthlyExpenses: data.monthlyExpenses ? Number(data.monthlyExpenses) : null,
       savedAnswers: saved.current(),
     } as unknown as ProfileInput;
     save.disabled = true;

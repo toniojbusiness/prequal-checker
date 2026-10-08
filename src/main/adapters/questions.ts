@@ -1,7 +1,7 @@
 import {
   answerKey,
   type BankAccounts, type CardPreference, type Education, type EmploymentLength, type EmploymentStatus, type HousingStatus, type Language,
-  type LoanPurpose, type PhoneType, type Profile, type Vehicle, type YesNo,
+  type LoanPurpose, type NamePrefix, type PhoneType, type Profile, type Vehicle, type YesNo,
 } from "../../shared/types";
 
 export type Control = "text" | "select" | "radio" | "checkbox";
@@ -197,6 +197,11 @@ function formatDob(iso: string): string {
   return `${month}/${day}/${year}`;
 }
 
+const NAME_PREFIX: Record<Exclude<NamePrefix, "">, RegExp> = {
+  mr: /^mr\.?$/i, ms: /^ms\.?$/i, mrs: /^mrs\.?$/i, miss: /^miss$/i, mx: /^mx\.?$/i, dr: /^dr\.?$|^doctor$/i,
+  none: /^no(ne| title)|^n\/a$/i,
+};
+
 const CARD_PREFERENCE: Record<Exclude<CardPreference, "">, RegExp> = {
   "cash-back": /cash ?back/i,
   travel: /^travel|travel rewards/i,
@@ -252,6 +257,14 @@ export const QUESTIONS: Question[] = [
     ask: [/\bmarketing (text |sms )?(messages|texts|e-?mails|calls)\b/, /\b(text|sms) (message )?alerts\b/],
     controls: CHECKBOX,
     answer: () => ({ kind: "leave" }),
+  },
+  // A required yes/no about marketing emails (Virgin Voyages' "Email Updates"): the choice that
+  // shares least.
+  {
+    id: "marketingChoice",
+    ask: [/(e-?mail|newsletter) (updates|offers|news)/, /marketing (e-?mails|communications)/, /special offers.*(e-?mail|newsletter)/],
+    controls: CHOICE,
+    answer: () => choice(/^no\b|no,? thank|don'?t|do not|not now|opt.?out|unsubscribe/i),
   },
   // Checkboxes the user has asked to always tick when present.
   {
@@ -319,7 +332,7 @@ export const QUESTIONS: Question[] = [
     id: "termsAgreement",
     // Bank of America: "I have read and consent to these terms."
     // IKEA: "I have read and understood the Terms & Conditions". Bath & Body Works labels its terms box only "Join My Bath & Body Works Rewards.", but names it "tac".
-    ask: [/\b(read|reviewed),? (and|&) (agree|accept|consent)\b/, /\bi (agree|accept)\b.{0,20}\b(terms|conditions|above|disclosures?)\b/, /\| (tac|terms)( \||$)/, /\b(read|reviewed),? (and|&) understood\b.{0,20}\bterms\b/],
+    ask: [/\b(read|reviewed),? (and|&) (agree|accept|consent)\b/, /\bi (agree|accept)\b.{0,20}\b(terms|conditions|above|disclosures?)\b/, /\| (tac|terms)( \||$)/, /\b(read|reviewed),? (and|&) understood\b.{0,20}\bterms\b/, /\bread, understand,? and (agree|consent|accept)\b/, /\bconsent for electronic (transactions|records|signatures?)\b/, /\besign (act )?(consent|disclosure)\b/],
     controls: CHECKBOX,
     answer: (p) => (p.agreeToTerms === "yes" ? { kind: "check" } : null),
   },
@@ -403,6 +416,13 @@ export const QUESTIONS: Question[] = [
   },
   // A name suffix, not a phone number's last box (Upgrade's id for "last 4 digits" says suffix).
   { id: "suffix", ask: [/^(?!.*\bphone\b).*\bsuffix\b/], controls: TEXT_OR_CHOICE, answer: () => ({ kind: "leave" }) },
+  // A name's title (Vacations To Go: Mr., Ms., Mrs., Miss, Dr., "No Title Please"). Not a job title.
+  {
+    id: "namePrefix",
+    ask: [/^(?!.*\bjob\b)(title|salutation|prefix|name prefix|honorific)\b/, /\bhonorific-prefix\b/],
+    controls: CHOICE,
+    answer: (p) => (p.namePrefix ? choice(NAME_PREFIX[p.namePrefix]) : null),
+  },
   {
     id: "firstName",
     ask: [/first.?name/, /given.?name/, /\bfname\b/, /legal first/],
@@ -592,6 +612,13 @@ export const QUESTIONS: Question[] = [
     ask: [/income.*\b(disability|retirement|social security|pension)/, /\b(disability|retirement|social security|pension)\b.*income/],
     controls: CHOICE,
     answer: (p) => (p.benefitIncome ? yesNo(p.benefitIncome) : null),
+  },
+  // Surge: "Total Other Monthly Expenses", besides housing. Before "housingPayment".
+  {
+    id: "monthlyExpenses",
+    ask: [/\b(other|total) (other )?monthly (expenses|bills|obligations|debts?)\b/, /\bmonthly (expenses|bills|obligations)\b(?!.*(rent|mortgage|housing))/],
+    controls: TEXT,
+    answer: (p) => (p.monthlyExpenses === null ? null : text(String(p.monthlyExpenses))),
   },
   {
     id: "housingPayment",

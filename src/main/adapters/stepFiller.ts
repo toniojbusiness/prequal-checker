@@ -887,9 +887,17 @@ function fieldKey(f: PageField, all: PageField[]): string {
   return `name:${f.control}:${f.name}#${twins.indexOf(f)}`;
 }
 
+/** A dropdown's prompt, even one with a value of its own (Vacations To Go's "Select title" is "N"). */
+const PROMPT = /^(select|choose|please (select|choose)|--)/i;
+
 function isAnswered(field: PageField, all: PageField[]): boolean {
   if (field.group) return all.some((f) => f.group === field.group && f.checked);
-  return field.control === "checkbox" ? field.checked : field.value !== "";
+  if (field.control === "checkbox") return field.checked;
+  if (field.control === "select" && !field.custom) {
+    const chosen = field.options.find((o) => o.value === field.value);
+    return field.value !== "" && !PROMPT.test(chosen?.text.trim() ?? "");
+  }
+  return field.value !== "";
 }
 
 /** The profile's answer, except that a sign-up agrees to the site's terms, as creating the account does. */
@@ -994,7 +1002,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, sign
     if (failed.has(key) ? field.required || !answered : !known && field.required && !answered) unknown.push(redact(fieldName(field)));
     if (!answered && answer === null && (field.control === "radio" || field.control === "select")) asked.push(field);
   }
-  return { recognised, filled, unknown, pending: [...new Set(pending.values())], fields, asked };
+  return { recognised, filled, unknown: [...new Set(unknown)], pending: [...new Set(pending.values())], fields, asked };
 }
 
 /**
@@ -1083,6 +1091,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       const create = scan.buttons.find((b) => isSubmit(b, scan))!;
       // Before a test run stops too: "ready" there means the create button would take a click.
       if (create.disabled && !(await waitForEnabled(ctx.cdp, create.pqId))) {
+        // A code box or bot check can be what the button waits for (MSC's emailed code).
+        if (await handOffIfBlocked(ctx)) continue;
         await handOff(`"${create.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue in the sidebar.`);
         handedOff = scan.signature;
         continue;

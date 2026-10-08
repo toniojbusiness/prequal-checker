@@ -5,7 +5,7 @@ import path from "node:path";
 import {
   answerKey, JOB_CATEGORIES,
   type BankAccounts, type CardPreference, type Education, type EmploymentLength, type EmploymentStatus, type HousingStatus, type Language,
-  type LoanPurpose, type PhoneType, type Profile, type ProfileInput, type ProfileView, type SavedAnswer, type Vehicle, type YesNo,
+  type LoanPurpose, type NamePrefix, type PhoneType, type Profile, type ProfileInput, type ProfileView, type SavedAnswer, type Vehicle, type YesNo,
 } from "../shared/types";
 
 const HOUSING: HousingStatus[] = ["rent", "own", "other"];
@@ -19,6 +19,7 @@ const EDUCATION: Education[] = ["", "less-than-high-school", "high-school", "som
 const CARD_PREFERENCES: CardPreference[] = ["", "cash-back", "travel", "airline", "cruise", "low-interest", "student", "building-credit", "no-preference"];
 const LOAN_PURPOSES: LoanPurpose[] = ["", "debt-consolidation", "credit-card-refinancing", "home-improvement", "major-purchase", "car", "medical", "business", "moving", "vacation", "wedding", "other"];
 const VEHICLES: Vehicle[] = ["", "paid-off", "loan", "leasing", "none"];
+const NAME_PREFIXES: NamePrefix[] = ["", "mr", "ms", "mrs", "miss", "mx", "dr", "none"];
 
 function profilePath(): string {
   return path.join(app.getPath("userData"), "profile.bin");
@@ -106,6 +107,8 @@ export function validateProfile(p: Partial<Profile>): Profile {
     preferredLanguage: p.preferredLanguage as Language,
     // Not trimmed: spaces can be part of a password.
     accountPassword: typeof p.accountPassword === "string" ? p.accountPassword : "",
+    namePrefix: (p.namePrefix ?? "") as NamePrefix,
+    monthlyExpenses: p.monthlyExpenses === null || p.monthlyExpenses === undefined || String(p.monthlyExpenses) === "" ? null : Math.round(Number(p.monthlyExpenses)),
     jobCategory: str(p.jobCategory),
     employerName: str(p.employerName),
     employerPhone: str(p.employerPhone).replace(/\D/g, ""),
@@ -160,6 +163,8 @@ export function validateProfile(p: Partial<Profile>): Profile {
   if (clean.loanAmount !== null && (!Number.isFinite(clean.loanAmount) || clean.loanAmount <= 0)) errors.push("loan amount must be a positive number");
   if (!LOAN_PURPOSES.includes(clean.loanPurpose)) errors.push("loan purpose is invalid");
   if (!VEHICLES.includes(clean.vehicle)) errors.push("vehicle answer is invalid");
+  if (!NAME_PREFIXES.includes(clean.namePrefix)) errors.push("title is invalid");
+  if (clean.monthlyExpenses !== null && (!Number.isFinite(clean.monthlyExpenses) || clean.monthlyExpenses < 0)) errors.push("monthly expenses must be a positive number");
   if (errors.length) throw new Error(`Profile not saved: ${errors.join("; ")}`);
   return clean;
 }
