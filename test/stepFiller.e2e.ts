@@ -10,6 +10,7 @@ import { chase } from "../src/main/adapters/chase";
 import { homeDepot } from "../src/main/adapters/homeDepot";
 import { missionLane } from "../src/main/adapters/missionLane";
 import { synchrony } from "../src/main/adapters/synchrony";
+import { truist } from "../src/main/adapters/truist";
 import type { Adapter } from "../src/main/adapters/types";
 import { upgradeLoan } from "../src/main/adapters/upgradeLoan";
 import { usBank } from "../src/main/adapters/usBank";
@@ -1224,6 +1225,91 @@ app.whenReady().then(async () => {
     handOffs.length = 0;
     assert.equal(await fillSteps(ctx, { ...RULES, next: /^continue$/i }), "final-step");
     assert.deepEqual(handOffs, []);
+  });
+
+  /**
+   * Truist (observed live): one page on its "I'm not a client" tab. Suffix and State are
+   * <input type="button" role="combobox"> dropdowns that show the choice as their value and,
+   * while open, lay a transparent backdrop over the page (Angular CDK's) that a click closes.
+   * The street is Google's lookup: no label element, only aria-placeholder="Street", and only
+   * Google's "pac-target-input" class says it is a lookup. The soft pull authorization is a
+   * plain checkbox, and the form's submit says only "Continue". State lists only the states
+   * Truist serves.
+   */
+  const truistPage = (states: string[]) => `
+    <p>Once you complete the form, we'll run a soft pull of your credit--with no impact to your credit score.</p>
+    <button type="button">I'm not a client</button><button type="button">I'm a client</button>
+    <form id="f" action="javascript:void(0)">
+      ${[["fn", "First name"], ["mn", "Middle name (optional)"], ["ln", "Last name"]].map(([id, l]) => `<label for="${id}">${l}</label><input id="${id}" type="text">`).join("")}
+      ${[["sfx", "Suffix (optional)", ["Jr", "Sr", "III"]], ["st", "State", states]].map(([id, l, options]) => `
+        <div class="select"><label id="${id}-label" for="${id}">${l}</label>
+          <input id="${id}" type="button" role="combobox" aria-expanded="false" aria-labelledby="${id}-label" autocomplete="off" value="">
+          <div id="${id}-panel" class="panel" hidden>${(options as string[]).map((o) => `<div role="option">${o}</div>`).join("")}</div></div>`).join("")}
+      <div><div><span>Street (No PO Boxes)</span></div>
+        <input id="a1" type="text" aria-required="true" aria-placeholder="Street" required onpaste="return false" placeholder="Enter a location" autocomplete="off" class="tru-core-google-autocomplete pac-target-input"></div>
+      <label for="a2">Apt / Suite / Other (optional)</label><input id="a2" type="text">
+      <label for="city">City</label><input id="city" type="text">
+      <label for="zip">Zip code</label><input id="zip" type="text">
+      <label for="dob">Date of birth</label><input id="dob" type="text" inputmode="numeric" maxlength="10">
+      <label for="ssn">Social Security number (SSN)</label><input id="ssn" type="password">
+      <input id="ok" type="checkbox"><label for="ok">I agree to check for available offers without impacting my credit score.</label>
+      <p>By checking the box and proceeding, we will initiate a "soft pull" of your credit and this will not affect your credit score.</p>
+      <button type="submit">Continue</button>
+    </form>
+    <div class="pac-container" hidden></div>
+    <style>
+      .backdrop { position: fixed; inset: 0; z-index: 10; }
+      .panel { position: relative; z-index: 11; background: white; }
+    </style>
+    <script>
+      document.querySelectorAll(".select").forEach((box) => {
+        const input = box.querySelector("input"), panel = box.querySelector(".panel");
+        let backdrop = null;
+        const close = () => { panel.hidden = true; input.setAttribute("aria-expanded", "false"); backdrop?.remove(); backdrop = null; };
+        input.addEventListener("click", () => {
+          panel.hidden = false; input.setAttribute("aria-expanded", "true"); input.setAttribute("aria-controls", panel.id);
+          backdrop = document.createElement("div");
+          backdrop.className = "cdk-overlay-backdrop cdk-overlay-backdrop-showing backdrop";
+          backdrop.addEventListener("click", close);
+          document.body.append(backdrop);
+        });
+        panel.querySelectorAll("[role=option]").forEach((o) => o.addEventListener("click", () => { input.value = o.innerText; close(); }));
+      });
+      const pac = document.querySelector(".pac-container");
+      a1.addEventListener("input", () => {
+        pac.hidden = !/^1 Main/i.test(a1.value);
+        pac.innerHTML = '<div class="pac-item"><span class="pac-item-query">1 Main St</span><span>Seattle, WA, USA</span></div>';
+        pac.querySelector(".pac-item").addEventListener("mousedown", (e) => { e.preventDefault(); a1.value = "1 Main St, Seattle, WA, USA"; a1.dataset.picked = "1"; pac.hidden = true; });
+      });
+      document.getElementById("f").addEventListener("submit", () => { window.submitted = true; });
+    </script>`;
+  const READ_TRUIST = `({
+    fn: fn.value, mn: mn.value, ln: ln.value, sfx: sfx.value, a1: a1.value, picked: a1.dataset.picked === "1", a2: a2.value,
+    city: city.value, st: st.value, zip: zip.value, dob: dob.value.replace(/\\D/g, ""), ssn: ssn.value.replace(/\\D/g, ""),
+    ok: ok.checked, backdrop: !!document.querySelector(".cdk-overlay-backdrop"), submitted: !!window.submitted,
+  })`;
+
+  await check("fills Truist's one-page form, picks its Google street and input-button State, and stops at its Continue submit", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(truistPage(["Alabama", "Florida", "Washington", "West Virginia"])));
+    await requireSoftPullDisclosure(cdp, truist);
+    const reasons: string[] = [];
+    assert.equal(await truist.fill({ ...ctx, handOff: async (reason: string) => void reasons.push(reason) }), "final-step");
+    assert.deepEqual(await cdp.evaluate(READ_TRUIST), {
+      fn: "Zelinda", mn: "", ln: "Quarrington", sfx: "", a1: "1 Main St, Seattle, WA, USA", picked: true, a2: "Apt 2",
+      city: "Seattle", st: "Washington", zip: "98101", dob: "01151990", ssn: "123456789",
+      ok: false, backdrop: false, submitted: false,
+    });
+    // The authorization is the user's to give, and the next click (Continue) is their submit.
+    assert.deepEqual(reasons, ["Please fill: I agree to check for available offers without impacting my credit score. Then click Continue."]);
+  });
+
+  await check("closes a dropdown behind its backdrop when it doesn't list the profile's state (Truist)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(truistPage(["Alabama", "Florida", "West Virginia"])));
+    const reasons: string[] = [];
+    assert.equal(await truist.fill({ ...ctx, handOff: async (reason: string) => void reasons.push(reason) }), "final-step");
+    const form = await cdp.evaluate<{ st: string; backdrop: boolean; zip: string; submitted: boolean }>(READ_TRUIST);
+    assert.deepEqual([form.st, form.backdrop, form.zip, form.submitted], ["", false, "98101", false]);
+    assert.deepEqual(reasons, ["Please fill: State, I agree to check for available offers without impacting my credit score. Then click Continue."]);
   });
 
   const site = { name: "Test bank", softPullPhrases: ["no harm to your credit score"] } as Adapter;

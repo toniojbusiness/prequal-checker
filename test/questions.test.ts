@@ -99,6 +99,8 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["cityState", field("text", "City, State")],
   // Synchrony gives its home street box the id "mailingAddress".
   ["addressLine1", { ...field("text", "Street Address"), haystack: "street address | applyvto.applicantvo.streetaddressdapply | mailingaddress | off" }],
+  // Truist's Google lookup has no label element: it is labelled by its aria-placeholder.
+  ["addressLine1", { ...field("text", "Street"), haystack: "street | off | enter a location" }],
   ["state", field("select", "State")],
   ["state", field("text", "State")],
   // Chase's dropdowns are labelled with their placeholder or current choice.
@@ -202,6 +204,7 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["creditReportConsent", field("checkbox", "I consent to a soft credit check")],
   ["creditReportConsent", field("checkbox", "I authorize Wells Fargo Bank, N.A. to conduct a \"soft pull\" of my credit report to determine if I'm prequalified for an offer. I understand this isn't a credit card application and my credit score will not be affected. required")],
 
+  ["creditReportConsent", field("checkbox", "I agree to check for available offers without impacting my credit score.")],
   ["termsAgreement", field("checkbox", "I agree to the Terms and Conditions")],
   ["termsAgreement", field("checkbox", "I've read and agree to the above. I confirm that all the info I have given you is true.")],
   ["termsAgreement", field("checkbox", "I have read and agree to the Terms and Conditions")],
@@ -210,6 +213,7 @@ const CASES: Array<[string | null, FieldInfo]> = [
   // Look-alikes that must not be answered.
   [null, field("checkbox", "Building credit")],
   [null, field("checkbox", "Email me special offers")],
+  [null, field("checkbox", "I agree to receive special offers by email")],
   [null, field("text", "Mother's maiden name")],
   [null, field("radio", "Quicksilver", "Choose your card")],
   [null, field("checkbox", "Credit inquiry authorization checkbox")],
