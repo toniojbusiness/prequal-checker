@@ -178,9 +178,42 @@ async function dumpSite(siteId: string): Promise<void> {
   cdp.detach();
 }
 
+/**
+ * `--snapshot <dir>`: screenshots the sidebar in its main states, for UI review.
+ * Captures only the app's own page; the site panel is a separate view.
+ */
+async function snapshotUi(dir: string): Promise<void> {
+  const ui = sidebar.webContents;
+  await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
+  await mkdir(dir, { recursive: true });
+  const shot = async (name: string) => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await writeFile(path.join(dir, `${name}.png`), (await ui.capturePage()).toPNG());
+  };
+  await shot("1-initial");
+  await ui.executeJavaScript(`document.getElementById("profile-edit").click()`);
+  await shot("2-profile-form");
+  await ui.executeJavaScript(`document.querySelector(".profile-form button[type=submit]").click()`);
+  await shot("3-profile-error");
+  await ui.executeJavaScript(`document.querySelector(".profile-form .secondary").click()`);
+  sendStatus("capital-one", "running", "Opening Capital One");
+  sendStatus("capital-one", "running", "Page 1: 0 fields filled");
+  sendStatus("capital-one", "needs-user", "Please fill: Mother's maiden name. Then click Continue.");
+  await shot("4-needs-user");
+  sendStatus("capital-one", "ready-to-submit", "Form filled. Review it in the panel, and submit it yourself if it looks right.");
+  await shot("5-ready");
+  console.log(`SNAPSHOTS ${dir}`);
+}
+
 app.whenReady().then(async () => {
   registerIpc();
   createWindow();
+  const snapshotIndex = process.argv.indexOf("--snapshot");
+  if (snapshotIndex !== -1) {
+    await snapshotUi(process.argv[snapshotIndex + 1] ?? path.join(app.getPath("temp"), "prequal-snapshots"));
+    app.quit();
+    return;
+  }
   const dumpIndex = process.argv.indexOf("--dump-site");
   if (dumpIndex !== -1) {
     try {

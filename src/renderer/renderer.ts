@@ -56,7 +56,7 @@ const FIELDS: FieldSpec[] = [
   { key: "addressLine1", label: "Street address", wide: true, autocomplete: "address-line1" },
   { key: "addressLine2", label: "Apt, suite (optional)", wide: true, autocomplete: "address-line2" },
   { key: "city", label: "City", autocomplete: "address-level2" },
-  { key: "state", label: "State", placeholder: "WA", autocomplete: "address-level1" },
+  { key: "state", label: "State", placeholder: "e.g. WA", autocomplete: "address-level1" },
   { key: "annualIncome", label: "Annual income ($)", type: "number" },
   { key: "monthlyHousingPayment", label: "Monthly housing ($)", type: "number" },
   {
@@ -109,7 +109,7 @@ function openForm(): void {
         });
     return h("label", { className: spec.wide ? "field wide" : "field" }, h("span", { textContent: spec.label }), control);
   });
-  const error = h("p", { className: "form-error", hidden: true });
+  const error = h("div", { className: "form-error", hidden: true });
   const cancel = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
   const save = h("button", { className: "primary", type: "submit", textContent: "Save" });
   cancel.addEventListener("click", closeForm);
@@ -123,8 +123,7 @@ function openForm(): void {
       profile = await api.saveProfile(input);
       closeForm();
     } catch (err) {
-      error.textContent = cleanIpcError(err);
-      error.hidden = false;
+      showFormError(error, cleanIpcError(err));
     } finally {
       save.disabled = false;
     }
@@ -140,6 +139,17 @@ function closeForm(): void {
   $("profile-edit").hidden = false;
   renderSummary();
   renderSites();
+}
+
+function showFormError(container: HTMLElement, message: string): void {
+  const prefix = "Profile not saved: ";
+  if (message.startsWith(prefix)) {
+    const problems = message.slice(prefix.length).split("; ").map((p) => p.charAt(0).toUpperCase() + p.slice(1));
+    container.replaceChildren(h("strong", { textContent: "Fix these to save:" }), h("ul", {}, ...problems.map((p) => h("li", { textContent: p }))));
+  } else {
+    container.replaceChildren(message);
+  }
+  container.hidden = false;
 }
 
 /** Strips Electron's "Error invoking remote method 'x': Error: " prefix. */
@@ -162,7 +172,9 @@ function renderSites(): void {
   $("sites").replaceChildren(
     ...sites.map((site) => {
       const state = states.get(site.id) ?? "idle";
-      const run = h("button", { className: "secondary", type: "button", textContent: state === "idle" ? "Run" : "Run again", disabled: busy || !profile });
+      const active = state === "running" || state === "needs-user";
+      const label = active ? "Running" : state === "idle" ? "Run" : "Run again";
+      const run = h("button", { className: "secondary", type: "button", textContent: label, disabled: busy || !profile });
       run.addEventListener("click", async () => {
         try {
           await api.runSite(site.id);

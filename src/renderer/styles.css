@@ -19,6 +19,11 @@
   box-sizing: border-box;
 }
 
+/* Layout rules below set display, which would otherwise override the hidden attribute. */
+[hidden] {
+  display: none !important;
+}
+
 body {
   margin: 0;
   height: 100vh;
@@ -45,8 +50,9 @@ button {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 20px 16px;
+  padding: 20px 8px 20px 16px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   border-right: 1px solid var(--border);
 }
 
@@ -156,10 +162,6 @@ button:disabled {
   gap: 10px;
 }
 
-.profile-form[hidden] {
-  display: none;
-}
-
 .field {
   display: grid;
   gap: 4px;
@@ -197,7 +199,15 @@ button:disabled {
 
 .form-error {
   grid-column: 1 / -1;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: #fbe7e5;
   color: var(--danger);
+}
+
+.form-error ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
 }
 
 .form-actions {
@@ -217,10 +227,6 @@ button:disabled {
   border: 1px solid #f0c36d;
   border-radius: var(--radius);
   background: #fff8e8;
-}
-
-.banner[hidden] {
-  display: none;
 }
 
 .banner-actions {

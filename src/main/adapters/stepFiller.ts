@@ -170,7 +170,9 @@ async function applyFill(ctx: AdapterContext, field: PageField, all: PageField[]
  * Stops (without submitting) as soon as the final consent step appears.
  */
 export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<void> {
-  for (let step = 1; step <= (rules.maxSteps ?? 12); step++) {
+  let page = 1;
+  // Each pass either advances a page or waits on the user, so bound passes rather than pages.
+  for (let pass = 1; pass <= (rules.maxSteps ?? 12) * 2; pass++) {
     await handOffIfBlocked(ctx);
     const scan = await ctx.cdp.evaluate<PageScan>(SCAN);
     const final = rules.finalStep.test(scan.text);
@@ -193,7 +195,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       if (await applyFill(ctx, field, scan.fields, fill)) filled++;
       else unfilled.push(fieldName(field));
     }
-    ctx.log(`Step ${step}: filled ${filled} field${filled === 1 ? "" : "s"}`);
+    ctx.log(`Page ${page}: ${filled} field${filled === 1 ? "" : "s"} filled`);
 
     if (final) {
       if (unfilled.length) await ctx.handOff(`Please fill: ${unfilled.join(", ")}. Then click Continue.`);
@@ -214,6 +216,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     await ctx.cdp.click(`[data-pq-id="${advance.pqId}"]`);
     try {
       await ctx.cdp.waitUntil(`(${SCAN}).signature !== ${JSON.stringify(scan.signature)}`, 15_000, "the next step");
+      page++;
     } catch {
       await ctx.handOff("The site didn't move on. Fix anything it highlighted, then click Continue.");
     }

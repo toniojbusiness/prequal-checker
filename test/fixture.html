@@ -1,0 +1,61 @@
+<!doctype html>
+<html>
+<body>
+<p>See if you're approved with no harm to your credit score.</p>
+<form id="f" onsubmit="return false">
+  <section data-step="1">
+    <p>What's most important to you? (Optional question)</p>
+    <label><input type="checkbox" name="cashBack"> Cash back</label>
+    <button type="button" class="next">Next</button>
+    <button type="button" class="skip">Skip question</button>
+  </section>
+  <section data-step="2" hidden>
+    <label for="fn">First name</label><input id="fn" name="firstName" required>
+    <label for="ln">Last name</label><input id="ln" name="lastName" required>
+    <label for="dob">Date of birth (MM/DD/YYYY)</label><input id="dob" name="dob" required>
+    <label for="em">Email address</label><input id="em" type="email" required>
+    <label for="ph">Mobile phone</label><input id="ph" type="tel" required>
+    <button type="button" class="next">Next</button>
+  </section>
+  <section data-step="3" hidden>
+    <label for="a1">Street address</label><input id="a1" required>
+    <label for="a2">Apt / Suite</label><input id="a2">
+    <label for="city">City</label><input id="city" required>
+    <label for="st">State</label>
+    <select id="st" required><option value="">Select</option><option value="WA">Washington</option><option value="OR">Oregon</option></select>
+    <label for="zip">ZIP code</label><input id="zip" required>
+    <fieldset><legend>Do you rent or own your home?</legend>
+      <label><input type="radio" name="housing" value="R" required> Rent</label>
+      <label><input type="radio" name="housing" value="O"> Own</label>
+    </fieldset>
+    <label for="rent">Monthly rent or mortgage payment</label><input id="rent" required>
+    <label for="inc">Total annual income</label><input id="inc" required>
+    <label for="emp">Employment status</label>
+    <select id="emp" required><option value="">Select</option><option>Employed</option><option>Self-employed</option><option>Retired</option></select>
+    <label for="mmn">Mother's maiden name</label><input id="mmn" required>
+    <button type="button" class="next">Continue</button>
+  </section>
+  <section data-step="4" hidden>
+    <label for="ssn">Social Security number</label><input id="ssn" required>
+    <p>By clicking "See my offers", you authorize us to obtain your credit report.</p>
+    <button type="button" id="submit">See my offers</button>
+  </section>
+</form>
+<script>
+  // Mimic a masked date input that reformats as you type.
+  document.getElementById("dob").addEventListener("input", (e) => {
+    const d = e.target.value.replace(/\D/g, "").slice(0, 8);
+    e.target.value = [d.slice(0, 2), d.slice(2, 4), d.slice(4)].filter(Boolean).join("/");
+  });
+  window.submitted = false;
+  document.getElementById("submit").addEventListener("click", () => { window.submitted = true; });
+  const show = (n) => document.querySelectorAll("section").forEach((s) => (s.hidden = s.dataset.step !== String(n)));
+  document.querySelectorAll(".next, .skip").forEach((b) => b.addEventListener("click", () => {
+    const section = b.closest("section");
+    const missing = [...section.querySelectorAll("[required]")].some((el) => el.type === "radio" ? !section.querySelector(`[name="${el.name}"]:checked`) : !el.value);
+    if (b.classList.contains("next") && missing) return;
+    setTimeout(() => show(Number(section.dataset.step) + 1), 50);
+  }));
+</script>
+</body>
+</html>
