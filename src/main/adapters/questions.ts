@@ -37,7 +37,12 @@ export type Answer =
   /** A known question we deliberately leave as the site has it. */
   | { kind: "leave" };
 
-interface Question {
+/**
+ * A question the filler recognises: the global QUESTIONS, or a site's own (StepRules.questions),
+ * written with the answer helpers below (`text`, `choice`, `check`, `leave`).
+ */
+export interface Question {
+  /** What the field was recognised as, in page shapes and logs. Site questions use their own ids. */
   id: string;
   /** Phrasings of the question; any one matching the field's haystack is enough. */
   ask: RegExp[];
@@ -52,8 +57,20 @@ const TEXT_OR_CHOICE: Control[] = ["text", "select", "radio"];
 const CHECKBOX: Control[] = ["checkbox"];
 const ANY: Control[] = ["text", "select", "radio", "checkbox"];
 
-const text = (t: string, pick?: Matcher[], also?: string[]): Answer => ({ kind: "text", text: t, pick, ...(also ? { also } : {}) });
-const choice = (option: Matcher): Answer => ({ kind: "choice", option });
+/**
+ * A site's own question (StepRules.questions), checked before the global QUESTIONS, e.g. a box
+ * asking for two profile fields at once that no other site asks for that way.
+ */
+export type SiteQuestion = Question;
+
+/** Type `t`; `pick` and `also` as in Answer, for a lookup. */
+export const text = (t: string, pick?: Matcher[], also?: string[]): Answer => ({ kind: "text", text: t, pick, ...(also ? { also } : {}) });
+/** Choose the option whose text matches. */
+export const choice = (option: Matcher): Answer => ({ kind: "choice", option });
+/** Tick the checkbox. */
+export const check = (): Answer => ({ kind: "check" });
+/** Leave the field as the site has it. */
+export const leave = (): Answer => ({ kind: "leave" });
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const YES = /^(yes|y|s[ií])\b/i;
@@ -858,14 +875,15 @@ export const QUESTIONS: Question[] = [
   },
 ];
 
-/** Finds the question a field is asking, if any. */
-export function classify(field: FieldInfo): Question | null {
-  return QUESTIONS.find((q) => q.controls.includes(field.control) && q.ask.some((re) => re.test(field.haystack))) ?? null;
+/** Finds the question a field is asking, if any: a site's own questions first, then the global ones. */
+export function classify(field: FieldInfo, siteQuestions: readonly SiteQuestion[] = []): Question | null {
+  const asks = (q: Question) => q.controls.includes(field.control) && q.ask.some((re) => re.test(field.haystack));
+  return siteQuestions.find(asks) ?? QUESTIONS.find(asks) ?? null;
 }
 
 /** The answer to give a field, plus what the field was recognised as. */
-export function plan(field: FieldInfo, profile: Profile): { question: string | null; answer: Answer | null } {
-  const question = classify(field);
+export function plan(field: FieldInfo, profile: Profile, siteQuestions: readonly SiteQuestion[] = []): { question: string | null; answer: Answer | null } {
+  const question = classify(field, siteQuestions);
   const answer = question ? question.answer(profile, field) : null;
   if (answer) return { question: question!.id, answer };
   // A multiple-choice question the user answered on an earlier run (see SavedAnswer).

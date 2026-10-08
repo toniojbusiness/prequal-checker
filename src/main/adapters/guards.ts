@@ -16,12 +16,25 @@ export async function requireSoftPullDisclosure(cdp: Cdp, adapter: Adapter, time
 }
 
 /**
- * Page-side check for CAPTCHAs and one-time-code prompts that a person has to handle.
- * Only CAPTCHA frames on screen count: sites such as Citi load an unrendered reCAPTCHA
- * frame on every page for background scoring, which asks nothing of the user, and Avant an
- * invisible reCAPTCHA's badge.
+ * A site's own sign of something only a person can complete (StepRules.blockers), e.g. a code
+ * box the global checks don't know: page text, a selector, or both (either one showing counts).
  */
-const BLOCKER_PROBE = `(() => {
+export interface SiteBlocker {
+  /** Page wording that shows only while the blocker does, e.g. /enter the code we sent/i. */
+  text?: RegExp;
+  /** An element that shows only while the blocker does. An input or textarea counts while empty. */
+  selector?: string;
+  /** What the hand-off names, after "The site is asking for": e.g. "the code it emailed you". */
+  what: string;
+}
+
+/**
+ * Page-side check for CAPTCHAs and one-time-code prompts that a person has to handle, a site's
+ * own blockers first. Only CAPTCHA frames on screen count: sites such as Citi load an unrendered
+ * reCAPTCHA frame on every page for background scoring, which asks nothing of the user, and
+ * Avant an invisible reCAPTCHA's badge.
+ */
+const BLOCKER_PROBE = (blockers: readonly SiteBlocker[]) => `(() => {
   ${DEEP}
   // A page can patch getBoundingClientRect to return nothing for frames (Bath & Body Works'), and
   // HUMAN's bot check page (Wayfair's) hands out frames that can't be measured.
@@ -29,6 +42,11 @@ const BLOCKER_PROBE = `(() => {
   // Nor does an invisible reCAPTCHA's badge (Avant's, size=invisible): a challenge it raises
   // opens in a separate frame, which counts.
   const frames = deepAll("iframe").filter(shown).map(f => f.src).filter(src => !/[?&]size=invisible(&|$)/.test(src)).join(" ");
+  // The site's own, before the CAPTCHA a site may leave for its submit (ctx.captchaAtSubmit).
+  for (const b of ${JSON.stringify(blockers.map((b) => ({ text: b.text && [b.text.source, b.text.flags], selector: b.selector, what: b.what })))}) {
+    if (b.text && new RegExp(b.text[0], b.text[1]).test(document.body?.innerText ?? "")) return b.what;
+    if (b.selector && deepAll(b.selector).some(el => shown(el) && !(el.matches("input, textarea") && el.value))) return b.what;
+  }
   if (/recaptcha|hcaptcha|arkoselabs|funcaptcha|captcha/i.test(frames)) return "a CAPTCHA";
   // Cloudflare's interstitial (Famous Footwear's "Performing security verification ... Verify
   // you are human") keeps its checkbox frame in a closed shadow root, so it is known by its page.
@@ -51,17 +69,17 @@ const BLOCKER_PROBE = `(() => {
 })()`;
 
 /** What the page is showing that only a person should complete ("a CAPTCHA"), or "" for nothing. */
-export function blockerShowing(cdp: Cdp): Promise<string> {
-  return cdp.evaluate<string>(BLOCKER_PROBE);
+export function blockerShowing(cdp: Cdp, blockers: readonly SiteBlocker[] = []): Promise<string> {
+  return cdp.evaluate<string>(BLOCKER_PROBE(blockers));
 }
 
 /**
- * Hands off to the user whenever the page is showing something only a person should complete.
- * Not a CAPTCHA on a site that has it ticked with the submit (ctx.captchaAtSubmit).
+ * Hands off to the user whenever the page is showing something only a person should complete,
+ * by the global checks or the site's own `blockers`. Not a CAPTCHA on a site that has it ticked
+ * with the submit (ctx.captchaAtSubmit). Returns whether it handed off.
  */
-/** Returns whether it handed off. */
-export async function handOffIfBlocked(ctx: AdapterContext): Promise<boolean> {
-  const blocker = await blockerShowing(ctx.cdp);
+export async function handOffIfBlocked(ctx: AdapterContext, blockers: readonly SiteBlocker[] = []): Promise<boolean> {
+  const blocker = await blockerShowing(ctx.cdp, blockers);
   if (!blocker || (blocker === "a CAPTCHA" && ctx.captchaAtSubmit)) return false;
   await ctx.handOff(`The site is asking for ${blocker}. Complete it in the panel, then click Continue in the sidebar.`);
   return true;

@@ -1,7 +1,7 @@
 import type { Profile } from "../../shared/types";
 import { DEEP, type Cdp } from "../cdp";
-import { blockerShowing, handOffIfBlocked } from "./guards";
-import { plan, questionText, type Answer, type Control, type FieldInfo, type Matcher } from "./questions";
+import { blockerShowing, handOffIfBlocked, type SiteBlocker } from "./guards";
+import { plan, questionText, type Answer, type Control, type FieldInfo, type Matcher, type SiteQuestion } from "./questions";
 import type { AdapterContext } from "./types";
 
 export interface StepRules {
@@ -50,6 +50,34 @@ export interface StepRules {
    */
   form?: string;
   maxSteps?: number;
+
+  // A site's own rules, for what the global tables don't cover (docs/adding-a-site.md). Each
+  // stays in the site file until a second site needs it; an engine task then moves it into the
+  // global tables and deletes the copies.
+
+  /**
+   * Field rules checked before the global QUESTIONS, written with the answer helpers from
+   * questions.ts (`text`, `choice`, `check`, `leave`), e.g. a membership-type question only this
+   * site asks. An id of a global question gets that question's handling (a sign-up's
+   * "termsAgreement" is ticked).
+   */
+  questions?: SiteQuestion[];
+  /**
+   * Sign-ups only: the site's own wording for "this email already has an account" (e.g. "found
+   * an online account with this email"), read where the global wording is: on a page without a
+   * Next or create button, and in the site's reply to a Next click that didn't move on. The run
+   * then stops with "existing-account".
+   */
+  existingAccount?: RegExp;
+  /** The site's own code boxes or bot checks, handed to the user like the global ones. */
+  blockers?: SiteBlocker[];
+  /**
+   * Site actions at the start of every step, before the page is judged or filled, e.g. closing a
+   * pop-up that comes back on each step. `scan` is the page as the step found it; it is read
+   * again afterwards. It can run more than once on one page (after a hand-off), and on pages that
+   * turn out to be results or a sign-in page, so check `scan` before typing anything.
+   */
+  beforePage?(ctx: AdapterContext, scan: PageScan): Promise<void>;
 }
 
 export type FillOutcome = "final-step" | "results-page" | "unrecognized-page" | "submitted" | "existing-account";
@@ -959,10 +987,13 @@ function isAnswered(field: PageField, all: PageField[]): boolean {
   return field.value !== "";
 }
 
-/** The profile's answer, except that a sign-up agrees to the site's terms, as creating the account does. */
-function planFor(field: PageField, profile: Profile, signUp: boolean): ReturnType<typeof plan> {
-  const planned = plan(field, profile);
-  return signUp && planned.question === "termsAgreement" ? { question: planned.question, answer: { kind: "check" } } : planned;
+/**
+ * The profile's answer, by the site's own questions and then the global ones, except that a
+ * sign-up agrees to the site's terms, as creating the account does.
+ */
+function planFor(field: PageField, profile: Profile, rules: StepRules): ReturnType<typeof plan> {
+  const planned = plan(field, profile, rules.questions);
+  return rules.signUp && planned.question === "termsAgreement" ? { question: planned.question, answer: { kind: "check" } } : planned;
 }
 
 /**
@@ -986,7 +1017,7 @@ function inActionForm(scan: PageScan, actions: RegExp[]): PageScan {
  * city and ZIP after an address pick), rescanning until nothing new shows up.
  * Unanswerable required questions are judged on the page's final state.
  */
-async function fillPage(ctx: AdapterContext, redact: (s: string) => string, signUp: boolean, actions: RegExp[], form?: string): Promise<{
+async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rules: StepRules): Promise<{
   recognised: number;
   filled: number;
   unknown: string[];
@@ -1002,7 +1033,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, sign
   const fields: PageShape["fields"] = [];
   let recognised = 0;
   let filled = 0;
-  const rescan = async () => (signUp ? inActionForm(withoutSignIn(await scanPage(ctx.cdp, form)), actions) : scanPage(ctx.cdp, form));
+  const { form } = rules;
+  const rescan = async () => (rules.signUp ? inActionForm(withoutSignIn(await scanPage(ctx.cdp, form)), [rules.next, rules.submit]) : scanPage(ctx.cdp, form));
   let scan = await rescan();
   for (let round = 0; round < 6; round++) {
     let acted = 0;
@@ -1011,7 +1043,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, sign
       if (seen.has(key)) continue;
       seen.add(key);
       const members = field.group ? scan.fields.filter((f) => f.group === field.group) : [field];
-      const { question, answer } = planFor(field, ctx.profile, signUp);
+      const { question, answer } = planFor(field, ctx.profile, rules);
       fields.push({
         control: field.control,
         inputType: field.inputType,
@@ -1056,7 +1088,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, sign
     // Named as the page shows it now: Regions' "Confirm Income: $ ..." repeats the income typed.
     if (pending.has(key)) pending.set(key, redact(fieldName(field)));
     const answered = isAnswered(field, scan.fields);
-    const { question, answer } = planFor(field, ctx.profile, signUp);
+    const { question, answer } = planFor(field, ctx.profile, rules);
     const known = question !== null && answer !== null;
     if (failed.has(key) ? field.required || !answered : !known && field.required && !answered) unknown.push(redact(fieldName(field)));
     if (!answered && answer === null && (field.control === "radio" || field.control === "select")) asked.push(field);
@@ -1078,7 +1110,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     rules.next.test(b.text) && !rules.createPage?.test(page.url) && (!rules.nextOnlyAt || rules.nextOnlyAt.test(page.url));
   const isSubmit = (b: PageScan["buttons"][number], page: PageScan) => rules.submit.test(b.text) && (!rules.createPage || rules.createPage.test(page.url));
   const redact = redactor(ctx.profile);
-  const { form } = rules;
+  const { form, blockers } = rules;
+  const saysAccountExists = (text: string, global: RegExp) => global.test(text) || !!rules.existingAccount?.test(text);
   let page = 1;
   /** The page the user last worked on during a hand-off: it may be advanced even if nothing was recognised. */
   let handedOff: string | null = null;
@@ -1087,8 +1120,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
 
   // Each pass either advances a page or waits on the user, so bound passes rather than pages.
   for (let pass = 1; pass <= (rules.maxSteps ?? 15) * 2; pass++) {
-    await handOffIfBlocked(ctx);
+    await handOffIfBlocked(ctx, blockers);
     let scan = await scanPage(ctx.cdp, form);
+    if (rules.beforePage) {
+      await rules.beforePage(ctx, scan);
+      scan = await scanPage(ctx.cdp, form);
+    }
     // A Next or submit button means a form step, whatever marketing copy says; results pages
     // have neither.
     const formStep = scan.buttons.some((b) => isNext(b, scan) || isSubmit(b, scan));
@@ -1098,12 +1135,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       return "results-page";
     }
     // Before filling: a sign-in page would otherwise get the saved password typed into it.
-    if (rules.signUp && !formStep && EXISTING_ACCOUNT.test(scan.text)) {
+    if (rules.signUp && !formStep && saysAccountExists(scan.text, EXISTING_ACCOUNT)) {
       ctx.recordPage?.({ page, url: scan.url, fields: [], buttons: scan.buttons.map((b) => redact(b.text)) });
       ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
       return "existing-account";
     }
-    const { recognised, filled, unknown, pending, fields, asked } = await fillPage(ctx, redact, !!rules.signUp, [rules.next, rules.submit], form);
+    const { recognised, filled, unknown, pending, fields, asked } = await fillPage(ctx, redact, rules);
     // Whatever the user picks for questions the profile can't answer is saved for next time.
     const handOff = async (reason: string) => {
       await ctx.handOff(reason);
@@ -1152,7 +1189,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // Before a test run stops too: "ready" there means the create button would take a click.
       if (create.disabled && !(await waitForEnabled(ctx.cdp, create.pqId))) {
         // A code box or bot check can be what the button waits for (MSC's emailed code).
-        if (await handOffIfBlocked(ctx)) continue;
+        if (await handOffIfBlocked(ctx, blockers)) continue;
         await handOff(`"${create.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue in the sidebar.`);
         handedOff = scan.signature;
         continue;
@@ -1162,7 +1199,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       await ctx.cdp.click(sel(create.pqId));
       await waitForSettledPage(ctx.cdp, scan.signature, undefined, form);
       // Sites often challenge the click itself (a CAPTCHA or a code), or refuse it with an error.
-      await handOffIfBlocked(ctx);
+      await handOffIfBlocked(ctx, blockers);
       const after = await scanPage(ctx.cdp, form);
       if (after.signature === scan.signature && after.buttons.some((b) => isSubmit(b, after))) {
         await handOff(`The site hasn't created the account yet. Fix anything it highlighted and click "${create.text}" in the panel yourself, then click Continue in the sidebar.`);
@@ -1175,7 +1212,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // authorization is ticked): the next click is the user's own submit.
       const toFill = [...unknown, ...pending.filter((name) => !unknown.includes(name))];
       // A CAPTCHA left for the submit (ctx.captchaAtSubmit) is named with the rest.
-      if (ctx.captchaAtSubmit && (await blockerShowing(ctx.cdp)) === "a CAPTCHA") toFill.push("the CAPTCHA");
+      if (ctx.captchaAtSubmit && (await blockerShowing(ctx.cdp, blockers)) === "a CAPTCHA") toFill.push("the CAPTCHA");
       if (toFill.length) await handOff(`Please fill: ${listed(toFill)} Then click Continue in the sidebar.`);
       return "final-step";
     }
@@ -1212,7 +1249,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     } else {
       // A sign-up form can answer its own Next with "Looks like you already have an account!"
       // and stay put (Urban Outfitters'): the form's buttons still show, so only now does it count.
-      if (rules.signUp && EXISTING_ACCOUNT_REPLY.test((await scanPage(ctx.cdp)).text)) {
+      if (rules.signUp && saysAccountExists((await scanPage(ctx.cdp)).text, EXISTING_ACCOUNT_REPLY)) {
         ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
         return "existing-account";
       }
