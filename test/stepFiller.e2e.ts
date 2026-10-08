@@ -686,6 +686,30 @@ app.whenReady().then(async () => {
     assert.match(reasons[0] ?? "", /verification code/);
   });
 
+  await check("leaves filled boxes alone once the site masks and relabels them (Carnival, Mission Lane)", async () => {
+    // Observed live: on leaving a box, Carnival shows its email as "j•••e@example.com" and its
+    // label gains a checkmark; Mission Lane shows the SSN as "***-**-6789".
+    await cdp.goto("data:text/html," + encodeURIComponent(`<meta charset="utf-8">
+      <label for="em" id="eml">Email</label><input id="em" name="email">
+      <label for="ss" id="ssl">SSN or ITIN</label><input id="ss" name="ssn">
+      <button>Submit</button>
+      <script>
+        window.typed = {};
+        const mask = (input, label, hide) => input.addEventListener("blur", () => {
+          if (!input.value || /[•*]/.test(input.value)) return;
+          window.typed[input.id] = (window.typed[input.id] || 0) + 1;
+          input.value = hide(input.value);
+          label.textContent += " ✓";
+        });
+        mask(em, eml, (v) => v[0] + "•".repeat(v.indexOf("@") - 2) + v.slice(v.indexOf("@") - 1));
+        mask(ss, ssl, (v) => "***-**-" + v.replace(/\D/g, "").slice(5));
+      </script>`));
+    handOffs.length = 0;
+    assert.equal(await fillSteps(ctx, { ...RULES, next: /(?!)/ }), "final-step");
+    assert.deepEqual(handOffs, []);
+    assert.deepEqual(await cdp.evaluate("window.typed"), { em: 1, ss: 1 });
+  });
+
   await check("formats an SSN for a field that expects dashes (Home Depot)", async () => {
     // Home Depot (observed live): maxlength 11, its mask adds dashes only as keys are pressed,
     // and Continue rejects bare digits with "Try again using a valid 9-digit Social Security Number".
