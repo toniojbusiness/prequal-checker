@@ -1,5 +1,5 @@
 import { app, BrowserWindow, ipcMain, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { SIDEBAR_WIDTH, type Profile, type ProfileInput, type RunState } from "../shared/types";
@@ -167,10 +167,14 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
       run.resume = null;
       status("running", "Continuing");
     },
+    // Written at once: a test run that stops right after recording quits before an async write lands.
     recordPage: (shape) => {
-      void mkdir(shapesDir, { recursive: true })
-        .then(() => writeFile(path.join(shapesDir, `page-${shape.page}-${Date.now()}.json`), JSON.stringify(shape, null, 2)))
-        .catch((err) => console.error("Could not record page shape", err));
+      try {
+        mkdirSync(shapesDir, { recursive: true });
+        writeFileSync(path.join(shapesDir, `page-${shape.page}-${Date.now()}.json`), JSON.stringify(shape, null, 2));
+      } catch (err) {
+        console.error("Could not record page shape", err);
+      }
     },
   };
 
