@@ -147,6 +147,11 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["paperless", field("checkbox", "Paperless communications and statements")],
   ["paperless", field("checkbox", "Go paperless: get statements and notices electronically")],
   ["paperless", field("checkbox", "Sign up for eStatements")],
+  // Mission Lane's two consents: electronic delivery is ticked, calls and texts are the user's call.
+  ["paperless", field("checkbox", "I have read the Electronic Communications Disclosure and Consent and agree to receive all communications electronically rather than in paper and have the ability to do so.")],
+  ["contactConsent", field("checkbox", "By checking this box, I confirm that I have read and agree to the Consent to be Contacted by Telephone, Text, Email, or Postal Mail.")],
+  ["contactConsent", field("checkbox", "I agree to receive calls and text messages at the number provided")],
+  ["creditRepair", field("radio", "No", "Have you used credit repair services before?")],
 
   // Look-alikes that must not be answered.
   [null, field("checkbox", "Building credit")],
@@ -185,6 +190,9 @@ const OPTION_CASES: Array<{ f: FieldInfo; options: string[]; profile: Partial<ty
   { f: field("radio", "", "Which language would you prefer?"), options: ["English", "Spanish"], profile: { preferredLanguage: "spanish" }, pick: "Spanish" },
   { f: field("radio", "", "Which language would you prefer?"), options: ["English", "Español"], profile: { preferredLanguage: "spanish" }, pick: "Español" },
   { f: field("radio", "", "Do you rent or own?"), options: ["Rent", "Own", "Other"], profile: { housingStatus: "own" }, pick: "Own" },
+  // Mission Lane's options.
+  { f: field("radio", "", "Do you rent or own your home?"), options: ["Rent", "Own", "Neither"], profile: { housingStatus: "other" }, pick: "Neither" },
+  { f: field("radio", "", "Which types of bank accounts do you have?"), options: ["Checking and Savings", "Checking Only", "Savings Only", "Neither"], profile: { bankAccounts: "none" }, pick: "Neither" },
   ...([
     ["less-than-high-school", "Less than a high school diploma Select Less than a high school diploma"],
     ["high-school", "High school diploma or GED Select High school diploma or GED"],
@@ -354,4 +362,9 @@ test("phone type, net income and benefit income answer from the profile, or wait
   const { answer } = plan(benefit, testProfile);
   assert.ok(answer?.kind === "choice" && answer.option.test("No") && !answer.option.test("Yes"));
   assert.equal(plan(benefit, { ...testProfile, benefitIncome: "" }).answer, null);
+});
+
+test("credit repair and consent to calls and texts are recognised but always left to the user", () => {
+  assert.equal(plan(field("radio", "", "Have you used credit repair services before?"), testProfile).answer, null);
+  assert.equal(plan(field("checkbox", "I agree to the Consent to be Contacted by Telephone, Text, Email, or Postal Mail."), testProfile).answer, null);
 });
