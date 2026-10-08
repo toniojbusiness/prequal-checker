@@ -194,7 +194,8 @@ export const QUESTIONS: Question[] = [
   // before submit even where the site doesn't mark it required (Chase's "I've read and agree").
   {
     id: "termsAgreement",
-    ask: [/\b(read|reviewed),? (and|&) (agree|accept)/, /\bi (agree|accept)\b.{0,20}\b(terms|conditions|above|disclosures?)\b/],
+    // Bank of America: "I have read and consent to these terms."
+    ask: [/\b(read|reviewed),? (and|&) (agree|accept|consent)\b/, /\bi (agree|accept)\b.{0,20}\b(terms|conditions|above|disclosures?)\b/],
     controls: CHECKBOX,
     answer: () => null,
   },
@@ -407,6 +408,14 @@ export const QUESTIONS: Question[] = [
       const years = EMPLOYMENT_YEARS[p.employmentLength];
       return choice({ test: (o) => { const r = tenureRange(o); return !!r && years >= r[0] && years < r[1]; } });
     },
+  },
+  // Bank of America: "Are you a student?" The profile's employment status says whether school
+  // is what the user does now.
+  {
+    id: "student",
+    ask: [/\bare you (currently )?(an? )?((full|part).?time )?(college |university )?student\b/, /\bstudent status\b/],
+    controls: CHOICE,
+    answer: (p) => yesNo(p.employmentStatus === "student" ? "yes" : "no"),
   },
   {
     id: "employmentStatus",

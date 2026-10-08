@@ -137,6 +137,10 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["benefitIncome", field("radio", "No", "Do you receive Social Security or pension income?")],
   ["benefitIncome", field("select", "Disability income")],
   ["employmentStatus", field("select", "Primary source of income")],
+  // Bank of America asks this as its own Yes/No question.
+  ["student", field("radio", "No", "Are you a student? *")],
+  ["student", field("radio", "Yes", "Are you currently a full-time student?")],
+  [null, field("select", "What kind of card are you interested in? *")],
   ["occupation", field("text", "Occupation")],
   ["occupation", field("text", "Job title")],
   ["occupation", field("select", "Profession")],
@@ -187,6 +191,7 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["termsAgreement", field("checkbox", "I agree to the Terms and Conditions")],
   ["termsAgreement", field("checkbox", "I've read and agree to the above. I confirm that all the info I have given you is true.")],
   ["termsAgreement", field("checkbox", "I have read and agree to the Terms and Conditions")],
+  ["termsAgreement", field("checkbox", "I have read and consent to these terms. *")],
 
   // Look-alikes that must not be answered.
   [null, field("checkbox", "Building credit")],
@@ -268,6 +273,8 @@ const OPTION_CASES: Array<{ f: FieldInfo; options: string[]; profile: Partial<ty
     profile: { employmentStatus },
     pick,
   })),
+  { f: field("radio", "", "Are you a student? *"), options: ["Yes", "No"], profile: { employmentStatus: "employed" }, pick: "No" },
+  { f: field("radio", "", "Are you a student? *"), options: ["Yes", "No"], profile: { employmentStatus: "student" }, pick: "Yes" },
 ];
 
 for (const { f, options, profile, pick } of OPTION_CASES) {
