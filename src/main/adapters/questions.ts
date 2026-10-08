@@ -269,6 +269,8 @@ export const QUESTIONS: Question[] = [
       /consent to .{0,40}\b(credit|consumer) (report|check|inquiry)/,
       /\bmay (obtain|pull|review|access)\b.{0,50}\b(your|my) (personal )?(credit|consumer) (report|file)/,
       /\b(agree|consent) to (check|look|search) for .{0,30}\boffers?\b.{0,40}\bcredit\b/,
+      // Continental Finance: "I Authorize Pre-qualification. Checking to see if you pre-qualify ...".
+      /^i authori[sz]e pre-?qualification\b/,
     ],
     controls: CHECKBOX,
     answer: (p) => (p.agreeToTerms === "yes" ? { kind: "check" } : null),
@@ -647,7 +649,17 @@ export const QUESTIONS: Question[] = [
     id: "bankAccounts",
     ask: [/bank account/, /checking/, /savings account/, /banking/],
     controls: CHOICE,
-    answer: (p) => choice(BANK[p.bankAccounts]),
+    answer: (p, f) => {
+      // Asked as yes or no (Continental Finance: "Do you have a checking/saving account or debit
+      // card?"): yes when the profile has one of the accounts it names.
+      const asked = { checking: /checking/.test(f.haystack), savings: /saving/.test(f.haystack) };
+      const has = { checking: /checking/.test(p.bankAccounts), savings: /savings/.test(p.bankAccounts) };
+      const anyNamed = asked.checking || asked.savings;
+      const yes = anyNamed ? (asked.checking && has.checking) || (asked.savings && has.savings) : p.bankAccounts !== "none";
+      // A debit card can come without a bank account, which the profile doesn't tell.
+      if (!yes && /debit card/.test(f.haystack)) return null;
+      return choice({ test: (o) => (YES.test(o) || NO.test(o) ? (yes ? YES : NO).test(o) : BANK[p.bankAccounts].test(o)) });
+    },
   },
   {
     id: "cashAdvance",

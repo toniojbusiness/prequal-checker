@@ -160,6 +160,7 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
       await rememberAnswer(question, answer);
       status("running", `Saved your answer to "${question}" to your profile`);
     },
+    captchaAtSubmit: adapter.kind !== "signup" && !!adapter.captchaAtSubmit,
     log: (message) => status("running", message),
     handOff: async (reason) => {
       status("needs-user", reason);
