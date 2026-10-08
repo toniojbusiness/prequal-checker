@@ -24,7 +24,7 @@ export function urbnSignup(id: string, name: string, domain: string, createLink:
       await ctx.cdp.waitFor("#create-account-emailAddress", 15_000);
       // The sign-in form behind the dialog has a "Next" of its own: only the dialog may be in reach.
       if ((await scanPage(ctx.cdp)).fields.some((f) => f.name === "sign-in-email-address")) {
-        await ctx.handOff(`${name}'s sign-in form is still in reach next to its create-account form, so I can't tell their buttons apart. Create the account in the panel, then click Continue.`);
+        await ctx.handOff(`${name}'s sign-in form is still in reach next to its create-account form, so I can't tell their buttons apart. Create the account in the panel, then click Continue in the sidebar.`);
         return "final-step";
       }
       return fillSteps(ctx, { next: /^next$/i, submit: /^create account$/i, signUp: true, maxSteps: 4 });
