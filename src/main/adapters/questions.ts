@@ -348,7 +348,8 @@ export const QUESTIONS: Question[] = [
   // (OneMain's street address). The saved password only ever goes into a password box.
   {
     id: "accountPassword",
-    ask: [/(?<!(new|current)-)\bpassword\b/, /\bpasscode\b/],
+    // Also a label that runs straight into a hint: Best Buy's reads 'Passwordex. "Nine+twelve=21"'.
+    ask: [/(?<!(new|current)-)\bpassword\b/, /^password/, /\bpasscode\b/],
     controls: TEXT,
     answer: (p, f) => (p.accountPassword && f.inputType === "password" ? text(p.accountPassword) : null),
   },
