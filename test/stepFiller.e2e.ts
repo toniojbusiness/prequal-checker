@@ -247,6 +247,29 @@ app.whenReady().then(async () => {
     assert.deepEqual(handOffs, []);
   });
 
+  await check("answers Carvana-style toggle-button choices in a radiogroup", async () => {
+    // Carvana's "How long have you been with your current employer?" (from its own code):
+    // a radiogroup labelled by a <p>, whose options are buttons with aria-pressed.
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <p id="len">How long have you been with your current employer?</p>
+      <div role="radiogroup" aria-labelledby="len" aria-required="true">
+        ${["Less than 1 year", "1-2 years", "2-5 years", "5+ years"].map((t) => `<div role="button" aria-pressed="false" tabindex="0">${t}</div>`).join("")}
+      </div>
+      <button id="next">Next</button><button>Get my terms</button>
+      <script>
+        document.querySelectorAll("[aria-pressed]").forEach((b) => b.addEventListener("click", () =>
+          document.querySelectorAll("[aria-pressed]").forEach((o) => o.setAttribute("aria-pressed", String(o === b)))));
+        next.addEventListener("click", () => {
+          window.picked = document.querySelector("[aria-pressed=true]")?.innerText;
+          if (window.picked) document.body.innerHTML = "<p>Review</p><button>Get my terms</button>";
+        });
+      </script>`));
+    handOffs.length = 0;
+    assert.equal(await fillSteps(ctx, { ...RULES, submit: /get (my )?terms/i }), "final-step");
+    assert.equal(await cdp.evaluate<string>("window.picked"), "2-5 years");
+    assert.deepEqual(handOffs, []);
+  });
+
   const site = { name: "Test bank", softPullPhrases: ["no harm to your credit score"] } as Adapter;
   await check("waits for a disclosure that renders after load", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<div id="root"></div>

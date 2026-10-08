@@ -1,7 +1,7 @@
 // Every phrasing a site might use must land on the right question, and look-alikes must not.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { classify, plan, type Control, type FieldInfo } from "../src/main/adapters/questions";
+import { classify, plan, tenureRange, type Control, type FieldInfo } from "../src/main/adapters/questions";
 import { DEFAULT_RESULTS_PAGE } from "../src/main/adapters/stepFiller";
 import { testProfile } from "./profile";
 
@@ -95,6 +95,10 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["education", field("select", "Education")],
   // Capital One shows only the options, which then serve as the question text.
   ["education", field("radio", "Bachelor's degree Select Bachelor's degree", "Less than a high school diploma High school diploma or GED Some college or associate degree Bachelor's degree Advanced/Graduate degree")],
+  ["employmentLength", field("radio", "2-5 years", "How long have you been with your current employer?")],
+  ["employmentLength", field("select", "Time at current job")],
+  ["employmentLength", field("select", "Length of employment")],
+  ["employmentLength", field("select", "Years with current employer")],
   ["bankAccounts", field("radio", "Checking & Savings", "Do you have any bank accounts?")],
   ["bankAccounts", field("radio", "Checking only", "Which bank accounts do you have?")],
   ["bankAccounts", field("select", "Bank accounts")],
@@ -262,4 +266,37 @@ test("middle name: initial for MI, full name for Middle name, and 'No middle nam
   assert.deepEqual(plan(field("checkbox", "No middle name"), withMiddle).answer, { kind: "leave" });
   assert.deepEqual(plan(field("checkbox", "No middle name"), testProfile).answer, { kind: "check" });
   assert.deepEqual(plan(field("text", "Middle name"), testProfile).answer, { kind: "leave" });
+});
+
+test("tenure options read as year ranges", () => {
+  assert.deepEqual(tenureRange("Less than 1 year"), [0, 1]);
+  assert.deepEqual(tenureRange("1-2 years"), [1, 2]);
+  assert.deepEqual(tenureRange("2 to 5 years"), [2, 5]);
+  assert.deepEqual(tenureRange("5+ years"), [5, Infinity]);
+  assert.deepEqual(tenureRange("More than 10 years"), [10, Infinity]);
+  assert.deepEqual(tenureRange("6 months - 1 year"), [0.5, 1]);
+  assert.deepEqual(tenureRange("Under 6 months"), [0, 0.5]);
+  assert.equal(tenureRange("Employed"), null);
+});
+
+const CARVANA_TENURE = ["Less than 1 year", "1-2 years", "2-5 years", "5+ years"];
+for (const [employmentLength, pick] of [["under-1", "Less than 1 year"], ["1-2", "1-2 years"], ["2-5", "2-5 years"], ["5-plus", "5+ years"]] as const) {
+  test(`time with employer ${employmentLength} picks "${pick}" (and the matching range on other sites)`, () => {
+    const { answer } = plan(field("radio", "", "How long have you been with your current employer?"), { ...testProfile, employmentLength });
+    assert.equal(answer?.kind, "choice");
+    if (answer?.kind !== "choice") return;
+    assert.deepEqual(CARVANA_TENURE.filter((o) => answer.option.test(o)), [pick]);
+  });
+}
+
+test("time with employer maps onto other sites' ranges and is left to the user when unset", () => {
+  const other = ["0-6 months", "6 months - 1 year", "1-3 years", "3-5 years", "More than 5 years"];
+  const pick = (employmentLength: typeof testProfile.employmentLength) => {
+    const { answer } = plan(field("select", "Time at current job"), { ...testProfile, employmentLength });
+    return answer?.kind === "choice" ? other.filter((o) => answer.option.test(o)) : answer;
+  };
+  assert.deepEqual(pick("under-1"), ["6 months - 1 year"]);
+  assert.deepEqual(pick("2-5"), ["3-5 years"]);
+  assert.deepEqual(pick("5-plus"), ["More than 5 years"]);
+  assert.equal(pick(""), null);
 });

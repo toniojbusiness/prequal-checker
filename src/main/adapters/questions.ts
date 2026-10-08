@@ -1,4 +1,4 @@
-import type { BankAccounts, Education, EmploymentStatus, HousingStatus, Language, Profile, YesNo } from "../../shared/types";
+import type { BankAccounts, Education, EmploymentLength, EmploymentStatus, HousingStatus, Language, Profile, YesNo } from "../../shared/types";
 
 export type Control = "text" | "select" | "radio" | "checkbox";
 
@@ -15,11 +15,14 @@ export interface FieldInfo {
   haystack: string;
 }
 
+/** Decides whether an option's text is the answer: a RegExp, or a custom test. */
+export type Matcher = Pick<RegExp, "test">;
+
 export type Answer =
   /** Type this. `pick` ranks suggestions if the field turns out to be a lookup. */
   | { kind: "text"; text: string; pick?: RegExp[] }
   /** Choose the select option or radio whose text matches. */
-  | { kind: "choice"; option: RegExp }
+  | { kind: "choice"; option: Matcher }
   /** Tick this checkbox. */
   | { kind: "check" }
   /** A known question we deliberately leave as the site has it. */
@@ -41,7 +44,7 @@ const CHECKBOX: Control[] = ["checkbox"];
 const ANY: Control[] = ["text", "select", "radio", "checkbox"];
 
 const text = (t: string, pick?: RegExp[]): Answer => ({ kind: "text", text: t, pick });
-const choice = (option: RegExp): Answer => ({ kind: "choice", option });
+const choice = (option: Matcher): Answer => ({ kind: "choice", option });
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const YES = /^(yes|y|s[ií])\b/i;
@@ -83,6 +86,29 @@ const EDUCATION: Record<Exclude<Education, "">, RegExp> = {
   bachelors: /bachelor/i,
   graduate: /advanced|\bgraduate|master|doctor|ph\.?d|professional degree/i,
 };
+
+/** A representative number of years for each profile answer, matched against each site's ranges. */
+const EMPLOYMENT_YEARS: Record<Exclude<EmploymentLength, "">, number> = { "under-1": 0.5, "1-2": 1.5, "2-5": 3.5, "5-plus": 7 };
+
+/**
+ * Reads a tenure option such as "Less than 1 year", "1-2 years", "2 to 5 years",
+ * "6 months - 1 year" or "5+ years" as a [min, max) range in years.
+ */
+export function tenureRange(option: string): [number, number] | null {
+  const t = option.toLowerCase().replace(/[–—]/g, "-");
+  const n = String.raw`(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mos?)?`;
+  const years = (value: string, unit = "") => (/^mo/.test(unit) ? Number(value) / 12 : Number(value));
+  let m = t.match(new RegExp(String.raw`(less than|under|fewer than|<)\s*${n}`));
+  if (m) return [0, years(m[2]!, m[3] ?? "year")];
+  m = t.match(new RegExp(String.raw`${n}\s*(\+|or more|and (over|up|more)|plus)|(more than|over|at least)\s*${n}`));
+  if (m) return m[1] ? [years(m[1], m[2] ?? "year"), Infinity] : [years(m[6]!, m[7] ?? "year"), Infinity];
+  m = t.match(new RegExp(String.raw`${n}\s*(-|to)\s*${n}`));
+  if (m) {
+    const unit = m[5] ?? m[2] ?? "year";
+    return [years(m[1]!, m[2] ?? unit), years(m[4]!, unit)];
+  }
+  return null;
+}
 
 const LANGUAGE: Record<Language, RegExp> = {
   english: /english|ingl[eé]s/i,
@@ -276,6 +302,16 @@ export const QUESTIONS: Question[] = [
     ask: [/education/, /highest (level|degree)/, /high school/, /bachelor/, /\bdegree\b/],
     controls: CHOICE,
     answer: (p) => (p.education ? choice(EDUCATION[p.education]) : { kind: "leave" }),
+  },
+  {
+    id: "employmentLength",
+    ask: [/how long.*\b(employer|job|employed|company|position)/, /time (at|with) (your )?(current |present )?(employer|job|company)/, /(length of|years of|years at|years with) (your )?(current )?(employment|employer|job)/, /employment (length|duration)/],
+    controls: CHOICE,
+    answer: (p) => {
+      if (!p.employmentLength) return null;
+      const years = EMPLOYMENT_YEARS[p.employmentLength];
+      return choice({ test: (o) => { const r = tenureRange(o); return !!r && years >= r[0] && years < r[1]; } });
+    },
   },
   {
     id: "employmentStatus",

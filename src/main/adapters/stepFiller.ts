@@ -91,12 +91,13 @@ const SCAN = `(() => {
   const controlOf = el => {
     const role = el.getAttribute("role");
     if (el.tagName === "SELECT" || (role === "combobox" && !isNative(el))) return "select";
-    if (el.type === "radio" || role === "radio") return "radio";
+    if (el.type === "radio" || role === "radio" || (el.hasAttribute("aria-pressed") && el.closest("[role=radiogroup]"))) return "radio";
     if (el.type === "checkbox" || role === "checkbox" || role === "switch") return "checkbox";
     return "text";
   };
   const skipTypes = ["hidden", "submit", "button", "reset", "image", "file"];
-  const all = [...document.querySelectorAll("input, select, textarea, [role=radio], [role=checkbox], [role=switch], [role=combobox]:not(input)")]
+  // Toggle buttons in a radiogroup (Carvana's "simple-select" tiles) behave as radios.
+  const all = [...document.querySelectorAll("input, select, textarea, [role=radio], [role=checkbox], [role=switch], [role=combobox]:not(input), [role=radiogroup] [aria-pressed]")]
     .filter(el => !skipTypes.includes(el.type) && !el.disabled && el.getAttribute("aria-disabled") !== "true")
     // An ARIA widget wrapping a native input is the same control.
     .filter(el => isNative(el) || !el.querySelector("input"));
@@ -121,7 +122,7 @@ const SCAN = `(() => {
       // A custom dropdown shows its choice as text; a placeholder or its own label means unanswered.
       value: isNative(el) ? (toggle ? "" : el.value)
         : control === "select" && !el.querySelector('[class*="placeholder" i]') ? textOf(el).replace(labelOf(el), "").trim() : "",
-      checked: el.checked === true || el.getAttribute("aria-checked") === "true",
+      checked: el.checked === true || el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true",
       required: el.required || el.getAttribute("aria-required") === "true" || !!el.closest("[aria-required=true]"),
       options: el.tagName === "SELECT" ? [...el.options].map(o => ({ value: o.value, text: o.text.trim() })) : [],
     });
@@ -215,7 +216,7 @@ function alreadyFilled(value: string, want: string): boolean {
 }
 
 function isChecked(cdp: Cdp, pqId: string): Promise<boolean> {
-  return cdp.evaluate<boolean>(`(el => el.checked === true || el.getAttribute("aria-checked") === "true")(document.querySelector(${JSON.stringify(sel(pqId))}))`);
+  return cdp.evaluate<boolean>(`(el => el.checked === true || el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true")(document.querySelector(${JSON.stringify(sel(pqId))}))`);
 }
 
 function readValue(cdp: Cdp, pqId: string): Promise<string> {

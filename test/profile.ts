@@ -19,6 +19,7 @@ export const testProfile: Profile = {
   housingStatus: "rent",
   employmentStatus: "employed",
   occupation: "Software Engineer",
+  employmentLength: "2-5",
   education: "bachelors",
   bankAccounts: "checking-and-savings",
   cashAdvance: "no",

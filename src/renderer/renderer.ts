@@ -94,6 +94,12 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
       },
       { key: "occupation", label: "Occupation", placeholder: "e.g. Teacher" },
       {
+        key: "employmentLength",
+        label: "Time with current employer",
+        wide: true,
+        options: [["", "Not set"], ["under-1", "Less than 1 year"], ["1-2", "1-2 years"], ["2-5", "2-5 years"], ["5-plus", "5+ years"]],
+      },
+      {
         key: "education",
         label: "Highest level of education",
         wide: true,
