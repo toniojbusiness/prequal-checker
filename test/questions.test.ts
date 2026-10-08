@@ -31,6 +31,17 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["dateOfBirth", field("text", "Date of birth")],
   ["dateOfBirth", field("text", "Birthday (MM/DD/YYYY)")],
   ["dateOfBirth", field("text", "DOB")],
+  ["dateOfBirth", { ...field("text", "Birthday"), haystack: "birthday | bday" }],
+  // Sephora's birthday is a Month and a Day dropdown, named only by their autocomplete tokens.
+  ["birthMonth", { ...field("select", "Month"), haystack: "month | biregmonth | biregmonth | bday-month" }],
+  ["birthDay", { ...field("select", "Day"), haystack: "day | biregday | biregday | bday-day" }],
+  ["birthYear", { ...field("select", "Year"), haystack: "year | bday-year" }],
+  ["birthMonth", field("select", "Birthday month")],
+  ["birthDay", field("select", "Day of birth")],
+  ["birthYear", field("text", "Birth year")],
+  // A month or day without a birthday is some other date.
+  [null, field("select", "Month")],
+  [null, field("select", "Day")],
   ["ssn", field("text", "Social Security number")],
   ["ssn", field("text", "SSN or ITIN")],
   ["ssn", field("text", "Social Security Number (SSN)")],
@@ -336,6 +347,20 @@ for (const { f, options, profile, pick } of OPTION_CASES) {
 test("date of birth is typed as MM/DD/YYYY, or ISO for date inputs", () => {
   assert.deepEqual(plan(field("text", "Date of birth"), testProfile).answer, { kind: "text", text: "01/15/1990", pick: undefined });
   assert.deepEqual(plan(field("text", "Date of birth", "", "date"), testProfile).answer, { kind: "text", text: "1990-01-15", pick: undefined });
+});
+
+test("a birthday asked in parts is answered part by part", () => {
+  const pick = (f: FieldInfo, options: string[]) => {
+    const answer = plan(f, testProfile).answer;
+    return answer?.kind === "choice" ? options.filter((o) => answer.option.test(o)) : answer;
+  };
+  const months = ["", "January", "February", "Jan", "01", "1", "11", "12"];
+  const days = ["", "1", "5", "15", "05", "25"];
+  assert.deepEqual(pick({ ...field("select", "Month"), haystack: "month | bday-month" }, months), ["January", "Jan", "01", "1"]);
+  assert.deepEqual(pick({ ...field("select", "Day"), haystack: "day | bday-day" }, days), ["15"]);
+  assert.deepEqual(pick(field("select", "Birth year"), ["1989", "1990", "19900"]), ["1990"]);
+  assert.deepEqual(plan(field("text", "Birthday month"), testProfile).answer, { kind: "text", text: "01", pick: undefined });
+  assert.deepEqual(plan(field("text", "Day of birth"), testProfile).answer, { kind: "text", text: "15", pick: undefined });
 });
 
 /** Address suggestions as lookups show them: Capital One's Google lookup gives street, then "City, ST, USA", no ZIP. */
