@@ -221,7 +221,7 @@ export const QUESTIONS: Question[] = [
   {
     id: "occupation",
     ask: [/occupation/, /job title/, /profession/, /line of work/, /what do you do/, /\bposition\b/],
-    controls: TEXT_OR_CHOICE,
+    controls: ["text", "select"],
     answer: (p, f) => {
       const exact = new RegExp(`^${escape(p.occupation)}$`, "i");
       const contains = new RegExp(escape(p.occupation), "i");

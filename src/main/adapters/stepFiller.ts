@@ -5,15 +5,18 @@ import { plan, type Answer, type Control, type FieldInfo } from "./questions";
 import type { AdapterContext } from "./types";
 
 export interface StepRules {
-  /** Buttons that move to the next step. Keep these narrow: anything else is never clicked. */
+  /**
+   * Buttons that move to the next step. Whenever one is showing, the run clicks
+   * it after filling the page. Keep it narrow: no other button is ever clicked.
+   */
   next: RegExp;
   /** Buttons that skip an optional step with nothing to fill. */
   skip?: RegExp;
   /**
-   * Page text that means this step is the final consent/submit step. When it
-   * appears the run fills the page and stops, so the user always submits.
+   * The button that submits the application. A page showing one and no Next
+   * button is the final step: the run fills it and stops, so the user submits.
    */
-  finalStep: RegExp;
+  submit: RegExp;
   /** Page text that means offers or results are showing. The run stops without touching the page. */
   resultsPage?: RegExp;
   maxSteps?: number;
@@ -127,7 +130,20 @@ const SCAN = `(() => {
     let box = first.parentElement;
     while (box && !members.every(m => box.contains(m.el))) box = box.parentElement;
     const optionText = members.map(m => m.label).join(" ");
-    for (let i = 0; box && i < 5; i++, box = box.parentElement) {
+    const own = new Set(members.map(m => m.el));
+    const hasForeignControls = el => [...el.querySelectorAll("input, select, textarea, [role=radio], [role=checkbox]")]
+      .some(c => !own.has(c) && c.type !== "hidden");
+    let inner = box;
+    for (let i = 0; box && i < 5; i++, inner = box, box = box.parentElement) {
+      if (hasForeignControls(box)) {
+        // The box also holds other questions: use only the text just before this group.
+        for (let sib = inner.previousElementSibling; sib; sib = sib.previousElementSibling) {
+          if (hasForeignControls(sib) || sib.matches("input, select, textarea")) break;
+          const t = textOf(sib);
+          if (t) return t.slice(0, 400);
+        }
+        return "";
+      }
       const t = textOf(box);
       if (t.length - optionText.length > 3) return t.slice(0, 400);
     }
@@ -313,8 +329,8 @@ export function redactor(profile: Profile): (s: string) => string {
 /**
  * Walks a multi-step form: answers recognised questions from the profile,
  * hands unknown required ones to the user, and clicks only `rules.next`
- * buttons. Stops without submitting on the final consent step, on results or
- * offer pages, and on any page where it recognises nothing.
+ * buttons. Stops without submitting on the final step (a submit button and
+ * no Next), on results or offer pages, and on pages it can't act on.
  */
 export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<FillOutcome> {
   const resultsPage = rules.resultsPage ?? DEFAULT_RESULTS_PAGE;
@@ -331,7 +347,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       ctx.log(`Page ${page}: results are showing, stopping here`);
       return "results-page";
     }
-    const final = rules.finalStep.test(scan.text);
+    const next = scan.buttons.find((b) => rules.next.test(b.text));
+    const final = !next && scan.buttons.some((b) => rules.submit.test(b.text));
 
     const unknown: string[] = [];
     const shape: PageShape = { page, url: scan.url, fields: [], buttons: scan.buttons.map((b) => redact(b.text)) };
@@ -364,7 +381,10 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       if (answer.kind === "leave") continue;
       recognised++;
       if (await applyAnswer(ctx, field, scan.fields, answer)) filled++;
-      else if (field.required || !answered) unknown.push(fieldName(field));
+      else {
+        ctx.log(`Couldn't answer "${fieldName(field)}" from your profile`);
+        if (field.required || !answered) unknown.push(fieldName(field));
+      }
     }
     ctx.recordPage?.(shape);
     ctx.log(`Page ${page}: filled ${filled} of ${recognised} recognised question${recognised === 1 ? "" : "s"}`);
@@ -379,15 +399,13 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       continue; // rescan: the user may also have moved to the next page
     }
 
-    let advance = scan.buttons.find((b) => rules.next.test(b.text));
-    if (recognised === 0 && handedOff !== scan.signature) {
-      const skip = rules.skip && scan.buttons.find((b) => rules.skip!.test(b.text));
-      if (!skip) {
-        // Nothing here is a question we know, so this is not a form step we should move past.
-        ctx.log(`Page ${page}: nothing recognised, stopping here`);
-        return "unrecognized-page";
-      }
-      advance = skip;
+    // An optional question we can't answer is skipped rather than answered with Next.
+    const skip = recognised === 0 && rules.skip ? scan.buttons.find((b) => rules.skip!.test(b.text)) : undefined;
+    const advance = skip ?? next;
+    if (!advance && recognised === 0 && handedOff !== scan.signature) {
+      // No way forward and nothing we know here: not a form step to act on.
+      ctx.log(`Page ${page}: nothing recognised, stopping here`);
+      return "unrecognized-page";
     }
     if (!advance) {
       await ctx.handOff("I can't find a Next button on this page. Move to the next page yourself, then click Continue.");

@@ -9,10 +9,10 @@ export const capitalOne: Adapter = {
   softPullPhrases: ["no harm to your credit score", "won't impact your credit score", "will not impact your credit score"],
   fill: (ctx) =>
     fillSteps(ctx, {
-      next: /^(next|continue)$/i,
+      next: /^next$/i,
       // The first step is an optional "what's most important to you?" question.
       skip: /^skip question$/i,
-      finalStep: /by (clicking|selecting|submitting|continuing)|you (authorize|agree to|consent)|i (authorize|agree|consent)/i,
-      maxSteps: 10, // the form shows "N of 8"
+      submit: /check my eligibility|see my offers|submit/i,
+      maxSteps: 16, // 8 numbered steps, some revealing extra questions as they are answered
     }),
 };

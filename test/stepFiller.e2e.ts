@@ -11,9 +11,9 @@ import { Cdp } from "../src/main/cdp";
 import { testProfile } from "./profile";
 
 const RULES: StepRules = {
-  next: /^(next|continue)$/i,
+  next: /^next$/i,
   skip: /^skip question$/i,
-  finalStep: /by (clicking|selecting|submitting|continuing)|you (authorize|agree to|consent)/i,
+  submit: /check my eligibility|see my offers|submit/i,
 };
 
 const results: Array<[string, string | null]> = [];
@@ -44,54 +44,57 @@ app.whenReady().then(async () => {
     recordPage: (shape) => shapes.push(shape),
   };
 
-  await check("fills the 8-page flow and stops before submitting", async () => {
-    await cdp.goto(pathToFileURL(path.join(__dirname, "..", "test", "fixture.html")).href);
+  const fixture = pathToFileURL(path.join(__dirname, "..", "test", "fixture.html")).href;
+  const READ_FORM = `({
+    progress: document.getElementById("progress").textContent,
+    benefits: [...document.querySelectorAll("[data-step='1'] input")].some(i => i.checked),
+    fn: fn.value, mn: mn.value, ln: ln.value,
+    a1: a1.value, a1Picked: a1.dataset.picked === "1", a2: a2.value, mailing: !!window.mailingClicked,
+    em: em.value, ph: ph.value, mmn: mmn.value,
+    emp: document.querySelector("[name=EMPLOYMENT]:checked")?.value, occ: occ.value,
+    education: !!document.querySelector("[name=HIGHEST_LEVEL_OF_EDUCATION]:checked"),
+    inc: inc.value, rent: rent.value,
+    bank: document.querySelector("[name=BANK_ACCOUNT]:checked")?.value, cash: document.querySelector("[name=CASH_ADVANCE]:checked")?.value,
+    us: document.querySelector("[name=US_CITIZENSHIP]:checked")?.value, other: document.querySelector("[name=SECONDARY_CITIZENSHIP]:checked")?.value,
+    dob: dob.value, ssn: ssn.value, ssn2: ssn2.value,
+    ssnauth: ssnauth.checked, paperless: paperless.checked,
+    lang: document.querySelector("[name=COMMUNICATION_LANGUAGE]:checked")?.value,
+    submitted: window.submitted,
+  })`;
+
+  await check("fills Capital One's recorded flow through every Next and stops at Check my eligibility", async () => {
+    await cdp.goto(fixture);
     assert.equal(await fillSteps(ctx, RULES), "final-step");
-    const values = await cdp.evaluate<Record<string, unknown>>(`({
-      progress: document.getElementById("progress").textContent,
-      benefits: [...document.querySelectorAll("[data-step='1'] input")].some(i => i.checked),
-      fn: fn.value, mn: mn.value, ln: ln.value, sfx: sfx.value, dob: dob.value,
-      a1: a1.value, a1Picked: a1.dataset.picked === "1", a2: a2.value, mailing: mailing.checked,
-      em: em.value, ph: ph.value, mmn: mmn.value,
-      inc: inc.value, housing: housing.dataset.value, rent: rent.value, emp: emp.value, occ: occ.value, occPicked: occ.dataset.picked === "1",
-      bank: document.querySelector("[name=bank]:checked")?.value, cash: document.querySelector("[name=cash]:checked")?.value,
-      citizen: document.querySelector("[name=citizen]:checked")?.value, other: other.dataset.value,
-      lang: document.querySelector("[name=lang]:checked")?.value,
-      ssn: ssn.value, ssnauth: ssnauth.checked, paperless: paperless.checked,
-      submitted: window.submitted,
-    })`);
-    assert.deepEqual(values, {
-      progress: "8 of 8",
+    assert.deepEqual(await cdp.evaluate(READ_FORM), {
+      progress: "10 of 10",
       benefits: false,
-      fn: "Zelinda", mn: "", ln: "Quarrington", sfx: "", dob: "01/15/1990",
+      fn: "Zelinda", mn: "", ln: "Quarrington",
       a1: "1 Main St, Seattle, WA 98101, USA", a1Picked: true, a2: "Apt 2", mailing: false,
       em: "test@example.com", ph: "2065550100", mmn: "Smith",
-      inc: "85000", housing: "rent", rent: "1800", emp: "FT", occ: "Software Engineer", occPicked: true,
-      bank: "cs", cash: "n", citizen: "y", other: "n", lang: "en",
-      ssn: "123456789", ssnauth: true, paperless: true,
+      emp: "EMP", occ: "Software Engineer", education: false,
+      inc: "85000", rent: "1800", bank: "CAS", cash: "false",
+      us: "yes", other: "no", dob: "01/15/1990", ssn: "123456789", ssn2: "123456789",
+      ssnauth: true, paperless: true, lang: "en",
       submitted: false,
     });
     assert.equal(handOffs.length, 1, `expected one hand-off, got ${JSON.stringify(handOffs)}`);
     assert.match(handOffs[0] ?? "", /Mother's maiden name/);
   });
 
-  await check("answers Spanish and other profile choices when chosen", async () => {
-    const other = { ...ctx, profile: { ...testProfile, preferredLanguage: "spanish" as const, bankAccounts: "none" as const, cashAdvance: "yes" as const, housingStatus: "own" as const } };
-    handOffs.length = 0;
-    await cdp.goto(pathToFileURL(path.join(__dirname, "..", "test", "fixture.html")).href);
+  await check("answers the other choices when the profile says so", async () => {
+    const other = { ...ctx, profile: { ...testProfile, preferredLanguage: "spanish" as const, bankAccounts: "none" as const, cashAdvance: "yes" as const, employmentStatus: "self-employed" as const, usCitizen: "no" as const, otherCitizenship: "yes" as const } };
+    await cdp.goto(fixture);
     assert.equal(await fillSteps(other, RULES), "final-step");
-    const values = await cdp.evaluate<Record<string, unknown>>(`({
-      lang: document.querySelector("[name=lang]:checked")?.value,
-      bank: document.querySelector("[name=bank]:checked")?.value,
-      cash: document.querySelector("[name=cash]:checked")?.value,
-      housing: housing.dataset.value,
-    })`);
-    assert.deepEqual(values, { lang: "es", bank: "n", cash: "y", housing: "own" });
+    const values = await cdp.evaluate<Record<string, unknown>>(READ_FORM);
+    assert.deepEqual(
+      { lang: values.lang, bank: values.bank, cash: values.cash, emp: values.emp, us: values.us, other: values.other, submitted: values.submitted },
+      { lang: "es", bank: "NON", cash: "true", emp: "SEP", us: "no", other: "yes", submitted: false },
+    );
   });
 
   await check("recorded page shapes contain no personal data", async () => {
     const recorded = JSON.stringify(shapes);
-    assert.ok(shapes.length >= 8, `expected a shape per page, got ${shapes.length}`);
+    assert.ok(shapes.length >= 10, `expected a shape per page, got ${shapes.length}`);
     for (const key of PERSONAL_FIELDS) {
       const value = String(testProfile[key]);
       if (value.length >= 3) assert.ok(!recorded.toLowerCase().includes(value.toLowerCase()), `shape leaked ${key}`);
