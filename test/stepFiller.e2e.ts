@@ -26,6 +26,13 @@ async function check(name: string, body: () => Promise<void>): Promise<void> {
   }
 }
 
+// A run cut short (e.g. the process is sent SIGTERM) quits normally, which would pass
+// silently; app.exit below skips this event, so reaching it means checks never reported.
+app.on("will-quit", () => {
+  console.log("FAIL the run ended before every check reported");
+  app.exit(1);
+});
+
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, width: 1000, height: 900, webPreferences: { sandbox: true, contextIsolation: true } });
   const cdp = new Cdp(win.webContents, new AbortController().signal);

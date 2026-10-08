@@ -122,7 +122,8 @@ export const QUESTIONS: Question[] = [
   },
   {
     id: "mailingAddress",
-    ask: [/mailing/, /billing address/, /different address/],
+    // A whole word: Synchrony's id for the home street box is "mailingAddress".
+    ask: [/\bmailing\b/, /billing address/, /different address/],
     controls: ANY,
     answer: () => ({ kind: "leave" }),
   },
@@ -148,7 +149,7 @@ export const QUESTIONS: Question[] = [
   },
   {
     id: "middleInitial",
-    ask: [/middle initial/, /^mi\b/],
+    ask: [/middle initial/, /^mi\b/, /^m\.\s?i\.(\s|\||$)/],
     controls: TEXT,
     answer: (p) => (p.middleName ? text(p.middleName[0]!) : { kind: "leave" }),
   },
@@ -187,6 +188,13 @@ export const QUESTIONS: Question[] = [
   // Contact
   { id: "email", ask: [/e-?mail/], controls: TEXT, answer: (p) => text(p.email) },
   { id: "phone", ask: [/phone/, /mobile/, /\btel\b/, /\bcell\b/], controls: TEXT, answer: (p) => text(p.phone) },
+  // Home, cell or business: the profile doesn't say which kind of number it holds.
+  {
+    id: "phoneType",
+    ask: [/phone (number )?type/, /type of (phone|number)/, /kind of (phone|number)/, /is this (a )?(home|cell|mobile)/],
+    controls: CHOICE,
+    answer: () => null,
+  },
 
   // Address
   {
@@ -204,6 +212,13 @@ export const QUESTIONS: Question[] = [
       const street = p.addressLine1.split(",")[0]!.trim();
       return text(street, addressSuggestionRanking(street, p.city));
     },
+  },
+  // One box for both, e.g. Synchrony's "City & State": must come before "city".
+  {
+    id: "cityState",
+    ask: [/city\s*(&|and|\/|,)\s*state/, /city,? st\b/],
+    controls: TEXT,
+    answer: (p) => text(`${p.city}, ${p.state}`),
   },
   { id: "city", ask: [/\bcity\b/, /\btown\b/, /address-level2/], controls: TEXT, answer: (p) => text(p.city) },
   {
@@ -223,9 +238,23 @@ export const QUESTIONS: Question[] = [
   },
   // Must come before "income": answering it with total income would misreport.
   { id: "otherIncome", ask: [/other income/, /additional income/, /non.?employment income/], controls: TEXT, answer: () => null },
+  // The profile holds total (gross) income; typing it as net would overstate it. Also before "income".
+  {
+    id: "netIncome",
+    ask: [/\bnet (annual |yearly |monthly )?income/, /income after tax/, /after.?tax income/, /take.?home (pay|income)/],
+    controls: TEXT,
+    answer: () => null,
+  },
+  // Optional on the sites seen so far: left for the user rather than guessed.
+  {
+    id: "requestedCreditLine",
+    ask: [/requested credit (line|limit)/, /credit (line|limit) request/, /desired credit (line|limit)/, /initial purchase amount/],
+    controls: TEXT,
+    answer: () => ({ kind: "leave" }),
+  },
   {
     id: "monthlyIncome",
-    ask: [/monthly (gross |net )?income/, /income (per|a|each) month/, /monthly (salary|earnings|pay)/],
+    ask: [/monthly (gross )?income/, /income (per|a|each) month/, /monthly (salary|earnings|pay)/],
     controls: TEXT,
     answer: (p) => text(String(Math.round(p.annualIncome / 12))),
   },
@@ -253,7 +282,7 @@ export const QUESTIONS: Question[] = [
   },
   {
     id: "housingStatus",
-    ask: [/rent or own/, /own or rent/, /housing (status|situation)/, /residen(ce|tial|cy) (status|type)/, /do you (rent|own)/, /living situation/, /home ownership/],
+    ask: [/rent or own/, /own or rent/, /housing (status|situation)/, /residen(ce|tial|cy) (status|type)/, /do you (rent|own)/, /living situation/, /home ownership/, /(^|\| )housing( type)?\s*(\||$)/],
     controls: CHOICE,
     answer: (p) => choice(HOUSING[p.housingStatus]),
   },
