@@ -5,6 +5,7 @@ import { target } from "./target";
 import { rei } from "./rei";
 import { dicks } from "./dicks";
 import { footLocker } from "./footLocker";
+import { finishLine } from "./finishLine";
 
 /** Site account sign-ups, one file per site (or per brand family sharing one account), one per line. */
 export const signups: Adapter[] = [
@@ -14,4 +15,5 @@ export const signups: Adapter[] = [
   rei,
   dicks,
   footLocker,
+  finishLine,
 ];
