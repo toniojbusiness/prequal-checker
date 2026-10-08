@@ -63,6 +63,7 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
       { key: "ssn", label: "SSN", type: "password", autocomplete: "off" },
       { key: "email", label: "Email", type: "email", wide: true, autocomplete: "email" },
       { key: "phone", label: "Phone", type: "tel", wide: true, autocomplete: "tel" },
+      { key: "phoneType", label: "Phone type", wide: true, radios: [["mobile", "Mobile"], ["home", "Home"], ["work", "Work"]] },
     ],
   },
   {
@@ -112,7 +113,9 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
           ["graduate", "Advanced/Graduate degree"],
         ],
       },
-      { key: "annualIncome", label: "Annual income ($)", type: "number", wide: true },
+      { key: "annualIncome", label: "Income before tax ($)", type: "number" },
+      { key: "netAnnualIncome", label: "After tax ($, optional)", type: "number" },
+      { key: "benefitIncome", label: "Income mainly from disability, retirement or Social Security?", wide: true, radios: YES_NO },
       {
         key: "bankAccounts",
         label: "Bank accounts",
@@ -189,7 +192,12 @@ function openForm(): void {
   form.onsubmit = async (event) => {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(form)) as Record<string, string>;
-    const input = { ...data, annualIncome: Number(data.annualIncome), monthlyHousingPayment: Number(data.monthlyHousingPayment) } as unknown as ProfileInput;
+    const input = {
+      ...data,
+      annualIncome: Number(data.annualIncome),
+      netAnnualIncome: data.netAnnualIncome ? Number(data.netAnnualIncome) : null,
+      monthlyHousingPayment: Number(data.monthlyHousingPayment),
+    } as unknown as ProfileInput;
     save.disabled = true;
     try {
       profile = await api.saveProfile(input);

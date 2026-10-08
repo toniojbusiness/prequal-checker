@@ -160,6 +160,8 @@ button:disabled {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
+  /* Side-by-side fields line up their inputs even if one label wraps. */
+  align-items: end;
 }
 
 .field {

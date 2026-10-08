@@ -1,4 +1,4 @@
-import type { BankAccounts, Education, EmploymentLength, EmploymentStatus, HousingStatus, Language, Profile, YesNo } from "../../shared/types";
+import type { BankAccounts, Education, EmploymentLength, EmploymentStatus, HousingStatus, Language, PhoneType, Profile, YesNo } from "../../shared/types";
 
 export type Control = "text" | "select" | "radio" | "checkbox";
 
@@ -109,6 +109,12 @@ export function tenureRange(option: string): [number, number] | null {
   }
   return null;
 }
+
+const PHONE_TYPE: Record<Exclude<PhoneType, "">, RegExp> = {
+  mobile: /cell|mobile|wireless/i,
+  home: /home|landline|residen/i,
+  work: /work|business|office/i,
+};
 
 const LANGUAGE: Record<Language, RegExp> = {
   english: /english|ingl[eé]s/i,
@@ -236,7 +242,7 @@ export const QUESTIONS: Question[] = [
     id: "phoneType",
     ask: [/phone (number )?type/, /type of (phone|number)/, /kind of (phone|number)/, /is this (a )?(home|cell|mobile)/],
     controls: CHOICE,
-    answer: () => null,
+    answer: (p) => (p.phoneType ? choice(PHONE_TYPE[p.phoneType]) : null),
   },
 
   // Address
@@ -279,7 +285,7 @@ export const QUESTIONS: Question[] = [
     id: "benefitIncome",
     ask: [/income.*\b(disability|retirement|social security|pension)/, /\b(disability|retirement|social security|pension)\b.*income/],
     controls: CHOICE,
-    answer: () => null,
+    answer: (p) => (p.benefitIncome ? yesNo(p.benefitIncome) : null),
   },
   {
     id: "housingPayment",
@@ -294,7 +300,8 @@ export const QUESTIONS: Question[] = [
     id: "netIncome",
     ask: [/\bnet (annual |yearly |monthly )?income/, /income after tax/, /after.?tax income/, /take.?home (pay|income)/],
     controls: TEXT,
-    answer: () => null,
+    answer: (p, f) =>
+      p.netAnnualIncome === null ? null : text(String(/monthly|per month|a month/.test(f.haystack) ? Math.round(p.netAnnualIncome / 12) : p.netAnnualIncome)),
   },
   // Optional on the sites seen so far: left for the user rather than guessed.
   {

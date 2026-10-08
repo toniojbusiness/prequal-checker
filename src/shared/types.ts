@@ -5,6 +5,8 @@ export type EmploymentStatus = "employed" | "self-employed" | "unemployed" | "re
 export type BankAccounts = "checking-and-savings" | "checking" | "savings" | "none";
 export type YesNo = "yes" | "no";
 export type Language = "english" | "spanish";
+/** Empty means "not set": the question is left for the user. */
+export type PhoneType = "" | "mobile" | "home" | "work";
 /** Time with the current employer. Empty means "not set": the question is left for the user. */
 export type EmploymentLength = "" | "under-1" | "1-2" | "2-5" | "5-plus";
 /** Empty means "prefer not to say": the question is skipped. */
@@ -22,6 +24,7 @@ export interface Profile {
   email: string;
   /** 10 digits, no formatting */
   phone: string;
+  phoneType: PhoneType;
   addressLine1: string;
   addressLine2: string;
   city: string;
@@ -30,6 +33,10 @@ export interface Profile {
   /** 5 digits */
   zip: string;
   annualIncome: number;
+  /** After-tax yearly income; null means "not set". */
+  netAnnualIncome: number | null;
+  /** "Does your income come from disability, retirement or Social Security?" Empty means not set. */
+  benefitIncome: "" | YesNo;
   monthlyHousingPayment: number;
   housingStatus: HousingStatus;
   employmentStatus: EmploymentStatus;

@@ -2,12 +2,13 @@ import { app, safeStorage } from "electron";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { BankAccounts, Education, EmploymentLength, EmploymentStatus, HousingStatus, Language, Profile, ProfileInput, ProfileView, YesNo } from "../shared/types";
+import type { BankAccounts, Education, EmploymentLength, EmploymentStatus, HousingStatus, Language, PhoneType, Profile, ProfileInput, ProfileView, YesNo } from "../shared/types";
 
 const HOUSING: HousingStatus[] = ["rent", "own", "other"];
 const EMPLOYMENT: EmploymentStatus[] = ["employed", "self-employed", "unemployed", "retired", "student", "other"];
 const BANK_ACCOUNTS: BankAccounts[] = ["checking-and-savings", "checking", "savings", "none"];
 const YES_NO: YesNo[] = ["yes", "no"];
+const PHONE_TYPES: PhoneType[] = ["", "mobile", "home", "work"];
 const LANGUAGES: Language[] = ["english", "spanish"];
 const EMPLOYMENT_LENGTH: EmploymentLength[] = ["", "under-1", "1-2", "2-5", "5-plus"];
 const EDUCATION: Education[] = ["", "less-than-high-school", "high-school", "some-college", "bachelors", "graduate"];
@@ -58,12 +59,15 @@ export function validateProfile(p: Partial<Profile>): Profile {
     ssn: str(p.ssn),
     email: str(p.email),
     phone: str(p.phone).replace(/\D/g, ""),
+    phoneType: (p.phoneType ?? "") as PhoneType,
     addressLine1: str(p.addressLine1),
     addressLine2: str(p.addressLine2),
     city: str(p.city),
     state: str(p.state).toUpperCase(),
     zip: str(p.zip),
     annualIncome: Math.round(Number(p.annualIncome)),
+    netAnnualIncome: p.netAnnualIncome === null || p.netAnnualIncome === undefined || String(p.netAnnualIncome) === "" ? null : Math.round(Number(p.netAnnualIncome)),
+    benefitIncome: (p.benefitIncome ?? "") as "" | YesNo,
     monthlyHousingPayment: Math.round(Number(p.monthlyHousingPayment)),
     housingStatus: p.housingStatus as HousingStatus,
     employmentStatus: p.employmentStatus as EmploymentStatus,
@@ -86,6 +90,9 @@ export function validateProfile(p: Partial<Profile>): Profile {
   if (!/^[A-Z]{2}$/.test(clean.state)) errors.push("state must be a 2-letter code");
   if (!/^\d{5}$/.test(clean.zip)) errors.push("ZIP must be 5 digits");
   if (!Number.isFinite(clean.annualIncome) || clean.annualIncome < 0) errors.push("annual income must be a positive number");
+  if (!PHONE_TYPES.includes(clean.phoneType)) errors.push("phone type is invalid");
+  if (clean.netAnnualIncome !== null && (!Number.isFinite(clean.netAnnualIncome) || clean.netAnnualIncome < 0)) errors.push("net income must be a positive number");
+  if (!["", ...YES_NO].includes(clean.benefitIncome)) errors.push("answer about disability, retirement or Social Security income is invalid");
   if (!Number.isFinite(clean.monthlyHousingPayment) || clean.monthlyHousingPayment < 0) errors.push("housing payment must be a positive number");
   if (!HOUSING.includes(clean.housingStatus)) errors.push("housing status is invalid");
   if (!EMPLOYMENT.includes(clean.employmentStatus)) errors.push("employment status is invalid");

@@ -336,3 +336,22 @@ test("time with employer maps onto other sites' ranges and is left to the user w
   assert.deepEqual(pick("5-plus"), ["More than 5 years"]);
   assert.equal(pick(""), null);
 });
+
+test("phone type, net income and benefit income answer from the profile, or wait for the user when unset", () => {
+  const radio = field("radio", "", "Primary Phone type");
+  const choose = (p: Partial<typeof testProfile>, options: string[]) => {
+    const { answer } = plan(radio, { ...testProfile, ...p });
+    return answer?.kind === "choice" ? options.filter((o) => answer.option.test(o)) : answer;
+  };
+  assert.deepEqual(choose({ phoneType: "mobile" }, ["Home", "Cell", "Business"]), ["Cell"]);
+  assert.deepEqual(choose({ phoneType: "work" }, ["Home", "Cell", "Business"]), ["Business"]);
+  assert.deepEqual(choose({ phoneType: "home" }, ["Mobile", "Home", "Work"]), ["Home"]);
+  assert.equal(choose({ phoneType: "" }, ["Home", "Cell"]), null);
+  assert.deepEqual(plan(field("text", "Annual Net Income"), testProfile).answer, { kind: "text", text: "64000", pick: undefined });
+  assert.deepEqual(plan(field("text", "Monthly net income"), testProfile).answer, { kind: "text", text: "5333", pick: undefined });
+  assert.equal(plan(field("text", "Annual Net Income"), { ...testProfile, netAnnualIncome: null }).answer, null);
+  const benefit = field("radio", "", "Does your income come from sources such as disability, retirement or Social Security?");
+  const { answer } = plan(benefit, testProfile);
+  assert.ok(answer?.kind === "choice" && answer.option.test("No") && !answer.option.test("Yes"));
+  assert.equal(plan(benefit, { ...testProfile, benefitIncome: "" }).answer, null);
+});
