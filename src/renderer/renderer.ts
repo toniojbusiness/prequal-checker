@@ -13,6 +13,8 @@ const STATE_LABELS: Record<RunState, string> = {
   running: "Running",
   "needs-user": "Needs you",
   "ready-to-submit": "Ready to submit",
+  results: "Results shown",
+  stopped: "Stopped",
   failed: "Failed",
   cancelled: "Stopped",
 };
@@ -42,41 +44,100 @@ type FieldSpec = {
   type?: string;
   placeholder?: string;
   autocomplete?: AutoFill;
+  /** Rendered as a dropdown. */
   options?: Array<[string, string]>;
+  /** Rendered as option buttons. */
+  radios?: Array<[string, string]>;
 };
 
-const FIELDS: FieldSpec[] = [
-  { key: "firstName", label: "First name", autocomplete: "given-name" },
-  { key: "lastName", label: "Last name", autocomplete: "family-name" },
-  { key: "dateOfBirth", label: "Date of birth", type: "date" },
-  { key: "ssn", label: "SSN", type: "password", autocomplete: "off" },
-  { key: "email", label: "Email", type: "email", wide: true, autocomplete: "email" },
-  { key: "phone", label: "Phone", type: "tel", autocomplete: "tel" },
-  { key: "zip", label: "ZIP", autocomplete: "postal-code" },
-  { key: "addressLine1", label: "Street address", wide: true, autocomplete: "address-line1" },
-  { key: "addressLine2", label: "Apt, suite (optional)", wide: true, autocomplete: "address-line2" },
-  { key: "city", label: "City", autocomplete: "address-level2" },
-  { key: "state", label: "State", placeholder: "e.g. WA", autocomplete: "address-level1" },
-  { key: "annualIncome", label: "Annual income ($)", type: "number" },
-  { key: "monthlyHousingPayment", label: "Monthly housing ($)", type: "number" },
+const YES_NO: Array<[string, string]> = [["yes", "Yes"], ["no", "No"]];
+
+const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
   {
-    key: "housingStatus",
-    label: "Housing",
-    options: [["rent", "Rent"], ["own", "Own"], ["other", "Other"]],
+    title: "About you",
+    fields: [
+      { key: "firstName", label: "First name", autocomplete: "given-name" },
+      { key: "lastName", label: "Last name", autocomplete: "family-name" },
+      { key: "dateOfBirth", label: "Date of birth", type: "date" },
+      { key: "ssn", label: "SSN", type: "password", autocomplete: "off" },
+      { key: "email", label: "Email", type: "email", wide: true, autocomplete: "email" },
+      { key: "phone", label: "Phone", type: "tel", wide: true, autocomplete: "tel" },
+    ],
   },
   {
-    key: "employmentStatus",
-    label: "Employment",
-    options: [
-      ["employed", "Employed"],
-      ["self-employed", "Self-employed"],
-      ["unemployed", "Unemployed"],
-      ["retired", "Retired"],
-      ["student", "Student"],
-      ["other", "Other"],
+    title: "Home",
+    fields: [
+      { key: "addressLine1", label: "Street address", wide: true, autocomplete: "address-line1" },
+      { key: "addressLine2", label: "Apt, suite (optional)", wide: true, autocomplete: "address-line2" },
+      { key: "city", label: "City", autocomplete: "address-level2" },
+      { key: "state", label: "State", placeholder: "e.g. WA", autocomplete: "address-level1" },
+      { key: "zip", label: "ZIP", autocomplete: "postal-code" },
+      { key: "housingStatus", label: "Housing", options: [["rent", "Rent"], ["own", "Own"], ["other", "Other"]] },
+      { key: "monthlyHousingPayment", label: "Monthly rent or mortgage ($)", type: "number", wide: true },
+    ],
+  },
+  {
+    title: "Work and money",
+    fields: [
+      {
+        key: "employmentStatus",
+        label: "Employment",
+        options: [
+          ["employed", "Employed"],
+          ["self-employed", "Self-employed"],
+          ["unemployed", "Unemployed"],
+          ["retired", "Retired"],
+          ["student", "Student"],
+          ["other", "Other"],
+        ],
+      },
+      { key: "occupation", label: "Occupation", placeholder: "e.g. Teacher" },
+      { key: "annualIncome", label: "Annual income ($)", type: "number", wide: true },
+      {
+        key: "bankAccounts",
+        label: "Bank accounts",
+        wide: true,
+        radios: [["checking-and-savings", "Checking & savings"], ["checking", "Checking only"], ["savings", "Savings only"], ["none", "None"]],
+      },
+      { key: "cashAdvance", label: "Plan to use the card for cash advances?", wide: true, radios: YES_NO },
+    ],
+  },
+  {
+    title: "Citizenship and language",
+    fields: [
+      { key: "usCitizen", label: "U.S. citizen?", wide: true, radios: YES_NO },
+      { key: "otherCitizenship", label: "Citizenship in another country?", wide: true, radios: YES_NO },
+      { key: "preferredLanguage", label: "Preferred language", wide: true, radios: [["english", "English"], ["spanish", "Spanish"]] },
     ],
   },
 ];
+
+function renderControl(spec: FieldSpec, current: string): HTMLElement {
+  if (spec.radios) {
+    return h(
+      "fieldset",
+      { className: "field wide choice" },
+      h("legend", { textContent: spec.label }),
+      h(
+        "div",
+        { className: "choices" },
+        ...spec.radios.map(([value, text]) =>
+          h("label", { className: "choice-option" }, h("input", { type: "radio", name: spec.key, value, checked: value === current }), h("span", { textContent: text })),
+        ),
+      ),
+    );
+  }
+  const control = spec.options
+    ? h("select", { name: spec.key }, ...spec.options.map(([value, text]) => h("option", { value, textContent: text, selected: value === current })))
+    : h("input", {
+        name: spec.key,
+        type: spec.type ?? "text",
+        value: current,
+        placeholder: spec.key === "ssn" && profile?.ssnLast4 ? `Saved, ending ${profile.ssnLast4}` : spec.placeholder ?? "",
+        autocomplete: spec.autocomplete ?? "off",
+      });
+  return h("label", { className: spec.wide ? "field wide" : "field" }, h("span", { textContent: spec.label }), control);
+}
 
 let profile: ProfileView | null = null;
 
@@ -96,19 +157,10 @@ function renderSummary(): void {
 
 function openForm(): void {
   const form = $("profile-form") as HTMLFormElement;
-  const controls = FIELDS.map((spec) => {
-    const current = spec.key === "ssn" ? "" : profile ? String(profile[spec.key as keyof ProfileView] ?? "") : "";
-    const control = spec.options
-      ? h("select", { name: spec.key }, ...spec.options.map(([value, text]) => h("option", { value, textContent: text, selected: value === current })))
-      : h("input", {
-          name: spec.key,
-          type: spec.type ?? "text",
-          value: current,
-          placeholder: spec.key === "ssn" && profile?.ssnLast4 ? `Saved, ending ${profile.ssnLast4}` : spec.placeholder ?? "",
-          autocomplete: spec.autocomplete ?? "off",
-        });
-    return h("label", { className: spec.wide ? "field wide" : "field" }, h("span", { textContent: spec.label }), control);
-  });
+  const controls = SECTIONS.flatMap(({ title, fields }) => [
+    h("h3", { className: "form-section", textContent: title }),
+    ...fields.map((spec) => renderControl(spec, spec.key === "ssn" || !profile ? "" : String(profile[spec.key as keyof ProfileView] ?? ""))),
+  ]);
   const error = h("div", { className: "form-error", hidden: true });
   const cancel = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
   const save = h("button", { className: "primary", type: "submit", textContent: "Save" });

@@ -1,5 +1,6 @@
 import type { Profile } from "../../shared/types";
 import type { Cdp } from "../cdp";
+import type { FillOutcome, PageShape } from "./stepFiller";
 
 export interface AdapterContext {
   cdp: Cdp;
@@ -7,6 +8,8 @@ export interface AdapterContext {
   log(message: string): void;
   /** Pauses the run until the user finishes something in the site panel and clicks Continue. */
   handOff(reason: string): Promise<void>;
+  /** Saves a page's structure (never its values) for building test fixtures. */
+  recordPage?(shape: PageShape): void;
 }
 
 export interface Adapter {
@@ -21,5 +24,5 @@ export interface Adapter {
    */
   softPullPhrases: string[];
   /** Fills the form and stops on the final review step. Must never submit. */
-  fill(ctx: AdapterContext): Promise<void>;
+  fill(ctx: AdapterContext): Promise<FillOutcome>;
 }

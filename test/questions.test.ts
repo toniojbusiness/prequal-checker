@@ -1,0 +1,145 @@
+// Every phrasing a site might use must land on the right question, and look-alikes must not.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { classify, plan, type Control, type FieldInfo } from "../src/main/adapters/questions";
+import { testProfile } from "./profile";
+
+function field(control: Control, label: string, question = "", inputType = control === "text" ? "text" : control): FieldInfo {
+  return { control, inputType, label, question, haystack: [label, question].filter(Boolean).join(" | ").toLowerCase() };
+}
+
+/** [question id or null, field]: null means "must not be recognised". */
+const CASES: Array<[string | null, FieldInfo]> = [
+  ["firstName", field("text", "First name")],
+  ["firstName", field("text", "Legal first name")],
+  ["firstName", field("text", "Given name")],
+  ["middleName", field("text", "Middle name (optional)")],
+  ["middleName", field("text", "Middle initial")],
+  ["lastName", field("text", "Last name")],
+  ["lastName", field("text", "Surname")],
+  ["lastName", field("text", "Family name")],
+  ["fullName", field("text", "Full name")],
+  ["suffix", field("select", "Suffix (optional)")],
+  ["dateOfBirth", field("text", "Date of birth")],
+  ["dateOfBirth", field("text", "Birthday (MM/DD/YYYY)")],
+  ["dateOfBirth", field("text", "DOB")],
+  ["ssn", field("text", "Social Security number")],
+  ["ssn", field("text", "SSN or ITIN")],
+  ["ssn", field("text", "Social Security Number (SSN)")],
+  ["ssnLast4", field("text", "Last 4 digits of your SSN")],
+  ["ssnLast4", field("text", "SSN (last four)")],
+  ["email", field("text", "Email address")],
+  ["email", field("text", "E-mail")],
+  ["phone", field("text", "Mobile phone number")],
+  ["phone", field("text", "Primary phone")],
+  ["phone", field("text", "Cell number")],
+
+  ["addressLine1", field("text", "Residential address")],
+  ["addressLine1", field("text", "Home address")],
+  ["addressLine1", field("text", "Street address")],
+  ["addressLine1", field("text", "Address line 1")],
+  ["addressLine1", field("text", "Current address")],
+  ["addressLine1", field("text", "Address")],
+  ["addressLine2", field("text", "Apt/suite (if applicable)")],
+  ["addressLine2", field("text", "Apartment, unit, etc.")],
+  ["addressLine2", field("text", "Address line 2")],
+  ["mailingAddress", field("checkbox", "Add mailing address (if different from residential address)")],
+  ["mailingAddress", field("text", "Mailing address")],
+  ["city", field("text", "City")],
+  ["state", field("select", "State")],
+  ["state", field("text", "State")],
+  ["zip", field("text", "ZIP code")],
+  ["zip", field("text", "Zip")],
+  ["zip", field("text", "Postal code")],
+
+  ["annualIncome", field("text", "Total annual income")],
+  ["annualIncome", field("text", "Annual income before taxes")],
+  ["annualIncome", field("text", "Yearly salary")],
+  ["annualIncome", field("text", "How much do you make per year?")],
+  ["monthlyIncome", field("text", "Monthly income")],
+  ["otherIncome", field("text", "Other income (optional)")],
+  ["housingPayment", field("text", "Monthly rent or mortgage payment")],
+  ["housingPayment", field("text", "Monthly housing payment")],
+  ["housingPayment", field("text", "Rent/mortgage amount")],
+  ["housingStatus", field("radio", "Rent", "Do you rent or own your home?")],
+  ["housingStatus", field("select", "Housing status")],
+  ["housingStatus", field("select", "Residence type")],
+  ["employmentStatus", field("select", "Employment status")],
+  ["employmentStatus", field("radio", "Employed", "What's your employment status?")],
+  ["employmentStatus", field("select", "Primary source of income")],
+  ["occupation", field("text", "Occupation")],
+  ["occupation", field("text", "Job title")],
+  ["occupation", field("select", "Profession")],
+  ["occupation", field("text", "What do you do for work?")],
+
+  ["bankAccounts", field("radio", "Checking & Savings", "Do you have any bank accounts?")],
+  ["bankAccounts", field("radio", "Checking only", "Which bank accounts do you have?")],
+  ["bankAccounts", field("select", "Bank accounts")],
+  ["bankAccounts", field("radio", "None", "Do you have a checking or savings account?")],
+  ["cashAdvance", field("radio", "Yes", "If approved, do you intend to use your credit card for cash advances? (Optional)")],
+  ["cashAdvance", field("radio", "No", "Will you use this card for cash advances?")],
+  ["usCitizen", field("radio", "Yes", "Are you a U.S. citizen?")],
+  ["usCitizen", field("radio", "Yes", "Are you a US citizen?")],
+  ["usCitizen", field("radio", "Yes", "Are you a citizen of the United States?")],
+  ["usCitizen", field("select", "Citizenship status")],
+  ["otherCitizenship", field("radio", "No", "Do you have citizenship in another country?")],
+  ["otherCitizenship", field("radio", "No", "Are you a citizen of another country?")],
+  ["otherCitizenship", field("radio", "No", "Do you hold dual citizenship?")],
+  ["otherCitizenship", field("radio", "No", "Do you have any other citizenship?")],
+  ["preferredLanguage", field("radio", "English", "Which language would you prefer for future communications? Some, but not all, of our communications are available in Spanish.")],
+  ["preferredLanguage", field("select", "Preferred language")],
+  ["preferredLanguage", field("radio", "Español", "Idioma preferido / Preferred language")],
+
+  ["ssnAuthorization", field("checkbox", "SSN verification authorization")],
+  ["ssnAuthorization", field("checkbox", "I authorize Capital One to verify my Social Security number with the Social Security Administration")],
+  ["ssnAuthorization", field("checkbox", "I consent to the verification of my SSN")],
+  ["paperless", field("checkbox", "Paperless communications and statements")],
+  ["paperless", field("checkbox", "Go paperless: get statements and notices electronically")],
+  ["paperless", field("checkbox", "Sign up for eStatements")],
+
+  // Look-alikes that must not be answered.
+  [null, field("checkbox", "Building credit")],
+  [null, field("checkbox", "Email me special offers")],
+  [null, field("text", "Mother's maiden name")],
+  [null, field("radio", "Quicksilver", "Choose your card")],
+  [null, field("checkbox", "I agree to the Terms and Conditions")],
+];
+
+for (const [expected, f] of CASES) {
+  test(`${JSON.stringify(f.question || f.label)} (${f.control}) -> ${expected ?? "unrecognised"}`, () => {
+    assert.equal(classify(f)?.id ?? null, expected);
+  });
+}
+
+/** Options as a site might word them, and which one each profile answer must pick. */
+const OPTION_CASES: Array<{ f: FieldInfo; options: string[]; profile: Partial<typeof testProfile>; pick: string }> = [
+  { f: field("radio", "", "Do you have any bank accounts?"), options: ["Checking & Savings", "Checking only", "Savings only", "None"], profile: { bankAccounts: "checking-and-savings" }, pick: "Checking & Savings" },
+  { f: field("radio", "", "Do you have any bank accounts?"), options: ["Checking and savings", "Checking only", "Savings only", "None"], profile: { bankAccounts: "checking" }, pick: "Checking only" },
+  { f: field("radio", "", "Do you have any bank accounts?"), options: ["Both checking and savings", "Checking", "Savings", "Neither"], profile: { bankAccounts: "savings" }, pick: "Savings" },
+  { f: field("radio", "", "Do you have any bank accounts?"), options: ["Checking & Savings", "Checking only", "Savings only", "None"], profile: { bankAccounts: "none" }, pick: "None" },
+  { f: field("radio", "", "Do you have any bank accounts?"), options: ["Checking/Savings", "Checking only", "Savings only", "No bank accounts"], profile: { bankAccounts: "none" }, pick: "No bank accounts" },
+  { f: field("radio", "", "Are you a U.S. citizen?"), options: ["Yes", "No"], profile: { usCitizen: "yes" }, pick: "Yes" },
+  { f: field("radio", "", "Are you a U.S. citizen?"), options: ["Yes", "No"], profile: { usCitizen: "no" }, pick: "No" },
+  { f: field("select", "Citizenship status"), options: ["U.S. citizen", "Permanent resident", "Other"], profile: { usCitizen: "yes" }, pick: "U.S. citizen" },
+  { f: field("radio", "", "Do you have citizenship in another country?"), options: ["Yes", "No"], profile: { otherCitizenship: "no" }, pick: "No" },
+  { f: field("radio", "", "...for cash advances? (Optional)"), options: ["Yes", "No"], profile: { cashAdvance: "no" }, pick: "No" },
+  { f: field("radio", "", "Which language would you prefer?"), options: ["English", "Spanish"], profile: { preferredLanguage: "spanish" }, pick: "Spanish" },
+  { f: field("radio", "", "Which language would you prefer?"), options: ["English", "Español"], profile: { preferredLanguage: "spanish" }, pick: "Español" },
+  { f: field("radio", "", "Do you rent or own?"), options: ["Rent", "Own", "Other"], profile: { housingStatus: "own" }, pick: "Own" },
+  { f: field("select", "Employment status"), options: ["Employed full-time", "Self-employed", "Retired"], profile: { employmentStatus: "employed" }, pick: "Employed full-time" },
+  { f: field("select", "Employment status"), options: ["Employed", "Self-employed", "Retired"], profile: { employmentStatus: "self-employed" }, pick: "Self-employed" },
+];
+
+for (const { f, options, profile, pick } of OPTION_CASES) {
+  test(`${JSON.stringify(f.question || f.label)} with ${JSON.stringify(profile)} picks "${pick}"`, () => {
+    const { answer } = plan(f, { ...testProfile, ...profile });
+    assert.equal(answer?.kind, "choice");
+    if (answer?.kind !== "choice") return;
+    assert.deepEqual(options.filter((o) => answer.option.test(o)).slice(0, 1), [pick]);
+  });
+}
+
+test("date of birth is typed as MM/DD/YYYY, or ISO for date inputs", () => {
+  assert.deepEqual(plan(field("text", "Date of birth"), testProfile).answer, { kind: "text", text: "01/15/1990", pick: undefined });
+  assert.deepEqual(plan(field("text", "Date of birth", "", "date"), testProfile).answer, { kind: "text", text: "1990-01-15", pick: undefined });
+});

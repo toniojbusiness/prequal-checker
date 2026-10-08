@@ -13,5 +13,6 @@ export const capitalOne: Adapter = {
       // The first step is an optional "what's most important to you?" question.
       skip: /^skip question$/i,
       finalStep: /by (clicking|selecting|submitting|continuing)|you (authorize|agree to|consent)|i (authorize|agree|consent)/i,
+      maxSteps: 10, // the form shows "N of 8"
     }),
 };

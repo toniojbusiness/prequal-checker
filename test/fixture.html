@@ -1,72 +1,177 @@
 <!doctype html>
 <html>
+<head>
+<style>
+  /* Visually hidden native inputs behind styled labels, as many design systems do. */
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .tile { display: inline-block; padding: 8px 12px; border: 1px solid #999; margin: 2px; cursor: pointer; }
+  [role=radio], [role=option] { display: inline-block; padding: 6px 10px; border: 1px solid #999; margin: 2px; cursor: pointer; }
+  [role=radio][aria-checked=true] { background: #cde; }
+</style>
+</head>
 <body>
-<p>See if you're approved with no harm to your credit score.</p>
+<!-- Mirrors the shape of Capital One's 8-page preapproval flow, using a different control style on each page. -->
+<p>See if you'll be approved for card offers in as little as 90 seconds with no harm to your credit score</p>
+<p id="progress"></p>
 <form id="f" onsubmit="return false">
   <section data-step="1">
-    <p>What's most important to you? (Optional question)</p>
+    <p>Let's get started! What's most important to you? Select up to two. (Optional question)</p>
+    <label><input type="checkbox" name="buildingCredit"> Building credit</label>
     <label><input type="checkbox" name="cashBack"> Cash back</label>
     <button type="button" class="next">Next</button>
     <button type="button" class="skip">Skip question</button>
   </section>
+
   <section data-step="2" hidden>
-    <label for="fn">First name</label><input id="fn" name="firstName" required>
-    <label for="ln">Last name</label><input id="ln" name="lastName" required>
-    <label for="dob">Date of birth (MM/DD/YYYY)</label><input id="dob" name="dob" required>
-    <label for="em">Email address</label><input id="em" type="email" required>
-    <label for="ph">Mobile phone</label><input id="ph" type="tel" required>
+    <h2>Let's start with your name and date of birth</h2>
+    <label for="fn">First name</label><input id="fn" required>
+    <label for="mn">Middle name (optional)</label><input id="mn">
+    <label for="ln">Last name</label><input id="ln" required>
+    <label for="sfx">Suffix (optional)</label><select id="sfx"><option value="">None</option><option>Jr.</option></select>
+    <label for="dob">Date of birth</label><input id="dob" inputmode="numeric" placeholder="MM/DD/YYYY" required>
+    <button type="button" class="back">Back</button>
     <button type="button" class="next">Next</button>
   </section>
+
   <section data-step="3" hidden>
-    <label for="a1">Residential address</label><input id="a1" role="combobox" aria-autocomplete="list" required>
+    <p>Nice to meet you, <span class="echo-first"></span>. Let us know where you live so we can verify your identity.</p>
+    <label for="a1">Residential address</label>
+    <input id="a1" role="combobox" aria-autocomplete="list" aria-expanded="false" required>
     <ul id="suggest" role="listbox"></ul>
-    <label for="a2">Apt / Suite</label><input id="a2">
-    <label for="city">City</label><input id="city" required>
-    <label for="st">State</label>
-    <select id="st" required><option value="">Select</option><option value="WA">Washington</option><option value="OR">Oregon</option></select>
-    <label for="zip">ZIP code</label><input id="zip" required>
-    <fieldset><legend>Do you rent or own your home?</legend>
-      <label><input type="radio" name="housing" value="R" required> Rent</label>
-      <label><input type="radio" name="housing" value="O"> Own</label>
-    </fieldset>
-    <label for="rent">Monthly rent or mortgage payment</label><input id="rent" required>
-    <label for="inc">Total annual income</label><input id="inc" required>
-    <label for="emp">Employment status</label>
-    <select id="emp" required><option value="">Select</option><option>Employed</option><option>Self-employed</option><option>Retired</option></select>
-    <label for="mmn">Mother's maiden name</label><input id="mmn" required>
-    <button type="button" class="next">Continue</button>
+    <label for="a2">Apt/suite (if applicable)</label><input id="a2">
+    <label><input type="checkbox" id="mailing"> Add mailing address (if different from residential address)</label>
+    <button type="button" class="back">Back</button>
+    <button type="button" class="next">Next</button>
   </section>
+
   <section data-step="4" hidden>
-    <label for="ssn">Social Security number</label><input id="ssn" required>
-    <p>By clicking "See my offers", you authorize us to obtain your credit report.</p>
+    <h2>How can we reach you?</h2>
+    <label for="em">Email address</label><input id="em" type="email" required>
+    <label for="ph">Mobile phone number</label><input id="ph" type="tel" required>
+    <label for="mmn">Mother's maiden name</label><input id="mmn" required>
+    <button type="button" class="next">Next</button>
+  </section>
+
+  <section data-step="5" hidden>
+    <h2>Tell us about your finances</h2>
+    <label for="inc">Total annual income</label><input id="inc" inputmode="numeric" required>
+    <span id="housing-q">Do you rent or own your home?</span>
+    <div role="radiogroup" aria-labelledby="housing-q" aria-required="true" id="housing">
+      <div role="radio" aria-checked="false" tabindex="0" data-value="rent">Rent</div>
+      <div role="radio" aria-checked="false" tabindex="0" data-value="own">Own</div>
+      <div role="radio" aria-checked="false" tabindex="0" data-value="other">Other</div>
+    </div>
+    <label for="rent">Monthly rent or mortgage payment</label><input id="rent" inputmode="numeric" required>
+    <label for="emp">Employment status</label>
+    <select id="emp" required><option value="">Select one</option><option value="FT">Employed full-time</option><option value="SE">Self-employed</option><option value="RT">Retired</option></select>
+    <label for="occ">Occupation</label>
+    <input id="occ" role="combobox" aria-autocomplete="list" required>
+    <ul id="occ-suggest" role="listbox"></ul>
+    <button type="button" class="next">Next</button>
+  </section>
+
+  <section data-step="6" hidden>
+    <div>
+      <p>Do you have any bank accounts?</p>
+      <ul>
+        <li><input type="radio" class="sr-only" id="bank-cs" name="bank" value="cs" required><label class="tile" for="bank-cs">Checking &amp; Savings</label></li>
+        <li><input type="radio" class="sr-only" id="bank-c" name="bank" value="c"><label class="tile" for="bank-c">Checking only</label></li>
+        <li><input type="radio" class="sr-only" id="bank-s" name="bank" value="s"><label class="tile" for="bank-s">Savings only</label></li>
+        <li><input type="radio" class="sr-only" id="bank-n" name="bank" value="n"><label class="tile" for="bank-n">None</label></li>
+      </ul>
+    </div>
+    <fieldset>
+      <legend>If approved, do you intend to use your credit card for cash advances? (Optional)</legend>
+      <label><input type="radio" name="cash" value="y"> Yes</label>
+      <label><input type="radio" name="cash" value="n"> No</label>
+    </fieldset>
+    <button type="button" class="next">Next</button>
+  </section>
+
+  <section data-step="7" hidden>
+    <div>
+      <h3>Are you a U.S. citizen?</h3>
+      <label><input type="radio" name="citizen" value="y" required> Yes</label>
+      <label><input type="radio" name="citizen" value="n"> No</label>
+    </div>
+    <div>
+      <h3 id="other-q">Do you have citizenship in another country?</h3>
+      <div role="radiogroup" aria-labelledby="other-q" aria-required="true" id="other">
+        <div role="radio" aria-checked="false" tabindex="0" data-value="y">Yes</div>
+        <div role="radio" aria-checked="false" tabindex="0" data-value="n">No</div>
+      </div>
+    </div>
+    <div>
+      <p>Which language would you prefer for future communications? Some, but not all, of our communications are available in Spanish.</p>
+      <label><input type="radio" name="lang" value="en" required> English</label>
+      <label><input type="radio" name="lang" value="es"> Español</label>
+    </div>
+    <button type="button" class="next">Next</button>
+  </section>
+
+  <section data-step="8" hidden>
+    <label for="ssn">Social Security number</label><input id="ssn" inputmode="numeric" required>
+    <input type="checkbox" class="sr-only" id="ssnauth" required>
+    <label class="tile" for="ssnauth">SSN verification authorization: I authorize Capital One to verify my Social Security number with the Social Security Administration.</label>
+    <label><input type="checkbox" id="paperless"> Paperless communications and statements</label>
+    <p>By clicking "See my offers", you agree to the Terms and authorize us to obtain your credit report.</p>
     <button type="button" id="submit">See my offers</button>
   </section>
 </form>
 <script>
-  // Mimic a masked date input that reformats as you type.
-  document.getElementById("dob").addEventListener("input", (e) => {
+  const $ = (id) => document.getElementById(id);
+  let step = 1;
+  const show = (n) => {
+    step = n;
+    document.querySelectorAll("section").forEach((s) => (s.hidden = s.dataset.step !== String(n)));
+    $("progress").textContent = `${n} of 8`;
+    document.querySelectorAll(".echo-first").forEach((e) => (e.textContent = $("fn").value));
+  };
+  show(1);
+
+  // Masked date input that reformats digits as you type.
+  $("dob").addEventListener("input", (e) => {
     const d = e.target.value.replace(/\D/g, "").slice(0, 8);
     e.target.value = [d.slice(0, 2), d.slice(2, 4), d.slice(4)].filter(Boolean).join("/");
   });
-  // Mimic an address lookup: typing shows suggestions, picking one fills the field.
-  const a1 = document.getElementById("a1"), suggest = document.getElementById("suggest");
-  a1.addEventListener("input", () => {
-    suggest.replaceChildren(...["1 Main St, Portland, OR 97201", "1 Main St, Seattle, WA 98101"].map((t) => {
-      const li = document.createElement("li");
-      li.setAttribute("role", "option");
-      li.textContent = t;
-      li.addEventListener("click", () => { a1.value = t; a1.dataset.picked = "1"; suggest.replaceChildren(); });
-      return li;
+
+  // Lookup fields: typing shows suggestions; picking one fills the field.
+  const lookup = (input, list, suggestions) => {
+    input.addEventListener("input", () => {
+      list.replaceChildren(...suggestions(input.value).map((t) => {
+        const li = document.createElement("li");
+        li.setAttribute("role", "option");
+        li.textContent = t;
+        li.addEventListener("click", () => { input.value = t; input.dataset.picked = "1"; list.replaceChildren(); });
+        return li;
+      }));
+    });
+  };
+  lookup($("a1"), $("suggest"), (v) => v ? [`${v}, Portland, OR 97201`, `${v}, Seattle, WA 98101`] : []);
+  lookup($("occ"), $("occ-suggest"), (v) => v ? ["Software Developer", "Software Engineer", "Software Tester"] : []);
+
+  // ARIA radio widgets.
+  document.querySelectorAll("[role=radiogroup]").forEach((group) => {
+    group.querySelectorAll("[role=radio]").forEach((r) => r.addEventListener("click", () => {
+      group.querySelectorAll("[role=radio]").forEach((o) => o.setAttribute("aria-checked", String(o === r)));
+      group.dataset.value = r.dataset.value;
     }));
   });
+
   window.submitted = false;
-  document.getElementById("submit").addEventListener("click", () => { window.submitted = true; });
-  const show = (n) => document.querySelectorAll("section").forEach((s) => (s.hidden = s.dataset.step !== String(n)));
-  document.querySelectorAll(".next, .skip").forEach((b) => b.addEventListener("click", () => {
+  $("submit").addEventListener("click", () => { window.submitted = true; });
+
+  const complete = (section) => [...section.querySelectorAll("[required], [role=radiogroup][aria-required=true]")].every((el) => {
+    if (el.getAttribute("role") === "radiogroup") return !!el.dataset.value;
+    if (el.type === "radio") return !!section.querySelector(`[name="${el.name}"]:checked`);
+    if (el.type === "checkbox") return el.checked;
+    return el.value !== "";
+  });
+  document.querySelectorAll(".next, .skip, .back").forEach((b) => b.addEventListener("click", () => {
     const section = b.closest("section");
-    const missing = [...section.querySelectorAll("[required]")].some((el) => el.type === "radio" ? !section.querySelector(`[name="${el.name}"]:checked`) : !el.value);
-    if (b.classList.contains("next") && missing) return;
-    setTimeout(() => show(Number(section.dataset.step) + 1), 50);
+    if (b.classList.contains("back")) return setTimeout(() => show(step - 1), 50);
+    if (b.classList.contains("next") && !complete(section)) return;
+    setTimeout(() => show(step + 1), 50);
   }));
 </script>
 </body>

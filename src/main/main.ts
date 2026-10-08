@@ -6,8 +6,13 @@ import { adapters, findAdapter, isAllowedUrl } from "./adapters";
 import { handOffIfBlocked, requireSoftPullDisclosure } from "./adapters/guards";
 import type { Adapter, AdapterContext } from "./adapters/types";
 import { Cdp } from "./cdp";
-import { dumpForm } from "./dumpForm";
-import { loadProfile, saveProfile, toView } from "./profile";
+import { scanPage, type FillOutcome } from "./adapters/stepFiller";
+import { loadProfile, saveProfile, toView, validateProfile } from "./profile";
+
+// Snapshot mode must never see or overwrite the real profile.
+if (process.argv.includes("--snapshot")) {
+  app.setPath("userData", path.join(app.getPath("temp"), `prequal-snapshot-${process.pid}`));
+}
 
 // Present as the Chromium it is, without the Electron/app tokens some sites reject.
 app.userAgentFallback = app.userAgentFallback.replace(/ (Electron|prequal-checker)\/\S+/g, "");
@@ -70,12 +75,31 @@ function sendStatus(siteId: string, state: RunState, message: string): void {
   sidebar.webContents.send("run:status", { siteId, state, message });
 }
 
+const OUTCOME_STATE: Record<FillOutcome, RunState> = {
+  "final-step": "ready-to-submit",
+  "results-page": "results",
+  "unrecognized-page": "stopped",
+};
+
+const OUTCOME_MESSAGE: Record<FillOutcome, string> = {
+  "final-step": "Form filled up to the final step. Review it in the panel, and submit it yourself if it looks right.",
+  "results-page": "Your results are showing in the panel. Nothing on that page was clicked.",
+  "unrecognized-page": "Stopped on a page with no questions I recognise. Take a look in the panel.",
+};
+
 /** Validates up front so the caller sees setup errors; progress then streams as status events. */
 async function startRun(siteId: string): Promise<void> {
   if (activeRun) throw new Error("A site is already running");
   const adapter = findAdapter(siteId);
-  const profile = await loadProfile();
-  if (!profile) throw new Error("Save your profile before running a site");
+  const stored = await loadProfile();
+  if (!stored) throw new Error("Save your profile before running a site");
+  let profile: Profile;
+  try {
+    profile = validateProfile(stored);
+  } catch (err) {
+    const problems = err instanceof Error ? err.message.replace(/^Profile not saved: /, "") : String(err);
+    throw new Error(`Your profile needs updating before this run (click Edit): ${problems}`);
+  }
   void runSite(adapter, profile);
 }
 
@@ -88,6 +112,7 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
   site.setVisible(true);
   const cdp = new Cdp(site.webContents, signal);
   const status = (state: RunState, message: string) => sendStatus(siteId, state, message);
+  const shapesDir = path.join(app.getPath("userData"), "page-shapes", siteId, new Date().toISOString().replace(/[:.]/g, "-"));
 
   const ctx: AdapterContext = {
     cdp,
@@ -102,6 +127,11 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
       run.resume = null;
       status("running", "Continuing");
     },
+    recordPage: (shape) => {
+      void mkdir(shapesDir, { recursive: true })
+        .then(() => writeFile(path.join(shapesDir, `page-${shape.page}-${Date.now()}.json`), JSON.stringify(shape, null, 2)))
+        .catch((err) => console.error("Could not record page shape", err));
+    },
   };
 
   try {
@@ -110,8 +140,8 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
     await cdp.goto(adapter.startUrl);
     await handOffIfBlocked(ctx);
     await requireSoftPullDisclosure(cdp, adapter);
-    await adapter.fill(ctx);
-    status("ready-to-submit", "Form filled. Review it in the panel, and submit it yourself if it looks right.");
+    const outcome = await adapter.fill(ctx);
+    status(OUTCOME_STATE[outcome], OUTCOME_MESSAGE[outcome]);
   } catch (err) {
     if (signal.aborted) status("cancelled", "Stopped");
     else status("failed", err instanceof Error ? err.message : String(err));
@@ -171,7 +201,8 @@ async function dumpSite(siteId: string): Promise<void> {
   const dir = path.join(app.getPath("userData"), "dumps");
   await mkdir(dir, { recursive: true });
   const base = path.join(dir, `${siteId}-${Date.now()}`);
-  await writeFile(`${base}.json`, JSON.stringify(await dumpForm(cdp), null, 2));
+  const { fields, buttons, url } = await scanPage(cdp);
+  await writeFile(`${base}.json`, JSON.stringify({ url, fields, buttons }, null, 2));
   await writeFile(`${base}.png`, await cdp.screenshot());
   console.log(`DUMP ${base}.json`);
   console.log(`DUMP ${base}.png`);
@@ -193,6 +224,10 @@ async function snapshotUi(dir: string): Promise<void> {
   await shot("1-initial");
   await ui.executeJavaScript(`document.getElementById("profile-edit").click()`);
   await shot("2-profile-form");
+  await ui.executeJavaScript(`document.querySelector(".sidebar").scrollTop = 1e6`);
+  await shot("2b-profile-form-bottom");
+  await ui.executeJavaScript(`document.querySelector("[name=bankAccounts][value=checking]").click(); document.querySelector("[name=preferredLanguage][value=english]").click()`);
+  await shot("2c-profile-form-selected");
   await ui.executeJavaScript(`document.querySelector(".profile-form button[type=submit]").click()`);
   await shot("3-profile-error");
   await ui.executeJavaScript(`document.querySelector(".profile-form .secondary").click()`);

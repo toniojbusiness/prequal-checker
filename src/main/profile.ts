@@ -2,10 +2,13 @@ import { app, safeStorage } from "electron";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { EmploymentStatus, HousingStatus, Profile, ProfileInput, ProfileView } from "../shared/types";
+import type { BankAccounts, EmploymentStatus, HousingStatus, Language, Profile, ProfileInput, ProfileView, YesNo } from "../shared/types";
 
 const HOUSING: HousingStatus[] = ["rent", "own", "other"];
 const EMPLOYMENT: EmploymentStatus[] = ["employed", "self-employed", "unemployed", "retired", "student", "other"];
+const BANK_ACCOUNTS: BankAccounts[] = ["checking-and-savings", "checking", "savings", "none"];
+const YES_NO: YesNo[] = ["yes", "no"];
+const LANGUAGES: Language[] = ["english", "spanish"];
 
 function profilePath(): string {
   return path.join(app.getPath("userData"), "profile.bin");
@@ -34,28 +37,39 @@ export async function saveProfile(input: ProfileInput): Promise<Profile> {
   requireEncryption();
   const existing = await loadProfile();
   const ssn = input.ssn.replace(/\D/g, "") || existing?.ssn || "";
-  const profile = validate({ ...input, ssn });
+  const profile = validateProfile({ ...input, ssn });
   await writeFile(profilePath(), safeStorage.encryptString(JSON.stringify(profile)), { mode: 0o600 });
   return profile;
 }
 
-function validate(p: Profile): Profile {
+/**
+ * Normalises and checks a profile. Also run on stored profiles before each run,
+ * since profiles saved by older versions may lack newer answers.
+ */
+export function validateProfile(p: Partial<Profile>): Profile {
+  const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   const clean: Profile = {
-    firstName: p.firstName.trim(),
-    lastName: p.lastName.trim(),
-    dateOfBirth: p.dateOfBirth.trim(),
-    ssn: p.ssn,
-    email: p.email.trim(),
-    phone: p.phone.replace(/\D/g, ""),
-    addressLine1: p.addressLine1.trim(),
-    addressLine2: p.addressLine2.trim(),
-    city: p.city.trim(),
-    state: p.state.trim().toUpperCase(),
-    zip: p.zip.trim(),
+    firstName: str(p.firstName),
+    lastName: str(p.lastName),
+    dateOfBirth: str(p.dateOfBirth),
+    ssn: str(p.ssn),
+    email: str(p.email),
+    phone: str(p.phone).replace(/\D/g, ""),
+    addressLine1: str(p.addressLine1),
+    addressLine2: str(p.addressLine2),
+    city: str(p.city),
+    state: str(p.state).toUpperCase(),
+    zip: str(p.zip),
     annualIncome: Math.round(Number(p.annualIncome)),
     monthlyHousingPayment: Math.round(Number(p.monthlyHousingPayment)),
-    housingStatus: p.housingStatus,
-    employmentStatus: p.employmentStatus,
+    housingStatus: p.housingStatus as HousingStatus,
+    employmentStatus: p.employmentStatus as EmploymentStatus,
+    occupation: str(p.occupation),
+    bankAccounts: p.bankAccounts as BankAccounts,
+    cashAdvance: p.cashAdvance as YesNo,
+    usCitizen: p.usCitizen as YesNo,
+    otherCitizenship: p.otherCitizenship as YesNo,
+    preferredLanguage: p.preferredLanguage as Language,
   };
   const errors: string[] = [];
   if (!clean.firstName || !clean.lastName) errors.push("first and last name are required");
@@ -70,6 +84,12 @@ function validate(p: Profile): Profile {
   if (!Number.isFinite(clean.monthlyHousingPayment) || clean.monthlyHousingPayment < 0) errors.push("housing payment must be a positive number");
   if (!HOUSING.includes(clean.housingStatus)) errors.push("housing status is invalid");
   if (!EMPLOYMENT.includes(clean.employmentStatus)) errors.push("employment status is invalid");
+  if (!clean.occupation) errors.push("occupation is required");
+  if (!BANK_ACCOUNTS.includes(clean.bankAccounts)) errors.push("choose which bank accounts you have");
+  if (!YES_NO.includes(clean.cashAdvance)) errors.push("answer the cash advance question");
+  if (!YES_NO.includes(clean.usCitizen)) errors.push("answer whether you are a U.S. citizen");
+  if (!YES_NO.includes(clean.otherCitizenship)) errors.push("answer whether you have citizenship in another country");
+  if (!LANGUAGES.includes(clean.preferredLanguage)) errors.push("choose a preferred language");
   if (errors.length) throw new Error(`Profile not saved: ${errors.join("; ")}`);
   return clean;
 }

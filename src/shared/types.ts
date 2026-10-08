@@ -2,6 +2,9 @@ export const SIDEBAR_WIDTH = 360;
 
 export type HousingStatus = "rent" | "own" | "other";
 export type EmploymentStatus = "employed" | "self-employed" | "unemployed" | "retired" | "student" | "other";
+export type BankAccounts = "checking-and-savings" | "checking" | "savings" | "none";
+export type YesNo = "yes" | "no";
+export type Language = "english" | "spanish";
 
 export interface Profile {
   firstName: string;
@@ -24,6 +27,14 @@ export interface Profile {
   monthlyHousingPayment: number;
   housingStatus: HousingStatus;
   employmentStatus: EmploymentStatus;
+  occupation: string;
+  bankAccounts: BankAccounts;
+  /** "If approved, do you intend to use your card for cash advances?" */
+  cashAdvance: YesNo;
+  usCitizen: YesNo;
+  /** "Do you have citizenship in another country?" */
+  otherCitizenship: YesNo;
+  preferredLanguage: Language;
 }
 
 /** What the sidebar is allowed to see: the SSN never leaves the main process. */
@@ -37,7 +48,7 @@ export interface SiteInfo {
   name: string;
 }
 
-export type RunState = "idle" | "running" | "needs-user" | "ready-to-submit" | "failed" | "cancelled";
+export type RunState = "idle" | "running" | "needs-user" | "ready-to-submit" | "results" | "stopped" | "failed" | "cancelled";
 
 export interface RunStatus {
   siteId: string;
