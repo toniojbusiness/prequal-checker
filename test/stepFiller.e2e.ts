@@ -10,6 +10,7 @@ import { chase } from "../src/main/adapters/chase";
 import { homeDepot } from "../src/main/adapters/homeDepot";
 import { missionLane } from "../src/main/adapters/missionLane";
 import { regions } from "../src/main/adapters/regions";
+import { royalCaribbean } from "../src/main/adapters/signups/royalCaribbean";
 import { synchrony } from "../src/main/adapters/synchrony";
 import { truist } from "../src/main/adapters/truist";
 import type { Adapter } from "../src/main/adapters/types";
@@ -853,6 +854,99 @@ app.whenReady().then(async () => {
     assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
     assert.deepEqual(reasons, ["Please fill: Favorite pet name. Then click Continue."]);
     assert.equal(await cdp.evaluate("window.created"), 1);
+  });
+
+  // Royal Caribbean's recorded page shape: a sign-in form whose "Create an account" swaps in the
+  // sign-up form. Its web components keep the birthday month and day only once each dropdown is
+  // left, label the three parts under one "Date of birth" label tied to none of them, and hide
+  // the terms checkbox's input over a styled box. Its create button reads "Continue".
+  const ROYAL_CARIBBEAN = `
+    <div id="app">
+      <label for="si-em">Email Address</label><input id="si-em" name="email" type="email" required>
+      <label for="si-pw">Password</label><input id="si-pw" name="password" type="password" required>
+      <button type="button">Sign in</button>
+      <button type="button" id="create-link">Create an account</button>
+    </div>
+    <script>
+      const option = (v) => "<option>" + v + "</option>";
+      customElements.define("rc-date", class extends HTMLElement {
+        connectedCallback() {
+          const root = this.attachShadow({ mode: "open" });
+          const months = ["January", "February", "March"].map(option).join("");
+          const days = Array.from({ length: 31 }, (_, i) => option(i + 1)).join("");
+          root.innerHTML = '<div class="input-text"><div class="group"><div class="selects">' +
+            '<select id="input-select-month" name="input-select-month" aria-label="Month" required><option value="" disabled selected hidden>Month</option>' + months + '</select>' +
+            '<select id="input-select-day" name="input-select-day" aria-label="Day" required><option value="" disabled selected hidden>Day</option>' + days + '</select></div>' +
+            '<input id="input-text-year" name="input-text-year" type="number" aria-label="Year" placeholder="Year" required></div>' +
+            '<label for="input-text">Date of birth</label></div>';
+          window.dob = {};
+          for (const [id, part] of [["input-select-month", "month"], ["input-select-day", "day"], ["input-text-year", "year"]]) {
+            root.getElementById(id).addEventListener("blur", (e) => { window.dob[part] = e.target.value; });
+          }
+        }
+      });
+      customElements.define("rc-check", class extends HTMLElement {
+        connectedCallback() {
+          const root = this.attachShadow({ mode: "open" });
+          const name = this.getAttribute("name");
+          root.innerHTML = '<style>.box{display:flex;align-items:center}input{position:absolute;opacity:0;margin:0;min-width:22px;min-height:22px}span{min-width:22px;min-height:22px;border:1px solid}</style>' +
+            '<div class="box"><input type="checkbox" role="checkbox"><span></span><label for="input-checkbox"><slot></slot></label></div>';
+          const input = root.querySelector("input");
+          input.setAttribute("aria-label", name);
+          input.name = name;
+          this.input = input;
+        }
+      });
+      window.created = 0;
+      document.getElementById("create-link").addEventListener("click", () => {
+        app.innerHTML = '<form id="f" action="javascript:void(0)">' +
+          '<label for="fn">First name/Given name</label><input id="fn" name="firstname" required>' +
+          '<label for="ln">Last name/Surname</label><input id="ln" name="lastname" required>' +
+          '<rc-date></rc-date>' +
+          '<select id="country" name="input-select-country" aria-label="Country/Region of residence" required><option value="" disabled selected hidden>Country/Region of residence</option>' +
+            ["US Minor Out Island", "United States", "Canada"].map(option).join("") + '</select>' +
+          '<label for="em">Email address</label><input id="em" name="emailaddress" type="email" required>' +
+          '<label for="pw">Create new password</label><input id="pw" name="newpassword" type="password" required>' +
+          '<select id="sq" name="input-select-undefined" aria-label="Select one security question" required><option value="" disabled selected hidden>Select one security question</option>' +
+            ["What was the name of your first pet?", "What elementary school did you go to?"].map(option).join("") + '</select>' +
+          '<label for="sa">Answer</label><input id="sa" name="securityanswer" required>' +
+          '<rc-check id="offers" name="I would like to receive special offers, travel tips, and insider information by email.">I would like to receive special offers, travel tips, and insider information by email.</rc-check>' +
+          '<rc-check id="terms" name="I have read and agree to the Terms of Use and Privacy Policy">I have read and agree to the Terms of Use and Privacy Policy</rc-check>' +
+          '<button id="create">Continue</button></form>';
+        f.addEventListener("submit", () => {
+          window.created++;
+          window.sent = { fn: fn.value, dob: window.dob, country: country.value, em: em.value, pw: pw.value, sq: sq.value, sa: sa.value, offers: offers.input.checked, terms: terms.input.checked };
+          app.innerHTML = "<p>Join our loyalty program</p>";
+        });
+      });
+    </script>`;
+
+  await check("fills Royal Caribbean's sign-up: birthday parts, country, terms; hands it the security question, then creates the account", async () => {
+    const reasons: string[] = [];
+    const pickSecurityQuestion = async (reason: string) => {
+      reasons.push(reason);
+      await cdp.select("#sq", "What was the name of your first pet?");
+      await cdp.fill("#sa", "Rex");
+    };
+    // A test run stops on Continue once the user has answered the security question.
+    await cdp.goto("data:text/html," + encodeURIComponent(ROYAL_CARIBBEAN));
+    assert.equal(await royalCaribbean.fill({ ...ctx, profile: signupProfile, handOff: pickSecurityQuestion }), "final-step");
+    assert.deepEqual(reasons, ["Please fill: Select one security question, Answer. Then click Continue."]);
+    assert.deepEqual(await cdp.evaluate("({ created: window.created, dob: window.dob, offers: offers.input.checked, terms: terms.input.checked })"), {
+      created: 0, dob: { month: "January", day: "15", year: "1990" }, offers: false, terms: true,
+    });
+    // A real run creates it.
+    reasons.length = 0;
+    await cdp.goto("data:text/html," + encodeURIComponent(ROYAL_CARIBBEAN));
+    assert.equal(await royalCaribbean.fill({ ...ctx, profile: signupProfile, allowSubmit: true, handOff: pickSecurityQuestion }), "submitted");
+    assert.equal(reasons.length, 1);
+    assert.deepEqual(await cdp.evaluate("({ created: window.created, sent: window.sent })"), {
+      created: 1,
+      sent: {
+        fn: "Zelinda", dob: { month: "January", day: "15", year: "1990" }, country: "United States", em: "test@example.com",
+        pw: "correct horse battery", sq: "What was the name of your first pet?", sa: "Rex", offers: false, terms: true,
+      },
+    });
   });
 
   await check("ignores an unrendered CAPTCHA frame but hands off a visible one", async () => {

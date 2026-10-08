@@ -194,10 +194,20 @@ const SCAN = `(() => {
     }
     return "";
   };
+  // Split date boxes labelled only "Month", "Day" and "Year" can share one label naming the
+  // date, tied to none of them (Royal Caribbean's "Date of birth"): that label is their question.
+  const DATE_PART = /^(month|day|year|mm|dd|yy|yyyy)$/i;
+  const sharedLabelOf = el => {
+    for (let box = el.parentElement, i = 0; box && i < 4; box = box.parentElement, i++) {
+      const orphan = [...box.querySelectorAll("label")].find(l => !l.control && !l.querySelector("input, select, textarea") && textOf(l));
+      if (orphan) return textOf(orphan);
+    }
+    return "";
+  };
   const groups = new Map();
   for (const f of fields) if (f.group) groups.set(f.group, [...(groups.get(f.group) || []), f]);
   for (const f of fields) {
-    f.question = f.group ? questionOf(groups.get(f.group)) : textOf(legendOf(f.el));
+    f.question = f.group ? questionOf(groups.get(f.group)) : textOf(legendOf(f.el)) || (DATE_PART.test(f.label) ? sharedLabelOf(f.el) : "");
     f.haystack = [f.label, f.question, f.name, f.el.id, f.el.getAttribute("autocomplete"), f.el.placeholder]
       .filter(Boolean).join(" | ").toLowerCase();
   }
@@ -300,7 +310,14 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       return true;
     case "check":
       if (field.control !== "checkbox") return false;
-      if (!field.checked) await cdp.click(sel(field.clickId));
+      if (field.checked) return isChecked(cdp, field.pqId);
+      await cdp.click(sel(field.clickId));
+      if (await isChecked(cdp, field.pqId)) return true;
+      // A click can miss while the page is still re-laying itself out after the last answer
+      // (Royal Caribbean's terms box, now and then): once it has settled, click it once more.
+      await cdp.sleep(500);
+      if (await isChecked(cdp, field.pqId)) return true;
+      await cdp.click(sel(field.clickId));
       return isChecked(cdp, field.pqId);
     case "text": {
       if (field.custom) return pickCustomOption(ctx, field, (t) => t.toLowerCase() === answer.text.toLowerCase());

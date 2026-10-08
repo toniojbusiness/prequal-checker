@@ -177,6 +177,8 @@ function addressSuggestionRanking(street: string, city: string, state: string, z
   return [ranked(right, true), ranked(anywhere, true), ranked(right, false), ranked(anywhere, false)];
 }
 
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
 function formatDob(iso: string): string {
   const [year, month, day] = iso.split("-");
   return `${month}/${day}/${year}`;
@@ -274,6 +276,15 @@ export const QUESTIONS: Question[] = [
     controls: TEXT,
     answer: () => null,
   },
+  // An account's security question and its answer (Royal Caribbean's "Select one security
+  // question" and "Answer"): the user picks one and answers it, so it isn't guessed. Before
+  // "accountPassword", since sites use them to reset a password.
+  {
+    id: "securityQuestion",
+    ask: [/\b(security|secret|challenge)[ _-]?(question|answer)/],
+    controls: TEXT_OR_CHOICE,
+    answer: () => null,
+  },
   // After the SSN rules: some sites mask the SSN as a password field.
   {
     id: "accountPassword",
@@ -318,6 +329,37 @@ export const QUESTIONS: Question[] = [
     ask: [/full name/, /legal name/, /^name\b/, /^your name/],
     controls: TEXT,
     answer: (p) => text(`${p.firstName} ${p.lastName}`),
+  },
+  // A birthday asked in parts (Royal Caribbean: "Month" and "Day" dropdowns and a "Year" box
+  // under one "Date of birth" label). Before "dateOfBirth", which would type the whole date.
+  {
+    id: "birthMonth",
+    ask: [/^(month|mm)\b.*\b(birth|dob)/, /\b(birth|dob)[ _-]?month\b/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p, f) => {
+      const month = Number(p.dateOfBirth.slice(5, 7));
+      if (f.control === "text") return text(String(month).padStart(2, "0"));
+      const name = MONTHS[month - 1]!;
+      return choice({ test: (o) => [name, name.slice(0, 3), String(month), String(month).padStart(2, "0")].includes(o.trim().toLowerCase().replace(/\.$/, "")) });
+    },
+  },
+  {
+    id: "birthDay",
+    ask: [/^(day|dd)\b.*\b(birth|dob)/, /\b(birth|dob)[ _-]day\b/, /\bdob_?day\b/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p, f) => {
+      const day = Number(p.dateOfBirth.slice(8, 10));
+      return f.control === "text" ? text(String(day).padStart(2, "0")) : choice({ test: (o) => /^\d{1,2}$/.test(o.trim()) && Number(o) === day });
+    },
+  },
+  {
+    id: "birthYear",
+    ask: [/^(year|yyyy|yy)\b.*\b(birth|dob)/, /\b(birth|dob)[ _-]?year\b/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p, f) => {
+      const year = p.dateOfBirth.slice(0, 4);
+      return f.control === "text" ? text(year) : choice({ test: (o) => o.trim() === year });
+    },
   },
   {
     id: "dateOfBirth",
@@ -394,6 +436,16 @@ export const QUESTIONS: Question[] = [
     answer: (p, f) => (f.control === "text" ? text(p.state) : choice(new RegExp(`^(${p.state}|${escape(stateName(p.state))})$`, "i"))),
   },
   { id: "zip", ask: [/\bzip/, /postal/], controls: TEXT, answer: (p) => text(p.zip) },
+  // Where the profile's US address is (Royal Caribbean: "Country/Region of residence"). Not a
+  // country of citizenship, birth or a passport's, which the address doesn't tell.
+  {
+    id: "country",
+    // Nor a phone number's country code.
+    ask: [/^(?!.*(citizen|national|birth|born|passport|issu|another|other country|code)).*\bcountry\b/],
+    controls: CHOICE,
+    // Not "US Minor Outlying Islands" or "U.S. Virgin Islands".
+    answer: () => choice(/^(the )?(united states( of america)?|usa?|u\.s\.(a\.)?)( \((us|usa)\))?$/i),
+  },
 
   // Money and work
   // Before "employmentStatus", which "source of income" would match: whether income
