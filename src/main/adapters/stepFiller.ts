@@ -24,6 +24,9 @@ export interface StepRules {
 
 export type FillOutcome = "final-step" | "results-page" | "unrecognized-page";
 
+/** Buttons that mean "sign in or create an account", which only the user should do. */
+const ACCOUNT_WALL = /continue with (google|apple|facebook|microsoft)|sign in with|^(sign|log) ?in$|create (an |your )?account/i;
+
 /** Wording that means offers are showing. "If you're approved" and "see if you're..." are conditions, not results. */
 export const DEFAULT_RESULTS_PAGE = /congratulations|(?<!\bif )you(['’]| a)re (pre-?)?(approved|qualified)|your offers? (is|are) (ready|below|here)|(choose|select) (a|your) card/i;
 
@@ -336,7 +339,10 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
       // Give a late expansion time to arrive before settling for the typed street.
       if (value === typed && Date.now() - start >= 1200) {
         const listOpen = (await cdp.evaluate<unknown[]>(SUGGESTIONS(key, input))).length > 0;
-        if (!listOpen || (await cdp.evaluate<string>(others)) !== before) return true;
+        const now = await cdp.evaluate<string>(others);
+        // A site that remembers an earlier visit may already show our city and ZIP.
+        const showsOurs = now.toLowerCase().includes(ctx.profile.zip) && now.toLowerCase().includes(ctx.profile.city.toLowerCase());
+        if (!listOpen || now !== before || showsOurs) return true;
       }
       if (Date.now() - start > 2500) return false;
       await cdp.sleep(250);
@@ -600,8 +606,11 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
   for (let pass = 1; pass <= (rules.maxSteps ?? 15) * 2; pass++) {
     await handOffIfBlocked(ctx);
     let scan = await scanPage(ctx.cdp);
-    // A Next button means a form step, whatever marketing copy says; results pages have none.
-    if (!scan.buttons.some((b) => rules.next.test(b.text)) && resultsPage.test(scan.text)) {
+    // A Next or submit button means a form step, whatever marketing copy says; results pages
+    // have neither.
+    const formStep = scan.buttons.some((b) => rules.next.test(b.text) || rules.submit.test(b.text));
+    if (!formStep && resultsPage.test(scan.text)) {
+      ctx.recordPage?.({ page, url: scan.url, fields: [], buttons: scan.buttons.map((b) => redact(b.text)) });
       ctx.log(`Page ${page}: results are showing, stopping here`);
       return "results-page";
     }
@@ -611,6 +620,14 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     scan = await scanPage(ctx.cdp);
     const shape: PageShape = { page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) };
     const next = scan.buttons.find((b) => rules.next.test(b.text));
+    // Sites that ask for an account partway (Carvana) hand that step to the user.
+    const passwordField = await ctx.cdp.evaluate<boolean>(`[...document.querySelectorAll('input[type="password"]')].some(el => el.getClientRects().length > 0 && !/ssn|social|tax/i.test(el.name + el.id + (el.labels?.[0]?.innerText ?? "")))`);
+    if (!next && handedOff !== scan.signature && (passwordField || scan.buttons.some((b) => ACCOUNT_WALL.test(b.text)))) {
+      ctx.recordPage?.({ page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) });
+      await ctx.handOff("The site wants you to sign in or create an account. Do that in the panel, then click Continue.");
+      handedOff = scan.signature;
+      continue;
+    }
     const final = !next && scan.buttons.some((b) => rules.submit.test(b.text));
     ctx.recordPage?.(shape);
     ctx.log(`Page ${page}: filled ${filled} of ${recognised} recognised question${recognised === 1 ? "" : "s"}`);

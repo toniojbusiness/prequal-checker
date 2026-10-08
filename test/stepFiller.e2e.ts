@@ -331,6 +331,24 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate<boolean>("window.submitted"), false);
   });
 
+  await check("hands an account sign-in step to the user (Carvana)", async () => {
+    // Carvana (observed live): after income it asks for an email to sign in or create an
+    // account, with CONTINUE and CONTINUE WITH GOOGLE; only the user should do that.
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <label for="e">Email</label><input id="e" type="email">
+      <button id="c">CONTINUE</button><button>CONTINUE WITH GOOGLE</button>
+      <script>c.addEventListener("click", () => { window.continued = true; });</script>`));
+    const reasons: string[] = [];
+    const wallCtx = { ...ctx, handOff: async (reason: string) => {
+      reasons.push(reason);
+      await cdp.evaluate(`document.body.innerHTML = "<p>Terms</p><button>Get my terms</button>"`);
+    } };
+    assert.equal(await fillSteps(wallCtx, { ...RULES, submit: /^get (my )?terms$/i }), "final-step");
+    assert.equal(reasons.length, 1);
+    assert.match(reasons[0] ?? "", /sign in or create an account/);
+    assert.equal(await cdp.evaluate<boolean>("!!window.continued"), false);
+  });
+
   const site = { name: "Test bank", softPullPhrases: ["no harm to your credit score"] } as Adapter;
   await check("waits for a disclosure that renders after load", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<div id="root"></div>

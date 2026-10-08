@@ -13,7 +13,8 @@ export const carvana: Adapter = {
     await clickButton(ctx.cdp, /^get pre-?qualified$/i);
     return fillSteps(ctx, {
       next: /^next$/i,
-      submit: /get (my )?(terms|pre-?qualified)|see (my )?terms|submit/i,
+      // Anchored: the Financing page behind the dialog has a "Get Pre-Qualified Today" button.
+      submit: /^(get|see) (my )?terms$|^submit$/i,
       maxSteps: 16,
     });
   },
