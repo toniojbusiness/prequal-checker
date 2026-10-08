@@ -380,6 +380,30 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate<boolean>("!!window.google"), false);
   });
 
+  await check("formats an SSN for a field that expects dashes (Home Depot)", async () => {
+    // Home Depot (observed live): maxlength 11, its mask adds dashes only as keys are pressed,
+    // and Continue rejects bare digits with "Try again using a valid 9-digit Social Security Number".
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <label for="s">Social Security Number</label><input id="s" maxlength="11" aria-required="true">
+      <button id="go">Continue</button><button>Check my eligibility</button>
+      <script>
+        let lastKey = "";
+        s.addEventListener("keydown", (e) => { lastKey = e.key; });
+        s.addEventListener("input", (e) => {
+          if (e.data !== lastKey) return; // pasted: left as is
+          const d = s.value.replace(/\\D/g, "").slice(0, 9);
+          s.value = [d.slice(0, 3), d.slice(3, 5), d.slice(5)].filter(Boolean).join("-");
+        });
+        go.addEventListener("click", () => {
+          if (/^\\d{3}-\\d{2}-\\d{4}$/.test(s.value)) document.body.innerHTML = "<p>Review</p><button>Check my eligibility</button>";
+          else s.setAttribute("aria-invalid", "true");
+        });
+      </script>`));
+    handOffs.length = 0;
+    assert.equal(await fillSteps(ctx, { ...RULES, next: /^continue$/i }), "final-step");
+    assert.deepEqual(handOffs, []);
+  });
+
   const site = { name: "Test bank", softPullPhrases: ["no harm to your credit score"] } as Adapter;
   await check("waits for a disclosure that renders after load", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<div id="root"></div>

@@ -228,6 +228,18 @@ function isChecked(cdp: Cdp, pqId: string): Promise<boolean> {
   return cdp.evaluate<boolean>(`(el => el.checked === true || el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true")(document.querySelector(${JSON.stringify(sel(pqId))}))`);
 }
 
+/** Standard ways to write a number of a given length: 9 digits as an SSN, 10 as a US phone. */
+const FORMATS: Record<number, Array<(d: string) => string>> = {
+  9: [(d) => `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}`],
+  10: [(d) => `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`, (d) => `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`],
+};
+
+/** Whether the site marks the field invalid shortly after it was filled and left. */
+async function siteFlagsInvalid(cdp: Cdp, pqId: string): Promise<boolean> {
+  await cdp.sleep(250);
+  return cdp.evaluate<boolean>(`document.querySelector(${JSON.stringify(sel(pqId))})?.getAttribute("aria-invalid") === "true"`);
+}
+
 function readValue(cdp: Cdp, pqId: string): Promise<string> {
   return cdp.evaluate<string>(`document.querySelector(${JSON.stringify(sel(pqId))}).value`);
 }
@@ -257,11 +269,22 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       // separators, so fall back to real key presses, then to the digits alone.
       const attempts = [{ text: answer.text, keyByKey: false }, { text: answer.text, keyByKey: true }];
       if (/\d/.test(answer.text) && /[^\d]/.test(answer.text)) attempts.push({ text: digits(answer.text), keyByKey: true });
+      for (const formatted of FORMATS[answer.text.length] ?? []) {
+        if (/^\d+$/.test(answer.text)) attempts.push({ text: formatted(answer.text), keyByKey: true });
+      }
+      // A field with room for more characters than the bare digits expects separators
+      // (Home Depot's SSN allows 11, for 123-45-6789): bare digits there aren't done.
+      const maxLength = await cdp.evaluate<number>(`document.querySelector(${JSON.stringify(sel(field.pqId))})?.maxLength ?? -1`);
+      const wantsSeparators = /^\d+$/.test(answer.text) && maxLength > answer.text.length;
       let shown = "";
       for (const attempt of attempts) {
         await cdp.fill(sel(field.pqId), attempt.text, { keyByKey: attempt.keyByKey });
         shown = await readValue(cdp, field.pqId);
-        if (alreadyFilled(shown, answer.text)) return true;
+        if (!alreadyFilled(shown, answer.text)) continue;
+        if (wantsSeparators && /^\d+$/.test(shown)) continue;
+        // A masked field can show the digits yet not register them: the site then flags it
+        // invalid once we leave it, so that counts as a failed attempt.
+        if (!(await siteFlagsInvalid(cdp, field.pqId))) return true;
       }
       // Describe the mismatch by shape only (digits as 9, letters as a), never the values.
       const shape = (v: string) => v.replace(/\d/g, "9").replace(/[a-z]/gi, "a");
