@@ -3,6 +3,7 @@ import { converse } from "./converse";
 import { crocs } from "./crocs";
 import { fabletics } from "./fabletics";
 import { newBalance } from "./newBalance";
+import { nike } from "./nike";
 import { puma } from "./puma";
 import { royalCaribbean } from "./royalCaribbean";
 import { sephora } from "./sephora";
@@ -24,4 +25,5 @@ export const signups: Adapter[] = [
   crocs,
   vans,
   fabletics,
+  nike,
 ];
