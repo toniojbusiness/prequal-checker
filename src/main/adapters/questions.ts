@@ -441,8 +441,8 @@ export const QUESTIONS: Question[] = [
   // country of citizenship, birth or a passport's, which the address doesn't tell.
   {
     id: "country",
-    // Nor a phone number's country code.
-    ask: [/^(?!.*(citizen|national|birth|born|passport|issu|another|other country|code)).*\bcountry\b/],
+    // Nor a phone number's country code, nor a "country and language" for marketing (Sephora's).
+    ask: [/^(?!.*(citizen|national|birth|born|passport|issu|another|other country|code|language)).*\bcountry\b/],
     controls: CHOICE,
     // Not "US Minor Outlying Islands" or "U.S. Virgin Islands".
     answer: () => choice(/^(the )?(united states( of america)?|usa?|u\.s\.(a\.)?)( \((us|usa)\))?$/i),

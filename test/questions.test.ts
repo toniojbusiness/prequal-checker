@@ -404,6 +404,8 @@ test("a birthday asked in parts gets each part; the country of residence is the 
   const countries = ["Country/Region of residence", "United States", "US Minor Out Island", "Virgin Islands US", "United Kingdom"];
   assert.deepEqual(pick(field("select", "Country/Region of residence"), countries), ["United States"]);
   assert.deepEqual(pick(field("select", "Country"), ["Canada", "USA", "United States of America"]), ["USA", "United States of America"]);
+  // Sephora's marketing "country and language" is a language question.
+  assert.equal(classify(field("radio", "US - English", "Marketing Language Select country and language for updates."))?.id, "preferredLanguage");
   // The security question and its answer are the user's own.
   assert.equal(plan(field("select", "Select one security question"), testProfile).answer, null);
   assert.equal(plan(field("text", "Security answer"), testProfile).answer, null);
