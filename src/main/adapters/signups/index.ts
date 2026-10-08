@@ -23,6 +23,11 @@ import { footLocker } from "./footLocker";
 import { finishLine } from "./finishLine";
 import { journeys } from "./journeys";
 import { famousFootwear } from "./famousFootwear";
+import { nordstrom } from "./nordstrom";
+import { jcpenney } from "./jcpenney";
+import { bloomingdales } from "./bloomingdales";
+import { victoriasSecret } from "./victoriasSecret";
+import { bathAndBodyWorks } from "./bathAndBodyWorks";
 
 /** Site account sign-ups, one file per site (or per brand family sharing one account), one per line. */
 export const signups: Adapter[] = [
@@ -50,4 +55,9 @@ export const signups: Adapter[] = [
   finishLine,
   journeys,
   famousFootwear,
+  nordstrom,
+  jcpenney,
+  bloomingdales,
+  victoriasSecret,
+  bathAndBodyWorks,
 ];

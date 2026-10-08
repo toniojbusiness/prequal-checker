@@ -37,6 +37,12 @@ export interface StepRules {
    * page a matching button is the create button, so the run stops there rather than advancing.
    */
   nextOnlyAt?: RegExp;
+  /**
+   * For sign-ups whose create button reads like their Next button (Victoria's Secret's
+   * "Continue" leaves its email step, and creates the account on its form): the address of the
+   * create-account page. There only `submit` counts and nothing advances; elsewhere only `next`.
+   */
+  createPage?: RegExp;
   maxSteps?: number;
 }
 
@@ -50,10 +56,11 @@ export const DEFAULT_RESULTS_PAGE = /congratulations|(?<!\bif )you(['’]| a)re 
 
 /**
  * Sign-ups only: wording that means the site knows the email already (Target's email step leads
- * to "Sign in to your account"), so there is no account to create. Read only on pages without a
+ * to "Sign in to your account", Victoria's Secret's to "Choose Sign-in Method"), so there is no
+ * account to create. Read only on pages without a
  * Next or create button: create forms often link "Already have an account? Sign in".
  */
-const EXISTING_ACCOUNT = /\bsign in to your account\b|\bwelcome back\b|\baccount (with (this|that) e-?mail( address)? )?already exists\b|\be-?mail( address)? is already (registered|in use|taken)\b|\balready (have|has) an? (\w+ )?account with (this|that)\b/i;
+const EXISTING_ACCOUNT = /\bsign in to your account\b|\bwelcome back\b|\bchoose (a |your )?sign-?in method\b|\baccount (with (this|that) e-?mail( address)? )?already exists\b|\be-?mail( address)? is already (registered|in use|taken)\b|\balready (have|has) an? (\w+ )?account with (this|that)\b/i;
 
 /**
  * Sign-ups only: the site's reply to a Next click that says the email has an account already
@@ -187,12 +194,22 @@ const SCAN = `(() => {
     .filter(el => isNative(el) || !el.querySelector("input:not([type=hidden])"))
     .filter(reachable);
 
+  // A box lying under another one is out of a person's reach: Nordstrom's email-first sign-in
+  // tucks a password box for password managers beneath its email box.
+  const coveredByField = el => {
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return false;
+    const top = deepFromPoint(x, y);
+    return !!top && top !== el && top.matches("input, select, textarea") && !deepContains(el, top);
+  };
   const fields = [];
   for (const el of all) {
     const control = controlOf(el);
     const label = labelEl(el);
     const toggle = control === "radio" || control === "checkbox";
     if (!shown(el) && !(toggle && shown(label))) continue;
+    if (control === "text" && coveredByField(el)) continue;
     const r = el.getBoundingClientRect();
     const clickEl = toggle && (r.width < 8 || r.height < 8 || !shown(el)) && shown(label) ? label : el;
     const groupEl = el.closest("[role=radiogroup]");
@@ -973,6 +990,9 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, sign
  */
 export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<FillOutcome> {
   const resultsPage = rules.resultsPage ?? DEFAULT_RESULTS_PAGE;
+  const isNext = (b: PageScan["buttons"][number], page: PageScan) =>
+    rules.next.test(b.text) && !rules.createPage?.test(page.url) && (!rules.nextOnlyAt || rules.nextOnlyAt.test(page.url));
+  const isSubmit = (b: PageScan["buttons"][number], page: PageScan) => rules.submit.test(b.text) && (!rules.createPage || rules.createPage.test(page.url));
   const redact = redactor(ctx.profile);
   let page = 1;
   /** The page the user last worked on during a hand-off: it may be advanced even if nothing was recognised. */
@@ -986,7 +1006,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     let scan = await scanPage(ctx.cdp);
     // A Next or submit button means a form step, whatever marketing copy says; results pages
     // have neither.
-    const formStep = scan.buttons.some((b) => rules.next.test(b.text) || rules.submit.test(b.text));
+    const formStep = scan.buttons.some((b) => isNext(b, scan) || isSubmit(b, scan));
     if (!formStep && resultsPage.test(scan.text)) {
       ctx.recordPage?.({ page, url: scan.url, fields: [], buttons: scan.buttons.map((b) => redact(b.text)) });
       ctx.log(`Page ${page}: results are showing, stopping here`);
@@ -1008,8 +1028,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     // Answers can reveal more questions and buttons, so judge the page as it is now.
     scan = await scanPage(ctx.cdp);
     const shape: PageShape = { page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) };
-    const next = rules.nextOnlyAt && !rules.nextOnlyAt.test(scan.url) ? undefined : scan.buttons.find((b) => rules.next.test(b.text));
-    const submitShowing = scan.buttons.some((b) => rules.submit.test(b.text));
+    const next = scan.buttons.find((b) => isNext(b, scan));
+    const submitShowing = scan.buttons.some((b) => isSubmit(b, scan));
     // Sites that ask for an account partway (Carvana) hand that step to the user. A page
     // that also shows the submit button (Upgrade creates the account on its final step) is
     // the final step instead: it is filled like any other and the user submits it.
@@ -1043,7 +1063,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         continue; // rescan, then submit once nothing is left
       }
       // Judged before a test run stops, so a test run stops only where a real run would click.
-      const create = scan.buttons.find((b) => rules.submit.test(b.text))!;
+      const create = scan.buttons.find((b) => isSubmit(b, scan))!;
       // Before a test run stops too: "ready" there means the create button would take a click.
       if (create.disabled && !(await waitForEnabled(ctx.cdp, create.pqId))) {
         await handOff(`"${create.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue in the sidebar.`);
@@ -1057,7 +1077,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // Sites often challenge the click itself (a CAPTCHA or a code), or refuse it with an error.
       await handOffIfBlocked(ctx);
       const after = await scanPage(ctx.cdp);
-      if (after.signature === scan.signature && after.buttons.some((b) => rules.submit.test(b.text))) {
+      if (after.signature === scan.signature && after.buttons.some((b) => isSubmit(b, after))) {
         await handOff(`The site hasn't created the account yet. Fix anything it highlighted and click "${create.text}" in the panel yourself, then click Continue in the sidebar.`);
       }
       return "submitted";

@@ -150,6 +150,7 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
   const cdp = new Cdp(site.webContents, signal);
   const status = (state: RunState, message: string) => sendStatus(siteId, state, message);
   const shapesDir = path.join(app.getPath("userData"), "page-shapes", siteId, new Date().toISOString().replace(/[:.]/g, "-"));
+  /** Page shapes still being written: a test run quits right after its last page. */
 
   const ctx: AdapterContext = {
     cdp,
