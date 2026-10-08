@@ -118,6 +118,28 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate<boolean>("!!window.clicked"), false);
   });
 
+  await check("accepts a Discover-style lookup that keeps exactly the typed street", async () => {
+    // Discover (observed live): picking a suggestion leaves just the street in the box,
+    // identical to what was typed, and fills City and ZIP as separate fields.
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <label for="a">Residential address</label><input id="a" name="addressOne" role="combobox" aria-autocomplete="list" required>
+      <ul id="list" role="listbox"></ul>
+      <div id="more" hidden><label for="c">City</label><input id="c" name="city"><label for="z">ZIP code</label><input id="z" name="zipcode"></div>
+      <button id="go" onclick="window.done = a.value && c.value && z.value">Continue</button>
+      <button>Check my eligibility</button>
+      <script>
+        a.addEventListener("keyup", () => {
+          list.innerHTML = a.value.length < 3 ? "" : '<li role="option"><span>' + a.value + '</span><span>Seattle, WA, USA</span></li>';
+          list.querySelector("li")?.addEventListener("click", () => { list.innerHTML = ""; more.hidden = false; c.value = "Seattle"; z.value = "98101"; });
+        });
+        go.addEventListener("click", () => document.body.innerHTML = window.done ? "<p>Review</p><button>Check my eligibility</button>" : document.body.innerHTML);
+      </script>`));
+    handOffs.length = 0;
+    const discoverRules = { ...RULES, next: /^(next|continue)$/i };
+    assert.equal(await fillSteps({ ...ctx, profile: { ...testProfile, addressLine2: "" } }, discoverRules), "final-step");
+    assert.deepEqual(handOffs, []);
+  });
+
   const site = { name: "Test bank", softPullPhrases: ["no harm to your credit score"] } as Adapter;
   await check("waits for a disclosure that renders after load", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<div id="root"></div>

@@ -298,13 +298,24 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
     if (match) {
       await cdp.click(sel(match.pqId));
       ctx.log(`${field.label}: picked suggestion ${suggestions.indexOf(match) + 1} of ${suggestions.length}`);
-      // The field then shows the suggestion, or (for addresses) the site's expanded
-      // version of it, often a moment later after a lookup.
+      // The pick took when the field shows the suggestion or the site's expanded address
+      // (Capital One, often a moment later), or when the list has closed with exactly what
+      // we typed still in place (Discover keeps the street and moves city/ZIP to own fields).
       const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const typed = squash(text);
       const settled = Date.now() + 5000;
+      let closedSince: number | null = null;
       while (Date.now() < settled) {
         const value = squash(await readValue(cdp, field.pqId));
-        if (value === squash(match.text) || (value !== squash(text) && value !== "")) return true;
+        if (value === squash(match.text) || (value !== typed && value !== "")) return true;
+        const listOpen = (await cdp.evaluate<unknown[]>(SUGGESTIONS(key, input))).length > 0;
+        if (value === typed && !listOpen) {
+          closedSince ??= Date.now();
+          // Leave time for a site to expand the address before settling for the street.
+          if (Date.now() - closedSince >= 1500) return true;
+        } else {
+          closedSince = null;
+        }
         await cdp.sleep(250);
       }
       return false;
