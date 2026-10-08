@@ -49,6 +49,14 @@ export const DEFAULT_RESULTS_PAGE = /congratulations|(?<!\bif )you(['’]| a)re 
  */
 const EXISTING_ACCOUNT = /\bsign in to your account\b|\bwelcome back\b|\baccount (with (this|that) e-?mail( address)? )?already exists\b|\be-?mail( address)? is already (registered|in use|taken)\b|\balready (have|has) an? (\w+ )?account with (this|that)\b/i;
 
+/**
+ * Sign-ups only: the site's reply to a Next click that says the email has an account already
+ * (Urban Outfitters: "Looks like you already have an account!", Free People: "It looks like you
+ * already have an account with us!"). Never the "Already have an account?" link of a create form,
+ * nor the "Sign in to your account" one some show beside it.
+ */
+const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) e-?mail( address)? )?already exists\b|\be-?mail( address)? is already (registered|in use|taken)\b/i;
+
 export interface PageField extends FieldInfo {
   pqId: string;
   /** Element to click for radios and checkboxes (the label when the input itself is hidden). */
@@ -1010,6 +1018,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       await waitForPreviousStepGone(ctx.cdp, scan);
       page++;
     } else {
+      // A sign-up form can answer its own Next with "Looks like you already have an account!"
+      // and stay put (Urban Outfitters'): the form's buttons still show, so only now does it count.
+      if (rules.signUp && EXISTING_ACCOUNT_REPLY.test((await scanPage(ctx.cdp)).text)) {
+        ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
+        return "existing-account";
+      }
       await ctx.handOff(`The site didn't move on.${missing} Fix anything it highlighted, then click Continue.`);
       handedOff = scan.signature;
     }

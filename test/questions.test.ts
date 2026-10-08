@@ -61,7 +61,7 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["country", field("select", "Country")],
   [null, field("select", "Country of citizenship")],
   [null, field("select", "Country of birth")],
-  [null, field("select", "Country code")],
+  ["phoneCountryCode", field("select", "Country code")],
   [null, field("select", "Passport issuing country")],
   ["ssn", field("text", "Social Security number")],
   ["ssn", field("text", "SSN or ITIN")],
