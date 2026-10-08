@@ -238,6 +238,14 @@ export const QUESTIONS: Question[] = [
     controls: CHECKBOX,
     answer: (p) => (p.contactConsent === "yes" ? { kind: "check" } : p.contactConsent === "no" ? { kind: "leave" } : null),
   },
+  // Signing up for marketing texts or emails is optional and left as it is, even when its fine
+  // print agrees to terms too (Journeys' text alerts box: "... I agree to the Terms of Use").
+  {
+    id: "marketingConsent",
+    ask: [/\bmarketing (text |sms )?(messages|texts|e-?mails|calls)\b/, /\b(text|sms) (message )?alerts\b/],
+    controls: CHECKBOX,
+    answer: () => ({ kind: "leave" }),
+  },
   // Checkboxes the user has asked to always tick when present.
   {
     id: "ssnAuthorization",
@@ -325,7 +333,8 @@ export const QUESTIONS: Question[] = [
   // user has it. Before "accountPassword", which "passcode" would otherwise match.
   {
     id: "oneTimeCode",
-    ask: [/one.?time/, /\botp\b/, /verification code/, /(pass|security|access) ?code.*\bdigit\b/, /\bdigit\b.*(pass|security|access) ?code/],
+    // Dick's: "Enter the 6-digit code".
+    ask: [/one.?time/, /\botp\b/, /verification code/, /(pass|security|access) ?code.*\bdigit\b/, /\bdigit\b.*(pass|security|access) ?code/, /\b\d-digit code\b/],
     controls: TEXT,
     answer: () => null,
   },

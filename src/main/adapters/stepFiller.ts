@@ -31,6 +31,12 @@ export interface StepRules {
    * click `submit` once nothing the site requires is left, when ctx.allowSubmit says so.
    */
   signUp?: boolean;
+  /**
+   * Pages where `next` may be clicked, by URL (origin and path). For sites whose create button
+   * reads like their Next button (Dick's sign-up pages both say "Continue"): on every other
+   * page a matching button is the create button, so the run stops there rather than advancing.
+   */
+  nextOnlyAt?: RegExp;
   maxSteps?: number;
 }
 
@@ -67,6 +73,8 @@ export interface PageField extends FieldInfo {
   combobox: boolean;
   /** A dropdown built from ARIA roles rather than a <select>: options exist only once opened. */
   custom: boolean;
+  /** The <form> holding the control (its data-pq-id), or "" outside any form. */
+  form: string;
   value: string;
   checked: boolean;
   required: boolean;
@@ -77,7 +85,7 @@ export interface PageScan {
   url: string;
   fields: PageField[];
   /** Visible buttons, including disabled ones (many forms disable Next until the step is filled). */
-  buttons: Array<{ pqId: string; text: string; disabled: boolean }>;
+  buttons: Array<{ pqId: string; text: string; disabled: boolean; form: string }>;
   text: string;
   signature: string;
 }
@@ -151,6 +159,7 @@ const SCAN = `(() => {
     if (el.type === "checkbox" || role === "checkbox" || role === "switch") return "checkbox";
     return "text";
   };
+  const formOf = el => { const form = el.form || el.closest("form"); return form ? tag(form) : ""; };
   const skipTypes = ["hidden", "submit", "button", "reset", "image", "file"];
   // An open modal dialog is all the user can reach, so only its fields and buttons count
   // (Sephora's sign-up opens over a page with a newsletter box of its own). Not an empty or
@@ -188,7 +197,7 @@ const SCAN = `(() => {
     const clickEl = toggle && (r.width < 8 || r.height < 8 || !shown(el)) && shown(label) ? label : el;
     const groupEl = el.closest("[role=radiogroup]");
     fields.push({
-      el, pqId: tag(el), clickId: tag(clickEl), control,
+      el, pqId: tag(el), clickId: tag(clickEl), control, form: formOf(el),
       inputType: (el.type || "").toLowerCase(),
       label: labelOf(el),
       group: control !== "radio" ? "" : (isNative(el) && el.name) ? "name:" + el.name : "grp:" + tag(groupEl || el.parentElement),
@@ -275,6 +284,7 @@ const SCAN = `(() => {
       // Web-component buttons (Chase's) repeat their text for screen readers: "Find my offers Find my offers".
       text: (textOf(el) || el.value || el.getAttribute("aria-label") || "").trim().replace(/^(.+) \\1$/, "$1"),
       disabled: el.disabled || el.getAttribute("aria-disabled") === "true",
+      form: formOf(el),
     }));
   const signature = location.pathname + "#" + fields.map(f => f.control + ":" + f.haystack).join("||");
   // An open dialog is what the user sees: the page behind it (Carvana's Financing page, whose
@@ -860,12 +870,22 @@ function planFor(field: PageField, profile: Profile, signUp: boolean): ReturnTyp
 }
 
 /**
+ * Sign-ups only: the page's fields, less those in other forms than the one holding its create or
+ * Next button. Footer sign-ups for texts and emails (Journeys', REI's) are forms of their own,
+ * never filled. Fields outside any form stay.
+ */
+function inActionForm(scan: PageScan, actions: RegExp[]): PageScan {
+  const form = scan.buttons.find((b) => b.form && actions.some((re) => re.test(b.text)))?.form;
+  return form ? { ...scan, fields: scan.fields.filter((f) => !f.form || f.form === form) } : scan;
+}
+
+/**
  * Answers every recognised question on the current page, including ones that
  * appear only after earlier answers (e.g. "Last name" after "First name", or
  * city and ZIP after an address pick), rescanning until nothing new shows up.
  * Unanswerable required questions are judged on the page's final state.
  */
-async function fillPage(ctx: AdapterContext, redact: (s: string) => string, signUp: boolean): Promise<{
+async function fillPage(ctx: AdapterContext, redact: (s: string) => string, signUp: boolean, actions: RegExp[]): Promise<{
   recognised: number;
   filled: number;
   unknown: string[];
@@ -881,7 +901,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, sign
   const fields: PageShape["fields"] = [];
   let recognised = 0;
   let filled = 0;
-  let scan = await scanPage(ctx.cdp);
+  const rescan = async () => (signUp ? inActionForm(await scanPage(ctx.cdp), actions) : scanPage(ctx.cdp));
+  let scan = await rescan();
   for (let round = 0; round < 6; round++) {
     let acted = 0;
     for (const field of scan.fields) {
@@ -921,7 +942,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, sign
     }
     if (!acted) break;
     await waitForSettledPage(ctx.cdp, null, 4000);
-    scan = await scanPage(ctx.cdp);
+    scan = await rescan();
   }
 
   const unknown: string[] = [];
@@ -977,7 +998,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
       return "existing-account";
     }
-    const { recognised, filled, unknown, pending, fields, asked } = await fillPage(ctx, redact, !!rules.signUp);
+    const { recognised, filled, unknown, pending, fields, asked } = await fillPage(ctx, redact, !!rules.signUp, [rules.next, rules.submit]);
     // Whatever the user picks for questions the profile can't answer is saved for next time.
     const handOff = async (reason: string) => {
       await ctx.handOff(reason);
@@ -987,7 +1008,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     // Answers can reveal more questions and buttons, so judge the page as it is now.
     scan = await scanPage(ctx.cdp);
     const shape: PageShape = { page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) };
-    const next = scan.buttons.find((b) => rules.next.test(b.text));
+    const next = rules.nextOnlyAt && !rules.nextOnlyAt.test(scan.url) ? undefined : scan.buttons.find((b) => rules.next.test(b.text));
     const submitShowing = scan.buttons.some((b) => rules.submit.test(b.text));
     // Sites that ask for an account partway (Carvana) hand that step to the user. A page
     // that also shows the submit button (Upgrade creates the account on its final step) is

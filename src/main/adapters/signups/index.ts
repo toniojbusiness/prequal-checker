@@ -17,6 +17,12 @@ import { homeDepotSignup } from "./homeDepotSignup";
 import { costco } from "./costco";
 import { walgreens } from "./walgreens";
 import { riteAid } from "./riteAid";
+import { rei } from "./rei";
+import { dicks } from "./dicks";
+import { footLocker } from "./footLocker";
+import { finishLine } from "./finishLine";
+import { journeys } from "./journeys";
+import { famousFootwear } from "./famousFootwear";
 
 /** Site account sign-ups, one file per site (or per brand family sharing one account), one per line. */
 export const signups: Adapter[] = [
@@ -38,4 +44,10 @@ export const signups: Adapter[] = [
   costco,
   walgreens,
   riteAid,
+  rei,
+  dicks,
+  footLocker,
+  finishLine,
+  journeys,
+  famousFootwear,
 ];
