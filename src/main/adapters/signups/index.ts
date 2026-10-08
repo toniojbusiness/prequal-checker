@@ -4,6 +4,7 @@ import { newBalance } from "./newBalance";
 import { puma } from "./puma";
 import { royalCaribbean } from "./royalCaribbean";
 import { sephora } from "./sephora";
+import { skechers } from "./skechers";
 import { target } from "./target";
 import { underArmour } from "./underArmour";
 
@@ -16,4 +17,5 @@ export const signups: Adapter[] = [
   puma,
   converse,
   newBalance,
+  skechers,
 ];
