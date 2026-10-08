@@ -151,6 +151,9 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["student", field("radio", "No", "Are you a student? *")],
   ["student", field("radio", "Yes", "Are you currently a full-time student?")],
   [null, field("select", "What kind of card are you interested in? *")],
+  // U.S. Bank.
+  ["employmentStatus", field("select", "Source of annual income")],
+  ["balanceTransfer", field("radio", "Yes", "Would you like to transfer a balance? You can transfer balances* of $100 or more from up to 5 non-U.S. Bank credit cards Yes No *Fees will apply for balance transfers")],
   ["occupation", field("text", "Occupation")],
   ["occupation", field("text", "Job title")],
   ["occupation", field("select", "Profession")],
@@ -267,6 +270,20 @@ const OPTION_CASES: Array<{ f: FieldInfo; options: string[]; profile: Partial<ty
   { f: field("select", "Housing"), options: ["Own", "Other", "Rent"], profile: { housingStatus: "other" }, pick: "Other" },
   { f: field("select", "Employment status"), options: ["Employed full-time", "Self-employed", "Retired"], profile: { employmentStatus: "employed" }, pick: "Employed full-time" },
   { f: field("select", "Employment status"), options: ["Employed", "Self-employed", "Retired"], profile: { employmentStatus: "self-employed" }, pick: "Self-employed" },
+  ...([
+    ["employed", "Full time employment"],
+    ["self-employed", "Self-employed"],
+    ["retired", "Pension/retirement income"],
+  ] as const).map(([employmentStatus, pick]) => ({
+    // U.S. Bank's "Source of annual income" options, as recorded live (Oct 2026).
+    f: field("select", "Source of annual income"),
+    options: [
+      "Full time employment", "Part time employment", "Pension/retirement income", "Self-employed", "Investments", "Rental income",
+      "Sale of Property", "Inheritance", "Government subsidy", "Social Security", "Trust fund",
+    ],
+    profile: { employmentStatus },
+    pick,
+  })),
   ...([
     ["employed", "I'm employed (full or part time)"],
     ["self-employed", "I'm employed (full or part time)"],
@@ -438,4 +455,8 @@ test("credit repair and consent to calls and texts are recognised but always lef
   assert.equal(plan(field("checkbox", "I've read and agree to the above."), testProfile).answer, null);
   // Working doesn't rule out studying, so only a student employment status answers this.
   assert.equal(plan(field("radio", "", "Are you a student? *"), { ...testProfile, employmentStatus: "employed" }).answer, null);
+});
+
+test("a balance transfer is the user's choice for each application (U.S. Bank)", () => {
+  assert.equal(plan(field("radio", "Yes", "Would you like to transfer a balance?"), testProfile).answer, null);
 });
