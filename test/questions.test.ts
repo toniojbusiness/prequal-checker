@@ -18,6 +18,9 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["middleName", field("text", "Middle name")],
   ["middleInitial", field("text", "Middle initial")],
   ["middleInitial", field("text", "MI")],
+  ["middleInitial", field("text", "M.I.")],
+  ["middleInitial", field("text", "M.I. (optional)")],
+  ["middleInitial", field("text", "M. I.")],
   ["noMiddleName", field("checkbox", "No middle name")],
   ["noMiddleName", field("checkbox", "I don't have a middle name")],
   ["lastName", field("text", "Last name")],
@@ -46,6 +49,10 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["workPhone", field("text", "Office number")],
   ["workPhone", field("text", "Employer's phone number")],
   ["workPhone", field("text", "Phone (work)")],
+  ["phoneType", field("radio", "Cell", "Primary Phone type")],
+  ["phoneType", field("select", "Phone type")],
+  ["phoneType", field("radio", "Mobile", "What type of phone number is this?")],
+  ["phoneType", field("radio", "Home", "Is this a home or cell number?")],
 
   ["addressLine1", field("text", "Residential address")],
   ["addressLine1", field("text", "Home address")],
@@ -59,6 +66,12 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["mailingAddress", field("checkbox", "Add mailing address (if different from residential address)")],
   ["mailingAddress", field("text", "Mailing address")],
   ["city", field("text", "City")],
+  ["cityState", field("text", "City & State")],
+  ["cityState", field("text", "City and state")],
+  ["cityState", field("text", "City/State")],
+  ["cityState", field("text", "City, State")],
+  // Synchrony gives its home street box the id "mailingAddress".
+  ["addressLine1", { ...field("text", "Street Address"), haystack: "street address | applyvto.applicantvo.streetaddressdapply | mailingaddress | off" }],
   ["state", field("select", "State")],
   ["state", field("text", "State")],
   ["zip", field("text", "ZIP code")],
@@ -71,12 +84,23 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["annualIncome", field("text", "How much do you make per year?")],
   ["monthlyIncome", field("text", "Monthly income")],
   ["otherIncome", field("text", "Other income (optional)")],
+  ["netIncome", field("text", "Annual Net Income")],
+  ["netIncome", field("text", "Net annual income")],
+  ["netIncome", field("text", "Monthly net income")],
+  ["netIncome", field("text", "Annual income after taxes")],
+  ["netIncome", field("text", "Take-home pay")],
+  ["annualIncome", field("text", "Gross annual income")],
+  ["requestedCreditLine", field("text", "Requested Credit Line")],
+  ["requestedCreditLine", field("text", "Requested credit limit (optional)")],
+  ["requestedCreditLine", field("text", "Initial purchase amount")],
   ["housingPayment", field("text", "Monthly rent or mortgage payment")],
   ["housingPayment", field("text", "Monthly housing payment")],
   ["housingPayment", field("text", "Rent/mortgage amount")],
   ["housingStatus", field("radio", "Rent", "Do you rent or own your home?")],
   ["housingStatus", field("select", "Housing status")],
   ["housingStatus", field("select", "Residence type")],
+  ["housingStatus", field("select", "Housing")],
+  ["housingStatus", field("radio", "Own", "Housing type")],
   ["employmentStatus", field("select", "Employment status")],
   ["employmentStatus", field("radio", "Employed", "What's your employment status?")],
   ["employmentStatus", field("select", "Primary source of income")],
@@ -133,6 +157,11 @@ const CASES: Array<[string | null, FieldInfo]> = [
   [null, field("checkbox", "Credit inquiry authorization checkbox")],
   [null, field("radio", "Yes", "Do you have a retirement account?")],
   [null, field("radio", "Yes", "Do you have a disability that affects how you use this site?")],
+  [null, field("text", "M.I.T. graduate")],
+  [null, field("select", "Housing assistance program")],
+  [null, field("radio", "Yes", "Can we text this phone?")],
+  [null, field("text", "Credit card number")],
+  [null, field("text", "Network name")],
 ];
 
 for (const [expected, f] of CASES) {
@@ -175,6 +204,9 @@ const OPTION_CASES: Array<{ f: FieldInfo; options: string[]; profile: Partial<ty
     pick,
   })),
   { f: field("select", "Highest level of education"), options: ["High school", "Associate degree", "Bachelor's degree", "Master's degree", "Doctorate"], profile: { education: "graduate" }, pick: "Master's degree" },
+  // Synchrony's order, with "Other" before "Rent".
+  { f: field("select", "Housing"), options: ["Own", "Other", "Rent"], profile: { housingStatus: "rent" }, pick: "Rent" },
+  { f: field("select", "Housing"), options: ["Own", "Other", "Rent"], profile: { housingStatus: "other" }, pick: "Other" },
   { f: field("select", "Employment status"), options: ["Employed full-time", "Self-employed", "Retired"], profile: { employmentStatus: "employed" }, pick: "Employed full-time" },
   { f: field("select", "Employment status"), options: ["Employed", "Self-employed", "Retired"], profile: { employmentStatus: "self-employed" }, pick: "Self-employed" },
   ...([
@@ -258,6 +290,10 @@ for (const [text, expected] of RESULTS_WORDING) {
     assert.equal(DEFAULT_RESULTS_PAGE.test(text), expected);
   });
 }
+
+test('a combined "City & State" box gets "City, ST"', () => {
+  assert.deepEqual(plan(field("text", "City & State"), testProfile).answer, { kind: "text", text: "Seattle, WA", pick: undefined });
+});
 
 test("middle name: initial for MI, full name for Middle name, and 'No middle name' only when blank", () => {
   const withMiddle = { ...testProfile, middleName: "Rae" };
