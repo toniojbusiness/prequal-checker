@@ -114,7 +114,13 @@ export class Cdp {
       if (!el) return null;
       const measure = () => {
         const r = el.getBoundingClientRect();
-        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        const y = r.top + r.height / 2;
+        // The centre, unless a link other than the element sits there: Zumiez's terms checkbox
+        // spans its whole label, whose "Terms and Conditions" link is at the centre. Then a
+        // point near the left edge, where a box's tick usually is.
+        const linkAt = (px, py) => { const a = deepFromPoint(px, py)?.closest("a[href]"); return !!a && a !== el && !deepContains(a, el); };
+        const centre = r.left + r.width / 2, edge = r.left + Math.min(8, r.width / 4);
+        const x = linkAt(centre, y) && !linkAt(edge, y) ? edge : centre;
         const onScreen = x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight;
         const top = onScreen ? deepFromPoint(x, y) : null;
         const label = el.id && el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]');

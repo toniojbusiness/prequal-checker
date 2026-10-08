@@ -422,6 +422,17 @@ export const QUESTIONS: Question[] = [
       return f.control === "text" ? text(String(day).padStart(2, "0")) : choice({ test: (o) => /^\d{1,2}$/.test(o.trim()) && Number(o) === day });
     },
   },
+  // American Eagle's day dropdown, named and id'd only "birthDay" (beside "birthMonth"). A list
+  // can't hold a whole date, so a list called just "birthday" is its day; a box so called is the date.
+  {
+    id: "birthDay",
+    ask: [/^birthday( \| birthday)*$/],
+    controls: CHOICE,
+    answer: (p) => {
+      const day = Number(p.dateOfBirth.slice(8, 10));
+      return choice({ test: (o) => /^\d{1,2}$/.test(o.trim()) && Number(o) === day });
+    },
+  },
   {
     id: "birthYear",
     ask: [/bday-year/, /\bbirth(day|date)? year\b/, /\byear of birth\b/, /^(year|yyyy|yy)\b.*\b(birth|dob)/, /\b(birth|dob)[ _-]?year\b/, /^year\s*(\||$).*birth/, /birth([\s_]?date)?[\s_\-[\]]+year\b/],
@@ -530,7 +541,8 @@ export const QUESTIONS: Question[] = [
     ask: [/^(?!.*(citizen|national|birth|born|passport|issu|another|other country|code|language)).*\bcountry\b/],
     controls: CHOICE,
     // Not "US Minor Outlying Islands" or "U.S. Virgin Islands".
-    answer: () => choice(/^(the )?(united states( of america)?|usa?|u\.s\.(a\.)?)( \((us|usa)\))?$/i),
+    // Zumiez's phone country list reads "United States +1".
+    answer: () => choice(/^(the )?(united states( of america)?|usa?|u\.s\.(a\.)?)( \((us|usa)\))?( \+1)?$/i),
   },
 
   // Money and work
