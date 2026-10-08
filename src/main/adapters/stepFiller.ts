@@ -176,6 +176,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     await handOffIfBlocked(ctx);
     const scan = await ctx.cdp.evaluate<PageScan>(SCAN);
     const final = rules.finalStep.test(scan.text);
+    // A page with nothing to fill is a results or offer page, never a form step:
+    // its buttons (e.g. "Continue" into accepting a card) are a real application.
+    if (scan.fields.filter((f) => f.type !== "checkbox").length === 0 && !(rules.skip && scan.buttons.some((b) => rules.skip!.test(b.text)))) {
+      ctx.log(`Page ${page}: no form fields, stopping here`);
+      return;
+    }
 
     const unfilled: string[] = [];
     let filled = 0;

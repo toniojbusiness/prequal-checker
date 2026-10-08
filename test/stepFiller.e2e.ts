@@ -63,7 +63,12 @@ app.whenReady().then(async () => {
     });
     assert.equal(handOffs.length, 1, `expected one hand-off, got ${JSON.stringify(handOffs)}`);
     assert.match(handOffs[0] ?? "", /Mother's maiden name/);
-    console.log("PASS stepFiller e2e: all steps filled, unknown field handed off, final submit not clicked");
+    // A results page with no fields and a "Continue" button must be left alone.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<p>You're pre-approved!</p><button onclick="window.clicked=true">Continue</button>`));
+    await fillSteps(ctx, { next: /^(next|continue)$/i, finalStep: /by clicking/i });
+    assert.equal(await cdp.evaluate<boolean>("!!window.clicked"), false, "clicked Continue on a results page");
+
+    console.log("PASS stepFiller e2e: all steps filled, unknown field handed off, final submit not clicked, results page left alone");
     app.exit(0);
   } catch (err) {
     console.error("FAIL stepFiller e2e:", err);
