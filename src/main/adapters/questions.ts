@@ -54,11 +54,17 @@ const HOUSING: Record<HousingStatus, RegExp> = {
   other: /other|live with|family|rent.?free/i,
 };
 
+/**
+ * Options may be plain ("Employed") or first person (Carvana: "I'm employed (full or part
+ * time)", "I'm employed but economic conditions are reducing my hours/pay"). "Employed"
+ * never picks a reduced-hours option, which is a different answer.
+ */
 const EMPLOYMENT: Record<EmploymentStatus, RegExp> = {
-  employed: /^(employed|full.?time|part.?time|employed by)/i,
-  "self-employed": /self.?employed|business owner|own (my|a) business/i,
-  unemployed: /unemployed|not employed|not working/i,
-  retired: /retired/i,
+  employed: /^(i['’]?m |i am )?(employed|full.?time|part.?time|employed by)(?!.*\b(reduc|furlough|but)\b)/i,
+  // Sites without a self-employed option (Carvana) count it as employed.
+  "self-employed": /self.?employed|business owner|own (my|a) business|^(i['’]?m |i am )employed \(full or part/i,
+  unemployed: /unemployed|furlough|not (currently )?employed|not working/i,
+  retired: /retired|primary income is fixed|fixed income/i,
   student: /student/i,
   other: /^other/i,
 };

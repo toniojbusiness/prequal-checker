@@ -157,6 +157,23 @@ const OPTION_CASES: Array<{ f: FieldInfo; options: string[]; profile: Partial<ty
   { f: field("select", "Highest level of education"), options: ["High school", "Associate degree", "Bachelor's degree", "Master's degree", "Doctorate"], profile: { education: "graduate" }, pick: "Master's degree" },
   { f: field("select", "Employment status"), options: ["Employed full-time", "Self-employed", "Retired"], profile: { employmentStatus: "employed" }, pick: "Employed full-time" },
   { f: field("select", "Employment status"), options: ["Employed", "Self-employed", "Retired"], profile: { employmentStatus: "self-employed" }, pick: "Self-employed" },
+  ...([
+    ["employed", "I'm employed (full or part time)"],
+    ["self-employed", "I'm employed (full or part time)"],
+    ["unemployed", "I'm unemployed/furloughed"],
+    ["retired", "My primary income is fixed (Social Security or similar)"],
+  ] as const).map(([employmentStatus, pick]) => ({
+    // Carvana's options, as served by its own code (Oct 2026).
+    f: field("select", "Employment status"),
+    options: [
+      "I'm employed but economic conditions are reducing my hours/pay",
+      "I'm employed (full or part time)",
+      "I'm unemployed/furloughed",
+      "My primary income is fixed (Social Security or similar)",
+    ],
+    profile: { employmentStatus },
+    pick,
+  })),
 ];
 
 for (const { f, options, profile, pick } of OPTION_CASES) {

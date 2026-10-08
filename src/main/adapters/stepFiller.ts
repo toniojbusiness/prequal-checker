@@ -83,7 +83,9 @@ const SCAN = `(() => {
   const isNative = el => el.matches("input, select, textarea");
   const labelEl = el => (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]')) || el.closest("label");
   const labelOf = el => {
-    const parts = [isNative(el) ? "" : textOf(el), textOf(labelEl(el)), el.getAttribute("aria-label") || "", byIds(el.getAttribute("aria-labelledby"))];
+    // An ARIA radio/checkbox is labelled by its own text; a custom dropdown's text is its value.
+    const ownText = isNative(el) || el.getAttribute("role") === "combobox" ? "" : textOf(el);
+    const parts = [ownText, textOf(labelEl(el)), el.getAttribute("aria-label") || "", byIds(el.getAttribute("aria-labelledby"))];
     return [...new Set(parts.filter(Boolean))].join(" ").trim();
   };
   const controlOf = el => {
@@ -357,6 +359,7 @@ async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: 
   }
   const option = options.find((o) => matches(o.text));
   if (!option) {
+    ctx.log(`${field.label}: no option fits your profile (options: ${options.map((o) => `"${o.text}"`).join(", ") || "none appeared"})`);
     await cdp.click(box); // close it again
     return false;
   }
