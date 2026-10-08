@@ -669,6 +669,33 @@ app.whenReady().then(async () => {
     assert.deepEqual(reasons, ["Please fill: Occupation, Would you like to transfer a balance? You can transfer balances* of $100 or more from up to 5 (...). Then click Continue."]);
   });
 
+  await check("reads a dropdown named by its own value, and options marked Selected (Wells Fargo)", async () => {
+    // Wells Fargo (observed live): State's aria-labelledby names both its <label> and the value it
+    // shows, both inside the combobox, and screen readers hear the chosen option as "WA Selected".
+    // Here the state is already chosen, as Wells Fargo's address pick does.
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <div id="st" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lbl val" aria-controls="list" aria-required="true">
+        <div aria-hidden="true"><label id="lbl">State</label></div><div id="val" aria-hidden="true"><span>WA</span></div>
+      </div>
+      <ul id="list" role="listbox" hidden>
+        <li role="option">Select one</li><li role="option">OR</li><li role="option" aria-selected="true">WA<span> Selected</span></li>
+      </ul>
+      <button>Submit</button>
+      <script>
+        st.addEventListener("click", () => { list.hidden = !list.hidden; });
+        list.querySelectorAll("li").forEach((li) => li.addEventListener("click", () => {
+          val.innerHTML = "<span>" + li.firstChild.textContent + "</span>"; list.hidden = true;
+        }));
+      </script>`));
+    handOffs.length = 0;
+    shapes.length = 0;
+    assert.equal(await fillSteps(ctx, { ...RULES, next: /(?!)/ }), "final-step");
+    assert.deepEqual(handOffs, []);
+    assert.equal(await cdp.evaluate("val.innerText.trim()"), "WA");
+    // The label is the label alone: the chosen state never lands in page shapes or hand-offs.
+    assert.deepEqual(shapes.at(-1)?.fields.map((f) => f.label), ["State"]);
+  });
+
   await check("ignores an unrendered CAPTCHA frame but hands off a visible one", async () => {
     // Citi loads a zero-size reCAPTCHA frame on every page for background scoring.
     const page = (style: string) => "data:text/html," + encodeURIComponent(`<p>Form</p><iframe style="${style}" src="data:text/html,recaptcha"></iframe>`);

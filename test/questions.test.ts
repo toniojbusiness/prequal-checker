@@ -318,29 +318,41 @@ test("date of birth is typed as MM/DD/YYYY, or ISO for date inputs", () => {
   assert.deepEqual(plan(field("text", "Date of birth", "", "date"), testProfile).answer, { kind: "text", text: "1990-01-15", pick: undefined });
 });
 
-/** Address suggestions exactly as Capital One's Google lookup shows them: street, then "City, ST, USA", no ZIP. */
-const ADDRESS_CASES: Array<{ street: string; city: string; suggestions: string[]; pick: string | null }> = [
+/** Address suggestions as lookups show them: Capital One's Google lookup gives street, then "City, ST, USA", no ZIP. */
+const ADDRESS_CASES: Array<{ street: string; city: string; state: string; zip?: string; suggestions: string[]; pick: string | null }> = [
   {
-    street: "1 Main St", city: "Seattle",
+    street: "1 Main St", city: "Seattle", state: "WA",
     suggestions: ["1 Main St Portland, OR, USA", "1 Main Ave Seattle, WA, USA", "1 Main St Seattle, WA, USA"],
     pick: "1 Main St Seattle, WA, USA",
   },
   {
-    street: "1680 Capital One Dr", city: "McLean",
+    street: "1680 Capital One Dr", city: "McLean", state: "VA",
     suggestions: ["1680 Capital One Dr N McLean, VA, USA", "1680 Capital One Drive South McLean, VA, USA", "1680 Capital One Drive Tysons, VA, USA"],
     pick: "1680 Capital One Dr N McLean, VA, USA",
   },
-  { street: "22 Oak Street", city: "Austin", suggestions: ["22 Oak St Austin, TX, USA"], pick: "22 Oak St Austin, TX, USA" },
-  { street: "5 W Elm Rd", city: "Denver", suggestions: ["5 West Elm Road Denver, CO, USA"], pick: "5 West Elm Road Denver, CO, USA" },
+  { street: "22 Oak Street", city: "Austin", state: "TX", suggestions: ["22 Oak St Austin, TX, USA"], pick: "22 Oak St Austin, TX, USA" },
+  { street: "5 W Elm Rd", city: "Denver", state: "CO", suggestions: ["5 West Elm Road Denver, CO, USA"], pick: "5 West Elm Road Denver, CO, USA" },
   // A full address pasted into the street field still types and matches only the street.
-  { street: "1 Main St, Seattle, WA 98101, USA", city: "Seattle", suggestions: ["1 Main St Seattle, WA, USA"], pick: "1 Main St Seattle, WA, USA" },
+  { street: "1 Main St, Seattle, WA 98101, USA", city: "Seattle", state: "WA", suggestions: ["1 Main St Seattle, WA, USA"], pick: "1 Main St Seattle, WA, USA" },
   // Same city, different street: never picked.
-  { street: "1 Main St", city: "Seattle", suggestions: ["1 Main Ave Seattle, WA, USA", "10 Main St Seattle, WA, USA"], pick: null },
+  { street: "1 Main St", city: "Seattle", state: "WA", suggestions: ["1 Main Ave Seattle, WA, USA", "10 Main St Seattle, WA, USA"], pick: null },
+  // Wells Fargo (observed live): the same street and town name in other states comes first.
+  {
+    street: "12 Oak Ct", city: "Springfield", state: "IL", zip: "62701",
+    suggestions: ["12 Oak Ct, Springfield, NV 89101", "12 Oak Ct, Springfield, MO 65801", "12 Oak Ct, Springfield, IL 62701", "12 Oak Ct, Springfield, OR 97477"],
+    pick: "12 Oak Ct, Springfield, IL 62701",
+  },
+  // Only another state's town of that name: never picked.
+  { street: "12 Oak Ct", city: "Springfield", state: "IL", suggestions: ["12 Oak Ct, Springfield, Missouri"], pick: null },
+  // A "Ct" in the street isn't Connecticut, and a name holding another ("West Virginia") is ours.
+  { street: "3 Elm CT", city: "Wheeling", state: "WV", suggestions: ["3 Elm CT Wheeling, West Virginia, USA"], pick: "3 Elm CT Wheeling, West Virginia, USA" },
+  // No state shown: still picked when street and city match.
+  { street: "1 Main St", city: "Seattle", state: "WA", suggestions: ["1 Main St Seattle"], pick: "1 Main St Seattle" },
 ];
 
-for (const { street, city, suggestions, pick } of ADDRESS_CASES) {
-  test(`address "${street}" in ${city} picks ${pick ? `"${pick}"` : "nothing"}`, () => {
-    const { answer } = plan(field("text", "Residential address"), { ...testProfile, addressLine1: street, city });
+for (const { street, city, state, zip = "98101", suggestions, pick } of ADDRESS_CASES) {
+  test(`address "${street}" in ${city}, ${state} picks ${pick ? `"${pick}"` : "nothing"}`, () => {
+    const { answer } = plan(field("text", "Residential address"), { ...testProfile, addressLine1: street, city, state, zip });
     assert.equal(answer?.kind, "text");
     if (answer?.kind !== "text") return;
     assert.equal(answer.text, street.split(",")[0]);

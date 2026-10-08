@@ -20,7 +20,7 @@ export type Matcher = Pick<RegExp, "test">;
 
 export type Answer =
   /** Type this. `pick` ranks suggestions if the field turns out to be a lookup. */
-  | { kind: "text"; text: string; pick?: RegExp[] }
+  | { kind: "text"; text: string; pick?: Matcher[] }
   /** Choose the select option or radio whose text matches. */
   | { kind: "choice"; option: Matcher }
   /** Tick this checkbox. */
@@ -43,7 +43,7 @@ const TEXT_OR_CHOICE: Control[] = ["text", "select", "radio"];
 const CHECKBOX: Control[] = ["checkbox"];
 const ANY: Control[] = ["text", "select", "radio", "checkbox"];
 
-const text = (t: string, pick?: RegExp[]): Answer => ({ kind: "text", text: t, pick });
+const text = (t: string, pick?: Matcher[]): Answer => ({ kind: "text", text: t, pick });
 const choice = (option: Matcher): Answer => ({ kind: "choice", option });
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -136,7 +136,7 @@ const STREET_WORDS: string[][] = [
  * street with extra words (e.g. a direction Google adds) in our city. Never
  * a city-only match, which could be a different street.
  */
-function addressSuggestionRanking(street: string, city: string): RegExp[] {
+function addressSuggestionRanking(street: string, city: string, state: string, zip: string): Matcher[] {
   const words = street.toLowerCase().replace(/[.,#]/g, " ").split(/\s+/).filter(Boolean);
   const pattern = words
     .map((w) => {
@@ -146,7 +146,35 @@ function addressSuggestionRanking(street: string, city: string): RegExp[] {
     .join("\\s+");
   // Spacing in city names varies by site ("McLean" vs "Mc Lean").
   const town = [...city.replace(/\s+/g, "")].map(escape).join("\\s*");
-  return [new RegExp(`^${pattern}[\\s,]+${town}\\b`, "i"), new RegExp(`^${pattern}\\b.*\\b${town}\\b`, "i")];
+  const right = new RegExp(`^${pattern}[\\s,]+${town}\\b`, "i");
+  const anywhere = new RegExp(`^${pattern}\\b.*?\\b${town}\\b`, "i");
+  const ourName = new RegExp(`\\b${escape(stateName(state))}\\b`, "gi");
+  /**
+   * What a suggestion says after the city, when its street and city are ours. Lookups list the
+   * same street and town name in other states (Wells Fargo's), so a state or ZIP there that
+   * isn't ours rules it out. Codes count only in capitals: "Ct" can be a court.
+   */
+  const after = (s: string): { ours: boolean; other: boolean } | null => {
+    const m = right.exec(s) ?? anywhere.exec(s);
+    if (!m) return null;
+    const rest = s.slice(m.index + m[0].length);
+    const codes: string[] = (rest.match(/\b[A-Z]{2}\b/g) ?? []).filter((c) => c in STATE_NAMES);
+    const zips: string[] = rest.match(/\b\d{5}\b/g) ?? [];
+    const withoutOurs = rest.replace(ourName, " ");
+    const otherName = Object.entries(STATE_NAMES).some(([code, name]) => code !== state && new RegExp(`\\b${escape(name)}\\b`, "i").test(withoutOurs));
+    return {
+      ours: codes.includes(state) || zips.includes(zip) || withoutOurs !== rest,
+      other: codes.some((c) => c !== state) || zips.some((z) => z !== zip) || otherName,
+    };
+  };
+  const ranked = (re: RegExp, needOurs: boolean): Matcher => ({
+    test: (s) => {
+      const said = re.test(s) ? after(s) : null;
+      return !!said && !said.other && (said.ours || !needOurs);
+    },
+  });
+  // Best first: naming our state or ZIP, then naming none; the city right after the street first.
+  return [ranked(right, true), ranked(anywhere, true), ranked(right, false), ranked(anywhere, false)];
 }
 
 function formatDob(iso: string): string {
@@ -317,7 +345,7 @@ export const QUESTIONS: Question[] = [
     answer: (p) => {
       // Only the street is typed; the site's lookup supplies city, state and ZIP.
       const street = p.addressLine1.split(",")[0]!.trim();
-      return text(street, addressSuggestionRanking(street, p.city));
+      return text(street, addressSuggestionRanking(street, p.city, p.state, p.zip));
     },
   },
   // One box for both, e.g. Synchrony's "City & State": must come before "city".

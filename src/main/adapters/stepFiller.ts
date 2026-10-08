@@ -95,10 +95,17 @@ const SCAN = `(() => {
   const labelEl = el => (el.id && el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]')) || el.closest("label");
   // A button that opens a listbox is a dropdown (the ARIA "select-only combobox", e.g. Chase's).
   const isDropdown = el => (el.getAttribute("role") === "combobox" && !isNative(el)) || (el.tagName === "BUTTON" && el.getAttribute("aria-haspopup") === "listbox");
+  // A dropdown can list its own value display among the elements naming it (Wells Fargo's names
+  // its label and the chosen state): inside the dropdown, only <label> elements label it.
+  const labelledBy = el => {
+    const refs = (el.getAttribute("aria-labelledby") || "").split(/\\s+/).map(id => byId(el, id)).filter(Boolean);
+    const outside = isDropdown(el) ? refs.filter(r => !el.contains(r) || r.tagName === "LABEL") : refs;
+    return (outside.length ? outside : refs).map(textOf).join(" ");
+  };
   const labelOf = el => {
     // An ARIA radio/checkbox is labelled by its own text; a custom dropdown's text is its value.
     const ownText = isNative(el) || isDropdown(el) ? "" : textOf(el);
-    const parts = [ownText, textOf(labelEl(el)), el.getAttribute("aria-label") || "", byIds(el, el.getAttribute("aria-labelledby"))];
+    const parts = [ownText, textOf(labelEl(el)), el.getAttribute("aria-label") || "", labelledBy(el)];
     return [...new Set(parts.filter(Boolean))].join(" ").trim();
   };
   const controlOf = el => {
@@ -377,7 +384,7 @@ const OPTIONS_SHOWN = `(() => {
  * presses), then picks the suggestion ranked first by `pick`. Returns false,
  * handing the field to the user, when no suggestion matches: never guesses.
  */
-async function pickSuggestion(ctx: AdapterContext, field: PageField, text: string, pick: RegExp[]): Promise<boolean> {
+async function pickSuggestion(ctx: AdapterContext, field: PageField, text: string, pick: Matcher[]): Promise<boolean> {
   const { cdp } = ctx;
   const input = sel(field.pqId);
   await cdp.fill(input, text, { blur: false, keyByKey: true });
@@ -519,7 +526,8 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
 }
 
 /** Page-side: an option's text, said once, though web components (Chase's) repeat it for screen readers. */
-const OPTION_TEXT = `const optionText = el => el.innerText.trim().replace(/\\s+/g, " ").replace(/^(.+) \\1$/, "$1");`;
+// Screen-reader suffixes go too: Wells Fargo reads the chosen state as "NV Selected".
+const OPTION_TEXT = `const optionText = el => el.innerText.trim().replace(/\\s+/g, " ").replace(/^(.+) \\1$/, "$1").replace(/,? \\(?selected\\)?$/i, "");`;
 
 /**
  * Answers a custom (ARIA) dropdown: opens it, picks the option whose text
