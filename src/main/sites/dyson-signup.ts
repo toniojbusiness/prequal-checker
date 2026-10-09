@@ -13,7 +13,7 @@ import type { SignupAdapter } from "../adapters/types";
  * "Create account" if that is the next page's button. A code Dyson may email goes to the user.
  * The OneTrust cookie banner covers the page until it is answered, and is declined. Seen in a
  * real run: once the email is typed the page checks it and shows the rest of the form under it
- * (first and last name, password twice) with no "Continue".
+ * (first and last name, password twice) with no "Continue", ending in "Save".
  */
 export default {
   kind: "signup",
@@ -40,6 +40,6 @@ export default {
         await ctx.handOff("Dyson didn't move on from its email step. Fix anything it highlighted and click Continue in the panel, then click Continue here.");
       }
     }
-    return fillSteps(ctx, { next: /(?!)/, submit: /^(create account|sign up|register)$/i, signUp: true, maxSteps: 3 });
+    return fillSteps(ctx, { next: /(?!)/, submit: /^(create account|sign up|register|save)$/i, signUp: true, maxSteps: 3 });
   },
 } satisfies SignupAdapter;
