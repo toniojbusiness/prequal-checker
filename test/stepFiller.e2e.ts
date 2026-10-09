@@ -19,7 +19,8 @@ import type { Adapter } from "../src/main/adapters/types";
 import upgradeLoan from "../src/main/sites/upgrade-loan";
 import usBank from "../src/main/sites/us-bank";
 import wellsFargo from "../src/main/sites/wells-fargo";
-import { fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
+import { clickButton, fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
+import { clickLink } from "../src/main/adapters/kit/links";
 import type { AdapterContext } from "../src/main/adapters/types";
 import type { Profile } from "../src/shared/types";
 import { Cdp } from "../src/main/cdp";
@@ -1272,6 +1273,14 @@ app.whenReady().then(async () => {
     assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
     assert.deepEqual(reasons, []);
     assert.equal(await cdp.evaluate("window.created"), 1);
+  });
+
+  await check("closes a cookie banner over the link and button a site clicks to reach its form (Sally Beauty, Samsung)", async () => {
+    const banner = `<div id="onetrust-banner-sdk" style="position:fixed;left:0;right:0;top:0;height:200px;background:#eee">Cookies <button aria-label="Close" onclick="this.parentElement.remove()">X</button></div>`;
+    await cdp.goto("data:text/html," + encodeURIComponent(`${banner}<p style="margin-top:80px"><a href="#register" onclick="window.linked = true">Create account</a> <button onclick="window.pressed = true">Sign in</button></p>`));
+    await clickLink(cdp, /^create account$/i);
+    await clickButton(cdp, /^sign in$/i);
+    assert.deepEqual(await cdp.evaluate("[!!window.linked, !!window.pressed, !!document.getElementById('onetrust-banner-sdk')]"), [true, true, false]);
   });
 
   await check("leaves a sign-up dialog over the page's own boxes open (Costa)", async () => {

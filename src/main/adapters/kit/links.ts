@@ -1,4 +1,5 @@
 import { DEEP, type Cdp } from "../../cdp";
+import { clickPastCovers } from "../stepFiller";
 
 /**
  * Clicks the first visible link whose text, aria-label or title matches, e.g. a sign-in page's
@@ -17,7 +18,10 @@ export async function clickLink(cdp: Cdp, text: RegExp, timeoutMs = 15_000): Pro
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const id = await cdp.evaluate<string | null>(find);
-    if (id) return cdp.click(`[data-pq-id="${id}"]`);
+    if (id) {
+      await clickPastCovers(cdp, `[data-pq-id="${id}"]`);
+      return;
+    }
     await cdp.sleep(300);
   }
   throw new Error(`Couldn't find the "${text.source}" link`);

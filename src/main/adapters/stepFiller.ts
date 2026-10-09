@@ -571,21 +571,29 @@ async function closeCover(ctx: AdapterContext, form?: string): Promise<boolean> 
 }
 
 /**
- * Clicks `selector`, a form's own button; where a banner or pop-up covers it, closes that first
- * (see COVER_CLOSE) and clicks again.
+ * Clicks `selector`; where a banner or pop-up covers it, closes that first (see COVER_CLOSE) and
+ * clicks again. Returns whether it closed one. For the run's own buttons and links: a form's
+ * Next and create buttons, and the links and buttons sites click to reach their forms (Samsung's,
+ * Sally Beauty's, Rooms To Go's, under a cookie banner or an offer).
  */
-async function clickPastCover(ctx: AdapterContext, selector: string): Promise<void> {
+export async function clickPastCovers(cdp: Cdp, selector: string): Promise<boolean> {
   try {
-    await ctx.cdp.click(selector);
+    await cdp.click(selector);
+    return false;
   } catch (err) {
     if (!(err instanceof Error && /off screen or covered/.test(err.message))) throw err;
-    const closer = await ctx.cdp.evaluate<string | null>(COVER_CLOSE(selector));
+    const closer = await cdp.evaluate<string | null>(COVER_CLOSE(selector));
     if (!closer) throw err;
-    await ctx.cdp.click(sel(closer));
-    ctx.log("Closed a banner covering the form's button");
-    await ctx.cdp.sleep(1000);
-    await ctx.cdp.click(selector);
+    await cdp.click(sel(closer));
+    await cdp.sleep(1000);
+    await cdp.click(selector);
+    return true;
   }
+}
+
+/** clickPastCovers, saying so when it closed a banner. */
+async function clickPastCover(ctx: AdapterContext, selector: string): Promise<void> {
+  if (await clickPastCovers(ctx.cdp, selector)) ctx.log("Closed a banner covering the form's button");
 }
 /** Page-side expression for the first element matching `selector`, inside shadow roots too. */
 const query = (selector: string) => `(() => { ${DEEP} return deepOne(${JSON.stringify(selector)}); })()`;
@@ -1162,7 +1170,7 @@ export async function clickButton(cdp: Cdp, text: RegExp, timeoutMs = 15_000): P
   while (Date.now() < deadline) {
     const button = (await scanPage(cdp)).buttons.find((b) => !b.disabled && text.test(b.text));
     if (button) {
-      await cdp.click(sel(button.pqId));
+      await clickPastCovers(cdp, sel(button.pqId));
       return;
     }
     await cdp.sleep(300);
