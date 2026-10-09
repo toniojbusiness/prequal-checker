@@ -10,8 +10,9 @@ import type { SignupAdapter } from "../adapters/types";
  * up for an account": first and last name, email and a mobile number on one page, no password
  * (the log-in page offers an emailed one-time code as well as a password). "Create account"
  * creates it; "I agree to the H-E-B Terms & Conditions and acknowledge the Privacy Policy" is
- * wording beside it, not a box. The page shows no texts or offers consent for the number. What
- * the site asks once the account exists (likely a code to confirm the email) is left unseen.
+ * wording beside it, not a box. The page shows no texts or offers consent for the number. Seen in
+ * a real run: the account then asks to "Enter verification code", six boxes for a code emailed
+ * from accounts.heb.com, and "Verify"; Gmail types it (see SignupAdapter.emailed).
  * H-E-B's bot protection (Imperva) can put its challenge in place of the log-in page, which goes
  * to the user, at the start and again if it shows at "Create account".
  */
@@ -21,6 +22,7 @@ export default {
   name: "H-E-B",
   startUrl: "https://www.heb.com/my-account/login",
   allowedDomains: ["heb.com"],
+  emailed: { from: ["heb.com"], confirm: /^verify$/i },
   async fill(ctx) {
     await ctx.cdp.waitUntil(`!!document.querySelector(${JSON.stringify(`a[href*="/register"], ${IMPERVA_CHALLENGE}`)})`, 30_000, "the log-in page");
     await handOffIfBlocked(ctx);
