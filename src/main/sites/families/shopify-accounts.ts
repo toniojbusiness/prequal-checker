@@ -51,8 +51,16 @@ export function shopifyAccountsSignup(id: string, name: string, domain: string, 
         return "existing-account";
       }
       // The store's /account sends a visitor on to the email page: the run starts there, as only the
-      // new account is at /account once the code is in.
-      await ctx.cdp.waitUntil(`!/^\\/account\\/?$/.test(location.pathname) || !/^(www\\.)?${domain.replace(/\./g, "\\.")}$/.test(location.host)`, 20_000, "the store's email page");
+      // new account is at /account once the code is in. One signed in stays at /account (e.l.f.'s,
+      // once its account was made): an account made before this run.
+      const atStoreAccount = `/^\\/account\\/?$/.test(location.pathname) && /^(www\\.)?${domain.replace(/\./g, "\\.")}$/.test(location.host)`;
+      try {
+        await ctx.cdp.waitUntil(`!(${atStoreAccount})`, 20_000, "the store's email page");
+      } catch (err) {
+        if (!(await ctx.cdp.evaluate<boolean>(atStoreAccount))) throw err;
+        ctx.log("Already signed in to this store's account, so there is nothing to create");
+        return "existing-account";
+      }
       // Once the code is in, from Gmail or the user, the store opens the new account's pages, whose
       // footer can carry a newsletter email box that must never be filled (e.l.f.'s).
       const host = (h: string) => h.replace(/\./g, "\\.");
