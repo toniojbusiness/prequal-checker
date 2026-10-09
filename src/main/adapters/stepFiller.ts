@@ -396,8 +396,10 @@ export async function scopeTo(cdp: Cdp, selector: string): Promise<void> {
 
 /**
  * Waits until the page differs from `previous` (if given) and has finished
- * rendering: its fields unchanged across consecutive checks. Returns false if
- * it never moved off `previous`.
+ * rendering: its fields unchanged across consecutive checks, and some field or
+ * button showing. A page with neither is still loading (a spinner, an email
+ * lookup in flight, a slow render), however steady. Returns false if it never
+ * moved off `previous`.
  */
 export async function waitForSettledPage(cdp: Cdp, previous: string | null, timeoutMs = 15_000, form?: string): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
@@ -405,10 +407,11 @@ export async function waitForSettledPage(cdp: Cdp, previous: string | null, time
   let stableFor = 0;
   while (Date.now() < deadline) {
     await cdp.sleep(250);
-    const current = (await scanPage(cdp, form)).signature;
+    const scan = await scanPage(cdp, form);
+    const current = scan.signature;
     stableFor = current === last ? stableFor + 1 : 0;
     last = current;
-    if (current !== previous && stableFor >= 3) return true;
+    if (current !== previous && stableFor >= 3 && (scan.fields.length || scan.buttons.length)) return true;
   }
   return last !== previous;
 }
@@ -1119,6 +1122,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
   let page = 1;
   /** The page the user last worked on during a hand-off: it may be advanced even if nothing was recognised. */
   let handedOff: string | null = null;
+  /** The page found empty and given time to load once, before it counts as one to stop on. */
+  let waitedOnEmpty = 0;
   // Sites keep rendering after their first content appears; read the form once it is complete.
   await waitForSettledPage(ctx.cdp, null, 10_000, form);
 
@@ -1230,6 +1235,14 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     const skip = recognised === 0 && rules.skip ? scan.buttons.find((b) => rules.skip!.test(b.text)) : undefined;
     const advance = skip ?? next;
     if (!advance && recognised === 0 && handedOff !== scan.signature) {
+      // No field or button at all: the page is still loading (Gap's email lookup, after its
+      // Continue, shows nothing for a few seconds), so it gets a while longer, once.
+      if (!scan.fields.length && !scan.buttons.length && waitedOnEmpty !== page) {
+        waitedOnEmpty = page;
+        ctx.log(`Page ${page}: nothing showing yet, waiting for it to load`);
+        await waitForSettledPage(ctx.cdp, scan.signature, 10_000, form);
+        continue;
+      }
       // No way forward and nothing we know here: not a form step to act on.
       ctx.log(`Page ${page}: nothing recognised, stopping here`);
       return "unrecognized-page";
