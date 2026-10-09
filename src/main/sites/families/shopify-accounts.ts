@@ -1,4 +1,4 @@
-import { fillSteps } from "../../adapters/stepFiller";
+import { fillSteps, waitForSettledPage } from "../../adapters/stepFiller";
 import type { SignupAdapter } from "../../adapters/types";
 
 /**
@@ -31,19 +31,29 @@ export function shopifyAccountsSignup(id: string, name: string, domain: string, 
     testRunSideEffect: "emails you a verification code",
     emailed: { from: [domain, "shopifyemail.com"] },
     async fill(ctx) {
+      /** Whether the panel shows the store's account, signed in; `onAccountHost`: there, not at the store's /account it redirects from. */
+      const signedIn = async (onAccountHost = false) => {
+        const url = new URL(await ctx.cdp.evaluate<string>("location.href"));
+        const store = !onAccountHost && (url.host === domain || url.host.endsWith(`.${domain}`));
+        return shopId
+          ? url.host === accountHost
+            ? url.pathname.startsWith(`/${shopId}/account`)
+            : store && url.pathname.startsWith("/account") && !/^\/account\/(login|register)/.test(url.pathname)
+          : url.host === accountHost
+            ? !url.pathname.startsWith("/authentication")
+            : store && url.pathname.startsWith("/account");
+      };
+      // A session from an earlier sign-in opens the account itself, and stays there: it was there
+      // before this run.
+      await waitForSettledPage(ctx.cdp, null, 10_000);
+      if ((await signedIn(true)) && (await ctx.cdp.sleep(3000), await signedIn(true))) {
+        ctx.log("Already signed in to this store's account, so there is nothing to create");
+        return "existing-account";
+      }
       const outcome = await fillSteps(ctx, { next: /^continue$/i, submit: /^submit$/i, signUp: true, maxSteps: 3 });
       // Once the user has entered the code during the hand-off, the run may find itself on the
       // new account's page, which has nothing to fill.
-      const url = new URL(await ctx.cdp.evaluate<string>("location.href"));
-      const store = url.host === domain || url.host.endsWith(`.${domain}`);
-      const signedIn = shopId
-        ? url.host === accountHost
-          ? url.pathname.startsWith(`/${shopId}/account`)
-          : store && url.pathname.startsWith("/account") && !/^\/account\/(login|register)/.test(url.pathname)
-        : url.host === accountHost
-          ? !url.pathname.startsWith("/authentication")
-          : store && url.pathname.startsWith("/account");
-      return outcome === "unrecognized-page" && signedIn ? "submitted" : outcome;
+      return outcome === "unrecognized-page" && (await signedIn()) ? "submitted" : outcome;
     },
   };
 }
