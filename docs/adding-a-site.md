@@ -110,9 +110,10 @@ return fillSteps(ctx, {
   something that goes away once the user is done, or the run asks again on the next step. The
   global checks in `guards.ts` already hand off CAPTCHA frames, an unticked "I'm not a robot" box
   drawn on the page, Cloudflare's and Imperva's challenge pages (`IMPERVA_CHALLENGE` names
-  Imperva's frame, for a site that waits for its page or the challenge), HUMAN's press-and-hold,
-  DataDome's slider (its device check is given 15 s to clear first) and one-time-code boxes on
-  screen; don't add a site copy of any of them.
+  Imperva's frame, for a site that waits for its page or the challenge), Cloudflare Turnstile's
+  "Verify you are human" box, HUMAN's press-and-hold, DataDome's slider and one-time-code boxes on
+  screen; DataDome's device check and a Turnstile box are given 15 s to clear themselves first.
+  Don't add a site copy of any of them.
 - `beforePage` runs before the page is judged, also on pages that turn out to be a sign-in or a
   results page, and again after a hand-off: check `scan` before typing anything, and make it safe
   to run twice. With `form` set, `scan` holds only the form's own fields and buttons, never a
@@ -128,10 +129,10 @@ comment. An optional field that fails anyway is emptied again and skipped.
 
 ### A CAPTCHA beside the create button
 
-A sign-up whose create form carries a CAPTCHA checkbox (Kohl's reCAPTCHA, or an unticked box
-reading "I'm not a robot" drawn on the page without a CAPTCHA frame, as SAP Customer Data Cloud's
-is on Carhartt's) sets `captchaAtSubmit: true` on the adapter. The run then fills the form instead of handing the page
-over as it loads, and asks the user to tick the CAPTCHA just before it clicks create. A test run
+A sign-up whose create form carries a CAPTCHA checkbox (Kohl's reCAPTCHA, a Cloudflare Turnstile
+box, or an unticked box reading "I'm not a robot" drawn on the page without a CAPTCHA frame, as SAP
+Customer Data Cloud's is on Carhartt's) sets `captchaAtSubmit: true` on the adapter. The run then
+fills the form instead of handing the page over as it loads, and asks the user to tick the CAPTCHA just before it clicks create. A test run
 stops there, ready to submit. A prequalification sets it for a CAPTCHA beside its final button,
 which the user ticks with their own submit.
 

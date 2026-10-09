@@ -46,9 +46,19 @@ const DEVICE_CHECK = "a check of your browser";
  */
 const ROBOT_BOX = `an "I'm not a robot" box`;
 
+/**
+ * Cloudflare Turnstile's "Verify you are human" box, on a site's own page (World Market's account
+ * pages load it). It often clears itself once it has looked at the browser, so it is waited out
+ * like the device check before it counts as one to tick.
+ */
+const TURNSTILE = `Cloudflare's "Verify you are human" box`;
+
+/** Bot checks that can clear themselves, given a few seconds. */
+const SELF_CLEARING = [DEVICE_CHECK, TURNSTILE];
+
 /** Whether a blocker is a CAPTCHA, framed or on the page: one ctx.captchaAtSubmit leaves for the submit. */
 export function isCaptcha(blocker: string): boolean {
-  return blocker === "a CAPTCHA" || blocker === ROBOT_BOX;
+  return blocker === "a CAPTCHA" || blocker === ROBOT_BOX || blocker === TURNSTILE;
 }
 
 /** A blocker as a hand-off names what to do with it: "the CAPTCHA" for "a CAPTCHA". */
@@ -88,6 +98,11 @@ const BLOCKER_PROBE = (blockers: readonly SiteBlocker[]) => `(() => {
   // Cloudflare's interstitial (Famous Footwear's "Performing security verification ... Verify
   // you are human") keeps its checkbox frame in a closed shadow root, so it is known by its page.
   if (document.title === "Just a moment..." || /\\bverify you are human\\b/i.test(document.body?.innerText ?? "")) return "a check that you are human";
+  // Cloudflare Turnstile's widget keeps its frame in a closed shadow root too, beside its answer
+  // box (cf-turnstile-response), which it fills once it is satisfied: a widget on screen whose
+  // box is still empty. Its frame (challenges.cloudflare.com) where it can be seen.
+  if (deepAll('input[name="cf-turnstile-response"]').some(el => !el.value && el.parentElement && shown(el.parentElement))
+    || /\\bchallenges\\.cloudflare\\.com\\//i.test(frames)) return ${JSON.stringify(TURNSTILE)};
   // Imperva's challenge frame, from the site's own /_Incapsula_Resource address.
   if (deepAll(${JSON.stringify(IMPERVA_CHALLENGE)}).some(shown)) return "a check that you are human";
   // Bot checks drawn without a CAPTCHA frame (Bath & Body Works' "Press & Hold to confirm you are
@@ -122,20 +137,22 @@ export async function handOffIfBlocked(ctx: AdapterContext, blockers: readonly S
   let blocker = await blockerShowing(ctx.cdp, blockers);
   // A device check usually clears itself within seconds, reloading the page, which can then show
   // the site or a CAPTCHA: what is left once it has gone is handed off, or the check if it stays.
+  // So does a Turnstile box, more often than not.
   const deadline = Date.now() + 15_000;
-  if (blocker === DEVICE_CHECK) ctx.log("The site is checking the browser, waiting for it to finish");
-  while (blocker === DEVICE_CHECK && Date.now() < deadline) {
+  if (SELF_CLEARING.includes(blocker)) ctx.log("The site is checking the browser, waiting for it to finish");
+  while (SELF_CLEARING.includes(blocker) && Date.now() < deadline) {
+    const waiting = blocker;
     await ctx.cdp.sleep(500);
     blocker = await blockerShowing(ctx.cdp, blockers).catch((err) => {
       // Read again once the reload has replaced the page.
       if (err instanceof DOMException && err.name === "AbortError") throw err;
-      return DEVICE_CHECK;
+      return waiting;
     });
   }
   if (!blocker || (isCaptcha(blocker) && ctx.captchaAtSubmit)) return false;
   await ctx.handOff(blocker === DEVICE_CHECK
     ? "The site's check of the browser hasn't finished. Wait for the site in the panel, doing anything it asks, then click Continue in the sidebar."
-    : blocker === ROBOT_BOX
+    : blocker === ROBOT_BOX || blocker === TURNSTILE
       ? `The site is asking you to tick ${theBlocker(blocker)}. Tick it in the panel, then click Continue in the sidebar.`
       : `The site is asking for ${blocker}. Complete it in the panel, then click Continue in the sidebar.`);
   return true;
