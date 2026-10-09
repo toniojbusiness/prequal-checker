@@ -41,6 +41,22 @@ export const IMPERVA_CHALLENGE = 'iframe[src*="_Incapsula_Resource"]';
 const DEVICE_CHECK = "a check of your browser";
 
 /**
+ * A CAPTCHA drawn on the page as a checkbox reading "I'm not a robot", without a CAPTCHA frame
+ * (SAP Customer Data Cloud's, on Carhartt's create form).
+ */
+const ROBOT_BOX = `an "I'm not a robot" box`;
+
+/** Whether a blocker is a CAPTCHA, framed or on the page: one ctx.captchaAtSubmit leaves for the submit. */
+export function isCaptcha(blocker: string): boolean {
+  return blocker === "a CAPTCHA" || blocker === ROBOT_BOX;
+}
+
+/** A blocker as a hand-off names what to do with it: "the CAPTCHA" for "a CAPTCHA". */
+export function theBlocker(blocker: string): string {
+  return blocker.replace(/^an? /, "the ");
+}
+
+/**
  * Page-side check for CAPTCHAs and one-time-code prompts that a person has to handle, a site's
  * own blockers first. Only CAPTCHA frames on screen count: sites such as Citi load an unrendered
  * reCAPTCHA frame on every page for background scoring, which asks nothing of the user, and
@@ -63,6 +79,12 @@ const BLOCKER_PROBE = (blockers: readonly SiteBlocker[]) => `(() => {
   // clears itself, before its slider (/captcha/), which a person has to do.
   if (/\\bcaptcha-delivery\\.com\\/interstitial\\//i.test(frames)) return ${JSON.stringify(DEVICE_CHECK)};
   if (/recaptcha|hcaptcha|arkoselabs|funcaptcha|captcha/i.test(frames)) return "a CAPTCHA";
+  // While unticked; its label is tied to it, wraps it or follows it.
+  const robot = /^i('|’)?m not a robot$/i;
+  const saysRobot = el => [el.getAttribute("aria-label"), el.matches("input") ? "" : el.innerText, ...[...(el.labels ?? [])].map(l => l.innerText), el.nextElementSibling?.matches("label") ? el.nextElementSibling.innerText : ""]
+    .some(t => robot.test((t || "").trim()));
+  if (deepAll('input[type=checkbox], [role=checkbox]').some(el => !el.checked && el.getAttribute("aria-checked") !== "true" && saysRobot(el)
+    && (shown(el) || [...(el.labels ?? [])].some(shown)))) return ${JSON.stringify(ROBOT_BOX)};
   // Cloudflare's interstitial (Famous Footwear's "Performing security verification ... Verify
   // you are human") keeps its checkbox frame in a closed shadow root, so it is known by its page.
   if (document.title === "Just a moment..." || /\\bverify you are human\\b/i.test(document.body?.innerText ?? "")) return "a check that you are human";
@@ -110,9 +132,11 @@ export async function handOffIfBlocked(ctx: AdapterContext, blockers: readonly S
       return DEVICE_CHECK;
     });
   }
-  if (!blocker || (blocker === "a CAPTCHA" && ctx.captchaAtSubmit)) return false;
+  if (!blocker || (isCaptcha(blocker) && ctx.captchaAtSubmit)) return false;
   await ctx.handOff(blocker === DEVICE_CHECK
     ? "The site's check of the browser hasn't finished. Wait for the site in the panel, doing anything it asks, then click Continue in the sidebar."
-    : `The site is asking for ${blocker}. Complete it in the panel, then click Continue in the sidebar.`);
+    : blocker === ROBOT_BOX
+      ? `The site is asking you to tick ${theBlocker(blocker)}. Tick it in the panel, then click Continue in the sidebar.`
+      : `The site is asking for ${blocker}. Complete it in the panel, then click Continue in the sidebar.`);
   return true;
 }

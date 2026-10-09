@@ -1,6 +1,6 @@
 import type { Profile } from "../../shared/types";
 import { DEEP, type Cdp } from "../cdp";
-import { blockerShowing, handOffIfBlocked, type SiteBlocker } from "./guards";
+import { blockerShowing, handOffIfBlocked, isCaptcha, theBlocker, type SiteBlocker } from "./guards";
 import { plan, questionText, type Answer, type Control, type FieldInfo, type Matcher, type SiteQuestion } from "./questions";
 import type { AdapterContext } from "./types";
 
@@ -1262,10 +1262,11 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       const create = scan.buttons.find((b) => isSubmit(b, scan))!;
       // A CAPTCHA left for the submit (ctx.captchaAtSubmit) is ticked by the user, and the create
       // button can wait for it: a test run stops here, where the user would take over.
-      if (ctx.captchaAtSubmit && handedOff !== scan.signature && (await blockerShowing(ctx.cdp, blockers)) === "a CAPTCHA") {
-        ctx.log(`Page ${page}: the CAPTCHA is left for you to tick before "${create.text}"`);
+      const captcha = ctx.captchaAtSubmit && handedOff !== scan.signature ? await blockerShowing(ctx.cdp, blockers) : "";
+      if (isCaptcha(captcha)) {
+        ctx.log(`Page ${page}: ${theBlocker(captcha)} is left for you to tick before "${create.text}"`);
         if (!ctx.allowSubmit) return "final-step";
-        await handOff(`Please tick the CAPTCHA, then click Continue in the sidebar, and I'll click "${create.text}".`);
+        await handOff(`Please tick ${theBlocker(captcha)}, then click Continue in the sidebar, and I'll click "${create.text}".`);
         handedOff = scan.signature;
       }
       // Before a test run stops too: "ready" there means the create button would take a click.
@@ -1294,7 +1295,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // authorization is ticked): the next click is the user's own submit.
       const toFill = [...unknown, ...pending.filter((name) => !unknown.includes(name))];
       // A CAPTCHA left for the submit (ctx.captchaAtSubmit) is named with the rest.
-      if (ctx.captchaAtSubmit && (await blockerShowing(ctx.cdp, blockers)) === "a CAPTCHA") toFill.push("the CAPTCHA");
+      const captcha = ctx.captchaAtSubmit ? await blockerShowing(ctx.cdp, blockers) : "";
+      if (isCaptcha(captcha)) toFill.push(theBlocker(captcha));
       if (toFill.length) await handOff(`Please fill: ${listed(toFill)} Then click Continue in the sidebar.`);
       return "final-step";
     }

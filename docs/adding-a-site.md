@@ -122,8 +122,9 @@ comment. An optional field that fails anyway is emptied again and skipped.
 
 ### A CAPTCHA beside the create button
 
-A sign-up whose create form carries a CAPTCHA checkbox (Kohl's reCAPTCHA) sets
-`captchaAtSubmit: true` on the adapter. The run then fills the form instead of handing the page
+A sign-up whose create form carries a CAPTCHA checkbox (Kohl's reCAPTCHA, or an unticked box
+reading "I'm not a robot" drawn on the page without a CAPTCHA frame, as SAP Customer Data Cloud's
+is on Carhartt's) sets `captchaAtSubmit: true` on the adapter. The run then fills the form instead of handing the page
 over as it loads, and asks the user to tick the CAPTCHA just before it clicks create. A test run
 stops there, ready to submit. A prequalification sets it for a CAPTCHA beside its final button,
 which the user ticks with their own submit.
