@@ -1,0 +1,71 @@
+import { withPasswordRule } from "../adapters/kit/password";
+import { leave, text, type SiteQuestion } from "../adapters/questions";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+import type { Gender } from "../../shared/types";
+
+/**
+ * The form's password rule, as it lists it: 8 to 16 characters, at least one capital letter and
+ * one number, not starting with a special character, and only the special characters
+ * !@#$%^*();:/\,. allowed.
+ */
+const PASSWORD_RULE = /^(?=.*[A-Z])(?=.*\d)[A-Za-z0-9][A-Za-z0-9!@#$%^*();:/\\,.]{7,15}$/;
+
+/**
+ * Gender is a lookup box (role="combobox") listing "Male (M)", "Female (F)", "Undisclosed (U)" and
+ * "Unspecified (X)": what is typed picks from the list. Only the first two are named by the
+ * profile's answers as the global question reads them; the others go to the user.
+ */
+const GENDER: Partial<Record<Gender, [string, RegExp]>> = {
+  female: ["Female", /^female \(f\)$/i],
+  male: ["Male", /^male \(m\)$/i],
+};
+
+const QUESTIONS: SiteQuestion[] = [
+  {
+    id: "gender",
+    ask: [/^gender \| gender\b/],
+    controls: ["text"],
+    answer: (p) => {
+      const option = p.gender ? GENDER[p.gender] : undefined;
+      return option ? text(option[0], [option[1]]) : null;
+    },
+  },
+  // Already "United States of America (+1)"; the global questions would type the number into it.
+  { id: "phoneCountryCode", ask: [/^phone country\/region code\b/], controls: ["text"], answer: () => leave() },
+  // The optional address: its State and Country are lookups that list names only ("Washington",
+  // "United States of America"), which the profile's state code doesn't pick, and the site refuses
+  // an address without them ("US state is invalid"). So none of it is filled.
+  { id: "address", ask: [/^(street address|apt\/suite|city\/town|zip\/postal code)\b/, /^(state|country) \|/], controls: ["text"], answer: () => leave() },
+];
+
+/**
+ * Southwest's "Join Rapid Rewards" page (southwest.com/loyalty/enroll) is one form: first and
+ * last name, gender (see QUESTIONS), date of birth, an optional address (left, see QUESTIONS),
+ * the phone's country code (left on the US) and number, the email twice, a username, a password,
+ * and an unticked "Send the latest news, deals, and promotional offers" box (left). The username
+ * is required and the profile has none, so it goes to the user, with the form's "Check
+ * availability" button beside it. "Create account" enrolls in Rapid Rewards and agrees to its
+ * rules; there is no terms box, and the site sends no code before or for it. An email with an
+ * account gets "The account already exists". No bot check showed on 3 loads.
+ */
+export default {
+  kind: "signup",
+  id: "southwest-signup",
+  name: "Southwest Rapid Rewards",
+  startUrl: "https://www.southwest.com/loyalty/enroll/",
+  allowedDomains: ["southwest.com"],
+  async fill(ctx) {
+    await ctx.cdp.waitFor('input[name="username"]', 20_000);
+    const run = withPasswordRule(ctx, PASSWORD_RULE, "Southwest takes only passwords of 8 to 16 characters with a capital letter and a number, not starting with a special character, and with no special characters but !@#$%^*();:/\\,.");
+    // One page: "Create account" creates the account.
+    return fillSteps(run, {
+      next: /(?!)/,
+      submit: /^create account$/i,
+      signUp: true,
+      questions: QUESTIONS,
+      existingAccount: /\bthe account already exists\b/i,
+      maxSteps: 2,
+    });
+  },
+} satisfies SignupAdapter;
