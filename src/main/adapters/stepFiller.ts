@@ -1030,6 +1030,20 @@ function inActionForm(scan: PageScan, actions: RegExp[]): PageScan {
 }
 
 /**
+ * Whether a question the run couldn't answer gets one more try, on the next scan: the site
+ * replaced its box as it was answered (Kohl's re-renders its form as it finishes loading, late
+ * under load), and the next scan finds the new one by its name; or the box kept nothing typed
+ * into it, as Madewell's do while the page is still starting up.
+ */
+async function worthAnotherTry(ctx: AdapterContext, field: PageField, redact: (s: string) => string): Promise<boolean> {
+  const state = await ctx.cdp.evaluate<"gone" | "empty" | "kept">(`(el => !el ? "gone" : el.matches("input, textarea") && el.type !== "checkbox" && el.type !== "radio" && el.value === "" ? "empty" : "kept")(${query(sel(field.pqId))})`);
+  if (state === "gone") ctx.log(`${redact(fieldName(field))}: the site replaced the box, answering it again`);
+  else if (state === "empty" && field.control === "text" && !field.custom) ctx.log(`${redact(fieldName(field))}: the box kept nothing typed into it, trying again`);
+  else return false;
+  return true;
+}
+
+/**
  * Sign-ups only: empties an optional box the run typed into but couldn't fill, rather than leave
  * the site holding part of an answer it flags invalid (H&M's optional birth date boxes). A value
  * the site had there before stays.
@@ -1063,6 +1077,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
 }> {
   const seen = new Set<string>();
   const failed = new Set<string>();
+  /** Questions answered once more on a later scan (see worthAnotherTry). */
+  const retried = new Set<string>();
   /** Questions we recognise but have no profile answer for, by field key. */
   const pending = new Map<string, string>();
   const fields: PageShape["fields"] = [];
@@ -1079,7 +1095,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       seen.add(key);
       const members = field.group ? scan.fields.filter((f) => f.group === field.group) : [field];
       const { question, answer } = planFor(field, ctx.profile, rules);
-      fields.push({
+      if (!retried.has(key)) fields.push({
         control: field.control,
         inputType: field.inputType,
         label: redact(members.map((f) => f.label).join(" / ")),
@@ -1103,7 +1119,11 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
         ctx.log(`${redact(fieldName(field))}: ${err instanceof Error ? err.message : String(err)}`);
       }
       if (ok) filled++;
-      else {
+      else if (!retried.has(key) && (await worthAnotherTry(ctx, field, redact))) {
+        retried.add(key);
+        seen.delete(key);
+        recognised--;
+      } else {
         ctx.log(`Couldn't answer "${redact(fieldName(field))}" from your profile`);
         failed.add(key);
         if (rules.signUp && !field.required && field.control === "text" && !field.custom) await emptyOptional(ctx, field, redact);
