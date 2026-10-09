@@ -34,13 +34,19 @@ const RULES: StepRules = {
 const results: Array<[string, string | null]> = [];
 /** PQ_CHECK=<text>: runs only the checks whose name holds it, to try a few on their own. */
 const only = process.env.PQ_CHECK;
+/** How long one check may take: one that hangs fails, and the rest still run. */
+const CHECK_LIMIT_MS = 90_000;
+
 async function check(name: string, body: () => Promise<void>): Promise<void> {
   if (only && !name.includes(only)) return;
+  let timer: NodeJS.Timeout | undefined;
   try {
-    await body();
+    await Promise.race([body(), new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`didn't finish in ${CHECK_LIMIT_MS / 1000} s`)), CHECK_LIMIT_MS)))]);
     results.push([name, null]);
   } catch (err) {
     results.push([name, err instanceof Error ? err.message : String(err)]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
