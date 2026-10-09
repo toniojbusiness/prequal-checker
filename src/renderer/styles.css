@@ -617,6 +617,19 @@ fieldset.field legend {
   gap: 8px;
 }
 
+.include-done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.include-done input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 .test-note {
   display: block;
   margin-top: 6px;

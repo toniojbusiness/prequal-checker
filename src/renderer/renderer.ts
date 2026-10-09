@@ -1,4 +1,4 @@
-import { JOB_CATEGORIES, type Api, type ProfileInput, type ProfileView, type RunState, type RunStatus, type SavedAnswer, type SiteInfo, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState } from "../shared/types";
+import { JOB_CATEGORIES, type Api, type ProfileInput, type ProfileView, type RunState, type RunStatus, type SavedAnswer, type SiteInfo, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { initGmail } from "./gmail";
 
 declare global {
@@ -279,6 +279,8 @@ function openForm(): void {
     try {
       profile = await api.saveProfile(input);
       closeForm();
+      // A changed email has its own ledger.
+      void loadLedger();
     } catch (err) {
       showFormError(error, cleanIpcError(err));
     } finally {
@@ -341,8 +343,35 @@ function cleanIpcError(err: unknown): string {
 // Sites and runs
 
 let sites: SiteInfo[] = [];
+/** Each site's live run state, as main last sent it. */
 const states = new Map<string, RunState>();
+/** Each site's last outcome for the profile's email, from main's ledger. */
+let records = new Map<string, SiteRecord>();
 let kind: SiteInfo["kind"] = "prequal";
+
+async function loadLedger(): Promise<void> {
+  records = new Map(Object.entries(await api.siteLedger()));
+  renderSites();
+}
+
+/** A site's pill: its run going on, or else its last outcome, which survives a restart. */
+function siteState(id: string): { state: RunState; className: string; label: string; title: string } {
+  const live = states.get(id);
+  const record = live === "running" || live === "needs-user" ? undefined : records.get(id);
+  if (!record) {
+    const state = live ?? "idle";
+    return { state, className: state, label: STATE_LABELS[state], title: "" };
+  }
+  const hasAccount = record.account === "existing" && record.state === "stopped";
+  // A form filled this session may still be in the panel; one from before is just done.
+  const filled = record.state === "ready-to-submit" && record.done && live !== "ready-to-submit";
+  return {
+    state: record.state,
+    className: hasAccount || filled ? "submitted" : record.state,
+    label: hasAccount ? "Has account" : filled ? "Done" : STATE_LABELS[record.state],
+    title: `Last run ${timeOf(record.at)}: ${record.reason}`,
+  };
+}
 
 function isBusy(): boolean {
   return [...states.values()].some((s) => s === "running" || s === "needs-user") || !!goingYolo();
@@ -375,7 +404,7 @@ function renderSites(): void {
   $("sites").replaceChildren(
     ...(shown.length ? [] : [empty]),
     ...shown.map((site) => {
-      const state = states.get(site.id) ?? "idle";
+      const { state, className, label: pill, title } = siteState(site.id);
       let run: HTMLButtonElement;
       if (state === "needs-user") {
         // The run waits on the user: its row carries the banner's Continue.
@@ -396,7 +425,7 @@ function renderSites(): void {
         "li",
         { className: "site" },
         h("span", { className: "site-name", textContent: site.name, title: site.name }),
-        h("span", { className: `pill ${state}`, textContent: STATE_LABELS[state] }),
+        h("span", { className: `pill ${className}`, textContent: pill, title }),
         run,
       );
     }),
@@ -422,8 +451,11 @@ const YOLO_LABELS: Record<YoloState, string> = {
 
 /** The latest YOLO run of each section, as main last sent it. */
 let yoloRuns: Partial<Record<SiteInfo["kind"], YoloRun>> = {};
-/** The plan the confirmation shows, until it's started or cancelled. */
-let plan: YoloPlan | null = null;
+/**
+ * What the confirmation shows, until it's started or cancelled: a new YOLO run's plan, or with
+ * `resume` the sites a section's last run didn't get to.
+ */
+let plan: (YoloPlan & { resume: boolean }) | null = null;
 
 function goingYolo(): YoloRun | undefined {
   return Object.values(yoloRuns).find((run) => !run.endedAt && !run.interrupted);
@@ -431,25 +463,59 @@ function goingYolo(): YoloRun | undefined {
 
 async function confirmYolo(): Promise<void> {
   try {
-    plan = await api.planYolo(kind);
+    plan = { ...(await api.planYolo(kind)), resume: false };
   } catch (err) {
     addLog(cleanIpcError(err), true);
     return;
   }
-  const { count, test } = plan;
-  const what = `${count} ${count === 1 ? KIND_NAMES[plan.kind].slice(0, -1) : KIND_NAMES[plan.kind]}`;
-  const parts = plan.kind === "signup"
-    ? [
-        `Run all ${what} one after another? Each creates a real account with your saved profile and account password.`,
-        ...(profile?.hasAccountPassword ? [] : ["You have no account password saved, so most will need you."]),
-      ]
-    : [`Run all ${what} one after another? Each is filled up to its final step and never submitted.`];
-  parts.push("A site that needs you is set aside under Needs you, with why, and the next one starts.");
+  ($("yolo-include-done") as HTMLInputElement).checked = false;
+  renderConfirm();
+}
+
+function confirmResume(run: YoloRun): void {
+  plan = { kind: run.kind, count: yoloLeft(run).length, done: 0, test: run.test, resume: true };
+  renderConfirm();
+}
+
+/** The sites the confirmed run would take: the plan's, and its done ones if they're included. */
+function plannedCount(): number {
+  if (!plan) return 0;
+  return plan.count + (($("yolo-include-done") as HTMLInputElement).checked ? plan.done : 0);
+}
+
+function renderConfirm(): void {
+  if (!plan) return;
+  const { kind: planned, done, test, resume } = plan;
+  const count = plannedCount();
+  const total = plan.count + done;
+  const sites = (n: number) => `${n} ${n === 1 ? KIND_NAMES[planned].slice(0, -1) : KIND_NAMES[planned]}`;
+  const doneWhat = planned === "signup" ? "done or already have an account" : "already done";
+  const parts = [
+    resume ? `Continue this YOLO run with the ${sites(count)} it didn't get to?`
+    : !count ? `All ${sites(total)} are ${doneWhat}. Include them to run them again.`
+    : count < total ? `Run ${count} of the ${sites(total)} one after another? ${done === 1 ? `1 that is ${doneWhat.replace("have", "has")} is` : `${done} that are ${doneWhat} are`} left out.`
+    : `Run all ${sites(count)} one after another?`,
+  ];
+  if (count) {
+    if (planned === "signup") {
+      parts.push("Each creates a real account with your saved profile and account password.");
+      if (!profile?.hasAccountPassword) parts.push("You have no account password saved, so most will need you.");
+    } else {
+      parts.push("Each is filled up to its final step and never submitted.");
+    }
+    parts.push("A site that needs you is set aside under Needs you, with why, and the next one starts.");
+  }
   const message = $("yolo-confirm-message");
   message.replaceChildren(parts.join(" "));
   if (test) message.append(h("strong", { className: "test-note", textContent: "Test mode: every run stops before its final button, so nothing is created." }));
-  $("yolo-go").textContent = `Run all ${count}`;
-  $("yolo-confirm").hidden = false;
+  $("yolo-include").hidden = resume || !done;
+  $("yolo-include-label").textContent = `Include the ${done} ${planned === "signup" ? "done or with an account" : "already done"}`;
+  const go = $("yolo-go") as HTMLButtonElement;
+  go.textContent = resume ? `Continue ${count}` : count === total ? `Run all ${count}` : `Run ${count}`;
+  go.disabled = !count;
+  const confirm = $("yolo-confirm");
+  confirm.hidden = false;
+  confirm.scrollIntoView({ block: "nearest" });
 }
 
 function closeConfirm(): void {
@@ -459,10 +525,13 @@ function closeConfirm(): void {
 
 async function startYolo(): Promise<void> {
   if (!plan) return;
-  const { kind: planned, count } = plan;
+  const { kind: planned, resume } = plan;
+  const count = plannedCount();
+  const includeDone = count > plan.count;
   closeConfirm();
   try {
-    await api.startYolo(planned, count);
+    if (resume) await api.resumeYolo(planned, count);
+    else await api.startYolo(planned, count, includeDone);
   } catch (err) {
     addLog(cleanIpcError(err), true);
   }
@@ -499,15 +568,23 @@ function renderYolo(): void {
   stop.disabled = run.stopping;
   stop.textContent = run.stopping ? "Stopping after this site" : "Stop after this site";
   stop.title = run.stopping ? "The YOLO run ends once this site's run does" : "Lets this site's run finish, then ends the YOLO run";
-  const ended = going ? `Started ${timeOf(run.startedAt)}`
-    : run.interrupted ? `Started ${timeOf(run.startedAt)}; the app closed before it ended`
+  const why = whyNotRun(isBusy());
+  const left = yoloLeft(run).length;
+  const resume = $("yolo-resume") as HTMLButtonElement;
+  resume.hidden = going || !left;
+  resume.disabled = !!why;
+  resume.title = why || `Runs the ${left} sites this YOLO run didn't get to`;
+  resume.textContent = `Continue the ${left} left`;
+  const began = run.resumedAt ? `Continued ${timeOf(run.resumedAt)}` : `Started ${timeOf(run.startedAt)}`;
+  const ended = going ? began
+    : run.interrupted ? `${began}; the app closed before it ended`
     : `${count("queued") ? "Stopped" : "Finished"} ${timeOf(run.endedAt!)}`;
   const tally = (["running", "done", "needs-user", "failed", "stopped", "queued"] as const)
     .filter((state) => count(state))
     .map((state) => `${count(state)} ${state === "needs-user" && count(state) > 1 ? "need you" : YOLO_LABELS[state].toLowerCase()}`);
+  if (run.skipped) tally.push(`${run.skipped} skipped as done`);
   $("yolo-summary").textContent = [`${ended}`, ...tally].join(" · ");
 
-  const why = whyNotRun(isBusy());
   const row = (entry: YoloSite) => {
     const time = [entry.startedAt && timeOf(entry.startedAt), durationOf(entry)].filter(Boolean).join(" · ");
     const children: Array<Node | string> = [
@@ -582,6 +659,11 @@ async function init(): Promise<void> {
   $("yolo-cancel").addEventListener("click", closeConfirm);
   $("yolo-go").addEventListener("click", () => void startYolo());
   $("yolo-stop").addEventListener("click", () => api.stopYolo());
+  $("yolo-resume").addEventListener("click", () => {
+    const run = yoloRuns[kind];
+    if (run) confirmResume(run);
+  });
+  $("yolo-include-done").addEventListener("change", renderConfirm);
   for (const tab of ["prequal", "signup"] as const) {
     $(`tab-${tab}`).addEventListener("click", () => {
       if (tab !== kind) closeConfirm();
@@ -599,9 +681,15 @@ async function init(): Promise<void> {
   });
   api.onStatus(onStatus);
   api.onYolo(onYolo);
+  api.onLedger((siteId, record) => {
+    records.set(siteId, record);
+    renderSites();
+  });
   initGmail(api, h, $("gmail-card"), cleanIpcError);
   let current: RunStatus | null;
-  [profile, sites, yoloRuns, theme.value, current] = await Promise.all([api.getProfile(), api.listSites(), api.lastYoloRuns(), api.getTheme(), api.currentRun()]);
+  let ledger: Record<string, SiteRecord>;
+  [profile, sites, yoloRuns, ledger, theme.value, current] = await Promise.all([api.getProfile(), api.listSites(), api.lastYoloRuns(), api.siteLedger(), api.getTheme(), api.currentRun()]);
+  records = new Map(Object.entries(ledger));
   renderSummary();
   // A run going on as the sidebar loads (it was reloaded): its banner and Stop show again.
   if (current) onStatus(current);

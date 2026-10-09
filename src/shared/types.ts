@@ -150,6 +150,23 @@ export interface RunStatus {
   message: string;
 }
 
+/**
+ * A site's last run outcome for the saved profile's email, kept across restarts (the site
+ * ledger). Written when any run ends, single or YOLO. It holds no profile values.
+ */
+export interface SiteRecord {
+  /** How the run ended, as the site list shows it: "parked" where a YOLO run set it aside. */
+  state: RunState;
+  /** Nothing is left to do: a YOLO run leaves the site out unless asked not to. */
+  done: boolean;
+  /** Why: the run's last message, profile values redacted. */
+  reason: string;
+  /** ISO time the run ended. */
+  at: string;
+  /** This email has an account on the site, made by a run or found by one. Kept once known. */
+  account?: "created" | "existing";
+}
+
 /** Normalises a question's wording for matching saved answers: "Gender *" and "gender" are one. */
 export function answerKey(question: string): string {
   return question.toLowerCase().replace(/\(optional\)|\brequired\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
@@ -184,13 +201,25 @@ export interface YoloRun {
   stopping: boolean;
   /** The app closed before the run ended. */
   interrupted?: boolean;
+  /** ISO time it was last continued after a stop or the app closing. */
+  resumedAt?: string;
+  /** How many of the section's sites it left out as done or with an account. */
+  skipped?: number;
   sites: YoloSite[];
+}
+
+/** The sites a YOLO run that has ended didn't get to, which Continue runs: queued, or stopped part way. */
+export function yoloLeft(run: YoloRun): YoloSite[] {
+  return run.sites.filter((s) => s.state === "queued" || s.state === "stopped");
 }
 
 /** What a YOLO run of a section would do, for its confirmation. */
 export interface YoloPlan {
   kind: SiteInfo["kind"];
+  /** The sites it runs. */
   count: number;
+  /** The sites it leaves out, as done or with an account, unless asked to include them. */
+  done: number;
   test: boolean;
 }
 
@@ -220,13 +249,18 @@ export interface Api {
   cancel(): void;
   onStatus(callback: (status: RunStatus) => void): void;
   planYolo(kind: SiteInfo["kind"]): Promise<YoloPlan>;
-  /** Starts the confirmed plan; `count` must still match it. */
-  startYolo(kind: SiteInfo["kind"], count: number): Promise<void>;
+  /** Starts the confirmed plan, with its done sites if `includeDone`; `count` must still match it. */
+  startYolo(kind: SiteInfo["kind"], count: number, includeDone: boolean): Promise<void>;
+  /** Continues the section's last YOLO run with the `count` sites it didn't get to. */
+  resumeYolo(kind: SiteInfo["kind"], count: number): Promise<void>;
   /** Ends the YOLO run after the current site. */
   stopYolo(): void;
   /** The latest YOLO run of each section, saved or going on. */
   lastYoloRuns(): Promise<Partial<Record<SiteInfo["kind"], YoloRun>>>;
   onYolo(callback: (run: YoloRun) => void): void;
+  /** Each site's last outcome for the saved profile's email, by site id. */
+  siteLedger(): Promise<Record<string, SiteRecord>>;
+  onLedger(callback: (siteId: string, record: SiteRecord) => void): void;
   getGmail(): Promise<GmailStatus>;
   saveGmailClient(clientId: string, clientSecret: string): Promise<GmailStatus>;
   /** Opens Google's sign-in in the browser and resolves once it is done, failed or cancelled. */

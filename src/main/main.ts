@@ -3,7 +3,7 @@ import { app, BrowserWindow, ipcMain, Menu, nativeTheme, WebContentsView, type I
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { SIDEBAR_WIDTH, type Profile, type ProfileInput, type RunState, type RunStatus, type SiteInfo, type YoloPlan, type YoloRun, type YoloState } from "../shared/types";
+import { SIDEBAR_WIDTH, type Profile, type ProfileInput, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { adapters, findAdapter, isAllowedUrl } from "./adapters";
 import { followEmailedLink, LINK_OPENED } from "./adapters/emailed";
 import { handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
@@ -12,6 +12,7 @@ import { Cdp, DEEP } from "./cdp";
 import { explore, parseSteps, type ExplorePage } from "./explore";
 import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { gmailReader, gmailStatus, registerGmailIpc } from "./gmail/gmail";
+import { isDone, SiteLedger } from "./ledger";
 import { loadProfile, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { rememberBounds, savedBounds } from "./window";
@@ -47,8 +48,17 @@ const testRun = process.argv.includes("--test-run");
  */
 const testYoloIds = option("--test-yolo")?.split(",").filter(Boolean);
 
+/**
+ * `--test-mode`: the app as usual, but every run in it, single or YOLO, is a test run, so
+ * nothing is submitted or created. For trying the app, and its hand-offs, safely.
+ */
+const testMode = process.argv.includes("--test-mode");
+
 /** Runs that never submit or create anything, and print their status lines. */
-const trial = testRun || testYoloIds !== undefined;
+const trial = testRun || testYoloIds !== undefined || testMode;
+
+/** Each site's last outcome; test runs keep theirs apart. */
+const ledger = new SiteLedger(trial);
 
 // Snapshot mode must never see or overwrite the real profile.
 if (process.argv.includes("--snapshot")) {
@@ -265,11 +275,13 @@ interface RunResult {
 class Parked extends Error {}
 
 /**
- * Runs one site. With `park` (a YOLO run), a hand-off ends the run as "parked" instead of
- * waiting for the user, and the run stops at its time limit, so neither holds up the queue.
+ * Runs one site, and saves how it ended to the ledger. With `park` (a YOLO run), a hand-off ends
+ * the run as "parked" instead of waiting for the user, and the run stops at its time limit, so
+ * neither holds up the queue. Returns where the run leaves the site in a YOLO run, and why.
  */
-async function runSite(adapter: Adapter, profile: Profile, park = false): Promise<RunResult> {
+async function runSite(adapter: Adapter, profile: Profile, park = false): Promise<[YoloState, string]> {
   const siteId = adapter.id;
+  const startedAt = new Date().toISOString();
   const run: NonNullable<typeof activeRun> = { controller: new AbortController(), resume: null, status: null };
   const { signal } = run.controller;
   const limit = trial || park ? startTimeLimit(run.controller, trial) : null;
@@ -359,7 +371,40 @@ async function runSite(adapter: Adapter, profile: Profile, park = false): Promis
     limit?.stop();
     activeRun = null;
   }
-  return result;
+  return recordOutcome(adapter, profile, result, park, startedAt);
+}
+
+/** A run's message as it is saved: profile values and email addresses redacted. */
+function redactReason(profile: Profile, message: string): string {
+  return redactor(profile)(message.trim()).replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "<email>");
+}
+
+/**
+ * Saves how a run left its site to the ledger, and shows it in the sidebar. A run the user
+ * watched also updates the site's entry in its section's last YOLO run, so a site run from the
+ * Needs you list leaves it once it's finished.
+ */
+function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, park: boolean, startedAt: string): [YoloState, string] {
+  const attended = !park && !testRun;
+  const [state, message] = yoloOutcome(adapter, result, attended);
+  const reason = redactReason(profile, message);
+  const at = new Date().toISOString();
+  // A sign-up sent but maybe not finished (its emailed code or link unread) isn't counted yet.
+  const account = result.outcome === "existing-account" ? "existing" : result.outcome === "submitted" && adapter.kind === "signup" && state === "done" ? "created" : undefined;
+  const record: SiteRecord = { state: park && state === "needs-user" ? "parked" : result.state, done: state === "done", reason, at, ...(account ? { account } : {}) };
+  sidebar.webContents.send("ledger:update", adapter.id, ledger.record(profile.email, adapter.id, record));
+  // A run stopped part way leaves the site as it was.
+  if (attended && result.state !== "cancelled") settleYoloEntry(adapter, { state, reason, startedAt, endedAt: at });
+  return [state, reason];
+}
+
+/** Sets a site's entry in its section's last YOLO run, which has ended, to how a later run left it. */
+function settleYoloEntry(adapter: Adapter, update: Omit<YoloSite, "id" | "name">): void {
+  const run = lastYoloRuns()[adapter.kind ?? "prequal"];
+  const entry = run?.test === trial ? run.sites.find((s) => s.id === adapter.id) : undefined;
+  if (!run || !entry) return;
+  Object.assign(entry, update);
+  publishYolo(run);
 }
 
 // YOLO runs
@@ -417,9 +462,10 @@ function lastYoloRuns(): Partial<Record<SiteInfo["kind"], YoloRun>> {
 
 /**
  * Where a site's run leaves it in a YOLO run, and why, worded for a summary read after the panel
- * has moved on to the next site.
+ * has moved on to the next site. `attended`: a run the user watched, not one parked in a YOLO
+ * run, so a prequalification's final step is in front of them in the panel.
  */
-function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed }: RunResult): [YoloState, string] {
+function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed }: RunResult, attended = false): [YoloState, string] {
   switch (state) {
     case "submitted":
       if (emailed === "link unread") return ["needs-user", message.replace(/^Sign-up sent\. /, "Sign-up sent, but it may not be finished. ")];
@@ -431,7 +477,7 @@ function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed }: Run
       return ["done", YOLO_MESSAGE["results-page"]];
     case "ready-to-submit":
       // A sign-up stops on its create button only in a test run; a prequalification always does.
-      return adapter.kind === "signup"
+      return adapter.kind === "signup" || attended
         ? ["done", message]
         : ["needs-user", "Filled up to its final step, which you submit yourself. Run it again to review it in the panel."];
     case "stopped":
@@ -447,45 +493,84 @@ function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed }: Run
   }
 }
 
+/**
+ * The section's sites a YOLO run takes, in list order: those the ledger doesn't have as done or
+ * with an account for the saved profile's email, or with `includeDone` all of them.
+ */
+async function yoloQueue(kind: SiteInfo["kind"], includeDone: boolean): Promise<Adapter[]> {
+  const sites = yoloSites(kind);
+  if (includeDone) return sites;
+  const stored = await loadProfile();
+  const records = stored ? ledger.records(stored.email) : {};
+  return sites.filter((a) => !isDone(records[a.id]));
+}
+
+async function planYolo(kind: SiteInfo["kind"]): Promise<YoloPlan> {
+  const count = (await yoloQueue(kind, false)).length;
+  return { kind, count, done: yoloSites(kind).length - count, test: trial };
+}
+
 /** Validates up front, like startRun; the queue then runs on, reported as yolo:status events. */
-async function startYolo(kind: SiteInfo["kind"], count: number): Promise<void> {
+async function startYolo(kind: SiteInfo["kind"], count: number, includeDone: boolean): Promise<void> {
   if (activeRun || yoloGoing()) throw new Error("A site is already running");
-  const queue = yoloSites(kind);
-  if (queue.length !== count) throw new Error("The list of sites changed. Click YOLO again.");
   await profileForRun();
+  const queue = await yoloQueue(kind, includeDone);
+  if (queue.length !== count) throw new Error("The list of sites changed. Click YOLO again.");
+  if (!queue.length) throw new Error("There are no sites to run");
   const run: YoloRun = {
     kind,
     test: trial,
     startedAt: new Date().toISOString(),
     stopping: false,
+    skipped: yoloSites(kind).length - queue.length,
     sites: queue.map(({ id, name }) => ({ id, name, state: "queued", reason: "" })),
   };
   yolo = run;
   publishYolo(run);
-  yoloDone = runYolo(run, queue);
+  yoloDone = runYolo(run);
 }
 
-/** Runs the queue one site at a time, in list order, until it ends or Stop is clicked. */
-async function runYolo(run: YoloRun, queue: Adapter[]): Promise<void> {
-  for (const [index, adapter] of queue.entries()) {
+/** Continues the section's last YOLO run, stopped or cut short, with the `count` sites it didn't get to. */
+async function resumeYolo(kind: SiteInfo["kind"], count: number): Promise<void> {
+  if (activeRun || yoloGoing()) throw new Error("A site is already running");
+  const run = lastYoloRuns()[kind];
+  const left = run ? yoloLeft(run) : [];
+  if (!run || !left.length) throw new Error("That YOLO run has no sites left to run");
+  if (run.test !== trial) throw new Error(run.test ? "That was a test YOLO run: continue it in test mode." : "That YOLO run wasn't a test: continue it outside test mode.");
+  if (left.length !== count) throw new Error("That YOLO run changed. Click Continue again.");
+  await profileForRun();
+  for (const entry of left) {
+    Object.assign(entry, { state: "queued", reason: "" });
+    delete entry.startedAt;
+    delete entry.endedAt;
+  }
+  delete run.endedAt;
+  delete run.interrupted;
+  run.stopping = false;
+  run.resumedAt = new Date().toISOString();
+  yolo = run;
+  publishYolo(run);
+  yoloDone = runYolo(run);
+}
+
+/** Runs the run's queued sites one at a time, in list order, until they end or Stop is clicked. */
+async function runYolo(run: YoloRun): Promise<void> {
+  for (const entry of run.sites) {
+    if (entry.state !== "queued") continue;
     if (run.stopping) break;
-    const entry = run.sites[index]!;
     entry.state = "running";
     entry.startedAt = new Date().toISOString();
     publishYolo(run);
     try {
+      const adapter = findAdapter(entry.id);
       // Read for each site, as the profile can change while the queue runs.
-      const profile = await profileForRun();
-      const redact = redactor(profile);
-      const [state, reason] = yoloOutcome(adapter, await runSite(adapter, profile, true));
-      entry.state = state;
-      entry.reason = redact(reason.trim()).replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "<email>");
+      [entry.state, entry.reason] = await runSite(adapter, await profileForRun(), true);
     } catch (err) {
       entry.state = "failed";
       entry.reason = err instanceof Error ? err.message : String(err);
     }
     entry.endedAt = new Date().toISOString();
-    if (trial) console.log(`YOLO ${adapter.id} ${entry.state}: ${entry.reason}`);
+    if (trial) console.log(`YOLO ${entry.id} ${entry.state}: ${entry.reason}`);
     publishYolo(run);
   }
   run.endedAt = new Date().toISOString();
@@ -539,15 +624,20 @@ function registerIpc(): void {
     activeRun.controller.abort(new Error("Cancelled"));
     site.webContents.stop();
   });
-  ipcMain.handle("yolo:plan", (event, kind: unknown): YoloPlan => {
+  ipcMain.handle("yolo:plan", async (event, kind: unknown) => {
     fromSidebar(event);
     if (!isKind(kind)) throw new Error(`Unknown kind of site "${kind}"`);
-    return { kind, count: yoloSites(kind).length, test: trial };
+    return planYolo(kind);
   });
-  ipcMain.handle("yolo:start", async (event, kind: unknown, count: unknown) => {
+  ipcMain.handle("yolo:start", async (event, kind: unknown, count: unknown, includeDone: unknown) => {
+    fromSidebar(event);
+    if (!isKind(kind) || typeof count !== "number" || typeof includeDone !== "boolean") throw new Error("Bad YOLO request");
+    await startYolo(kind, count, includeDone);
+  });
+  ipcMain.handle("yolo:resume", async (event, kind: unknown, count: unknown) => {
     fromSidebar(event);
     if (!isKind(kind) || typeof count !== "number") throw new Error("Bad YOLO request");
-    await startYolo(kind, count);
+    await resumeYolo(kind, count);
   });
   ipcMain.on("yolo:stop", (event) => {
     fromSidebar(event);
@@ -556,6 +646,11 @@ function registerIpc(): void {
   ipcMain.handle("yolo:last", (event) => {
     fromSidebar(event);
     return lastYoloRuns();
+  });
+  ipcMain.handle("ledger:get", async (event) => {
+    fromSidebar(event);
+    const stored = await loadProfile();
+    return stored ? ledger.records(stored.email) : {};
   });
   ipcMain.handle("theme:get", (event) => {
     fromSidebar(event);
@@ -768,8 +863,10 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
 /**
  * `--test-yolo`: runs a YOLO run of the named sites through the sidebar, as a user would: opens
  * their section, clicks YOLO, then the confirmation's start button, and waits for the queue to
- * end. `--stop-after <n>` clicks Stop while the n-th site runs. `--shots <dir>` saves sidebar
- * screenshots of the section, the confirmation, the queue running and its summary.
+ * end. A site the ledger has as done is left out, as in any YOLO run. `--resume` clicks the
+ * section's last YOLO run's Continue instead of YOLO. `--stop-after <n>` clicks Stop while the
+ * n-th site runs. `--shots <dir>` saves sidebar screenshots of the section, the confirmation, the
+ * queue running and its summary.
  */
 async function testYoloUi(ids: string[]): Promise<void> {
   const kinds = new Set(ids.map((id) => findAdapter(id).kind ?? "prequal"));
@@ -795,7 +892,7 @@ async function testYoloUi(ids: string[]): Promise<void> {
   await shot("1-prequal-section");
   await click(`#tab-${kind}`);
   await shot(`1-${kind}-section`);
-  await click("#yolo");
+  await click(process.argv.includes("--resume") ? "#yolo-resume" : "#yolo");
   while (!(await js(`!document.getElementById("yolo-confirm").hidden`))) await sleep(100);
   console.log(`YOLO CONFIRM ${await js(`document.getElementById("yolo-confirm-message").innerText`)}`);
   await shot("2-confirm");

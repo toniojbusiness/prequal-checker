@@ -58,6 +58,10 @@
         <p class="sites-note" id="sites-note" hidden>Add your profile to run sites.</p>
         <div class="banner confirm" id="yolo-confirm" hidden>
           <p id="yolo-confirm-message"></p>
+          <label class="include-done" id="yolo-include" hidden>
+            <input type="checkbox" id="yolo-include-done" />
+            <span id="yolo-include-label"></span>
+          </label>
           <div class="banner-actions">
             <button class="secondary" id="yolo-cancel" type="button">Cancel</button>
             <button class="primary" id="yolo-go" type="button">Start</button>
@@ -70,6 +74,7 @@
         <div class="card-head">
           <h2 id="yolo-title">YOLO</h2>
           <button class="link danger" id="yolo-stop" type="button" hidden>Stop after this site</button>
+          <button class="link" id="yolo-resume" type="button" hidden>Continue</button>
         </div>
         <p class="yolo-summary" id="yolo-summary"></p>
         <div id="yolo-sites" class="yolo-sites"></div>

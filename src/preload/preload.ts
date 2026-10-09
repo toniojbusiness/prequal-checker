@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, GmailStatus, RunStatus, YoloRun } from "../shared/types";
+import type { Api, GmailStatus, RunStatus, SiteRecord, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfile: () => ipcRenderer.invoke("profile:get"),
@@ -13,11 +13,16 @@ const api: Api = {
     ipcRenderer.on("run:status", (_event, status: RunStatus) => callback(status));
   },
   planYolo: (kind) => ipcRenderer.invoke("yolo:plan", kind),
-  startYolo: (kind, count) => ipcRenderer.invoke("yolo:start", kind, count),
+  startYolo: (kind, count, includeDone) => ipcRenderer.invoke("yolo:start", kind, count, includeDone),
+  resumeYolo: (kind, count) => ipcRenderer.invoke("yolo:resume", kind, count),
   stopYolo: () => ipcRenderer.send("yolo:stop"),
   lastYoloRuns: () => ipcRenderer.invoke("yolo:last"),
   onYolo: (callback) => {
     ipcRenderer.on("yolo:status", (_event, run: YoloRun) => callback(run));
+  },
+  siteLedger: () => ipcRenderer.invoke("ledger:get"),
+  onLedger: (callback) => {
+    ipcRenderer.on("ledger:update", (_event, siteId: string, record: SiteRecord) => callback(siteId, record));
   },
   getGmail: () => ipcRenderer.invoke("gmail:get"),
   saveGmailClient: (clientId, clientSecret) => ipcRenderer.invoke("gmail:save-client", clientId, clientSecret),
