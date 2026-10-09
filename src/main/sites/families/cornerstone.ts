@@ -1,4 +1,5 @@
 import type { Cdp } from "../../cdp";
+import { withPasswordRule } from "../../adapters/kit/password";
 import { leave, type SiteQuestion } from "../../adapters/questions";
 import { fillSteps } from "../../adapters/stepFiller";
 import type { AdapterContext, SignupAdapter } from "../../adapters/types";
@@ -29,6 +30,9 @@ const QUESTIONS: SiteQuestion[] = [
   { id: "eveningPhone", ask: [/^evening phone\b/], controls: ["text"], answer: () => leave() },
 ];
 
+/** The password rule step 1 states, where a brand states it (see cornerstoneSignup). */
+const PASSWORD_RULE = /^(?=.*\d)(?=.*[A-Z])(?=.*[a-z])(?=.*[^A-Za-z0-9]).{15,}$/;
+
 /**
  * Frontgate, Grandin Road, Ballard Designs and Garnet Hill (Cornerstone Brands, QVC Group) run
  * one storefront app (HCL Commerce behind the "cornerstone_spark" scripts) but not one account:
@@ -52,8 +56,12 @@ const QUESTIONS: SiteQuestion[] = [
  * box. The footer's email sign-up has a box of its own, so the scan is kept to the form. An
  * email sign-up lightbox can cover the page (Garnet Hill's, on two of three visits); it goes to
  * the user.
+ *
+ * Frontgate's, Grandin Road's and Ballard Designs' step 1 states the password rule ("Your new
+ * case-sensitive password must contain all of the following... at least 15 characters 1 digit 1
+ * uppercase letter 1 lowercase letter 1 special character"); those brands pass `passwordRule`.
  */
-export function cornerstoneSignup(id: string, name: string, domain: string): SignupAdapter {
+export function cornerstoneSignup(id: string, name: string, domain: string, options: { passwordRule?: boolean } = {}): SignupAdapter {
   return {
     kind: "signup",
     id,
@@ -66,7 +74,8 @@ export function cornerstoneSignup(id: string, name: string, domain: string): Sig
       // It opens a few seconds after the page loads, if at all.
       const deadline = Date.now() + 8000;
       while (Date.now() < deadline && !(await lightboxShown(cdp))) await cdp.sleep(500);
-      return fillSteps(ctx, {
+      const run = options.passwordRule ? withPasswordRule(ctx, PASSWORD_RULE, `${name} takes only passwords of 15 or more characters with a digit, an upper and a lower case letter and a special character`) : ctx;
+      return fillSteps(run, {
         next: /^continue$/i,
         submit: /^save$/i,
         signUp: true,

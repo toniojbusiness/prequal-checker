@@ -43,13 +43,14 @@ export async function loadProfile(): Promise<Profile | null> {
 }
 
 export function toView(profile: Profile): ProfileView {
-  const { ssn, accountPassword, accountPasswordNoSpecial, accountPasswordLong, securityAnswer, siteQuestionsListed, ...rest } = profile;
+  const { ssn, accountPassword, accountPasswordNoSpecial, accountPasswordLong, accountPasswordLongSpecial, securityAnswer, siteQuestionsListed, ...rest } = profile;
   return {
     ...rest,
     ssnLast4: ssn ? ssn.slice(-4) : null,
     hasAccountPassword: accountPassword !== "",
     hasAccountPasswordNoSpecial: accountPasswordNoSpecial !== "",
     hasAccountPasswordLong: accountPasswordLong !== "",
+    hasAccountPasswordLongSpecial: accountPasswordLongSpecial !== "",
     hasSecurityAnswer: securityAnswer !== "",
   };
 }
@@ -61,11 +62,12 @@ export async function saveProfile(input: ProfileInput): Promise<Profile> {
   const accountPassword = input.accountPassword || existing?.accountPassword || "";
   const accountPasswordNoSpecial = input.accountPasswordNoSpecial || existing?.accountPasswordNoSpecial || "";
   const accountPasswordLong = input.accountPasswordLong || existing?.accountPasswordLong || "";
+  const accountPasswordLongSpecial = input.accountPasswordLongSpecial || existing?.accountPasswordLongSpecial || "";
   const securityAnswer = input.securityAnswer || existing?.securityAnswer || "";
   // As stored, not as the editor opened them: a run can add some meanwhile.
   const siteQuestions = applySiteAnswers(existing?.siteQuestions ?? [], Array.isArray(input.siteAnswers) ? input.siteAnswers : []);
   const { siteAnswers: _, ...rest } = input;
-  const profile = validateProfile({ ...rest, ssn, accountPassword, accountPasswordNoSpecial, accountPasswordLong, securityAnswer, siteQuestions, siteQuestionsListed: existing?.siteQuestionsListed ?? 0 });
+  const profile = validateProfile({ ...rest, ssn, accountPassword, accountPasswordNoSpecial, accountPasswordLong, accountPasswordLongSpecial, securityAnswer, siteQuestions, siteQuestionsListed: existing?.siteQuestionsListed ?? 0 });
   await writeProfile(profile);
   return profile;
 }
@@ -157,6 +159,7 @@ export function validateProfile(p: Partial<Profile>): Profile {
     // Profiles saved before these were added have neither.
     accountPasswordNoSpecial: typeof p.accountPasswordNoSpecial === "string" ? p.accountPasswordNoSpecial : "",
     accountPasswordLong: typeof p.accountPasswordLong === "string" ? p.accountPasswordLong : "",
+    accountPasswordLongSpecial: typeof p.accountPasswordLongSpecial === "string" ? p.accountPasswordLongSpecial : "",
     namePrefix: (p.namePrefix ?? "") as NamePrefix,
     gender: (p.gender ?? "") as Gender,
     monthlyExpenses: p.monthlyExpenses === null || p.monthlyExpenses === undefined || String(p.monthlyExpenses) === "" ? null : Math.round(Number(p.monthlyExpenses)),
@@ -217,6 +220,9 @@ export function validateProfile(p: Partial<Profile>): Profile {
   if (clean.accountPassword && clean.accountPassword.length < 8) errors.push("account password must be at least 8 characters");
   if (clean.accountPasswordNoSpecial && !/^[A-Za-z0-9]{8,}$/.test(clean.accountPasswordNoSpecial)) errors.push("password without special characters must be at least 8 letters and digits, with nothing else");
   if (clean.accountPasswordLong && clean.accountPasswordLong.length < 16) errors.push("long password must be at least 16 characters");
+  if (clean.accountPasswordLongSpecial && !(clean.accountPasswordLongSpecial.length >= 15 && /[!@#$%^&*]/.test(clean.accountPasswordLongSpecial))) {
+    errors.push("long password with a special character must be at least 15 characters with at least one of !@#$%^&*");
+  }
   const optionalYesNo = { student: "student", creditRepair: "credit repair", balanceTransfer: "balance transfer", politicallyExposed: "political official", agreeToTerms: "terms", contactConsent: "calls and texts" } as const;
   for (const [key, name] of Object.entries(optionalYesNo)) {
     if (!["", ...YES_NO].includes(clean[key as keyof typeof optionalYesNo])) errors.push(`answer about ${name} is invalid`);

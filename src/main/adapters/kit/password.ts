@@ -4,8 +4,8 @@ import type { AdapterContext } from "../types";
 /**
  * The context to fill a sign-up with, given the site's password rule (read from its scripts or
  * the box's pattern): one that types the first saved password that fits it, in the order main,
- * without special characters, long (Profile.accountPassword and the other two), else one without
- * any, so the site's password boxes go to the user rather than take one the site refuses.
+ * without special characters, long, long with a special character (Profile.accountPassword and
+ * the other three), else one without any, so the site's password boxes go to the user rather than take one the site refuses.
  * `takes` is the site's rule in words, as the log tells it: "Lids takes only passwords of 8 to 20
  * characters". A rule can be a function where a pattern can't say it (PVH's: no character more
  * than 4 times, and not the email). A site with a declared rule never gets another password

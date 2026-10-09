@@ -1011,6 +1011,28 @@ app.whenReady().then(async () => {
     });
   }
 
+  await check("a sign-up whose site wants 15 or more characters and a special character tries the long password with one", async () => {
+    const form = ruledForm("send")
+      .replace("Password must be 8 to 32 characters with numbers, letters, or !@#$%^&*", "Password must be at least 15 characters and contain at least one special character")
+      .replace("/^[A-Za-z0-9!@#$%^&*]{8,32}$/", "/^(?=.*[^A-Za-z0-9]).{15,}$/");
+    await cdp.goto("data:text/html," + encodeURIComponent(form));
+    const logs: string[] = [];
+    const reasons: string[] = [];
+    const typed: Array<string | null> = [];
+    // Made up: a short main one with a symbol, and the same with "!" made 15 or more characters.
+    const four = { ...passwords, accountPassword: "Horsebattery1?", accountPasswordLong: "", accountPasswordLongSpecial: "Horsebattery12!" };
+    const run: AdapterContext = {
+      ...ctx, profile: { ...signupProfile, ...four }, allowSubmit: true,
+      log: (line) => void logs.push(line), handOff: async (reason) => void reasons.push(reason), passwordTyped: (variant) => void typed.push(variant),
+    };
+    assert.equal(await fillSteps(run, SIGNUP_RULES), "submitted");
+    assert.deepEqual(reasons, []);
+    assert.deepEqual(await cdp.evaluate("({ created: window.created, sent: window.sent })"), { created: 1, sent: four.accountPasswordLongSpecial });
+    assert.equal(typed.at(-1), "long-special");
+    assert.ok(logs.some((l) => /^The site turned down your main password \(it says: .*\), so trying your long password with a special character$/.test(l)), logs.join("\n"));
+    for (const value of Object.values(four).filter(Boolean)) assert.ok(!logs.join("\n").includes(value), logs.join("\n"));
+  });
+
   await check("a sign-up tries another saved password only once, never where the site declares its rule, and else hands the box over", async () => {
     const attempt = async (profile: Profile, extra: Partial<AdapterContext> = {}) => {
       await cdp.goto("data:text/html," + encodeURIComponent(ruledForm("send")));

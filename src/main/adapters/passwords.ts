@@ -10,7 +10,10 @@ export interface SavedPassword {
 /** A site's password rule: a pattern, or a function where a pattern can't say it. */
 export type PasswordRule = RegExp | ((password: string, profile: Profile) => boolean);
 
-/** The profile's saved passwords, in the order a sign-up tries them: main, no special characters, long. */
+/**
+ * The profile's saved passwords, in the order a sign-up tries them: main, no special characters,
+ * long, long with a special character.
+ */
 export function passwordsOf(profile: Profile): SavedPassword[] {
   return PASSWORD_VARIANTS.map((variant) => ({ variant, password: profile[PASSWORD_FIELDS[variant]] })).filter((p) => p.password !== "");
 }

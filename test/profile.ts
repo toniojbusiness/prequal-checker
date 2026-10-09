@@ -33,6 +33,7 @@ export const testProfile: Profile = {
   accountPassword: "",
   accountPasswordNoSpecial: "",
   accountPasswordLong: "",
+  accountPasswordLongSpecial: "",
   namePrefix: "",
   gender: "",
   monthlyExpenses: null,

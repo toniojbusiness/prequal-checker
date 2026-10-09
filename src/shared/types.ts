@@ -132,10 +132,12 @@ export interface Profile {
   accountPassword: string;
   /**
    * Other passwords for sites that turn the main one down (PasswordVariant): one of letters and
-   * digits only, and one of 16 or more characters. Empty means none. Never shown in the sidebar.
+   * digits only, one of 16 or more characters, and one of 15 or more characters with at least one
+   * of !@#$%^&*. Empty means none. Never shown in the sidebar.
    */
   accountPasswordNoSpecial: string;
   accountPasswordLong: string;
+  accountPasswordLongSpecial: string;
 
   // More answers some sites ask for. Empty (or null) means "not set": the question goes to the user.
   namePrefix: NamePrefix;
@@ -178,27 +180,29 @@ export interface Profile {
 }
 
 /** What the sidebar is allowed to see: the SSN never leaves the main process. */
-export type ProfileView = Omit<Profile, "ssn" | "accountPassword" | "accountPasswordNoSpecial" | "accountPasswordLong" | "securityAnswer" | "siteQuestionsListed"> & {
+export type ProfileView = Omit<Profile, "ssn" | "accountPassword" | "accountPasswordNoSpecial" | "accountPasswordLong" | "accountPasswordLongSpecial" | "securityAnswer" | "siteQuestionsListed"> & {
   ssnLast4: string | null;
   hasAccountPassword: boolean;
   hasAccountPasswordNoSpecial: boolean;
   hasAccountPasswordLong: boolean;
+  hasAccountPasswordLongSpecial: boolean;
   hasSecurityAnswer: boolean;
 };
 
 /**
  * Which saved account password: the main one (Profile.accountPassword), the one without special
- * characters, or the long one. A sign-up types the first that fits the site's rule, in this order.
+ * characters, the long one, or the long one with a special character. A sign-up types the first that fits the site's rule, in this order.
  */
-export type PasswordVariant = "main" | "no-special" | "long";
+export type PasswordVariant = "main" | "no-special" | "long" | "long-special";
 
-export const PASSWORD_VARIANTS: readonly PasswordVariant[] = ["main", "no-special", "long"];
+export const PASSWORD_VARIANTS: readonly PasswordVariant[] = ["main", "no-special", "long", "long-special"];
 
 /** Each variant's profile field. */
 export const PASSWORD_FIELDS = {
   main: "accountPassword",
   "no-special": "accountPasswordNoSpecial",
   long: "accountPasswordLong",
+  "long-special": "accountPasswordLongSpecial",
 } as const satisfies Record<PasswordVariant, keyof Profile>;
 
 /** Each variant as the sidebar and the run's log name it: never its value. */
@@ -206,10 +210,11 @@ export const PASSWORD_NAMES: Record<PasswordVariant, string> = {
   main: "your main password",
   "no-special": "your password without special characters",
   long: "your long password",
+  "long-special": "your long password with a special character",
 };
 
 /**
- * An empty `ssn`, `securityAnswer` or password (`accountPassword` and the other two) keeps the
+ * An empty `ssn`, `securityAnswer` or password (`accountPassword` and the other three) keeps the
  * stored one. Site questions are kept as stored, as runs add them while the editor is open: `siteAnswers` answers or removes them.
  */
 export type ProfileInput = Omit<Profile, "ssn" | "siteQuestions" | "siteQuestionsListed"> & { ssn: string; siteAnswers: SiteAnswerInput[] };

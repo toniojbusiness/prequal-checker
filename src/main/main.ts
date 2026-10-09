@@ -1157,7 +1157,7 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await both("profile-form");
   await js(`document.querySelector(".profile-form [name=bankAccounts][value=checking]").scrollIntoView({ block: "center" })`);
   await both("profile-form-choices");
-  await js(`document.querySelector(".profile-form [name=accountPasswordNoSpecial]").scrollIntoView({ block: "center" })`);
+  await js(`document.querySelector(".profile-form [name=accountPasswordLong]").scrollIntoView({ block: "center" })`);
   await both("profile-form-passwords");
   await js(`document.querySelector(".profile-form .secondary").click()`);
   const prequal = adapters.filter((a) => (a.kind ?? "prequal") === "prequal");
@@ -1181,7 +1181,7 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await both("yolo-badges");
   // A sign-up's account made with another of the saved passwords, as the ledger has it.
   const signup = adapters.find((a) => a.kind === "signup")!;
-  ui.send("ledger:update", signup.id, { state: "submitted", done: true, reason: "Sample account created", at: at(5), account: "created", password: "no-special" } satisfies SiteRecord);
+  ui.send("ledger:update", signup.id, { state: "submitted", done: true, reason: "Sample account created", at: at(5), account: "created", password: "long-special" } satisfies SiteRecord);
   await js(`document.getElementById("tab-signup").click(); document.querySelector(".sidebar").scrollTop = 0; document.getElementById("site-${signup.id}").scrollIntoView({ block: "center" })`);
   await both("signup-password");
 }

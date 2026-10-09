@@ -76,7 +76,10 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
       { key: "accountPasswordNoSpecial", label: "Password without special characters (optional, letters and digits only)", type: "password", wide: true, autocomplete: "new-password" },
       {
         key: "accountPasswordLong", label: "Long password (optional, 16+ characters)", type: "password", wide: true, autocomplete: "new-password",
-        hint: "For sites that turn your main password down: a sign-up uses the first of the three that fits the site's rule, and the site's row says which.",
+      },
+      {
+        key: "accountPasswordLongSpecial", label: "Long password with a special character (optional, 15+ characters, one of !@#$%^&*)", type: "password", wide: true, autocomplete: "new-password",
+        hint: "For sites that turn your main password down: a sign-up uses the first of the four that fits the site's rule, and the site's row says which.",
       },
     ],
   },
@@ -206,7 +209,7 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
   },
 ];
 
-const SECRET_KEYS = ["ssn", "accountPassword", "accountPasswordNoSpecial", "accountPasswordLong", "securityAnswer"] as const;
+const SECRET_KEYS = ["ssn", "accountPassword", "accountPasswordNoSpecial", "accountPasswordLong", "accountPasswordLongSpecial", "securityAnswer"] as const;
 
 function renderControl(spec: FieldSpec, current: string): HTMLElement {
   if (spec.radios) {
@@ -234,6 +237,7 @@ function renderControl(spec: FieldSpec, current: string): HTMLElement {
           : spec.key === "accountPassword" && profile?.hasAccountPassword ? "Saved"
           : spec.key === "accountPasswordNoSpecial" && profile?.hasAccountPasswordNoSpecial ? "Saved"
           : spec.key === "accountPasswordLong" && profile?.hasAccountPasswordLong ? "Saved"
+          : spec.key === "accountPasswordLongSpecial" && profile?.hasAccountPasswordLongSpecial ? "Saved"
           : spec.key === "securityAnswer" && profile?.hasSecurityAnswer ? "Saved"
           : spec.placeholder ?? "",
         autocomplete: spec.autocomplete ?? "off",
@@ -524,7 +528,7 @@ interface SiteRow {
 }
 
 /** Which saved password a site's account was made with, short enough for its row. */
-const PASSWORD_LABELS: Record<PasswordVariant, string> = { main: "Main password", "no-special": "No-special password", long: "Long password" };
+const PASSWORD_LABELS: Record<PasswordVariant, string> = { main: "Main password", "no-special": "No-special password", long: "Long password", "long-special": "Long + special" };
 
 const rows = new Map<string, SiteRow>();
 /** The row the list's Tab stop is on: the last one focused. */

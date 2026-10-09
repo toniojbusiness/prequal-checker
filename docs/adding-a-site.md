@@ -205,15 +205,16 @@ keeps the global handling.
 
 ### A password
 
-The profile holds up to three account passwords: the main one, one without special characters
-(letters and digits only), and a long one (16 or more characters). A sign-up types one of them
+The profile holds up to four account passwords: the main one, one without special characters
+(letters and digits only), a long one (16 or more characters), and a long one with a special
+character (15 or more characters, at least one of `!@#$%^&*`). A sign-up types one of them
 into every password box the site's form has, the main one unless something below picks another.
 
 - The site's own rule (length, allowed characters, kinds it requires), read from its scripts, the
   box's pattern or what the site says when it turns a password down, goes through
   `withPasswordRule`: the run types the first saved password that fits, in the order main,
-  without special characters, long, and hands the boxes to the user when none does
-  (`buckle-signup.ts`, `caesars-signup.ts`, `families/pvh.ts`). Declare the rule wherever it is
+  without special characters, long, long with a special character, and hands the boxes to the user when none does
+  (`buckle-signup.ts`, `caesars-signup.ts`, `families/pvh.ts`, `families/cornerstone.ts`). Declare the rule wherever it is
   known: a site with a declared rule never gets another password tried.
 - A site without a declared rule that turns the typed password down, as it is typed or once the
   create button is clicked, and says why in words about characters, symbols or length ("Password
@@ -271,7 +272,7 @@ From `src/main/adapters/kit/`, for what happens before or around `fillSteps`:
 | `closeOfferPopup(ctx)` (`overlays.ts`) | Closes Attentive's text-offers pop-up (Crocs, Talbots). It takes the keyboard focus, and while it is open no box can be typed into. |
 | `enterEmail(ctx, page)` (`emailFirst.ts`) | Answers an email-first page shared by sign-in and sign-up, telling a new email from a known one. |
 | `submitEmailStep(ctx, box, button)` (`signupSteps.ts`) | Types the email into an email-first box and sends it on, once. |
-| `withPasswordRule(ctx, rule, takes)` (`password.ts`) | The context to fill a sign-up with, given the site's password rule (a pattern, or a function of the password and profile) and the rule in words ("Lids takes only passwords of 8 to 20 characters"): one that types the first saved password that fits (main, without special characters, long), else one without any, so the password boxes go to the user. See [A password](#a-password). |
+| `withPasswordRule(ctx, rule, takes)` (`password.ts`) | The context to fill a sign-up with, given the site's password rule (a pattern, or a function of the password and profile) and the rule in words ("Lids takes only passwords of 8 to 20 characters"): one that types the first saved password that fits (main, without special characters, long, long with a special character), else one without any, so the password boxes go to the user. See [A password](#a-password). |
 | `withUsernameRule(ctx, rule, takes)` (`username.ts`) | The same for the profile's username, given the site's username rule ("Delta takes only usernames of 6 or more letters and digits, not all digits"): `ctx` when the saved username fits, else one without it, so the username box goes to the user. See [A username](#a-username). |
 | `LEAVE_SFCC_PHONE` (`questions.ts`) | A site question leaving a Salesforce Commerce Cloud form's optional phone (`dwfrm_profile_customer_phone`) empty, where a number opens or requires a marketing-texts box, consents to marketing calls or texts, or feeds a texted code. Say which in the doc comment. |
 

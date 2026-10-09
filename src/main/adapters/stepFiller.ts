@@ -1009,7 +1009,7 @@ function listed(names: string[]): string {
 /** Profile fields that identify the person; the multiple-choice answers do not. */
 export const PERSONAL_FIELDS = [
   "firstName", "middleName", "lastName", "dateOfBirth", "ssn", "email", "username", "phone", "addressLine1", "addressLine2",
-  "city", "zip", "annualIncome", "monthlyHousingPayment", "occupation", "accountPassword", "accountPasswordNoSpecial", "accountPasswordLong",
+  "city", "zip", "annualIncome", "monthlyHousingPayment", "occupation", "accountPassword", "accountPasswordNoSpecial", "accountPasswordLong", "accountPasswordLongSpecial",
 ] as const satisfies ReadonlyArray<keyof Profile>;
 
 /**
