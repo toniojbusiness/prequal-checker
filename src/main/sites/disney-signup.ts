@@ -51,6 +51,9 @@ export default {
   name: "MyDisney (Disney Cruise Line, Disneyland, Walt Disney World, shopDisney)",
   startUrl: "https://disneyworld.disney.go.com/login",
   allowedDomains: ["disney.go.com", "registerdisney.go.com"],
+  // Seen in a real run: the create button leads to a code emailed by Disney's member services
+  // (memberservices@wdw.twdc.com), typed by Gmail.
+  emailed: { from: ["twdc.com", "disney.com", "disney.go.com"] },
   async fill(ctx) {
     const form = { ...ctx, cdp: ctx.cdp.inFrame(FRAME) };
     const email = await enterEmail(form, {
