@@ -15,6 +15,7 @@ export default {
   // Redirects to the B2C sign-up page.
   startUrl: "https://www.msccruisesusa.com/my-msc/registration/registration-redirect",
   allowedDomains: ["msccruisesusa.com", "b2clogin.com"],
-  emailed: { from: ["msccruisesusa.com"], confirm: /^verify code$/i },
+  // Azure AD B2C sends the code "on behalf of MSC Cruises" from Microsoft's own address.
+  emailed: { from: ["msccruisesusa.com", "msonlineservicesteam@microsoftonline.com"], confirm: /^verify code$/i },
   fill: (ctx) => fillSteps(ctx, { next: /^send verification code$/i, submit: /^create$/i, signUp: true, maxSteps: 3 }),
 } satisfies SignupAdapter;
