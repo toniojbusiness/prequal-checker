@@ -1270,7 +1270,8 @@ async function yoloUi(ids: string[]): Promise<void> {
   let shotRunning = false;
   while (yoloGoing()) {
     const running = yolo!.sites.findIndex((s) => s.state === "running");
-    if (running + 1 === stopAfter && !yolo!.stopping) {
+    // Not while the queue waits after a bot wall, when no site runs (-1), nor without --stop-after (0).
+    if (stopAfter > 0 && running + 1 === stopAfter && !yolo!.stopping) {
       await click("#yolo-stop");
       await shot("3-stopping", "#yolo-card");
     }
