@@ -1724,6 +1724,13 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // Sites often challenge the click itself (a CAPTCHA or a code), or refuse it with an error.
       await handOffIfBlocked(ctx, blockers);
       const after = await scanPage(ctx.cdp, form);
+      // A bot manager can answer the click with its block page (Dillard's "Access Denied"): the
+      // account isn't made.
+      if (await ctx.cdp.evaluate<boolean>(`/^(access denied|403 forbidden|forbidden)\\b/i.test(document.title.trim())`)) {
+        await handOff(`The site answered "${create.text}" with an Access Denied page, so the account wasn't created. Try again later in the panel, then click Continue in the sidebar.`);
+        handedOff = after.signature;
+        continue;
+      }
       // A password the site refuses only once it is sent: the page is filled again with the next
       // saved password, if one fits what the site says, and sent again. What it says can change
       // the page's signature, so only its create button showing still counts.

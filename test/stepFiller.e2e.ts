@@ -1223,6 +1223,20 @@ app.whenReady().then(async () => {
     }
   });
 
+  await check("hands off a sign-up whose create button the site answers with Access Denied (Dillard's)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
+      'f.addEventListener("submit", () => { window.created++;',
+      'f.addEventListener("submit", () => { window.created++; document.title = "Access Denied"; document.body.innerHTML = "<h1>Access Denied</h1><p>You don\'t have permission to access this server.</p>"; return;',
+    )));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => {
+      reasons.push(reason);
+      throw new Error("parked");
+    } };
+    await assert.rejects(fillSteps(signupCtx, SIGNUP_RULES), /parked/);
+    assert.match(reasons[0] ?? "", /Access Denied page, so the account wasn't created/);
+  });
+
   await check("leaves a sign-up dialog over the page's own boxes open (Costa)", async () => {
     // The page's search box sits under the dialog, which has a cross of its own.
     const form = SIGNUP_FORM.replace('<form', '<div id="dialog" style="position:fixed;inset:0;background:#fff;overflow:auto"><button aria-label="Close" onclick="dialog.remove()">X</button><form').replace("</form>", "</form></div>");
