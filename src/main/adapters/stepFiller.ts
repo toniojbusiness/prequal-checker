@@ -630,6 +630,7 @@ const OPTIONS_SHOWN = `(() => {
  * Types into a lookup field key by key (lookups often only react to key
  * presses), then picks the suggestion ranked first by `pick`. Returns false,
  * handing the field to the user, when no suggestion matches: never guesses.
+ * Without `pick` there is nothing to choose, so what was typed stays.
  */
 async function pickSuggestion(ctx: AdapterContext, field: PageField, text: string, pick: Matcher[]): Promise<boolean> {
   const { cdp } = ctx;
@@ -725,7 +726,8 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
     listedAny ||= listed;
     const re = pick.find((r) => suggestions.some((s) => r.test(s.text)));
     if (!re) {
-      if (!listed) break; // the lookup has nothing to offer
+      // The lookup has nothing to offer, or the answer nothing to choose among its suggestions.
+      if (!listed || !pick.length) break;
       continue;
     }
     let match = suggestions.find((s) => re.test(s.text))!;
@@ -764,12 +766,14 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
     if (!vanished) break;
   }
   await leave();
-  if (!listedAny) {
+  if (!listedAny || !pick.length) {
     // The lookup offered nothing at all (Wells Fargo marks its address box as a lookup, but
     // none comes up): the box is a plain one, so the street stays as typed, unless the site
-    // won't take it without a pick.
+    // won't take it without a pick. So does an answer with nothing to pick (a ZIP, where
+    // Talbots' box lists whole addresses).
     const kept = squash(await readValue(cdp, field.pqId)) === typed && !(await siteFlagsInvalid(cdp, field.pqId));
-    ctx.log(`${field.label}: no suggestions came up, ${kept ? "keeping it as typed" : "and the site won't take it as typed"}`);
+    const why = listedAny ? "there is nothing to pick among its suggestions" : "no suggestions came up";
+    ctx.log(`${field.label}: ${why}, ${kept ? "keeping it as typed" : "and the site won't take it as typed"}`);
     return kept;
   }
   if (failure === "changed") ctx.log(`${field.label}: the suggestion list kept changing, so it couldn't be picked`);
