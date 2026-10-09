@@ -1,6 +1,14 @@
+import { leave, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import { clickLink } from "../adapters/kit/links";
+
+/**
+ * The page carries two unlabelled decoy boxes ("dummyloginame", "dummypassword") beside the real
+ * ones, for browsers' autofill (seen in a real run): left empty, so the password goes only into
+ * the real box.
+ */
+const QUESTIONS: SiteQuestion[] = [{ id: "decoy", ask: [/\bdummy(loginame|password)\b/], controls: ["text"], answer: () => leave() }];
 
 /**
  * Newegg's sign-in page (secure.newegg.com/identity/signin) works only with the token the shop
@@ -33,6 +41,6 @@ export default {
       }
     }
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^sign up$/i, signUp: true, maxSteps: 2 });
+    return fillSteps(ctx, { next: /(?!)/, submit: /^sign up$/i, signUp: true, questions: QUESTIONS, maxSteps: 2 });
   },
 } satisfies SignupAdapter;
