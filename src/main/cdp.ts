@@ -243,8 +243,16 @@ export class Cdp {
     // Keys go to whatever has the focus: a pop-up that takes it back as the box gets it (Attentive's
     // text-offers frame, over Bergdorf Goodman's form) would get what is typed, profile values
     // included. Only a box that holds the focus is typed into.
-    const focused = await this.evaluate<boolean>(`(() => { ${DEEP} const el = deepAll(${JSON.stringify(selector)}).find(el => el.getClientRects().length > 0); const active = deepActive(); el?.select?.(); return !!el && !!active && deepContains(el, active); })()`);
-    if (!focused) throw new Error(`Couldn't type into ${selector}: something else on the page has the keyboard focus`);
+    const focus = await this.evaluate<{ focused: boolean; holder: string }>(`(() => {
+      ${DEEP}
+      const el = deepAll(${JSON.stringify(selector)}).find(el => el.getClientRects().length > 0);
+      const active = deepActive();
+      el?.select?.();
+      // What holds the focus instead, by its tag, id and class only.
+      const holder = active ? [active.tagName.toLowerCase(), active.id && "#" + active.id, typeof active.className === "string" && active.className && "." + active.className.trim().split(/\\s+/).slice(0, 2).join(".")].filter(Boolean).join("").slice(0, 80) : "nothing";
+      return { focused: !!el && !!active && deepContains(el, active), holder };
+    })()`);
+    if (!focus.focused) throw new Error(`Couldn't type into ${selector}: something else on the page has the keyboard focus (${focus.holder})`);
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Backspace", windowsVirtualKeyCode: 8 });
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", windowsVirtualKeyCode: 8 });
     if (text && keyByKey) await this.typeKeys(text);
