@@ -460,6 +460,11 @@ fieldset.field legend {
 .banner-actions {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
+}
+
+.handoff-site {
+  font-weight: 650;
 }
 
 /* Sites */
@@ -548,6 +553,19 @@ fieldset.field legend {
   padding-top: 8px;
 }
 
+/* A row whose run waits on the user: its controls on a line of their own below. */
+.site.waiting {
+  grid-template-columns: 1fr auto;
+  row-gap: 8px;
+}
+
+.site-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
 /* One line, a long name cut short with its full text as the tooltip, so rows keep one height. */
 .site-name {
   min-width: 0;
@@ -613,10 +631,6 @@ fieldset.field legend {
   margin: 6px 0 4px;
 }
 
-.confirm .banner-actions {
-  gap: 8px;
-}
-
 .include-done {
   display: flex;
   align-items: center;
@@ -645,10 +659,8 @@ fieldset.field legend {
   overflow-y: auto;
 }
 
-.yolo-group {
-  margin: 10px 0 2px;
-  font-size: 12px;
-  font-weight: 650;
+.yolo-wait {
+  margin: 10px 0 4px;
 }
 
 .yolo-list {
@@ -663,10 +675,6 @@ fieldset.field legend {
   align-items: center;
   column-gap: 10px;
   padding: 6px 0;
-}
-
-.yolo-site.with-action {
-  grid-template-columns: 1fr auto auto;
 }
 
 .yolo-site + .yolo-site {
@@ -703,6 +711,59 @@ fieldset.field legend {
 .pill.yolo-failed {
   background: var(--danger-soft);
   color: var(--danger);
+}
+
+/* Needs you */
+
+.needs-group {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 12px 0 2px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.needs-group:first-child {
+  margin-top: 0;
+}
+
+.needs-group .tab-count {
+  margin-left: 0;
+}
+
+.needs-group .link {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.needs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.needs-site {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 10px;
+  padding: 6px 0;
+}
+
+.needs-site + .needs-site {
+  border-top: 1px solid var(--border);
+}
+
+/* Two lines at most, the whole reason as the tooltip. */
+.needs-reason {
+  grid-column: 1 / -1;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 2px;
+  color: var(--muted);
 }
 
 /* Activity log */

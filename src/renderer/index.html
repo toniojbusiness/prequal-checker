@@ -36,9 +36,12 @@
       </section>
 
       <section class="banner" id="handoff" hidden>
+        <p class="handoff-site" id="handoff-site"></p>
         <p id="handoff-message"></p>
         <div class="banner-actions">
-          <button class="primary" id="handoff-continue" type="button">Continue</button>
+          <button class="secondary" id="handoff-reload" type="button" title="Loads the site's page in the panel again, for a check or page that got stuck">Reload</button>
+          <button class="secondary" id="handoff-skip" type="button">Skip</button>
+          <button class="primary" id="handoff-continue" type="button" title="Continues the run once you've done what it asks in the panel">Continue</button>
         </div>
       </section>
 
@@ -70,6 +73,21 @@
         <ul id="sites" class="sites" role="tabpanel"></ul>
       </section>
 
+      <section class="card" id="needs-card" hidden>
+        <div class="card-head">
+          <h2 id="needs-title">Needs you</h2>
+          <button class="link" id="needs-all" type="button">Go through all</button>
+        </div>
+        <div class="banner confirm" id="pass-confirm" hidden>
+          <p id="pass-confirm-message"></p>
+          <div class="banner-actions">
+            <button class="secondary" id="pass-cancel" type="button">Cancel</button>
+            <button class="primary" id="pass-go" type="button">Start</button>
+          </div>
+        </div>
+        <div id="needs-groups" class="needs-groups"></div>
+      </section>
+
       <section class="card" id="yolo-card" hidden>
         <div class="card-head">
           <h2 id="yolo-title">YOLO</h2>
@@ -77,6 +95,12 @@
           <button class="link" id="yolo-resume" type="button" hidden>Continue</button>
         </div>
         <p class="yolo-summary" id="yolo-summary"></p>
+        <div class="banner yolo-wait" id="yolo-wait" hidden>
+          <p><strong id="yolo-wait-time"></strong> <span id="yolo-wait-reason"></span></p>
+          <div class="banner-actions">
+            <button class="secondary" id="yolo-wait-end" type="button" title="Starts the next site now">Go on now</button>
+          </div>
+        </div>
         <div id="yolo-sites" class="yolo-sites"></div>
       </section>
 

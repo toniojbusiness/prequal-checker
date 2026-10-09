@@ -1,4 +1,4 @@
-import { JOB_CATEGORIES, type Api, type ProfileInput, type ProfileView, type RunState, type RunStatus, type SavedAnswer, type SiteInfo, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { JOB_CATEGORIES, NEEDS, needOf, needsYou, type Api, type Need, type ProfileInput, type ProfileView, type RunState, type RunStatus, type SavedAnswer, type SiteInfo, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { initGmail } from "./gmail";
 
 declare global {
@@ -365,10 +365,12 @@ function siteState(id: string): { state: RunState; className: string; label: str
   const hasAccount = record.account === "existing" && record.state === "stopped";
   // A form filled this session may still be in the panel; one from before is just done.
   const filled = record.state === "ready-to-submit" && record.done && live !== "ready-to-submit";
+  // As Needs you lists it, however the run ended.
+  const needed = !!needsYou(record);
   return {
     state: record.state,
-    className: hasAccount || filled ? "submitted" : record.state,
-    label: hasAccount ? "Has account" : filled ? "Done" : STATE_LABELS[record.state],
+    className: hasAccount || filled ? "submitted" : needed ? "parked" : record.state,
+    label: hasAccount ? "Has account" : filled ? "Done" : needed ? STATE_LABELS.parked : STATE_LABELS[record.state],
     title: `Last run ${timeOf(record.at)}: ${record.reason}`,
   };
 }
@@ -405,35 +407,144 @@ function renderSites(): void {
     ...(shown.length ? [] : [empty]),
     ...shown.map((site) => {
       const { state, className, label: pill, title } = siteState(site.id);
-      let run: HTMLButtonElement;
-      if (state === "needs-user") {
-        // The run waits on the user: its row carries the banner's Continue.
-        run = h("button", { className: "primary", type: "button", textContent: "Continue", title: "Continue the run once you've done what it asks in the panel" });
-        run.addEventListener("click", () => api.resume());
-      } else {
-        const label = state === "running" ? "Running" : state === "idle" ? "Run" : "Run again";
-        run = h("button", { className: "secondary", type: "button", textContent: label, disabled: !!why, title: state === "running" ? "This site is running" : why });
-        run.addEventListener("click", async () => {
-          try {
-            await api.runSite(site.id);
-          } catch (err) {
-            addLog(cleanIpcError(err), true);
-          }
-        });
-      }
-      return h(
-        "li",
-        { className: "site" },
-        h("span", { className: "site-name", textContent: site.name, title: site.name }),
-        h("span", { className: `pill ${className}`, textContent: pill, title }),
-        run,
-      );
+      const name = h("span", { className: "site-name", textContent: site.name, title: site.name });
+      // The run waits on the user: its row carries the banner's controls.
+      if (state === "needs-user") return h("li", { className: "site waiting", id: `site-${site.id}` }, name, h("span", { className: `pill ${className}`, textContent: pill, title }), handOffControls());
+      const label = state === "running" ? "Running" : state === "idle" ? "Run" : "Run again";
+      const run = h("button", { className: "secondary", type: "button", textContent: label, disabled: !!why, title: state === "running" ? "This site is running" : why });
+      run.addEventListener("click", () => void runOne(site.id));
+      return h("li", { className: "site" }, name, h("span", { className: `pill ${className}`, textContent: pill, title }), run);
     }),
   );
   const stop = $("stop");
   stop.hidden = !busy;
   stop.title = goingYolo() ? "Stops this site at once, and ends the YOLO run" : "Stops this site at once";
+  renderNeeds();
   renderYolo();
+}
+
+async function runOne(siteId: string): Promise<void> {
+  try {
+    await api.runSite(siteId);
+  } catch (err) {
+    addLog(cleanIpcError(err), true);
+  }
+}
+
+/** What Skip does to the run waiting on the user. */
+function skipTitle(): string {
+  return goingYolo()?.attended ? "Sets this site aside under Needs you again, and goes on to the next" : "Ends this run, and sets the site aside under Needs you";
+}
+
+/** Reload, Skip and Continue, for a site row whose run waits on the user (the banner has its own). */
+function handOffControls(): HTMLElement {
+  const reload = h("button", { className: "secondary", type: "button", textContent: "Reload", title: "Loads the site's page in the panel again, for a check or page that got stuck" });
+  const skip = h("button", { className: "secondary", type: "button", textContent: "Skip", title: skipTitle() });
+  const go = h("button", { className: "primary", type: "button", textContent: "Continue", title: "Continues the run once you've done what it asks in the panel" });
+  reload.addEventListener("click", () => api.reload());
+  skip.addEventListener("click", () => api.skip());
+  go.addEventListener("click", () => api.resume());
+  return h("div", { className: "site-actions" }, reload, skip, go);
+}
+
+// Needs you: the sites whose last run needs the user, grouped by what for
+
+const NEED_LABELS: Record<Need, string> = {
+  "bot-check": "Bot checks",
+  code: "Codes and emails",
+  question: "Questions",
+  review: "To review",
+};
+
+/** The current section's Needs you sites, by group, in list order: as a pass over them takes them. */
+function needsGroups(): Array<[Need, SiteInfo[]]> {
+  const ofKind = sites.filter((s) => s.kind === kind);
+  return NEEDS.map((need): [Need, SiteInfo[]] => [need, ofKind.filter((s) => needsYou(records.get(s.id)) === need)]).filter(([, list]) => list.length);
+}
+
+/** What the pass confirmation shows, until it's started or cancelled: its plan, and its group or null for all. */
+let passPlan: (YoloPlan & { need: Need | null }) | null = null;
+
+function renderNeeds(): void {
+  const groups = needsGroups();
+  const total = groups.reduce((n, [, list]) => n + list.length, 0);
+  const card = $("needs-card");
+  card.hidden = !total && !passPlan;
+  if (card.hidden) return;
+  const why = whyNotRun(isBusy());
+  $("needs-title").textContent = `Needs you · ${total}`;
+  const all = $("needs-all") as HTMLButtonElement;
+  all.disabled = !!why || !total;
+  all.title = why || `Runs the ${total} again one at a time, each waiting for you where it needs you`;
+  all.onclick = () => void confirmPass(null);
+  $("needs-groups").replaceChildren(
+    ...groups.flatMap(([need, list]) => {
+      const head = h("h3", { className: "needs-group" }, h("span", { textContent: NEED_LABELS[need] }), h("span", { className: "tab-count", textContent: String(list.length) }));
+      // With one group, Go through all does the same.
+      if (groups.length > 1) {
+        const go = h("button", { className: "link", type: "button", textContent: "Go through", disabled: !!why, title: why || `Runs these ${list.length} again one at a time, each waiting for you` });
+        go.addEventListener("click", () => void confirmPass(need));
+        head.append(go);
+      }
+      const rows = list.map((site) => {
+        const reason = records.get(site.id)?.reason ?? "";
+        const run = h("button", { className: "secondary", type: "button", textContent: "Run", disabled: !!why, title: why || "Runs it again, waiting for you where it needs you" });
+        run.addEventListener("click", () => void runOne(site.id));
+        return h(
+          "li",
+          { className: "needs-site" },
+          h("span", { className: "site-name", textContent: site.name, title: site.name }),
+          run,
+          h("p", { className: "needs-reason", textContent: reason, title: reason }),
+        );
+      });
+      return [head, h("ol", { className: "needs-list" }, ...rows)];
+    }),
+  );
+}
+
+async function confirmPass(need: Need | null): Promise<void> {
+  closeConfirm();
+  try {
+    passPlan = { ...(await api.planPass(kind, need)), need };
+  } catch (err) {
+    addLog(cleanIpcError(err), true);
+    return;
+  }
+  const { count, test } = passPlan;
+  const what = `${count} ${count === 1 ? KIND_NAMES[kind].slice(0, -1) : KIND_NAMES[kind]}`;
+  const parts = [
+    need ? `Go through the ${what} under ${NEED_LABELS[need]}, one at a time?` : `Go through the ${what} that need you, one at a time?`,
+    "Each runs again and waits for you where it needs you: do what it asks in the panel and click Continue, or Skip to set it aside again.",
+    kind === "signup"
+      ? "Each creates a real account once it is past that."
+      : "Each waits on its final step for you to review and submit it, then the next one starts.",
+  ];
+  const message = $("pass-confirm-message");
+  message.replaceChildren(parts.join(" "));
+  if (test) message.append(h("strong", { className: "test-note", textContent: "Test mode: every run stops before its final button, so nothing is created." }));
+  ($("pass-go") as HTMLButtonElement).textContent = `Go through ${count}`;
+  renderNeeds();
+  const confirm = $("pass-confirm");
+  confirm.hidden = false;
+  confirm.scrollIntoView({ block: "nearest" });
+}
+
+function closePass(): void {
+  passPlan = null;
+  $("pass-confirm").hidden = true;
+  renderNeeds();
+}
+
+async function startPass(): Promise<void> {
+  if (!passPlan) return;
+  const { kind: planned, need, count } = passPlan;
+  closePass();
+  try {
+    await api.startPass(planned, need, count);
+  } catch (err) {
+    addLog(cleanIpcError(err), true);
+  }
 }
 
 // YOLO runs: every site in a section, one after another
@@ -450,7 +561,9 @@ const YOLO_LABELS: Record<YoloState, string> = {
 };
 
 /** The latest YOLO run of each section, as main last sent it. */
-let yoloRuns: Partial<Record<SiteInfo["kind"], YoloRun>> = {};
+const yoloRuns: Partial<Record<SiteInfo["kind"], YoloRun>> = {};
+/** The latest pass over Needs you, going on or ended this session. */
+let pass: YoloRun | null = null;
 /**
  * What the confirmation shows, until it's started or cancelled: a new YOLO run's plan, or with
  * `resume` the sites a section's last run didn't get to.
@@ -458,7 +571,7 @@ let yoloRuns: Partial<Record<SiteInfo["kind"], YoloRun>> = {};
 let plan: (YoloPlan & { resume: boolean }) | null = null;
 
 function goingYolo(): YoloRun | undefined {
-  return Object.values(yoloRuns).find((run) => !run.endedAt && !run.interrupted);
+  return [...Object.values(yoloRuns), ...(pass ? [pass] : [])].find((run) => !run.endedAt && !run.interrupted);
 }
 
 async function confirmYolo(): Promise<void> {
@@ -469,10 +582,12 @@ async function confirmYolo(): Promise<void> {
     return;
   }
   ($("yolo-include-done") as HTMLInputElement).checked = false;
+  closePass();
   renderConfirm();
 }
 
 function confirmResume(run: YoloRun): void {
+  closePass();
   plan = { kind: run.kind, count: yoloLeft(run).length, done: 0, test: run.test, resume: true };
   renderConfirm();
 }
@@ -538,7 +653,8 @@ async function startYolo(): Promise<void> {
 }
 
 function onYolo(run: YoloRun): void {
-  yoloRuns[run.kind] = run;
+  if (run.attended) pass = run;
+  else yoloRuns[run.kind] = run;
   renderSites();
 }
 
@@ -555,14 +671,31 @@ function durationOf(entry: YoloSite): string {
   return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
 
-/** The YOLO run going on, or else the current section's last one. */
+/** "4:05": a wait's time left. */
+function clockOf(ms: number): string {
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/** The wait before a YOLO run's next site, counting down. */
+function renderWait(): void {
+  const waiting = goingYolo()?.waiting;
+  $("yolo-wait").hidden = !waiting;
+  if (!waiting) return;
+  const left = Date.parse(waiting.until) - Date.now();
+  $("yolo-wait-time").textContent = left > 0 ? `Next site in ${clockOf(left)}.` : "Next site starting.";
+  $("yolo-wait-reason").textContent = waiting.reason;
+}
+
+/** The YOLO run going on, or else the current section's last one, or else its pass over Needs you. */
 function renderYolo(): void {
-  const run = goingYolo() ?? yoloRuns[kind];
+  const run = goingYolo() ?? yoloRuns[kind] ?? (pass?.kind === kind ? pass : undefined);
   $("yolo-card").hidden = !run;
   if (!run) return;
   const going = !run.endedAt && !run.interrupted;
   const count = (state: YoloState) => run.sites.filter((s) => s.state === state).length;
-  $("yolo-title").textContent = `YOLO · ${run.kind === "prequal" ? "Prequalification" : "Sign-ups"}${run.test ? " · test" : ""}`;
+  $("yolo-title").textContent = `${run.attended ? "Needs you pass" : "YOLO"} · ${run.kind === "prequal" ? "Prequalification" : "Sign-ups"}${run.test ? " · test" : ""}`;
+  renderWait();
   const stop = $("yolo-stop") as HTMLButtonElement;
   stop.hidden = !going;
   stop.disabled = run.stopping;
@@ -571,7 +704,8 @@ function renderYolo(): void {
   const why = whyNotRun(isBusy());
   const left = yoloLeft(run).length;
   const resume = $("yolo-resume") as HTMLButtonElement;
-  resume.hidden = going || !left;
+  // A pass's sites are still under Needs you, to go through again.
+  resume.hidden = going || !left || !!run.attended;
   resume.disabled = !!why;
   resume.title = why || `Runs the ${left} sites this YOLO run didn't get to`;
   resume.textContent = `Continue the ${left} left`;
@@ -587,31 +721,18 @@ function renderYolo(): void {
 
   const row = (entry: YoloSite) => {
     const time = [entry.startedAt && timeOf(entry.startedAt), durationOf(entry)].filter(Boolean).join(" · ");
+    // A pass's site waiting on the user right now.
+    const waiting = entry.state === "running" && states.get(entry.id) === "needs-user";
+    const label = waiting ? "Needs you" : entry.state === "needs-user" ? NEED_LABELS[entry.need ?? needOf(entry.reason)] : YOLO_LABELS[entry.state];
     const children: Array<Node | string> = [
       h("span", { className: "site-name", textContent: entry.name, title: entry.name }),
-      h("span", { className: `pill yolo-${entry.state}`, textContent: YOLO_LABELS[entry.state] }),
+      h("span", { className: `pill yolo-${waiting ? "needs-user" : entry.state}`, textContent: label }),
     ];
-    if (entry.state === "needs-user") {
-      const again = h("button", { className: "secondary", type: "button", textContent: "Run", disabled: !!why, title: why });
-      again.addEventListener("click", async () => {
-        try {
-          await api.runSite(entry.id);
-        } catch (err) {
-          addLog(cleanIpcError(err), true);
-        }
-      });
-      children.push(again);
-    }
     if (entry.reason || time) children.push(h("p", { className: "yolo-reason" }, ...(time ? [h("time", { textContent: time })] : []), entry.reason));
-    return h("li", { className: entry.state === "needs-user" ? "yolo-site with-action" : "yolo-site" }, ...children);
+    return h("li", { className: "yolo-site" }, ...children);
   };
-  // Sites that need you are set aside at the top; the rest keep their place in the queue.
-  const needsYou = run.sites.filter((s) => s.state === "needs-user");
-  const rest = run.sites.filter((s) => s.state !== "needs-user");
-  $("yolo-sites").replaceChildren(
-    ...(needsYou.length ? [h("h3", { className: "yolo-group", textContent: `Needs you (${needsYou.length})` }), h("ol", { className: "yolo-list" }, ...needsYou.map(row))] : []),
-    ...(rest.length ? [h("h3", { className: "yolo-group", textContent: needsYou.length ? "The rest" : "Sites" }), h("ol", { className: "yolo-list" }, ...rest.map(row))] : []),
-  );
+  // In queue order: the sites that need you are listed by what for under Needs you.
+  $("yolo-sites").replaceChildren(h("ol", { className: "yolo-list" }, ...run.sites.map(row)));
 }
 
 /** The Activity lines shown until "Show all" is clicked (styles.css's .log:not(.all)), and kept at most. */
@@ -646,14 +767,32 @@ function onStatus(status: RunStatus): void {
   }
   const site = sites.find((s) => s.id === status.siteId);
   addLog(`${site?.name ?? status.siteId}: ${status.message}`, status.state === "failed");
-  $("handoff").hidden = status.state !== "needs-user";
-  if (status.state === "needs-user") $("handoff-message").textContent = status.message;
+  const waiting = status.state === "needs-user";
+  $("handoff").hidden = !waiting;
+  if (waiting) {
+    $("handoff-site").textContent = `${site?.name ?? status.siteId} needs you`;
+    $("handoff-message").textContent = status.message;
+    $("handoff-skip").title = skipTitle();
+  }
+  // The site's tab shows its row, waiting there with the same controls.
+  if (waiting && site && site.kind !== kind) {
+    kind = site.kind;
+    closeConfirm();
+    closePass();
+  }
   renderSites();
+  if (waiting) document.getElementById(`site-${status.siteId}`)?.scrollIntoView({ block: "nearest" });
 }
 
 async function init(): Promise<void> {
   $("profile-edit").addEventListener("click", openForm);
   $("handoff-continue").addEventListener("click", () => api.resume());
+  $("handoff-skip").addEventListener("click", () => api.skip());
+  $("handoff-reload").addEventListener("click", () => api.reload());
+  $("pass-cancel").addEventListener("click", closePass);
+  $("pass-go").addEventListener("click", () => void startPass());
+  $("yolo-wait-end").addEventListener("click", () => api.endYoloWait());
+  setInterval(renderWait, 1000);
   $("stop").addEventListener("click", () => api.cancel());
   $("yolo").addEventListener("click", () => void confirmYolo());
   $("yolo-cancel").addEventListener("click", closeConfirm);
@@ -666,7 +805,10 @@ async function init(): Promise<void> {
   $("yolo-include-done").addEventListener("change", renderConfirm);
   for (const tab of ["prequal", "signup"] as const) {
     $(`tab-${tab}`).addEventListener("click", () => {
-      if (tab !== kind) closeConfirm();
+      if (tab !== kind) {
+        closeConfirm();
+        closePass();
+      }
       kind = tab;
       renderSites();
     });
@@ -688,8 +830,13 @@ async function init(): Promise<void> {
   initGmail(api, h, $("gmail-card"), cleanIpcError);
   let current: RunStatus | null;
   let ledger: Record<string, SiteRecord>;
-  [profile, sites, yoloRuns, ledger, theme.value, current] = await Promise.all([api.getProfile(), api.listSites(), api.lastYoloRuns(), api.siteLedger(), api.getTheme(), api.currentRun()]);
+  let runs: YoloRun[];
+  [profile, sites, runs, ledger, theme.value, current] = await Promise.all([api.getProfile(), api.listSites(), api.lastYoloRuns(), api.siteLedger(), api.getTheme(), api.currentRun()]);
   records = new Map(Object.entries(ledger));
+  for (const run of runs) {
+    if (run.attended) pass = run;
+    else yoloRuns[run.kind] = run;
+  }
   renderSummary();
   // A run going on as the sidebar loads (it was reloaded): its banner and Stop show again.
   if (current) onStatus(current);

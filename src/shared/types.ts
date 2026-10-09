@@ -165,6 +165,33 @@ export interface SiteRecord {
   at: string;
   /** This email has an account on the site, made by a run or found by one. Kept once known. */
   account?: "created" | "existing";
+  /** What the site needs the user for, while it does: it is under Needs you until a run gets past it. */
+  need?: Need;
+}
+
+/**
+ * What a site needs the user for, from its hand-off's wording: a bot check, an emailed code or
+ * link, a question the profile can't answer, or a page to look at (a prequalification's final
+ * step, or a step the run couldn't get past).
+ */
+export type Need = "bot-check" | "code" | "question" | "review";
+
+/** Needs you's groups, in the order it lists them. */
+export const NEEDS: readonly Need[] = ["bot-check", "code", "question", "review"];
+
+/** A hand-off's or parked run's reason, as one of the Needs you groups. */
+export function needOf(reason: string): Need {
+  if (/captcha|not a robot|verify you are human|check that you are human|bot check|bot protection|check of the browser|press (&|and) hold/i.test(reason)) return "bot-check";
+  if (/\bcode\b|emailed|check your email|link in (that|the|your) email|passcode|one-time/i.test(reason)) return "code";
+  if (/please (fill|choose)|no answer for|enter the loan|wants something else on this page/i.test(reason)) return "question";
+  return "review";
+}
+
+/** What the site needs the user for, from its record, or undefined while it needs nothing (or is done). */
+export function needsYou(record: SiteRecord | undefined): Need | undefined {
+  if (!record || record.done || record.account) return undefined;
+  // Records from before Needs you had groups: a YOLO run set it aside.
+  return record.need ?? (record.state === "parked" ? needOf(record.reason) : undefined);
 }
 
 /** Normalises a question's wording for matching saved answers: "Gender *" and "gender" are one. */
@@ -184,6 +211,8 @@ export interface YoloSite {
   /** ISO times. */
   startedAt?: string;
   endedAt?: string;
+  /** While it needs you: what for. */
+  need?: Need;
 }
 
 /**
@@ -205,6 +234,13 @@ export interface YoloRun {
   resumedAt?: string;
   /** How many of the section's sites it left out as done or with an account. */
   skipped?: number;
+  /**
+   * A pass over the section's Needs you sites: each run waits for the user where it needs them,
+   * as a single run does, instead of being set aside. Not saved: the ledger keeps its outcomes.
+   */
+  attended?: boolean;
+  /** The queue is waiting before its next site, as a site showed a bot wall: until when, and why. */
+  waiting?: { until: string; reason: string };
   sites: YoloSite[];
 }
 
@@ -245,7 +281,12 @@ export interface Api {
   runSite(siteId: string): Promise<void>;
   /** The run going on's latest status, or null for none. */
   currentRun(): Promise<RunStatus | null>;
+  /** Continues a run waiting on the user. */
   resume(): void;
+  /** Ends a run waiting on the user there, setting the site aside under Needs you. */
+  skip(): void;
+  /** Loads the panel's page again, for a run waiting on the user. */
+  reload(): void;
   cancel(): void;
   onStatus(callback: (status: RunStatus) => void): void;
   planYolo(kind: SiteInfo["kind"]): Promise<YoloPlan>;
@@ -253,10 +294,19 @@ export interface Api {
   startYolo(kind: SiteInfo["kind"], count: number, includeDone: boolean): Promise<void>;
   /** Continues the section's last YOLO run with the `count` sites it didn't get to. */
   resumeYolo(kind: SiteInfo["kind"], count: number): Promise<void>;
+  /** What a pass over the section's Needs you sites (those of `need`, or all with null) would do, for its confirmation. */
+  planPass(kind: SiteInfo["kind"], need: Need | null): Promise<YoloPlan>;
+  /**
+   * Goes through the section's Needs you sites (those of `need`, or all with null), one at a
+   * time, each waiting for the user; `count` must still match them.
+   */
+  startPass(kind: SiteInfo["kind"], need: Need | null, count: number): Promise<void>;
   /** Ends the YOLO run after the current site. */
   stopYolo(): void;
-  /** The latest YOLO run of each section, saved or going on. */
-  lastYoloRuns(): Promise<Partial<Record<SiteInfo["kind"], YoloRun>>>;
+  /** Ends a YOLO run's wait before its next site now. */
+  endYoloWait(): void;
+  /** The latest YOLO run of each section, saved, and the run going on, if any. */
+  lastYoloRuns(): Promise<YoloRun[]>;
   onYolo(callback: (run: YoloRun) => void): void;
   /** Each site's last outcome for the saved profile's email, by site id. */
   siteLedger(): Promise<Record<string, SiteRecord>>;

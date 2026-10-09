@@ -1,9 +1,9 @@
 import { started } from "./startup";
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, Notification, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { SIDEBAR_WIDTH, type Profile, type ProfileInput, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { NEEDS, needOf, needsYou, SIDEBAR_WIDTH, type Need, type Profile, type ProfileInput, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { adapters, findAdapter, isAllowedUrl } from "./adapters";
 import { followEmailedLink, LINK_OPENED } from "./adapters/emailed";
 import { handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
@@ -85,11 +85,17 @@ let sidebar: BrowserWindow;
 let site: WebContentsView;
 /** The site whose domains the panel may currently navigate within. */
 let currentAdapter: Pick<Adapter, "allowedDomains"> | null = null;
-let activeRun: { controller: AbortController; resume: (() => void) | null; status: RunStatus | null } | null = null;
+/** The user's answer to a run waiting on them: go on, or set the site aside under Needs you. */
+type Answer = "continue" | "skip";
+let activeRun: { controller: AbortController; resume: ((answer: Answer) => void) | null; status: RunStatus | null } | null = null;
 /** The YOLO run going on, if any. */
 let yolo: YoloRun | null = null;
 /** Ends once that YOLO run has. */
 let yoloDone: Promise<void> | null = null;
+/** Ends that YOLO run's wait before its next site, while it waits (see waitAfterWall). */
+let endYoloWait: (() => void) | null = null;
+/** The notification that a run needs the user, kept so its click still works (one collected loses it). */
+let notice: Notification | null = null;
 
 function createWindow(): void {
   const saved = savedBounds();
@@ -215,7 +221,7 @@ function yoloGoing(): boolean {
 async function startRun(siteId: string): Promise<void> {
   if (activeRun || yoloGoing()) throw new Error("A site is already running");
   const adapter = findAdapter(siteId);
-  void runSite(adapter, await profileForRun());
+  void runSite(adapter, await profileForRun(), "single");
 }
 
 /**
@@ -275,16 +281,91 @@ interface RunResult {
 class Parked extends Error {}
 
 /**
- * Runs one site, and saves how it ended to the ledger. With `park` (a YOLO run), a hand-off ends
- * the run as "parked" instead of waiting for the user, and the run stops at its time limit, so
- * neither holds up the queue. Returns where the run leaves the site in a YOLO run, and why.
+ * How a run goes: on its own, the user watching ("single"); in a YOLO run, set aside at a
+ * hand-off so the queue moves on ("park"); or in a pass over Needs you, waiting for the user at
+ * each hand-off as a single run does ("pass").
  */
-async function runSite(adapter: Adapter, profile: Profile, park = false): Promise<[YoloState, string]> {
+type RunMode = "single" | "park" | "pass";
+
+/** Where a run leaves its site in a YOLO run, and why; what for, if it needs the user; and the bot wall it met, if any. */
+interface Settled {
+  state: YoloState;
+  reason: string;
+  need?: Need;
+  /** What the site did, after its name: "showed a bot check", "blocked the connection (ERR_CONNECTION_RESET)". */
+  wall?: string;
+}
+
+/**
+ * Hand-offs to bot checks that replace the site's page, a sign the network may be flagged
+ * wherever they show. A CAPTCHA on a form counts only on the site's first page (see runSite).
+ */
+const PAGE_WALL = /check of the browser|check that you are human|bot check|bot protection|press (&|and) hold/i;
+
+/** Page load errors of a site, or its bot management, dropping or refusing the connection. */
+const NETWORK_BLOCKS = new Set(["ERR_CONNECTION_RESET", "ERR_CONNECTION_CLOSED", "ERR_CONNECTION_REFUSED", "ERR_CONNECTION_TIMED_OUT", "ERR_TIMED_OUT", "ERR_EMPTY_RESPONSE", "ERR_HTTP2_PROTOCOL_ERROR", "ERR_SSL_PROTOCOL_ERROR"]);
+
+/** Page-side: whether the page is a bot manager's block page (Akamai's Access Denied, Cloudflare's, Imperva's). */
+const BLOCK_PAGE = `(() => {
+  const body = (document.body?.innerText ?? "").slice(0, 3000);
+  return /^(access denied|403 forbidden|forbidden)\\b|attention required! \\| cloudflare|access to this page has been denied/i.test(document.title.trim())
+    || /you don't have permission to access|sorry, you have been blocked|request unsuccessful\\. incapsula/i.test(body);
+})()`;
+
+/** Whether the panel shows a block page (BLOCK_PAGE): read for 2 s at most, as a page may never answer. */
+async function blockPageShowing(): Promise<boolean> {
+  const probe = (site.webContents.executeJavaScript(BLOCK_PAGE) as Promise<boolean>).catch(() => false);
+  return Promise.race([probe, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000))]);
+}
+
+/** What a pass over Needs you shows a prequalification's user before its next site: the form, or the results. */
+const PASS_REVIEW: Partial<Record<FillOutcome, string>> = {
+  "final-step": "Filled up to its final step. Review it in the panel and submit it yourself if it looks right; to go on to the next site, click Continue.",
+  "results-page": "Your results are showing in the panel. Nothing on that page was clicked. To go on to the next site, click Continue.",
+};
+
+/** The same once the pass has gone on, for its summary. */
+const PASS_REVIEWED: Partial<Record<FillOutcome, string>> = {
+  "final-step": "Filled up to its final step, for you to review and submit in the panel.",
+  "results-page": "Your results were shown to you in the panel.",
+};
+
+/**
+ * Tells the user a run is waiting on them: the Dock icon's badge, and if the app isn't in front,
+ * its bounce and a notification that brings it there.
+ */
+function notifyNeedsYou(adapter: Adapter, reason: string): void {
+  app.dock?.setBadge("!");
+  if (sidebar.isFocused()) return;
+  app.dock?.bounce("informational");
+  if (!Notification.isSupported()) return;
+  notice?.close();
+  notice = new Notification({ title: `${adapter.name} needs you`, body: reason.length > 160 ? `${reason.slice(0, 157)}...` : reason });
+  notice.on("click", () => {
+    sidebar.show();
+    sidebar.focus();
+  });
+  notice.show();
+}
+
+/**
+ * Runs one site, and saves how it ended to the ledger. In "park" mode (a YOLO run), a hand-off
+ * ends the run as "parked" instead of waiting for the user, and the run stops at its time limit,
+ * so neither holds up the queue. Otherwise a hand-off waits for the user's Continue, or Skip,
+ * which parks it; in "pass" mode a prequalification also waits on its final step or results for
+ * them to look at it, before the next site replaces it. Returns how the run leaves the site.
+ */
+async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promise<Settled> {
   const siteId = adapter.id;
+  const park = mode === "park";
   const startedAt = new Date().toISOString();
   const run: NonNullable<typeof activeRun> = { controller: new AbortController(), resume: null, status: null };
   const { signal } = run.controller;
   const limit = trial || park ? startTimeLimit(run.controller, trial) : null;
+  /** Past the site's first page, where any bot check is a wall. */
+  let arrived = false;
+  /** The bot wall the run is held at, while it is. */
+  let wall: string | undefined;
   activeRun = run;
   currentAdapter = adapter;
   site.setVisible(true);
@@ -311,18 +392,12 @@ async function runSite(adapter: Adapter, profile: Profile, park = false): Promis
     handOff: async (reason) => {
       // A run stopped meanwhile would never resume.
       signal.throwIfAborted();
-      // Aborting too ends the run even where a site's own code catches the error.
-      if (park) {
-        run.controller.abort(new Parked(parkedReason(reason)));
-        throw signal.reason;
-      }
+      if (needOf(reason) === "bot-check" && (!arrived || PAGE_WALL.test(reason))) wall = "showed a bot check";
+      if (park) parkAt(reason);
       status("needs-user", reason);
       if (testRun) throw new Error(`Needs you: ${reason}`);
-      await new Promise<void>((resolve, reject) => {
-        run.resume = resolve;
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      });
-      run.resume = null;
+      if ((await waitForUser(reason)) === "skip") parkAt(reason);
+      wall = undefined;
       status("running", "Continuing");
     },
     // Written at once: a test run that stops right after recording quits before an async write lands.
@@ -336,20 +411,49 @@ async function runSite(adapter: Adapter, profile: Profile, park = false): Promis
     },
   };
 
+  /** Ends the run there, setting the site aside under Needs you; aborting ends it even where a site's own code catches the error. */
+  function parkAt(reason: string): never {
+    run.controller.abort(new Parked(parkedReason(reason)));
+    throw signal.reason;
+  }
+  /** Waits for the user's answer to a hand-off, telling them if they aren't looking. */
+  async function waitForUser(reason: string): Promise<Answer> {
+    signal.throwIfAborted();
+    notifyNeedsYou(adapter, redactReason(profile, reason));
+    try {
+      return await new Promise<Answer>((resolve, reject) => {
+        run.resume = resolve;
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    } finally {
+      run.resume = null;
+      app.dock?.setBadge("");
+      notice?.close();
+    }
+  }
+
   try {
     cdp.attach();
     status("running", `Opening ${adapter.name}`);
     await cdp.goto(adapter.startUrl);
     await handOffIfBlocked(ctx);
+    arrived = true;
     await requireSoftPullDisclosure(cdp, adapter);
     const outcome = await adapter.fill(ctx);
     signal.throwIfAborted();
+    // The panel moves on to the next site, so the user sees a prequalification's end first.
+    const review = mode === "pass" && adapter.kind !== "signup" ? PASS_REVIEW[outcome] : undefined;
+    if (review) {
+      status("needs-user", review);
+      // Skipping results leaves nothing to do; skipping the final step leaves it to submit.
+      if ((await waitForUser(review)) === "skip" && outcome === "final-step") parkAt(review);
+    }
     // A site that emails a link to finish the account gets it opened from Gmail.
     const linked = outcome === "submitted" ? await followEmailedLink(ctx) : null;
     // A sign-up reaches its final step only in a test run, which stops on the create button.
     const message = adapter.kind === "signup" && outcome === "final-step"
       ? "Sign-up form filled; this test run stopped on the create button. A real run creates the account."
-      : linked ?? OUTCOME_MESSAGE[outcome];
+      : review ? PASS_REVIEWED[outcome]! : linked ?? OUTCOME_MESSAGE[outcome];
     status(OUTCOME_STATE[outcome], message);
     result.outcome = outcome;
     if (outcome === "submitted" && adapter.kind === "signup" && adapter.emailed && !trial) {
@@ -358,20 +462,27 @@ async function runSite(adapter: Adapter, profile: Profile, park = false): Promis
       else if (!(await gmailStatus().catch(() => null))?.connected) result.emailed = "code unread";
     }
   } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
     if (signal.reason instanceof Parked) status("parked", signal.reason.message);
     else if (limit?.passed()) status("failed", (signal.reason as Error).message);
     else if (signal.aborted) status("cancelled", "Stopped");
-    else status("failed", err instanceof Error ? err.message : String(err));
+    else {
+      if (typeof code === "string" && NETWORK_BLOCKS.has(code)) wall = `blocked the connection (${code})`;
+      status("failed", err instanceof Error ? err.message : String(err));
+    }
   } finally {
     if (testRun) {
       const complaints = await cdp.evaluate(SITE_COMPLAINTS).catch((err) => `unavailable (${err})`);
       console.log(`TEST ${siteId} SITE SAYS ${JSON.stringify(complaints)}`);
     }
+    // Only a queue backs off from a wall (runYolo), and only a site it got stuck on.
+    if (mode !== "single" && !wall && ["failed", "stopped", "parked"].includes(result.state) && (await blockPageShowing())) wall = "showed an Access Denied page";
     cdp.detach();
     limit?.stop();
     activeRun = null;
   }
-  return recordOutcome(adapter, profile, result, park, startedAt);
+  const settled = recordOutcome(adapter, profile, result, mode, startedAt);
+  return { ...settled, ...(wall && result.state !== "cancelled" ? { wall } : {}) };
 }
 
 /** A run's message as it is saved: profile values and email addresses redacted. */
@@ -381,28 +492,38 @@ function redactReason(profile: Profile, message: string): string {
 
 /**
  * Saves how a run left its site to the ledger, and shows it in the sidebar. A run the user
- * watched also updates the site's entry in its section's last YOLO run, so a site run from the
- * Needs you list leaves it once it's finished.
+ * watched also updates the site's entry in its section's last YOLO run, so a site run from
+ * Needs you leaves it there once it's finished.
  */
-function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, park: boolean, startedAt: string): [YoloState, string] {
+function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mode: RunMode, startedAt: string): Settled {
+  const park = mode === "park";
   const attended = !park && !testRun;
   const [state, message] = yoloOutcome(adapter, result, attended);
   const reason = redactReason(profile, message);
   const at = new Date().toISOString();
   // A sign-up sent but maybe not finished (its emailed code or link unread) isn't counted yet.
   const account = result.outcome === "existing-account" ? "existing" : result.outcome === "submitted" && adapter.kind === "signup" && state === "done" ? "created" : undefined;
-  const record: SiteRecord = { state: park && state === "needs-user" ? "parked" : result.state, done: state === "done", reason, at, ...(account ? { account } : {}) };
-  sidebar.webContents.send("ledger:update", adapter.id, ledger.record(profile.email, adapter.id, record));
+  const need = state === "needs-user" ? needOf(reason) : undefined;
+  const record: SiteRecord = { state: park && state === "needs-user" ? "parked" : result.state, done: state === "done", reason, at, ...(account ? { account } : {}), ...(need ? { need } : {}) };
+  // A run stopped part way leaves a site under Needs you there, with what for.
+  const before = ledger.records(profile.email)[adapter.id];
+  const kept = result.state === "cancelled" && needsYou(before) ? before! : ledger.record(profile.email, adapter.id, record);
+  sidebar.webContents.send("ledger:update", adapter.id, kept);
+  const settled: Settled = { state, reason, ...(need ? { need } : {}) };
   // A run stopped part way leaves the site as it was.
-  if (attended && result.state !== "cancelled") settleYoloEntry(adapter, { state, reason, startedAt, endedAt: at });
-  return [state, reason];
+  if (attended && result.state !== "cancelled") settleYoloEntry(adapter, { ...settled, startedAt, endedAt: at });
+  return settled;
 }
 
-/** Sets a site's entry in its section's last YOLO run, which has ended, to how a later run left it. */
+/**
+ * Sets a site's entry in its section's last YOLO run, which has ended, to how a later run left
+ * it: a single run, or one in a pass over Needs you.
+ */
 function settleYoloEntry(adapter: Adapter, update: Omit<YoloSite, "id" | "name">): void {
-  const run = lastYoloRuns()[adapter.kind ?? "prequal"];
+  const run = lastYoloRun(adapter.kind ?? "prequal");
   const entry = run?.test === trial ? run.sites.find((s) => s.id === adapter.id) : undefined;
   if (!run || !entry) return;
+  delete entry.need;
   Object.assign(entry, update);
   publishYolo(run);
 }
@@ -411,6 +532,11 @@ function settleYoloEntry(adapter: Adapter, update: Omit<YoloSite, "id" | "name">
 
 function isKind(kind: unknown): kind is SiteInfo["kind"] {
   return kind === "prequal" || kind === "signup";
+}
+
+/** A Needs you group, or null for all of them. */
+function isNeedOrAll(need: unknown): need is Need | null {
+  return need === null || NEEDS.includes(need as Need);
 }
 
 /** A section's sites in list order: those a YOLO run of it takes. */
@@ -422,19 +548,29 @@ function yoloFile(run: YoloRun): string {
   return path.join(app.getPath("userData"), "yolo-runs", `${run.startedAt.replace(/[:.]/g, "-")}-${run.kind}.json`);
 }
 
-/** Saves the run, so its summary survives closing the app, and shows it in the sidebar. */
+/**
+ * Saves the run, so its summary survives closing the app, and shows it in the sidebar. A pass
+ * over Needs you isn't saved: the ledger has how it left each site.
+ */
 function publishYolo(run: YoloRun): void {
-  try {
-    mkdirSync(path.dirname(yoloFile(run)), { recursive: true });
-    writeFileSync(yoloFile(run), JSON.stringify(run, null, 2));
-  } catch (err) {
-    console.error("Could not save the YOLO run's summary", err);
+  if (!run.attended) {
+    try {
+      mkdirSync(path.dirname(yoloFile(run)), { recursive: true });
+      writeFileSync(yoloFile(run), JSON.stringify(run, null, 2));
+    } catch (err) {
+      console.error("Could not save the YOLO run's summary", err);
+    }
   }
   sidebar.webContents.send("yolo:status", run);
 }
 
-/** The latest YOLO run of each section: the one going on, or the last saved. */
-function lastYoloRuns(): Partial<Record<SiteInfo["kind"], YoloRun>> {
+/** A section's last YOLO run, not a pass over Needs you: the one going on, or the last saved. */
+function lastYoloRun(kind: SiteInfo["kind"]): YoloRun | undefined {
+  return yolo?.kind === kind && !yolo.attended ? yolo : savedYoloRuns()[kind];
+}
+
+/** The latest saved YOLO run of each section. */
+function savedYoloRuns(): Partial<Record<SiteInfo["kind"], YoloRun>> {
   const dir = path.join(app.getPath("userData"), "yolo-runs");
   const latest: Partial<Record<SiteInfo["kind"], YoloRun>> = {};
   const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")).sort() : [];
@@ -447,16 +583,16 @@ function lastYoloRuns(): Partial<Record<SiteInfo["kind"], YoloRun>> {
     }
   }
   for (const run of Object.values(latest)) {
-    // A saved run that never ended was cut short by the app closing.
-    if (run === yolo || run.endedAt) continue;
+    // A saved run that never ended was cut short by the app closing (or is the one going on).
+    if (run.endedAt) continue;
     run.interrupted = true;
+    delete run.waiting;
     for (const entry of run.sites) {
       if (entry.state !== "running") continue;
       entry.state = "stopped";
       entry.reason = "The app closed during this site's run.";
     }
   }
-  if (yolo) latest[yolo.kind] = yolo;
   return latest;
 }
 
@@ -533,7 +669,7 @@ async function startYolo(kind: SiteInfo["kind"], count: number, includeDone: boo
 /** Continues the section's last YOLO run, stopped or cut short, with the `count` sites it didn't get to. */
 async function resumeYolo(kind: SiteInfo["kind"], count: number): Promise<void> {
   if (activeRun || yoloGoing()) throw new Error("A site is already running");
-  const run = lastYoloRuns()[kind];
+  const run = lastYoloRun(kind);
   const left = run ? yoloLeft(run) : [];
   if (!run || !left.length) throw new Error("That YOLO run has no sites left to run");
   if (run.test !== trial) throw new Error(run.test ? "That was a test YOLO run: continue it in test mode." : "That YOLO run wasn't a test: continue it outside test mode.");
@@ -546,6 +682,7 @@ async function resumeYolo(kind: SiteInfo["kind"], count: number): Promise<void> 
   }
   delete run.endedAt;
   delete run.interrupted;
+  delete run.waiting;
   run.stopping = false;
   run.resumedAt = new Date().toISOString();
   yolo = run;
@@ -553,25 +690,111 @@ async function resumeYolo(kind: SiteInfo["kind"], count: number): Promise<void> 
   yoloDone = runYolo(run);
 }
 
-/** Runs the run's queued sites one at a time, in list order, until they end or Stop is clicked. */
+/**
+ * The section's Needs you sites, those of `need` or all of them, group by group (NEEDS) and in
+ * list order within each: those a pass over Needs you takes.
+ */
+function passQueue(kind: SiteInfo["kind"], need: Need | null, records: Record<string, SiteRecord>): Adapter[] {
+  const group = (a: Adapter) => NEEDS.indexOf(needsYou(records[a.id])!);
+  return yoloSites(kind)
+    .filter((a) => {
+      const what = needsYou(records[a.id]);
+      return !!what && (!need || what === need);
+    })
+    .sort((a, b) => group(a) - group(b));
+}
+
+async function planPass(kind: SiteInfo["kind"], need: Need | null): Promise<YoloPlan> {
+  const stored = await loadProfile();
+  const count = stored ? passQueue(kind, need, ledger.records(stored.email)).length : 0;
+  return { kind, count, done: 0, test: trial };
+}
+
+/** Validates up front, like startYolo; the pass then runs on as a YOLO run that waits for the user. */
+async function startPass(kind: SiteInfo["kind"], need: Need | null, count: number): Promise<void> {
+  if (activeRun || yoloGoing()) throw new Error("A site is already running");
+  const profile = await profileForRun();
+  const queue = passQueue(kind, need, ledger.records(profile.email));
+  if (queue.length !== count) throw new Error("The Needs you list changed. Click Go through again.");
+  if (!queue.length) throw new Error("No sites need you");
+  const run: YoloRun = {
+    kind,
+    test: trial,
+    attended: true,
+    startedAt: new Date().toISOString(),
+    stopping: false,
+    sites: queue.map(({ id, name }) => ({ id, name, state: "queued", reason: "" })),
+  };
+  yolo = run;
+  publishYolo(run);
+  yoloDone = runYolo(run);
+}
+
+/**
+ * How long a YOLO run waits before its next site after the n-th site in a row with a bot wall:
+ * a minute, doubling with each, to 16 minutes.
+ */
+function wallWaitMs(walls: number): number {
+  return 60_000 * 2 ** Math.min(walls - 1, 4);
+}
+
+/**
+ * Waits before the run's next site, after `walls` sites in a row met a bot wall, the last `name`
+ * (it `wall`), so the queue doesn't keep loading sites from a network that may be flagged. Shown
+ * on the run as `waiting`; Stop, or the user's Go on now (endYoloWait), ends it early.
+ */
+async function waitAfterWall(run: YoloRun, name: string, wall: string, walls: number): Promise<void> {
+  const ms = wallWaitMs(walls);
+  run.waiting = {
+    until: new Date(Date.now() + ms).toISOString(),
+    reason: walls === 1
+      ? `${name} ${wall}, so the next site waits a while, in case sites are flagging this network.`
+      : `${walls} sites in a row met a bot wall (${name} ${wall}), so the next site waits longer.`,
+  };
+  if (trial) console.log(`YOLO waiting ${ms / 1000} s: ${run.waiting.reason}`);
+  publishYolo(run);
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    endYoloWait = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+  });
+  endYoloWait = null;
+  delete run.waiting;
+  publishYolo(run);
+}
+
+/**
+ * Runs the run's queued sites one at a time, in order, until they end or Stop is clicked. A
+ * site that meets a bot wall (Settled.wall) makes the queue wait before the next (waitAfterWall).
+ */
 async function runYolo(run: YoloRun): Promise<void> {
-  for (const entry of run.sites) {
+  let walls = 0;
+  for (const [index, entry] of run.sites.entries()) {
     if (entry.state !== "queued") continue;
     if (run.stopping) break;
     entry.state = "running";
     entry.startedAt = new Date().toISOString();
     publishYolo(run);
+    let settled: Settled;
     try {
       const adapter = findAdapter(entry.id);
       // Read for each site, as the profile can change while the queue runs.
-      [entry.state, entry.reason] = await runSite(adapter, await profileForRun(), true);
+      settled = await runSite(adapter, await profileForRun(), run.attended ? "pass" : "park");
     } catch (err) {
-      entry.state = "failed";
-      entry.reason = err instanceof Error ? err.message : String(err);
+      settled = { state: "failed", reason: err instanceof Error ? err.message : String(err) };
     }
+    entry.state = settled.state;
+    entry.reason = settled.reason;
+    if (settled.need) entry.need = settled.need;
+    else delete entry.need;
     entry.endedAt = new Date().toISOString();
-    if (trial) console.log(`YOLO ${entry.id} ${entry.state}: ${entry.reason}`);
+    if (trial) console.log(`YOLO ${entry.id} ${entry.state}: ${entry.reason}${settled.wall ? ` (bot wall: ${settled.wall})` : ""}`);
     publishYolo(run);
+    walls = settled.wall ? walls + 1 : 0;
+    const more = run.sites.slice(index + 1).some((s) => s.state === "queued");
+    if (settled.wall && more && !run.stopping) await waitAfterWall(run, entry.name, settled.wall, walls);
   }
   run.endedAt = new Date().toISOString();
   publishYolo(run);
@@ -581,6 +804,7 @@ function stopYolo(): void {
   if (!yolo || !yoloGoing() || yolo.stopping) return;
   yolo.stopping = true;
   publishYolo(yolo);
+  endYoloWait?.();
 }
 
 /** Only the sidebar's own page may call the privileged IPC handlers. */
@@ -614,7 +838,16 @@ function registerIpc(): void {
   });
   ipcMain.on("run:resume", (event) => {
     fromSidebar(event);
-    activeRun?.resume?.();
+    activeRun?.resume?.("continue");
+  });
+  ipcMain.on("run:skip", (event) => {
+    fromSidebar(event);
+    activeRun?.resume?.("skip");
+  });
+  // Only while the run waits on the user: a reload mid-fill would pull the page from under it.
+  ipcMain.on("run:reload", (event) => {
+    fromSidebar(event);
+    if (activeRun?.resume) site.webContents.reload();
   });
   ipcMain.on("run:cancel", (event) => {
     fromSidebar(event);
@@ -639,13 +872,29 @@ function registerIpc(): void {
     if (!isKind(kind) || typeof count !== "number") throw new Error("Bad YOLO request");
     await resumeYolo(kind, count);
   });
+  ipcMain.handle("yolo:plan-pass", async (event, kind: unknown, need: unknown) => {
+    fromSidebar(event);
+    if (!isKind(kind) || !isNeedOrAll(need)) throw new Error("Bad Needs you request");
+    return planPass(kind, need);
+  });
+  ipcMain.handle("yolo:pass", async (event, kind: unknown, need: unknown, count: unknown) => {
+    fromSidebar(event);
+    if (!isKind(kind) || !isNeedOrAll(need) || typeof count !== "number") throw new Error("Bad Needs you request");
+    await startPass(kind, need, count);
+  });
   ipcMain.on("yolo:stop", (event) => {
     fromSidebar(event);
     stopYolo();
   });
-  ipcMain.handle("yolo:last", (event) => {
+  ipcMain.on("yolo:end-wait", (event) => {
     fromSidebar(event);
-    return lastYoloRuns();
+    endYoloWait?.();
+  });
+  ipcMain.handle("yolo:last", (event): YoloRun[] => {
+    fromSidebar(event);
+    const runs = savedYoloRuns();
+    if (yolo && !yolo.attended) runs[yolo.kind] = yolo;
+    return [...Object.values(runs), ...(yolo?.attended ? [yolo] : [])];
   });
   ipcMain.handle("ledger:get", async (event) => {
     fromSidebar(event);
@@ -949,7 +1198,7 @@ app.whenReady().then(async () => {
       try {
         const stored = await loadProfile();
         if (!stored) throw new Error("no saved profile");
-        await runSite(findAdapter(id), validateProfile(stored));
+        await runSite(findAdapter(id), validateProfile(stored), "single");
       } catch (err) {
         console.log(`TEST ${id} failed: ${err instanceof Error ? err.message : err}`);
       }
