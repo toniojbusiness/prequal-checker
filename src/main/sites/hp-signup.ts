@@ -1,3 +1,4 @@
+import { waitForBox } from "../adapters/kit/signupSteps";
 import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
@@ -18,7 +19,7 @@ export default {
   allowedDomains: ["hp.com"],
   async fill(ctx) {
     await clickButton(ctx.cdp, /^create account$/i, 30_000);
-    await ctx.cdp.waitFor('input[name="firstName"]', 30_000);
+    await waitForBox(ctx, /\bfirst/i, 30_000, "the create-account form");
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create$/i, signUp: true, maxSteps: 2 });
   },
