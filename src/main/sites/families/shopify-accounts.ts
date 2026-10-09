@@ -1,0 +1,33 @@
+import { fillSteps } from "../../adapters/stepFiller";
+import type { SignupAdapter } from "../../adapters/types";
+
+/**
+ * Stores on Shopify's customer accounts, served from the store's own account domain
+ * (account.reebok.com, accounts.allbirds.com). Each store keeps its own accounts. There is no
+ * password and no separate sign-up: the store's /account redirects, through a shop.app check
+ * for a Shop session, to one "Sign in or create an account" email page, whose "Continue"
+ * emails a 6-digit code ("Enter code"); the account exists once that code is submitted, which
+ * the user does. "Continue with" Shop is never clicked. The page's "Submit" is a hidden
+ * enter-key button, not a step. An email that already has an account gets the same code and
+ * is signed in, so the run can't tell the two apart. Most stores pre-tick "Email me with news
+ * and offers"; it is left as the site has it.
+ */
+export function shopifyAccountsSignup(id: string, name: string, domain: string, accountHost: string): SignupAdapter {
+  return {
+    kind: "signup",
+    id,
+    name,
+    startUrl: `https://www.${domain}/account`,
+    allowedDomains: [domain, "shop.app"],
+    testRunSideEffect: "emails you a verification code",
+    async fill(ctx) {
+      const outcome = await fillSteps(ctx, { next: /^continue$/i, submit: /^submit$/i, signUp: true, maxSteps: 3 });
+      // Once the user has entered the code during the hand-off, the run may find itself on the
+      // new account's page, which has nothing to fill.
+      const url = new URL(await ctx.cdp.evaluate<string>("location.href"));
+      const store = url.host === domain || url.host.endsWith(`.${domain}`);
+      const signedIn = url.host === accountHost ? !url.pathname.startsWith("/authentication") : store && url.pathname.startsWith("/account");
+      return outcome === "unrecognized-page" && signedIn ? "submitted" : outcome;
+    },
+  };
+}
