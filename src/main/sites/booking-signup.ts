@@ -26,13 +26,21 @@ const STEP = `(() => {
 })()`;
 
 /**
+ * The emailed code, from the subject: capital letters and digits, which the default (digits
+ * only) never finds.
+ */
+const CODE = /\b([A-Z0-9]{6}) is your verification code\b/;
+
+/**
  * Booking.com signs in and creates accounts from one page at account.booking.com/sign-in,
  * "Sign in or create an account": an email box and "Continue with email" (the other buttons are
  * social sign-ins). Booking Holdings' KAYAK and Priceline keep accounts of their own. The page's
  * scripts send the email to the account service, which answers with the next step's path:
- * - /otp/email-code, "Verify your email address": a 6-digit code it emails, for a new email and
- *   a known one alike, so even a test run emails a code. The six boxes go to the user, or Gmail
- *   types the code from the email (see SignupAdapter.emailed). Their
+ * - /otp/email-code, "Verify your email address": a 6-character code it emails, for a new email
+ *   and a known one alike, so even a test run emails a code. The code mixes capital letters and
+ *   digits, and the email's subject carries it ("Booking.com - <code> is your verification
+ *   code"), which is where Gmail reads it from (see CODE). The six boxes go to the user, or
+ *   Gmail types the code from the email (see SignupAdapter.emailed). Their
  *   "Verify email" counts as the create button, so a test run stops on it: past it a new email
  *   goes on to the steps below, which create the account and which a real run completes.
  * - /register/consent (in the US, "Enjoy instant discounts with Genius, our free loyalty
@@ -54,8 +62,8 @@ export default {
   name: "Booking.com",
   startUrl: "https://account.booking.com/sign-in",
   allowedDomains: ["booking.com"],
-  testRunSideEffect: "emails a 6-digit code to your email",
-  emailed: { from: ["booking.com"] },
+  testRunSideEffect: "emails a 6-character code to your email",
+  emailed: { from: ["booking.com"], code: CODE },
   async fill(ctx) {
     const { cdp } = ctx;
     await submitEmailStep(ctx, /\busername\b/, /^continue with email$/i);

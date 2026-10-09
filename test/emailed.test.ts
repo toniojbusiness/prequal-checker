@@ -1,6 +1,7 @@
 // Reading a sign-up's code or link out of an email, with made-up emails: no real email content.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import booking from "../src/main/sites/booking-signup";
 import { emailText, extractCode, extractLink, fromSender, htmlToText, searchQuery, senderAddress, type GmailMessage, type MessagePart } from "../src/main/gmail/extract";
 
 const b64url = (s: string) => Buffer.from(s, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -41,6 +42,17 @@ test("code: a site's own pattern, its first group", () => {
   const m = message({ text: "Your sign-in key is K7Q-2ZP. It works once." });
   assert.equal(code(m, /sign-in key is ([A-Z0-9]{3}-[A-Z0-9]{3})/), "K7Q2ZP");
   assert.equal(code(m, /code is (\d+)/), null);
+});
+
+test("code: Booking.com's code of capital letters and digits, from its subject, not the order of its body", () => {
+  const m = message({
+    from: '"Booking.com" <noreply-iam@booking.com>',
+    subject: "Booking.com \u2013 4KQZ7B is your verification code",
+    html: "<p>Verify your email address</p><p>Enter this verification code to continue.</p><p style=\"font-size:28px\">4KQZ7B</p><p>This code expires in 15 minutes.</p>",
+  });
+  // The default finds only digits: that is why Booking.com's code went to the user.
+  assert.equal(code(m), null);
+  assert.equal(code(m, booking.emailed && "code" in booking.emailed ? booking.emailed.code : undefined), "4KQZ7B");
 });
 
 /** An HTML email with the links every brand's email carries, and its verification link. */
