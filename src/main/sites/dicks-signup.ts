@@ -27,7 +27,8 @@ export default {
       next: /^continue$/i,
       // Every step's button says "Continue": only the details and code steps' move on.
       nextOnlyAt: /^https:\/\/sso\.dickssportinggoods\.com\/u\/(signup\/identifier|email-identifier\/challenge)$/,
-      submit: /^continue$/i,
+      // The password step's button reads "Join Now" (seen in a real run).
+      submit: /^(continue|join now)$/i,
       signUp: true,
       maxSteps: 4,
     });
