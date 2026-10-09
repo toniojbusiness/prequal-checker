@@ -1,4 +1,5 @@
 import { closeOfferPopup } from "../adapters/kit/overlays";
+import { withPasswordRule } from "../adapters/kit/password";
 import { leave, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { AdapterContext, SignupAdapter } from "../adapters/types";
@@ -12,6 +13,9 @@ const QUESTIONS: SiteQuestion[] = [
 ];
 
 const FORM = "#guest-customer";
+
+/** The site's password rule ("Password must be minimum 10 characters"). */
+const PASSWORD_RULE = /^.{10,}$/;
 
 /** Page-side: where the email step led, once the site has answered: its second step, or the email is known. */
 const AFTER_EMAIL = `(() => {
@@ -71,7 +75,9 @@ export default {
       ctx.log("The site already has an account for this email, so there is nothing to create");
       return "existing-account";
     }
+    // Another saved password would be refused, so the user picks one for this site.
+    const run = withPasswordRule(ctx, PASSWORD_RULE, "World Market takes only passwords of at least 10 characters");
     // The second step only; the email step's button is hidden by now.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^join now$/i, signUp: true, form: FORM, questions: QUESTIONS, maxSteps: 2 });
+    return fillSteps(run, { next: /(?!)/, submit: /^join now$/i, signUp: true, form: FORM, questions: QUESTIONS, maxSteps: 2 });
   },
 } satisfies SignupAdapter;
