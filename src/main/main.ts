@@ -1,19 +1,20 @@
 import { started } from "./startup";
-import { app, BrowserWindow, ipcMain, nativeTheme, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { SIDEBAR_WIDTH, type Profile, type ProfileInput, type RunState, type SiteInfo, type YoloPlan, type YoloRun, type YoloState } from "../shared/types";
+import { SIDEBAR_WIDTH, type Profile, type ProfileInput, type RunState, type RunStatus, type SiteInfo, type YoloPlan, type YoloRun, type YoloState } from "../shared/types";
 import { adapters, findAdapter, isAllowedUrl } from "./adapters";
-import { followEmailedLink } from "./adapters/emailed";
-import { handOffIfBlocked, requireSoftPullDisclosure } from "./adapters/guards";
+import { followEmailedLink, LINK_OPENED } from "./adapters/emailed";
+import { handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import type { Adapter, AdapterContext } from "./adapters/types";
 import { Cdp, DEEP } from "./cdp";
 import { explore, parseSteps, type ExplorePage } from "./explore";
 import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
-import { gmailReader, registerGmailIpc } from "./gmail/gmail";
+import { gmailReader, gmailStatus, registerGmailIpc } from "./gmail/gmail";
 import { loadProfile, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
+import { rememberBounds, savedBounds } from "./window";
 
 /** The value given after `flag` on the command line, if the flag is there. */
 function option(flag: string): string | undefined {
@@ -74,13 +75,14 @@ let sidebar: BrowserWindow;
 let site: WebContentsView;
 /** The site whose domains the panel may currently navigate within. */
 let currentAdapter: Pick<Adapter, "allowedDomains"> | null = null;
-let activeRun: { controller: AbortController; resume: (() => void) | null } | null = null;
+let activeRun: { controller: AbortController; resume: (() => void) | null; status: RunStatus | null } | null = null;
 /** The YOLO run going on, if any. */
 let yolo: YoloRun | null = null;
 /** Ends once that YOLO run has. */
 let yoloDone: Promise<void> | null = null;
 
 function createWindow(): void {
+  const saved = savedBounds();
   sidebar = new BrowserWindow({
     width: 1360,
     height: 900,
@@ -95,6 +97,10 @@ function createWindow(): void {
       nodeIntegration: false,
     },
   });
+  // Set once made: given in the options, macOS opened it elsewhere (x 140 came back as 221).
+  if (saved) sidebar.setBounds(saved.bounds);
+  if (saved?.maximized) sidebar.maximize();
+  rememberBounds(sidebar);
   followTheme(sidebar);
   sidebar.loadFile(path.join(__dirname, "renderer", "index.html"));
 
@@ -131,7 +137,24 @@ function layout(): void {
 
 function sendStatus(siteId: string, state: RunState, message: string): void {
   if (trial) console.log(`TEST ${siteId} ${state}: ${message}`);
-  sidebar.webContents.send("run:status", { siteId, state, message });
+  const status: RunStatus = { siteId, state, message };
+  // Kept for a sidebar that loads again mid-run (run:current).
+  if (activeRun) activeRun.status = status;
+  sidebar.webContents.send("run:status", status);
+}
+
+/**
+ * The app's menu, in place of Electron's default: the usual app, Edit (for copy and paste into
+ * the panel's forms) and Window menus, and View without Reload, as a reload drops the sidebar's
+ * Activity log.
+ */
+function setMenu(): void {
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : [{ role: "fileMenu" as const }]),
+    { role: "editMenu" },
+    { label: "View", submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
+    { role: "windowMenu" },
+  ]));
 }
 
 const OUTCOME_STATE: Record<FillOutcome, RunState> = {
@@ -142,12 +165,24 @@ const OUTCOME_STATE: Record<FillOutcome, RunState> = {
   "existing-account": "stopped",
 };
 
+/** A form outcome's message in the panel, for a run the user can see there. */
 const OUTCOME_MESSAGE: Record<FillOutcome, string> = {
   "final-step": "Form filled up to the final step. Review it in the panel, and submit it yourself if it looks right.",
   "results-page": "Your results are showing in the panel. Nothing on that page was clicked.",
   "unrecognized-page": "Stopped on a page with no questions I recognise. Take a look in the panel.",
   submitted: "Sign-up sent. If the site asks for a verification code or shows an error, finish it in the panel.",
   "existing-account": "This email already has an account here, so there is nothing to create. Sign in in the panel if you want to.",
+};
+
+/**
+ * The same, for a YOLO run's summary: the next site has replaced the panel by the time it is read.
+ * A prequalification's final step is the user's, so it isn't here (see yoloOutcome).
+ */
+const YOLO_MESSAGE: Record<Exclude<FillOutcome, "final-step">, string> = {
+  "results-page": "Your results were shown in the panel. Run it again to see them.",
+  "unrecognized-page": "Stopped on a page with no questions I recognise. Run it again to look at it in the panel.",
+  submitted: "Sign-up sent.",
+  "existing-account": "This email already has an account here, so there is nothing to create.",
 };
 
 /** The saved profile, checked for a run. */
@@ -218,6 +253,12 @@ interface RunResult {
   state: RunState;
   message: string;
   outcome?: FillOutcome;
+  /**
+   * A sent sign-up's emailed code or link (SignupAdapter.emailed): "link opened" for a link
+   * opened from Gmail; "link unread", or "code unread" with Gmail not connected to read the
+   * code, leave the account maybe unfinished.
+   */
+  emailed?: "link opened" | "link unread" | "code unread";
 }
 
 /** A parked run's hand-off: the run ends there rather than waiting for the user. */
@@ -229,7 +270,7 @@ class Parked extends Error {}
  */
 async function runSite(adapter: Adapter, profile: Profile, park = false): Promise<RunResult> {
   const siteId = adapter.id;
-  const run: NonNullable<typeof activeRun> = { controller: new AbortController(), resume: null };
+  const run: NonNullable<typeof activeRun> = { controller: new AbortController(), resume: null, status: null };
   const { signal } = run.controller;
   const limit = trial || park ? startTimeLimit(run.controller, trial) : null;
   activeRun = run;
@@ -260,7 +301,7 @@ async function runSite(adapter: Adapter, profile: Profile, park = false): Promis
       signal.throwIfAborted();
       // Aborting too ends the run even where a site's own code catches the error.
       if (park) {
-        run.controller.abort(new Parked(reason));
+        run.controller.abort(new Parked(parkedReason(reason)));
         throw signal.reason;
       }
       status("needs-user", reason);
@@ -299,6 +340,11 @@ async function runSite(adapter: Adapter, profile: Profile, park = false): Promis
       : linked ?? OUTCOME_MESSAGE[outcome];
     status(OUTCOME_STATE[outcome], message);
     result.outcome = outcome;
+    if (outcome === "submitted" && adapter.kind === "signup" && adapter.emailed && !trial) {
+      // A link not opened, or a code Gmail couldn't read, leaves the account for the user to finish.
+      if ("link" in adapter.emailed) result.emailed = linked === LINK_OPENED ? "link opened" : "link unread";
+      else if (!(await gmailStatus().catch(() => null))?.connected) result.emailed = "code unread";
+    }
   } catch (err) {
     if (signal.reason instanceof Parked) status("parked", signal.reason.message);
     else if (limit?.passed()) status("failed", (signal.reason as Error).message);
@@ -369,19 +415,29 @@ function lastYoloRuns(): Partial<Record<SiteInfo["kind"], YoloRun>> {
   return latest;
 }
 
-/** Where a site's run leaves it in a YOLO run, and why. */
-function yoloOutcome(adapter: Adapter, { state, message, outcome }: RunResult): [YoloState, string] {
+/**
+ * Where a site's run leaves it in a YOLO run, and why, worded for a summary read after the panel
+ * has moved on to the next site.
+ */
+function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed }: RunResult): [YoloState, string] {
   switch (state) {
     case "submitted":
+      if (emailed === "link unread") return ["needs-user", message.replace(/^Sign-up sent\. /, "Sign-up sent, but it may not be finished. ")];
+      if (emailed === "code unread") {
+        return ["needs-user", "Sign-up sent, but this site emails a code to finish the account and Gmail isn't connected to read it, so it may not be finished. Check your email, and sign in on the site to finish it."];
+      }
+      return ["done", emailed === "link opened" ? "Sign-up sent, and the link it emailed you was opened." : YOLO_MESSAGE.submitted];
     case "results":
-      return ["done", message];
+      return ["done", YOLO_MESSAGE["results-page"]];
     case "ready-to-submit":
       // A sign-up stops on its create button only in a test run; a prequalification always does.
       return adapter.kind === "signup"
         ? ["done", message]
         : ["needs-user", "Filled up to its final step, which you submit yourself. Run it again to review it in the panel."];
     case "stopped":
-      return outcome === "existing-account" ? ["done", message] : ["needs-user", message];
+      return outcome === "existing-account" ? ["done", YOLO_MESSAGE["existing-account"]]
+        : outcome === "unrecognized-page" ? ["needs-user", YOLO_MESSAGE["unrecognized-page"]]
+        : ["needs-user", message];
     case "parked":
       return ["needs-user", message];
     case "cancelled":
@@ -465,6 +521,11 @@ function registerIpc(): void {
   ipcMain.handle("sites:run", async (event, siteId: string) => {
     fromSidebar(event);
     await startRun(siteId);
+  });
+  // A sidebar loaded again mid-run (a reload) shows the run's banner and Stop again from this.
+  ipcMain.handle("run:current", (event): RunStatus | null => {
+    fromSidebar(event);
+    return activeRun?.status ?? null;
   });
   ipcMain.on("run:resume", (event) => {
     fromSidebar(event);
@@ -764,6 +825,7 @@ async function testYoloUi(ids: string[]): Promise<void> {
 app.whenReady().then(async () => {
   registerIpc();
   loadTheme();
+  setMenu();
   createWindow();
   const snapshotIndex = process.argv.indexOf("--snapshot");
   if (snapshotIndex !== -1) {

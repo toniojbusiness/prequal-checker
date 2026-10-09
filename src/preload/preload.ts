@@ -6,6 +6,7 @@ const api: Api = {
   saveProfile: (input) => ipcRenderer.invoke("profile:save", input),
   listSites: () => ipcRenderer.invoke("sites:list"),
   runSite: (siteId) => ipcRenderer.invoke("sites:run", siteId),
+  currentRun: () => ipcRenderer.invoke("run:current"),
   resume: () => ipcRenderer.send("run:resume"),
   cancel: () => ipcRenderer.send("run:cancel"),
   onStatus: (callback) => {

@@ -135,6 +135,9 @@ export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly S
   return "I typed the code from your email; send it with the site's button in the panel.";
 }
 
+/** followEmailedLink's message once it has opened the link. */
+export const LINK_OPENED = "Sign-up sent, and the link it emailed you is open in the panel. Finish anything it asks there.";
+
 /**
  * Once a sign-up whose site emails a link (EmailedLink) has been sent: waits for the email in
  * Gmail and opens its link in the panel, only on the declared domain and within the site's
@@ -147,5 +150,5 @@ export async function followEmailedLink(ctx: AdapterContext): Promise<string | n
   if (!("found" in read)) return read.missing ? `Sign-up sent. ${read.missing} Open the link in that email yourself to finish the account.` : null;
   ctx.log("Opening the link from your email");
   await ctx.cdp.goto(read.found);
-  return "Sign-up sent, and the link it emailed you is open in the panel. Finish anything it asks there.";
+  return LINK_OPENED;
 }

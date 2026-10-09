@@ -214,6 +214,8 @@ export interface Api {
   saveProfile(input: ProfileInput): Promise<ProfileView>;
   listSites(): Promise<SiteInfo[]>;
   runSite(siteId: string): Promise<void>;
+  /** The run going on's latest status, or null for none. */
+  currentRun(): Promise<RunStatus | null>;
   resume(): void;
   cancel(): void;
   onStatus(callback: (status: RunStatus) => void): void;

@@ -208,3 +208,24 @@ export async function handOffIfBlocked(ctx: AdapterContext, blockers: readonly S
       : `The site is asking for ${blocker}. Complete it in the panel, then click Continue in the sidebar.`));
   return true;
 }
+
+/** The end of a hand-off that tells the user to click the sidebar's Continue, with whatever comes after it. */
+const CLICK_CONTINUE = /click Continue(?: in the sidebar| here)?(?: once it shows)?(?:, and I'll click "[^"]*")?\.$/;
+
+/**
+ * A hand-off's reason for a YOLO run that parks it (the run ends, and the queue moves on): there
+ * is no Continue to click by the time the user reads it, so the clause that says to click it,
+ * from the last ", then", "; " or ". " before it, gives way to running the site again.
+ */
+export function parkedReason(reason: string): string {
+  const text = reason.trim();
+  const match = CLICK_CONTINUE.exec(text);
+  let kept = text;
+  if (match) {
+    const before = text.slice(0, match.index);
+    const cut = Math.max(before.lastIndexOf(", then "), before.lastIndexOf("; "), before.lastIndexOf(". ") + 1);
+    kept = cut > 0 ? before.slice(0, cut).trimEnd() : "";
+  }
+  if (kept && !/[.!?]$/.test(kept)) kept += ".";
+  return `${kept} Run it again to get back to this step.`.trim();
+}

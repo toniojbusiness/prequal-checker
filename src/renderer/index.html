@@ -9,15 +9,13 @@
   <body>
     <aside class="sidebar">
       <header class="brand">
-        <div>
-          <h1>Prequal Checker</h1>
-          <p>Prequal checks and sign-ups, filled from your profile</p>
-        </div>
+        <h1>Prequal Checker</h1>
         <select class="theme" id="theme" aria-label="Theme" title="Theme">
           <option value="system">System</option>
           <option value="light">Light</option>
           <option value="dark">Dark</option>
         </select>
+        <p>Prequal checks and sign-ups, filled from your profile</p>
       </header>
 
       <section class="card" id="profile-card">
@@ -47,7 +45,7 @@
       <section class="card">
         <div class="card-head">
           <h2>Sites</h2>
-          <button class="link danger" id="stop" type="button" hidden>Stop</button>
+          <button class="link danger" id="stop" type="button" hidden>Stop now</button>
         </div>
         <div class="tabs" role="tablist" aria-label="Kind of site">
           <button class="tab" id="tab-prequal" type="button" role="tab" aria-selected="true" aria-controls="sites">Prequalification</button>
@@ -57,6 +55,7 @@
           <input class="filter" id="site-filter" type="search" placeholder="Filter sites" aria-label="Filter sites" autocomplete="off" />
           <button class="secondary yolo" id="yolo" type="button">YOLO</button>
         </div>
+        <p class="sites-note" id="sites-note" hidden>Add your profile to run sites.</p>
         <div class="banner confirm" id="yolo-confirm" hidden>
           <p id="yolo-confirm-message"></p>
           <div class="banner-actions">
@@ -77,7 +76,10 @@
       </section>
 
       <section class="card log-card">
-        <div class="card-head"><h2>Activity</h2></div>
+        <div class="card-head">
+          <h2>Activity</h2>
+          <button class="link" id="log-more" type="button" hidden>Show all</button>
+        </div>
         <ol id="log" class="log"></ol>
       </section>
     </aside>

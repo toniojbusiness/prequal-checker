@@ -348,8 +348,15 @@ function isBusy(): boolean {
   return [...states.values()].some((s) => s === "running" || s === "needs-user") || !!goingYolo();
 }
 
+/** Why the Run and YOLO buttons are greyed out, or "" while they aren't. */
+function whyNotRun(busy: boolean): string {
+  if (!profile) return "Add your profile to run sites.";
+  return busy ? "A site is running. Wait for it to end, or stop it." : "";
+}
+
 function renderSites(): void {
   const busy = isBusy();
+  const why = whyNotRun(busy);
   for (const tab of ["prequal", "signup"] as const) {
     const count = sites.filter((s) => s.kind === tab).length;
     const button = $(`tab-${tab}`);
@@ -358,8 +365,10 @@ function renderSites(): void {
   }
   const yolo = $("yolo") as HTMLButtonElement;
   const count = sites.filter((s) => s.kind === kind).length;
-  yolo.disabled = busy || !profile || !count;
-  yolo.title = `Run all ${count} ${KIND_NAMES[kind]} one after another`;
+  yolo.disabled = !!why || !count;
+  yolo.title = why || `Run all ${count} ${KIND_NAMES[kind]} one after another`;
+  // Without a profile, the list says why every button is greyed out.
+  $("sites-note").hidden = !!profile;
   const filter = ($("site-filter") as HTMLInputElement).value.trim().toLowerCase();
   const shown = sites.filter((s) => s.kind === kind && s.name.toLowerCase().includes(filter));
   const empty = h("li", { className: "sites-empty", textContent: filter ? "No sites match." : "No sites yet." });
@@ -367,26 +376,34 @@ function renderSites(): void {
     ...(shown.length ? [] : [empty]),
     ...shown.map((site) => {
       const state = states.get(site.id) ?? "idle";
-      const active = state === "running" || state === "needs-user";
-      const label = active ? "Running" : state === "idle" ? "Run" : "Run again";
-      const run = h("button", { className: "secondary", type: "button", textContent: label, disabled: busy || !profile });
-      run.addEventListener("click", async () => {
-        try {
-          await api.runSite(site.id);
-        } catch (err) {
-          addLog(cleanIpcError(err), true);
-        }
-      });
+      let run: HTMLButtonElement;
+      if (state === "needs-user") {
+        // The run waits on the user: its row carries the banner's Continue.
+        run = h("button", { className: "primary", type: "button", textContent: "Continue", title: "Continue the run once you've done what it asks in the panel" });
+        run.addEventListener("click", () => api.resume());
+      } else {
+        const label = state === "running" ? "Running" : state === "idle" ? "Run" : "Run again";
+        run = h("button", { className: "secondary", type: "button", textContent: label, disabled: !!why, title: state === "running" ? "This site is running" : why });
+        run.addEventListener("click", async () => {
+          try {
+            await api.runSite(site.id);
+          } catch (err) {
+            addLog(cleanIpcError(err), true);
+          }
+        });
+      }
       return h(
         "li",
         { className: "site" },
-        h("span", { className: "site-name", textContent: site.name }),
+        h("span", { className: "site-name", textContent: site.name, title: site.name }),
         h("span", { className: `pill ${state}`, textContent: STATE_LABELS[state] }),
         run,
       );
     }),
   );
-  $("stop").hidden = !busy;
+  const stop = $("stop");
+  stop.hidden = !busy;
+  stop.title = goingYolo() ? "Stops this site at once, and ends the YOLO run" : "Stops this site at once";
   renderYolo();
 }
 
@@ -481,6 +498,7 @@ function renderYolo(): void {
   stop.hidden = !going;
   stop.disabled = run.stopping;
   stop.textContent = run.stopping ? "Stopping after this site" : "Stop after this site";
+  stop.title = run.stopping ? "The YOLO run ends once this site's run does" : "Lets this site's run finish, then ends the YOLO run";
   const ended = going ? `Started ${timeOf(run.startedAt)}`
     : run.interrupted ? `Started ${timeOf(run.startedAt)}; the app closed before it ended`
     : `${count("queued") ? "Stopped" : "Finished"} ${timeOf(run.endedAt!)}`;
@@ -489,15 +507,15 @@ function renderYolo(): void {
     .map((state) => `${count(state)} ${state === "needs-user" && count(state) > 1 ? "need you" : YOLO_LABELS[state].toLowerCase()}`);
   $("yolo-summary").textContent = [`${ended}`, ...tally].join(" · ");
 
-  const busy = isBusy();
+  const why = whyNotRun(isBusy());
   const row = (entry: YoloSite) => {
     const time = [entry.startedAt && timeOf(entry.startedAt), durationOf(entry)].filter(Boolean).join(" · ");
     const children: Array<Node | string> = [
-      h("span", { className: "site-name", textContent: entry.name }),
+      h("span", { className: "site-name", textContent: entry.name, title: entry.name }),
       h("span", { className: `pill yolo-${entry.state}`, textContent: YOLO_LABELS[entry.state] }),
     ];
     if (entry.state === "needs-user") {
-      const again = h("button", { className: "secondary", type: "button", textContent: "Run", disabled: busy || !profile });
+      const again = h("button", { className: "secondary", type: "button", textContent: "Run", disabled: !!why, title: why });
       again.addEventListener("click", async () => {
         try {
           await api.runSite(entry.id);
@@ -519,12 +537,25 @@ function renderYolo(): void {
   );
 }
 
+/** The Activity lines shown until "Show all" is clicked (styles.css's .log:not(.all)), and kept at most. */
+const LOG_SHOWN = 8;
+const LOG_KEPT = 500;
+
+/** Newest first, the last few shown whole: no inner scroller cuts a line in half. */
 function addLog(message: string, failed = false): void {
   const log = $("log");
   log.querySelector(".log-empty")?.remove();
   const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  log.append(h("li", { className: failed ? "failed" : "" }, h("time", { textContent: time }), h("span", { textContent: message })));
-  log.lastElementChild?.scrollIntoView({ block: "nearest" });
+  log.prepend(h("li", { className: failed ? "failed" : "" }, h("time", { textContent: time }), h("span", { textContent: message })));
+  while (log.childElementCount > LOG_KEPT) log.lastElementChild!.remove();
+  renderLogMore();
+}
+
+function renderLogMore(): void {
+  const log = $("log");
+  const more = $("log-more");
+  more.hidden = log.childElementCount <= LOG_SHOWN;
+  more.textContent = log.classList.contains("all") ? "Show fewer" : `Show all ${log.childElementCount}`;
 }
 
 function onStatus(status: RunStatus): void {
@@ -562,12 +593,19 @@ async function init(): Promise<void> {
   const theme = $("theme") as HTMLSelectElement;
   theme.addEventListener("change", () => void api.setTheme(theme.value as Theme));
   $("log").append(h("li", { className: "log-empty", textContent: "Nothing yet." }));
+  $("log-more").addEventListener("click", () => {
+    $("log").classList.toggle("all");
+    renderLogMore();
+  });
   api.onStatus(onStatus);
   api.onYolo(onYolo);
   initGmail(api, h, $("gmail-card"), cleanIpcError);
-  [profile, sites, yoloRuns, theme.value] = await Promise.all([api.getProfile(), api.listSites(), api.lastYoloRuns(), api.getTheme()]);
+  let current: RunStatus | null;
+  [profile, sites, yoloRuns, theme.value, current] = await Promise.all([api.getProfile(), api.listSites(), api.lastYoloRuns(), api.getTheme(), api.currentRun()]);
   renderSummary();
-  renderSites();
+  // A run going on as the sidebar loads (it was reloaded): its banner and Stop show again.
+  if (current) onStatus(current);
+  else renderSites();
 }
 
 void init();
