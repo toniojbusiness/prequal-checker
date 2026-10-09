@@ -46,7 +46,7 @@ export function pvhSignup(id: string, name: string, origin: string, domain: stri
         form,
         maxSteps: 2,
         // Attentive's pop-up can open after the first look.
-        beforePage: (ctx) => closeOfferPopup(ctx, 1000),
+        beforePage: async (ctx) => void (await closeOfferPopup(ctx, 1000)),
       });
     },
   };

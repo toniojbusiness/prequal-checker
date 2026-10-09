@@ -1296,6 +1296,20 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.created"), 1);
   });
 
+  await check("closes Attentive's text-offers frame that opens partway through a form and takes the focus, then answers again (Aeropostale)", async () => {
+    // The frame opens once the first box is typed into.
+    const frame = `<script>let opened = false; fn.addEventListener("input", () => { if (opened) return; opened = true;
+        document.body.insertAdjacentHTML("beforeend", '<iframe id="attentive_creative" style="position:fixed;inset:0;width:100%;height:100%;border:0" srcdoc="<input id=phone><script>addEventListener(\\'keydown\\', (e) => e.key === \\'Escape\\' && parent.postMessage(\\'close\\', \\'*\\'))<\\/script>"></iframe>');
+        const f = document.getElementById("attentive_creative"); f.addEventListener("load", () => f.contentWindow.phone.focus()); });
+      addEventListener("message", () => document.getElementById("attentive_creative").remove());</script>`;
+    await cdp.goto("data:text/html," + encodeURIComponent(`${SIGNUP_FORM}${frame}`));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.created"), 1);
+  });
+
   await check("leaves a sign-up dialog over the page's own boxes open (Costa)", async () => {
     // The page's search box sits under the dialog, which has a cross of its own.
     const form = SIGNUP_FORM.replace('<form', '<div id="dialog" style="position:fixed;inset:0;background:#fff;overflow:auto"><button aria-label="Close" onclick="dialog.remove()">X</button><form').replace("</form>", "</form></div>");

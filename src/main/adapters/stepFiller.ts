@@ -1468,6 +1468,14 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
         // A page that fights one answer (e.g. a covered control) shouldn't end the run.
         if (err instanceof DOMException && err.name === "AbortError") throw err;
         ctx.log(`${redact(fieldName(field))}: ${err instanceof Error ? err.message : String(err)}`);
+        // Attentive's offer frame can open partway through the page, over it, and take the focus
+        // (Aeropostale's): closed, where it shows, and the answer given once more.
+        if (err instanceof Error && /keyboard focus|off screen or covered/.test(err.message) && (await closeOfferPopup(ctx, 0))) {
+          ok = await applyAnswer(ctx, field, scan.fields, answer).catch((again) => {
+            if (again instanceof DOMException && again.name === "AbortError") throw again;
+            return false;
+          });
+        }
       }
       if (ok) {
         filled++;
