@@ -1,4 +1,4 @@
-import { JOB_CATEGORIES, type Api, type ProfileInput, type ProfileView, type RunState, type RunStatus, type SavedAnswer, type SiteInfo } from "../shared/types";
+import { JOB_CATEGORIES, type Api, type ProfileInput, type ProfileView, type RunState, type RunStatus, type SavedAnswer, type SiteInfo, type YoloPlan, type YoloRun, type YoloSite, type YoloState } from "../shared/types";
 
 declare global {
   interface Window {
@@ -12,6 +12,7 @@ const STATE_LABELS: Record<RunState, string> = {
   idle: "Not run",
   running: "Running",
   "needs-user": "Needs you",
+  parked: "Needs you",
   "ready-to-submit": "Ready to submit",
   results: "Results shown",
   submitted: "Submitted",
@@ -339,7 +340,7 @@ const states = new Map<string, RunState>();
 let kind: SiteInfo["kind"] = "prequal";
 
 function isBusy(): boolean {
-  return [...states.values()].some((s) => s === "running" || s === "needs-user");
+  return [...states.values()].some((s) => s === "running" || s === "needs-user") || !!goingYolo();
 }
 
 function renderSites(): void {
@@ -350,6 +351,10 @@ function renderSites(): void {
     button.setAttribute("aria-selected", String(tab === kind));
     button.replaceChildren(tab === "prequal" ? "Prequalification" : "Sign-ups", h("span", { className: "tab-count", textContent: String(count) }));
   }
+  const yolo = $("yolo") as HTMLButtonElement;
+  const count = sites.filter((s) => s.kind === kind).length;
+  yolo.disabled = busy || !profile || !count;
+  yolo.title = `Run all ${count} ${KIND_NAMES[kind]} one after another`;
   const filter = ($("site-filter") as HTMLInputElement).value.trim().toLowerCase();
   const shown = sites.filter((s) => s.kind === kind && s.name.toLowerCase().includes(filter));
   const empty = h("li", { className: "sites-empty", textContent: filter ? "No sites match." : "No sites yet." });
@@ -377,6 +382,136 @@ function renderSites(): void {
     }),
   );
   $("stop").hidden = !busy;
+  renderYolo();
+}
+
+// YOLO runs: every site in a section, one after another
+
+const KIND_NAMES: Record<SiteInfo["kind"], string> = { prequal: "prequalifications", signup: "sign-ups" };
+
+const YOLO_LABELS: Record<YoloState, string> = {
+  queued: "Queued",
+  running: "Running",
+  done: "Done",
+  "needs-user": "Needs you",
+  failed: "Failed",
+  stopped: "Stopped",
+};
+
+/** The latest YOLO run of each section, as main last sent it. */
+let yoloRuns: Partial<Record<SiteInfo["kind"], YoloRun>> = {};
+/** The plan the confirmation shows, until it's started or cancelled. */
+let plan: YoloPlan | null = null;
+
+function goingYolo(): YoloRun | undefined {
+  return Object.values(yoloRuns).find((run) => !run.endedAt && !run.interrupted);
+}
+
+async function confirmYolo(): Promise<void> {
+  try {
+    plan = await api.planYolo(kind);
+  } catch (err) {
+    addLog(cleanIpcError(err), true);
+    return;
+  }
+  const { count, test } = plan;
+  const what = `${count} ${count === 1 ? KIND_NAMES[plan.kind].slice(0, -1) : KIND_NAMES[plan.kind]}`;
+  const parts = plan.kind === "signup"
+    ? [
+        `Run all ${what} one after another? Each creates a real account with your saved profile and account password.`,
+        ...(profile?.hasAccountPassword ? [] : ["You have no account password saved, so most will need you."]),
+      ]
+    : [`Run all ${what} one after another? Each is filled up to its final step and never submitted.`];
+  parts.push("A site that needs you is set aside under Needs you, with why, and the next one starts.");
+  const message = $("yolo-confirm-message");
+  message.replaceChildren(parts.join(" "));
+  if (test) message.append(h("strong", { className: "test-note", textContent: "Test mode: every run stops before its final button, so nothing is created." }));
+  $("yolo-go").textContent = `Run all ${count}`;
+  $("yolo-confirm").hidden = false;
+}
+
+function closeConfirm(): void {
+  plan = null;
+  $("yolo-confirm").hidden = true;
+}
+
+async function startYolo(): Promise<void> {
+  if (!plan) return;
+  const { kind: planned, count } = plan;
+  closeConfirm();
+  try {
+    await api.startYolo(planned, count);
+  } catch (err) {
+    addLog(cleanIpcError(err), true);
+  }
+}
+
+function onYolo(run: YoloRun): void {
+  yoloRuns[run.kind] = run;
+  renderSites();
+}
+
+/** "3:04 PM", or "Oct 8, 3:04 PM" on another day. */
+function timeOf(iso: string): string {
+  const date = new Date(iso);
+  const time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+}
+
+function durationOf(entry: YoloSite): string {
+  if (!entry.startedAt || !entry.endedAt) return "";
+  const seconds = Math.round((Date.parse(entry.endedAt) - Date.parse(entry.startedAt)) / 1000);
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+/** The YOLO run going on, or else the current section's last one. */
+function renderYolo(): void {
+  const run = goingYolo() ?? yoloRuns[kind];
+  $("yolo-card").hidden = !run;
+  if (!run) return;
+  const going = !run.endedAt && !run.interrupted;
+  const count = (state: YoloState) => run.sites.filter((s) => s.state === state).length;
+  $("yolo-title").textContent = `YOLO · ${run.kind === "prequal" ? "Prequalification" : "Sign-ups"}${run.test ? " · test" : ""}`;
+  const stop = $("yolo-stop") as HTMLButtonElement;
+  stop.hidden = !going;
+  stop.disabled = run.stopping;
+  stop.textContent = run.stopping ? "Stopping after this site" : "Stop after this site";
+  const ended = going ? `Started ${timeOf(run.startedAt)}`
+    : run.interrupted ? `Started ${timeOf(run.startedAt)}; the app closed before it ended`
+    : `${count("queued") ? "Stopped" : "Finished"} ${timeOf(run.endedAt!)}`;
+  const tally = (["running", "done", "needs-user", "failed", "stopped", "queued"] as const)
+    .filter((state) => count(state))
+    .map((state) => `${count(state)} ${state === "needs-user" && count(state) > 1 ? "need you" : YOLO_LABELS[state].toLowerCase()}`);
+  $("yolo-summary").textContent = [`${ended}`, ...tally].join(" · ");
+
+  const busy = isBusy();
+  const row = (entry: YoloSite) => {
+    const time = [entry.startedAt && timeOf(entry.startedAt), durationOf(entry)].filter(Boolean).join(" · ");
+    const children: Array<Node | string> = [
+      h("span", { className: "site-name", textContent: entry.name }),
+      h("span", { className: `pill yolo-${entry.state}`, textContent: YOLO_LABELS[entry.state] }),
+    ];
+    if (entry.state === "needs-user") {
+      const again = h("button", { className: "secondary", type: "button", textContent: "Run", disabled: busy || !profile });
+      again.addEventListener("click", async () => {
+        try {
+          await api.runSite(entry.id);
+        } catch (err) {
+          addLog(cleanIpcError(err), true);
+        }
+      });
+      children.push(again);
+    }
+    if (entry.reason || time) children.push(h("p", { className: "yolo-reason" }, ...(time ? [h("time", { textContent: time })] : []), entry.reason));
+    return h("li", { className: entry.state === "needs-user" ? "yolo-site with-action" : "yolo-site" }, ...children);
+  };
+  // Sites that need you are set aside at the top; the rest keep their place in the queue.
+  const needsYou = run.sites.filter((s) => s.state === "needs-user");
+  const rest = run.sites.filter((s) => s.state !== "needs-user");
+  $("yolo-sites").replaceChildren(
+    ...(needsYou.length ? [h("h3", { className: "yolo-group", textContent: `Needs you (${needsYou.length})` }), h("ol", { className: "yolo-list" }, ...needsYou.map(row))] : []),
+    ...(rest.length ? [h("h3", { className: "yolo-group", textContent: needsYou.length ? "The rest" : "Sites" }), h("ol", { className: "yolo-list" }, ...rest.map(row))] : []),
+  );
 }
 
 function addLog(message: string, failed = false): void {
@@ -407,8 +542,13 @@ async function init(): Promise<void> {
   $("profile-edit").addEventListener("click", openForm);
   $("handoff-continue").addEventListener("click", () => api.resume());
   $("stop").addEventListener("click", () => api.cancel());
+  $("yolo").addEventListener("click", () => void confirmYolo());
+  $("yolo-cancel").addEventListener("click", closeConfirm);
+  $("yolo-go").addEventListener("click", () => void startYolo());
+  $("yolo-stop").addEventListener("click", () => api.stopYolo());
   for (const tab of ["prequal", "signup"] as const) {
     $(`tab-${tab}`).addEventListener("click", () => {
+      if (tab !== kind) closeConfirm();
       kind = tab;
       renderSites();
     });
@@ -416,7 +556,8 @@ async function init(): Promise<void> {
   $("site-filter").addEventListener("input", renderSites);
   $("log").append(h("li", { className: "log-empty", textContent: "Nothing yet." }));
   api.onStatus(onStatus);
-  [profile, sites] = await Promise.all([api.getProfile(), api.listSites()]);
+  api.onYolo(onYolo);
+  [profile, sites, yoloRuns] = await Promise.all([api.getProfile(), api.listSites(), api.lastYoloRuns()]);
   renderSummary();
   renderSites();
 }

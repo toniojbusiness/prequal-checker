@@ -136,7 +136,8 @@ export interface SiteInfo {
   kind: "prequal" | "signup";
 }
 
-export type RunState = "idle" | "running" | "needs-user" | "ready-to-submit" | "results" | "submitted" | "stopped" | "failed" | "cancelled";
+/** "parked": a YOLO run's site ended at a step that needs the user, and the queue moved on. */
+export type RunState = "idle" | "running" | "needs-user" | "parked" | "ready-to-submit" | "results" | "submitted" | "stopped" | "failed" | "cancelled";
 
 export interface RunStatus {
   siteId: string;
@@ -149,6 +150,45 @@ export function answerKey(question: string): string {
   return question.toLowerCase().replace(/\(optional\)|\brequired\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
 }
 
+/** A site's place in a YOLO run. */
+export type YoloState = "queued" | "running" | "done" | "needs-user" | "failed" | "stopped";
+
+export interface YoloSite {
+  id: string;
+  name: string;
+  state: YoloState;
+  /** Why it ended as it did: the run's last message, profile values redacted. */
+  reason: string;
+  /** ISO times. */
+  startedAt?: string;
+  endedAt?: string;
+}
+
+/**
+ * A YOLO run: every site in one section run one after another. Saved after every change, so
+ * it survives closing the app. It holds no profile values.
+ */
+export interface YoloRun {
+  kind: SiteInfo["kind"];
+  /** Started with --test-yolo: every run was a test run, and nothing was created. */
+  test: boolean;
+  startedAt: string;
+  /** Unset while the run goes on. */
+  endedAt?: string;
+  /** Stop was clicked: the queue ends after the current site. */
+  stopping: boolean;
+  /** The app closed before the run ended. */
+  interrupted?: boolean;
+  sites: YoloSite[];
+}
+
+/** What a YOLO run of a section would do, for its confirmation. */
+export interface YoloPlan {
+  kind: SiteInfo["kind"];
+  count: number;
+  test: boolean;
+}
+
 export interface Api {
   getProfile(): Promise<ProfileView | null>;
   saveProfile(input: ProfileInput): Promise<ProfileView>;
@@ -157,4 +197,12 @@ export interface Api {
   resume(): void;
   cancel(): void;
   onStatus(callback: (status: RunStatus) => void): void;
+  planYolo(kind: SiteInfo["kind"]): Promise<YoloPlan>;
+  /** Starts the confirmed plan; `count` must still match it. */
+  startYolo(kind: SiteInfo["kind"], count: number): Promise<void>;
+  /** Ends the YOLO run after the current site. */
+  stopYolo(): void;
+  /** The latest YOLO run of each section, saved or going on. */
+  lastYoloRuns(): Promise<Partial<Record<SiteInfo["kind"], YoloRun>>>;
+  onYolo(callback: (run: YoloRun) => void): void;
 }

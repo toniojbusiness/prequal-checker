@@ -1,9 +1,9 @@
 import { started } from "./startup";
 import { app, BrowserWindow, ipcMain, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { SIDEBAR_WIDTH, type Profile, type ProfileInput, type RunState } from "../shared/types";
+import { SIDEBAR_WIDTH, type Profile, type ProfileInput, type RunState, type SiteInfo, type YoloPlan, type YoloRun, type YoloState } from "../shared/types";
 import { adapters, findAdapter, isAllowedUrl } from "./adapters";
 import { handOffIfBlocked, requireSoftPullDisclosure } from "./adapters/guards";
 import type { Adapter, AdapterContext } from "./adapters/types";
@@ -29,6 +29,22 @@ const timeLimitMs = (() => {
   if (!(seconds > 0)) throw new Error(`--time-limit takes a number of seconds, not "${value}"`);
   return seconds * 1000;
 })();
+
+/**
+ * In `--test-run` mode a hand-off ends the run instead of waiting, so problems are
+ * reported rather than left for a person; status lines also go to stdout.
+ */
+const testRun = process.argv.includes("--test-run");
+
+/**
+ * `--test-yolo <site>[,<site>...] [--shots <dir>] [--stop-after <n>]`: a YOLO run of just these
+ * sites, all of one kind, clicked through the sidebar as a user would (see testYoloUi). Every
+ * run in it is a test run: a sign-up stops on its create button, so no account is made.
+ */
+const testYoloIds = option("--test-yolo")?.split(",").filter(Boolean);
+
+/** Runs that never submit or create anything, and print their status lines. */
+const trial = testRun || testYoloIds !== undefined;
 
 // Snapshot mode must never see or overwrite the real profile.
 if (process.argv.includes("--snapshot")) {
@@ -56,6 +72,10 @@ let site: WebContentsView;
 /** The site whose domains the panel may currently navigate within. */
 let currentAdapter: Pick<Adapter, "allowedDomains"> | null = null;
 let activeRun: { controller: AbortController; resume: (() => void) | null } | null = null;
+/** The YOLO run going on, if any. */
+let yolo: YoloRun | null = null;
+/** Ends once that YOLO run has. */
+let yoloDone: Promise<void> | null = null;
 
 function createWindow(): void {
   sidebar = new BrowserWindow({
@@ -106,7 +126,7 @@ function layout(): void {
 }
 
 function sendStatus(siteId: string, state: RunState, message: string): void {
-  if (testRun) console.log(`TEST ${siteId} ${state}: ${message}`);
+  if (trial) console.log(`TEST ${siteId} ${state}: ${message}`);
   sidebar.webContents.send("run:status", { siteId, state, message });
 }
 
@@ -126,41 +146,43 @@ const OUTCOME_MESSAGE: Record<FillOutcome, string> = {
   "existing-account": "This email already has an account here, so there is nothing to create. Sign in in the panel if you want to.",
 };
 
-/** Validates up front so the caller sees setup errors; progress then streams as status events. */
-async function startRun(siteId: string): Promise<void> {
-  if (activeRun) throw new Error("A site is already running");
-  const adapter = findAdapter(siteId);
+/** The saved profile, checked for a run. */
+async function profileForRun(): Promise<Profile> {
   const stored = await loadProfile();
   if (!stored) throw new Error("Save your profile before running a site");
-  let profile: Profile;
   try {
-    profile = validateProfile(stored);
+    return validateProfile(stored);
   } catch (err) {
     const problems = err instanceof Error ? err.message.replace(/^Profile not saved: /, "") : String(err);
     throw new Error(`Your profile needs updating before this run (click Edit): ${problems}`);
   }
-  void runSite(adapter, profile);
 }
 
-/**
- * In `--test-run` mode a hand-off ends the run instead of waiting, so problems are
- * reported rather than left for a person; status lines also go to stdout.
- */
-const testRun = process.argv.includes("--test-run");
+function yoloGoing(): boolean {
+  return !!yolo && !yolo.endedAt;
+}
+
+/** Validates up front so the caller sees setup errors; progress then streams as status events. */
+async function startRun(siteId: string): Promise<void> {
+  if (activeRun || yoloGoing()) throw new Error("A site is already running");
+  const adapter = findAdapter(siteId);
+  void runSite(adapter, await profileForRun());
+}
 
 /**
  * Starts the time limit (--time-limit) on a run: once it passes, `controller` is aborted and the
  * page's loading stopped. A run that still hasn't ended 15 s later (a page script that never
- * returns) ends the app with exit code 1. Call `stop` when the run ends.
+ * returns) ends the app with exit code 1, unless `quitIfStuck` is false. Call `stop` when the
+ * run ends.
  */
-function startTimeLimit(controller: AbortController): { stop(): void; passed(): boolean } {
+function startTimeLimit(controller: AbortController, quitIfStuck = true): { stop(): void; passed(): boolean } {
   let passed = false;
   let backstop: NodeJS.Timeout | undefined;
   const timer = setTimeout(() => {
     passed = true;
     controller.abort(new DOMException(`Stopped at the ${timeLimitMs / 1000} s time limit (--time-limit)`, "AbortError"));
     site.webContents.stop();
-    backstop = setTimeout(() => {
+    if (quitIfStuck) backstop = setTimeout(() => {
       console.error(`The run didn't stop at its ${timeLimitMs / 1000} s time limit; quitting`);
       app.exit(1);
     }, 15_000);
@@ -187,22 +209,40 @@ const SITE_COMPLAINTS = `(() => {
   return { invalid: [...new Set(invalid)], errors: [...new Set(errors)].slice(0, 12) };
 })()`;
 
-async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
+/** How a run ended: its last status, and the form's outcome if it got that far. */
+interface RunResult {
+  state: RunState;
+  message: string;
+  outcome?: FillOutcome;
+}
+
+/** A parked run's hand-off: the run ends there rather than waiting for the user. */
+class Parked extends Error {}
+
+/**
+ * Runs one site. With `park` (a YOLO run), a hand-off ends the run as "parked" instead of
+ * waiting for the user, and the run stops at its time limit, so neither holds up the queue.
+ */
+async function runSite(adapter: Adapter, profile: Profile, park = false): Promise<RunResult> {
   const siteId = adapter.id;
   const run: NonNullable<typeof activeRun> = { controller: new AbortController(), resume: null };
   const { signal } = run.controller;
-  const limit = testRun ? startTimeLimit(run.controller) : null;
+  const limit = trial || park ? startTimeLimit(run.controller, trial) : null;
   activeRun = run;
   currentAdapter = adapter;
   site.setVisible(true);
   const cdp = new Cdp(site.webContents, signal, (url) => isAllowedUrl(adapter, url));
-  const status = (state: RunState, message: string) => sendStatus(siteId, state, message);
+  let result: RunResult = { state: "failed", message: "The run ended without a status" };
+  const status = (state: RunState, message: string) => {
+    result = { state, message };
+    sendStatus(siteId, state, message);
+  };
   const shapesDir = path.join(app.getPath("userData"), "page-shapes", siteId, new Date().toISOString().replace(/[:.]/g, "-"));
   const ctx: AdapterContext = {
     cdp,
     profile,
     // A test run stops on a sign-up's create button rather than making the account.
-    allowSubmit: adapter.kind === "signup" && !testRun,
+    allowSubmit: adapter.kind === "signup" && !trial,
     saveAnswer: async (question, answer) => {
       await rememberAnswer(question, answer);
       status("running", `Saved your answer to "${question}" to your profile`);
@@ -210,6 +250,11 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
     captchaAtSubmit: !!adapter.captchaAtSubmit,
     log: (message) => status("running", message),
     handOff: async (reason) => {
+      // Aborting too ends the run even where a site's own code catches the error.
+      if (park) {
+        run.controller.abort(new Parked(reason));
+        throw signal.reason;
+      }
       status("needs-user", reason);
       if (testRun) throw new Error(`Needs you: ${reason}`);
       await new Promise<void>((resolve, reject) => {
@@ -237,13 +282,16 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
     await handOffIfBlocked(ctx);
     await requireSoftPullDisclosure(cdp, adapter);
     const outcome = await adapter.fill(ctx);
+    signal.throwIfAborted();
     // A sign-up reaches its final step only in a test run, which stops on the create button.
     const message = adapter.kind === "signup" && outcome === "final-step"
       ? "Sign-up form filled; this test run stopped on the create button. A real run creates the account."
       : OUTCOME_MESSAGE[outcome];
     status(OUTCOME_STATE[outcome], message);
+    result.outcome = outcome;
   } catch (err) {
-    if (limit?.passed()) status("failed", (signal.reason as Error).message);
+    if (signal.reason instanceof Parked) status("parked", signal.reason.message);
+    else if (limit?.passed()) status("failed", (signal.reason as Error).message);
     else if (signal.aborted) status("cancelled", "Stopped");
     else status("failed", err instanceof Error ? err.message : String(err));
   } finally {
@@ -255,6 +303,133 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
     limit?.stop();
     activeRun = null;
   }
+  return result;
+}
+
+// YOLO runs
+
+function isKind(kind: unknown): kind is SiteInfo["kind"] {
+  return kind === "prequal" || kind === "signup";
+}
+
+/** A section's sites in list order: those a YOLO run of it takes. */
+function yoloSites(kind: SiteInfo["kind"]): Adapter[] {
+  return adapters.filter((a) => (a.kind ?? "prequal") === kind && (!testYoloIds || testYoloIds.includes(a.id)));
+}
+
+function yoloFile(run: YoloRun): string {
+  return path.join(app.getPath("userData"), "yolo-runs", `${run.startedAt.replace(/[:.]/g, "-")}-${run.kind}.json`);
+}
+
+/** Saves the run, so its summary survives closing the app, and shows it in the sidebar. */
+function publishYolo(run: YoloRun): void {
+  try {
+    mkdirSync(path.dirname(yoloFile(run)), { recursive: true });
+    writeFileSync(yoloFile(run), JSON.stringify(run, null, 2));
+  } catch (err) {
+    console.error("Could not save the YOLO run's summary", err);
+  }
+  sidebar.webContents.send("yolo:status", run);
+}
+
+/** The latest YOLO run of each section: the one going on, or the last saved. */
+function lastYoloRuns(): Partial<Record<SiteInfo["kind"], YoloRun>> {
+  const dir = path.join(app.getPath("userData"), "yolo-runs");
+  const latest: Partial<Record<SiteInfo["kind"], YoloRun>> = {};
+  const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")).sort() : [];
+  for (const file of files) {
+    try {
+      const run = JSON.parse(readFileSync(path.join(dir, file), "utf8")) as YoloRun;
+      if (isKind(run.kind) && Array.isArray(run.sites)) latest[run.kind] = run;
+    } catch (err) {
+      console.error(`Could not read the YOLO summary ${file}`, err);
+    }
+  }
+  for (const run of Object.values(latest)) {
+    // A saved run that never ended was cut short by the app closing.
+    if (run === yolo || run.endedAt) continue;
+    run.interrupted = true;
+    for (const entry of run.sites) {
+      if (entry.state !== "running") continue;
+      entry.state = "stopped";
+      entry.reason = "The app closed during this site's run.";
+    }
+  }
+  if (yolo) latest[yolo.kind] = yolo;
+  return latest;
+}
+
+/** Where a site's run leaves it in a YOLO run, and why. */
+function yoloOutcome(adapter: Adapter, { state, message, outcome }: RunResult): [YoloState, string] {
+  switch (state) {
+    case "submitted":
+    case "results":
+      return ["done", message];
+    case "ready-to-submit":
+      // A sign-up stops on its create button only in a test run; a prequalification always does.
+      return adapter.kind === "signup"
+        ? ["done", message]
+        : ["needs-user", "Filled up to its final step, which you submit yourself. Run it again to review it in the panel."];
+    case "stopped":
+      return outcome === "existing-account" ? ["done", message] : ["needs-user", message];
+    case "parked":
+      return ["needs-user", message];
+    case "cancelled":
+      return ["stopped", message];
+    default:
+      return ["failed", message];
+  }
+}
+
+/** Validates up front, like startRun; the queue then runs on, reported as yolo:status events. */
+async function startYolo(kind: SiteInfo["kind"], count: number): Promise<void> {
+  if (activeRun || yoloGoing()) throw new Error("A site is already running");
+  const queue = yoloSites(kind);
+  if (queue.length !== count) throw new Error("The list of sites changed. Click YOLO again.");
+  await profileForRun();
+  const run: YoloRun = {
+    kind,
+    test: trial,
+    startedAt: new Date().toISOString(),
+    stopping: false,
+    sites: queue.map(({ id, name }) => ({ id, name, state: "queued", reason: "" })),
+  };
+  yolo = run;
+  publishYolo(run);
+  yoloDone = runYolo(run, queue);
+}
+
+/** Runs the queue one site at a time, in list order, until it ends or Stop is clicked. */
+async function runYolo(run: YoloRun, queue: Adapter[]): Promise<void> {
+  for (const [index, adapter] of queue.entries()) {
+    if (run.stopping) break;
+    const entry = run.sites[index]!;
+    entry.state = "running";
+    entry.startedAt = new Date().toISOString();
+    publishYolo(run);
+    try {
+      // Read for each site, as the profile can change while the queue runs.
+      const profile = await profileForRun();
+      const redact = redactor(profile);
+      const [state, reason] = yoloOutcome(adapter, await runSite(adapter, profile, true));
+      entry.state = state;
+      entry.reason = redact(reason.trim()).replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "<email>");
+    } catch (err) {
+      entry.state = "failed";
+      entry.reason = err instanceof Error ? err.message : String(err);
+    }
+    entry.endedAt = new Date().toISOString();
+    if (trial) console.log(`YOLO ${adapter.id} ${entry.state}: ${entry.reason}`);
+    publishYolo(run);
+  }
+  run.endedAt = new Date().toISOString();
+  publishYolo(run);
+}
+
+function stopYolo(): void {
+  if (!yolo || !yoloGoing() || yolo.stopping) return;
+  yolo.stopping = true;
+  publishYolo(yolo);
 }
 
 /** Only the sidebar's own page may call the privileged IPC handlers. */
@@ -286,9 +461,29 @@ function registerIpc(): void {
   });
   ipcMain.on("run:cancel", (event) => {
     fromSidebar(event);
+    // Stopping a YOLO run's site stops the queue too.
+    stopYolo();
     if (!activeRun) return;
     activeRun.controller.abort(new Error("Cancelled"));
     site.webContents.stop();
+  });
+  ipcMain.handle("yolo:plan", (event, kind: unknown): YoloPlan => {
+    fromSidebar(event);
+    if (!isKind(kind)) throw new Error(`Unknown kind of site "${kind}"`);
+    return { kind, count: yoloSites(kind).length, test: trial };
+  });
+  ipcMain.handle("yolo:start", async (event, kind: unknown, count: unknown) => {
+    fromSidebar(event);
+    if (!isKind(kind) || typeof count !== "number") throw new Error("Bad YOLO request");
+    await startYolo(kind, count);
+  });
+  ipcMain.on("yolo:stop", (event) => {
+    fromSidebar(event);
+    stopYolo();
+  });
+  ipcMain.handle("yolo:last", (event) => {
+    fromSidebar(event);
+    return lastYoloRuns();
   });
 }
 
@@ -420,12 +615,80 @@ async function snapshotUi(dir: string): Promise<void> {
   console.log(`SNAPSHOTS ${dir}`);
 }
 
+/**
+ * `--test-yolo`: runs a YOLO run of the named sites through the sidebar, as a user would: opens
+ * their section, clicks YOLO, then the confirmation's start button, and waits for the queue to
+ * end. `--stop-after <n>` clicks Stop while the n-th site runs. `--shots <dir>` saves sidebar
+ * screenshots of the section, the confirmation, the queue running and its summary.
+ */
+async function testYoloUi(ids: string[]): Promise<void> {
+  const kinds = new Set(ids.map((id) => findAdapter(id).kind ?? "prequal"));
+  if (kinds.size !== 1) throw new Error("--test-yolo takes sites of one kind");
+  const [kind] = kinds;
+  const stopAfter = Number(option("--stop-after") ?? 0);
+  const dir = option("--shots");
+  const ui = sidebar.webContents;
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const js = (code: string) => ui.executeJavaScript(code);
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const shot = async (name: string, selector?: string) => {
+    if (!dir) return;
+    if (selector) await js(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: "nearest" })`);
+    await sleep(400);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, `${name}.png`), (await ui.capturePage()).toPNG());
+  };
+  await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
+  // The sidebar lists the sites once it has them from main.
+  while (!(await js(`!!document.querySelector("#sites .site")`))) await sleep(100);
+  await click("#tab-prequal");
+  await shot("1-prequal-section");
+  await click(`#tab-${kind}`);
+  await shot(`1-${kind}-section`);
+  await click("#yolo");
+  while (!(await js(`!document.getElementById("yolo-confirm").hidden`))) await sleep(100);
+  console.log(`YOLO CONFIRM ${await js(`document.getElementById("yolo-confirm-message").innerText`)}`);
+  await shot("2-confirm");
+  await click("#yolo-go");
+  for (let waited = 0; !yoloDone; waited += 100) {
+    if (waited > 10_000) throw new Error(`The YOLO run didn't start: ${await js(`document.querySelector("#log li:last-child")?.innerText`)}`);
+    await sleep(100);
+  }
+  let shotRunning = false;
+  while (yoloGoing()) {
+    const running = yolo!.sites.findIndex((s) => s.state === "running");
+    if (running + 1 === stopAfter && !yolo!.stopping) {
+      await click("#yolo-stop");
+      await shot("3-stopping", "#yolo-card");
+    }
+    if (running === 1 && !shotRunning) {
+      shotRunning = true;
+      await shot("3-running", "#yolo-card");
+    }
+    await sleep(250);
+  }
+  await yoloDone;
+  await shot("4-summary", "#yolo-card");
+  console.log(`YOLO SUMMARY ${yoloFile(yolo!)}`);
+}
+
 app.whenReady().then(async () => {
   registerIpc();
   createWindow();
   const snapshotIndex = process.argv.indexOf("--snapshot");
   if (snapshotIndex !== -1) {
     await snapshotUi(process.argv[snapshotIndex + 1] ?? path.join(app.getPath("temp"), "prequal-snapshots"));
+    app.quit();
+    return;
+  }
+  if (testYoloIds) {
+    try {
+      await testYoloUi(testYoloIds);
+    } catch (err) {
+      console.error(err);
+      app.exit(1);
+      return;
+    }
     app.quit();
     return;
   }

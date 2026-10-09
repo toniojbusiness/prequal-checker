@@ -38,8 +38,27 @@
           <button class="tab" id="tab-prequal" type="button" role="tab" aria-selected="true" aria-controls="sites">Prequalification</button>
           <button class="tab" id="tab-signup" type="button" role="tab" aria-selected="false" aria-controls="sites">Sign-ups</button>
         </div>
-        <input class="filter" id="site-filter" type="search" placeholder="Filter sites" aria-label="Filter sites" autocomplete="off" />
+        <div class="site-tools">
+          <input class="filter" id="site-filter" type="search" placeholder="Filter sites" aria-label="Filter sites" autocomplete="off" />
+          <button class="secondary yolo" id="yolo" type="button">YOLO</button>
+        </div>
+        <div class="banner confirm" id="yolo-confirm" hidden>
+          <p id="yolo-confirm-message"></p>
+          <div class="banner-actions">
+            <button class="secondary" id="yolo-cancel" type="button">Cancel</button>
+            <button class="primary" id="yolo-go" type="button">Start</button>
+          </div>
+        </div>
         <ul id="sites" class="sites" role="tabpanel"></ul>
+      </section>
+
+      <section class="card" id="yolo-card" hidden>
+        <div class="card-head">
+          <h2 id="yolo-title">YOLO</h2>
+          <button class="link danger" id="yolo-stop" type="button" hidden>Stop after this site</button>
+        </div>
+        <p class="yolo-summary" id="yolo-summary"></p>
+        <div id="yolo-sites" class="yolo-sites"></div>
       </section>
 
       <section class="card log-card">
