@@ -626,10 +626,11 @@ export const QUESTIONS: Question[] = [
   // number is a US one, so +1, named as the US or alone. Not Canada's or another +1 country's.
   {
     id: "phoneCountryCode",
-    ask: [/country.?code/, /calling code/, /dial(l?ing)? code/],
+    ask: [/country.?code/, /country\/region code/, /calling code/, /dial(l?ing)? code/],
     controls: CHOICE,
     answer: () => choice({
-      test: (o) => /\+\s?1(?![\d-])/.test(o) && !/[a-z]{2,}/i.test(o.replace(/\b(us|usa|u\.s\.(a\.)?|united states( of america)?)\b/gi, "")),
+      // "+1", or a bare 1 in brackets (Delta's "United States (1)").
+      test: (o) => (/\+\s?1(?![\d-])/.test(o) || /\(\s?1\s?\)/.test(o)) && !/[a-z]{2,}/i.test(o.replace(/\b(us|usa|u\.s\.(a\.)?|united states( of america)?)\b/gi, "")),
     }),
   },
   // Where a form has a box per kind of phone (Princess: "Mobile phone", "Home phone"), only the

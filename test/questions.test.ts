@@ -404,6 +404,8 @@ const OPTION_CASES: Array<{ f: FieldInfo; options: string[]; profile: Partial<ty
     pick,
   })),
   { f: field("radio", "", "Are you a student? *"), options: ["Yes", "No"], profile: { employmentStatus: "student" }, pick: "Yes" },
+  // Delta: the dialing code in brackets, with no "+".
+  { f: field("select", "Country/Region Code"), options: ["Select One", "Canada (1)", "United States (1)", "Afghanistan (93)", "Antigua and Barbuda (1-268)"], profile: {}, pick: "United States (1)" },
 ];
 
 for (const { f, options, profile, pick } of OPTION_CASES) {
