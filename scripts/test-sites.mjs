@@ -49,16 +49,17 @@ function needsYou(final) {
 }
 
 /**
- * Takes one output stream's chunks and adds its whole lines to `log`: the app's own, not
- * Chromium's (those start "[pid:"). An address the app prints (a blocked navigation's) can carry
- * an email, which becomes "<email>".
+ * Takes one output stream's chunks and adds its whole lines to `log`, each after the seconds
+ * since `started`: the app's own lines, not Chromium's (those start "[pid:"). An address the app
+ * prints (a blocked navigation's) can carry an email, which becomes "<email>".
  */
-function appLines(log) {
+function appLines(log, started) {
   let rest = "";
   return (chunk) => {
     const lines = (rest + chunk).split("\n");
     rest = lines.pop();
-    log.push(...lines.filter((l) => l && !l.startsWith("[")).map((l) => l.replace(/[\w.+-]+(@|%40)[\w-]+(\.[\w-]+)+/g, "<email>")));
+    const at = `${((Date.now() - started) / 1000).toFixed(1).padStart(5)}s`;
+    log.push(...lines.filter((l) => l && !l.startsWith("[")).map((l) => `${at} ${l.replace(/[\w.+-]+(@|%40)[\w-]+(\.[\w-]+)+/g, "<email>")}`));
   };
 }
 
@@ -69,8 +70,8 @@ function run(site) {
     const child = spawn(electron, [".", "--isolated", "--test-run", site.id], { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     const log = [];
-    const stdout = appLines(log);
-    const stderr = appLines(log);
+    const stdout = appLines(log, started);
+    const stderr = appLines(log, started);
     child.stdout.on("data", (d) => {
       out += d;
       stdout(d);
