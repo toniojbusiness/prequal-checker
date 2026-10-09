@@ -50,9 +50,16 @@ export function shopifyAccountsSignup(id: string, name: string, domain: string, 
         ctx.log("Already signed in to this store's account, so there is nothing to create");
         return "existing-account";
       }
-      const outcome = await fillSteps(ctx, { next: /^continue$/i, submit: /^submit$/i, signUp: true, maxSteps: 3 });
-      // Once the user has entered the code during the hand-off, the run may find itself on the
-      // new account's page, which has nothing to fill.
+      // The store's /account sends a visitor on to the email page: the run starts there, as only the
+      // new account is at /account once the code is in.
+      await ctx.cdp.waitUntil(`!/^\\/account\\/?$/.test(location.pathname) || location.host !== "www.${domain}"`, 20_000, "the store's email page");
+      // Once the code is in, from Gmail or the user, the store opens the new account's pages, whose
+      // footer can carry a newsletter email box that must never be filled (e.l.f.'s).
+      const host = (h: string) => h.replace(/\./g, "\\.");
+      const signedInAt = new RegExp(shopId
+        ? `^https://(${host(accountHost)}/${shopId}/account|(www\\.)?${host(domain)}/account(?!/(login|register)))`
+        : `^https://(${host(accountHost)}/(?!authentication)|(www\\.)?${host(domain)}/account)`);
+      const outcome = await fillSteps(ctx, { next: /^continue$/i, submit: /^submit$/i, signUp: true, signedInAt, maxSteps: 3 });
       return outcome === "unrecognized-page" && (await signedIn()) ? "submitted" : outcome;
     },
   };
