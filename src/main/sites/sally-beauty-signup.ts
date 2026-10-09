@@ -1,4 +1,4 @@
-import { fillSteps } from "../adapters/stepFiller";
+import { clickPastCovers, fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import { clickIfShown } from "../adapters/kit/popups";
 
@@ -21,7 +21,7 @@ export default {
     // The pop-up and banner can show up late and cover the tab: close whichever did, then retry.
     for (let attempt = 1; ; attempt++) {
       try {
-        await ctx.cdp.click('a[href="#register"]');
+        await clickPastCovers(ctx.cdp, 'a[href="#register"]');
         break;
       } catch (err) {
         if (attempt === 4 || !(err instanceof Error && /off screen or covered/.test(err.message))) throw err;
