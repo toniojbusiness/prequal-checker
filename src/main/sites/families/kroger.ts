@@ -31,7 +31,8 @@ export function krogerSignup(id: string, name: string, domain: string): SignupAd
     startUrl: `https://www.${domain}/signin`,
     allowedDomains: domain === "kroger.com" ? [domain] : [domain, "kroger.com"],
     testRunSideEffect: "emails you a verification code",
-    emailed: { from: domain === "kroger.com" ? [domain] : [domain, "kroger.com"] },
+    // Kroger's own code comes from its mailing domain, krogermail.com (e.krogermail.com).
+    emailed: { from: domain === "kroger.com" ? [domain, "krogermail.com"] : [domain, "kroger.com", "krogermail.com"] },
     async fill(ctx) {
       // The sign-in page takes a few seconds to load from login.kroger.com.
       await clickLink(ctx.cdp, /^create an account$/i, 45_000);
