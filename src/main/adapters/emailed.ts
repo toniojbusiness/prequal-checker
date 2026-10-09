@@ -48,14 +48,17 @@ const CODE_BOXES = (selector: string | undefined) => `(() => {
 const SEND_CODE = /^(submit|send|verify|verify (code|email|my email|account)|confirm|confirm (code|email)|continue|next|done)$/i;
 
 /**
- * Page-side: the button of the code box `box`'s own form (data-pq-id) that sends the code in
- * (SEND_CODE), shown and not greyed out, tagged with a data-pq-id; or null, for none or several.
+ * Page-side: the button of the code box `box`'s own form (data-pq-id), or of the site blocker's
+ * element `step` holding it, that sends the code in (SEND_CODE), shown and not greyed out,
+ * tagged with a data-pq-id; or null, for none or several.
  */
-const SEND_BUTTON = (box: string) => `(() => {
+const SEND_BUTTON = (box: string, step?: string) => `(() => {
   ${DEEP}
   const el = deepAll('[data-pq-id="${box}"]')[0];
   if (!el) return null;
-  const form = el.closest("form") ?? el.parentElement?.parentElement?.parentElement ?? document.body;
+  // The site blocker's own element is the step's whole box, button included (Etsy's).
+  const own = ${JSON.stringify(step ?? "")} && deepAll(${JSON.stringify(step ?? "")}).find(s => deepContains(s, el));
+  const form = own || el.closest("form") || el.parentElement?.parentElement?.parentElement || document.body;
   const re = new RegExp(${JSON.stringify(SEND_CODE.source)}, "i");
   const found = deepAll("button, input[type=submit], [role=button]", form)
     .filter(b => b.getClientRects().length > 0 && !b.disabled && b.getAttribute("aria-disabled") !== "true" && re.test((b.innerText || b.value || "").trim()));
@@ -192,7 +195,7 @@ export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly S
     if ((await blockerShowing(ctx.cdp, blockers).catch(() => "")) !== blocker) return true;
     if (!sent && Date.now() - typed > 2500) {
       sent = true;
-      const button = await ctx.cdp.evaluate<string | null>(SEND_BUTTON(boxes[0]!));
+      const button = await ctx.cdp.evaluate<string | null>(SEND_BUTTON(boxes[0]!, what?.selector));
       if (button) {
         ctx.log("Sent the code with the button beside it");
         await ctx.cdp.click(sel(button));
