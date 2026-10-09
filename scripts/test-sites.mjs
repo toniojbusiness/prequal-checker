@@ -1,5 +1,6 @@
 // Runs every site's --test-run at once (a few at a time, each in its own fresh browser storage
-// with a copy of the saved profile) and writes one report: how far each got and why it stopped.
+// with a copy of the saved profile) and writes one report: how far each got and why it stopped,
+// with each site's whole log beside it.
 // Nothing is submitted. Sites whose test runs reach outside the app (a texted or emailed code,
 // a new account) are skipped unless named or --include-side-effects is given.
 //
@@ -29,6 +30,37 @@ const all = JSON.parse(listing.match(/^SITES (.*)$/m)[1]);
 const sites = all.filter((s) =>
   named.length ? named.includes(s.id) : (!kind || s.kind === kind) && (!s.testRunSideEffect || flag("--include-side-effects")));
 const skipped = named.length ? [] : all.filter((s) => s.testRunSideEffect && !flag("--include-side-effects") && (!kind || s.kind === kind));
+// The report is test-results/<run>.md; each site's whole log goes in test-results/<run>/<id>.log.
+const runName = `sites-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+const logDir = path.join("test-results", runName);
+mkdirSync(logDir, { recursive: true });
+
+/**
+ * A run that ended on a hand-off: test runs end there, reported as "failed: Needs you: <reason>".
+ * The reason without its instructions: "a CAPTCHA" for "The site is asking for a CAPTCHA.
+ * Complete it in the panel, then click Continue in the sidebar."
+ */
+function needsYou(final) {
+  const reason = final.match(/^failed: Needs you: (.*)$/)?.[1];
+  if (reason === undefined) return null;
+  return reason
+    .replace(/(^|(?<=[.?!]) )[^.?!]*\bclick Continue in the sidebar\b.*$/, "")
+    .replace(/^The site is asking for (.*)\.$/, "$1");
+}
+
+/**
+ * Takes one output stream's chunks and adds its whole lines to `log`: the app's own, not
+ * Chromium's (those start "[pid:"). An address the app prints (a blocked navigation's) can carry
+ * an email, which becomes "<email>".
+ */
+function appLines(log) {
+  let rest = "";
+  return (chunk) => {
+    const lines = (rest + chunk).split("\n");
+    rest = lines.pop();
+    log.push(...lines.filter((l) => l && !l.startsWith("[")).map((l) => l.replace(/[\w.+-]+(@|%40)[\w-]+(\.[\w-]+)+/g, "<email>")));
+  };
+}
 
 /** One site's test run: its outcome line, last fill count, and what the site said. */
 function run(site) {
@@ -36,19 +68,29 @@ function run(site) {
     const started = Date.now();
     const child = spawn(electron, [".", "--isolated", "--test-run", site.id], { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
-    child.stdout.on("data", (d) => (out += d));
-    child.stderr.on("data", () => {});
+    const log = [];
+    const stdout = appLines(log);
+    const stderr = appLines(log);
+    child.stdout.on("data", (d) => {
+      out += d;
+      stdout(d);
+    });
+    child.stderr.on("data", stderr);
     const timer = setTimeout(() => child.kill("SIGKILL"), RUN_LIMIT_MS);
     child.on("close", () => {
       clearTimeout(timer);
+      stdout("\n");
+      stderr("\n");
+      writeFileSync(path.join(logDir, `${site.id}.log`), log.join("\n") + "\n");
       const lines = out.split("\n").filter((l) => l.startsWith(`TEST ${site.id} `)).map((l) => l.slice(`TEST ${site.id} `.length));
       const final = [...lines].reverse().find((l) => !l.startsWith("running:") && !l.startsWith("SITE SAYS")) ?? "timed out or crashed";
       const filled = lines.filter((l) => /^running: Page \d+: filled/.test(l)).map((l) => l.replace(/^running: /, "")).at(-1) ?? "";
-      const problems = lines.filter((l) => /^running: .*(Couldn't|couldn't|none of|no option|kept changing|didn't take)/.test(l)).map((l) => l.replace(/^running: /, ""));
+      const problems = lines.filter((l) => /^running: .*(Couldn't|couldn't|none of|no option|kept changing|didn't take|but the field shows|won't take)/.test(l)).map((l) => l.replace(/^running: /, ""));
       const says = lines.find((l) => l.startsWith("SITE SAYS"))?.slice("SITE SAYS ".length) ?? "";
-      const state = final.split(":")[0];
+      const reason = needsYou(final);
+      const state = reason === null ? final.split(":")[0] : "needs-user";
       const shapes = out.match(/^ISOLATED (.*)$/m)?.[1];
-      resolve({ site, state, final: final.slice(state.length + 1).trim(), filled, problems, says, seconds: Math.round((Date.now() - started) / 1000), shapes });
+      resolve({ site, state, final: reason ?? final.slice(state.length + 1).trim(), filled, problems, says, seconds: Math.round((Date.now() - started) / 1000), shapes });
     });
   });
 }
@@ -78,10 +120,11 @@ const report = [
   "|---|---|---|---|---|---|---|---|",
   ...results.map((r) => `| ${cell(r.site.name)} (${r.site.id}) | ${r.site.kind} | ${r.state} | ${cell(r.filled)} | ${cell(r.final)} | ${cell(r.problems.join("; "))} | ${cell(r.says)} | ${r.seconds} |`),
   "",
+  `Each site's whole log: ${logDir}/<id>.log`,
+  "",
   "Page shapes per site (labels only, values redacted):",
   ...results.map((r) => `- ${r.site.id}: ${r.shapes ?? "none"}`),
 ].join("\n");
-mkdirSync("test-results", { recursive: true });
-const file = path.join("test-results", `sites-${new Date().toISOString().replace(/[:.]/g, "-")}.md`);
+const file = path.join("test-results", `${runName}.md`);
 writeFileSync(file, report);
 console.log(`\nREPORT ${file}`);
