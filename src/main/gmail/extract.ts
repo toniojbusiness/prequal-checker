@@ -90,9 +90,17 @@ export function htmlToText(html: string): string {
     .trim();
 }
 
-/** What a code is read from: the subject first, then the plain text, or else the HTML's words. */
+/**
+ * What a code is read from: the subject first, then the plain text, or else the HTML's words.
+ * Runs of blank space count as one, so a code is as near its words as it reads; a plain-text part
+ * that carries HTML tags (Harris Teeter's) is read for its words too.
+ */
 function readable(email: EmailText): string {
-  return [email.subject, email.text.trim() ? email.text : htmlToText(email.html)].join("\n");
+  const plain = email.text.trim();
+  const body = !plain ? htmlToText(email.html)
+    : /<[a-z][^>]*>/i.test(plain) ? htmlToText(plain)
+    : plain.replace(/[ \t\u00a0]+/g, " ").replace(/\s*\n\s*/g, "\n");
+  return [email.subject, body].join("\n");
 }
 
 /**

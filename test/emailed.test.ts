@@ -30,6 +30,7 @@ const CODES: Array<[string, GmailMessage, string | null]> = [
   ["a code with an order number and amount about", message({ text: "Order #12345678 of $1234 is on its way. To verify your email, enter code 66104." }), "66104"],
   ["a code, then a phone number to call", message({ text: "Code: 314159\nIf you didn't request this code, call 1-800-555-1234." }), "314159"],
   ["an 8-digit code (Nike's)", message({ text: "Here's your one-time code\n\n87654321\n\nIt's valid for 15 minutes." }), "87654321"],
+  ["a plain-text part holding HTML tags, the code far down in blank lines (Harris Teeter)", message({ text: `Hi Alex,\r\n\r\n \r\n \r\n<span style='font-weight:bold;'>Verify Your Email</span>\r\n\r\n To finish creating your Example.com account, enter this verification code on Example.com:\r\n${"\r\n \r\n".repeat(8)} <span style='font-weight:bold;'>604918</span>\r\n${"\r\n \r\n".repeat(6)} For security, this code expires in 20 minutes.` }), "604918"],
   ["a welcome email with no code", message({ subject: "Welcome to Example", text: "Your account is ready. Questions? Call 425-555-0100. © 2026 Example, 98027." }), null],
   ["a number far from any code word", message({ text: `Use your code at checkout.${" Lots of other news here.".repeat(10)} Member since 2019.` }), null],
 ];
