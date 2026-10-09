@@ -1,0 +1,28 @@
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+import { clickLink } from "../adapters/kit/links";
+
+/**
+ * Carhartt's /login address opens its sign-in dialog (SAP Customer Data Cloud, formerly Gigya)
+ * over the home page; its "Not a member yet? Create Account" link swaps in the create form:
+ * email, password twice, first and last name, an optional phone, ZIP, then an optional
+ * Groundbreakers loyalty box (which would also agree to its emails and texts) and an optional
+ * deals-emails box, both left as they are. The form's terms and privacy consents are hidden and
+ * already given; "Create Account" agrees to them by the click itself. Above the button sits
+ * SAP's own "I'm not a robot" box (no CAPTCHA frame), and the button stays greyed out until it
+ * is ticked, so the run fills the form and then hands the page to the user, who ticks it.
+ * The phone is only a contact field here: no texts box depends on it.
+ */
+export default {
+  kind: "signup",
+  id: "carhartt-signup",
+  name: "Carhartt",
+  startUrl: "https://www.carhartt.com/login",
+  allowedDomains: ["carhartt.com"],
+  async fill(ctx) {
+    await clickLink(ctx.cdp, /^not a member yet\? create account$/i, 30_000);
+    await ctx.cdp.waitFor('form.gigya-register-form input[name="passwordRetype"]', 30_000);
+    // One page, so there is never a button to advance with.
+    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, form: "form.gigya-register-form", maxSteps: 2 });
+  },
+} satisfies SignupAdapter;
