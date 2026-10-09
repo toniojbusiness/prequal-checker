@@ -256,9 +256,12 @@ in the dump, so a field only they answer shows as going to the user.
    yourself, and never call the site's sign-up or application API.
 2. **`submit` matches only the final button**, anchored (`^...$`): the button that creates the
    account, or the prequalification's final submit. `next` matches only buttons that move
-   between steps; if the final button itself says "Continue", set `next: /(?!)/`. Check what a
-   button really does (the site's scripts are the reliable source). Neither may match sign-in,
-   social sign-in, newsletter, checkout or membership buttons.
+   between steps; if the final button itself says "Continue", set `next: /(?!)/`. Where the
+   create button reads like the Next button on other pages, gate them by page (see `StepRules`):
+   `nextOnlyAt` and `createPage` by address, `nextOnlyIfText` and `submitOnlyIfText` by the
+   page's text (Kroger's "Continue" on every step of its "Step N of M"). Check what a button
+   really does (the site's scripts are the reliable source). Neither may match sign-in, social
+   sign-in, newsletter, checkout or membership buttons.
 3. **`allowedDomains`** lists only the registrable domains the flow visits, including an auth or
    identity domain only if the flow needs it.
 4. **Prequalifications are soft-pull only.** `softPullPhrases` must be wording the site really

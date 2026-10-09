@@ -45,6 +45,15 @@ export interface StepRules {
    */
   createPage?: RegExp;
   /**
+   * Pages where `next` may be clicked, by their text, for sites whose create button reads like
+   * their Next button at one address (Kroger's sign-up says "Continue" on every step of its
+   * "Step N of M"): e.g. text naming a step before the last. On every other page `next` counts
+   * for nothing.
+   */
+  nextOnlyIfText?: RegExp;
+  /** Pages where `submit` may be clicked, by their text (e.g. the last of "Step N of M"). */
+  submitOnlyIfText?: RegExp;
+  /**
    * CSS selector for the element holding the form, where the page has other forms too (a
    * newsletter box in the footer, a sign-in form beside the sign-up one): fields and buttons
    * outside it are left alone. A page without it is read whole.
@@ -1179,8 +1188,10 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
 export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<FillOutcome> {
   const resultsPage = rules.resultsPage ?? DEFAULT_RESULTS_PAGE;
   const isNext = (b: PageScan["buttons"][number], page: PageScan) =>
-    rules.next.test(b.text) && !rules.createPage?.test(page.url) && (!rules.nextOnlyAt || rules.nextOnlyAt.test(page.url));
-  const isSubmit = (b: PageScan["buttons"][number], page: PageScan) => rules.submit.test(b.text) && (!rules.createPage || rules.createPage.test(page.url));
+    rules.next.test(b.text) && !rules.createPage?.test(page.url) && (!rules.nextOnlyAt || rules.nextOnlyAt.test(page.url))
+    && (!rules.nextOnlyIfText || rules.nextOnlyIfText.test(page.text));
+  const isSubmit = (b: PageScan["buttons"][number], page: PageScan) =>
+    rules.submit.test(b.text) && (!rules.createPage || rules.createPage.test(page.url)) && (!rules.submitOnlyIfText || rules.submitOnlyIfText.test(page.text));
   const redact = redactor(ctx.profile);
   const { form, blockers } = rules;
   const saysAccountExists = (text: string, global: RegExp) => global.test(text) || !!rules.existingAccount?.test(text);

@@ -2,12 +2,9 @@ import { clickLink } from "../../adapters/kit/links";
 import { fillSteps } from "../../adapters/stepFiller";
 import type { SignupAdapter } from "../../adapters/types";
 
-/** A copy of `re` that matches a button's text only where `allowed(text)` says so too. */
-function gated(re: RegExp, allowed: (text: string) => boolean): RegExp {
-  const copy = new RegExp(re.source, re.flags);
-  copy.test = (text: string) => allowed(text) && RegExp.prototype.test.call(copy, text);
-  return copy;
-}
+/** The "Step N of M" line of a step before the last (M isn't N), and of the last step. */
+const BEFORE_LAST_STEP = /\bstep (\d+) of (?!\1\b)\d+\b/i;
+const LAST_STEP = /\bstep (\d+) of \1\b/i;
 
 /**
  * The Kroger Co.'s banners sign in on one Azure AD B2C tenant at login.kroger.com (policy
@@ -20,9 +17,9 @@ function gated(re: RegExp, allowed: (text: string) => boolean): RegExp {
  *
  * Step 1 keeps its code box hidden until the code is sent; once it shows, it goes to the user,
  * and "Verify Code" sends the code they typed on. B2C's own button on each step reads
- * "Continue", the last step's too, so "Continue" (or "Next") moves on only before the last step
- * of the "Step N of M" the page shows, and creates the account on the last one, as "Create
- * Account" would. A step without that line gets neither, so its button goes to the user rather
+ * "Continue", the last step's too, so the buttons that move on count only before the last step
+ * of the "Step N of M" the page shows, and "Continue" (or "Create Account") creates the account
+ * on the last one. A step without that line gets neither, so its button goes to the user rather
  * than risk creating the account.
  */
 export function krogerSignup(id: string, name: string, domain: string): SignupAdapter {
@@ -36,19 +33,14 @@ export function krogerSignup(id: string, name: string, domain: string): SignupAd
     async fill(ctx) {
       // The sign-in page takes a few seconds to load from login.kroger.com.
       await clickLink(ctx.cdp, /^create an account$/i, 45_000);
-      let step = { at: 0, of: 0 };
-      const beforeLast = () => step.at > 0 && step.at < step.of;
-      const last = () => step.at > 0 && step.at === step.of;
       return fillSteps(ctx, {
-        next: gated(/^(send verification code|verify code|continue|next)$/i, (text) => /^(send verification code|verify code)$/i.test(text) || beforeLast()),
+        next: /^(send verification code|verify code|continue|next)$/i,
+        nextOnlyIfText: BEFORE_LAST_STEP,
         skip: /^skip( for now)?$/i,
-        submit: gated(/^(create (an )?account|continue)$/i, (text) => !/^continue$/i.test(text) || last()),
+        submit: /^(create (an )?account|continue)$/i,
+        submitOnlyIfText: LAST_STEP,
         signUp: true,
         maxSteps: 10,
-        async beforePage(_ctx, scan) {
-          const shown = /\bstep (\d+) of (\d+)\b/i.exec(scan.text);
-          step = shown ? { at: Number(shown[1]), of: Number(shown[2]) } : { at: 0, of: 0 };
-        },
       });
     },
   };
