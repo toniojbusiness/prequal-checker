@@ -1237,6 +1237,16 @@ app.whenReady().then(async () => {
     assert.match(reasons[0] ?? "", /Access Denied page, so the account wasn't created/);
   });
 
+  await check("leaves a sticky header that a scrolled box slides under alone (Frontgate)", async () => {
+    // The header's promo strip has a cross of its own; it is not a pop-up over the form.
+    const header = `<header style="position:sticky;top:0;height:120px;background:#eee;z-index:2"><p>Free shipping today <button aria-label="Close" onclick="window.promoClosed = true">X</button></p></header>`;
+    await cdp.goto("data:text/html," + encodeURIComponent(`${header}<div style="height:40px"></div>${SIGNUP_FORM}<div style="height:2000px"></div><script>scrollTo(0, 60)</script>`));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+    assert.equal(await cdp.evaluate("!!window.promoClosed"), false);
+  });
+
   await check("leaves a sign-up dialog over the page's own boxes open (Costa)", async () => {
     // The page's search box sits under the dialog, which has a cross of its own.
     const form = SIGNUP_FORM.replace('<form', '<div id="dialog" style="position:fixed;inset:0;background:#fff;overflow:auto"><button aria-label="Close" onclick="dialog.remove()">X</button><form').replace("</form>", "</form></div>");
@@ -1253,10 +1263,10 @@ app.whenReady().then(async () => {
     // Each is laid over the button alone, so the rest of the form fills as usual.
     const over = `<script>const r = create.getBoundingClientRect(); const c = document.getElementById("cover"); Object.assign(c.style, { position: "fixed", left: "0", right: "0", top: (r.top - 10) + "px", height: (r.height + 20) + "px", background: "#eee" });</script>`;
     for (const cover of [
-      `<div id="cover">We use cookies. <button>Manage Preferences</button> <button aria-label="Close" onclick="this.parentElement.remove()">\u00d7</button></div>${over}`,
-      `<div id="cover"><button>SPIN</button> <span class="modal-close" role="button" style="display:inline-block;width:24px;height:24px" onclick="this.parentElement.remove()"></span></div>${over}`,
+      `<div id="cover" class="cookie-banner">We use cookies. <button>Manage Preferences</button> <button aria-label="Close" onclick="this.parentElement.remove()">\u00d7</button></div>${over}`,
+      `<div id="cover" class="spin-wheel-popup"><button>SPIN</button> <span class="modal-close" role="button" style="display:inline-block;width:24px;height:24px" onclick="this.parentElement.remove()"></span></div>${over}`,
       // Bloomingdale's: an email offer over the whole form, with an email box of its own.
-      `<div style="position:fixed;inset:0;background:#fff"><button aria-label="Close" onclick="this.parentElement.remove()">X</button><p>Get 15% off when you sign up for emails.</p><input type="email" placeholder="Enter email address here"><button>Subscribe now</button></div>`,
+      `<div role="dialog" style="position:fixed;inset:0;background:#fff"><button aria-label="Close" onclick="this.parentElement.remove()">X</button><p>Get 15% off when you sign up for emails.</p><input type="email" placeholder="Enter email address here"><button>Subscribe now</button></div>`,
     ]) {
       await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace("</form>", `</form>${cover}`)));
       const reasons: string[] = [];

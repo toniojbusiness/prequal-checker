@@ -529,6 +529,14 @@ const COVER_CLOSE = (selector: string) => `(() => {
     let cover = top;
     while (cover && cover !== document.body && !["fixed", "sticky"].includes(getComputedStyle(cover).position)) cover = cover.parentElement || cover.getRootNode().host;
     if (!cover || cover === document.body || deepContains(cover, el)) return null;
+    // Only what reads as a pop-up or a banner: a dialog, or a box its site names so (never a
+    // sticky header that a scrolled box slides under).
+    const named = n => [n.id, typeof n.className === "string" ? n.className : "", n.getAttribute("role"), n.getAttribute("aria-modal") === "true" ? "modal" : ""].join(" ");
+    const POPUP = /modal|popup|pop-up|overlay|dialog|lightbox|cookie|consent|onetrust|banner|offer|newsletter|klaviyo|attentive|bx-|ltkpopup|wheel|interstitial/i;
+    const popup = (n) => POPUP.test(named(n)) || n.tagName === "DIALOG";
+    let isPopup = false;
+    for (let n = cover; n && n !== document.body && !isPopup; n = n.parentElement) isPopup = popup(n);
+    if (!isPopup && !deepAll("*", cover).slice(0, 50).some(popup)) return null;
     // Never a dialog holding a form of its own (a sign-up in a modal, over the page's other
     // boxes): an offer asks for an email at most.
     const boxes = deepAll("input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea", cover).filter(b => b.getClientRects().length > 0);
