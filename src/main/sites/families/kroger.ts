@@ -1,5 +1,4 @@
 import { clickLink } from "../../adapters/kit/links";
-import { submitEmailStep } from "../../adapters/kit/signupSteps";
 import { fillSteps } from "../../adapters/stepFiller";
 import type { SignupAdapter } from "../../adapters/types";
 
@@ -19,12 +18,12 @@ function gated(re: RegExp, allowed: (text: string) => boolean): RegExp {
  * user enters. The steps after it (password, name, and whatever the banner asks, such as a
  * Shopper's Card or a preferred store) are unseen here, since reaching them takes the code.
  *
- * Step 1 is answered before fillSteps: the page carries an empty code box from the start, which
- * the run would otherwise hand to the user before the email is in. "Verify Code" sends the
- * code the user typed on. B2C's own button on each step reads "Continue", the last step's too,
- * so "Continue" (or "Next") moves on only before the last step of the "Step N of M" the page
- * shows, and creates the account on the last one, as "Create Account" would. A step without
- * that line gets neither, so its button goes to the user rather than risk creating the account.
+ * Step 1 keeps its code box hidden until the code is sent; once it shows, it goes to the user,
+ * and "Verify Code" sends the code they typed on. B2C's own button on each step reads
+ * "Continue", the last step's too, so "Continue" (or "Next") moves on only before the last step
+ * of the "Step N of M" the page shows, and creates the account on the last one, as "Create
+ * Account" would. A step without that line gets neither, so its button goes to the user rather
+ * than risk creating the account.
  */
 export function krogerSignup(id: string, name: string, domain: string): SignupAdapter {
   return {
@@ -37,12 +36,11 @@ export function krogerSignup(id: string, name: string, domain: string): SignupAd
     async fill(ctx) {
       // The sign-in page takes a few seconds to load from login.kroger.com.
       await clickLink(ctx.cdp, /^create an account$/i, 45_000);
-      await submitEmailStep(ctx, /\bemail\b/i, /^send verification code$/i);
       let step = { at: 0, of: 0 };
       const beforeLast = () => step.at > 0 && step.at < step.of;
       const last = () => step.at > 0 && step.at === step.of;
       return fillSteps(ctx, {
-        next: gated(/^(verify code|continue|next)$/i, (text) => /^verify code$/i.test(text) || beforeLast()),
+        next: gated(/^(send verification code|verify code|continue|next)$/i, (text) => /^(send verification code|verify code)$/i.test(text) || beforeLast()),
         skip: /^skip( for now)?$/i,
         submit: gated(/^(create (an )?account|continue)$/i, (text) => !/^continue$/i.test(text) || last()),
         signUp: true,

@@ -58,8 +58,9 @@ const BLOCKER_PROBE = (blockers: readonly SiteBlocker[]) => `(() => {
   // the whole page).
   if (deepAll("#px-captcha, #px-captcha-modal, [id^=px-captcha]").some(shown)) return "a bot check";
   // Only while the code is still to be entered: Nike's join form keeps its code box on the page
-  // with the rest of the form, which is filled once the user has typed the code.
-  if (deepAll('input[autocomplete="one-time-code"]').some(el => !el.value)) return "a verification code";
+  // with the rest of the form, which is filled once the user has typed the code. Only a box on
+  // screen: Kroger's sign-up carries its code box hidden from the start, until the code is sent.
+  if (deepAll('input[autocomplete="one-time-code"]').some(el => shown(el) && !el.value)) return "a verification code";
   // Code boxes the site doesn't mark up as such (Upgrade's "passcode", one box per digit).
   // Dick's: "Enter the 6-digit code", in a box named "code".
   const codeBox = /passcode|one.?time|\\botp\\b|verification.?code|\\b\\d[- ]?digit code\\b/i;
