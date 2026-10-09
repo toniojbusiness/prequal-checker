@@ -8,6 +8,7 @@
 //   npm run test:sites -- --kind signup      one kind
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 
 const args = process.argv.slice(2);
@@ -16,7 +17,9 @@ const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : u
 const concurrency = Number(option("--parallel") ?? 4);
 const kind = option("--kind");
 const named = args.filter((a, i) => !a.startsWith("--") && !["--parallel", "--kind"].includes(args[i - 1]));
-const electron = path.join("node_modules", ".bin", "electron");
+// The app itself, not its launcher (node_modules/.bin/electron): killing a launcher leaves the
+// app running, and the app ends itself only once the process that started it is gone.
+const electron = createRequire(import.meta.url)("electron");
 // A backstop: each run stops itself at its --time-limit (540 s by default) and reports why.
 const RUN_LIMIT_MS = 10 * 60_000;
 
