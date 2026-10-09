@@ -53,7 +53,9 @@ export class Cdp {
       // A sign-in redirect the page replaces with its own navigation aborts the first load
       // (Target's account page, now and then, as it hops through gsp.target.com). The page
       // that took over is the one to use, once it has loaded.
-      if (this.signal.aborted || code !== "ERR_ABORTED") throw err;
+      // Electron can give the abort as its number alone: "(-3) loading ..." (Grailed's, Hyatt's).
+      const aborted = code === "ERR_ABORTED" || (err as { errno?: number }).errno === -3 || /^\(-3\) loading/.test(String((err as Error).message));
+      if (this.signal.aborted || !aborted) throw err;
       const deadline = Date.now() + 15_000;
       while (this.contents.isLoading() && Date.now() < deadline) await this.sleep(POLL_MS);
       // Unless what took over is the page before, outside this site: the last site's bot check
