@@ -96,6 +96,13 @@ export interface StepRules {
    * before anything is filled: one showing stops the run with "existing-account".
    */
   existingAccountAt?: string;
+  /**
+   * Sign-ups only: the address (origin and path) of the site's account pages, signed in, where its
+   * sign-up page sends a browser already signed in (American Eagle's create page opens its
+   * account summary). A step there stops the run with "existing-account", before anything is
+   * filled: the account was made before this run.
+   */
+  signedInAt?: RegExp;
   /** The site's own code boxes or bot checks, handed to the user like the global ones. */
   blockers?: SiteBlocker[];
   /**
@@ -1510,6 +1517,11 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       ctx.recordPage?.({ page, url: scan.url, fields: [], buttons: scan.buttons.map((b) => redact(b.text)) });
       ctx.log(`Page ${page}: results are showing, stopping here`);
       return "results-page";
+    }
+    if (rules.signUp && rules.signedInAt?.test(scan.url)) {
+      ctx.recordPage?.({ page, url: scan.url, fields: [], buttons: scan.buttons.map((b) => redact(b.text)) });
+      ctx.log(`Page ${page}: the site shows its account, already signed in, so there is nothing to create`);
+      return "existing-account";
     }
     // Before filling: a sign-in page would otherwise get the saved password typed into it.
     const signInShowing = rules.signUp && !!rules.existingAccountAt && (await isShown(ctx.cdp, rules.existingAccountAt));

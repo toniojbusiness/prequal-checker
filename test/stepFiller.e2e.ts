@@ -1440,6 +1440,16 @@ app.whenReady().then(async () => {
     assert.deepEqual(await cdp.evaluate(READ_TARGET), { created: 0, clicked: [], kmsi: false, fn: null, ph: null, pw: "" });
   });
 
+  await check("stops a sign-up on the site's signed-in account page, filling nothing (American Eagle)", async () => {
+    await cdp.goto(fixture);
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+    const before = await cdp.evaluate<string>(`JSON.stringify([...document.querySelectorAll("input, select")].map((el) => el.type === "checkbox" || el.type === "radio" ? el.checked : el.value))`);
+    assert.equal(await fillSteps(signupCtx, { ...RULES, signUp: true, signedInAt: /\/test\/fixture\.html$/ }), "existing-account");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate<string>(`JSON.stringify([...document.querySelectorAll("input, select")].map((el) => el.type === "checkbox" || el.type === "radio" ? el.checked : el.value))`), before);
+  });
+
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`
       <label for="st">State</label><select id="st" name="state" required><option value="">Select one</option></select>
