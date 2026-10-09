@@ -3,22 +3,27 @@ import type { SignupAdapter } from "../../adapters/types";
 
 /**
  * Stores on Shopify's customer accounts, served from the store's own account domain
- * (account.reebok.com, accounts.allbirds.com). Each store keeps its own accounts. There is no
- * password and no separate sign-up: the store's /account redirects, through a shop.app check
- * for a Shop session, to one "Sign in or create an account" email page, whose "Continue"
- * emails a 6-digit code ("Enter code"); the account exists once that code is submitted, which
- * the user does. "Continue with" Shop is never clicked. The page's "Submit" is a hidden
- * enter-key button, not a step. An email that already has an account gets the same code and
- * is signed in, so the run can't tell the two apart. Most stores pre-tick "Email me with news
- * and offers"; it is left as the site has it.
+ * (account.reebok.com, accounts.allbirds.com) or from Shopify's own host, shopify.com. Each
+ * store keeps its own accounts. There is no password and no separate sign-up: the store's
+ * /account redirects, through a shop.app check for a Shop session, to one "Sign in or create an
+ * account" email page, whose "Continue" emails a 6-digit code ("Enter code"); the account
+ * exists once that code is submitted, which the user does. "Continue with" Shop is never
+ * clicked. The page's "Submit" is a hidden enter-key button, not a step. An email that already
+ * has an account gets the same code and is signed in, so the run can't tell the two apart. Most
+ * stores pre-tick "Email me with news and offers"; it is left as the site has it.
+ *
+ * A store on shopify.com passes "shopify.com" as accountHost and its Shopify shop id (the
+ * number in shopify.com/authentication/<shopId>/login), so only that store's
+ * shopify.com/<shopId>/account counts as signed in. Such a store's own /account/login and
+ * /account/register are sign-in pages, not the account.
  */
-export function shopifyAccountsSignup(id: string, name: string, domain: string, accountHost: string): SignupAdapter {
+export function shopifyAccountsSignup(id: string, name: string, domain: string, accountHost: string, shopId?: string): SignupAdapter {
   return {
     kind: "signup",
     id,
     name,
     startUrl: `https://www.${domain}/account`,
-    allowedDomains: [domain, "shop.app"],
+    allowedDomains: accountHost.endsWith(`.${domain}`) ? [domain, "shop.app"] : [domain, accountHost, "shop.app"],
     testRunSideEffect: "emails you a verification code",
     async fill(ctx) {
       const outcome = await fillSteps(ctx, { next: /^continue$/i, submit: /^submit$/i, signUp: true, maxSteps: 3 });
@@ -26,7 +31,13 @@ export function shopifyAccountsSignup(id: string, name: string, domain: string, 
       // new account's page, which has nothing to fill.
       const url = new URL(await ctx.cdp.evaluate<string>("location.href"));
       const store = url.host === domain || url.host.endsWith(`.${domain}`);
-      const signedIn = url.host === accountHost ? !url.pathname.startsWith("/authentication") : store && url.pathname.startsWith("/account");
+      const signedIn = shopId
+        ? url.host === accountHost
+          ? url.pathname.startsWith(`/${shopId}/account`)
+          : store && url.pathname.startsWith("/account") && !/^\/account\/(login|register)/.test(url.pathname)
+        : url.host === accountHost
+          ? !url.pathname.startsWith("/authentication")
+          : store && url.pathname.startsWith("/account");
       return outcome === "unrecognized-page" && signedIn ? "submitted" : outcome;
     },
   };
