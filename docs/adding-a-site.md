@@ -19,7 +19,7 @@ workers can add sites in parallel without merge conflicts.
 | Path | What lives there |
 |---|---|
 | `src/main/sites/<id>.ts` | One site. The file name is the adapter id, in kebab-case. |
-| `src/main/sites/families/<family>.ts` | Code shared by brands that run one account system or one application (e.g. `urbn.ts`, `anf-join.ts`). Never treated as a site. |
+| `src/main/sites/families/<family>.ts` | Code shared by brands that run one account system or one application (e.g. `shopify-accounts.ts`, `anf-join.ts`). Never treated as a site. |
 | `src/main/adapters/kit/` | Engine-owned helpers for sites (see [Kit helpers](#kit-helpers)): cookie banners, pop-ups, links, email-first pages. |
 | `src/main/adapters/` | The engine: `stepFiller.ts`, `questions.ts`, `guards.ts`, `types.ts`. |
 | `src/main/sites.generated.ts` | The registry, written by `scripts/sites.mjs`. Gitignored; never edit it. |
@@ -139,12 +139,15 @@ password" box) names that box in `StepRules.newPassword`.
 
 ### A CAPTCHA beside the create button
 
-A sign-up whose create form carries a CAPTCHA checkbox (Kohl's reCAPTCHA, a Cloudflare Turnstile
-box, or an unticked box reading "I'm not a robot" drawn on the page without a CAPTCHA frame, as SAP
-Customer Data Cloud's is on Carhartt's) sets `captchaAtSubmit: true` on the adapter. The run then
-fills the form instead of handing the page over as it loads, and asks the user to tick the CAPTCHA just before it clicks create. A test run
-stops there, ready to submit. A prequalification sets it for a CAPTCHA beside its final button,
-which the user ticks with their own submit.
+A site whose form shows a CAPTCHA on every or most loads is not added (see
+[rule 9](#rules-for-every-site-never-break)). A sign-up whose create form can show one now and
+then (a reCAPTCHA checkbox, a Cloudflare Turnstile box, or an unticked box reading "I'm not a
+robot" drawn on the page without a CAPTCHA frame, as SAP Customer Data Cloud draws it), such as an
+invisible check that can turn into a checkbox (Samsung's), sets `captchaAtSubmit: true` on the
+adapter. The run then fills the form instead of handing the page over as it loads, and asks the
+user to tick the CAPTCHA, if one shows, just before it clicks create. A test run stops there, ready
+to submit. A prequalification sets it for a CAPTCHA beside its final button, which the user ticks
+with their own submit.
 
 ### A form inside a frame
 
@@ -168,7 +171,7 @@ From `src/main/adapters/kit/`, for what happens before or around `fillSteps`:
 | `clickIfShown(cdp, selector)` (`popups.ts`) | Clicks a pop-up's close button if one shows. |
 | `clickButtonIfShown(cdp, text, timeoutMs?)` (`popups.ts`) | Clicks the button whose text matches if one shows within `timeoutMs` (5 s by default), e.g. a notice's `/^i understand$/i`: `clickButton` without the failure when none shows. |
 | `closeKlaviyoPopup(ctx, timeoutMs?)` (`popups.ts`) | Closes a Klaviyo email-offer pop-up (Morphe, Paula's Choice) by its markup, if one shows within `timeoutMs` (1 s by default), whatever the scan is kept to. |
-| `closeOfferPopup(ctx)` (`overlays.ts`) | Closes Attentive's text-offers pop-up (Crocs, Bergdorf Goodman). It takes the keyboard focus, and while it is open no box can be typed into. |
+| `closeOfferPopup(ctx)` (`overlays.ts`) | Closes Attentive's text-offers pop-up (Crocs, Talbots). It takes the keyboard focus, and while it is open no box can be typed into. |
 | `enterEmail(ctx, page)` (`emailFirst.ts`) | Answers an email-first page shared by sign-in and sign-up, telling a new email from a known one. |
 | `submitEmailStep(ctx, box, button)` (`signupSteps.ts`) | Types the email into an email-first box and sends it on, once. |
 | `withPasswordRule(ctx, rule, takes)` (`password.ts`) | The context to fill a sign-up with, given the site's password rule (a pattern, or a function of the password and profile) and the rule in words ("Lids takes only passwords of 8 to 20 characters"): `ctx` when the saved password fits, else one without it, so the password boxes go to the user. |
@@ -244,7 +247,7 @@ in the dump, so a field only they answer shows as going to the user.
 
    A prequalification uses `satisfies PrequalAdapter`, has no `kind`, and lists its
    `softPullPhrases`. See `discover.ts` (simple), `chase.ts` (one page), `carnival.ts` (iframe
-   and cookie banner) and `avant.ts` (texted code). For sign-ups, see `sephora-signup.ts`
+   and cookie banner) and `opensky.ts` (a code handed to the user). For sign-ups, see `sephora-signup.ts`
    (dialog, email first), `royal-caribbean-signup.ts` (sign-in page link to the form) and
    `target-signup.ts` (email-first page shared by sign-in and sign-up).
 3. Build and typecheck:
@@ -307,8 +310,8 @@ in the dump, so a field only they answer shows as going to the user.
 5. **Sign-ups are free accounts only.** Never start a paid membership, subscription, card
    application or purchase. Brands sharing one account system get one adapter whose name lists
    them all, since signing up on one creates the account on all.
-6. **CAPTCHAs, bot checks, email or text codes go to the user** through a hand-off. Never get
-   around bot protection. If a site blocks the embedded browser outright, report it as blocked.
+6. **CAPTCHAs, bot checks and emailed codes go to the user** through a hand-off, when they are
+   not a reason to drop the site (rule 9). Never get around bot protection. If a site blocks the embedded browser outright, report it as blocked.
    Set `testRunSideEffect` when even a test run texts or emails a code, and run such a flow live
    at most once.
 7. **Personal data:** never print, log, commit or screenshot profile values; don't read
@@ -320,5 +323,10 @@ in the dump, so a field only they answer shows as going to the user.
    stops with "existing-account"; don't try other emails.
 9. **Drop a site** (no file) if it no longer exists, has no self-serve online flow, or only offers
    a paid membership. Report why, with evidence.
+   **Sites that require CAPTCHA verification or an SMS code are not added**: a CAPTCHA or human
+   check the user must solve on every or most loads (a checkbox on the form, or a bot check that
+   doesn't clear by itself), or a code texted to the user's phone. A check seen on only some loads,
+   and an emailed code or link, don't drop a site. Report a dropped site with the check or the
+   text that drops it.
 10. **Profile gaps:** a question the profile can't answer is handed to the user. Don't add profile
     fields yourself; report the question's exact wording, control type and options.
