@@ -441,8 +441,8 @@ const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function alreadyFilled(value: string, want: string): boolean {
   if (!value) return want === "";
   // A phone box that shows the US country code before the number (American Eagle's reads
-  // "+1 (555) 555-5555" once 10 digits are typed) holds the number typed.
-  if (/\d/.test(want) && !/[a-z]/i.test(want)) return digits(value) === digits(want) || (/^\s*\+1\b/.test(value) && digits(want).length === 10 && digits(value) === "1" + digits(want));
+  // "+1 (555) 555-5555" once 10 digits are typed, Benefit's "+15555555555") holds the number typed.
+  if (/\d/.test(want) && !/[a-z]/i.test(want)) return digits(value) === digits(want) || (/^\s*\+1/.test(value) && digits(want).length === 10 && digits(value) === "1" + digits(want));
   // Lookup fields expand what was typed ("1 Main St" becomes "1 Main St, Seattle, WA 98101").
   return value.trim().toLowerCase().startsWith(want.trim().toLowerCase());
 }
