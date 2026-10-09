@@ -511,7 +511,9 @@ const sel = (pqId: string) => `[data-pq-id="${pqId}"]`;
  * fixed to the bottom of the window over Calphalon's create button, Aeropostale's spin-the-wheel
  * offer), tagged with a data-pq-id, or null. The cover is the fixed or sticky box around what
  * sits there, outside the element; its close button reads "Close", "Dismiss", "No thanks" or a
- * cross, by its text, label, title or class. Nothing that accepts or agrees is ever picked.
+ * cross, by its text, label, title or class. Nothing that accepts or agrees is ever picked, and
+ * no cover holding more than one box, or a password box: that is a form (Costa's sign-up dialog
+ * over its page's search box), not an offer.
  */
 const COVER_CLOSE = (selector: string) => `(() => {
   ${DEEP}
@@ -525,6 +527,10 @@ const COVER_CLOSE = (selector: string) => `(() => {
     let cover = top;
     while (cover && cover !== document.body && !["fixed", "sticky"].includes(getComputedStyle(cover).position)) cover = cover.parentElement || cover.getRootNode().host;
     if (!cover || cover === document.body || deepContains(cover, el)) return null;
+    // Never a dialog holding a form of its own (a sign-up in a modal, over the page's other
+    // boxes): an offer asks for an email at most.
+    const boxes = deepAll("input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea", cover).filter(b => b.getClientRects().length > 0);
+    if (boxes.length > 1 || boxes.some(b => b.type === "password")) return null;
     return deepAll("button, a, [role=button], [aria-label], [class*=close i]", cover)
       .filter(c => c.getClientRects().length > 0)
       .find(c => { const w = words(c); return /^(close|dismiss|no,? thanks|x|×|✕|✖)$|\\bclose\\b|\\bdismiss\\b/i.test(w) && !/accept|agree|allow|sign ?up|subscribe|spin|submit/i.test(c.innerText || ""); });

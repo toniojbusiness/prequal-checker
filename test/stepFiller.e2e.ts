@@ -1223,6 +1223,16 @@ app.whenReady().then(async () => {
     }
   });
 
+  await check("leaves a sign-up dialog over the page's own boxes open (Costa)", async () => {
+    // The page's search box sits under the dialog, which has a cross of its own.
+    const form = SIGNUP_FORM.replace('<form', '<div id="dialog" style="position:fixed;inset:0;background:#fff;overflow:auto"><button aria-label="Close" onclick="dialog.remove()">X</button><form').replace("</form>", "</form></div>");
+    await cdp.goto("data:text/html," + encodeURIComponent(`<input aria-label="Search" style="position:absolute;top:40px;left:40px">${form}`));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+    assert.equal(await cdp.evaluate("window.created"), 1);
+  });
+
   await check("closes a banner or pop-up covering the form or its create button, then creates the account (Calphalon, Aeropostale, Bloomingdale's)", async () => {
     // A cookie banner fixed over the bottom of the window, where the button is, with a cross that
     // closes it beside "Manage Preferences"; and a spin-the-wheel offer over the page.
