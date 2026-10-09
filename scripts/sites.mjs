@@ -3,7 +3,10 @@
 // gitignored and rewritten only when its content changes, so adding a site means adding one file.
 //
 // Run directly (`node scripts/sites.mjs`) or through build.mjs, `npm run typecheck` and `npm test`.
+// Also holds what the other scripts share: the paths, loadTs and fail.
+import { build } from "esbuild";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -42,6 +45,25 @@ export function writeSites() {
   const out = path.join(ROOT, GENERATED);
   if (!existsSync(out) || readFileSync(out, "utf8") !== content) writeFileSync(out, content);
   return files;
+}
+
+/**
+ * Bundles `contents` (TypeScript importing from the repo, paths relative to its root) and loads it
+ * in plain Node, for scripts that use the app's own code: returns its exports.
+ */
+export async function loadTs(contents, sourcefile) {
+  const bundle = await build({
+    stdin: { contents, resolveDir: ROOT, sourcefile, loader: "ts" },
+    bundle: true,
+    write: false,
+    platform: "node",
+    format: "cjs",
+    external: ["electron"],
+    logLevel: "silent",
+  });
+  const module = { exports: {} };
+  new Function("module", "exports", "require", bundle.outputFiles[0].text)(module, module.exports, createRequire(path.join(ROOT, "package.json")));
+  return module.exports;
 }
 
 export function fail(problems) {

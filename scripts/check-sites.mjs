@@ -7,32 +7,14 @@
 // equivalent check while Electron's main process loads would leave the app hanging instead.
 //
 // Run by build.mjs after scripts/sites.mjs, or directly: `node scripts/check-sites.mjs`.
-import { build } from "esbuild";
 import { readdirSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { fail, GENERATED, ROOT, SITES_DIR, writeSites } from "./sites.mjs";
+import { fail, GENERATED, loadTs, ROOT, SITES_DIR, writeSites } from "./sites.mjs";
 
 /** The registry's site files with their adapters, and the app's own URL rule. */
-async function loadSites() {
-  const bundle = await build({
-    stdin: {
-      contents: `export { siteFiles } from "./${GENERATED}"; export { isAllowedUrl } from "./src/main/adapters";`,
-      resolveDir: ROOT,
-      sourcefile: "check-sites-entry.ts",
-      loader: "ts",
-    },
-    bundle: true,
-    write: false,
-    platform: "node",
-    format: "cjs",
-    external: ["electron"],
-    logLevel: "silent",
-  });
-  const module = { exports: {} };
-  new Function("module", "exports", "require", bundle.outputFiles[0].text)(module, module.exports, createRequire(path.join(ROOT, "package.json")));
-  return module.exports;
+function loadSites() {
+  return loadTs(`export { siteFiles } from "./${GENERATED}"; export { isAllowedUrl } from "./src/main/adapters";`, "check-sites-entry.ts");
 }
 
 /** Every .ts file under src/main/sites/, families included. */
