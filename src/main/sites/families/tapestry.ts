@@ -1,4 +1,5 @@
-import { leave, type SiteQuestion } from "../../adapters/questions";
+import { LEAVE_SFCC_PHONE } from "../../adapters/kit/questions";
+import type { SiteQuestion } from "../../adapters/questions";
 import { fillSteps } from "../../adapters/stepFiller";
 import type { AdapterContext, SignupAdapter } from "../../adapters/types";
 
@@ -11,7 +12,7 @@ const PASSWORD_RULE = /^(?=.*\d)(?=.*[A-Za-z]).{8,}$/;
  * a number given at sign-up is what the stores' verify-your-number step (Account-VerifyAccount,
  * a texted code) works from where a brand turns that step on, so it is left.
  */
-const QUESTIONS: SiteQuestion[] = [{ id: "optionalPhone", ask: [/dwfrm_profile_customer_phone/], controls: ["text"], answer: () => leave() }];
+const QUESTIONS: SiteQuestion[] = [LEAVE_SFCC_PHONE];
 
 /**
  * The email and texts sign-up box Coach's marketing script opens over the bottom right of the

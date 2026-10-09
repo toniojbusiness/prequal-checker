@@ -1,4 +1,5 @@
-import { leave, type SiteQuestion } from "../adapters/questions";
+import { LEAVE_SFCC_PHONE } from "../adapters/kit/questions";
+import type { SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { AdapterContext, SignupAdapter } from "../adapters/types";
 
@@ -10,7 +11,7 @@ const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*\W)(?!.*\s).{8,20}$/;
  * ticked, consents to marketing "by email, phone, messages and mail to the contact information
  * I am submitting", so a number would sign it up for marketing calls and texts too.
  */
-const QUESTIONS: SiteQuestion[] = [{ id: "optionalPhone", ask: [/dwfrm_profile_customer_phone/], controls: ["text"], answer: () => leave() }];
+const QUESTIONS: SiteQuestion[] = [LEAVE_SFCC_PHONE];
 
 /**
  * OwnID's passkey widget puts two unnamed, hidden password boxes marked as saved passwords

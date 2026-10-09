@@ -150,6 +150,7 @@ From `src/main/adapters/kit/`, for what happens before or around `fillSteps`:
 | `closeOfferPopup(ctx)` (`overlays.ts`) | Closes Attentive's text-offers pop-up (Crocs, Bergdorf Goodman). It takes the keyboard focus, and while it is open no box can be typed into. |
 | `enterEmail(ctx, page)` (`emailFirst.ts`) | Answers an email-first page shared by sign-in and sign-up, telling a new email from a known one. |
 | `submitEmailStep(ctx, box, button)` (`signupSteps.ts`) | Types the email into an email-first box and sends it on, once. |
+| `LEAVE_SFCC_PHONE` (`questions.ts`) | A site question leaving a Salesforce Commerce Cloud form's optional phone (`dwfrm_profile_customer_phone`) empty, where a number opens or requires a marketing-texts box, consents to marketing calls or texts, or feeds a texted code. Say which in the doc comment. |
 
 ## Exploring a site
 

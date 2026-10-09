@@ -1,6 +1,7 @@
 import { closeOfferPopup } from "../../adapters/kit/overlays";
 import { clickIfShown } from "../../adapters/kit/popups";
-import { leave, type SiteQuestion } from "../../adapters/questions";
+import { LEAVE_SFCC_PHONE } from "../../adapters/kit/questions";
+import type { SiteQuestion } from "../../adapters/questions";
 import { fillSteps } from "../../adapters/stepFiller";
 import type { AdapterContext, SignupAdapter } from "../../adapters/types";
 
@@ -17,7 +18,7 @@ export async function closeDeckersPopups(ctx: AdapterContext): Promise<void> {
  * Focusing the phone box opens a marketing-texts box where the brand has one
  * (initializeExtendedUI in login.js shows .js-marketing-sms-opt-in), so the optional phone is left.
  */
-const QUESTIONS: SiteQuestion[] = [{ id: "optionalPhone", ask: [/dwfrm_profile_customer_phone/], controls: ["text"], answer: () => leave() }];
+const QUESTIONS: SiteQuestion[] = [LEAVE_SFCC_PHONE];
 
 /**
  * UGG and HOKA (Deckers Brands) share one Salesforce storefront but not accounts: each brand

@@ -1,4 +1,5 @@
-import { leave, type SiteQuestion } from "../adapters/questions";
+import { LEAVE_SFCC_PHONE } from "../adapters/kit/questions";
+import type { SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
@@ -7,7 +8,7 @@ import type { SignupAdapter } from "../adapters/types";
  * out unless the marketing-texts box is ticked exactly when a phone is entered ("Please check the
  * box if you wish to continue"), and the run never ticks a marketing consent.
  */
-const QUESTIONS: SiteQuestion[] = [{ id: "phone", ask: [/\bdwfrm_profile_customer_phone\b/], controls: ["text"], answer: () => leave() }];
+const QUESTIONS: SiteQuestion[] = [LEAVE_SFCC_PHONE];
 
 /**
  * Benefit Cosmetics' create-account page is one form (the free "Friends with Benefit" rewards
