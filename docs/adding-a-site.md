@@ -128,6 +128,15 @@ optional field unlocks or requires: a phone number that makes a marketing-texts 
 create button, leave it with a site question, `answer: () => leave()`, and say why in the doc
 comment. An optional field that fails anyway is emptied again and skipped.
 
+### A sign-in form beside the create form
+
+A sign-up never fills a sign-in form: a `<form>` with a box marked
+`autocomplete="current-password"` that shows nothing only a create form asks for (a name box, a
+second or new password, a terms box, or a password labelled "Create password" or the like). A
+create form that marks its new password as a saved one and shows any of those (Express, StubHub)
+needs nothing in the site file; one that shows none (trivago's page holds only its "Create
+password" box) names that box in `StepRules.newPassword`.
+
 ### A CAPTCHA beside the create button
 
 A sign-up whose create form carries a CAPTCHA checkbox (Kohl's reCAPTCHA, a Cloudflare Turnstile

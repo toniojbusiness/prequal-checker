@@ -59,6 +59,12 @@ export interface StepRules {
    * outside it are left alone. A page without it is read whole.
    */
   form?: string;
+  /**
+   * Sign-ups only: CSS selector for the create form's new-password box, where the site marks it as
+   * a saved one (autocomplete="current-password") and nothing else in its form tells it from a
+   * sign-in form (trivago's "Create password" page holds only that box). Its form is filled.
+   */
+  newPassword?: string;
   maxSteps?: number;
 
   // A site's own rules, for what the global tables don't cover (docs/adding-a-site.md). Each
@@ -134,8 +140,10 @@ export interface PageField extends FieldInfo {
   /** A dropdown built from ARIA roles rather than a <select>: options exist only once opened. */
   custom: boolean;
   /**
-   * In a form that asks for an existing password (autocomplete="current-password"): a sign-in
-   * form. Overstock shows its sign-in form beside the create-account one; a sign-up leaves it be.
+   * In a form that asks for an existing password (autocomplete="current-password") and shows
+   * nothing only a create form asks for (a name, a second or new password, a terms box): a
+   * sign-in form. Overstock shows its sign-in form beside the create-account one; a sign-up
+   * leaves it be.
    */
   signIn: boolean;
   /** The <form> holding the control (its data-pq-id), or "" outside any form. */
@@ -180,7 +188,7 @@ export interface PageShape {
  * addressed, and describes it. Handles native inputs, inputs hidden behind
  * styled labels, and ARIA radio/checkbox widgets.
  */
-const SCAN = (form?: string) => `(() => {
+const SCAN = (form?: string, newPassword?: string) => `(() => {
   ${DEEP}
   // Without invisible joiners (Bank of America's consent label ends "terms.\\u2060 \\u2060*").
   const textOf = el => (el && el.innerText || "").replace(/[\\u200b-\\u200d\\u2060\\ufeff]/g, "").trim().replace(/\\s+/g, " ");
@@ -250,6 +258,27 @@ const SCAN = (form?: string) => `(() => {
     return "text";
   };
   const formOf = el => { const form = el.form || el.closest("form"); return form ? tag(form) : ""; };
+  // A form asking for a saved password (autocomplete="current-password") is a sign-in form
+  // (Overstock shows one beside its create form), unless it shows what only a create form asks
+  // for: a name, a second or new password, a terms box, or a password to choose, or holds the box
+  // the site names as its new password (StepRules.newPassword). Express, StubHub and Vivid Seats
+  // mark their new password as a saved one, trivago its "Create password", and OwnID's widget
+  // puts two such boxes in Michael Kors' create form.
+  const CREATE_NAME = /^(given-name|family-name|additional-name|name)$/;
+  const NAME_BOX = /first.?name|last.?name|given.?name|family.?name|^[fl]name$/i;
+  const signInForms = new Map();
+  const isSignInForm = form => {
+    if (!form || !form.querySelector('input[autocomplete="current-password"]')) return false;
+    if (${JSON.stringify(newPassword ?? "")} && form.querySelector(${JSON.stringify(newPassword ?? "")})) return false;
+    if (signInForms.has(form)) return signInForms.get(form);
+    const boxes = [...form.querySelectorAll("input")].filter(shown);
+    const passwords = boxes.filter(el => el.type === "password");
+    const create = passwords.length > 1 || passwords.some(el => el.autocomplete === "new-password" || /\\b(create|choose|new|set( up)?)\\b.{0,15}\\bpassword\\b/i.test(labelOf(el) + " " + el.placeholder))
+      || boxes.some(el => el.type !== "password" && (CREATE_NAME.test(el.getAttribute("autocomplete") || "") || NAME_BOX.test(el.name) || NAME_BOX.test(el.id)))
+      || [...form.querySelectorAll('input[type=checkbox], [role=checkbox]')].some(el => (shown(el) || shown(labelEl(el))) && /\\b(terms|conditions)\\b|\\bi (agree|accept)\\b/i.test(labelOf(el)));
+    signInForms.set(form, !create);
+    return !create;
+  };
   const skipTypes = ["hidden", "submit", "button", "reset", "image", "file"];
   // An open modal dialog is all the user can reach, so only its fields and buttons count
   // (Sephora's sign-up opens over a page with a newsletter box of its own). Not an empty or
@@ -307,7 +336,7 @@ const SCAN = (form?: string) => `(() => {
       // Google's Places lookup (Truist's street) marks its box only with the class it adds.
       combobox: isNative(el) && !isDropdown(el) && (el.getAttribute("role") === "combobox" || el.hasAttribute("aria-autocomplete") || el.hasAttribute("list") || el.classList.contains("pac-target-input")),
       custom: control === "select" && el.tagName !== "SELECT",
-      signIn: !!el.closest("form")?.querySelector('input[autocomplete="current-password"]'),
+      signIn: isSignInForm(el.closest("form")),
       // A custom dropdown shows its choice as text; a placeholder, prompt ("Choose One") or its own label means unanswered.
       // A box holding only a mask's symbols is empty (Continental Finance's amounts start as "$").
       value: isNative(el) ? (toggle || !/[\\p{L}\\p{N}]/u.test(el.value) ? "" : el.value)
@@ -410,8 +439,9 @@ const SCAN = (form?: string) => `(() => {
   return { url: location.origin + location.pathname, fields, buttons, text, signature, covered };
 })()`;
 
-export function scanPage(cdp: Cdp, form?: string): Promise<PageScan> {
-  return cdp.evaluate<PageScan>(SCAN(form));
+/** `newPassword`: StepRules.newPassword, which only tells sign-in forms (PageField.signIn) apart. */
+export function scanPage(cdp: Cdp, form?: string, newPassword?: string): Promise<PageScan> {
+  return cdp.evaluate<PageScan>(SCAN(form, newPassword));
 }
 
 /**
@@ -1166,7 +1196,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
   let recognised = 0;
   let filled = 0;
   const { form } = rules;
-  const rescan = async () => (rules.signUp ? inActionForm(withoutSignIn(await scanPage(ctx.cdp, form)), [rules.next, rules.submit]) : scanPage(ctx.cdp, form));
+  const rescan = async () => (rules.signUp ? inActionForm(withoutSignIn(await scanPage(ctx.cdp, form, rules.newPassword)), [rules.next, rules.submit]) : scanPage(ctx.cdp, form));
   let scan = await rescan();
   for (let round = 0; round < 6; round++) {
     let acted = 0;

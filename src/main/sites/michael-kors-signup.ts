@@ -15,9 +15,10 @@ const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*\W)(?!.*\s).{8,20}$/;
 const QUESTIONS: SiteQuestion[] = [LEAVE_SFCC_PHONE];
 
 /**
- * OwnID's passkey widget puts two unnamed, hidden password boxes marked as saved passwords
- * (autocomplete="current-password") in the form, for password managers, which make it read as a
- * sign-in form, whose boxes a sign-up never fills. They are taken out of the form's reach.
+ * OwnID's passkey widget puts two unnamed password boxes marked as saved passwords
+ * (autocomplete="current-password") in the form, for password managers. They show, but take no
+ * typing (the widget keeps the focus), and are no part of the account: they are taken out of the
+ * form's reach.
  */
 async function quietDecoys(ctx: AdapterContext): Promise<void> {
   await ctx.cdp.evaluate(`document.querySelectorAll('form.registration input[type="password"][autocomplete="current-password"]:not([name])').forEach(el => { el.setAttribute("autocomplete", "off"); el.disabled = true; })`);

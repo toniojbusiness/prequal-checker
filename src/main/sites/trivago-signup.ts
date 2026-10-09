@@ -13,19 +13,14 @@ const STEP = `(() => {
 })()`;
 
 /**
- * The create-password box is marked autocomplete="current-password", as a sign-in's is, which
- * would leave it out of a sign-up's fields: it is marked as the new password it is.
- */
-const MARK_NEW_PASSWORD = `document.querySelectorAll('form input#password[autocomplete="current-password"]').forEach(el => el.setAttribute("autocomplete", "new-password"))`;
-
-/**
  * trivago's accounts live on auth.trivago.com, reached through the site's own sign-in so that
  * its OAuth state is set: the header's "Create account" opens a dialog with an email box and
  * "Continue with email", which goes to auth.trivago.com's authorize address with the email as
  * its hint. That service's first page ("Sign in or create account", an email box and
  * "Continue") looks the email up and goes on to /en-US/login for a known one, which ends the
  * run, or /en-US/register for a new one: "Create password" (at least 10 characters, an
- * uppercase letter among them) and "Continue", which creates the account, agreeing to the terms
+ * uppercase letter among them; its box, input#password, is marked as a saved password,
+ * autocomplete="current-password", see newPassword) and "Continue", which creates the account, agreeing to the terms
  * by the click itself ("By creating an account, you agree to our Privacy policy and Terms of
  * use"). Only Korean accounts get a consent box there. The site then emails a link confirming
  * the address, which the account doesn't wait on. The modal cookie banner is Usercentrics'.
@@ -68,10 +63,9 @@ export default {
       next: /(?!)/,
       submit: /^continue$/i,
       signUp: true,
+      // The page's only box, marked as a sign-in's would be.
+      newPassword: "input#password",
       maxSteps: 2,
-      beforePage: async ({ cdp }) => {
-        await cdp.evaluate(MARK_NEW_PASSWORD);
-      },
     });
   },
 } satisfies SignupAdapter;

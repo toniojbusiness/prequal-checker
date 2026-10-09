@@ -1,6 +1,6 @@
 import { check, leave, type SiteQuestion } from "../adapters/questions";
 import { clickButton, fillSteps } from "../adapters/stepFiller";
-import type { AdapterContext, SignupAdapter } from "../adapters/types";
+import type { SignupAdapter } from "../adapters/types";
 
 /** The create-account form, which opens over the sign-in page. */
 const FORM = 'form:has(input[name="smsTermsAccepted"])';
@@ -12,16 +12,6 @@ const QUESTIONS: SiteQuestion[] = [
   // The phone number's country code, a list of dialling codes that comes set to the US's +1.
   { id: "phoneCountryCode", ask: [/^country code\b/], controls: ["text"], answer: () => leave() },
 ];
-
-/**
- * The form marks its new password as the one already saved (autocomplete="current-password"),
- * which reads as a sign-in form, whose boxes a sign-up never fills. It is the create-account form
- * (the sign-in page asks for the email first, and its password on a later page), so the hint is
- * corrected.
- */
-async function markNewPassword(ctx: AdapterContext): Promise<void> {
-  await ctx.cdp.evaluate(`document.querySelectorAll('${FORM} input[type="password"][autocomplete="current-password"]').forEach(el => el.setAttribute("autocomplete", "new-password"))`);
-}
 
 /**
  * StubHub's sign-in page ("Sign in to StubHub") asks for the email first; its "Create an account"
@@ -42,7 +32,6 @@ export default {
   async fill(ctx) {
     await clickButton(ctx.cdp, /^create an account$/i, 30_000);
     await ctx.cdp.waitFor(`${FORM} input[name="firstName"]`, 15_000);
-    await markNewPassword(ctx);
     return fillSteps(ctx, {
       // One page, so there is never a button to advance with.
       next: /(?!)/,
@@ -50,8 +39,6 @@ export default {
       signUp: true,
       form: FORM,
       questions: QUESTIONS,
-      // The form may be drawn again after loading.
-      beforePage: (ctx) => markNewPassword(ctx),
       maxSteps: 2,
     });
   },

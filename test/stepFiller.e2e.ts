@@ -1080,6 +1080,37 @@ app.whenReady().then(async () => {
     assert.deepEqual(await cdp.evaluate("({ news: news.value, em: em.value, created: window.created })"), { news: "", em: "test@example.com", created: 0 });
   });
 
+  await check("fills a create form whose new password is marked as a saved one, never the sign-in form beside it", async () => {
+    // Express, StubHub and Vivid Seats mark their new password autocomplete="current-password",
+    // as Overstock's sign-in form beside its create form does; trivago's only box is a
+    // "Create password" marked the same.
+    const signIn = `<form id="login"><h2>Sign in</h2><label for="le">Email</label><input id="le" type="email" name="loginEmail">
+      <label for="lp">Password</label><input id="lp" type="password" autocomplete="current-password"><button type="button">Sign in</button></form>`;
+    const create = `<form id="join" action="javascript:void(0)"><h2>Create an account</h2>
+      <label for="fn">First name</label><input id="fn" name="firstname" required>
+      <label for="em">Email</label><input id="em" type="email" required>
+      <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
+      <button type="button">Create account</button></form>`;
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, handOff: async (reason: string) => void reasons.push(reason) };
+    await cdp.goto("data:text/html," + encodeURIComponent(signIn + create));
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "final-step");
+    assert.deepEqual(reasons, []);
+    assert.deepEqual(await cdp.evaluate("({ le: le.value, lp: lp.value, fn: fn.value, em: em.value, pw: pw.value })"),
+      { le: "", lp: "", fn: "Zelinda", em: testProfile.email, pw: "correct horse battery" });
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form action="javascript:void(0)"><h1>Create your account</h1>
+      <label for="pw">Create password</label><input id="pw" type="password" autocomplete="current-password"><button type="button">Continue</button></form>`));
+    assert.equal(await fillSteps(signupCtx, { ...SIGNUP_RULES, submit: /^continue$/i }), "final-step");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("pw.value"), "correct horse battery");
+    // Nothing on the page tells it from a sign-in form but the site file (StepRules.newPassword).
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form action="javascript:void(0)"><h1>Create password</h1>
+      <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password"><button type="button">Continue</button></form>`));
+    assert.equal(await fillSteps(signupCtx, { ...SIGNUP_RULES, submit: /^continue$/i, newPassword: "input#pw" }), "final-step");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("pw.value"), "correct horse battery");
+  });
+
   await check("hands a refused sign-up back to the user instead of calling it sent", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
       'f.addEventListener("submit", () => { window.created++;',
