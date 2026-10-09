@@ -485,8 +485,16 @@ const FORMATS: Record<number, Array<(d: string) => string>> = {
  * was emptied when the text is then inserted rather than typed.
  */
 async function siteFlagsInvalid(cdp: Cdp, pqId: string): Promise<boolean> {
+  const flagged = `(el => el?.getAttribute("aria-invalid") === "true" || el?.getAttribute("state") === "error")(${query(sel(pqId))})`;
   await cdp.sleep(250);
-  return cdp.evaluate<boolean>(`(el => el?.getAttribute("aria-invalid") === "true" || el?.getAttribute("state") === "error")(${query(sel(pqId))})`);
+  // A site's check can lag behind what was typed, more so under load (Staples' password stays
+  // flagged for a while once it is right): a flag counts once it has held for a second and a half.
+  const deadline = Date.now() + 1500;
+  while (await cdp.evaluate<boolean>(flagged)) {
+    if (Date.now() > deadline) return true;
+    await cdp.sleep(250);
+  }
+  return false;
 }
 
 function readValue(cdp: Cdp, pqId: string): Promise<string> {
