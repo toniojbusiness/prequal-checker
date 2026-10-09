@@ -10,7 +10,8 @@ import { clickLink } from "../adapters/kit/links";
  * deals-emails box, both left as they are. The form's terms and privacy consents are hidden and
  * already given; "Create Account" agrees to them by the click itself. Above the button sits
  * SAP's own "I'm not a robot" box (no CAPTCHA frame), and the button stays greyed out until it
- * is ticked, so the run fills the form and then hands the page to the user, who ticks it.
+ * is ticked: a CAPTCHA at the submit, which the run leaves for the user to tick once the form is
+ * filled.
  * The phone is only a contact field here: no texts box depends on it.
  */
 export default {
@@ -19,6 +20,7 @@ export default {
   name: "Carhartt",
   startUrl: "https://www.carhartt.com/login",
   allowedDomains: ["carhartt.com"],
+  captchaAtSubmit: true,
   async fill(ctx) {
     await clickLink(ctx.cdp, /^not a member yet\? create account$/i, 30_000);
     await ctx.cdp.waitFor('form.gigya-register-form input[name="passwordRetype"]', 30_000);
