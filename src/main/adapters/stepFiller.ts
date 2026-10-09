@@ -735,6 +735,9 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       // Masked fields (dates, phones, SSNs) often refuse pasted text, or add their own
       // separators, so fall back to real key presses, then to the digits alone.
       const attempts = [{ text: answer.text, keyByKey: false }, { text: answer.text, keyByKey: true }];
+      // A phone box's mask can show pasted digits yet keep only what it saw typed, and the site
+      // then calls the number invalid once the form is sent (Caesars', Michaels'): key presses first.
+      if (field.inputType === "tel") attempts.reverse();
       if (!exact && /\d/.test(answer.text) && /[^\d]/.test(answer.text)) attempts.push({ text: digits(answer.text), keyByKey: true });
       for (const formatted of exact ? [] : FORMATS[answer.text.length] ?? []) {
         if (/^\d+$/.test(answer.text)) attempts.push({ text: formatted(answer.text), keyByKey: true });

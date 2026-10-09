@@ -1260,6 +1260,20 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.created"), 1);
   });
 
+  await check("types a phone box's number key by key, for a mask that counts only typed digits (Caesars, Michaels)", async () => {
+    // The mask keeps the digits it saw typed; the site checks those, not the box, once it is sent.
+    const phone = `<label for="ph">Phone number</label><input id="ph" name="phone" type="tel" required>
+      <script>window.digits = ""; ph.addEventListener("keydown", (e) => { if (/^\\d$/.test(e.key)) window.digits += e.key; else if (e.key === "Backspace") window.digits = window.digits.slice(0, -1); });</script>`;
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM
+      .replace('<button id="create">', `${phone}<button id="create">`)
+      .replace('f.addEventListener("submit", () => { window.created++;', 'f.addEventListener("submit", () => { if (window.digits.length !== 10) { ph.setAttribute("aria-invalid", "true"); return; } window.created++;')));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.created"), 1);
+  });
+
   await check("leaves a sign-up dialog over the page's own boxes open (Costa)", async () => {
     // The page's search box sits under the dialog, which has a cross of its own.
     const form = SIGNUP_FORM.replace('<form', '<div id="dialog" style="position:fixed;inset:0;background:#fff;overflow:auto"><button aria-label="Close" onclick="dialog.remove()">X</button><form').replace("</form>", "</form></div>");
