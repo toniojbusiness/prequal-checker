@@ -8,5 +8,7 @@ export default {
   name: "Hollister",
   startUrl: "https://www.hollisterco.com/shop/us",
   allowedDomains: ["hollisterco.com"],
+  // Seen in a real run: the join button leads to a code the site emails, typed by Gmail.
+  emailed: { from: ["hollisterco.com"] },
   fill: (ctx) => anfJoin(ctx, /^join hollister house rewards$/i),
 } satisfies SignupAdapter;
