@@ -479,10 +479,14 @@ const FORMATS: Record<number, Array<(d: string) => string>> = {
   10: [(d) => `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`, (d) => `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`],
 };
 
-/** Whether the site marks the field invalid shortly after it was filled and left. */
+/**
+ * Whether the site marks the field invalid shortly after it was filled and left: aria-invalid, or
+ * the state attribute of Kohl's web-component boxes, which keeps an error from the moment the box
+ * was emptied when the text is then inserted rather than typed.
+ */
 async function siteFlagsInvalid(cdp: Cdp, pqId: string): Promise<boolean> {
   await cdp.sleep(250);
-  return cdp.evaluate<boolean>(`${query(sel(pqId))}?.getAttribute("aria-invalid") === "true"`);
+  return cdp.evaluate<boolean>(`(el => el?.getAttribute("aria-invalid") === "true" || el?.getAttribute("state") === "error")(${query(sel(pqId))})`);
 }
 
 function readValue(cdp: Cdp, pqId: string): Promise<string> {
