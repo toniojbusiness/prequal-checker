@@ -317,6 +317,17 @@ export function gmailReader(adapter: SignupAdapter, run: { signal: AbortSignal; 
   };
 }
 
+/**
+ * How many messages Gmail has from any of `senders` (addresses or domains) received since `since`
+ * (ms), at most 50: for checking that a sign-up's welcome or confirmation email came, without
+ * reading any of them.
+ */
+export async function countMessagesFrom(senders: readonly string[], since: number): Promise<number> {
+  const query = encodeURIComponent(searchQuery(senders, since));
+  const list = await gmail<{ messages?: Array<{ id: string }> }>(`/messages?q=${query}&maxResults=50`);
+  return list.messages?.length ?? 0;
+}
+
 /** The sidebar's Gmail settings, from its own page only (`fromSidebar`); status changes are pushed to it. */
 export function registerGmailIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void, send: (status: GmailStatus) => void): void {
   notify = send;

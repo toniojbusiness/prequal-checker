@@ -11,7 +11,7 @@ import type { Adapter, AdapterContext } from "./adapters/types";
 import { Cdp, DEEP } from "./cdp";
 import { explore, parseSteps, type ExplorePage } from "./explore";
 import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
-import { gmailReader, gmailStatus, registerGmailIpc } from "./gmail/gmail";
+import { countMessagesFrom, gmailReader, gmailStatus, registerGmailIpc } from "./gmail/gmail";
 import { isDone, SiteLedger } from "./ledger";
 import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
@@ -1108,6 +1108,23 @@ async function exploreSite(target: string): Promise<boolean> {
 }
 
 /**
+ * `--count-emails <ISO time> [--sites <id,...>]`: for each sign-up (or these sites), how many
+ * emails Gmail has from its domains (allowedDomains and emailed.from) since that time, to check
+ * that a real run's account was made (a welcome or confirmation email). Nothing is read: only
+ * the count is printed.
+ */
+async function countEmails(since: string): Promise<void> {
+  const at = Date.parse(since);
+  if (Number.isNaN(at)) throw new Error(`--count-emails takes an ISO time, not "${since}"`);
+  const ids = option("--sites")?.split(",").filter(Boolean);
+  for (const adapter of adapters.filter((a) => (ids ? ids.includes(a.id) : a.kind === "signup"))) {
+    const senders = [...new Set([...adapter.allowedDomains, ...(adapter.kind === "signup" && adapter.emailed ? adapter.emailed.from : [])])];
+    const count = await countMessagesFrom(senders, at).catch((err) => `failed (${err instanceof Error ? err.message : err})`);
+    console.log(`EMAILS ${adapter.id} ${count}`);
+  }
+}
+
+/**
  * `--snapshot <dir>`: screenshots the sidebar in its main states, for UI review.
  * Captures only the app's own page; the site panel is a separate view.
  */
@@ -1327,6 +1344,11 @@ app.whenReady().then(async () => {
   if (process.argv.includes("--list-sites")) {
     // For scripts/test-sites.mjs: every site, and what a test run of it does outside the app.
     console.log(`SITES ${JSON.stringify(adapters.map(({ id, name, kind, testRunSideEffect }) => ({ id, name, kind: kind ?? "prequal", testRunSideEffect })))}`);
+    app.quit();
+    return;
+  }
+  if (process.argv.includes("--count-emails")) {
+    await countEmails(option("--count-emails") ?? "");
     app.quit();
     return;
   }
