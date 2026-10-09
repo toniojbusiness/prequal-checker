@@ -1,6 +1,7 @@
-import type { Profile, SiteQuestionEntry } from "../../shared/types";
+import type { PasswordVariant, Profile, SiteQuestionEntry } from "../../shared/types";
 import { DEEP, type Cdp } from "../cdp";
 import { blockerShowing, handOffIfBlocked, isCaptcha, theBlocker, type SiteBlocker } from "./guards";
+import { nameOf, nextPassword, ruleFromMessage, savedPasswords, withPassword } from "./passwords";
 import { plan, planSignUp, questionText, type Answer, type Control, type FieldInfo, type Matcher, type SiteQuestion } from "./questions";
 import { answerControl, answerOf, findSiteQuestion, type AskedQuestion } from "./siteAnswers";
 import type { AdapterContext } from "./types";
@@ -1008,7 +1009,7 @@ function listed(names: string[]): string {
 /** Profile fields that identify the person; the multiple-choice answers do not. */
 export const PERSONAL_FIELDS = [
   "firstName", "middleName", "lastName", "dateOfBirth", "ssn", "email", "username", "phone", "addressLine1", "addressLine2",
-  "city", "zip", "annualIncome", "monthlyHousingPayment", "occupation", "accountPassword",
+  "city", "zip", "annualIncome", "monthlyHousingPayment", "occupation", "accountPassword", "accountPasswordNoSpecial", "accountPasswordLong",
 ] as const satisfies ReadonlyArray<keyof Profile>;
 
 /**
@@ -1254,7 +1255,8 @@ async function emptyOptional(ctx: AdapterContext, field: PageField, redact: (s: 
 /**
  * Empties a box that refused the saved password, unless it holds exactly that: whatever else the
  * site made of it (cut short, reshaped) must never become the account's password. The box then
- * goes to the user, as an account's password always does when it fails.
+ * goes to the user, as an account's password does when it fails, unless fillSteps tries another
+ * saved password that fits what the site says.
  */
 async function emptyRefusedPassword(ctx: AdapterContext, field: PageField, redact: (s: string) => string): Promise<void> {
   try {
@@ -1288,6 +1290,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
   open: AskedQuestion[];
   /** Marketing boxes the site had ticked and the run unticked, by field key. */
   unticked: Map<string, PageField>;
+  /** Password boxes that wouldn't take the saved password, by field key, and what the site said about them. */
+  passwordRefused: { keys: string[]; said: string };
 }> {
   const seen = new Set<string>();
   const failed = new Set<string>();
@@ -1301,6 +1305,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
   const pending = new Map<string, string>();
   const fields: PageShape["fields"] = [];
   const unticked = new Map<string, PageField>();
+  const passwordRefused = { keys: [] as string[], said: "" };
   let recognised = 0;
   let filled = 0;
   const { form } = rules;
@@ -1336,6 +1341,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       // the hand-off (a username of their own where the saved one was taken): theirs stays.
       if (refusedBefore.has(key) && field.control === "text" && field.value !== "") {
         ctx.log(`${redact(fieldName(field))}: keeping what you filled in`);
+        // The account's password is then the user's own, none of the saved ones.
+        if (question === "accountPassword") ctx.passwordTyped?.(null);
         continue;
       }
       recognised++;
@@ -1362,6 +1369,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       }
       if (ok) {
         filled++;
+        if (answer.kind === "text" && isSavedPassword(ctx, answer.text)) ctx.passwordTyped?.(ctx.passwordVariant ?? "main");
         if (fromSite) ctx.log(`${redact(fieldName(field))}: filled from your answer under Profile > Site questions`);
         if (ticked) {
           unticked.set(key, field);
@@ -1385,8 +1393,12 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
         if (said) refused.set(key, said);
         ctx.log(`Couldn't answer "${redact(fieldName(field))}" from your profile${said ? ` (the site says: ${said})` : ""}`);
         failed.add(key);
-        if (answer.kind === "text" && isSavedPassword(ctx, answer.text)) await emptyRefusedPassword(ctx, field, redact);
-        else if (rules.signUp && !field.required && !ACCOUNT_ESSENTIALS.has(question) && field.control === "text" && !field.custom) await emptyOptional(ctx, field, redact);
+        if (answer.kind === "text" && isSavedPassword(ctx, answer.text)) {
+          // What the site says can name its rule, for another saved password to fit (fillSteps).
+          passwordRefused.said ||= await siteMessage(ctx, field, redact);
+          passwordRefused.keys.push(key);
+          await emptyRefusedPassword(ctx, field, redact);
+        } else if (rules.signUp && !field.required && !ACCOUNT_ESSENTIALS.has(question) && field.control === "text" && !field.custom) await emptyOptional(ctx, field, redact);
       }
     }
     if (!acted) break;
@@ -1424,7 +1436,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
     }
     if (!answered && answer === null && (field.control === "radio" || field.control === "select")) asked.push(field);
   }
-  return { recognised, filled, unknown: [...new Set(unknown)], pending: [...new Set(pending.values())], fields, asked, failedKeys: failed, unticked, open };
+  return { recognised, filled, unknown: [...new Set(unknown)], pending: [...new Set(pending.values())], fields, asked, failedKeys: failed, unticked, open, passwordRefused };
 }
 
 /**
@@ -1433,7 +1445,9 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
  * buttons. Stops without submitting on the final step (a submit button and
  * no Next), on results or offer pages, and on pages it can't act on. Sign-ups
  * (`rules.signUp`) are the one exception: their final step is submitted. A sign-up whose email
- * the site already knows stops on the sign-in page it shows instead.
+ * the site already knows stops on the sign-in page it shows instead. A sign-up whose site turns
+ * the saved password down, without a rule of its own declared (withPasswordRule), is filled once
+ * more with the next saved password that fits the rule the site states (nextPassword), if any.
  */
 export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<FillOutcome> {
   const resultsPage = rules.resultsPage ?? DEFAULT_RESULTS_PAGE;
@@ -1456,11 +1470,33 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
   const keepTicked = new Set<string>();
   /** How often the page was filled again for marketing boxes the site ticked again, and which page. */
   let refills = { page: 0, count: 0 };
+  /** The saved passwords typed on this site: one it turned down isn't typed again. */
+  const typedPasswords = new Set<PasswordVariant>([ctx.passwordVariant ?? "main"]);
+  let passwordRetried = false;
+  /**
+   * Once per run, on a sign-up without a declared password rule: goes on with the next saved
+   * password that fits the rule the site states as it turns the typed one down. True if there is one.
+   */
+  const tryNextPassword = (said: string): boolean => {
+    if (!rules.signUp || passwordRetried || ctx.passwordRule || !said || !ctx.profile.accountPassword) return false;
+    const saved = savedPasswords(ctx);
+    const next = nextPassword(saved, typedPasswords, said);
+    const turnedDown = nameOf(ctx.passwordVariant ?? "main");
+    if (!next) {
+      if (saved.length > 1 && ruleFromMessage(said)) ctx.log(`The site turned down ${turnedDown} (it says: ${said}), and none of your other saved passwords fits that`);
+      return false;
+    }
+    passwordRetried = true;
+    typedPasswords.add(next.variant);
+    ctx.log(`The site turned down ${turnedDown} (it says: ${said}), so trying ${nameOf(next.variant)}`);
+    ctx = withPassword(ctx, saved, next);
+    return true;
+  };
   // Sites keep rendering after their first content appears; read the form once it is complete.
   await waitForSettledPage(ctx.cdp, null, 10_000, form);
 
   // Each pass either advances a page or waits on the user, so bound passes rather than pages.
-  for (let pass = 1; pass <= (rules.maxSteps ?? 15) * 2; pass++) {
+  passes: for (let pass = 1; pass <= (rules.maxSteps ?? 15) * 2; pass++) {
     await handOffIfBlocked(ctx, blockers);
     let scan = await scanPage(ctx.cdp, form);
     if (rules.beforePage) {
@@ -1484,12 +1520,17 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     }
     const loaded = await loadedAt(ctx.cdp);
     const refusedHere = refused.get(scan.signature) ?? new Set<string>();
-    const { recognised, filled, unknown, pending, fields, asked, failedKeys, unticked, open } = await fillPage(ctx, redact, rules, refusedHere, keepTicked);
+    const { recognised, filled, unknown, pending, fields, asked, failedKeys, unticked, open, passwordRefused } = await fillPage(ctx, redact, rules, refusedHere, keepTicked);
     refused.set(scan.signature, new Set([...refusedHere, ...failedKeys]));
     // A page the site loads again while it is being filled (Michael Kors' create page, a few
     // seconds in) has lost what was typed, and what beforePage did to it: it is filled again.
     if ((await loadedAt(ctx.cdp)) !== loaded) {
       ctx.log(`Page ${page}: the site loaded the page again while it was being filled, filling it again`);
+      continue;
+    }
+    // Its password boxes take the next saved password as the page is filled again.
+    if (passwordRefused.keys.length && tryNextPassword(passwordRefused.said)) {
+      refused.set(scan.signature, new Set([...refusedHere, ...failedKeys].filter((key) => !passwordRefused.keys.includes(key))));
       continue;
     }
     // Whatever the user picks for questions the profile can't answer is saved for next time. A
@@ -1594,6 +1635,14 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // Sites often challenge the click itself (a CAPTCHA or a code), or refuse it with an error.
       await handOffIfBlocked(ctx, blockers);
       const after = await scanPage(ctx.cdp, form);
+      // A password the site refuses only once it is sent: the page is filled again with the next
+      // saved password, if one fits what the site says, and sent again. What it says can change
+      // the page's signature, so only its create button showing still counts.
+      if (after.buttons.some((b) => isSubmit(b, after))) {
+        for (const field of after.fields.filter((f) => f.inputType === "password" && planFor(f, ctx, rules).question === "accountPassword")) {
+          if (tryNextPassword(await siteMessage(ctx, field, redact))) continue passes;
+        }
+      }
       if (after.signature === scan.signature && after.buttons.some((b) => isSubmit(b, after))) {
         // A username the site refuses only once it is sent (taken): what the site says about it.
         const refusals: string[] = [];

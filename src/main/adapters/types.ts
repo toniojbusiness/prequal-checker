@@ -1,5 +1,6 @@
-import type { Profile, SiteQuestionEntry } from "../../shared/types";
+import type { PasswordVariant, Profile, SiteQuestionEntry } from "../../shared/types";
 import type { Cdp } from "../cdp";
+import type { SavedPassword } from "./passwords";
 import type { AskedQuestion } from "./siteAnswers";
 import type { FillOutcome, PageShape } from "./stepFiller";
 
@@ -36,6 +37,20 @@ export interface AdapterContext {
    * then asks it before handing the code to the user.
    */
   email?: EmailReader;
+  /**
+   * Which saved password `profile.accountPassword` is, once one was picked from `savedPasswords`
+   * (withPasswordRule, or a retry after the site turned one down); "main" when unset.
+   */
+  passwordVariant?: PasswordVariant;
+  /** The profile's saved passwords, once `profile.accountPassword` was picked from them. */
+  savedPasswords?: readonly SavedPassword[];
+  /** The site's declared password rule, in words (withPasswordRule): no other password is tried when it turns one down. */
+  passwordRule?: string;
+  /**
+   * Called each time a saved password goes into a password box, with which one (never its value),
+   * and with null where the box keeps one the user typed during a hand-off.
+   */
+  passwordTyped?(variant: PasswordVariant | null): void;
 }
 
 /** The run's side of SignupAdapter.emailed: see AdapterContext.email. */

@@ -3,7 +3,7 @@ import { app, BrowserWindow, ipcMain, Menu, nativeTheme, Notification, WebConten
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { NEEDS, needOf, needsYou, SIDEBAR_WIDTH, type Need, type PanelStatus, type Profile, type ProfileInput, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { NEEDS, needOf, needsYou, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { adapters, findAdapter, isAllowedUrl } from "./adapters";
 import { followEmailedLink, LINK_OPENED } from "./adapters/emailed";
 import { handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
@@ -298,6 +298,8 @@ interface RunResult {
    * code, leave the account maybe unfinished.
    */
   emailed?: "link opened" | "link unread" | "code unread";
+  /** The saved password last typed into the site's password box, by name. */
+  password?: PasswordVariant;
 }
 
 /** A parked run's hand-off: the run ends there rather than waiting for the user. */
@@ -394,6 +396,8 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
   setPanel({ siteId, open: true });
   const cdp = new Cdp(site.webContents, signal, (url) => isAllowedUrl(adapter, url));
   let result: RunResult = { state: "failed", message: "The run ended without a status" };
+  /** The saved password last typed into a password box; null once the box keeps one the user typed. */
+  let password: PasswordVariant | null = null;
   const status = (state: RunState, message: string) => {
     result = { state, message };
     sendStatus(siteId, state, message);
@@ -419,6 +423,9 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
       if (turnedDown.length) status("running", `${names(turnedDown)} ${turnedDown.length === 1 ? "is" : "are"} unanswered again under Profile > Site questions`);
     },
     captchaAtSubmit: !!adapter.captchaAtSubmit,
+    passwordTyped: (variant) => {
+      password = variant;
+    },
     log: (message) => status("running", message),
     // Never in a test run or test YOLO run: a code typed there would create the account.
     email: adapter.kind === "signup" && !trial ? gmailReader(adapter, { signal, startedAt: Date.now(), log: (message) => status("running", message) }) : undefined,
@@ -514,6 +521,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
     limit?.stop();
     activeRun = null;
   }
+  if (password) result.password = password;
   const settled = recordOutcome(adapter, profile, result, mode, startedAt);
   return { ...settled, ...(wall && result.state !== "cancelled" ? { wall } : {}) };
 }
@@ -542,7 +550,12 @@ function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mo
   // A sign-up sent but maybe not finished (its emailed code or link unread) isn't counted yet.
   const account = result.outcome === "existing-account" ? "existing" : result.outcome === "submitted" && adapter.kind === "signup" && state === "done" ? "created" : undefined;
   const need = state === "needs-user" ? needOf(reason) : undefined;
-  const record: SiteRecord = { state: park && state === "needs-user" ? "parked" : result.state, done: state === "done", reason, at, ...(account ? { account } : {}), ...(need ? { need } : {}) };
+  // Which saved password to sign in with: only for an account the run made.
+  const password = account === "created" ? result.password : undefined;
+  const record: SiteRecord = {
+    state: park && state === "needs-user" ? "parked" : result.state, done: state === "done", reason, at,
+    ...(account ? { account } : {}), ...(password ? { password } : {}), ...(need ? { need } : {}),
+  };
   // A run stopped part way leaves a site under Needs you there, with what for.
   const before = ledger.records(profile.email)[adapter.id];
   const kept = result.state === "cancelled" && needsYou(before) ? before! : ledger.record(profile.email, adapter.id, record);
@@ -1144,6 +1157,8 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await both("profile-form");
   await js(`document.querySelector(".profile-form [name=bankAccounts][value=checking]").scrollIntoView({ block: "center" })`);
   await both("profile-form-choices");
+  await js(`document.querySelector(".profile-form [name=accountPasswordNoSpecial]").scrollIntoView({ block: "center" })`);
+  await both("profile-form-passwords");
   await js(`document.querySelector(".profile-form .secondary").click()`);
   const prequal = adapters.filter((a) => (a.kind ?? "prequal") === "prequal");
   const states: RunState[] = ["running", "needs-user", "ready-to-submit", "failed", "submitted", "stopped"];
@@ -1164,6 +1179,11 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await both("badges");
   await js(`document.getElementById("yolo-card").scrollIntoView({ block: "start" })`);
   await both("yolo-badges");
+  // A sign-up's account made with another of the saved passwords, as the ledger has it.
+  const signup = adapters.find((a) => a.kind === "signup")!;
+  ui.send("ledger:update", signup.id, { state: "submitted", done: true, reason: "Sample account created", at: at(5), account: "created", password: "no-special" } satisfies SiteRecord);
+  await js(`document.getElementById("tab-signup").click(); document.querySelector(".sidebar").scrollTop = 0; document.getElementById("site-${signup.id}").scrollIntoView({ block: "center" })`);
+  await both("signup-password");
 }
 
 /**

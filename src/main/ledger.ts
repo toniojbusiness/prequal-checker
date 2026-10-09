@@ -57,12 +57,16 @@ export class SiteLedger {
     return { ...this.load().profiles[this.keyOf(email)] };
   }
 
-  /** Saves a site's outcome; an account once known stays known. Returns the saved record. */
+  /**
+   * Saves a site's outcome; an account once known stays known, and so does the saved password it
+   * was made with. Returns the saved record.
+   */
   record(email: string, siteId: string, outcome: SiteRecord): SiteRecord {
     const data = this.load();
     const sites = (data.profiles[this.keyOf(email)] ??= {});
     const account = outcome.account ?? sites[siteId]?.account;
-    const record: SiteRecord = { ...outcome, ...(account ? { account } : {}) };
+    const password = outcome.password ?? sites[siteId]?.password;
+    const record: SiteRecord = { ...outcome, ...(account ? { account } : {}), ...(password ? { password } : {}) };
     sites[siteId] = record;
     const file = this.file();
     try {

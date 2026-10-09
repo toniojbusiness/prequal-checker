@@ -130,6 +130,12 @@ export interface Profile {
    * Empty means none: those steps are handed to the user. Never shown in the sidebar.
    */
   accountPassword: string;
+  /**
+   * Other passwords for sites that turn the main one down (PasswordVariant): one of letters and
+   * digits only, and one of 16 or more characters. Empty means none. Never shown in the sidebar.
+   */
+  accountPasswordNoSpecial: string;
+  accountPasswordLong: string;
 
   // More answers some sites ask for. Empty (or null) means "not set": the question goes to the user.
   namePrefix: NamePrefix;
@@ -172,11 +178,39 @@ export interface Profile {
 }
 
 /** What the sidebar is allowed to see: the SSN never leaves the main process. */
-export type ProfileView = Omit<Profile, "ssn" | "accountPassword" | "securityAnswer" | "siteQuestionsListed"> & { ssnLast4: string | null; hasAccountPassword: boolean; hasSecurityAnswer: boolean };
+export type ProfileView = Omit<Profile, "ssn" | "accountPassword" | "accountPasswordNoSpecial" | "accountPasswordLong" | "securityAnswer" | "siteQuestionsListed"> & {
+  ssnLast4: string | null;
+  hasAccountPassword: boolean;
+  hasAccountPasswordNoSpecial: boolean;
+  hasAccountPasswordLong: boolean;
+  hasSecurityAnswer: boolean;
+};
 
 /**
- * An empty `ssn`, `accountPassword` or `securityAnswer` keeps the stored one. Site questions are
- * kept as stored, as runs add them while the editor is open: `siteAnswers` answers or removes them.
+ * Which saved account password: the main one (Profile.accountPassword), the one without special
+ * characters, or the long one. A sign-up types the first that fits the site's rule, in this order.
+ */
+export type PasswordVariant = "main" | "no-special" | "long";
+
+export const PASSWORD_VARIANTS: readonly PasswordVariant[] = ["main", "no-special", "long"];
+
+/** Each variant's profile field. */
+export const PASSWORD_FIELDS = {
+  main: "accountPassword",
+  "no-special": "accountPasswordNoSpecial",
+  long: "accountPasswordLong",
+} as const satisfies Record<PasswordVariant, keyof Profile>;
+
+/** Each variant as the sidebar and the run's log name it: never its value. */
+export const PASSWORD_NAMES: Record<PasswordVariant, string> = {
+  main: "your main password",
+  "no-special": "your password without special characters",
+  long: "your long password",
+};
+
+/**
+ * An empty `ssn`, `securityAnswer` or password (`accountPassword` and the other two) keeps the
+ * stored one. Site questions are kept as stored, as runs add them while the editor is open: `siteAnswers` answers or removes them.
  */
 export type ProfileInput = Omit<Profile, "ssn" | "siteQuestions" | "siteQuestionsListed"> & { ssn: string; siteAnswers: SiteAnswerInput[] };
 
@@ -222,6 +256,8 @@ export interface SiteRecord {
   at: string;
   /** This email has an account on the site, made by a run or found by one. Kept once known. */
   account?: "created" | "existing";
+  /** Which saved password a run created the account with, by name only. Kept once known. */
+  password?: PasswordVariant;
   /** What the site needs the user for, while it does: it is under Needs you until a run gets past it. */
   need?: Need;
 }

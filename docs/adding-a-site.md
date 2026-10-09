@@ -5,7 +5,7 @@ Prequal Checker fills two kinds of site from the user's saved, encrypted profile
 - **Prequalifications** (`PrequalAdapter`): soft-pull credit prequalification forms. The run fills
   the form and stops on the final button, which the user clicks. It never submits.
 - **Sign-ups** (`SignupAdapter`, `kind: "signup"`): free site accounts. The run fills the
-  create-account form from the profile and the saved account password, ticks required terms
+  create-account form from the profile and a saved account password (see "A password" below), ticks required terms
   boxes, unticks optional marketing boxes the site ticks (see "Marketing boxes" below), and in a
   real run started by the user clicks the create button. Test runs stop on that button instead. An optional field that won't take the
   profile's answer is emptied again and left, never handed to the user; only what the site
@@ -203,6 +203,26 @@ keeps the global handling.
   second `fillSteps` scoped to that step, only when the profile has one; without one, a site
   blocker on its box hands the step to the user.
 
+### A password
+
+The profile holds up to three account passwords: the main one, one without special characters
+(letters and digits only), and a long one (16 or more characters). A sign-up types one of them
+into every password box the site's form has, the main one unless something below picks another.
+
+- The site's own rule (length, allowed characters, kinds it requires), read from its scripts, the
+  box's pattern or what the site says when it turns a password down, goes through
+  `withPasswordRule`: the run types the first saved password that fits, in the order main,
+  without special characters, long, and hands the boxes to the user when none does
+  (`buckle-signup.ts`, `caesars-signup.ts`, `families/pvh.ts`). Declare the rule wherever it is
+  known: a site with a declared rule never gets another password tried.
+- A site without a declared rule that turns the typed password down, as it is typed or once the
+  create button is clicked, and says why in words about characters, symbols or length ("Password
+  must be 8 to 32 characters with numbers, letters, or !@#$%^&*"), gets the page filled once more
+  with the next saved password that fits what it says (`nextPassword` in `passwords.ts`), and the
+  create button clicked again. Once per run; when none fits, the box goes to the user as before.
+- Which saved password the account was created with is kept in the site ledger by name only
+  ("no-special", never the value), and the site's row shows it, so the user knows which one signs in.
+
 ### A CAPTCHA beside the create button
 
 A site whose form shows a CAPTCHA on every or most loads is not added (see
@@ -251,7 +271,7 @@ From `src/main/adapters/kit/`, for what happens before or around `fillSteps`:
 | `closeOfferPopup(ctx)` (`overlays.ts`) | Closes Attentive's text-offers pop-up (Crocs, Talbots). It takes the keyboard focus, and while it is open no box can be typed into. |
 | `enterEmail(ctx, page)` (`emailFirst.ts`) | Answers an email-first page shared by sign-in and sign-up, telling a new email from a known one. |
 | `submitEmailStep(ctx, box, button)` (`signupSteps.ts`) | Types the email into an email-first box and sends it on, once. |
-| `withPasswordRule(ctx, rule, takes)` (`password.ts`) | The context to fill a sign-up with, given the site's password rule (a pattern, or a function of the password and profile) and the rule in words ("Lids takes only passwords of 8 to 20 characters"): `ctx` when the saved password fits, else one without it, so the password boxes go to the user. |
+| `withPasswordRule(ctx, rule, takes)` (`password.ts`) | The context to fill a sign-up with, given the site's password rule (a pattern, or a function of the password and profile) and the rule in words ("Lids takes only passwords of 8 to 20 characters"): one that types the first saved password that fits (main, without special characters, long), else one without any, so the password boxes go to the user. See [A password](#a-password). |
 | `withUsernameRule(ctx, rule, takes)` (`username.ts`) | The same for the profile's username, given the site's username rule ("Delta takes only usernames of 6 or more letters and digits, not all digits"): `ctx` when the saved username fits, else one without it, so the username box goes to the user. See [A username](#a-username). |
 | `LEAVE_SFCC_PHONE` (`questions.ts`) | A site question leaving a Salesforce Commerce Cloud form's optional phone (`dwfrm_profile_customer_phone`) empty, where a number opens or requires a marketing-texts box, consents to marketing calls or texts, or feeds a texted code. Say which in the doc comment. |
 
@@ -395,9 +415,10 @@ in the dump, so a field only they answer shows as going to the user.
    Set `testRunSideEffect` when even a test run texts or emails a code, and run such a flow live
    at most once.
 7. **Personal data:** never print, log, commit or screenshot profile values; don't read
-   `profile.bin`; no screenshots of filled pages. The saved password goes only into real
-   password boxes, and only exactly as saved: never reshaped, nor as its digits alone. A box that
-   won't take it as it is is emptied and goes to the user. A site's own code that types it does
+   `profile.bin`; no screenshots of filled pages. The saved passwords go only into real
+   password boxes, and only exactly as saved: never reshaped, nor as their digits alone. Logs and
+   the site ledger name which one went in, never its value. A box that won't take it as it is is
+   emptied and goes to the user, unless another saved password fits ([A password](#a-password)). A site's own code that types it does
    the same.
 8. **An existing account counts as done.** If the profile's email already has an account, the run
    stops with "existing-account"; don't try other emails.

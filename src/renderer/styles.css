@@ -766,6 +766,18 @@ kbd {
   color: var(--muted);
 }
 
+.site-password {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.site-password:empty {
+  display: none;
+}
+
 .site-state {
   display: grid;
   justify-items: center;

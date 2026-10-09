@@ -1,4 +1,4 @@
-import { JOB_CATEGORIES, NEEDS, needOf, needsYou, type Api, type Need, type ProfileInput, type ProfileView, type RunState, type RunStatus, type PanelStatus, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { JOB_CATEGORIES, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { initGmail } from "./gmail";
 
 declare global {
@@ -73,6 +73,11 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
       { key: "phone", label: "Phone", type: "tel", wide: true, autocomplete: "tel" },
       { key: "phoneType", label: "Phone type", wide: true, radios: [["mobile", "Mobile"], ["home", "Home"], ["work", "Work"]] },
       { key: "accountPassword", label: "Password for sites that need an account (optional, 8+ characters)", type: "password", wide: true, autocomplete: "new-password" },
+      { key: "accountPasswordNoSpecial", label: "Password without special characters (optional, letters and digits only)", type: "password", wide: true, autocomplete: "new-password" },
+      {
+        key: "accountPasswordLong", label: "Long password (optional, 16+ characters)", type: "password", wide: true, autocomplete: "new-password",
+        hint: "For sites that turn your main password down: a sign-up uses the first of the three that fits the site's rule, and the site's row says which.",
+      },
     ],
   },
   {
@@ -201,7 +206,7 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
   },
 ];
 
-const SECRET_KEYS = ["ssn", "accountPassword", "securityAnswer"] as const;
+const SECRET_KEYS = ["ssn", "accountPassword", "accountPasswordNoSpecial", "accountPasswordLong", "securityAnswer"] as const;
 
 function renderControl(spec: FieldSpec, current: string): HTMLElement {
   if (spec.radios) {
@@ -227,6 +232,8 @@ function renderControl(spec: FieldSpec, current: string): HTMLElement {
         placeholder:
           spec.key === "ssn" && profile?.ssnLast4 ? `Saved, ending ${profile.ssnLast4}`
           : spec.key === "accountPassword" && profile?.hasAccountPassword ? "Saved"
+          : spec.key === "accountPasswordNoSpecial" && profile?.hasAccountPasswordNoSpecial ? "Saved"
+          : spec.key === "accountPasswordLong" && profile?.hasAccountPasswordLong ? "Saved"
           : spec.key === "securityAnswer" && profile?.hasSecurityAnswer ? "Saved"
           : spec.placeholder ?? "",
         autocomplete: spec.autocomplete ?? "off",
@@ -507,12 +514,17 @@ function keepFocus(render: () => void): void {
 /** A site's row in the list, made once and updated in place, so a status update never rebuilds it. */
 interface SiteRow {
   li: HTMLLIElement;
+  /** Which saved password the run made the site's account with. */
+  password: HTMLElement;
   pill: HTMLElement;
   when: HTMLTimeElement;
   run: HTMLButtonElement;
   actions: HTMLElement;
   skip: HTMLButtonElement;
 }
+
+/** Which saved password a site's account was made with, short enough for its row. */
+const PASSWORD_LABELS: Record<PasswordVariant, string> = { main: "Main password", "no-special": "No-special password", long: "Long password" };
 
 const rows = new Map<string, SiteRow>();
 /** The row the list's Tab stop is on: the last one focused. */
@@ -524,6 +536,7 @@ function rowOf(site: SiteInfo): SiteRow {
   const [lead, more] = nameParts(site.name);
   const pill = h("span", { className: "pill" });
   const when = h("time", { className: "site-when" });
+  const password = h("span", { className: "site-password" });
   // Out of the Tab order: the row takes the keys (Enter runs it), and a click still works.
   const run = h("button", { className: "secondary run", type: "button", tabIndex: -1 });
   // The row keeps the keyboard: the button is greyed out while the site runs, which drops focus.
@@ -535,14 +548,20 @@ function rowOf(site: SiteInfo): SiteRow {
   const li = h(
     "li",
     { className: "site", id: `site-${site.id}`, tabIndex: -1 },
-    h("div", { className: "site-main" }, h("span", { className: "site-name", textContent: lead, title: site.name }), h("span", { className: "site-sub", textContent: more || site.domain, title: more || site.domain })),
+    h(
+      "div",
+      { className: "site-main" },
+      h("span", { className: "site-name", textContent: lead, title: site.name }),
+      h("span", { className: "site-sub", textContent: more || site.domain, title: more || site.domain }),
+      password,
+    ),
     h("div", { className: "site-state" }, pill, when),
     run,
     actions,
   );
   li.dataset.id = site.id;
   li.setAttribute("aria-label", site.name);
-  const row = { li, pill, when, run, actions, skip };
+  const row = { li, password, pill, when, run, actions, skip };
   rows.set(site.id, row);
   return row;
 }
@@ -558,6 +577,10 @@ function updateRow(row: SiteRow, site: SiteInfo, why: string): void {
   row.when.textContent = at ? whenOf(at) : "";
   row.when.dateTime = at ?? "";
   row.when.title = at ? `Last run ${timeOf(at)}` : "";
+  const record = records.get(site.id);
+  const signIn = record?.account === "created" ? record.password : undefined;
+  row.password.textContent = signIn ? PASSWORD_LABELS[signIn] : "";
+  row.password.title = signIn ? `The account was created with ${PASSWORD_NAMES[signIn]}: sign in with that one` : "";
   row.run.hidden = waiting;
   // The pill says where it stands, so the button needs only the one word.
   row.run.textContent = "Run";

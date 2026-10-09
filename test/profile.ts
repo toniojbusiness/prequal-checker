@@ -31,6 +31,8 @@ export const testProfile: Profile = {
   otherCitizenship: "no",
   preferredLanguage: "english",
   accountPassword: "",
+  accountPasswordNoSpecial: "",
+  accountPasswordLong: "",
   namePrefix: "",
   gender: "",
   monthlyExpenses: null,

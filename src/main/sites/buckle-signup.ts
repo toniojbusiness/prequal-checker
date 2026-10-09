@@ -1,3 +1,4 @@
+import { withPasswordRule } from "../adapters/kit/password";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
@@ -12,7 +13,9 @@ const REGISTER_FRAME = 'iframe[src*="auth.buckle.com/register"]';
  * phone number (all required), an optional gender, and ends in "REGISTER", which creates the
  * account. Its "I agree to and accept the terms and conditions for joining Buckle Rewards" box
  * (the free rewards program) is ticked with the account; the news-and-offers box, which starts
- * ticked, is unticked, and the stay-signed-in box is left as it is.
+ * ticked, is unticked, and the stay-signed-in box is left as it is. Its password rule, as the
+ * form says when it turns one down: "Password must be 8 to 32 characters with numbers, letters,
+ * or !@#$%^&*".
  */
 export default {
   kind: "signup",
@@ -25,6 +28,7 @@ export default {
     await cdp.waitFor(REGISTER_FRAME, 30_000);
     await cdp.goto(await cdp.evaluate<string>(`document.querySelector(${JSON.stringify(REGISTER_FRAME)}).src`));
     await cdp.waitFor('input[name="fullName"]', 30_000);
-    return fillSteps(ctx, { next: /(?!)/, submit: /^register$/i, signUp: true, maxSteps: 2 });
+    const run = withPasswordRule(ctx, /^[A-Za-z0-9!@#$%^&*]{8,32}$/, "Buckle takes only passwords of 8 to 32 letters, digits and !@#$%^&*");
+    return fillSteps(run, { next: /(?!)/, submit: /^register$/i, signUp: true, maxSteps: 2 });
   },
 } satisfies SignupAdapter;

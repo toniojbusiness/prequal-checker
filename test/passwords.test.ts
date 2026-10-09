@@ -1,0 +1,145 @@
+// Picking a saved account password for a site's rule, the retry after a site turns one down, and
+// the alternate passwords' checks. Run with node --test.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { withPasswordRule } from "../src/main/adapters/kit/password";
+import { nextPassword, passwordsOf, ruleFromMessage, type SavedPassword } from "../src/main/adapters/passwords";
+import { redactor } from "../src/main/adapters/stepFiller";
+import type { AdapterContext } from "../src/main/adapters/types";
+import { toView, validateProfile } from "../src/main/profile";
+import type { PasswordVariant, Profile } from "../src/shared/types";
+import { testProfile } from "./profile";
+
+// Made-up values: a main password with a space and a symbol, one of letters and digits, a long one.
+const MAIN = "correct horse battery?";
+const NO_SPECIAL = "CorrectHorse42";
+const LONG = "correcthorsebatterystaple";
+const withPasswords: Profile = { ...testProfile, accountPassword: MAIN, accountPasswordNoSpecial: NO_SPECIAL, accountPasswordLong: LONG };
+
+function contextFor(profile: Profile): { ctx: AdapterContext; logs: string[] } {
+  const logs: string[] = [];
+  const ctx = { profile, log: (line: string) => void logs.push(line), handOff: async () => {} } as unknown as AdapterContext;
+  return { ctx, logs };
+}
+
+const BUCKLE = /^[A-Za-z0-9!@#$%^&*]{8,32}$/;
+
+test("the saved passwords go in the order main, without special characters, long, leaving out empty ones", () => {
+  assert.deepEqual(passwordsOf(withPasswords).map((p) => p.variant), ["main", "no-special", "long"]);
+  assert.deepEqual(passwordsOf({ ...withPasswords, accountPasswordNoSpecial: "" }).map((p) => p.variant), ["main", "long"]);
+  assert.deepEqual(passwordsOf(testProfile), []);
+});
+
+test("a declared rule takes the first saved password that fits it", () => {
+  const cases: Array<[string, RegExp | ((p: string) => boolean), PasswordVariant | null, string]> = [
+    ["fits the main one", /^.{8,}$/, "main", MAIN],
+    ["only letters, digits and some symbols (Buckle)", BUCKLE, "no-special", NO_SPECIAL],
+    ["16 or more characters with no spaces", /^\S{16,}$/, "long", LONG],
+    ["none fits", /^\d+$/, null, ""],
+  ];
+  for (const [name, rule, variant, password] of cases) {
+    const { ctx, logs } = contextFor(withPasswords);
+    const run = withPasswordRule(ctx, rule, "Example takes only some passwords");
+    assert.equal(run.passwordVariant, variant ?? undefined, name);
+    assert.equal(run.profile.accountPassword, password, name);
+    assert.equal(run.passwordRule, "Example takes only some passwords", name);
+    // The other passwords stay for the profile, and the log never holds a value.
+    assert.equal(run.profile.accountPasswordNoSpecial, NO_SPECIAL, name);
+    assert.ok(logs.every((line) => !line.includes(MAIN) && !line.includes(NO_SPECIAL) && !line.includes(LONG)), name);
+    if (variant === "no-special") assert.deepEqual(logs, ["Example takes only some passwords, and your main password isn't one, so it uses your password without special characters"]);
+    if (variant === null) assert.deepEqual(logs, ["Example takes only some passwords, and none of your saved passwords is one, so choose one for this site"]);
+  }
+});
+
+test("a declared rule with only the main password saved works as before", () => {
+  const { ctx, logs } = contextFor({ ...testProfile, accountPassword: MAIN });
+  const run = withPasswordRule(ctx, BUCKLE, "Buckle takes only passwords of 8 to 32 letters, digits and !@#$%^&*");
+  assert.equal(run.profile.accountPassword, "");
+  assert.deepEqual(logs, ["Buckle takes only passwords of 8 to 32 letters, digits and !@#$%^&*, and your main password isn't one, so choose one for this site"]);
+  const { ctx: fits } = contextFor({ ...testProfile, accountPassword: NO_SPECIAL });
+  assert.equal(withPasswordRule(fits, BUCKLE, "Buckle").profile.accountPassword, NO_SPECIAL);
+  // A function rule is given the profile (PVH's: not the email itself).
+  const { ctx: noneSaved } = contextFor(testProfile);
+  assert.equal(withPasswordRule(noneSaved, () => true, "Any").profile.accountPassword, "");
+});
+
+test("a site's refusal is read as a rule only when it is about characters, symbols or length", () => {
+  const buckle = ruleFromMessage("Password must be 8 to 32 characters with numbers, letters, or !@#$%^&*")!;
+  assert.ok(buckle);
+  assert.equal(buckle(MAIN), false);
+  assert.equal(buckle(NO_SPECIAL), true);
+  assert.equal(buckle("Abc!@#12"), true);
+  assert.equal(buckle("short1"), false);
+  assert.equal(buckle("a".repeat(33)), false);
+
+  const noSymbols = ruleFromMessage("Your password can't contain special characters.")!;
+  assert.equal(noSymbols(MAIN), false);
+  assert.equal(noSymbols(NO_SPECIAL), true);
+  assert.equal(ruleFromMessage("Use letters and numbers only")!(NO_SPECIAL), true);
+  assert.equal(ruleFromMessage("Password contains invalid characters")!(MAIN), false);
+
+  const long = ruleFromMessage("Password must be at least 16 characters long")!;
+  assert.equal(long(NO_SPECIAL), false);
+  assert.equal(long(LONG), true);
+  assert.equal(ruleFromMessage("Must be between 12 and 20 characters")!(LONG), false);
+  assert.equal(ruleFromMessage("Use 15 or more characters")!(LONG), true);
+
+  // A symbol the site asks for is a requirement, not all it allows.
+  const needsSymbol = ruleFromMessage("Password must contain at least one special character (!@#$%)")!;
+  assert.equal(needsSymbol(NO_SPECIAL), false);
+  assert.equal(needsSymbol(MAIN), true);
+  const kinds = ruleFromMessage("Must include at least 8 characters, a number and an uppercase letter")!;
+  assert.equal(kinds("lowercase1"), false);
+  assert.equal(kinds(NO_SPECIAL), true);
+
+  // Nothing about a password's rule.
+  assert.equal(ruleFromMessage("This field is required"), null);
+  assert.equal(ruleFromMessage("Passwords don't match"), null);
+  assert.equal(ruleFromMessage("Username is taken."), null);
+  assert.equal(ruleFromMessage("Your password has too many characters"), null);
+});
+
+test("after a refusal the next untried saved password that fits what the site says is tried", () => {
+  const saved = passwordsOf(withPasswords);
+  const variant = (p: SavedPassword | null) => p?.variant ?? null;
+  const main = new Set<PasswordVariant>(["main"]);
+  assert.equal(variant(nextPassword(saved, main, "Password must be 8 to 32 characters with numbers, letters, or !@#$%^&*")), "no-special");
+  assert.equal(variant(nextPassword(saved, main, "Password must be at least 16 characters")), "long");
+  // The first that fits, in order: both do here.
+  assert.equal(variant(nextPassword(saved, main, "Special characters are not allowed")), "no-special");
+  assert.equal(variant(nextPassword(saved, new Set<PasswordVariant>(["main", "no-special"]), "Special characters are not allowed")), "long");
+  // None fits, or nothing the site said is a rule: the box goes to the user.
+  assert.equal(nextPassword(saved, main, "Password must be 8 to 12 characters"), null);
+  assert.equal(nextPassword(saved, main, "Something went wrong"), null);
+  assert.equal(nextPassword(passwordsOf({ ...testProfile, accountPassword: MAIN }), main, "Special characters are not allowed"), null);
+});
+
+test("the alternate passwords are checked, kept as typed, and never shown or recorded", () => {
+  const ok = validateProfile(withPasswords);
+  assert.equal(ok.accountPasswordNoSpecial, NO_SPECIAL);
+  assert.equal(ok.accountPasswordLong, LONG);
+  // Spaces can be part of a long password.
+  assert.equal(validateProfile({ ...withPasswords, accountPasswordLong: " sixteen chars ok " }).accountPasswordLong, " sixteen chars ok ");
+  assert.throws(() => validateProfile({ ...withPasswords, accountPasswordNoSpecial: "Correct-Horse42" }), /password without special characters must be at least 8 letters and digits/);
+  assert.throws(() => validateProfile({ ...withPasswords, accountPasswordNoSpecial: "Correct Horse42" }), /password without special characters/);
+  assert.throws(() => validateProfile({ ...withPasswords, accountPasswordNoSpecial: "Abc1234" }), /password without special characters/);
+  assert.throws(() => validateProfile({ ...withPasswords, accountPasswordLong: "fifteen chars!!" }), /long password must be at least 16 characters/);
+  assert.equal(validateProfile({ ...withPasswords, accountPasswordLong: "sixteen chars!!!" }).accountPasswordLong, "sixteen chars!!!");
+
+  // A profile saved before these were added loads with neither.
+  const { accountPasswordNoSpecial: _, accountPasswordLong: __, ...older } = withPasswords;
+  const loaded = validateProfile(older);
+  assert.equal(loaded.accountPasswordNoSpecial, "");
+  assert.equal(loaded.accountPasswordLong, "");
+  assert.equal(loaded.accountPassword, MAIN);
+
+  const view = toView(ok);
+  assert.equal(view.hasAccountPasswordNoSpecial, true);
+  assert.equal(view.hasAccountPasswordLong, true);
+  assert.equal(toView(loaded).hasAccountPasswordLong, false);
+  const shown = JSON.stringify(view);
+  for (const value of [MAIN, NO_SPECIAL, LONG]) assert.ok(!shown.includes(value));
+
+  const redact = redactor(ok);
+  assert.equal(redact(`typed ${NO_SPECIAL} then ${LONG}`), "typed <accountPasswordNoSpecial> then <accountPasswordLong>");
+});

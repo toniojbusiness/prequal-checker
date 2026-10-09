@@ -21,6 +21,7 @@ import usBank from "../src/main/sites/us-bank";
 import wellsFargo from "../src/main/sites/wells-fargo";
 import { fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
 import type { AdapterContext } from "../src/main/adapters/types";
+import type { Profile } from "../src/shared/types";
 import { Cdp } from "../src/main/cdp";
 import { testProfile } from "./profile";
 
@@ -31,7 +32,10 @@ const RULES: StepRules = {
 };
 
 const results: Array<[string, string | null]> = [];
+/** PQ_CHECK=<text>: runs only the checks whose name holds it, to try a few on their own. */
+const only = process.env.PQ_CHECK;
 async function check(name: string, body: () => Promise<void>): Promise<void> {
+  if (only && !name.includes(only)) return;
   try {
     await body();
     results.push([name, null]);
@@ -960,6 +964,75 @@ app.whenReady().then(async () => {
       created: 1,
       sent: { fn: "Zelinda", em: "test@example.com", pw: "correct horse battery", pw2: "correct horse battery", offers: false, texts: false, terms: true },
     });
+  });
+
+  // A form that takes only passwords of letters, digits and !@#$%^&*, as Buckle's does: it says so
+  // under the box once the password is sent (`refuse: "send"`) or as it is typed (`refuse: "type"`).
+  const ruledForm = (refuse: "send" | "type") => `
+    <h1>Create an account</h1>
+    <form id="f" action="javascript:void(0)">
+      <label for="em">Email address</label><input id="em" name="email" type="email" required>
+      <label for="pw">Create a password</label><input id="pw" name="password" type="password" required aria-describedby="pwHelp">
+      <div id="pwHelp" class="error" hidden>Password must be 8 to 32 characters with numbers, letters, or !@#$%^&*</div>
+      <button id="create">Create Account</button>
+    </form>
+    <script>
+      window.created = 0;
+      const fits = () => /^[A-Za-z0-9!@#$%^&*]{8,32}$/.test(pw.value);
+      const flag = () => { pw.setAttribute("aria-invalid", String(!fits())); pwHelp.hidden = fits(); };
+      // Sent: what it said goes away as the box is typed in again.
+      ${refuse === "type" ? 'pw.addEventListener("input", flag); pw.addEventListener("blur", flag);' : 'pw.addEventListener("input", () => { pw.removeAttribute("aria-invalid"); pwHelp.hidden = true; });'}
+      f.addEventListener("submit", (event) => {
+        flag();
+        if (!fits()) { event.stopImmediatePropagation(); return; }
+        window.created++;
+        window.sent = pw.value;
+        document.body.innerHTML = "<p>Welcome! Check your email.</p>";
+      });
+    </script>`;
+  const passwords = { accountPassword: "correct horse battery", accountPasswordNoSpecial: "CorrectHorse42", accountPasswordLong: "correcthorsebatterystaple" };
+
+  for (const refuse of ["send", "type"] as const) {
+    await check(`a sign-up whose site turns the saved password down ${refuse === "send" ? "once sent" : "as it is typed"} tries the next saved password that fits what it says`, async () => {
+      await cdp.goto("data:text/html," + encodeURIComponent(ruledForm(refuse)));
+      const logs: string[] = [];
+      const reasons: string[] = [];
+      const typed: Array<string | null> = [];
+      const run: AdapterContext = {
+        ...ctx, profile: { ...signupProfile, ...passwords }, allowSubmit: true,
+        log: (line) => void logs.push(line), handOff: async (reason) => void reasons.push(reason), passwordTyped: (variant) => void typed.push(variant),
+      };
+      assert.equal(await fillSteps(run, SIGNUP_RULES), "submitted");
+      assert.deepEqual(reasons, []);
+      assert.deepEqual(await cdp.evaluate("({ created: window.created, sent: window.sent })"), { created: 1, sent: "CorrectHorse42" });
+      assert.equal(typed.at(-1), "no-special");
+      assert.ok(logs.includes("The site turned down your main password (it says: Password must be 8 to 32 characters with numbers, letters, or !@#$%^&*), so trying your password without special characters"), logs.join("\n"));
+      for (const value of Object.values(passwords)) assert.ok(!logs.join("\n").includes(value), logs.join("\n"));
+    });
+  }
+
+  await check("a sign-up tries another saved password only once, never where the site declares its rule, and else hands the box over", async () => {
+    const attempt = async (profile: Profile, extra: Partial<AdapterContext> = {}) => {
+      await cdp.goto("data:text/html," + encodeURIComponent(ruledForm("send")));
+      const logs: string[] = [];
+      const reasons: string[] = [];
+      const run: AdapterContext = { ...ctx, profile, allowSubmit: true, log: (line) => void logs.push(line), handOff: async (reason) => void reasons.push(reason), ...extra };
+      assert.equal(await fillSteps(run, SIGNUP_RULES), "submitted");
+      return { logs, reasons, created: await cdp.evaluate<number>("window.created") };
+    };
+    // None of the others fits: no retry.
+    const none = await attempt({ ...signupProfile, ...passwords, accountPasswordNoSpecial: "", accountPasswordLong: "correct horse battery staple" });
+    assert.equal(none.created, 0);
+    assert.match(none.reasons[0] ?? "", /^The site hasn't created the account yet\./);
+    assert.ok(none.logs.some((l) => /^The site turned down your main password \(it says: .*\), and none of your other saved passwords fits that$/.test(l)), none.logs.join("\n"));
+    // A site with a declared rule: what it picked was already the only one that fits.
+    const ruled = await attempt({ ...signupProfile, ...passwords }, { passwordRule: "Example takes only some passwords" });
+    assert.equal(ruled.created, 0);
+    assert.ok(!ruled.logs.some((l) => /so trying/.test(l)), ruled.logs.join("\n"));
+    // Only the main one saved: as before.
+    const one = await attempt(signupProfile);
+    assert.equal(one.created, 0);
+    assert.ok(!one.logs.some((l) => /turned down/.test(l)), one.logs.join("\n"));
   });
 
   await check("a sign-up test run stops on the create button, and a prequalification never agrees to terms", async () => {
