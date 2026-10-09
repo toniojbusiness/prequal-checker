@@ -621,6 +621,17 @@ async function snapshotUi(dir: string): Promise<void> {
   await shot("5-ready");
   await ui.executeJavaScript(`document.getElementById("tab-signup").click()`);
   await shot("6-signups");
+  // Gmail's card, its states shown as the main process would push them; nothing is saved.
+  await ui.executeJavaScript(`document.querySelector(".sidebar").scrollTop = 0; document.querySelector("#gmail-card .gmail-actions button").click()`);
+  await shot("7-gmail-setup");
+  await ui.executeJavaScript(`document.querySelector("#gmail-card .gmail-actions .secondary").click()`);
+  const gmail = { clientId: "123456789012-example.apps.googleusercontent.com", connected: false, account: null, connecting: false };
+  ui.send("gmail:status", gmail);
+  await shot("7a-gmail-not-connected");
+  ui.send("gmail:status", { ...gmail, connecting: true });
+  await shot("7b-gmail-signing-in");
+  ui.send("gmail:status", { ...gmail, connected: true, account: "you@gmail.com" });
+  await shot("7c-gmail-connected");
   console.log(`SNAPSHOTS ${dir}`);
 }
 

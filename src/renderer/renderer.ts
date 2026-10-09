@@ -1,4 +1,5 @@
 import { JOB_CATEGORIES, type Api, type ProfileInput, type ProfileView, type RunState, type RunStatus, type SavedAnswer, type SiteInfo, type YoloPlan, type YoloRun, type YoloSite, type YoloState } from "../shared/types";
+import { initGmail } from "./gmail";
 
 declare global {
   interface Window {
@@ -557,6 +558,7 @@ async function init(): Promise<void> {
   $("log").append(h("li", { className: "log-empty", textContent: "Nothing yet." }));
   api.onStatus(onStatus);
   api.onYolo(onYolo);
+  initGmail(api, h, $("gmail-card"), cleanIpcError);
   [profile, sites, yoloRuns] = await Promise.all([api.getProfile(), api.listSites(), api.lastYoloRuns()]);
   renderSummary();
   renderSites();

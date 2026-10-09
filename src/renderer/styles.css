@@ -331,6 +331,33 @@ fieldset.field legend {
   color: var(--muted);
 }
 
+/* Gmail */
+
+.gmail-body {
+  display: grid;
+  gap: 10px;
+}
+
+.gmail-note {
+  color: var(--muted);
+}
+
+.gmail-form {
+  display: grid;
+  gap: 10px;
+}
+
+.gmail-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.gmail-actions .link {
+  margin-right: auto;
+}
+
 /* Hand-off banner */
 
 .banner {
