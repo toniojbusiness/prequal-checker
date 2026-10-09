@@ -7,7 +7,9 @@ Prequal Checker fills two kinds of site from the user's saved, encrypted profile
 - **Sign-ups** (`SignupAdapter`, `kind: "signup"`): free site accounts. The run fills the
   create-account form from the profile and the saved account password, ticks required terms
   boxes, leaves optional consents as they are, and in a real run started by the user clicks the
-  create button. Test runs stop on that button instead.
+  create button. Test runs stop on that button instead. An optional field that won't take the
+  profile's answer is emptied again and left, never handed to the user; only what the site
+  requires is, and the email, password and names, which every account needs.
 
 Each site is one file. Adding a site means adding that file and editing nothing else, so many
 workers can add sites in parallel without merge conflicts.
@@ -107,7 +109,24 @@ return fillSteps(ctx, {
   something that goes away once the user is done, or the run asks again on the next step.
 - `beforePage` runs before the page is judged, also on pages that turn out to be a sign-in or a
   results page, and again after a hand-off: check `scan` before typing anything, and make it safe
-  to run twice.
+  to run twice. With `form` set, `scan` holds only the form's own fields and buttons, never a
+  pop-up's: close a pop-up by its selector (`clickIfShown`, `closeKlaviyoPopup`).
+
+### Optional fields
+
+The run fills every optional field it recognises. Read the site's form script for anything an
+optional field unlocks or requires: a phone number that makes a marketing-texts box required
+(Benefit), or split date boxes the site checks as one date (H&M). If filling it can block the
+create button, leave it with a site question, `answer: () => leave()`, and say why in the doc
+comment. An optional field that fails anyway is emptied again and skipped.
+
+### A CAPTCHA beside the create button
+
+A sign-up whose create form carries a CAPTCHA checkbox (Kohl's reCAPTCHA) sets
+`captchaAtSubmit: true` on the adapter. The run then fills the form instead of handing the page
+over as it loads, and asks the user to tick the CAPTCHA just before it clicks create. A test run
+stops there, ready to submit. A prequalification sets it for a CAPTCHA beside its final button,
+which the user ticks with their own submit.
 
 ## Kit helpers
 
@@ -118,6 +137,7 @@ From `src/main/adapters/kit/`, for what happens before or around `fillSteps`:
 | `clickLink(cdp, text)` (`links.ts`) | Clicks the visible link whose text, aria-label or title matches, e.g. `/^create an account$/i`. `clickButton` from `stepFiller.ts` is its counterpart for buttons. |
 | `declineCookies(cdp, banner?)` (`cookieBanner.ts`) | Answers a cookie banner with the choice that shares the least, if it shows: by default its reject button, else its settings and their confirm button. `{ reject }` or `{ settings, confirm }` give the banner's own wording instead; `{ oneTrust: true }` answers a OneTrust banner by its ids. |
 | `clickIfShown(cdp, selector)` (`popups.ts`) | Clicks a pop-up's close button if one shows. |
+| `closeKlaviyoPopup(ctx, timeoutMs?)` (`popups.ts`) | Closes a Klaviyo email-offer pop-up (Morphe, Paula's Choice) by its markup, if one shows within `timeoutMs` (1 s by default), whatever the scan is kept to. |
 | `closeOfferPopup(ctx)` (`overlays.ts`) | Closes Attentive's text-offers pop-up. |
 | `enterEmail(ctx, page)` (`emailFirst.ts`) | Answers an email-first page shared by sign-in and sign-up, telling a new email from a known one. |
 | `submitEmailStep(ctx, box, button)` (`signupSteps.ts`) | Types the email into an email-first box and sends it on, once. |
@@ -207,6 +227,11 @@ in the dump, so a field only they answer shows as going to the user.
 
    The log's first line, `ISOLATED <dir>`, names the folder with that run's page shapes (labels
    only, values redacted). `--isolated --dump-site <id>` saves the start page's fields.
+   `npm run test:sites -- <ids>` runs several sites, four at a time, and writes a report to
+   `test-results/sites-<time>.md`, with each site's whole log in `test-results/sites-<time>/`. A
+   run that ended on a hand-off (a bot check, a field to fill) is reported as `needs-user`, with
+   what it needed. The app ends itself once the process that started it is gone, so stopping a
+   script or wrapper leaves nothing running.
 5. Commit on your branch in the repo's style: one commit per site, or one per family file plus
    its sites. No co-author lines, no em dash characters.
 
