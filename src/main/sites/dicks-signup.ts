@@ -18,7 +18,8 @@ export default {
   startUrl: "https://www.dickssportinggoods.com/MyAccount/AccountSummary",
   allowedDomains: ["dickssportinggoods.com"],
   testRunSideEffect: "emails you a verification code",
-  emailed: { from: ["dickssportinggoods.com"] },
+  // The code comes from notifications.dcsg.com, DICK'S own mailing domain.
+  emailed: { from: ["dickssportinggoods.com", "dcsg.com"] },
   async fill(ctx) {
     await ctx.cdp.waitUntil(`location.pathname === "/u/login/identifier"`, 30_000, "the sign-in page");
     await clickLink(ctx.cdp, /^join now$/i);
