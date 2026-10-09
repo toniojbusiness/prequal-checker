@@ -1219,6 +1219,14 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       }
       // Judged before a test run stops, so a test run stops only where a real run would click.
       const create = scan.buttons.find((b) => isSubmit(b, scan))!;
+      // A CAPTCHA left for the submit (ctx.captchaAtSubmit) is ticked by the user, and the create
+      // button can wait for it: a test run stops here, where the user would take over.
+      if (ctx.captchaAtSubmit && handedOff !== scan.signature && (await blockerShowing(ctx.cdp, blockers)) === "a CAPTCHA") {
+        ctx.log(`Page ${page}: the CAPTCHA is left for you to tick before "${create.text}"`);
+        if (!ctx.allowSubmit) return "final-step";
+        await handOff(`Please tick the CAPTCHA, then click Continue in the sidebar, and I'll click "${create.text}".`);
+        handedOff = scan.signature;
+      }
       // Before a test run stops too: "ready" there means the create button would take a click.
       if (create.disabled && !(await waitForEnabled(ctx.cdp, create.pqId))) {
         // A code box or bot check can be what the button waits for (MSC's emailed code).

@@ -58,6 +58,12 @@ export interface PrequalAdapter extends BaseAdapter {
  */
 export interface SignupAdapter extends BaseAdapter {
   kind: "signup";
+  /**
+   * The create form carries a CAPTCHA checkbox to tick with the create button (Kohl's
+   * reCAPTCHA): the run fills the form rather than handing the page over first, then has the
+   * user tick it before it clicks create. A test run stops there, ready to submit.
+   */
+  captchaAtSubmit?: boolean;
   fill(ctx: AdapterContext): Promise<FillOutcome>;
 }
 
