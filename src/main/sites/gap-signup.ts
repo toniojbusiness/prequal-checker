@@ -1,6 +1,7 @@
+import { submitEmailStep } from "../adapters/kit/signupSteps";
 import { text, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
-import type { SignupAdapter } from "../adapters/types";
+import type { AdapterContext, SignupAdapter } from "../adapters/types";
 
 /** The birthday box takes only the month and day ("Birthday MM/DD (optional)", five characters). */
 const QUESTIONS: SiteQuestion[] = [
@@ -12,6 +13,30 @@ const QUESTIONS: SiteQuestion[] = [
   },
 ];
 
+/** Gap's page once its bot protection has refused the email lookup: the sign-in page again. */
+const REFUSED = `new URLSearchParams(location.search).get("errorCode") === "sessionTimeout"`;
+
+/**
+ * Sends the email on and waits for the site's answer: a password box, on its create-account view
+ * for a new email or its sign-in form for a known one. The site's bot protection can refuse the
+ * lookup (a 403 from api.gap.com, typed key by key or not, at once or after a while): the page
+ * then reloads its sign-in page with ?errorCode=sessionTimeout, showing the empty email box again
+ * and no message. That goes to the user, named as what it is.
+ */
+async function enterEmail(ctx: AdapterContext): Promise<void> {
+  const { cdp } = ctx;
+  await submitEmailStep(ctx, /\bemail\b/i, /^continue$/i);
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (await cdp.evaluate<boolean>(REFUSED)) {
+      await ctx.handOff("Gap's bot protection turned down the email lookup, and the page went back to its email box. Enter your email and click Continue in the panel, then click Continue in the sidebar.");
+      return;
+    }
+    if (await cdp.exists('input[type="password"]')) return;
+    await cdp.sleep(500);
+  }
+}
+
 /**
  * Gap, Old Navy, Banana Republic and Athleta share one Gap Inc. account ("If you have an account
  * with any of our family of brands, you can sign in from any Gap Inc. site with this email
@@ -22,7 +47,8 @@ const QUESTIONS: SiteQuestion[] = [
  * optional birthday, ending in "CREATE ACCOUNT" (the profile UI's bundle, which also names the
  * create button). There is no terms box: creating the account joins the Gap Inc. rewards program
  * and "consent[s] to receive marketing emails" by the click itself, with no box to opt out. The
- * site's bot protection can refuse the email lookup or the create request (its 428 replies).
+ * site's bot protection can refuse the email lookup (see enterEmail) or the create request (its
+ * 428 replies).
  */
 export default {
   kind: "signup",
@@ -33,6 +59,7 @@ export default {
   async fill(ctx) {
     // The page shows "Loading" before its email box.
     await ctx.cdp.waitFor('input[name="email"]', 30_000);
+    await enterEmail(ctx);
     return fillSteps(ctx, { next: /^continue$/i, submit: /^create account$/i, signUp: true, questions: QUESTIONS, maxSteps: 4 });
   },
 } satisfies SignupAdapter;
