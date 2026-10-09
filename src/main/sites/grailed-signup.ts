@@ -1,0 +1,40 @@
+import { clickButton, fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+import { handOffIfBlocked } from "../adapters/guards";
+
+/** The email sign-up form, apart from the header's own "SIGN UP" button. */
+const FORM = "form:has(#notification-checkbox)";
+
+/**
+ * Grailed's sign-up page offers Google, Facebook and Apple, and "CREATE ACCOUNT WITH EMAIL",
+ * which shows the email form: email and password, an optional "Sign up for email to access
+ * sales, exclusive drops & more" box (left unticked), ending in "Sign up", which runs an
+ * invisible reCAPTCHA (it can raise a challenge for the user) and creates the account. The
+ * page says "By creating an account, I accept Grailed's Terms of Service": there is no terms
+ * box. Grailed then says "Congratulations, we've created your Grailed account! Now add a
+ * username" and emails a link to confirm the email: the username goes to the user, since the
+ * profile has none. A known email is signed in with the password typed instead. Cloudflare's
+ * check replaced the page on 1 of 4 loads, handed to the user.
+ */
+export default {
+  kind: "signup",
+  id: "grailed-signup",
+  name: "Grailed",
+  startUrl: "https://www.grailed.com/users/sign_up",
+  allowedDomains: ["grailed.com"],
+  async fill(ctx) {
+    const { cdp } = ctx;
+    await handOffIfBlocked(ctx);
+    await clickButton(cdp, /^create account with email$/i, 30_000);
+    await cdp.waitFor(`${FORM} #password`, 15_000);
+    // One page, so there is never a button to advance with.
+    return fillSteps(ctx, {
+      next: /(?!)/,
+      submit: /^sign up$/i,
+      signUp: true,
+      form: FORM,
+      blockers: [{ selector: 'input[name="username"]', what: "a username for your Grailed account" }],
+      maxSteps: 2,
+    });
+  },
+} satisfies SignupAdapter;
