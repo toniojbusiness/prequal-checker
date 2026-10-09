@@ -74,6 +74,15 @@ const realYoloIds = (() => {
 /** The sites a command-line YOLO run takes, test or real: a section's run of them leaves the rest out. */
 const cliYoloIds = testYoloIds ?? realYoloIds;
 
+/** `--gap <s>` (90 by default for --yolo, none for --test-yolo): how long a command-line YOLO run waits between sites. */
+const cliGapMs = (() => {
+  const value = option("--gap");
+  if (value === undefined) return realYoloIds ? 90_000 : 0;
+  const seconds = Number(value);
+  if (!(seconds >= 0)) throw new Error(`--gap takes a number of seconds, not "${value}"`);
+  return seconds * 1000;
+})();
+
 /** Each site's last outcome; test runs keep theirs apart. */
 const ledger = new SiteLedger(trial);
 
@@ -886,6 +895,8 @@ async function runYolo(run: YoloRun): Promise<void> {
     walls = settled.wall ? walls + 1 : 0;
     const more = run.sites.slice(index + 1).some((s) => s.state === "queued");
     if (settled.wall && more && !run.stopping) await waitAfterWall(run, entry.name, settled.wall, walls);
+    // A command-line run loads its sites no faster than one every --gap seconds.
+    if (cliYoloIds && more && !run.stopping) await new Promise((resolve) => setTimeout(resolve, cliGapMs));
   }
   run.endedAt = new Date().toISOString();
   publishYolo(run);
