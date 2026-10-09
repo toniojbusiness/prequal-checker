@@ -505,6 +505,71 @@ async function waitForPreviousStepGone(cdp: Cdp, before: PageScan, timeoutMs = 5
 }
 
 const sel = (pqId: string) => `[data-pq-id="${pqId}"]`;
+
+/**
+ * Page-side: the close button of a banner or pop-up covering `selector`'s centre (a cookie banner
+ * fixed to the bottom of the window over Calphalon's create button, Aeropostale's spin-the-wheel
+ * offer), tagged with a data-pq-id, or null. The cover is the fixed or sticky box around what
+ * sits there, outside the element; its close button reads "Close", "Dismiss", "No thanks" or a
+ * cross, by its text, label, title or class. Nothing that accepts or agrees is ever picked.
+ */
+const COVER_CLOSE = (selector: string) => `(() => {
+  ${DEEP}
+  const words = c => [c.innerText, c.getAttribute("aria-label"), c.getAttribute("title"), typeof c.className === "string" ? c.className : ""].filter(Boolean).join(" ").trim();
+  const closerOf = el => {
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return null;
+    const top = deepFromPoint(x, y);
+    if (!top || deepContains(el, top) || deepContains(top, el) || top.closest("label")?.control === el) return null;
+    let cover = top;
+    while (cover && cover !== document.body && !["fixed", "sticky"].includes(getComputedStyle(cover).position)) cover = cover.parentElement || cover.getRootNode().host;
+    if (!cover || cover === document.body || deepContains(cover, el)) return null;
+    return deepAll("button, a, [role=button], [aria-label], [class*=close i]", cover)
+      .filter(c => c.getClientRects().length > 0)
+      .find(c => { const w = words(c); return /^(close|dismiss|no,? thanks|x|×|✕|✖)$|\\bclose\\b|\\bdismiss\\b/i.test(w) && !/accept|agree|allow|sign ?up|subscribe|spin|submit/i.test(c.innerText || ""); });
+  };
+  for (const el of deepAll(${JSON.stringify(selector)}).filter(e => e.getClientRects().length > 0)) {
+    const closer = closerOf(el);
+    if (!closer) continue;
+    closer.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10);
+    return closer.dataset.pqId;
+  }
+  return null;
+})()`;
+
+/**
+ * Closes a pop-up or banner laid over the form's boxes (Bloomingdale's "Get 15% off" email
+ * offer, over its create form) by its close button (see COVER_CLOSE). Returns whether one was
+ * closed.
+ */
+async function closeCover(ctx: AdapterContext, form?: string): Promise<boolean> {
+  const within = form ? [`${form} input:not([type=hidden])`, `${form} select`, `${form} textarea`] : ["input:not([type=hidden])", "select", "textarea"];
+  const closer = await ctx.cdp.evaluate<string | null>(COVER_CLOSE(within.join(", ")));
+  if (!closer) return false;
+  await ctx.cdp.click(sel(closer));
+  ctx.log("Closed a pop-up covering the form");
+  await ctx.cdp.sleep(1000);
+  return true;
+}
+
+/**
+ * Clicks `selector`, a form's own button; where a banner or pop-up covers it, closes that first
+ * (see COVER_CLOSE) and clicks again.
+ */
+async function clickPastCover(ctx: AdapterContext, selector: string): Promise<void> {
+  try {
+    await ctx.cdp.click(selector);
+  } catch (err) {
+    if (!(err instanceof Error && /off screen or covered/.test(err.message))) throw err;
+    const closer = await ctx.cdp.evaluate<string | null>(COVER_CLOSE(selector));
+    if (!closer) throw err;
+    await ctx.cdp.click(sel(closer));
+    ctx.log("Closed a banner covering the form's button");
+    await ctx.cdp.sleep(1000);
+    await ctx.cdp.click(selector);
+  }
+}
 /** Page-side expression for the first element matching `selector`, inside shadow roots too. */
 const query = (selector: string) => `(() => { ${DEEP} return deepOne(${JSON.stringify(selector)}); })()`;
 const digits = (s: string) => s.replace(/\D/g, "");
@@ -1505,6 +1570,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
   // Each pass either advances a page or waits on the user, so bound passes rather than pages.
   passes: for (let pass = 1; pass <= (rules.maxSteps ?? 15) * 2; pass++) {
     await handOffIfBlocked(ctx, blockers);
+    await closeCover(ctx, form);
     let scan = await scanPage(ctx.cdp, form);
     if (rules.beforePage) {
       await rules.beforePage(ctx, scan);
@@ -1642,7 +1708,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       }
       if (!ctx.allowSubmit) return "final-step";
       ctx.log(`Page ${page}: everything is filled, clicking "${create.text}"`);
-      await ctx.cdp.click(sel(create.pqId));
+      await clickPastCover(ctx, sel(create.pqId));
       await waitForSettledPage(ctx.cdp, scan.signature, undefined, form);
       // Sites often challenge the click itself (a CAPTCHA or a code), or refuse it with an error.
       await handOffIfBlocked(ctx, blockers);
@@ -1725,7 +1791,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       handedOff = scan.signature;
       continue;
     }
-    await ctx.cdp.click(sel(advance.pqId));
+    await clickPastCover(ctx, sel(advance.pqId));
     if (await waitForSettledPage(ctx.cdp, scan.signature, undefined, form)) {
       await waitForPreviousStepGone(ctx.cdp, scan, undefined, form);
       page++;

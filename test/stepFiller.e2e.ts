@@ -1221,6 +1221,26 @@ app.whenReady().then(async () => {
     assert.deepEqual(reasons, []);
   });
 
+  await check("closes a banner or pop-up covering the form or its create button, then creates the account (Calphalon, Aeropostale, Bloomingdale's)", async () => {
+    // A cookie banner fixed over the bottom of the window, where the button is, with a cross that
+    // closes it beside "Manage Preferences"; and a spin-the-wheel offer over the page.
+    // Each is laid over the button alone, so the rest of the form fills as usual.
+    const over = `<script>const r = create.getBoundingClientRect(); const c = document.getElementById("cover"); Object.assign(c.style, { position: "fixed", left: "0", right: "0", top: (r.top - 10) + "px", height: (r.height + 20) + "px", background: "#eee" });</script>`;
+    for (const cover of [
+      `<div id="cover">We use cookies. <button>Manage Preferences</button> <button aria-label="Close" onclick="this.parentElement.remove()">\u00d7</button></div>${over}`,
+      `<div id="cover"><button>SPIN</button> <span class="modal-close" role="button" style="display:inline-block;width:24px;height:24px" onclick="this.parentElement.remove()"></span></div>${over}`,
+      // Bloomingdale's: an email offer over the whole form, with an email box of its own.
+      `<div style="position:fixed;inset:0;background:#fff"><button aria-label="Close" onclick="this.parentElement.remove()">X</button><p>Get 15% off when you sign up for emails.</p><input type="email" placeholder="Enter email address here"><button>Subscribe now</button></div>`,
+    ]) {
+      await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace("</form>", `</form>${cover}`)));
+      const reasons: string[] = [];
+      const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+      assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+      assert.deepEqual(reasons, []);
+      assert.equal(await cdp.evaluate("window.created"), 1);
+    }
+  });
+
   await check("hands a sign-up's required question to the user, then creates the account", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
       '<button id="create">',
