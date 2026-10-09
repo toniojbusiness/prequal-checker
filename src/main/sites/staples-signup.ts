@@ -3,6 +3,35 @@ import type { AdapterContext, SignupAdapter } from "../adapters/types";
 import { clickLink } from "../adapters/kit/links";
 
 const PASSWORD = 'input[type="password"]';
+const CREATE_LINK = /^create account$/i;
+/** The create-account form, which loads a few seconds after its page does, behind a spinner. */
+const FORM_SHOWN = `document.title === "Registration" && !!document.querySelector(${JSON.stringify(PASSWORD)})`;
+
+/**
+ * Opens the create-account form from the sign-in page's "Create account" link, a route of the
+ * sign-in app (#/service/StaplesRegistration). A click while that app is still starting up can go
+ * unanswered, the sign-in page staying as it was (once in a sweep of 18 sites): the link is then
+ * clicked again, rather than the form waited for longer.
+ */
+async function openCreateForm(ctx: AdapterContext): Promise<void> {
+  const { cdp } = ctx;
+  const deadline = Date.now() + 45_000;
+  await clickLink(cdp, CREATE_LINK, 30_000);
+  let clicked = Date.now();
+  while (!(await cdp.evaluate<boolean>(FORM_SHOWN))) {
+    if (Date.now() > deadline) throw new Error("Timed out waiting for Staples' create-account form");
+    if (Date.now() - clicked > 8000) {
+      try {
+        await clickLink(cdp, CREATE_LINK, 1000);
+        ctx.log("The create-account link didn't open the form, clicking it again");
+      } catch {
+        // The link is gone: the form is on its way.
+      }
+      clicked = Date.now();
+    }
+    await cdp.sleep(500);
+  }
+}
 
 /**
  * Types the saved password before anything else. Once the rest of the form is filled, leaving
@@ -39,9 +68,7 @@ export default {
   startUrl: "https://www.staples.com/idm/com/login",
   allowedDomains: ["staples.com"],
   async fill(ctx) {
-    await clickLink(ctx.cdp, /^create account$/i, 30_000);
-    // The form loads a few seconds after the page does, behind a spinner.
-    await ctx.cdp.waitUntil(`document.title === "Registration" && !!document.querySelector('input[type="password"]')`, 30_000, "Staples' create-account form");
+    await openCreateForm(ctx);
     await typePasswordFirst(ctx);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });
