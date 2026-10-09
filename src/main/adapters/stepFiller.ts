@@ -533,7 +533,8 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       }
       if (field.control !== "text") return false;
       if (alreadyFilled(field.value, answer.text)) return true;
-      if (field.combobox) {
+      // A date box is never a lookup, though Kohl's birthday box is marked as one.
+      if (field.combobox && field.inputType !== "date") {
         for (const typed of [answer.text, ...(answer.also ?? [])]) {
           if (await pickSuggestion(ctx, field, typed, answer.pick ?? [])) return true;
         }
