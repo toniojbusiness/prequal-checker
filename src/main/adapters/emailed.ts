@@ -6,6 +6,9 @@ import type { AdapterContext } from "./types";
 /** A code box that shows again this soon after a code from the email was typed: the site turned it down. */
 const REFUSED_MS = 30_000;
 
+/** How long a typed code may take to be sent and leave its step. */
+const SENT_MS = 10_000;
+
 const sel = (pqId: string) => `[data-pq-id="${pqId}"]`;
 
 /**
@@ -77,7 +80,8 @@ async function typeCode(ctx: AdapterContext, boxes: string[], code: string): Pro
 /**
  * For an emailed-code step (isEmailedCode) on a site whose code Gmail can read (ctx.email): waits
  * for the email, types its code into the code box, and clicks the declaration's `confirm` button
- * if it names one; otherwise the run goes on as it would once the user had typed it. The user
+ * if it names one; otherwise the run goes on as it would once the user had typed it. A step that
+ * still asks for the code 10 s later goes to the user, the code typed in. The user
  * can type the code in the panel meanwhile, which ends the wait. Returns true once the code is in,
  * or why it isn't, as a sentence for the hand-off to lead with ("" when the wait was stopped). The
  * code is typed and dropped: never logged or kept.
@@ -120,9 +124,15 @@ export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly S
       return "I typed the code from your email, but couldn't find the button that sends it.";
     }
   }
-  // The site checks the code, and moves on or says it's wrong.
-  await ctx.cdp.sleep(2000);
-  return true;
+  // The site checks the code, and moves on or says it's wrong. A step that still asks for it once
+  // the box is filled wants a button no declaration names: the user clicks it.
+  const deadline = Date.now() + SENT_MS;
+  do {
+    await ctx.cdp.sleep(1000);
+    if ((await blockerShowing(ctx.cdp, blockers).catch(() => "")) !== blocker) return true;
+  } while (Date.now() < deadline);
+  email.typedAt = undefined;
+  return "I typed the code from your email; send it with the site's button in the panel.";
 }
 
 /**
