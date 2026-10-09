@@ -48,6 +48,14 @@ async function declineOptionalCookies(ctx: AdapterContext, timeoutMs = 15_000): 
 export async function anfJoin(ctx: AdapterContext, create: RegExp): Promise<FillOutcome> {
   await declineOptionalCookies(ctx);
   await clickButton(ctx.cdp, /^sign in or join$/i, 30_000);
+  // The menu holds "Join" for a visitor, and the account and "Sign Out" for one signed in.
+  const signedIn = await ctx.cdp
+    .waitUntil(`document.querySelector('[data-testid="logged-out-menu-join"]') ? "join" : /\\bsign out\\b/i.test(document.body.innerText) ? "signed-in" : ""`, 20_000, "the account menu")
+    .then(() => ctx.cdp.evaluate<boolean>(`!document.querySelector('[data-testid="logged-out-menu-join"]')`));
+  if (signedIn) {
+    ctx.log("Already signed in to this account, so there is nothing to create");
+    return "existing-account";
+  }
   await ctx.cdp.click('[data-testid="logged-out-menu-join"]');
   // The dialog opens empty and loads its form a moment later.
   await ctx.cdp.waitFor('input[name="password"]', 20_000);
