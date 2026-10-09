@@ -52,7 +52,7 @@ export function shopifyAccountsSignup(id: string, name: string, domain: string, 
       }
       // The store's /account sends a visitor on to the email page: the run starts there, as only the
       // new account is at /account once the code is in.
-      await ctx.cdp.waitUntil(`!/^\\/account\\/?$/.test(location.pathname) || location.host !== "www.${domain}"`, 20_000, "the store's email page");
+      await ctx.cdp.waitUntil(`!/^\\/account\\/?$/.test(location.pathname) || !/^(www\\.)?${domain.replace(/\./g, "\\.")}$/.test(location.host)`, 20_000, "the store's email page");
       // Once the code is in, from Gmail or the user, the store opens the new account's pages, whose
       // footer can carry a newsletter email box that must never be filled (e.l.f.'s).
       const host = (h: string) => h.replace(/\./g, "\\.");

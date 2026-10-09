@@ -10,4 +10,6 @@ import { shopifyAccountsSignup } from "./families/shopify-accounts";
 export default {
   ...shopifyAccountsSignup("tartecosmetics-signup", "Tarte", "tartecosmetics.com", "shopify.com", "89849724950"),
   startUrl: "https://tartecosmetics.com/account",
+  // Seen in a real run: the code comes from tarte.com, not the store's own domain.
+  emailed: { from: ["tartecosmetics.com", "tarte.com", "shopifyemail.com"] },
 } satisfies SignupAdapter;
