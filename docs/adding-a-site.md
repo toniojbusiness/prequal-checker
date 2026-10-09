@@ -106,7 +106,12 @@ return fillSteps(ctx, {
   can't answer, which a required field hands to the user. Reusing a global question's id gets
   that question's handling: a sign-up's `termsAgreement` is ticked.
 - A blocker shows by its `text` on the page or its `selector` (an input counts while empty). Match
-  something that goes away once the user is done, or the run asks again on the next step.
+  something that goes away once the user is done, or the run asks again on the next step. The
+  global checks in `guards.ts` already hand off CAPTCHA frames, an unticked "I'm not a robot" box
+  drawn on the page, Cloudflare's and Imperva's challenge pages (`IMPERVA_CHALLENGE` names
+  Imperva's frame, for a site that waits for its page or the challenge), HUMAN's press-and-hold,
+  DataDome's slider (its device check is given 15 s to clear first) and one-time-code boxes on
+  screen; don't add a site copy of any of them.
 - `beforePage` runs before the page is judged, also on pages that turn out to be a sign-in or a
   results page, and again after a hand-off: check `scan` before typing anything, and make it safe
   to run twice. With `form` set, `scan` holds only the form's own fields and buttons, never a
@@ -139,7 +144,7 @@ From `src/main/adapters/kit/`, for what happens before or around `fillSteps`:
 | `declineCookies(cdp, banner?)` (`cookieBanner.ts`) | Answers a cookie banner with the choice that shares the least, if it shows: by default its reject button, else its settings and their confirm button. `{ reject }` or `{ settings, confirm }` give the banner's own wording instead; `{ oneTrust: true }` answers a OneTrust banner by its ids. |
 | `clickIfShown(cdp, selector)` (`popups.ts`) | Clicks a pop-up's close button if one shows. |
 | `closeKlaviyoPopup(ctx, timeoutMs?)` (`popups.ts`) | Closes a Klaviyo email-offer pop-up (Morphe, Paula's Choice) by its markup, if one shows within `timeoutMs` (1 s by default), whatever the scan is kept to. |
-| `closeOfferPopup(ctx)` (`overlays.ts`) | Closes Attentive's text-offers pop-up. |
+| `closeOfferPopup(ctx)` (`overlays.ts`) | Closes Attentive's text-offers pop-up (Crocs, Bergdorf Goodman). It takes the keyboard focus, and while it is open no box can be typed into. |
 | `enterEmail(ctx, page)` (`emailFirst.ts`) | Answers an email-first page shared by sign-in and sign-up, telling a new email from a known one. |
 | `submitEmailStep(ctx, box, button)` (`signupSteps.ts`) | Types the email into an email-first box and sends it on, once. |
 
