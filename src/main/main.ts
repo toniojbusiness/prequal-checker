@@ -533,7 +533,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
       const complaints = await cdp.evaluate(SITE_COMPLAINTS).catch((err) => `unavailable (${err})`);
       console.log(`TEST ${siteId} SITE SAYS ${JSON.stringify(complaints)}`);
     }
-    if (realYoloIds) await reportPage(siteId, profile, cdp);
+    if (realYoloIds) await reportPage(siteId, profile);
     // Only a queue backs off from a wall (runYolo), and only a site it got stuck on.
     if (mode !== "single" && !wall && ["failed", "stopped", "parked"].includes(result.state) && (await blockPageShowing())) wall = "showed an Access Denied page";
     cdp.detach();
@@ -554,10 +554,12 @@ function showProfile(profile: Profile | null): void {
  * For a command-line YOLO run (--yolo): where the site's run left the panel, and what the site
  * says there, redacted, and with `--shots <dir>` a screenshot of it, as evidence of how it ended.
  */
-async function reportPage(siteId: string, profile: Profile, cdp: Cdp): Promise<void> {
+async function reportPage(siteId: string, profile: Profile): Promise<void> {
   const say = (line: string) => console.log(`RUN ${siteId} ${redactReason(profile, line)}`);
   say(`PAGE ${site.webContents.getURL()} | ${site.webContents.getTitle()}`);
-  const complaints = await cdp.evaluate(SITE_COMPLAINTS).catch((err) => `unavailable (${err})`);
+  // Read from the page itself: a run parked or stopped has aborted its cdp.
+  const read = (site.webContents.executeJavaScript(SITE_COMPLAINTS) as Promise<unknown>).catch((err) => `unavailable (${err})`);
+  const complaints = await Promise.race([read, new Promise((resolve) => setTimeout(() => resolve("unavailable (no answer in 5 s)"), 5000))]);
   say(`SITE SAYS ${JSON.stringify(complaints)}`);
   const dir = option("--shots");
   if (!dir) return;
