@@ -10,6 +10,11 @@ import type { SignupAdapter } from "../adapters/types";
  * Keycloak's usual registration) and stops on "Create Account". A known email gets Keycloak's
  * "Email already exists." Kasada's bot protection guards the site; it let the app's panel
  * through on every load seen, and refuses plain fetches.
+ *
+ * Seen in a real run: "Next" leads to "Choose a method to create an account", which comes set to
+ * "Get a one-time code" (a code texted to a mobile number, its box required, and "Send Code").
+ * The run picks "Create a password" instead, which asks for the password and creates the account
+ * with it.
  */
 export default {
   kind: "signup",
@@ -24,6 +29,11 @@ export default {
       submit: /^create (an )?account$/i,
       signUp: true,
       existingAccount: /\bemail already exists\b/i,
+      // Never the texted code: the password method, once, before the page is filled.
+      beforePage: async ({ cdp }, scan) => {
+        const method = scan.fields.find((f) => f.control === "radio" && /^create a password\b/i.test(f.label));
+        if (method && !method.checked) await cdp.click(`[data-pq-id="${method.clickId}"]`);
+      },
       maxSteps: 4,
     });
   },
