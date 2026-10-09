@@ -1,5 +1,6 @@
 import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { AdapterContext, SignupAdapter } from "../adapters/types";
+import { withPasswordRule } from "../adapters/kit/password";
 import { clickIfShown } from "../adapters/kit/popups";
 
 /**
@@ -82,9 +83,7 @@ export default {
     await clickButton(cdp, /^create an account$/i);
     await cdp.waitFor('form[name="CreateAccountInitForm"] input[name="email"]', 15_000);
     // Another saved password would be refused, so the user picks one for this site.
-    const fits = PASSWORD_RULE.test(ctx.profile.accountPassword);
-    if (!fits) ctx.log("Tory Burch takes only passwords of at least 9 characters with a number, an uppercase and a lowercase letter and a punctuation mark, and your saved password isn't one, so choose one for this site");
-    const run = fits ? ctx : { ...ctx, profile: { ...ctx.profile, accountPassword: "" } };
+    const run = withPasswordRule(ctx, PASSWORD_RULE, "Tory Burch takes only passwords of at least 9 characters with a number, an uppercase and a lowercase letter and a punctuation mark");
     return fillSteps(run, {
       next: /^continue$/i,
       submit: /^(submit|create an account)$/i,

@@ -1,4 +1,5 @@
 import { closeOfferPopup } from "../../adapters/kit/overlays";
+import { withPasswordRule } from "../../adapters/kit/password";
 import { fillSteps } from "../../adapters/stepFiller";
 import type { SignupAdapter } from "../../adapters/types";
 
@@ -36,9 +37,7 @@ export function pvhSignup(id: string, name: string, origin: string, domain: stri
       await ctx.cdp.waitFor(`${form} input[name="dwfrm_profile_customer_email"]`, 30_000);
       await closeOfferPopup(ctx);
       // Another saved password would be refused, so the user picks one for this site.
-      const fits = fitsPassword(ctx.profile.accountPassword, ctx.profile.email);
-      if (!fits) ctx.log(`${name} takes only passwords of at least 6 characters with a digit, an uppercase and a lowercase letter, and no character more than 4 times, and your saved password isn't one, so choose one for this site`);
-      const run = fits ? ctx : { ...ctx, profile: { ...ctx.profile, accountPassword: "" } };
+      const run = withPasswordRule(ctx, (password, profile) => fitsPassword(password, profile.email), `${name} takes only passwords of at least 6 characters with a digit, an uppercase and a lowercase letter, and no character more than 4 times`);
       // One page, so there is never a button to advance with.
       return fillSteps(run, {
         next: /(?!)/,

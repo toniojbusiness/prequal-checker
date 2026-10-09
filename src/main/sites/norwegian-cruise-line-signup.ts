@@ -2,6 +2,7 @@ import { DEEP } from "../cdp";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import { clickLink } from "../adapters/kit/links";
+import { withPasswordRule } from "../adapters/kit/password";
 
 /** The sign-up boxes the site's login-register app validates as required. */
 const REQUIRED = ["firstName", "lastName", "dateOfBirth", "phoneNumber", "emailUsername", "password"];
@@ -34,9 +35,7 @@ export default {
     })()`);
     // The site takes only passwords of 5 to 12 characters without spaces; another saved one
     // would be refused, so the user picks one for this site.
-    const fits = PASSWORD_RULE.test(ctx.profile.accountPassword);
-    if (!fits) ctx.log("Norwegian Cruise Line takes only passwords of 5 to 12 characters with no spaces, and your saved password isn't one, so choose one for this site");
-    const run = fits ? ctx : { ...ctx, profile: { ...ctx.profile, accountPassword: "" } };
+    const run = withPasswordRule(ctx, PASSWORD_RULE, "Norwegian Cruise Line takes only passwords of 5 to 12 characters with no spaces");
     // One form, so there is never a button to advance with.
     return fillSteps(run, { next: /(?!)/, submit: /^register$/i, signUp: true, maxSteps: 2 });
   },

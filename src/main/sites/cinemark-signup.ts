@@ -1,6 +1,7 @@
 import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import { handOffIfBlocked } from "../adapters/guards";
+import { withPasswordRule } from "../adapters/kit/password";
 import { clickIfShown } from "../adapters/kit/popups";
 import type { Cdp } from "../cdp";
 
@@ -46,9 +47,7 @@ export default {
     // The bar shows only until it is answered once, a moment after the page loads.
     await optOutOfCookies(cdp, 8000);
     // Another saved password would be refused, so the user picks one for this site.
-    const fits = PASSWORD_RULE.test(ctx.profile.accountPassword);
-    if (!fits) ctx.log("Cinemark takes only passwords of at least 8 characters with a letter and a number, and your saved password isn't one, so choose one for this site");
-    const run = fits ? ctx : { ...ctx, profile: { ...ctx.profile, accountPassword: "" } };
+    const run = withPasswordRule(ctx, PASSWORD_RULE, "Cinemark takes only passwords of at least 8 characters with a letter and a number");
     // One page, so there is never a button to advance with.
     return fillSteps(run, {
       next: /(?!)/,

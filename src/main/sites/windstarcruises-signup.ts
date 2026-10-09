@@ -2,6 +2,7 @@ import { check, leave, QUESTIONS as GLOBAL_QUESTIONS, type SiteQuestion } from "
 import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import { declineCookies } from "../adapters/kit/cookieBanner";
+import { withPasswordRule } from "../adapters/kit/password";
 
 /** The sign-up form, not the footer's newsletter box beside it. */
 const FORM = 'form:has(input[name="termsAccepted"])';
@@ -53,9 +54,7 @@ export default {
     await clickButton(cdp, /^create account$/i);
     await cdp.waitFor('input[name="termsAccepted"]', 15_000);
     // Another saved password would be refused, so the user picks one for this site.
-    const fits = PASSWORD_RULE.test(ctx.profile.accountPassword);
-    if (!fits) ctx.log("Windstar takes only passwords of at least 8 characters with a number and a special character, and your saved password isn't one, so choose one for this site");
-    const run = fits ? ctx : { ...ctx, profile: { ...ctx.profile, accountPassword: "" } };
+    const run = withPasswordRule(ctx, PASSWORD_RULE, "Windstar takes only passwords of at least 8 characters with a number and a special character");
     // One form, so there is never a button to advance with.
     return fillSteps(run, {
       next: /(?!)/,

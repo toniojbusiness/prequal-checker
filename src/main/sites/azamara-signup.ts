@@ -1,6 +1,7 @@
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import { clickLink } from "../adapters/kit/links";
+import { withPasswordRule } from "../adapters/kit/password";
 import { clickIfShown } from "../adapters/kit/popups";
 
 /** The site's password rule: at least 8 characters, with a lowercase letter, a capital and a number. */
@@ -28,9 +29,7 @@ export default {
     await clickLink(cdp, /^sign up$/i);
     await cdp.waitFor('input[name="userProfile.firstName"]', 15_000);
     // Another saved password would be refused, so the user picks one for this site.
-    const fits = PASSWORD_RULE.test(ctx.profile.accountPassword);
-    if (!fits) ctx.log("Azamara takes only passwords of at least 8 characters with a lowercase letter, a capital and a number, and your saved password isn't one, so choose one for this site");
-    const run = fits ? ctx : { ...ctx, profile: { ...ctx.profile, accountPassword: "" } };
+    const run = withPasswordRule(ctx, PASSWORD_RULE, "Azamara takes only passwords of at least 8 characters with a lowercase letter, a capital and a number");
     // One form, so there is never a button to advance with.
     return fillSteps(run, {
       next: /(?!)/,

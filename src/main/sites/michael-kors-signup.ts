@@ -1,3 +1,4 @@
+import { withPasswordRule } from "../adapters/kit/password";
 import { LEAVE_SFCC_PHONE } from "../adapters/kit/questions";
 import type { SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
@@ -41,9 +42,7 @@ export default {
     await ctx.cdp.waitFor(`${form} input[name="dwfrm_profile_customer_email"]`, 30_000);
     await quietDecoys(ctx);
     // Another saved password would be refused, so the user picks one for this site.
-    const fits = PASSWORD_RULE.test(ctx.profile.accountPassword);
-    if (!fits) ctx.log("Michael Kors takes only passwords of 8 to 20 characters with an uppercase and a lowercase letter, a number and a special character, and your saved password isn't one, so choose one for this site");
-    const run = fits ? ctx : { ...ctx, profile: { ...ctx.profile, accountPassword: "" } };
+    const run = withPasswordRule(ctx, PASSWORD_RULE, "Michael Kors takes only passwords of 8 to 20 characters with an uppercase and a lowercase letter, a number and a special character");
     // One page, so there is never a button to advance with.
     return fillSteps(run, {
       next: /(?!)/,

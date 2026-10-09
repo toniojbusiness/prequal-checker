@@ -1,3 +1,4 @@
+import { withPasswordRule } from "../adapters/kit/password";
 import { text, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
@@ -38,9 +39,7 @@ export default {
   async fill(ctx) {
     await ctx.cdp.waitFor("#passwordConfirmInput", 30_000);
     // Any other saved password would be refused, so the user picks one for this site.
-    const fits = PASSWORD_RULE.test(ctx.profile.accountPassword);
-    if (!fits) ctx.log("Lids takes only passwords of 8 to 20 characters, and your saved password isn't one, so choose one for this site");
-    const run = fits ? ctx : { ...ctx, profile: { ...ctx.profile, accountPassword: "" } };
+    const run = withPasswordRule(ctx, PASSWORD_RULE, "Lids takes only passwords of 8 to 20 characters");
     // One page, so there is never a button to advance with.
     return fillSteps(run, {
       next: /(?!)/,

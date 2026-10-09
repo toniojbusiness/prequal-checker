@@ -1,3 +1,4 @@
+import { withPasswordRule } from "../../adapters/kit/password";
 import { LEAVE_SFCC_PHONE } from "../../adapters/kit/questions";
 import type { SiteQuestion } from "../../adapters/questions";
 import { fillSteps } from "../../adapters/stepFiller";
@@ -53,9 +54,7 @@ export function tapestrySignup(id: string, name: string, domain: string): Signup
       await ctx.cdp.waitFor(`${form} input[name="dwfrm_profile_customer_email"]`, 30_000);
       await hideLightbox(ctx);
       // Another saved password would be refused, so the user picks one for this site.
-      const fits = PASSWORD_RULE.test(ctx.profile.accountPassword);
-      if (!fits) ctx.log(`${name} takes only passwords of at least 8 characters with a number and a letter, and your saved password isn't one, so choose one for this site`);
-      const run = fits ? ctx : { ...ctx, profile: { ...ctx.profile, accountPassword: "" } };
+      const run = withPasswordRule(ctx, PASSWORD_RULE, `${name} takes only passwords of at least 8 characters with a number and a letter`);
       // One form, so there is never a button to advance with.
       return fillSteps(run, {
         next: /(?!)/,

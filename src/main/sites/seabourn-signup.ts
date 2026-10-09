@@ -2,6 +2,7 @@ import { leave, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import { declineCookies } from "../adapters/kit/cookieBanner";
+import { withPasswordRule } from "../adapters/kit/password";
 
 /** The site's password rule ("Password must be between 7-30 characters"). */
 const PASSWORD_RULE = /^.{7,30}$/;
@@ -35,9 +36,7 @@ export default {
     await ctx.cdp.waitFor('input[name="firstName"]', 30_000);
     // The site takes only passwords of 7 to 30 characters; another saved one would be refused,
     // so the user picks one for this site.
-    const fits = PASSWORD_RULE.test(ctx.profile.accountPassword);
-    if (!fits) ctx.log("Seabourn takes only passwords of 7 to 30 characters, and your saved password isn't one, so choose one for this site");
-    const run = fits ? ctx : { ...ctx, profile: { ...ctx.profile, accountPassword: "" } };
+    const run = withPasswordRule(ctx, PASSWORD_RULE, "Seabourn takes only passwords of 7 to 30 characters");
     // One page, so there is never a button to advance with.
     return fillSteps(run, { next: /(?!)/, submit: /^submit$/i, signUp: true, questions: QUESTIONS, maxSteps: 2 });
   },
