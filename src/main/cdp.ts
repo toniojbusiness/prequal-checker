@@ -31,15 +31,22 @@ export class Cdp {
     if (this.contents.debugger.isAttached()) this.contents.debugger.detach();
   }
 
-  async goto(url: string): Promise<void> {
+  async goto(url: string, retry = true): Promise<void> {
     this.signal.throwIfAborted();
     try {
       await this.contents.loadURL(url);
     } catch (err) {
+      const code = (err as { code?: string }).code;
+      // A connection the site drops gets one more try, as a reload would (Gap's start page,
+      // now and then, behind its bot management).
+      if (!this.signal.aborted && retry && (code === "ERR_CONNECTION_RESET" || code === "ERR_CONNECTION_CLOSED")) {
+        await this.sleep(2000);
+        return this.goto(url, false);
+      }
       // A sign-in redirect the page replaces with its own navigation aborts the first load
       // (Target's account page, now and then, as it hops through gsp.target.com). The page
       // that took over is the one to use, once it has loaded.
-      if (this.signal.aborted || (err as { code?: string }).code !== "ERR_ABORTED") throw err;
+      if (this.signal.aborted || code !== "ERR_ABORTED") throw err;
       const deadline = Date.now() + 15_000;
       while (this.contents.isLoading() && Date.now() < deadline) await this.sleep(POLL_MS);
     }
