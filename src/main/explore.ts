@@ -59,7 +59,9 @@ export interface ExplorePage {
 /** Page-side: visible links and frames, addresses without their queries, which can carry tokens. */
 const LINKS_AND_FRAMES = `(() => {
   ${DEEP}
-  const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+  // A bot check's page can patch getClientRects to return nothing (Cloudflare's, on Columbia's
+  // and Sorel's), as guards.ts' probe finds for getBoundingClientRect.
+  const shown = el => { try { return el.getClientRects()?.length > 0 && getComputedStyle(el).visibility !== "hidden"; } catch { return false; } };
   const address = raw => { try { const u = new URL(raw, location.href); return u.origin + u.pathname + (u.search ? "?..." : "") + u.hash; } catch { return String(raw || "").slice(0, 200); } };
   const seen = new Set();
   const links = [];
@@ -104,17 +106,49 @@ export async function describePage(cdp: Cdp, step: string, redact: (s: string) =
   };
 }
 
-/** Waits for a page to finish rendering after it loads or a step acts on it. */
+const aborted = (err: unknown) => err instanceof DOMException && err.name === "AbortError";
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/**
+ * Waits for a page to finish rendering after it loads or a step acts on it. A page being replaced
+ * (a bot check's reload) can fail a read meanwhile; that page is read again afterwards.
+ */
 async function settle(cdp: Cdp): Promise<void> {
   await cdp.sleep(2000);
-  await waitForSettledPage(cdp, null, 10_000);
+  try {
+    await waitForSettledPage(cdp, null, 10_000);
+  } catch (err) {
+    if (aborted(err)) throw err;
+    await cdp.sleep(1000);
+  }
+}
+
+/**
+ * Reads the page as describePage does, once more after it settles if the first read fails. A page
+ * that can't be read is reported as such, its address only, and the run goes on to the next step.
+ */
+async function readPage(cdp: Cdp, step: string, redact: (s: string) => string): Promise<ExplorePage> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await describePage(cdp, step, redact);
+    } catch (err) {
+      if (aborted(err)) throw err;
+      if (attempt === 0) {
+        await settle(cdp);
+        continue;
+      }
+      const url = redact(cdp.url().replace(/[?#].*$/, ""));
+      return { step, error: `couldn't read the page: ${redact(messageOf(err))}`, url, title: "", blocker: "", fields: [], buttons: [], links: [], frames: [], text: "" };
+    }
+  }
 }
 
 /**
  * Opens `startUrl`, then takes each step, reporting every page to `onPage` as it is read: the
- * start page and the page after each step. A step that fails is reported with the page it failed
- * on, and the next step is tried. Only loads pages and clicks links and buttons: it never types
- * into or fills a field. `allowed` tells whether a goto step's address may be opened.
+ * start page and the page after each step. A step that fails, or whose page can't be read, is
+ * reported with the page it failed on, and the next step is tried. Only loads pages and clicks
+ * links and buttons: it never types into or fills a field. `allowed` tells whether a goto step's
+ * address may be opened.
  */
 export async function explore(
   cdp: Cdp,
@@ -124,7 +158,7 @@ export async function explore(
 ): Promise<void> {
   await cdp.goto(startUrl);
   await settle(cdp);
-  onPage(await describePage(cdp, "start", redact));
+  onPage(await readPage(cdp, "start", redact));
   for (const step of steps) {
     let error: string | undefined;
     try {
@@ -134,10 +168,12 @@ export async function explore(
       } else if (step.kind === "link") await clickLink(cdp, step.text);
       else await clickButton(cdp, step.text);
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") throw err;
-      error = err instanceof Error ? err.message : String(err);
+      if (aborted(err)) throw err;
+      error = messageOf(err);
     }
     await settle(cdp);
-    onPage({ ...(await describePage(cdp, step.spec, redact)), ...(error ? { error: redact(error) } : {}) });
+    const page = await readPage(cdp, step.spec, redact);
+    const errors = [error && redact(error), page.error].filter(Boolean);
+    onPage({ ...page, ...(errors.length ? { error: errors.join("; ") } : {}) });
   }
 }
