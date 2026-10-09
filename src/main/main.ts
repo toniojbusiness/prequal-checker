@@ -195,7 +195,7 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
   activeRun = run;
   currentAdapter = adapter;
   site.setVisible(true);
-  const cdp = new Cdp(site.webContents, signal);
+  const cdp = new Cdp(site.webContents, signal, (url) => isAllowedUrl(adapter, url));
   const status = (state: RunState, message: string) => sendStatus(siteId, state, message);
   const shapesDir = path.join(app.getPath("userData"), "page-shapes", siteId, new Date().toISOString().replace(/[:.]/g, "-"));
   const ctx: AdapterContext = {
@@ -300,7 +300,7 @@ async function dumpSite(siteId: string): Promise<void> {
   const adapter = findAdapter(siteId);
   currentAdapter = adapter;
   site.setVisible(true);
-  const cdp = new Cdp(site.webContents, new AbortController().signal);
+  const cdp = new Cdp(site.webContents, new AbortController().signal, (url) => isAllowedUrl(adapter, url));
   cdp.attach();
   await cdp.goto(adapter.startUrl);
   await cdp.sleep(5000);
@@ -325,8 +325,8 @@ function domainOf(url: string): string {
 /**
  * `--explore <id or url> [--steps <steps>] [--domains <a,b>] [--out <file>]`: for writing a site
  * file without a scratch adapter. Opens a site's start page (or the address), takes each step
- * (see parseSteps: click a link or button by its text, or go to an address), and writes a dump of
- * every page's fields, buttons, links and frames: labels redacted, no values. It never types into
+ * (see parseSteps: click a link or button by its text, go to an address, or go on inside a frame),
+ * and writes a dump of every page's fields, buttons, links and frames: labels redacted, no values. It never types into
  * or fills a field. The panel stays within the site's allowedDomains, or for an address its
  * domain, unless --domains names others. A bot check that stays ends it early (see explore).
  * Returns whether it got through every step.
@@ -347,7 +347,7 @@ async function exploreSite(target: string): Promise<boolean> {
   site.setVisible(true);
   const controller = new AbortController();
   const limit = startTimeLimit(controller);
-  const cdp = new Cdp(site.webContents, controller.signal);
+  const cdp = new Cdp(site.webContents, controller.signal, (url) => isAllowedUrl({ allowedDomains }, url));
   const pages: ExplorePage[] = [];
   let failure: string | undefined;
   let stopped: string | undefined;

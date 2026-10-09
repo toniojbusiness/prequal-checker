@@ -1384,6 +1384,49 @@ app.whenReady().then(async () => {
     assert.deepEqual(handOffs, []);
   });
 
+  await check("fills a form in a cross-origin frame, nested too, and never one outside the allowed domains (Disney)", async () => {
+    // Disney's MyDisney form is a frame from cdn.registerdisney.go.com, in its own process: its
+    // window can't see where the page puts it. Here once straight in the page, below the fold,
+    // and once inside another site's frame.
+    const form = `<meta charset="utf-8"><div style="height:900px">MyDisney</div><form onsubmit="return false">
+      <label for="fn">First name</label><input id="fn" name="firstName">
+      <label for="ln">Last name</label><input id="ln" name="lastName">
+      <label for="em">Email</label><input id="em" type="email">
+      <label><input type="checkbox" id="tos" required> I agree to the Terms of Use</label>
+      <button type="submit" onclick="window.clicked = true">Create Account</button></form>`;
+    const pages: Record<string, string> = {
+      "www.a.test": `<div style="height:1200px">Walt Disney World</div><iframe style="width:800px;height:900px;border:5px solid" src="https://cdn.b.test/frame"></iframe>`,
+      "www.n.test": `<div style="height:300px">Top</div><iframe style="width:800px;height:800px;border:5px solid" src="https://mid.m.test/"></iframe>`,
+      "mid.m.test": `<div style="height:200px">Wrapper</div><iframe style="width:700px;height:600px;border:3px solid" src="https://login.b.test/form"></iframe>`,
+    };
+    const frameSession = session.fromPartition("cross-origin-frame-e2e");
+    frameSession.protocol.handle("https", (request) => new Response(pages[new URL(request.url).hostname] ?? form, { headers: { "content-type": "text/html; charset=utf-8" } }));
+    const frameWin = new BrowserWindow({ show: false, width: 1000, height: 800, webPreferences: { sandbox: true, contextIsolation: true, session: frameSession } });
+    const inDomains = (domains: string[]) => (url: string) => domains.some((d) => new URL(url).hostname.endsWith(`.${d}`));
+    try {
+      for (const start of ["https://www.a.test/", "https://www.n.test/"]) {
+        const pageCdp = new Cdp(frameWin.webContents, new AbortController().signal, inDomains(["a.test", "b.test", "m.test", "n.test"]));
+        pageCdp.attach();
+        await pageCdp.goto(start);
+        const framed = { ...ctx, cdp: pageCdp.inFrame(/^https:\/\/[a-z]+\.b\.test\//), allowSubmit: false };
+        handOffs.length = 0;
+        assert.equal(await fillSteps(framed, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 }), "final-step");
+        assert.deepEqual(
+          await framed.cdp.evaluate(`({ fn: fn.value, ln: ln.value, em: em.value, tos: tos.checked, clicked: !!window.clicked })`),
+          { fn: "Zelinda", ln: "Quarrington", em: testProfile.email, tos: true, clicked: false },
+        );
+        assert.deepEqual(handOffs, []);
+        // Outside the site's allowed domains, the frame is never read.
+        const outside = new Cdp(frameWin.webContents, new AbortController().signal, inDomains(["a.test", "m.test", "n.test"]));
+        await assert.rejects(outside.inFrame(/^https:\/\/[a-z]+\.b\.test\//).evaluate("1"), /outside its allowed domains/);
+        pageCdp.detach();
+      }
+    } finally {
+      frameWin.destroy();
+      frameSession.protocol.unhandle("https");
+    }
+  });
+
   await check("answers Carvana-style toggle-button choices in a radiogroup", async () => {
     // Carvana's "How long have you been with your current employer?" (from its own code):
     // a radiogroup labelled by a <p>, whose options are buttons with aria-pressed.

@@ -137,6 +137,17 @@ fills the form instead of handing the page over as it loads, and asks the user t
 stops there, ready to submit. A prequalification sets it for a CAPTCHA beside its final button,
 which the user ticks with their own submit.
 
+### A form inside a frame
+
+A site that hosts its form in an iframe fills it through `ctx.cdp.inFrame(url)`, the first frame
+whose address matches `url`: `const form = { ...ctx, cdp: ctx.cdp.inFrame(FORM_FRAME) }`, then
+`fillSteps(form, ...)` and any clicks on `form.cdp`. The frame may come from another origin than
+the page (Disney's MyDisney frame, from `cdn.registerdisney.go.com`), but its address must be
+within `allowedDomains`: a matching frame from anywhere else is never read or typed into, and
+the run fails naming its host. Scans, the global checks and `beforePage` then see only the
+frame; check the page itself (a cookie banner, a bot check) on `ctx.cdp` first. See
+`carnival.ts` (same origin) and `disney-signup.ts` (another origin).
+
 ## Kit helpers
 
 From `src/main/adapters/kit/`, for what happens before or around `fillSteps`:
@@ -172,7 +183,10 @@ npx electron . --isolated --explore <id or https:// address> \
 - The target is a registered site id or an `https://` address. The panel stays within the site's
   `allowedDomains`, or for an address its domain, unless `--domains` names others.
 - Steps are separated by `;;`: `link:<pattern>` and `button:<pattern>` click by text (patterns
-  are case-insensitive), `goto:<url>` opens an address.
+  are case-insensitive), `goto:<url>` opens an address, and `frame:<pattern>` goes on inside the
+  frame whose address matches (within the allowed domains, whatever its origin): the pages read
+  and the clicks after it are the frame's, until a `goto` step. A page's `frames` in the dump
+  list their addresses.
 - Each page prints one `EXPLORE` line; the dump's path is on the `EXPLORE DUMP` line (by default
   under the run's storage folder, `explore/`). A step that fails is recorded with the page it
   failed on, and the next step is tried. A bot check gets the time a run gives it to clear

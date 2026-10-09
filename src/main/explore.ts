@@ -3,12 +3,19 @@ import { blockerLeft, blockerShowing, clearsItself } from "./adapters/guards";
 import { clickLink } from "./adapters/kit/links";
 import { clickButton, scanPage, waitForSettledPage } from "./adapters/stepFiller";
 
-/** One `--steps` step: click a link or a button by its text (a case-insensitive pattern), or go to an address. */
-export type ExploreStep = { kind: "link" | "button"; text: RegExp; spec: string } | { kind: "goto"; url: string; spec: string };
+/**
+ * One `--steps` step: click a link or a button by its text (a case-insensitive pattern), go to an
+ * address, or go on inside the frame whose address matches (a case-insensitive pattern).
+ */
+export type ExploreStep =
+  | { kind: "link" | "button"; text: RegExp; spec: string }
+  | { kind: "goto"; url: string; spec: string }
+  | { kind: "frame"; url: RegExp; spec: string };
 
 /**
- * Reads `--steps`: steps separated by ";;", each "link:<pattern>", "button:<pattern>" or
- * "goto:<url>", e.g. "link:^sign in$;;button:^create an account$". There is no step that types.
+ * Reads `--steps`: steps separated by ";;", each "link:<pattern>", "button:<pattern>",
+ * "goto:<url>" or "frame:<pattern>", e.g. "link:^sign in$;;button:^create an account$". There
+ * is no step that types.
  */
 export function parseSteps(spec: string): ExploreStep[] {
   return spec.split(";;").map((s) => s.trim()).filter(Boolean).map((step) => {
@@ -17,7 +24,8 @@ export function parseSteps(spec: string): ExploreStep[] {
     const arg = step.slice(colon + 1);
     if (colon > 0 && (kind === "link" || kind === "button")) return { kind, text: new RegExp(arg, "i"), spec: step };
     if (colon > 0 && kind === "goto") return { kind, url: arg, spec: step };
-    throw new Error(`--steps: "${step}" isn't link:<pattern>, button:<pattern> or goto:<url>`);
+    if (colon > 0 && kind === "frame") return { kind, url: new RegExp(arg, "i"), spec: step };
+    throw new Error(`--steps: "${step}" isn't link:<pattern>, button:<pattern>, goto:<url> or frame:<pattern>`);
   });
 }
 
@@ -161,7 +169,9 @@ async function letBotCheckClear(cdp: Cdp, log: (line: string) => void): Promise<
 
 /**
  * Opens `startUrl`, then takes each step, reporting every page to `onPage` as it is read: the
- * start page and the page after each step. A step that fails, or whose page can't be read, is
+ * start page and the page after each step. After a frame step, the pages read and the links and
+ * buttons clicked are the frame's (one within `allowed`, whatever its origin), until a goto step
+ * opens a page again. A step that fails, or whose page can't be read, is
  * reported with the page it failed on, and the next step is tried. A page that shows a bot check
  * even after it has had its time to clear ends the walk: no step can be taken on it. Returns why
  * it ended early, if it did. Only loads pages and clicks links and buttons: it never types into or
@@ -182,21 +192,27 @@ export async function explore(
   onPage(start);
   let why = stopped(start, steps.length);
   if (why) return why;
+  /** Where the steps act: the page, or the frame a frame step went into. */
+  let here = cdp;
   for (const [i, step] of steps.entries()) {
     let error: string | undefined;
     try {
       if (step.kind === "goto") {
         if (!allowed(step.url)) throw new Error(`${step.url} is outside the site's allowed domains (pass --domains)`);
+        here = cdp;
         await cdp.goto(step.url);
-      } else if (step.kind === "link") await clickLink(cdp, step.text);
-      else await clickButton(cdp, step.text);
+      } else if (step.kind === "frame") {
+        here = cdp.inFrame(step.url);
+        await here.evaluate("1");
+      } else if (step.kind === "link") await clickLink(here, step.text);
+      else await clickButton(here, step.text);
     } catch (err) {
       if (aborted(err)) throw err;
       error = messageOf(err);
     }
-    await settle(cdp);
-    await letBotCheckClear(cdp, log);
-    const page = await readPage(cdp, step.spec, redact);
+    await settle(here);
+    await letBotCheckClear(here, log);
+    const page = await readPage(here, step.spec, redact);
     const errors = [error && redact(error), page.error].filter(Boolean);
     onPage({ ...page, ...(errors.length ? { error: errors.join("; ") } : {}) });
     why = stopped(page, steps.length - i - 1);

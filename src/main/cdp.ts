@@ -11,16 +11,23 @@ export class Cdp {
   constructor(
     private readonly contents: WebContents,
     private readonly signal: AbortSignal,
-    /** When set, page scripts run in the first iframe whose URL matches (it must be same-origin to click in). */
+    /**
+     * Which addresses the site may use. A frame the run works in (inFrame) must be at one of them:
+     * the run never reads or types into a frame from elsewhere.
+     */
+    private readonly allowed: (url: string) => boolean = () => true,
+    /** When set, page scripts run in the first iframe whose URL matches. */
     private readonly frameUrl: RegExp | null = null,
   ) {}
 
   /**
-   * The same page, but working inside a same-origin iframe, for sites that host
-   * their form in one. Keyboard and mouse input still go to the whole page.
+   * The same page, but working inside an iframe, for sites that host their form in one: the
+   * first frame whose address matches `url` and is among the site's allowed domains. It may be
+   * from another origin than the page (Disney's MyDisney frame); keyboard and mouse input still
+   * go to the whole page, at the frame's place in it.
    */
   inFrame(url: RegExp): Cdp {
-    return new Cdp(this.contents, this.signal, url);
+    return new Cdp(this.contents, this.signal, this.allowed, url);
   }
 
   attach(): void {
@@ -66,13 +73,18 @@ export class Cdp {
     return result.result.value as T;
   }
 
-  /** Waits for the iframe to load; sites often add it a moment after the page. */
+  /**
+   * Waits for the iframe to load; sites often add it a moment after the page. A matching frame
+   * outside the site's allowed domains is never used.
+   */
   private async frame(timeoutMs = 15_000): Promise<WebFrameMain> {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       const main = this.contents.mainFrame;
-      const frame = main.framesInSubtree.find((f) => f !== main && this.frameUrl!.test(f.url));
+      const matching = main.framesInSubtree.filter((f) => f !== main && this.frameUrl!.test(f.url));
+      const frame = matching.find((f) => this.allowed(f.url));
       if (frame) return frame;
+      if (matching.length) throw new Error(`The site's form frame (${new URL(matching[0]!.url).hostname}) is outside its allowed domains`);
       if (Date.now() > deadline) throw new Error(`Timed out waiting for the site's form frame (${this.frameUrl!.source})`);
       await this.sleep(POLL_MS);
     }
@@ -115,7 +127,9 @@ export class Cdp {
     // instantly (smooth-scrolling pages would still be moving when we measure), and only when
     // the element isn't right under its centre point already: a scroll can move things a frame
     // later (Carvana's floating address list repositions itself, so every press missed it).
-    const locate = `(async () => {
+    // Inside a cross-origin frame the page side can't tell whether the page shows it: `scroll`
+    // scrolls it into view anyway, once placing it found it off the page.
+    const locate = (scroll: boolean) => `(async () => {
       ${DEEP}
       const el = deepAll(${JSON.stringify(selector)}).filter(el => el.getClientRects().length > 0)[${index}];
       if (!el) return null;
@@ -135,23 +149,13 @@ export class Cdp {
         // where a scrolling box clips it (Carvana's Next, below the dialog's visible part).
         let exact = !!top && (deepContains(el, top) || (label && deepContains(label, top)) || top.closest("label")?.control === el);
         let hit = exact || (!!top && deepContains(top, el));
-        // Inside an iframe: mouse events take page coordinates, and the point must be
-        // on screen and uncovered in every enclosing document too.
-        let px = x, py = y, w = window;
-        for (; w.frameElement; w = w.parent) {
-          const frame = w.frameElement, fr = frame.getBoundingClientRect();
-          px += fr.left + frame.clientLeft;
-          py += fr.top + frame.clientTop;
-          const outer = w.parent;
-          const visible = px >= 0 && py >= 0 && px <= outer.innerWidth && py <= outer.innerHeight && outer.document.elementFromPoint(px, py) === frame;
-          hit = hit && visible;
-          exact = exact && visible;
-        }
-        // A cross-origin parent hides where the frame sits, so the point can't be placed.
-        if (w !== w.top) throw new Error("can't click inside a cross-origin frame");
-        return { x: px, y: py, hit, exact };
+        // Inside an iframe: mouse events take page coordinates, and the point must be on screen
+        // and uncovered in every enclosing document too. A cross-origin parent hides where the
+        // frame sits: the rest of the way is taken from outside (Cdp.placeInPage).
+        const up = ${CLIMB}(x, y);
+        return { ...up, hit: hit && up.visible, exact: exact && up.visible };
       };
-      if (!measure().exact) el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      if (${scroll} || !measure().exact) el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       const first = measure();
       // Two frames, or a moment when frames don't run (hidden windows).
       await new Promise(done => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 100); });
@@ -159,10 +163,19 @@ export class Cdp {
       return { ...point, still: point.x === first.x && point.y === first.y };
     })()`;
     const deadline = Date.now() + 3000;
-    let point = await this.evaluate<{ x: number; y: number; hit: boolean; exact: boolean; still: boolean } | null>(locate);
+    let scrolled = false;
+    const place = async (): Promise<(Climbed & { hit: boolean; exact: boolean; still: boolean }) | null> => {
+      const found = await this.evaluate<(Climbed & { hit: boolean; exact: boolean; still: boolean }) | null>(locate(false));
+      const placed = found && (await this.placeInPage(found));
+      if (!placed || placed.exact || !found.outer || scrolled) return placed;
+      scrolled = true;
+      const again = await this.evaluate<(Climbed & { hit: boolean; exact: boolean; still: boolean }) | null>(locate(true));
+      return again && this.placeInPage(again);
+    };
+    let point = await place();
     while (point && !(point.hit && point.still) && Date.now() < deadline) {
       await this.sleep(150);
-      point = await this.evaluate(locate);
+      point = await place();
     }
     if (!point) throw new Error(`Nothing to click for ${selector}`);
     if (!point.hit) throw new Error(`Couldn't click ${selector}: it is off screen or covered by something else`);
@@ -175,6 +188,41 @@ export class Cdp {
         buttons: type === "mousePressed" ? 1 : 0,
         clickCount: type === "mouseMoved" ? 0 : 1,
       });
+    }
+  }
+
+  /**
+   * Carries a point measured inside a frame (see CLIMB) the rest of the way into the page's
+   * coordinates, across the cross-origin parents the page side couldn't see past. Each parent
+   * finds the frame's element among its own by the child's place in `window.frames`, which a
+   * cross-origin window may read; the point must be uncovered there too.
+   */
+  private async placeInPage<T extends Climbed & { hit: boolean; exact: boolean }>(point: T): Promise<T> {
+    if (!point.outer) return point;
+    let frame: WebFrameMain | null = await this.frame();
+    let { x, y, hit, exact, levels } = point;
+    for (;;) {
+      for (let i = 0; i < levels && frame; i++) frame = frame.parent;
+      const parent: WebFrameMain | null | undefined = frame?.parent;
+      if (!frame || !parent) throw new Error("Couldn't find where the form's frame sits on the page");
+      const index = await this.evaluateInFrame<number>(frame, `[...Array(parent.frames.length).keys()].find(i => parent.frames[i] === window) ?? -1`);
+      const up = await this.evaluateInFrame<Climbed | null>(parent, `(() => {
+        ${DEEP}
+        const child = window.frames[${index}];
+        const el = deepAll("iframe, frame").find(f => f.contentWindow === child);
+        if (!el) return null;
+        const fr = el.getBoundingClientRect();
+        const px = ${x} + fr.left + el.clientLeft, py = ${y} + fr.top + el.clientTop;
+        const visible = px >= 0 && py >= 0 && px <= innerWidth && py <= innerHeight && deepFromPoint(px, py) === el;
+        const up = ${CLIMB}(px, py);
+        return { ...up, visible: visible && up.visible };
+      })()`);
+      if (!up) throw new Error("Couldn't find where the form's frame sits on the page");
+      ({ x, y, levels } = up);
+      hit &&= up.visible;
+      exact &&= up.visible;
+      frame = parent;
+      if (!up.outer) return { ...point, x, y, hit, exact, outer: false };
     }
   }
 
@@ -318,6 +366,36 @@ export const DEEP = `
   };
   const deepActive = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; };
 `;
+
+/**
+ * A point inside a frame, as far up into the enclosing documents' coordinates as the page side
+ * can carry it: `levels` same-origin parents up, `outer` when a cross-origin parent stopped it
+ * there. `visible` says whether the point is on screen and uncovered in every document passed.
+ */
+interface Climbed {
+  x: number;
+  y: number;
+  visible: boolean;
+  levels: number;
+  outer: boolean;
+}
+
+/**
+ * Page-side function (x, y) => Climbed, for a point in the current document's viewport: adds
+ * each enclosing same-origin frame's offset, checking the frame isn't covered at that point.
+ */
+const CLIMB = `((x, y) => {
+  let px = x, py = y, w = window, visible = true, levels = 0;
+  // A cross-origin parent leaves frameElement null.
+  for (; w !== w.top && w.frameElement; w = w.parent, levels++) {
+    const frame = w.frameElement, fr = frame.getBoundingClientRect();
+    px += fr.left + frame.clientLeft;
+    py += fr.top + frame.clientTop;
+    const outer = w.parent;
+    visible = visible && px >= 0 && py >= 0 && px <= outer.innerWidth && py <= outer.innerHeight && outer.document.elementFromPoint(px, py) === frame;
+  }
+  return { x: px, y: py, visible, levels, outer: w !== w.top };
+})`;
 
 /** Page-side expression returning the first visible element matching `selector`, or null. */
 function visibleQuery(selector: string): string {
