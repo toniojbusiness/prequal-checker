@@ -1030,6 +1030,12 @@ function inActionForm(scan: PageScan, actions: RegExp[]): PageScan {
 }
 
 /**
+ * What every account is made of. A sign-up hands these to the user when they fail, whether or
+ * not the site marks them required: Bergdorf Goodman marks none of its boxes.
+ */
+const ACCOUNT_ESSENTIALS = new Set(["email", "accountPassword", "firstName", "lastName", "fullName"]);
+
+/**
  * Whether a question the run couldn't answer gets one more try, on the next scan: the site
  * replaced its box as it was answered (Kohl's re-renders its form as it finishes loading, late
  * under load), and the next scan finds the new one by its name; or the box kept nothing typed
@@ -1126,7 +1132,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       } else {
         ctx.log(`Couldn't answer "${redact(fieldName(field))}" from your profile`);
         failed.add(key);
-        if (rules.signUp && !field.required && field.control === "text" && !field.custom) await emptyOptional(ctx, field, redact);
+        if (rules.signUp && !field.required && !ACCOUNT_ESSENTIALS.has(question) && field.control === "text" && !field.custom) await emptyOptional(ctx, field, redact);
       }
     }
     if (!acted) break;
@@ -1147,7 +1153,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
     const { question, answer } = planFor(field, ctx.profile, rules);
     const known = question !== null && answer !== null;
     // A sign-up goes on without an optional field it couldn't fill: the account doesn't need it.
-    if (failed.has(key) ? field.required || (!rules.signUp && !answered) : !known && field.required && !answered) unknown.push(redact(fieldName(field)));
+    const needed = field.required || (rules.signUp ? question !== null && ACCOUNT_ESSENTIALS.has(question) : !answered);
+    if (failed.has(key) ? needed : !known && field.required && !answered) unknown.push(redact(fieldName(field)));
     if (!answered && answer === null && (field.control === "radio" || field.control === "select")) asked.push(field);
   }
   return { recognised, filled, unknown: [...new Set(unknown)], pending: [...new Set(pending.values())], fields, asked };
