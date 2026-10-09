@@ -4,10 +4,10 @@ import { closeOfferPopup } from "../adapters/kit/overlays";
 
 /**
  * Skechers' login page opens on its "Create Account" tab with ?action=register: first and last
- * name, email, mobile phone and password, then an email-offers box the site ticks itself and a
- * text-offers box, both left as they are. "Join Now" creates the free Skechers Plus account and
- * agrees to the terms by the click itself. The newsletter box in the page footer has its own
- * "Sign Up" button, which is never clicked.
+ * name, email, mobile phone and password, then an email-offers box the site ticks itself, which
+ * is unticked, and a text-offers box, left as it is. "Join Now" creates the free Skechers Plus
+ * account and agrees to the terms by the click itself. The newsletter box in the page footer
+ * has its own "Sign Up" button, which is never clicked.
  */
 export default {
   kind: "signup",

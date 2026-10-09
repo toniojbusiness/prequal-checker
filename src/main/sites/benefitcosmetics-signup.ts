@@ -18,8 +18,9 @@ const QUESTIONS: SiteQuestion[] = [LEAVE_SFCC_PHONE];
  * "Create An Account" stays greyed out until the form is valid, and clicking it agrees to the
  * terms; there is no terms box. Its own wording says creating the account also consents to
  * Benefit's marketing emails, and a hidden, pre-ticked "add to email list" box sends that
- * consent, with no way to opt out on the form. The footer's newsletter box, with its own
- * required consent box and "Join the Fun" button, is left out of the scan.
+ * consent, with no way to opt out on the form. The run unticks only optional marketing boxes, so
+ * this is unchanged. The footer's newsletter box, with its own required consent box and "Join
+ * the Fun" button, is left out of the scan.
  */
 export default {
   kind: "signup",

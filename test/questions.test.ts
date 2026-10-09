@@ -1,7 +1,7 @@
 // Every phrasing a site might use must land on the right question, and look-alikes must not.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ageOn, classify, plan, tenureRange, type Control, type FieldInfo } from "../src/main/adapters/questions";
+import { ageOn, check, classify, plan, planSignUp, tenureRange, uncheck, type Control, type FieldInfo } from "../src/main/adapters/questions";
 import { DEFAULT_RESULTS_PAGE, redactor } from "../src/main/adapters/stepFiller";
 import { testProfile } from "./profile";
 
@@ -297,6 +297,10 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["vehicle", field("radio", "Yes, and I've paid it in full.", "Do you have a car or other vehicle?")],
   ["vehicle", field("radio", "No, I don't have a vehicle.", "Do you have a car or other vehicle?")],
   ["creditReportConsent", field("checkbox", "By checking this box: I have reviewed, agree to and acknowledge receipt of the Terms of Use, Electronic Consent Agreement, Privacy Notice, Privacy Policy, Informational Communications Authorization, SMS Terms of Use, Method Privacy Policy and Method Terms of Service. I authorize OneMain Financial (\"OneMain\") to share information I provide with service providers for purposes of obtaining and verifying my vehicle registration information, if any, from State DMVs. I also authorize OneMain to obtain my credit report to review my loan application")],
+
+  // A mailing list is marketing, not an address (Puma).
+  [null, field("checkbox", "Add me to the PUMA mailing list")],
+  ["mailingAddress", field("checkbox", "My mailing address is different")],
 
   // Look-alikes that must not be answered.
   [null, field("checkbox", "Building credit")],
@@ -684,4 +688,51 @@ test("page shapes and hand-offs never hold the income, even with thousands separ
   assert.equal(redact("Confirm Income: $ 85,000.00"), "Confirm Income: $ <annualIncome>.00");
   assert.equal(redact("Income 85000"), "Income <annualIncome>");
   assert.equal(redact("Payment $1,800"), "Payment $<monthlyHousingPayment>");
+});
+
+test("a sign-up unticks optional marketing boxes, and keeps required, bundled and other boxes", () => {
+  const optional = (label: string) => ({ ...field("checkbox", label), required: false });
+  const required = (label: string) => ({ ...field("checkbox", label), required: true });
+  // Optional marketing, as the sites word it.
+  for (const label of [
+    "Sign up for emails & get 10% off today!",
+    "receive all of our marketing emails",
+    "Get updates on the latest products, trends, and events",
+    "Sign up to receive exclusive offers + promotions",
+    "Sign me up for promotional emails",
+    "Sign up for emails to receive a special offer",
+    "Yes, I would like to receive O'Reilly specific email offers and special promotions",
+    "Email me KAYAK's favorite deals",
+    "Yes, I would like to receive updates and special promotions via email",
+    "Join our e-mail list for 25% off your order",
+    "Add me to the email list.",
+    "Please add me to the TEVA (US) email list. Be the first to know about new products and innovations. TEVA (US) does not share or sell personal information. Privacy Policy",
+    "Add me to the PUMA mailing list",
+    "Sign Me Up For Promotional Emails. Checking this box adds you to our mailing list, so you don't miss out on sales, special events and promotions throughout the year.",
+    "I want to receive special email updates and coupons from Skechers",
+    "I'd like to join Grandin Road's E-List for exclusive offers and product previews.",
+    "Sign me up to receive emails.",
+    "Yes, I would like to receive Bose emails and communications",
+    "By checking this box, I consent to receiving marketing and promotional emails from Carnival. I may unsubscribe at any time. I understand that my personal information will be processed in accordance with the Carnival Privacy Notice .",
+    "Subscribe to our newsletter",
+    "Send me offers from our partners by email",
+    "Sign up for marketing text messages",
+    "I want personalized marketing from Logitech",
+  ]) assert.deepEqual(planSignUp(optional(label), testProfile), { question: "marketingConsent", answer: uncheck() }, label);
+  // Required boxes: terms are ticked, and a marketing box the site requires keeps what plan gives.
+  assert.deepEqual(planSignUp(required("I agree to the Terms and Conditions"), testProfile), { question: "termsAgreement", answer: check() });
+  assert.deepEqual(planSignUp(required("Yes, send me Staples promotional emails"), testProfile), { question: null, answer: null, kept: "required" });
+  // A box bundling terms with marketing is never unticked, required or not.
+  const bundled = "I agree to the Rewards Terms and Conditions and to receive marketing emails";
+  assert.notEqual(planSignUp(required(bundled), testProfile).answer?.kind, "uncheck");
+  assert.equal(planSignUp(optional(bundled), testProfile).kept, "unsure");
+  assert.equal(planSignUp(optional("Sign me up for text alerts. I agree to the Terms of Use"), testProfile).kept, "unsure");
+  assert.equal(planSignUp(optional("I am 18 or older and want to receive promotional emails"), testProfile).kept, "unsure");
+  // Optional boxes that aren't marketing are left as they are.
+  for (const label of ["Keep me signed in", "Join the REVOLVE Loyalty Program", "Subscribe to email notifications", "Flight updates by text", "Billing and Shipping Addresses are the same.", "Sign up for Michaels Rewards"]) {
+    assert.deepEqual(planSignUp(optional(label), testProfile), plan(optional(label), testProfile), label);
+  }
+  // Questions recognised as something else keep their own answer.
+  const paperless = optional("Sign up for eStatements");
+  assert.deepEqual(planSignUp(paperless, testProfile), plan(paperless, testProfile));
 });

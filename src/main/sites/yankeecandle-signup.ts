@@ -9,9 +9,10 @@ import { closeOfferPopup } from "../adapters/kit/overlays";
  * more characters with a number, upper and lower case and a symbol), then an optional box for
  * marketing texts, left as it is. "Create Account" creates the account and, by the click itself,
  * joins the Rewards Program and agrees to receive Yankee Candle's marketing emails, with no box
- * to opt out of them on the form (they can be turned off afterwards in the account). The footer's
- * "Email Sign Up" box has its own "Sign Up" button, outside the dialog. Attentive's text-offers
- * pop-up opens over the dialog.
+ * to opt out of them on the form (they can be turned off afterwards in the account). The run
+ * unticks only optional marketing boxes, so this is unchanged. The footer's "Email Sign Up" box
+ * has its own "Sign Up" button, outside the dialog. Attentive's text-offers pop-up opens over the
+ * dialog.
  */
 export default {
   kind: "signup",

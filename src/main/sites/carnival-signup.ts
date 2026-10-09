@@ -20,9 +20,9 @@ const AFTER_EMAIL = `(() => {
  * Loyalty Program and accept the ... Terms and Conditions" is the account's terms acceptance
  * (it is sent as termsAndConditionsAccepted); without it the site asks the user to confirm
  * opting out of the free program first. Choosing the United States ticks the marketing emails
- * box by itself: that is the site's doing, and the run leaves it as the site has it. After the
- * create button, the site emails a link that completes the account.
- * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
+ * box by itself, and the run unticks it again. After the create button, the site emails a link
+ * that completes the account. Once it is sent, Gmail opens the emailed link in the panel (see
+ * SignupAdapter.emailed).
  */
 export default {
   kind: "signup",

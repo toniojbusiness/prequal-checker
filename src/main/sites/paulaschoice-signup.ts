@@ -9,12 +9,12 @@ import type { SignupAdapter } from "../adapters/types";
  * the site turns it on, which goes to the user. Its "Create Account" starts the account and
  * emails a link, from which the user finishes it by choosing a password (CreateAccountModal), so
  * the saved password is not used here. The site always sends that request with "subscribe",
- * signing the account up for marketing emails with no way to opt out on the form. An email
- * that already has an account gets the dialog's sign-in form instead, with its password box and
- * its one-time-code button. Klaviyo's "Unlock Your Greatest Skin" offer pop-up opens a few seconds
- * into a visit, over the dialog. The page was mapped to its email step; the steps after it come
- * from the site's scripts.
- * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
+ * signing the account up for marketing emails with no way to opt out on the form. The run unticks
+ * only optional marketing boxes, so this is unchanged. An email that already has an account gets
+ * the dialog's sign-in form instead, with its password box and its one-time-code button. Klaviyo's
+ * "Unlock Your Greatest Skin" offer pop-up opens a few seconds into a visit, over the dialog. The
+ * page was mapped to its email step; the steps after it come from the site's scripts. Once it is
+ * sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
  */
 export default {
   kind: "signup",

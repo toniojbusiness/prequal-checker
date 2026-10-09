@@ -22,16 +22,16 @@ const CODE_SHOWN = `(() => { ${DEEP} return deepAll("#code-input-0").some(el => 
  * email" opens the email form ("Enter email"), whose submit button says "Sign in", like the
  * header's button beside it. The site's scripts look the email up (a NO_SUCH_USER answer for a
  * new one) and then show, for a new email, "Let's get you set up. We'll create an account for
- * <email>", with an "Email me KAYAK's favorite deals" box (left as it is) and "Create your
- * account", which agrees to the terms ("By signing up, you accept our Terms of Use and Privacy
- * Policy") by the click itself. That click (email/startRegister) emails a 6-digit code; the
- * code page ("Please verify your email address", six boxes that send themselves once full)
- * goes to the user, or Gmail types it from the email (see SignupAdapter.emailed), and its
- * answer creates the account. A known email gets that code page
- * straight from the email step, which emails a sign-in code, or a password box: both end the
- * run. A test run sends nothing for a new email. A privacy notice ("I understand") can cover
- * the buttons; it is closed first. The register and code pages are mapped from the site's
- * scripts, not seen: reaching them means sending the email.
+ * <email>", with an "Email me KAYAK's favorite deals" box (which the page ticks, and which is
+ * unticked) and "Create your account", which agrees to the terms ("By signing up, you accept
+ * our Terms of Use and Privacy Policy") by the click itself. That click (email/startRegister)
+ * emails a 6-digit code; the code page ("Please verify your email address", six boxes that
+ * send themselves once full) goes to the user, or Gmail types it from the email (see
+ * SignupAdapter.emailed), and its answer creates the account. A known email gets that code
+ * page straight from the email step, which emails a sign-in code, or a password box: both end
+ * the run. A test run sends nothing for a new email. A privacy notice ("I understand") can
+ * cover the buttons; it is closed first. The register and code pages are mapped from the
+ * site's scripts, not seen: reaching them means sending the email.
  */
 export default {
   kind: "signup",

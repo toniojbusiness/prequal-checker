@@ -6,8 +6,8 @@ Prequal Checker fills two kinds of site from the user's saved, encrypted profile
   the form and stops on the final button, which the user clicks. It never submits.
 - **Sign-ups** (`SignupAdapter`, `kind: "signup"`): free site accounts. The run fills the
   create-account form from the profile and the saved account password, ticks required terms
-  boxes, leaves optional consents as they are, and in a real run started by the user clicks the
-  create button. Test runs stop on that button instead. An optional field that won't take the
+  boxes, unticks optional marketing boxes the site ticks (see "Marketing boxes" below), and in a
+  real run started by the user clicks the create button. Test runs stop on that button instead. An optional field that won't take the
   profile's answer is emptied again and left, never handed to the user; only what the site
   requires is, and the email, password and names, which every account needs, and a username
   where the form asks for one.
@@ -104,7 +104,7 @@ return fillSteps(ctx, {
 ```
 
 - A question's `answer(profile, field)` returns `text(...)`, `choice(pattern)`, `check()`,
-  `leave()` (leave the field as the site has it), or `null` for a known question the profile
+  `uncheck()`, `leave()` (leave the field as the site has it), or `null` for a known question the profile
   can't answer, which a required field hands to the user. Reusing a global question's id gets
   that question's handling: a sign-up's `termsAgreement` is ticked.
 - A blocker shows by its `text` on the page or its `selector` (an input counts while empty). Match
@@ -128,6 +128,27 @@ optional field unlocks or requires: a phone number that makes a marketing-texts 
 (Benefit), or split date boxes the site checks as one date (H&M). If filling it can block the
 create button, leave it with a site question, `answer: () => leave()`, and say why in the doc
 comment. An optional field that fails anyway is emptied again and skipped.
+
+### Marketing boxes
+
+A sign-up never opts the user in to marketing. An optional checkbox or switch that signs up for
+emails, newsletters, offers, promotions, deals or marketing texts is unticked when the site ticks
+it (`planSignUp` in `questions.ts`), and the log says so. A site file needs nothing for it, and
+says "unticked" in its doc comment, not "left as it is". Three kinds of box stay as the site has
+them (the first two with a log line when the site ticks them):
+
+- one the site marks required (its `required` attribute, `aria-required`, or a label ending in
+  `*`);
+- one that also agrees to terms, a privacy policy or an age (Journeys' text alerts box ends "I
+  agree to the Terms of Use"): it may be what the create button needs;
+- one that joins a rewards or loyalty program rather than a mailing list.
+
+A required box that also signs up for marketing is ticked or handed to the user as any required
+box is, and the account is created with that marketing, which the site file's doc comment notes
+(Staples, Wrangler, HSN). If the create or Next button stays greyed out once a box is unticked,
+or goes away, the run ticks it again and says so. A label whose `*` only points to fine print
+(DSW's "Sign up for emails & get 10% off today!*") reads as required: give it a site question
+answering `uncheck()`, and say in the doc comment that the form leaves it optional.
 
 ### A sign-in form beside the create form
 

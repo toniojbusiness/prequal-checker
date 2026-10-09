@@ -13,10 +13,10 @@ import type { SignupAdapter } from "../adapters/types";
  * "Remember my device" and "Sign up for text messages from Lowe's" are left as they are; the
  * texts box isn't required by the phone number. "Create Account" creates the account and, by the
  * click itself, agrees to the terms "including receiving marketing emails from Lowe's", with no
- * way to opt out. The site checks the email as it is typed ("This email address is already
- * associated with a Lowe's account. Please sign in."), scores the visit with invisible
- * reCAPTCHA, and can ask to verify the email or phone with a 6-digit code after the click, which
- * the user enters.
+ * way to opt out. The run unticks only optional marketing boxes, so this is unchanged. The site
+ * checks the email as it is typed ("This email address is already associated with a Lowe's
+ * account. Please sign in."), scores the visit with invisible reCAPTCHA, and can ask to verify
+ * the email or phone with a 6-digit code after the click, which the user enters.
  */
 export default {
   kind: "signup",

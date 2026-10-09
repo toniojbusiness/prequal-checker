@@ -8,11 +8,11 @@ import type { SignupAdapter } from "../adapters/types";
  * Account" page opens on one create-account form: email, phone, password and its confirmation,
  * name, address, postal code (the only required field besides email and password), an optional
  * security question, "*Yes! I would like to receive updates, special offers, and other
- * information from Universal Studios Hollywood", which the site ticks by itself and the run
- * leaves as the site has it, and "*I have read and agree to Universal Studios Terms of Service
- * and Privacy Policy", the one box the page's checks require. Its "Create Account" button posts
- * the form (an ASP.NET postback) and creates the account. The password needs at least 8
- * characters including a number.
+ * information from Universal Studios Hollywood", which the site ticks by itself and which is
+ * unticked, and "*I have read and agree to Universal Studios Terms of Service and Privacy
+ * Policy", the one box the page's checks require. Its "Create Account" button posts the form
+ * (an ASP.NET postback) and creates the account. The password needs at least 8 characters
+ * including a number.
  */
 export default {
   kind: "signup",

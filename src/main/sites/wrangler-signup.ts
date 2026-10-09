@@ -9,11 +9,12 @@ import type { SignupAdapter } from "../adapters/types";
  * "Welcome to Wrangler Rewards" over the page: first and last name, the email and a password
  * (at least 8 characters, with a digit, a special character, an upper- and a lower-case
  * letter), ending in "JOIN NOW". That click agrees to the Rewards terms and to Wrangler's
- * marketing emails, with no way to opt out of the emails. Cloudflare's "Performing security
- * verification" page came before the first page of every fresh visit while mapping (10 of 10),
- * and never moved on by itself (45 s); the global checks load it again once, which has got the
- * page every time. OneTrust's cookie notice offers only its close button, and Attentive's
- * text-offers pop-up can open a few seconds in.
+ * marketing emails, with no way to opt out of the emails. The run unticks only optional
+ * marketing boxes, so this is unchanged. Cloudflare's "Performing security verification" page
+ * came before the first page of every fresh visit while mapping (10 of 10), and never moved on
+ * by itself (45 s); the global checks load it again once, which has got the page every time.
+ * OneTrust's cookie notice offers only its close button, and Attentive's text-offers pop-up
+ * can open a few seconds in.
  */
 export default {
   kind: "signup",

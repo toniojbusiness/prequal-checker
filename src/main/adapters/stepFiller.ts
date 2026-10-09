@@ -1,7 +1,7 @@
 import type { Profile } from "../../shared/types";
 import { DEEP, type Cdp } from "../cdp";
 import { blockerShowing, handOffIfBlocked, isCaptcha, theBlocker, type SiteBlocker } from "./guards";
-import { plan, questionText, type Answer, type Control, type FieldInfo, type Matcher, type SiteQuestion } from "./questions";
+import { plan, planSignUp, questionText, type Answer, type Control, type FieldInfo, type Matcher, type SiteQuestion } from "./questions";
 import type { AdapterContext } from "./types";
 
 export interface StepRules {
@@ -27,9 +27,10 @@ export interface StepRules {
   resultsPage?: RegExp;
   /**
    * Sign-up sites only: on the final step, tick required terms-of-service boxes (creating the
-   * account means agreeing to them), leave optional consents (texts, offers) as they are, and
-   * click `submit` once nothing the site requires is left, when ctx.allowSubmit says so. An
-   * optional field the profile's answer won't go into is emptied and left, not handed to the user.
+   * account means agreeing to them), untick optional marketing boxes the site ticks (emails,
+   * offers, texts; see planSignUp), and click `submit` once nothing the site requires is left,
+   * when ctx.allowSubmit says so. An optional field the profile's answer won't go into is emptied
+   * and left, not handed to the user.
    */
   signUp?: boolean;
   /**
@@ -73,8 +74,8 @@ export interface StepRules {
 
   /**
    * Field rules checked before the global QUESTIONS, written with the answer helpers from
-   * questions.ts (`text`, `choice`, `check`, `leave`), e.g. a membership-type question only this
-   * site asks. An id of a global question gets that question's handling (a sign-up's
+   * questions.ts (`text`, `choice`, `check`, `uncheck`, `leave`), e.g. a membership-type question
+   * only this site asks. An id of a global question gets that question's handling (a sign-up's
    * "termsAgreement" is ticked).
    */
   questions?: SiteQuestion[];
@@ -589,16 +590,21 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
     case "leave":
       return true;
     case "check":
+    case "uncheck": {
       if (field.control !== "checkbox") return false;
-      if (field.checked) return isChecked(cdp, field.pqId);
+      const want = answer.kind === "check";
+      // As the box is now: the site can tick one itself after the scan (Carnival's emails box,
+      // once a country is chosen).
+      if ((await isChecked(cdp, field.pqId)) === want) return true;
       await cdp.click(sel(field.clickId));
-      if (await isChecked(cdp, field.pqId)) return true;
+      if ((await isChecked(cdp, field.pqId)) === want) return true;
       // A click can miss while the page is still re-laying itself out after the last answer
       // (Royal Caribbean's terms box, now and then): once it has settled, click it once more.
       await cdp.sleep(500);
-      if (await isChecked(cdp, field.pqId)) return true;
+      if ((await isChecked(cdp, field.pqId)) === want) return true;
       await cdp.click(sel(field.clickId));
-      return isChecked(cdp, field.pqId);
+      return (await isChecked(cdp, field.pqId)) === want;
+    }
     case "text": {
       if (field.custom) return pickCustomOption(ctx, field, (t) => t.toLowerCase() === answer.text.toLowerCase());
       if (field.control === "select") {
@@ -1097,11 +1103,14 @@ function isAnswered(field: PageField, all: PageField[]): boolean {
 
 /**
  * The profile's answer, by the site's own questions and then the global ones, except that a
- * sign-up agrees to the site's terms, as creating the account does.
+ * sign-up agrees to the site's terms, as creating the account does, and unticks optional
+ * marketing boxes (planSignUp). `keepTicked` marks one the site turned out to need ticked, which
+ * is ticked again.
  */
-function planFor(field: PageField, profile: Profile, rules: StepRules): ReturnType<typeof plan> {
-  const planned = plan(field, profile, rules.questions);
-  return rules.signUp && planned.question === "termsAgreement" ? { question: planned.question, answer: { kind: "check" } } : planned;
+function planFor(field: PageField, profile: Profile, rules: StepRules, keepTicked = false): ReturnType<typeof planSignUp> {
+  if (!rules.signUp) return plan(field, profile, rules.questions);
+  const planned = planSignUp(field, profile, rules.questions);
+  return keepTicked && planned.answer?.kind === "uncheck" ? { question: planned.question, answer: { kind: "check" } } : planned;
 }
 
 /**
@@ -1214,7 +1223,7 @@ async function emptyRefusedPassword(ctx: AdapterContext, field: PageField, redac
  * city and ZIP after an address pick), rescanning until nothing new shows up.
  * Unanswerable required questions are judged on the page's final state.
  */
-async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rules: StepRules, refusedBefore: ReadonlySet<string> = new Set()): Promise<{
+async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rules: StepRules, refusedBefore: ReadonlySet<string> = new Set(), keepTicked: ReadonlySet<string> = new Set()): Promise<{
   recognised: number;
   filled: number;
   unknown: string[];
@@ -1224,6 +1233,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
   asked: PageField[];
   /** Boxes that wouldn't take the profile's answer, by field key. */
   failedKeys: Set<string>;
+  /** Marketing boxes the site had ticked and the run unticked, by field key. */
+  unticked: Map<string, PageField>;
 }> {
   const seen = new Set<string>();
   const failed = new Set<string>();
@@ -1234,6 +1245,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
   /** Questions we recognise but have no profile answer for, by field key. */
   const pending = new Map<string, string>();
   const fields: PageShape["fields"] = [];
+  const unticked = new Map<string, PageField>();
   let recognised = 0;
   let filled = 0;
   const { form } = rules;
@@ -1246,7 +1258,12 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       if (seen.has(key)) continue;
       seen.add(key);
       const members = field.group ? scan.fields.filter((f) => f.group === field.group) : [field];
-      const { question, answer } = planFor(field, ctx.profile, rules);
+      const { question, answer, kept } = planFor(field, ctx.profile, rules, keepTicked.has(key));
+      if (kept && field.checked && !retried.has(key)) {
+        ctx.log(`${redact(fieldName(field))}: ${kept === "required"
+          ? "a marketing box the site requires, so it stays ticked"
+          : "a marketing box that may be required (it agrees to more than marketing), so it is left as the site has it"}`);
+      }
       if (!retried.has(key)) fields.push({
         control: field.control,
         inputType: field.inputType,
@@ -1269,15 +1286,23 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       recognised++;
       acted++;
       let ok = false;
+      /** A marketing box ticked as it is about to be unticked. */
+      let ticked = false;
       try {
+        ticked = answer.kind === "uncheck" && (await isChecked(ctx.cdp, field.pqId));
         ok = await applyAnswer(ctx, field, scan.fields, answer);
       } catch (err) {
         // A page that fights one answer (e.g. a covered control) shouldn't end the run.
         if (err instanceof DOMException && err.name === "AbortError") throw err;
         ctx.log(`${redact(fieldName(field))}: ${err instanceof Error ? err.message : String(err)}`);
       }
-      if (ok) filled++;
-      else if (!retried.has(key) && (await worthAnotherTry(ctx, field, redact))) {
+      if (ok) {
+        filled++;
+        if (ticked) {
+          unticked.set(key, field);
+          ctx.log(`${redact(fieldName(field))}: an optional marketing box the site had ticked, so it is unticked`);
+        }
+      } else if (!retried.has(key) && (await worthAnotherTry(ctx, field, redact))) {
         retried.add(key);
         seen.delete(key);
         recognised--;
@@ -1307,7 +1332,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
     // Named as the page shows it now: Regions' "Confirm Income: $ ..." repeats the income typed.
     if (pending.has(key)) pending.set(key, redact(fieldName(field)));
     const answered = isAnswered(field, scan.fields);
-    const { question, answer } = planFor(field, ctx.profile, rules);
+    const { question, answer } = planFor(field, ctx.profile, rules, keepTicked.has(key));
     const known = question !== null && answer !== null;
     // A sign-up goes on without an optional field it couldn't fill: the account doesn't need it.
     const needed = field.required || (rules.signUp ? question !== null && ACCOUNT_ESSENTIALS.has(question) : !answered);
@@ -1317,7 +1342,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
     }
     if (!answered && answer === null && (field.control === "radio" || field.control === "select")) asked.push(field);
   }
-  return { recognised, filled, unknown: [...new Set(unknown)], pending: [...new Set(pending.values())], fields, asked, failedKeys: failed };
+  return { recognised, filled, unknown: [...new Set(unknown)], pending: [...new Set(pending.values())], fields, asked, failedKeys: failed, unticked };
 }
 
 /**
@@ -1345,6 +1370,10 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
   let waitedOnEmpty = 0;
   /** Boxes that wouldn't take the profile's answer, by the page they are on: what the user fills there stays. */
   const refused = new Map<string, Set<string>>();
+  /** Marketing boxes ticked again because the site wouldn't go on without them, by field key. */
+  const keepTicked = new Set<string>();
+  /** How often the page was filled again for marketing boxes the site ticked again, and which page. */
+  let refills = { page: 0, count: 0 };
   // Sites keep rendering after their first content appears; read the form once it is complete.
   await waitForSettledPage(ctx.cdp, null, 10_000, form);
 
@@ -1373,7 +1402,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     }
     const loaded = await loadedAt(ctx.cdp);
     const refusedHere = refused.get(scan.signature) ?? new Set<string>();
-    const { recognised, filled, unknown, pending, fields, asked, failedKeys } = await fillPage(ctx, redact, rules, refusedHere);
+    const { recognised, filled, unknown, pending, fields, asked, failedKeys, unticked } = await fillPage(ctx, redact, rules, refusedHere, keepTicked);
     refused.set(scan.signature, new Set([...refusedHere, ...failedKeys]));
     // A page the site loads again while it is being filled (Michael Kors' create page, a few
     // seconds in) has lost what was typed, and what beforePage did to it: it is filled again.
@@ -1387,6 +1416,17 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       await learnAnswers(ctx, asked, form);
     };
     const missing = pending.length ? ` Your profile has no answer for: ${listed(pending)}` : "";
+    // A button that stays greyed out, or goes away, once marketing boxes are unticked may need
+    // them ticked: a box the site requires is never left unticked, so they are ticked again as the
+    // page is filled again. True when there were any.
+    const tickAgain = (why: string) => {
+      const again = [...unticked].filter(([key]) => !keepTicked.has(key));
+      for (const [key, field] of again) {
+        keepTicked.add(key);
+        ctx.log(`${redact(fieldName(field))}: ${why} with it unticked, so it is ticked again`);
+      }
+      return again.length > 0;
+    };
     // Answers can reveal more questions and buttons, so judge the page as it is now.
     scan = await scanPage(ctx.cdp, form);
     const shape: PageShape = { page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) };
@@ -1416,6 +1456,17 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     const final = !next && submitShowing;
     ctx.recordPage?.(shape);
     ctx.log(`Page ${page}: filled ${filled} of ${recognised} recognised question${recognised === 1 ? "" : "s"}`);
+    // A site can tick a marketing box again as it redraws its form (O'Reilly's, as later boxes
+    // are filled): the page is filled again before anything is clicked, a few times at most.
+    if (rules.signUp && (next || final)) {
+      if (refills.page !== page) refills = { page, count: 0 };
+      const scoped = inActionForm(withoutSignIn(scan), [rules.next, rules.submit]);
+      const ticked = scoped.fields.filter((f) => f.checked && planFor(f, ctx.profile, rules, keepTicked.has(fieldKey(f, scoped.fields))).answer?.kind === "uncheck");
+      for (const field of ticked) {
+        ctx.log(`${redact(fieldName(field))}: the site ticked it again, ${refills.count < 3 ? "so the page is filled again" : "after it was unticked three times, so it is left ticked"}`);
+      }
+      if (ticked.length && refills.count++ < 3) continue;
+    }
 
     if (final && rules.signUp) {
       // A site can look the email up as it is typed and answer on the create page itself
@@ -1425,7 +1476,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
         return "existing-account";
       }
-      // Only what the site requires goes to the user; optional consents stay as they are.
+      // Only what the site requires goes to the user.
       if (unknown.length) {
         await handOff(`Please fill: ${listed(unknown)} Then click Continue in the sidebar.`);
         handedOff = scan.signature;
@@ -1446,6 +1497,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       if (create.disabled && !(await waitForEnabled(ctx.cdp, create.pqId))) {
         // A code box or bot check can be what the button waits for (MSC's emailed code).
         if (await handOffIfBlocked(ctx, blockers)) continue;
+        if (tickAgain(`"${create.text}" stays greyed out`)) continue;
         await handOff(`"${create.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue in the sidebar.`);
         handedOff = scan.signature;
         continue;
@@ -1508,6 +1560,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       return "unrecognized-page";
     }
     if (!advance) {
+      if (rules.signUp && tickAgain("the page shows no button to go on")) continue;
       await handOff(rules.signUp
         ? "I can't find the button that continues or creates the account on this page. Move on yourself, then click Continue in the sidebar."
         : "I can't find a Next button on this page. Move to the next page yourself, then click Continue in the sidebar.");
@@ -1515,6 +1568,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       continue;
     }
     if (advance.disabled && !(await waitForEnabled(ctx.cdp, advance.pqId))) {
+      if (rules.signUp && tickAgain(`"${advance.text}" stays greyed out`)) continue;
       await handOff(`"${advance.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue in the sidebar.`);
       handedOff = scan.signature;
       continue;

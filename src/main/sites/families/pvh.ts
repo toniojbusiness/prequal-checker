@@ -20,8 +20,8 @@ function fitsPassword(password: string, email: string): boolean {
  * brand is its own site (Sites-PVHTHUS-Site, Sites-PVHCKUS-Site) with its own rewards program
  * (Hilfiger Club, My Calvin Rewards). The login page offers only a sign-in and an emailed
  * sign-in code; /en/createaccount is the create-account page, one form: first and last name,
- * email, a password, and a promotional email box the site ticks itself, left ticked. Its
- * "Create Account" (login.js's register handler, Account-SubmitRegistration) creates the
+ * email, a password, and a promotional email box the site ticks itself, which is unticked.
+ * Its "Create Account" (login.js's register handler, Account-SubmitRegistration) creates the
  * account and joins the program, agreeing to the terms by the click itself. Attentive's
  * text-offers pop-up opens a few seconds in and is closed.
  */

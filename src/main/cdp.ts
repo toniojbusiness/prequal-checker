@@ -136,18 +136,20 @@ export class Cdp {
       const measure = () => {
         const r = el.getBoundingClientRect();
         const y = r.top + r.height / 2;
-        // The centre, unless a link other than the element sits there: Zumiez's terms checkbox
-        // spans its whole label, whose "Terms and Conditions" link is at the centre. Then a
-        // point near the left edge, where a box's tick usually is.
-        const linkAt = (px, py) => { const a = deepFromPoint(px, py)?.closest("a[href]"); return !!a && a !== el && !deepContains(a, el); };
-        const centre = r.left + r.width / 2, edge = r.left + Math.min(8, r.width / 4);
-        const x = linkAt(centre, y) && !linkAt(edge, y) ? edge : centre;
-        const onScreen = x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight;
-        const top = onScreen ? deepFromPoint(x, y) : null;
         const label = el.id && el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]');
         // Exactly on it: not merely on something that contains it, which is also what shows
         // where a scrolling box clips it (Carvana's Next, below the dialog's visible part).
-        let exact = !!top && (deepContains(el, top) || (label && deepContains(label, top)) || top.closest("label")?.control === el);
+        const exactAt = (top) => !!top && (deepContains(el, top) || (label && deepContains(label, top)) || top.closest("label")?.control === el);
+        // The centre, unless a link other than the element sits there (Zumiez's terms checkbox
+        // spans its whole label, whose "Terms and Conditions" link is at the centre) or the
+        // element doesn't (Rockler's two-line offers label leaves its centre to the row around
+        // it). Then a point near the left edge, where a box's tick usually is.
+        const linkAt = (px, py) => { const a = deepFromPoint(px, py)?.closest("a[href]"); return !!a && a !== el && !deepContains(a, el); };
+        const centre = r.left + r.width / 2, edge = r.left + Math.min(8, r.width / 4);
+        const x = !linkAt(edge, y) && (linkAt(centre, y) || (!exactAt(deepFromPoint(centre, y)) && exactAt(deepFromPoint(edge, y)))) ? edge : centre;
+        const onScreen = x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight;
+        const top = onScreen ? deepFromPoint(x, y) : null;
+        let exact = exactAt(top);
         let hit = exact || (!!top && deepContains(top, el));
         // Inside an iframe: mouse events take page coordinates, and the point must be on screen
         // and uncovered in every enclosing document too. A cross-origin parent hides where the

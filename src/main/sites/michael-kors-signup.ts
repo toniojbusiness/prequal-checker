@@ -8,9 +8,10 @@ import type { AdapterContext, SignupAdapter } from "../adapters/types";
 const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*\W)(?!.*\s).{8,20}$/;
 
 /**
- * The optional phone number: the email list box, which the site ticks itself and is left
- * ticked, consents to marketing "by email, phone, messages and mail to the contact information
- * I am submitting", so a number would sign it up for marketing calls and texts too.
+ * The optional phone number: the email list box, which the site ticks itself (the run unticks
+ * it, and the user may tick it again), consents to marketing "by email, phone, messages and
+ * mail to the contact information I am submitting", so a number would sign it up for marketing
+ * calls and texts too.
  */
 const QUESTIONS: SiteQuestion[] = [LEAVE_SFCC_PHONE];
 

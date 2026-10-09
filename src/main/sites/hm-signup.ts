@@ -17,7 +17,8 @@ const QUESTIONS: SiteQuestion[] = [{ id: "birthDate", ask: [/\bdateofbirth-[mdy]
  * optional first and last name boxes, so it is never clicked. There is no terms box: signing up
  * agrees to the H&M Membership terms by the click itself, and makes the account an H&M Member,
  * who is sent "Member benefits and promotions" by email with no box to opt out on the form
- * (unsubscribing comes later). The cookie banner is answered with "ONLY REQUIRED COOKIES".
+ * (unsubscribing comes later). The run unticks only optional marketing boxes, so this is
+ * unchanged. The cookie banner is answered with "ONLY REQUIRED COOKIES".
  */
 export default {
   kind: "signup",

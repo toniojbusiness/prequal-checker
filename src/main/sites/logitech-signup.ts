@@ -17,10 +17,11 @@ async function markCreateButton(ctx: AdapterContext): Promise<void> {
  * as it is. "CREATE" agrees by the click itself ("By creating an account, you agree to our Terms
  * of Service ... You agree to receive text messages and/or email communications"): there is no
  * terms box, and no way to create the account without that consent to Logitech's messages. The
- * site then emails a link to verify the email ("Verify your email"). An invisible hCaptcha
- * guards the page and can raise a challenge, which goes to the user. "USE PASSKEY INSTEAD" and
- * "HAVE AN ACCOUNT? LOGIN" are never clicked. A known email gets "User account already exists."
- * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
+ * run unticks only optional marketing boxes, so this is unchanged. The site then emails a link
+ * to verify the email ("Verify your email"). An invisible hCaptcha guards the page and can raise
+ * a challenge, which goes to the user. "USE PASSKEY INSTEAD" and "HAVE AN ACCOUNT? LOGIN" are
+ * never clicked. A known email gets "User account already exists." Once it is sent, Gmail opens
+ * the emailed link in the panel (see SignupAdapter.emailed).
  */
 export default {
   kind: "signup",

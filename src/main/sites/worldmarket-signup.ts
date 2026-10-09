@@ -1,15 +1,16 @@
 import { closeOfferPopup } from "../adapters/kit/overlays";
 import { withPasswordRule } from "../adapters/kit/password";
-import { leave, type SiteQuestion } from "../adapters/questions";
+import { uncheck, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { AdapterContext, SignupAdapter } from "../adapters/types";
 
 /**
- * The marketing-texts box, left as it is: its label ends in the asterisk of its fine print
- * ("...via text message (SMS)*"), which would otherwise read as required.
+ * The marketing-texts box, optional though its label ends in the asterisk of its fine print
+ * ("...via text message (SMS)*"), which would otherwise read as required: unticked like any
+ * optional marketing box, should the site tick it.
  */
 const QUESTIONS: SiteQuestion[] = [
-  { id: "marketingConsent", ask: [/offers and rewards via text message/], controls: ["checkbox"], answer: () => leave() },
+  { id: "textOffers", ask: [/offers and rewards via text message/], controls: ["checkbox"], answer: () => uncheck() },
 ];
 
 const FORM = "#guest-customer";
@@ -52,9 +53,9 @@ async function sendEmailStep(ctx: AdapterContext): Promise<"new" | "known"> {
  * "Already have a password? Sign in" beside it. A new one gets the second step: first and last
  * name, a password (at least 10 characters), the "10-digit Member ID", which the site suggests
  * be the mobile number and fills in itself for a shopper it knows from a store, a ZIP code, a
- * Mobile Phone Number box the page always requires, a marketing-texts box (left as it is, see
- * QUESTIONS) and a required terms box. An emails box comes ticked and is left as it is, so the
- * account signs up for World Market's offer emails unless the user unticks it. "Join now"
+ * Mobile Phone Number box the page always requires, a marketing-texts box (see QUESTIONS) and a
+ * required terms box. An emails box comes ticked and is unticked, as optional marketing boxes
+ * are. "Join now"
  * creates the account. The site's own "Already created account via text message (SMS)?" form
  * sits in another tab and is never touched. Attentive's text-offers pop-up covers the page a
  * few seconds in, on every load seen.

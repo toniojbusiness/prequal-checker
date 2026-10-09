@@ -1,13 +1,14 @@
-import { leave, type SiteQuestion } from "../adapters/questions";
+import { uncheck, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
 /**
  * "Sign up for emails & get 10% off today!*", which the site ticks itself: its "*" points to the
- * offer's fine print, and the form's own rules leave the box optional, so it is left as it is.
+ * offer's fine print, which would otherwise read as required, and the form's own rules leave the
+ * box optional, so it is unticked like any optional marketing box.
  */
 const QUESTIONS: SiteQuestion[] = [
-  { id: "emailOffers", ask: [/\bsign up for e-?mails\b/], controls: ["checkbox"], answer: () => leave() },
+  { id: "emailOffers", ask: [/\bsign up for e-?mails\b/], controls: ["checkbox"], answer: () => uncheck() },
 ];
 
 /**

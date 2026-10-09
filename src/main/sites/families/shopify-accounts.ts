@@ -10,7 +10,7 @@ import type { SignupAdapter } from "../../adapters/types";
  * exists once that code is submitted, which the user does. "Continue with" Shop is never
  * clicked. The page's "Submit" is a hidden enter-key button, not a step. An email that already
  * has an account gets the same code and is signed in, so the run can't tell the two apart. Most
- * stores pre-tick "Email me with news and offers"; it is left as the site has it.
+ * stores pre-tick "Email me with news and offers", which is unticked.
  *
  * A store on shopify.com passes "shopify.com" as accountHost and its Shopify shop id (the
  * number in shopify.com/authentication/<shopId>/login), so only that store's

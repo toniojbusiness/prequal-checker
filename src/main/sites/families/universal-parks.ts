@@ -12,10 +12,10 @@ import type { SignupAdapter } from "../../adapters/types";
  * Its /signup page is one form: first and last name, Country/Region, a ZIP code (shown once the
  * country is the United States), email, a password, "I have read and agree to the Terms of
  * Service and Privacy Policy." (ticked with the account) and "I would like to receive updates and
- * special offers.", which the site may tick by itself for its home country and which the run
- * leaves as the site has it. "Create Account" creates the account; the site then confirms the
- * email. The app has a reCAPTCHA behind a switch that wasn't on (no reCAPTCHA script on the page
- * at mapping), and the pages carry Akamai's bot manager script; neither showed a check.
+ * special offers.", which the site may tick by itself for its home country and which is then
+ * unticked. "Create Account" creates the account; the site then confirms the email. The app has a
+ * reCAPTCHA behind a switch that wasn't on (no reCAPTCHA script on the page at mapping), and the
+ * pages carry Akamai's bot manager script; neither showed a check.
  */
 export function universalSignup(id: string, name: string, domain: string): SignupAdapter {
   const startUrl = `https://account.${domain}/en/us/signup`;

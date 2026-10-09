@@ -48,16 +48,16 @@ async function closeSignupPopup(ctx: AdapterContext, timeoutMs: number): Promise
 
 /**
  * Tory Burch's account lives in a drawer that the header's "My Account" opens; its "CREATE AN
- * ACCOUNT" swaps in the first step: email, first and last name, and an email updates box the
- * site ticks itself, left ticked. That step's "CONTINUE" only looks the email up (the drawer's
+ * ACCOUNT" swaps in the first step: email, first and last name, and an email updates box the site
+ * ticks itself, which is unticked. That step's "CONTINUE" only looks the email up (the drawer's
  * customer eligibility check, a short wait with a spinner, which the run waits out) and picks the
  * next step. For a new email it is "FINISH SETTING UP YOUR ACCOUNT": a password, the country
  * (already the shop's) and, where the site asks for it, the birthday's month and day, ending in
  * "SUBMIT", which creates the account. That step comes from the site's scripts and content
- * (welcome-flow-popup), not from a page seen live. An email that has an account gets a
- * "Welcome back" sign-in instead (see SIGN_IN); one the site knows only from its mailing
- * list or a guest order gets a last step ending in "Create an account". The email sign-up
- * pop-up that can cover the account button is closed.
+ * (welcome-flow-popup), not from a page seen live. An email that has an account gets a "Welcome
+ * back" sign-in instead (see SIGN_IN); one the site knows only from its mailing list or a guest
+ * order gets a last step ending in "Create an account". The email sign-up pop-up that can cover
+ * the account button is closed.
  */
 export default {
   kind: "signup",

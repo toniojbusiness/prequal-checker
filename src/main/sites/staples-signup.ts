@@ -58,7 +58,8 @@ async function typePasswordFirst(ctx: AdapterContext): Promise<void> {
  * ("By creating an account, you agree to Staples Terms and Conditions and Staples Easy
  * Rewards"); there is no box to tick. The page also states "By creating an account, you agree
  * to ... You also agree to receive Staples promotional communications", with no box to decline
- * them. This is accepted: such accounts are created anyway, and this note records it.
+ * them. This is accepted: such accounts are created anyway, and this note records it. The run
+ * unticks only optional marketing boxes, so this is unchanged.
  */
 export default {
   kind: "signup",

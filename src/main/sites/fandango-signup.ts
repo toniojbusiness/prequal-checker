@@ -7,10 +7,11 @@ import { declineCookies } from "../adapters/kit/cookieBanner";
  * characters with a number and a lowercase letter, no spaces), ending in "Join now for free",
  * which creates the free FanRewards account. The page says "By joining, you agree to the Terms &
  * Policies & Privacy Policy & to receive email from Fandango Media Brands": there is no box to
- * opt out, so the account gets Fandango's promotional email until the user unsubscribes. An email
- * that already has an account gets "Welcome back! That Fandango account already exists". A
- * OneTrust notice ("This site is now part of Versant", "Continue") covers the page as it loads
- * and is answered through its preference center. Mapped with --explore and the page's script.
+ * opt out, so the account gets Fandango's promotional email until the user unsubscribes. The run
+ * unticks only optional marketing boxes, so this is unchanged. An email that already has an
+ * account gets "Welcome back! That Fandango account already exists". A OneTrust notice ("This
+ * site is now part of Versant", "Continue") covers the page as it loads and is answered through
+ * its preference center. Mapped with --explore and the page's script.
  */
 export default {
   kind: "signup",

@@ -37,7 +37,7 @@ const QUESTIONS: SiteQuestion[] = [
  * on one address, swapped by the page's scripts:
  *
  * 1. The email (twice; Garnet Hill copies it into the hidden second box itself) and a password
- *    twice, and the brand's email-list box, which starts ticked and is left as it is.
+ *    twice, and the brand's email-list box, which starts ticked and is unticked.
  *    "Continue" only looks the email up: a known one gets "The email address is already
  *    registered with the website", which the global wording reads as an existing account. A new
  *    one gets step 2 once the lookup answers, with no change of address.

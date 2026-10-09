@@ -23,13 +23,13 @@ const QUESTIONS: SiteQuestion[] = [
  * the create-account form beside the sign-in one: the name in one box, the email, a password and
  * "Remember Me", left as it is, then "Create Account". The cookie banner covers the page until it
  * is answered, with "Reject All". The form posts a hidden "newsletter=true", so a new account is
- * signed up for Tire Rack's emails, with no box to refuse them. "Create Account" first asks the
- * site whether the email has an account ("The email address already exists.") and whether this
- * visit has accepted the terms; a new visitor's hasn't, so it opens a "Terms and Conditions"
- * dialog instead (a "termsOfUse" box), whose acceptance clicks "Create Account" again. That
- * dialog wasn't seen (its page refuses plain fetches), so it goes to the user. Akamai guards the
- * site: it refuses plain fetches and automated Chrome, and let the app's panel through on all 3
- * loads while mapping.
+ * signed up for Tire Rack's emails, with no box to refuse them. The run unticks only optional
+ * marketing boxes, so this is unchanged. "Create Account" first asks the site whether the email
+ * has an account ("The email address already exists.") and whether this visit has accepted the
+ * terms; a new visitor's hasn't, so it opens a "Terms and Conditions" dialog instead (a
+ * "termsOfUse" box), whose acceptance clicks "Create Account" again. That dialog wasn't seen (its
+ * page refuses plain fetches), so it goes to the user. Akamai guards the site: it refuses plain
+ * fetches and automated Chrome, and let the app's panel through on all 3 loads while mapping.
  */
 export default {
   kind: "signup",

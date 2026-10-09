@@ -19,9 +19,8 @@ const REGISTRATION = /\bi agree to the bose privacy policy\b/i;
  *   the password again, possibly a country, an "I agree to the Bose Privacy Policy & Terms of
  *   Use" box, which is ticked (the create button stays greyed out until it is), and "Yes, I would
  *   like to receive Bose emails and communications", which the script ticks for US visitors and
- *   which is left so: the account receives Bose's emails unless the user unticks it. Its button's
- *   wording is the B2C policy's own, not in the script; "Continue" and "Create" are the B2C
- *   defaults. Step buttons are never clicked there, so a differently worded create button ends
+ *   which is unticked. Its button's wording is the B2C policy's own, not in the script;
+ *   "Continue" and "Create" are the B2C defaults. Step buttons are never clicked there, so a differently worded create button ends
  *   the run on that page rather than creating the account.
  */
 export default {

@@ -6,11 +6,12 @@ import type { SignupAdapter } from "../adapters/types";
  * "Create Account" tab shows the registration form: first and last name, a phone number (all
  * required), the email, an optional birth month ("Enter your birth month to receive a gift"),
  * and a password twice, ending in "Create Account", which posts the form and creates the
- * account. The "Join our e-mail list for 25% off your order" box starts ticked; it and the
- * text-marketing and Comfort Rewards boxes are optional and left as they are. The phone box
- * unlocks nothing: the texts box stays optional. There is no terms box. The sign-in and
- * order-tracking forms beside it and the footer's email sign-up are left out of the scan. The
- * site scores the submit with an invisible reCAPTCHA, which asks nothing on the page.
+ * account. The "Join our e-mail list for 25% off your order" box starts ticked and is
+ * unticked; the text-marketing and Comfort Rewards boxes are optional and left as they are.
+ * The phone box unlocks nothing: the texts box stays optional. There is no terms box. The
+ * sign-in and order-tracking forms beside it and the footer's email sign-up are left out of
+ * the scan. The site scores the submit with an invisible reCAPTCHA, which asks nothing on the
+ * page.
  */
 export default {
   kind: "signup",

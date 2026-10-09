@@ -6,13 +6,12 @@ import type { SignupAdapter } from "../adapters/types";
  * for first and last name, the email, a password (at least 8 characters, with a letter and an
  * upper-case letter, digit or special character) and a phone number, which the form's script
  * requires though the page doesn't mark it. Six "Who do you love?" pet tiles, an emails box the
- * page ticks itself and a marketing-texts box are all left as they are, so the account signs
- * up for PetSmart's offer emails unless the user unticks that box. "Create account" agrees to
- * the Treats Rewards terms by the click itself and, once the account is made, moves on to the
- * account's "about you" page. The site looks the email up as it is typed: for a known one it
- * shows "An account already exists with this email address." under the box and "Create account"
- * does nothing, which goes to the user. The header's search box is a form of its own, so only
- * the account form is filled.
+ * page ticks itself and a marketing-texts box: the tiles are left as they are and the emails
+ * box is unticked. "Create account" agrees to the Treats Rewards terms by the click itself and,
+ * once the account is made, moves on to the account's "about you" page. The site looks the
+ * email up as it is typed: for a known one it shows "An account already exists with this email
+ * address." under the box and "Create account" does nothing, which goes to the user. The
+ * header's search box is a form of its own, so only the account form is filled.
  */
 export default {
   kind: "signup",

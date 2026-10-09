@@ -4,9 +4,9 @@ import { declineCookies } from "../adapters/kit/cookieBanner";
 
 /**
  * Puma's account page opens on its "Join Us" tab with ?action=register: first and last name,
- * email and password, and a mailing-list box the site ticks itself, left as it is. "Create
- * Account" agrees to the terms by the click itself. A cookie notice covers the page first:
- * "Manage Cookies" then "Confirm My Choices" keeps the optional cookies off.
+ * email and password, and a mailing-list box the site ticks itself, which is unticked.
+ * "Create Account" agrees to the terms by the click itself. A cookie notice covers the page
+ * first: "Manage Cookies" then "Confirm My Choices" keeps the optional cookies off.
  */
 export default {
   kind: "signup",

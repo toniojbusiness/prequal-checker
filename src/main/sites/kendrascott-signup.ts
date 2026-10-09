@@ -9,10 +9,10 @@ import { closeOfferPopup } from "../adapters/kit/overlays";
  * form on the same address. Every field there is required: email, password (8 or more
  * characters), first and last name, ZIP code and the birth month (a radio button per month, for
  * the birthday gift), then "Add me to the email list.", which the site ticks itself and the run
- * leaves as it is. "Create Account" sits below the form, outside it; its click creates the
- * account and agrees to the Terms & Conditions. Club Kendra, the paid VIP membership Insiders may
- * join, is offered only afterwards and never started. Attentive's text-offers pop-up opens over
- * the page and covers the tabs.
+ * unticks. "Create Account" sits below the form, outside it; its click creates the account and
+ * agrees to the Terms & Conditions. Club Kendra, the paid VIP membership Insiders may join, is
+ * offered only afterwards and never started. Attentive's text-offers pop-up opens over the page
+ * and covers the tabs.
  */
 export default {
   kind: "signup",

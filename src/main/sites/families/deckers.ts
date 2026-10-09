@@ -25,8 +25,8 @@ const QUESTIONS: SiteQuestion[] = [LEAVE_SFCC_PHONE];
  * has its own rewards program. Its login page has a tab that shows the create-account form in
  * place of the sign-in one: first and last name, email, password, ZIP code, an optional phone
  * (left, see QUESTIONS), a required box joining the brand's free rewards program and agreeing
- * to its terms, and an email list box the site ticks itself, left ticked. The form's "Create
- * Account" creates the account. The header's own small sign-up and the footer's "Stay
+ * to its terms, and an email list box the site ticks itself, which is unticked. The form's
+ * "Create Account" creates the account. The header's own small sign-up and the footer's "Stay
  * Connected" box are other forms, never filled. DataDome checks the browser on some loads and
  * now and then asks for its slider, which goes to the user.
  */

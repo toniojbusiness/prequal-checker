@@ -47,8 +47,8 @@ async function enterEmail(ctx: AdapterContext): Promise<void> {
  * optional birthday, ending in "CREATE ACCOUNT" (the profile UI's bundle, which also names the
  * create button). There is no terms box: creating the account joins the Gap Inc. rewards program
  * and "consent[s] to receive marketing emails" by the click itself, with no box to opt out. The
- * site's bot protection can refuse the email lookup (see enterEmail) or the create request (its
- * 428 replies).
+ * run unticks only optional marketing boxes, so this is unchanged. The site's bot protection can
+ * refuse the email lookup (see enterEmail) or the create request (its 428 replies).
  */
 export default {
   kind: "signup",

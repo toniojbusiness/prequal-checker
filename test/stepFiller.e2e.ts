@@ -972,6 +972,85 @@ app.whenReady().then(async () => {
     assert.deepEqual(await cdp.evaluate("({ created: window.created, terms: terms.checked })"), { created: 0, terms: false });
   });
 
+  await check("a sign-up unticks optional marketing boxes the site ticks, and keeps required and other boxes", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <h1>Create an account</h1>
+      <form id="f" action="javascript:void(0)">
+        <label for="fn">First name</label><input id="fn" name="firstName" required>
+        <label for="em">Email address</label><input id="em" name="email" type="email" required>
+        <label for="pw">Create a password</label><input id="pw" name="password" type="password" required>
+        <label><input type="checkbox" id="offers" name="offers" checked> Sign up for emails to receive a special offer</label>
+        <label><input type="checkbox" id="news" name="news" checked> Subscribe to our newsletter. See our Privacy Policy.</label>
+        <label><input type="checkbox" id="rewards" name="rewards" checked required> I agree to the Rewards Terms and to receive marketing emails</label>
+        <label><input type="checkbox" id="alerts" name="alerts" checked> Sign me up for text alerts. I agree to the Terms of Use</label>
+        <label><input type="checkbox" id="kmsi" name="kmsi" checked> Keep me signed in</label>
+        <button id="create">Create Account</button>
+      </form>`));
+    const logs: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, handOff: async () => {}, log: (line: string) => void logs.push(line) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "final-step");
+    assert.deepEqual(await cdp.evaluate("({ offers: offers.checked, news: news.checked, rewards: rewards.checked, alerts: alerts.checked, kmsi: kmsi.checked })"),
+      { offers: false, news: false, rewards: true, alerts: true, kmsi: true });
+    assert.ok(logs.some((l) => /^Sign up for emails to receive a special offer: an optional marketing box the site had ticked, so it is unticked$/.test(l)), logs.join("\n"));
+    assert.ok(logs.some((l) => /^I agree to the Rewards Terms .*: a marketing box the site requires, so it stays ticked$/.test(l)), logs.join("\n"));
+    assert.ok(logs.some((l) => /^Sign me up for text alerts.*: a marketing box that may be required/.test(l)), logs.join("\n"));
+  });
+
+  await check("a sign-up fills the page again when the site ticks a marketing box again (O'Reilly)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <h1>Create an account</h1>
+      <form id="f" action="javascript:void(0)">
+        <label><input type="checkbox" id="offers" name="offers" checked> Email me special offers</label>
+        <label for="em">Email address</label><input id="em" name="email" type="email" required>
+        <label for="pw">Create a password</label><input id="pw" name="password" type="password" required>
+        <button id="create">Create Account</button>
+      </form>
+      <script>window.reticked = 0; pw.addEventListener("input", () => { if (!window.reticked++) offers.checked = true; });</script>`));
+    const logs: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, handOff: async () => {}, log: (line: string) => void logs.push(line) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "final-step");
+    assert.equal(await cdp.evaluate("offers.checked"), false);
+    assert.ok(logs.includes("Email me special offers: the site ticked it again, so the page is filled again"), logs.join("\n"));
+  });
+
+  await check("a sign-up ticks a marketing box again when the create button goes away without it", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <h1>Create an account</h1>
+      <form id="f" action="javascript:void(0)">
+        <label for="em">Email address</label><input id="em" name="email" type="email" required>
+        <label for="pw">Create a password</label><input id="pw" name="password" type="password" required>
+        <label><input type="checkbox" id="offers" name="offers" checked> Email me special offers</label>
+        <button id="create">Create Account</button>
+      </form>
+      <script>offers.addEventListener("change", () => { create.hidden = !offers.checked; });</script>`));
+    const logs: string[] = [];
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, handOff: async (reason: string) => void reasons.push(reason), log: (line: string) => void logs.push(line) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "final-step");
+    assert.deepEqual(reasons, []);
+    assert.deepEqual(await cdp.evaluate("({ offers: offers.checked, hidden: create.hidden })"), { offers: true, hidden: false });
+    assert.ok(logs.includes("Email me special offers: the page shows no button to go on with it unticked, so it is ticked again"), logs.join("\n"));
+  });
+
+  await check("a sign-up ticks a marketing box again when the create button stays greyed out without it", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <h1>Create an account</h1>
+      <form id="f" action="javascript:void(0)">
+        <label for="em">Email address</label><input id="em" name="email" type="email" required>
+        <label for="pw">Create a password</label><input id="pw" name="password" type="password" required>
+        <label><input type="checkbox" id="offers" name="offers" checked> Email me special offers</label>
+        <button id="create">Create Account</button>
+      </form>
+      <script>offers.addEventListener("change", () => { create.disabled = !offers.checked; });</script>`));
+    const logs: string[] = [];
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, handOff: async (reason: string) => void reasons.push(reason), log: (line: string) => void logs.push(line) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "final-step");
+    assert.deepEqual(reasons, []);
+    assert.deepEqual(await cdp.evaluate("({ offers: offers.checked, disabled: create.disabled })"), { offers: true, disabled: false });
+    assert.ok(logs.some((l) => l === 'Email me special offers: "Create Account" stays greyed out with it unticked, so it is ticked again'), logs.join("\n"));
+  });
+
   await check("fills only an open modal dialog, not the page behind it (Sephora)", async () => {
     // Sephora (observed live): the sign-up dialog opens over a page whose footer has its own
     // "Sign up for emails" box and button. Citi keeps 1x1 aria-hidden "dialogs" as focus traps.

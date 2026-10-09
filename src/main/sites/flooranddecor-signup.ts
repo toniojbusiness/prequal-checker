@@ -17,7 +17,7 @@ const QUESTIONS: SiteQuestion[] = [
  * Floor & Decor's register page (/account-register, Salesforce Commerce Cloud) is one form:
  * "I am a..." (see QUESTIONS), first and last name, email, a required phone number, a password
  * twice, and "Get updates on the latest products, trends, and events", which comes ticked and is
- * left as it is. "CREATE ACCOUNT" creates the account. The page scores the visit with invisible
+ * unticked. "CREATE ACCOUNT" creates the account. The page scores the visit with invisible
  * reCAPTCHA v3, so there is no box to tick. The scan is kept to the register form, away from the
  * footer's newsletter form (its own first name, last name, email and "SIGN UP"). The OneTrust
  * cookie banner is answered with "Reject Non-Essential Cookies".

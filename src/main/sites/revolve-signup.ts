@@ -8,13 +8,13 @@ const OFFER_CLOSE = "#ntf_just_let_shop";
 /**
  * Revolve's sign-in page carries its create-account form ("SIGN UP!") beside the sign-in form:
  * email, a password twice, a "Join the REVOLVE Loyalty Program" box (free, its terms agreed to by
- * ticking it) and a "receive all of our marketing emails" box, both ticked as the page loads and
- * left as they are, so the account joins the loyalty program and the marketing emails unless the
- * user unticks them. "Agree and Continue" creates the account and agrees to the Terms of Service
- * by the click itself. The scan is kept to that form, away from the sign-in form and the footer's
- * newsletter box. The page can carry a reCAPTCHA in the form, switched off by the site for now;
- * one that shows goes to the user. A "GET 10% OFF" newsletter pop-up covers the page as it loads
- * and is closed first.
+ * ticking it) and a "receive all of our marketing emails" box, both ticked as the page loads. The
+ * loyalty box is left as it is, so the account joins the loyalty program unless the user unticks
+ * it; the emails box is unticked. "Agree and Continue" creates the account and agrees to the
+ * Terms of Service by the click itself. The scan is kept to that form, away from the sign-in form
+ * and the footer's newsletter box. The page can carry a reCAPTCHA in the form, switched off by
+ * the site for now; one that shows goes to the user. A "GET 10% OFF" newsletter pop-up covers the
+ * page as it loads and is closed first.
  */
 export default {
   kind: "signup",

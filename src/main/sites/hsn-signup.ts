@@ -8,9 +8,9 @@ import { closeOfferPopup } from "../adapters/kit/overlays";
  * creates the account. There is no terms box: the page says "By creating my account, I agree to
  * HSN's General Terms of Use ... including receipt of HSN special email offers and information",
  * so the account comes with HSN's promotional email and no box to decline it on the page. The
- * button runs an invisible reCAPTCHA, which can raise a challenge for the user. The footer's
- * email sign-up is left out of the scan, and the text-offers pop-up that covers the page is
- * closed.
+ * run unticks only optional marketing boxes, so this is unchanged. The button runs an invisible
+ * reCAPTCHA, which can raise a challenge for the user. The footer's email sign-up is left out of
+ * the scan, and the text-offers pop-up that covers the page is closed.
  *
  * QVC, also QVC Group, has its own accounts (qvc-signup.ts): HSN's are separate.
  */

@@ -7,12 +7,12 @@ const FORM = "form.userRegForm";
 
 /**
  * Dillard's "Create an Account" page is one form: email and password twice each, name, home
- * address, phone, and a "Sign me up for Dillard's emails" box that starts ticked and is left as
- * it is. Its create button is a link reading "Submit"; submitting agrees to the terms of use. The
- * click first checks the address with the site: a known address creates the account, one it
- * can't confirm opens an "ATTENTION" dialog ("Use This Address Anyway" or "Edit Address"), which
- * a real run leaves to the user. The footer's email and text sign-ups have "Submit" buttons too,
- * so the scan is kept to the registration form.
+ * address, phone, and a "Sign me up for Dillard's emails" box that starts ticked and is unticked.
+ * Its create button is a link reading "Submit"; submitting agrees to the terms of use. The click
+ * first checks the address with the site: a known address creates the account, one it can't
+ * confirm opens an "ATTENTION" dialog ("Use This Address Anyway" or "Edit Address"), which a real
+ * run leaves to the user. The footer's email and text sign-ups have "Submit" buttons too, so the
+ * scan is kept to the registration form.
  */
 export default {
   kind: "signup",

@@ -32,7 +32,7 @@ const AFTER_EMAIL = `(() => {
  * email: for the US store's client (sfcc_us_asics_web) it asks for first and last name, gender
  * ("Men", "Women", "Prefer Not to Disclose", "Not Specified"), date of birth, country (preset to
  * the United States from the locale) and a password of at least 8 characters, all required, then
- * a newsletter box the US store ticks itself, left as it is. "Create Account" agrees to the
+ * a newsletter box the US store ticks itself, which is unticked. "Create Account" agrees to the
  * OneASICS and ASICS terms by the click itself. After it, the site signs in to the store through
  * Salesforce Commerce Cloud's callback. The modal cookie banner is OneTrust's.
  */

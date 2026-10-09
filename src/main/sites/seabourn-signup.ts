@@ -22,8 +22,8 @@ const QUESTIONS: SiteQuestion[] = [
  * page's "Sign up" opens one registration page (legal name, an optional booking number, birth
  * month, day and year, country, ZIP, email and password), ending in SUBMIT, which creates the
  * account. No booking is needed. Its optional Seabourn Club enrollment box is left unticked, and
- * its promotional emails box comes ticked and is left as the site has it: unticking it is the
- * user's choice. Osano's cookie banner is declined, its optional categories switched off.
+ * its promotional emails box comes ticked and is unticked. Osano's cookie banner is declined,
+ * its optional categories switched off.
  */
 export default {
   kind: "signup",

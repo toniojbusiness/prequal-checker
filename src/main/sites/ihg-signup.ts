@@ -45,11 +45,12 @@ const ONE_FORM = `(() => {
  * country/region (a US address then adds a ZIP box), a password, and two required boxes: the
  * lawful-age and terms box (see QUESTIONS), which also consents to marketing messages from IHG
  * and its partners, so joining signs up for them with no way to opt out on the form (the member
- * profile manages them later), and the privacy consent. "Join for free" stays greyed out until
- * both are ticked, then creates the account through SAP Customer Data Cloud (Gigya), which may
- * ask for a CAPTCHA when it scores the request as risky; that goes to the user. The TrustArc
- * cookie banner is answered with "OPT-OUT". No bot check was seen on 4 loads. The two forms are
- * read as one (see ONE_FORM).
+ * profile manages them later), and the privacy consent. A required box that also signs up for
+ * marketing stays ticked: the run unticks only optional marketing boxes. "Join for free" stays
+ * greyed out until both are ticked, then creates the account through SAP Customer Data Cloud
+ * (Gigya), which may ask for a CAPTCHA when it scores the request as risky; that goes to the
+ * user. The TrustArc cookie banner is answered with "OPT-OUT". No bot check was seen on 4 loads.
+ * The two forms are read as one (see ONE_FORM).
  */
 export default {
   kind: "signup",

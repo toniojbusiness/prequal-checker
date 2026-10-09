@@ -7,9 +7,9 @@ const TITLE_UNCHOSEN = `document.querySelector('#newUserForm [name="Title"]')?.v
 /**
  * Vacations To Go's account is a free membership without a password: "My Account" sends a
  * newcomer to its short registration form (title, name, email twice, country, ZIP and a
- * newsletter box the site ticks itself, left as it is), ending in "Submit". The site's login.js
- * requires every box though none is marked, the title too (Mr., Ms., Mrs., Miss, Dr., Rev.,
- * "Other -- Specify" or "No Title Please"), which the profile doesn't hold.
+ * newsletter box the site ticks itself, which is unticked), ending in "Submit". The site's
+ * login.js requires every box though none is marked, the title too (Mr., Ms., Mrs., Miss, Dr.,
+ * Rev., "Other -- Specify" or "No Title Please"), which the profile doesn't hold.
  */
 export default {
   kind: "signup",

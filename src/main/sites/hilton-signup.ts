@@ -28,9 +28,9 @@ const QUESTIONS: SiteQuestion[] = [
  * clicking Join I agree to the Hilton Honors Program Terms and Conditions ... I also agree to
  * receive special offers and promotions from Hilton via email and direct mail", so joining
  * signs up for Hilton's promotional email and mail, with no way to opt out on the form
- * (unsubscribing is in the member profile later). The create call carries an invisible
- * reCAPTCHA, scored when the form is sent; a challenge that shows goes to the user. No bot check
- * was seen on 3 loads.
+ * (unsubscribing is in the member profile later). The run unticks only optional marketing boxes,
+ * so this is unchanged. The create call carries an invisible reCAPTCHA, scored when the form is
+ * sent; a challenge that shows goes to the user. No bot check was seen on 3 loads.
  */
 export default {
   kind: "signup",

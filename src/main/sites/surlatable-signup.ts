@@ -3,7 +3,7 @@ import type { SignupAdapter } from "../adapters/types";
 
 /**
  * Sur La Table's sign-in page links "CREATE ACCOUNT" to its own page: first and last name,
- * email, a pre-ticked "Sign up for emails to receive a special offer" box (left as it is) and a
+ * email, a pre-ticked "Sign up for emails to receive a special offer" box (unticked) and a
  * password of at least 6 characters with a letter and a number, ending in "CREATE ACCOUNT",
  * whose click agrees to the Terms and Conditions. The site checks the click with an invisible
  * reCAPTCHA and, when that isn't enough, shows a reCAPTCHA checkbox under the button that sends

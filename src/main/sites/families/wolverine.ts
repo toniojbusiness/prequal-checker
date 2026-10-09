@@ -9,9 +9,9 @@ import type { SignupAdapter } from "../../adapters/types";
  * at the same address. That page is one form: first and last name, ZIP code, the email and the
  * password twice each, a required terms box, an optional mailing address, left as it is (its
  * first line is an address lookup), Saucony's optional gender, also left, and an email
- * marketing box the site ticks itself, left ticked. Its "Complete Registration" creates the
- * account. The footer's newsletter box has a button of its own, never clicked. The OneTrust
- * cookie banner ("Essential Cookies Only") is declined.
+ * marketing box the site ticks itself, which is unticked. Its "Complete Registration" creates
+ * the account. The footer's newsletter box has a button of its own, never clicked. The
+ * OneTrust cookie banner ("Essential Cookies Only") is declined.
  */
 export function wolverineSignup(id: string, name: string, domain: string, accountPath: string): SignupAdapter {
   return {

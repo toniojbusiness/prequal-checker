@@ -11,8 +11,8 @@ const REGISTER_FRAME = 'iframe[src*="auth.buckle.com/register"]';
  * frame is at /oauth2/authorization/site. The form asks for full name, email, a password and a
  * phone number (all required), an optional gender, and ends in "REGISTER", which creates the
  * account. Its "I agree to and accept the terms and conditions for joining Buckle Rewards" box
- * (the free rewards program) is ticked with the account; the news-and-offers and stay-signed-in
- * boxes are left as they are.
+ * (the free rewards program) is ticked with the account; the news-and-offers box, which starts
+ * ticked, is unticked, and the stay-signed-in box is left as it is.
  */
 export default {
   kind: "signup",

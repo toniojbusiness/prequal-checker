@@ -14,13 +14,12 @@ const PASSWORD_RULE = /^(?=.*\d)(?=.*[a-z])(?=.*[A-Z])(?=.*\W)(?!.* ).{8,20}$/;
  * WeatherTech's account page (/login/, Salesforce Commerce Cloud) shows "SIGN IN" and, behind its
  * "CREATE ACCOUNT" tab, "Account Details": first and last name, the email and its confirmation,
  * a password and its confirmation, then "Join the List" with "Yes, I would like to receive
- * updates and special promotions via email", which the page ticks and which is left so: the
- * account receives WeatherTech's promotional emails unless the user unticks it. "Register"
- * creates the account; there is no terms box. The form carries an invisible reCAPTCHA, which
- * asks nothing unless it challenges the click, then goes to the user. The cookie banner is
+ * updates and special promotions via email", which the page ticks and which is unticked.
+ * "Register" creates the account; there is no terms box. The form carries an invisible reCAPTCHA,
+ * which asks nothing unless it challenges the click, then goes to the user. The cookie banner is
  * answered with "Deny Non-Essential". Cloudflare's check showed on all 3 loads of the page while
- * mapping and passed each time on the one fresh load the run gives it; it didn't show on the
- * home page (1 load).
+ * mapping and passed each time on the one fresh load the run gives it; it didn't show on the home
+ * page (1 load).
  */
 export default {
   kind: "signup",

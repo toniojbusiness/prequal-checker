@@ -4,11 +4,12 @@ import { closeOfferPopup } from "../adapters/kit/overlays";
 
 /**
  * Brooks Running's registration page ("Become a member") is one form: first and last name, email
- * and a password of at least 10 characters, then an email-marketing box left as it is. "SIGN UP"
- * creates the account and, by the click itself, agrees to the Terms and joins the free Brooks Run
- * Club. The page loads reCAPTCHA v3 (api.js?render=<site key>), which scores the visit in the
- * background and asks nothing. The footer's newsletter box has its own email box and "Submit Sign
- * up Form" button, outside the form. Attentive's text-offers pop-up can open over the page.
+ * and a password of at least 10 characters, then an email-marketing box the site ticks itself,
+ * which is unticked. "SIGN UP" creates the account and, by the click itself, agrees to the Terms
+ * and joins the free Brooks Run Club. The page loads reCAPTCHA v3 (api.js?render=<site key>),
+ * which scores the visit in the background and asks nothing. The footer's newsletter box has its
+ * own email box and "Submit Sign up Form" button, outside the form. Attentive's text-offers
+ * pop-up can open over the page.
  */
 export default {
   kind: "signup",

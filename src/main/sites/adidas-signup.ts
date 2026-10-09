@@ -24,16 +24,17 @@ const SIGN_IN = new Set(["PASSWORD_REQUIRED_SCREEN", "LOGIN_OPTIONS_SCREEN", "OT
  * joining adiClub, will receive emails with the latest news and updates, and agree to the TERMS
  * OF USE and ADICLUB TERMS AND CONDITIONS", and the site's scripts (account-portal-authn) send
  * those acceptances with the email. adiClub is free, but joining it signs the email up for
- * adidas' marketing emails, with no box to decline them. So a test run stops on CONTINUE, and
- * the steps after it are mapped from the scripts, not seen. For a new email the site answers
- * with one of: a password to set for the new account (ACCOUNT_CREATED_SCREEN, whose password box
- * is marked "current-password", so it is typed here), name and password fields
- * (NEWACCOUNT_FIELDS_REQUIRED) or a code it emails (ACCOUNT_VERIFICATION_SCREEN), the last two
- * handed to the user; Gmail types the code from the email first (see SignupAdapter.emailed). A known email gets its sign-in instead, which ends the run. The earlier
- * attempt's CONTINUE was answered with Akamai's challenge (a 428 and its /ap/cca-custom.htm
- * frame); a click that doesn't move on goes to the user. "Keep me logged in", which the site
- * ticks itself, is left as it is. The footer's "SIGN UP FOR FREE" and the social sign-in buttons
- * are never clicked.
+ * adidas' marketing emails, with no box to decline them. The run unticks only optional marketing
+ * boxes, so this is unchanged. So a test run stops on CONTINUE, and the steps after it are mapped
+ * from the scripts, not seen. For a new email the site answers with one of: a password to set for
+ * the new account (ACCOUNT_CREATED_SCREEN, whose password box is marked "current-password", so it
+ * is typed here), name and password fields (NEWACCOUNT_FIELDS_REQUIRED) or a code it emails
+ * (ACCOUNT_VERIFICATION_SCREEN), the last two handed to the user; Gmail types the code from the
+ * email first (see SignupAdapter.emailed). A known email gets its sign-in instead, which ends the
+ * run. The earlier attempt's CONTINUE was answered with Akamai's challenge (a 428 and its
+ * /ap/cca-custom.htm frame); a click that doesn't move on goes to the user. "Keep me logged in",
+ * which the site ticks itself, is left as it is. The footer's "SIGN UP FOR FREE" and the social
+ * sign-in buttons are never clicked.
  */
 export default {
   kind: "signup",

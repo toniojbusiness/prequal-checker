@@ -34,12 +34,14 @@ export type Answer =
   | { kind: "choice"; option: Matcher }
   /** Tick this checkbox. */
   | { kind: "check" }
+  /** Untick this checkbox. */
+  | { kind: "uncheck" }
   /** A known question we deliberately leave as the site has it. */
   | { kind: "leave" };
 
 /**
  * A question the filler recognises: the global QUESTIONS, or a site's own (StepRules.questions),
- * written with the answer helpers below (`text`, `choice`, `check`, `leave`).
+ * written with the answer helpers below (`text`, `choice`, `check`, `uncheck`, `leave`).
  */
 export interface Question {
   /** What the field was recognised as, in page shapes and logs. Site questions use their own ids. */
@@ -69,6 +71,8 @@ export const text = (t: string, pick?: Matcher[], also?: string[]): Answer => ({
 export const choice = (option: Matcher): Answer => ({ kind: "choice", option });
 /** Tick the checkbox. */
 export const check = (): Answer => ({ kind: "check" });
+/** Untick the checkbox. */
+export const uncheck = (): Answer => ({ kind: "uncheck" });
 /** Leave the field as the site has it. */
 export const leave = (): Answer => ({ kind: "leave" });
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -281,7 +285,8 @@ export const QUESTIONS: Question[] = [
     answer: (p) => (p.contactConsent === "yes" ? { kind: "check" } : p.contactConsent === "no" ? { kind: "leave" } : null),
   },
   // Signing up for marketing texts or emails is optional and left as it is, even when its fine
-  // print agrees to terms too (Journeys' text alerts box: "... I agree to the Terms of Use").
+  // print agrees to terms too (Journeys' text alerts box: "... I agree to the Terms of Use"). A
+  // sign-up unticks one the site ticks, where nothing says it is required (see planSignUp).
   {
     id: "marketingConsent",
     ask: [/\bmarketing (text |sms )?(messages|texts|e-?mails|calls)\b/, /\b(text|sms) (message )?alerts\b/],
@@ -311,8 +316,9 @@ export const QUESTIONS: Question[] = [
   },
   {
     id: "mailingAddress",
-    // A whole word: Synchrony's id for the home street box is "mailingAddress".
-    ask: [/\bmailing\b/, /billing address/, /different address/],
+    // A whole word: Synchrony's id for the home street box is "mailingAddress". Not a mailing
+    // list (Puma's "Add me to the PUMA mailing list"), which is marketing.
+    ask: [/\bmailing\b(?! list)/, /billing address/, /different address/],
     controls: ANY,
     answer: () => ({ kind: "leave" }),
   },
@@ -902,6 +908,68 @@ export function plan(field: FieldInfo, profile: Profile, siteQuestions: readonly
   const saved = field.control === "radio" || field.control === "select" ? savedAnswer(field, profile) : undefined;
   if (saved) return { question: question?.id ?? "savedAnswer", answer: choice({ test: (o) => o.trim().toLowerCase() === saved.toLowerCase() }) };
   return { question: question?.id ?? null, answer: null };
+}
+
+/**
+ * A checkbox or switch that signs the user up for marketing: emails, newsletters, offers and
+ * promotions, deals, marketing texts. Not one that joins a rewards program, nor service messages
+ * (Delta's "email notifications", United's flight updates).
+ */
+const MARKETING: RegExp[] = [
+  /\bmarketing\b/,
+  /\bpromotion(s|al)?\b/,
+  /\bnews ?letters?\b/,
+  // KAYAK: "Email me KAYAK's favorite deals". Revolve: "receive all of our marketing emails".
+  /\b(e-?mail|text) me\b/,
+  // DSW: "Sign up for emails & get 10% off today!*". Sur La Table: "Sign up for emails to receive a special offer".
+  // Ballard Designs: "Sign me up to receive emails."
+  /\bsign (me )?up (for|to receive) (\S+ ){0,3}(e-?mails?|texts?|text messages|sms)\b/,
+  // Rockler: "Sign up to receive exclusive offers + promotions". O'Reilly: "... email offers and special promotions".
+  // Skechers: "I want to receive special email updates and coupons from Skechers".
+  /\b(offers|deals|discounts|sales|coupons)\b.{0,40}\b(e-?mails?|texts?|text messages|sms|newsletters?)\b/,
+  /\b(e-?mails?|texts?|text messages|sms|newsletters?)\b.{0,40}\b(offers|deals|discounts|sales|coupons)\b/,
+  // Grandin Road: "I'd like to join Grandin Road's E-List for exclusive offers and product previews."
+  /\b(special|exclusive|personali[sz]ed) (offers|deals)\b/,
+  /\be-?list\b/,
+  // Floor & Decor: "Get updates on the latest products, trends, and events".
+  /\bupdates on (the )?latest\b/,
+  // Kendra Scott: "Add me to the email list.". Teva: "Please add me to the TEVA (US) email list."
+  /\b(e-?mail|mailing|text|sms) (list|club)\b/,
+  /\bopt[ -]?in\b.{0,20}\b(e-?mails?|texts?|sms|offers|newsletters?)\b/,
+  /\bkeep me (updated|informed|posted|in the loop)\b/,
+  // Bose: "Yes, I would like to receive Bose emails and communications".
+  /\b(would like|want|wish) to receive\b.{0,40}\b(e-?mails|newsletters?|communications)\b/,
+];
+
+/** A rewards program the box joins, which is more than marketing. */
+const ENROLLS = /\b(join|enroll( in)?|become a member of|sign (me )?up for) (the |our )?(?!(e-?mail|text|sms|mailing) )(\S+ ){0,3}(rewards|loyalty|club|membership)\b/;
+
+/**
+ * Wording that agrees to more than marketing, which can make a box the site needs ticked: terms,
+ * a privacy policy, an age (Journeys' text alerts box: "... I agree to the Terms of Use").
+ */
+const ALSO_AGREES = [
+  /\b(agree|accept|consent|acknowledge)\w*\b.{0,80}\b(terms|conditions|privacy (policy|notice|statement)|program rules)\b/,
+  /\b(read|reviewed),? (and|&) (agree|accept|understood)\b/,
+  /\b\d{2}\+? (years|yrs|or (older|over))\b|\bof (legal )?age\b/,
+];
+
+/**
+ * Sign-ups only: the answer to give a field, by `plan`, except that creating the account agrees
+ * to the site's terms, so a terms box is ticked, and that an optional marketing box (MARKETING)
+ * is unticked, where the site ticks it. A marketing box the site marks required, or one that
+ * agrees to terms or an age too (ALSO_AGREES), keeps the answer `plan` gives (usually none: left
+ * as the site has it, or handed to the user when required and empty); `kept` says why.
+ */
+export function planSignUp(field: FieldInfo, profile: Profile, siteQuestions: readonly SiteQuestion[] = []): ReturnType<typeof plan> & { kept?: "required" | "unsure" } {
+  const planned = plan(field, profile, siteQuestions);
+  if (planned.question === "termsAgreement") return { question: planned.question, answer: check() };
+  // A site's own `uncheck()` stands, as any other answer of a site question.
+  if ((planned.question !== null && planned.question !== "marketingConsent") || planned.answer?.kind === "uncheck") return planned;
+  if (field.control !== "checkbox" || ENROLLS.test(field.haystack) || !MARKETING.some((re) => re.test(field.haystack))) return planned;
+  if (field.required) return { ...planned, kept: "required" };
+  if (ALSO_AGREES.some((re) => re.test(field.haystack))) return { ...planned, kept: "unsure" };
+  return { question: "marketingConsent", answer: uncheck() };
 }
 
 /** The wording a saved answer is keyed by: a radio group's question, another control's label. */

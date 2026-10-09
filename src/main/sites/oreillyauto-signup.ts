@@ -16,11 +16,11 @@ const QUESTIONS: SiteQuestion[] = [
  * confirmation, password and its confirmation, a required phone number (its country code left at
  * +1) and a required ZIP code. "I would like to sign up" for O'Rewards is left unticked; the box
  * "Yes, I would like to receive O'Reilly specific email offers and special promotions" comes
- * ticked and is left as it is. "CREATE AN ACCOUNT" agrees to the privacy policy and terms by the
- * click itself; it sits outside the form element, so the form is read by its wrapper. The
- * O'Rewards "Find My Current O'Rewards Account" search inside the wrapper stays hidden unless
- * asked for. The cookie banner is answered with "Decline". Mapped with --explore and the page's
- * markup.
+ * ticked and is unticked; the page can tick it again as it redraws the form, and it is unticked
+ * again. "CREATE AN ACCOUNT" agrees to the privacy policy and terms by the click itself; it sits
+ * outside the form element, so the form is read by its wrapper. The O'Rewards "Find My Current
+ * O'Rewards Account" search inside the wrapper stays hidden unless asked for. The cookie banner
+ * is answered with "Decline". Mapped with --explore and the page's markup.
  */
 export default {
   kind: "signup",
