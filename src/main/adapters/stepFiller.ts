@@ -378,6 +378,7 @@ const SCAN = (form?: string) => `(() => {
       .filter(Boolean).join(" | ").toLowerCase();
   }
   // Only after every group's question is known: questionOf reads members' elements.
+  const fieldEls = fields.map(f => f.el);
   for (const f of fields) delete f.el;
 
   const buttons = deepAll("button, [role=button], input[type=submit], input[type=button]")
@@ -394,8 +395,14 @@ const SCAN = (form?: string) => `(() => {
     }));
   const signature = location.pathname + "#" + fields.map(f => f.control + ":" + f.haystack).join("||");
   // An open dialog is what the user sees: the page behind it (Carvana's Financing page, whose
-  // copy says "you're pre-qualified!") doesn't tell where the form is.
-  const dialog = deepAll('dialog[open], [role=dialog], [aria-modal=true]').filter(el => shown(el) && onScreen(el.getBoundingClientRect())).at(-1);
+  // copy says "you're pre-qualified!") doesn't tell where the form is. Not a non-modal one the
+  // form lies outside of, which covers nothing: Michaels' cookie notice is a role=dialog bar
+  // along the bottom, and the page's own messages ("This email address is already associated
+  // with an account.") are what tell.
+  const isModal = el => el.matches(":modal") || el.getAttribute("aria-modal") === "true";
+  const dialog = deepAll('dialog[open], [role=dialog], [aria-modal=true]')
+    .filter(el => shown(el) && onScreen(el.getBoundingClientRect()) && (isModal(el) || fieldEls.every(f => deepContains(el, f))))
+    .at(-1);
   // No body yet while a navigation is replacing the page (U.S. Bank's card page opening its application).
   const text = dialog ? dialog.innerText : document.body?.innerText ?? "";
   // A modal outside the form leaves nothing of it reachable (Morphe's Klaviyo offer pop-up).
