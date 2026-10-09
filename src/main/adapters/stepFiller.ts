@@ -1013,6 +1013,17 @@ async function waitForEnabled(cdp: Cdp, pqId: string, timeoutMs = 5000): Promise
   return false;
 }
 
+/**
+ * When the page's document was created, which tells one load of a page from the next; NaN while
+ * a navigation is replacing it.
+ */
+function loadedAt(cdp: Cdp): Promise<number> {
+  return cdp.evaluate<number>("performance.timeOrigin").catch((err) => {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    return NaN;
+  });
+}
+
 /** Clicks the first visible button whose text matches, e.g. to open a site's form. */
 export async function clickButton(cdp: Cdp, text: RegExp, timeoutMs = 15_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -1274,7 +1285,14 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
       return "existing-account";
     }
+    const loaded = await loadedAt(ctx.cdp);
     const { recognised, filled, unknown, pending, fields, asked } = await fillPage(ctx, redact, rules);
+    // A page the site loads again while it is being filled (Michael Kors' create page, a few
+    // seconds in) has lost what was typed, and what beforePage did to it: it is filled again.
+    if ((await loadedAt(ctx.cdp)) !== loaded) {
+      ctx.log(`Page ${page}: the site loaded the page again while it was being filled, filling it again`);
+      continue;
+    }
     // Whatever the user picks for questions the profile can't answer is saved for next time.
     const handOff = async (reason: string) => {
       await ctx.handOff(reason);
