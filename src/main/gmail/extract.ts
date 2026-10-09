@@ -1,0 +1,194 @@
+// Reading a site's code or link out of an email, with no Electron or network: what the Gmail
+// client fetches is handed here, and nothing read is kept.
+
+/** A Gmail API message part (users.messages.get, format "full"), as far as it is read. */
+export interface MessagePart {
+  mimeType?: string;
+  headers?: Array<{ name: string; value: string }>;
+  body?: { data?: string };
+  parts?: MessagePart[];
+}
+
+export interface GmailMessage {
+  id: string;
+  /** When Gmail received it, in milliseconds since 1970, as a string. */
+  internalDate?: string;
+  payload?: MessagePart;
+}
+
+/** What an email holds, as text: its subject, its plain text, and its HTML. */
+export interface EmailText {
+  subject: string;
+  text: string;
+  html: string;
+}
+
+/**
+ * A code in an email: 4 to 8 digits, or two groups of 3 or 4 split by a space or hyphen
+ * ("123 456"), standing alone. Not part of a longer number, a word, an amount, a time, a date
+ * or an address.
+ */
+const CANDIDATE = /(?<![\w$#£€.,:/@+-]|\d[ -]|\)\s?)(\d{4,8}|\d{3,4}[ -]\d{3,4})(?![\w%@/:]|[.,]\d|[ -]\d)/g;
+
+/** Words that sit near a code: "Your verification code is", "Enter this passcode". */
+const KEYWORD = /\b(?:codes?|verification|verify|passcode|one[- ]?time|otp|pin)\b/gi;
+
+/** How far from those words, in characters, a code may be. */
+const NEAR = 80;
+
+/** The value of the header `name` (any case), or "". */
+export function header(message: GmailMessage, name: string): string {
+  const wanted = name.toLowerCase();
+  return message.payload?.headers?.find((h) => h.name.toLowerCase() === wanted)?.value ?? "";
+}
+
+/** Gmail's base64url body data as text (UTF-8). */
+function decode(data: string): string {
+  return Buffer.from(data.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+}
+
+/** The subject and the text and HTML bodies, from every part (attachments have no inline data). */
+export function emailText(message: GmailMessage): EmailText {
+  const text: string[] = [];
+  const html: string[] = [];
+  const walk = (part: MessagePart | undefined) => {
+    if (!part) return;
+    const data = part.body?.data;
+    if (data && part.mimeType === "text/plain") text.push(decode(data));
+    else if (data && part.mimeType === "text/html") html.push(decode(data));
+    part.parts?.forEach(walk);
+  };
+  walk(message.payload);
+  return { subject: header(message, "Subject"), text: text.join("\n"), html: html.join("\n") };
+}
+
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", zwnj: "", zwj: "" };
+
+/** HTML entities as their characters: "&amp;" "&#39;" "&#x2F;". */
+function unescapeHtml(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, name: string) => {
+    if (name[0] === "#") {
+      const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : whole;
+    }
+    return ENTITIES[name.toLowerCase()] ?? whole;
+  });
+}
+
+/** An HTML body's visible words, a line per block: no styles, scripts or tags. */
+export function htmlToText(html: string): string {
+  return unescapeHtml(
+    html
+      .replace(/<!--[\s\S]*?-->/g, " ")
+      .replace(/<(style|script|head|title)\b[\s\S]*?<\/\1\s*>/gi, " ")
+      .replace(/<br\s*\/?>|<\/(p|div|tr|td|th|li|h[1-6]|table|center)\s*>/gi, "\n")
+      .replace(/<[^>]+>/g, " "),
+  )
+    .replace(/[\u200b-\u200d\u2060\ufeff\u00ad]/g, "")
+    .replace(/[ \t\u00a0]+/g, " ")
+    .replace(/\s*\n\s*/g, "\n")
+    .trim();
+}
+
+/** What a code is read from: the subject first, then the plain text, or else the HTML's words. */
+function readable(email: EmailText): string {
+  return [email.subject, email.text.trim() ? email.text : htmlToText(email.html)].join("\n");
+}
+
+/**
+ * The code in an email, or null. With `pattern`, its first group (or whole match) in the
+ * subject or body. Without, the default: the 4 to 8 digit number closest to a word like "code"
+ * or "verification", within 80 characters, one after the word winning a tie. Spaces and hyphens
+ * inside it are dropped ("123 456" is typed as "123456").
+ */
+export function extractCode(email: EmailText, pattern?: RegExp): string | null {
+  const text = readable(email);
+  if (pattern) {
+    const match = new RegExp(pattern.source, pattern.flags.replace("g", "")).exec(text);
+    const code = match?.[1] ?? match?.[0];
+    return code ? code.replace(/[\s-]/g, "") : null;
+  }
+  const keywords = [...text.matchAll(KEYWORD)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
+  let best: { code: string; distance: number } | null = null;
+  for (const m of text.matchAll(CANDIDATE)) {
+    const start = m.index;
+    const end = start + m[0].length;
+    for (const k of keywords) {
+      // A code after its word ("code: 123456") reads closer than one before it ("123456 is your code").
+      const distance = k.end <= start ? start - k.end : k.start >= end ? (k.start - end) * 1.5 : 0;
+      if (distance <= NEAR && (!best || distance < best.distance)) best = { code: m[0].replace(/[\s-]/g, ""), distance };
+    }
+  }
+  return best?.code ?? null;
+}
+
+/** Links that are about everything but the account: unsubscribing, settings, policies, help. */
+const NOT_THE_LINK = /unsubscribe|opt-?out|preferences|privacy|terms|policy|help|support|contact|faq|view.?(in|as).?browser|webview|facebook|instagram|twitter|youtube|pinterest|tiktok/i;
+
+/** What a verification link says, in its words or its address. */
+const LINK_WORDS = /verif|confirm|activat|validat|complete|finish|set.?(up|password)|create.?(your.?)?(account|password)|get.?started|sign.?in|log.?in|token|magic/i;
+
+/** Whether `host` is `domain` or under it. */
+function onDomain(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
+/**
+ * The link in an email that finishes the account, or null: an https address on `domain` (or under
+ * it). With `pattern`, the first such address it matches. Without, the first one whose words or
+ * address read like a verification ("Verify your email", /account/confirm?token=...), never an
+ * unsubscribe, settings, policy or social link.
+ */
+export function extractLink(email: EmailText, domain: string, pattern?: RegExp): string | null {
+  const links: Array<{ href: string; words: string }> = [];
+  for (const m of email.html.matchAll(/<a\b[^>]*?\bhref\s*=\s*("([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a\s*>/gi)) {
+    links.push({ href: unescapeHtml((m[2] ?? m[3] ?? "").trim()), words: htmlToText(m[4] ?? "") });
+  }
+  for (const m of email.text.matchAll(/https:\/\/[^\s<>"')\]]+/g)) {
+    // The words on the line before the address, as plain-text emails put it: "Verify here:\nhttps://...".
+    const before = email.text.slice(Math.max(0, m.index - 80), m.index);
+    links.push({ href: m[0], words: before.split("\n").filter(Boolean).at(-1) ?? "" });
+  }
+  const allowed = links.filter(({ href }) => {
+    try {
+      const url = new URL(href);
+      return url.protocol === "https:" && onDomain(url.hostname, domain);
+    } catch {
+      return false;
+    }
+  });
+  if (pattern) return allowed.find((l) => pattern.test(l.href))?.href ?? null;
+  const looks = allowed.find((l) => !NOT_THE_LINK.test(l.words) && !NOT_THE_LINK.test(new URL(l.href).pathname) && (LINK_WORDS.test(l.words) || LINK_WORDS.test(l.href)));
+  return looks?.href ?? null;
+}
+
+/** The address in a From header: "Costco <no-reply@costco.com>" is "no-reply@costco.com". */
+export function senderAddress(from: string): string {
+  const angled = /<([^<>@\s]+@[^<>\s]+)>/.exec(from);
+  const bare = /[^\s<>"(),;:]+@[^\s<>"(),;:]+/.exec(from);
+  return (angled?.[1] ?? bare?.[0] ?? "").toLowerCase();
+}
+
+/**
+ * Whether a From header is one of `senders`: an address exactly, or a domain, which takes its
+ * subdomains ("costco.com" takes email.costco.com, never notcostco.com).
+ */
+export function fromSender(from: string, senders: readonly string[]): boolean {
+  const address = senderAddress(from);
+  const domain = address.split("@")[1] ?? "";
+  if (!domain) return false;
+  return senders.some((s) => {
+    const sender = s.toLowerCase();
+    return sender.includes("@") ? address === sender : onDomain(domain, sender);
+  });
+}
+
+/**
+ * The Gmail search for a site's email: only from its senders, and only since `since`
+ * (milliseconds), a minute earlier for clocks that differ. Gmail matches a domain in from: on
+ * its subdomains too; fromSender checks each message exactly.
+ */
+export function searchQuery(senders: readonly string[], since: number): string {
+  const from = senders.map((s) => `from:${s}`).join(" OR ");
+  return `${senders.length > 1 ? `(${from})` : from} after:${Math.floor(since / 1000) - 60}`;
+}

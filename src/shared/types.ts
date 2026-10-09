@@ -189,6 +189,18 @@ export interface YoloPlan {
   test: boolean;
 }
 
+/** The Gmail connection that reads sign-up codes (docs/gmail-codes.md), as the sidebar sees it. */
+export interface GmailStatus {
+  /** The saved Google OAuth client ID, or "" for none. Its secret never leaves the main process. */
+  clientId: string;
+  /** Whether a Gmail account is connected (a refresh token is saved). */
+  connected: boolean;
+  /** The connected account's address. */
+  account: string | null;
+  /** A sign-in is waiting on Google in the browser. */
+  connecting: boolean;
+}
+
 export interface Api {
   getProfile(): Promise<ProfileView | null>;
   saveProfile(input: ProfileInput): Promise<ProfileView>;
@@ -205,4 +217,12 @@ export interface Api {
   /** The latest YOLO run of each section, saved or going on. */
   lastYoloRuns(): Promise<Partial<Record<SiteInfo["kind"], YoloRun>>>;
   onYolo(callback: (run: YoloRun) => void): void;
+  getGmail(): Promise<GmailStatus>;
+  saveGmailClient(clientId: string, clientSecret: string): Promise<GmailStatus>;
+  /** Opens Google's sign-in in the browser and resolves once it is done, failed or cancelled. */
+  connectGmail(): Promise<GmailStatus>;
+  cancelGmailConnect(): void;
+  /** Revokes the token with Google and forgets it. */
+  disconnectGmail(): Promise<GmailStatus>;
+  onGmail(callback: (status: GmailStatus) => void): void;
 }

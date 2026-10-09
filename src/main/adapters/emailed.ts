@@ -1,0 +1,141 @@
+import { DEEP } from "../cdp";
+import { blockerShowing, type SiteBlocker } from "./guards";
+import { clickButton } from "./stepFiller";
+import type { AdapterContext } from "./types";
+
+/** A code box that shows again this soon after a code from the email was typed: the site turned it down. */
+const REFUSED_MS = 30_000;
+
+const sel = (pqId: string) => `[data-pq-id="${pqId}"]`;
+
+/**
+ * Page-side: the code boxes on screen, still empty, tagged with data-pq-id, in page order: the
+ * site blocker's own (`selector`, an input or the element holding it), else a box marked
+ * autocomplete="one-time-code", else one named like a code box, else a lone numeric or short
+ * box. A box taking one character is one of several, one per digit (Lenovo's, KAYAK's): all of
+ * those in its form come back.
+ */
+const CODE_BOXES = (selector: string | undefined) => `(() => {
+  ${DEEP}
+  const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+  const typeable = el => el.matches("input") && !el.disabled && !el.readOnly && !el.value
+    && !["password", "hidden", "checkbox", "radio", "submit", "button", "email", "search", "file"].includes(el.type) && shown(el);
+  const named = el => [el.name, el.id, el.getAttribute("aria-label"), el.placeholder, el.labels?.[0]?.innerText].filter(Boolean).join(" ");
+  const codeBox = /passcode|one.?time|\\botp\\b|verification.?code|\\bcode\\b|\\bdigit\\b/i;
+  const tag = el => (el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10));
+  const selector = ${JSON.stringify(selector ?? "")};
+  const inputs = deepAll("input").filter(typeable);
+  const boxes = [
+    selector ? deepAll(selector).flatMap(el => el.matches("input") ? [el] : deepAll("input", el)).filter(typeable) : [],
+    inputs.filter(el => el.autocomplete === "one-time-code"),
+    inputs.filter(el => codeBox.test(named(el))),
+    inputs.filter(el => el.inputMode === "numeric" || (el.maxLength >= 4 && el.maxLength <= 8)),
+  ].find(found => found.length) ?? [];
+  const first = boxes[0];
+  if (!first) return [];
+  if (first.maxLength !== 1) return [tag(first)];
+  const form = first.closest("form") ?? first.parentElement?.parentElement ?? document.body;
+  return inputs.filter(el => el.maxLength === 1 && deepContains(form, el)).map(tag);
+})()`;
+
+/** Whether `blocker`, as the probe names it, is a code the site emailed: the global code check's, or a site blocker marked so. */
+export function isEmailedCode(blocker: string, blockers: readonly SiteBlocker[]): boolean {
+  return blocker === "a verification code" || blockers.some((b) => b.emailed && b.what === blocker);
+}
+
+/** Resolves once the page no longer shows `blocker` (the user entered the code), or `stop` is aborted. */
+async function untilGone(ctx: AdapterContext, blockers: readonly SiteBlocker[], blocker: string, stop: AbortController): Promise<void> {
+  while (!stop.signal.aborted) {
+    await ctx.cdp.sleep(1000);
+    const showing = await blockerShowing(ctx.cdp, blockers).catch((err) => {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      return blocker; // a page being replaced: read again
+    });
+    if (showing !== blocker) stop.abort();
+  }
+}
+
+/** Types `code` into the boxes CODE_BOXES found: one box, or one digit per box. */
+async function typeCode(ctx: AdapterContext, boxes: string[], code: string): Promise<void> {
+  const { cdp } = ctx;
+  if (boxes.length === 1) {
+    await cdp.fill(sel(boxes[0]!), code, { keyByKey: true, blur: false });
+    return;
+  }
+  // A box per digit moves the focus on by itself as each is typed; each is clicked anyway, so a
+  // box that doesn't still gets its digit. Several boxes that aren't one per digit take it all
+  // from the first.
+  const each = boxes.length === code.length;
+  for (const [i, box] of (each ? boxes : boxes.slice(0, 1)).entries()) {
+    await cdp.click(sel(box));
+    const focused = await cdp.evaluate<boolean>(`(() => { ${DEEP} const el = deepAll(${JSON.stringify(sel(box))})[0]; const active = deepActive(); return !!el && !!active && deepContains(el, active); })()`);
+    if (!focused) throw new Error("something else on the page has the keyboard focus");
+    await cdp.typeKeys(each ? code[i]! : code);
+  }
+}
+
+/**
+ * For an emailed-code step (isEmailedCode) on a site whose code Gmail can read (ctx.email): waits
+ * for the email, types its code into the code box, and clicks the declaration's `confirm` button
+ * if it names one; otherwise the run goes on as it would once the user had typed it. The user
+ * can type the code in the panel meanwhile, which ends the wait. Returns true once the code is in,
+ * or why it isn't, as a sentence for the hand-off to lead with ("" when the wait was stopped). The
+ * code is typed and dropped: never logged or kept.
+ */
+export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly SiteBlocker[], blocker: string): Promise<true | string> {
+  const email = ctx.email;
+  if (email?.kind !== "code") return "";
+  if (email.typedAt && Date.now() - email.typedAt < REFUSED_MS) {
+    email.typedAt = undefined;
+    return "The site didn't take the code from your email.";
+  }
+  const stop = new AbortController();
+  // Ends with the wait, or with the run, which the read then reports.
+  const watching = untilGone(ctx, blockers, blocker, stop).catch(() => undefined);
+  let read: Awaited<ReturnType<typeof email.read>>;
+  try {
+    read = await email.read(stop.signal);
+  } finally {
+    stop.abort();
+    await watching;
+  }
+  // Stopped early: the code box went, the user having entered the code.
+  if (!("found" in read)) return read.missing === "" ? true : read.missing;
+  const what = blockers.find((b) => b.what === blocker);
+  try {
+    const boxes = await ctx.cdp.evaluate<string[]>(CODE_BOXES(what?.selector));
+    if (!boxes.length) return "The code reached your Gmail, but I couldn't find the box to type it in.";
+    await typeCode(ctx, boxes, read.found);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    return `The code reached your Gmail, but I couldn't type it in (${err instanceof Error ? err.message : String(err)}).`;
+  }
+  email.typedAt = Date.now();
+  ctx.log("Typed the code from your email");
+  if (email.confirm) {
+    try {
+      await clickButton(ctx.cdp, email.confirm, 10_000);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      return "I typed the code from your email, but couldn't find the button that sends it.";
+    }
+  }
+  // The site checks the code, and moves on or says it's wrong.
+  await ctx.cdp.sleep(2000);
+  return true;
+}
+
+/**
+ * Once a sign-up whose site emails a link (EmailedLink) has been sent: waits for the email in
+ * Gmail and opens its link in the panel, only on the declared domain and within the site's
+ * allowed domains (the reader checks both, the panel's guard again). Returns what the run's
+ * final message should say, or null to keep the usual one.
+ */
+export async function followEmailedLink(ctx: AdapterContext): Promise<string | null> {
+  if (ctx.email?.kind !== "link") return null;
+  const read = await ctx.email.read();
+  if (!("found" in read)) return read.missing ? `Sign-up sent. ${read.missing} Open the link in that email yourself to finish the account.` : null;
+  ctx.log("Opening the link from your email");
+  await ctx.cdp.goto(read.found);
+  return "Sign-up sent, and the link it emailed you is open in the panel. Finish anything it asks there.";
+}

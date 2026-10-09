@@ -1,4 +1,5 @@
 import { DEEP, type Cdp } from "../cdp";
+import { enterEmailedCode, isEmailedCode } from "./emailed";
 import type { Adapter, AdapterContext } from "./types";
 
 /** Waits for the soft-pull disclosure; sites often render their content a moment after loading. */
@@ -26,6 +27,11 @@ export interface SiteBlocker {
   selector?: string;
   /** What the hand-off names, after "The site is asking for": e.g. "the code it emailed you". */
   what: string;
+  /**
+   * A code the site emailed: on a site whose email Gmail can read (SignupAdapter.emailed), the
+   * run types it from there before handing it to the user, as for the global code check's.
+   */
+  emailed?: boolean;
 }
 
 /**
@@ -186,15 +192,19 @@ export async function blockerLeft(cdp: Cdp, blockers: readonly SiteBlocker[], lo
 /**
  * Hands off to the user whenever the page is showing something only a person should complete,
  * by the global checks or the site's own `blockers`. Not a CAPTCHA on a site that has it ticked
- * with the submit (ctx.captchaAtSubmit). Returns whether it handed off.
+ * with the submit (ctx.captchaAtSubmit). A code the site emailed is typed from Gmail first where
+ * the site's email can be read there (ctx.email); the hand-off then says why it wasn't. Returns
+ * whether it handed off, or typed the code.
  */
 export async function handOffIfBlocked(ctx: AdapterContext, blockers: readonly SiteBlocker[] = []): Promise<boolean> {
   const blocker = await blockerLeft(ctx.cdp, blockers, (message) => ctx.log(message));
   if (!blocker || (isCaptcha(blocker) && ctx.captchaAtSubmit)) return false;
-  await ctx.handOff(blocker === DEVICE_CHECK
+  const typed = ctx.email?.kind === "code" && isEmailedCode(blocker, blockers) ? await enterEmailedCode(ctx, blockers, blocker) : "";
+  if (typed === true) return true;
+  await ctx.handOff((typed ? `${typed} ` : "") + (blocker === DEVICE_CHECK
     ? "The site's check of the browser hasn't finished. Wait for the site in the panel, doing anything it asks, then click Continue in the sidebar."
     : blocker === ROBOT_BOX || blocker === TURNSTILE
       ? `The site is asking you to tick ${theBlocker(blocker)}. Tick it in the panel, then click Continue in the sidebar.`
-      : `The site is asking for ${blocker}. Complete it in the panel, then click Continue in the sidebar.`);
+      : `The site is asking for ${blocker}. Complete it in the panel, then click Continue in the sidebar.`));
   return true;
 }

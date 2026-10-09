@@ -5,11 +5,13 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { SIDEBAR_WIDTH, type Profile, type ProfileInput, type RunState, type SiteInfo, type YoloPlan, type YoloRun, type YoloState } from "../shared/types";
 import { adapters, findAdapter, isAllowedUrl } from "./adapters";
+import { followEmailedLink } from "./adapters/emailed";
 import { handOffIfBlocked, requireSoftPullDisclosure } from "./adapters/guards";
 import type { Adapter, AdapterContext } from "./adapters/types";
 import { Cdp, DEEP } from "./cdp";
 import { explore, parseSteps, type ExplorePage } from "./explore";
 import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
+import { gmailReader, registerGmailIpc } from "./gmail/gmail";
 import { loadProfile, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 
 /** The value given after `flag` on the command line, if the flag is there. */
@@ -249,7 +251,11 @@ async function runSite(adapter: Adapter, profile: Profile, park = false): Promis
     },
     captchaAtSubmit: !!adapter.captchaAtSubmit,
     log: (message) => status("running", message),
+    // Never in a test run, whose copy of the app has no Gmail: a code typed there would create the account.
+    email: adapter.kind === "signup" && !testRun ? gmailReader(adapter, { signal, startedAt: Date.now(), log: (message) => status("running", message) }) : undefined,
     handOff: async (reason) => {
+      // A run stopped meanwhile would never resume.
+      signal.throwIfAborted();
       // Aborting too ends the run even where a site's own code catches the error.
       if (park) {
         run.controller.abort(new Parked(reason));
@@ -283,10 +289,12 @@ async function runSite(adapter: Adapter, profile: Profile, park = false): Promis
     await requireSoftPullDisclosure(cdp, adapter);
     const outcome = await adapter.fill(ctx);
     signal.throwIfAborted();
+    // A site that emails a link to finish the account gets it opened from Gmail.
+    const linked = outcome === "submitted" ? await followEmailedLink(ctx) : null;
     // A sign-up reaches its final step only in a test run, which stops on the create button.
     const message = adapter.kind === "signup" && outcome === "final-step"
       ? "Sign-up form filled; this test run stopped on the create button. A real run creates the account."
-      : OUTCOME_MESSAGE[outcome];
+      : linked ?? OUTCOME_MESSAGE[outcome];
     status(OUTCOME_STATE[outcome], message);
     result.outcome = outcome;
   } catch (err) {
@@ -438,6 +446,7 @@ function fromSidebar(event: IpcMainInvokeEvent | IpcMainEvent): void {
 }
 
 function registerIpc(): void {
+  registerGmailIpc(fromSidebar, (status) => sidebar.webContents.send("gmail:status", status));
   ipcMain.handle("profile:get", async (event) => {
     fromSidebar(event);
     const profile = await loadProfile();

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, RunStatus, YoloRun } from "../shared/types";
+import type { Api, GmailStatus, RunStatus, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfile: () => ipcRenderer.invoke("profile:get"),
@@ -17,6 +17,14 @@ const api: Api = {
   lastYoloRuns: () => ipcRenderer.invoke("yolo:last"),
   onYolo: (callback) => {
     ipcRenderer.on("yolo:status", (_event, run: YoloRun) => callback(run));
+  },
+  getGmail: () => ipcRenderer.invoke("gmail:get"),
+  saveGmailClient: (clientId, clientSecret) => ipcRenderer.invoke("gmail:save-client", clientId, clientSecret),
+  connectGmail: () => ipcRenderer.invoke("gmail:connect"),
+  cancelGmailConnect: () => ipcRenderer.send("gmail:cancel-connect"),
+  disconnectGmail: () => ipcRenderer.invoke("gmail:disconnect"),
+  onGmail: (callback) => {
+    ipcRenderer.on("gmail:status", (_event, status: GmailStatus) => callback(status));
   },
 };
 

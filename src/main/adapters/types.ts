@@ -19,6 +19,61 @@ export interface AdapterContext {
   saveAnswer?(question: string, answer: string): Promise<void>;
   /** From the adapter's `captchaAtSubmit`: a CAPTCHA on the page is the user's, done with the submit. */
   captchaAtSubmit?: boolean;
+  /**
+   * Reads what the site emails (SignupAdapter.emailed) from the user's Gmail. Set for a sign-up
+   * that declares it, outside test runs, whether or not Gmail is connected: an emailed-code step
+   * then asks it before handing the code to the user.
+   */
+  email?: EmailReader;
+}
+
+/** The run's side of SignupAdapter.emailed: see AdapterContext.email. */
+export interface EmailReader {
+  /** What the site emails: a code to type (EmailedCode) or a link to open (EmailedLink). */
+  kind: "code" | "link";
+  /**
+   * Waits up to about 3 minutes for the site's email to reach Gmail, newest first, and gives its
+   * code or link, never read twice in one run. Otherwise says why there is none ("Gmail isn't
+   * connected"), as a sentence for the hand-off. `stop` ends the wait early, with nothing to say
+   * (""); the run's own end rejects it.
+   */
+  read(stop?: AbortSignal): Promise<{ found: string } | { missing: string }>;
+  /** From the site's declaration: the button that sends a typed code in. */
+  confirm?: RegExp;
+  /** When a code from the email was last typed: one the site turns down goes to the user. */
+  typedAt?: number;
+}
+
+/**
+ * A code a sign-up emails, read from the user's Gmail once they have connected it
+ * (docs/gmail-codes.md) and typed into the code box. Only messages from `from` received during
+ * the run are searched, and nothing read is kept.
+ */
+export interface EmailedCode {
+  /** Who sends it: addresses ("no-reply@example.com") or domains ("example.com", subdomains included). */
+  from: string[];
+  /**
+   * The code, as its first group or its whole match, where the default doesn't find it: 4 to 8
+   * digits near a word like "code" or "verification".
+   */
+  code?: RegExp;
+  /**
+   * The button that sends the code in once typed ("Verify code"), where the run would not click it
+   * itself: neither the site's `next` nor its `submit`, nor a box that sends itself once full.
+   */
+  confirm?: RegExp;
+}
+
+/**
+ * A link a sign-up emails to finish the account, read from the user's Gmail like EmailedCode and
+ * opened in the panel once the create button has been clicked.
+ */
+export interface EmailedLink {
+  from: string[];
+  /** The domain the link is on, one of allowedDomains; a link anywhere else is never opened. */
+  link: string;
+  /** The link's address, where the default (words like "verify", "confirm", "activate") doesn't find it. */
+  linkPattern?: RegExp;
 }
 
 interface BaseAdapter {
@@ -65,6 +120,8 @@ export interface SignupAdapter extends BaseAdapter {
    * the user tick it before it clicks create. A test run stops there, ready to submit.
    */
   captchaAtSubmit?: boolean;
+  /** The code or link the site emails to finish the account, for Gmail to read (EmailedCode). */
+  emailed?: EmailedCode | EmailedLink;
   fill(ctx: AdapterContext): Promise<FillOutcome>;
 }
 

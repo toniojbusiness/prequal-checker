@@ -2,7 +2,8 @@
 // - its adapter id differs from its file name, or two sites share an id,
 // - a sign-up's id doesn't end in "-signup",
 // - its start URL isn't https, or its host is outside allowedDomains (or allowedDomains is empty),
-// - a file under src/main/sites/ has a console.log or DIAG line left from exploring.
+// - a file under src/main/sites/ has a console.log or DIAG line left from exploring,
+// - its `emailed` declaration names no sender, or a link domain outside allowedDomains.
 // It bundles the generated registry and loads it in plain Node, which exits with the message; an
 // equivalent check while Electron's main process loads would leave the app hanging instead.
 //
@@ -58,6 +59,15 @@ export async function checkSites() {
       problems.push(`${where}: startUrl "${startUrl}" must be https`);
     } else if (url && !isAllowedUrl(adapter, startUrl)) {
       problems.push(`${where}: startUrl host "${url.hostname}" is outside allowedDomains (${allowedDomains.join(", ")})`);
+    }
+    const { emailed } = adapter;
+    if (emailed) {
+      if (!Array.isArray(emailed.from) || !emailed.from.length || emailed.from.some((s) => typeof s !== "string" || !/^([^@\s]+@)?[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(s))) {
+        problems.push(`${where}: emailed.from must list sender addresses or domains, e.g. ["example.com"]`);
+      }
+      if ("link" in emailed && !isAllowedUrl(adapter, `https://${emailed.link}/`)) {
+        problems.push(`${where}: emailed.link "${emailed.link}" is outside allowedDomains (${allowedDomains.join(", ")})`);
+      }
     }
   }
   for (const file of sourceFiles(SITES_DIR)) {

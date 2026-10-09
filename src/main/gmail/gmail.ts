@@ -1,0 +1,343 @@
+import { app, ipcMain, safeStorage, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import path from "node:path";
+import type { GmailStatus } from "../../shared/types";
+import { isAllowedUrl } from "../adapters";
+import type { EmailReader, SignupAdapter } from "../adapters/types";
+import { emailText, extractCode, extractLink, fromSender, header, searchQuery, type GmailMessage } from "./extract";
+
+/**
+ * Gmail access for reading the codes and links sign-ups email (docs/gmail-codes.md): OAuth 2.0
+ * for installed apps, through the system browser and a loopback address, with PKCE, for the one
+ * read-only scope. The client is the user's own Google Cloud "Desktop app" client. The client and
+ * the refresh token are kept encrypted like the profile; the access token only in memory. Nothing
+ * read from an email is kept or logged: a code is typed, a link opened, and both dropped.
+ */
+
+const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+const TOKEN_URL = "https://oauth2.googleapis.com/token";
+const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
+const API = "https://gmail.googleapis.com/gmail/v1/users/me";
+
+/** How long a sign-in in the browser may take. */
+const SIGN_IN_MS = 5 * 60_000;
+/** How long a run waits for a site's email, and how often it looks. */
+const WAIT_MS = 3 * 60_000;
+const POLL_MS = 5000;
+/** How far back a run's search reaches: the site sent the email moments before its code step. */
+const LOOK_BACK_MS = 3 * 60_000;
+
+interface Stored {
+  clientId: string;
+  clientSecret: string;
+  refreshToken?: string;
+  account?: string;
+}
+
+function storePath(): string {
+  return path.join(app.getPath("userData"), "gmail.bin");
+}
+
+function requireEncryption(): void {
+  // Never fall back to plaintext, as for the profile.
+  if (!safeStorage.isEncryptionAvailable()) throw new Error("OS encryption is unavailable, refusing to store Gmail access");
+}
+
+async function load(): Promise<Stored | null> {
+  if (!existsSync(storePath())) return null;
+  requireEncryption();
+  return JSON.parse(safeStorage.decryptString(await readFile(storePath()))) as Stored;
+}
+
+/** The client alone, without the account it was connected to. */
+function clientOf({ clientId, clientSecret }: Stored): Stored {
+  return { clientId, clientSecret };
+}
+
+async function save(stored: Stored): Promise<void> {
+  requireEncryption();
+  await writeFile(storePath(), safeStorage.encryptString(JSON.stringify(stored)), { mode: 0o600 });
+}
+
+let accessToken: { token: string; expires: number } | null = null;
+let signIn: { cancel(): void } | null = null;
+let notify: (status: GmailStatus) => void = () => undefined;
+
+export async function gmailStatus(): Promise<GmailStatus> {
+  const stored = await load();
+  return { clientId: stored?.clientId ?? "", connected: !!stored?.refreshToken, account: stored?.account ?? null, connecting: !!signIn };
+}
+
+/** Saves the user's OAuth client. A different client than the connected one disconnects first. */
+export async function saveGmailClient(clientId: string, clientSecret: string): Promise<GmailStatus> {
+  const id = clientId.trim();
+  const secret = clientSecret.trim();
+  if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(id)) throw new Error("The client ID ends in .apps.googleusercontent.com; copy it from the Google Cloud console");
+  const stored = await load();
+  if (!secret && stored?.clientId !== id) throw new Error("Paste the client secret too");
+  if (stored?.refreshToken && stored.clientId !== id) await disconnectGmail();
+  const kept = stored?.clientId === id ? stored : null;
+  await save({ ...kept, clientId: id, clientSecret: secret || kept?.clientSecret || "" });
+  return gmailStatus();
+}
+
+function base64url(bytes: Buffer): string {
+  return bytes.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** Google's answer from the token address, or its error in words. */
+async function tokenRequest(form: Record<string, string>, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  const res = await fetch(TOKEN_URL, { method: "POST", body: new URLSearchParams(form), signal });
+  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    const error = new Error(`Google refused the request: ${String(body.error_description ?? body.error ?? res.status)}`);
+    (error as Error & { code?: unknown }).code = body.error;
+    throw error;
+  }
+  return body;
+}
+
+const PAGE = (message: string) =>
+  `<!doctype html><meta charset="utf-8"><title>Prequal Checker</title><body style="font: 15px -apple-system, system-ui, sans-serif; padding: 48px; color: #1c2129"><p>${message}</p></body>`;
+
+/** Waits for Google to send the browser back to the loopback address with the sign-in's code. */
+function awaitRedirect(server: Server, state: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => finish(new Error("Google sign-in took longer than 5 minutes; click Connect to try again")), SIGN_IN_MS);
+    const finish = (result: string | Error) => {
+      clearTimeout(timer);
+      signIn = null;
+      server.close();
+      server.closeAllConnections();
+      if (result instanceof Error) reject(result);
+      else resolve(result);
+    };
+    signIn = { cancel: () => finish(new Error("Gmail sign-in cancelled")) };
+    server.on("request", (req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      // Only Google's redirect for this sign-in: the browser also asks for /favicon.ico.
+      if (url.pathname !== "/" || url.searchParams.get("state") !== state) {
+        res.writeHead(404).end();
+        return;
+      }
+      const code = url.searchParams.get("code");
+      const error = url.searchParams.get("error");
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      if (code) {
+        res.end(PAGE("Prequal Checker has your Gmail sign-in. You can close this tab and go back to the app."));
+        finish(code);
+      } else {
+        res.end(PAGE("Gmail wasn't connected. You can close this tab and try again from the app."));
+        finish(new Error(error === "access_denied" ? "Gmail access wasn't allowed" : `Google sign-in failed (${error ?? "no code"})`));
+      }
+    });
+  });
+}
+
+/**
+ * Signs in with Google in the system browser: OAuth 2.0 for installed apps, redirecting to a
+ * loopback address on a free port, with PKCE and a state check. Asks for gmail.readonly alone and
+ * keeps the refresh token, encrypted.
+ */
+export async function connectGmail(): Promise<GmailStatus> {
+  if (signIn) throw new Error("A Gmail sign-in is already open in your browser");
+  const stored = await load();
+  if (!stored?.clientId || !stored.clientSecret) throw new Error("Save your Google OAuth client ID and secret first");
+  const verifier = base64url(randomBytes(32));
+  const state = base64url(randomBytes(16));
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const { port } = server.address() as { port: number };
+  const redirectUri = `http://127.0.0.1:${port}`;
+  const redirected = awaitRedirect(server, state);
+  // Awaited below; a sign-in that fails before then is reported by what failed.
+  redirected.catch(() => undefined);
+  notify(await gmailStatus());
+  try {
+    const url = new URL(AUTH_URL);
+    url.search = new URLSearchParams({
+      client_id: stored.clientId,
+      redirect_uri: redirectUri,
+      response_type: "code",
+      scope: SCOPE,
+      code_challenge: base64url(createHash("sha256").update(verifier).digest()),
+      code_challenge_method: "S256",
+      state,
+      // A refresh token, so later runs need no sign-in; "consent" gives one on every sign-in.
+      access_type: "offline",
+      prompt: "consent",
+    }).toString();
+    await shell.openExternal(url.href);
+    const code = await redirected;
+    const tokens = await tokenRequest({
+      code,
+      client_id: stored.clientId,
+      client_secret: stored.clientSecret,
+      redirect_uri: redirectUri,
+      grant_type: "authorization_code",
+      code_verifier: verifier,
+    });
+    const refreshToken = typeof tokens.refresh_token === "string" ? tokens.refresh_token : "";
+    const granted = String(tokens.scope ?? "").split(" ");
+    if (!refreshToken || !granted.includes(SCOPE)) {
+      if (refreshToken) await revoke(refreshToken).catch(() => undefined);
+      throw new Error("Google didn't grant read access to Gmail. Connect again and allow \"View your email messages and settings\".");
+    }
+    accessToken = { token: String(tokens.access_token), expires: Date.now() + (Number(tokens.expires_in) || 3600) * 1000 };
+    const profile = await gmail<{ emailAddress?: string }>("/profile");
+    await save({ ...stored, refreshToken, account: profile.emailAddress });
+    return await gmailStatus();
+  } finally {
+    cancelGmailConnect();
+    notify(await gmailStatus());
+  }
+}
+
+export function cancelGmailConnect(): void {
+  signIn?.cancel();
+}
+
+async function revoke(token: string): Promise<void> {
+  const res = await fetch(REVOKE_URL, { method: "POST", body: new URLSearchParams({ token }) });
+  // An unknown token (already revoked, or expired) needs nothing more.
+  if (!res.ok && res.status !== 400) throw new Error(`Google answered ${res.status}`);
+}
+
+/** Revokes the refresh token with Google, then forgets it; the client stays saved for reconnecting. */
+export async function disconnectGmail(): Promise<GmailStatus> {
+  const stored = await load();
+  accessToken = null;
+  if (!stored?.refreshToken) return gmailStatus();
+  let failure: unknown = null;
+  await revoke(stored.refreshToken).catch((err) => (failure = err));
+  await save(clientOf(stored));
+  if (failure) {
+    throw new Error(`Disconnected here, but Google couldn't be reached to revoke access (${failure instanceof Error ? failure.message : failure}). Remove "Prequal Checker" at myaccount.google.com/connections.`);
+  }
+  return gmailStatus();
+}
+
+/** Thrown when Gmail can't be read until the user connects it (again). */
+class NotConnected extends Error {}
+
+async function token(signal?: AbortSignal): Promise<string> {
+  if (accessToken && accessToken.expires > Date.now() + 60_000) return accessToken.token;
+  const stored = await load();
+  if (!stored?.refreshToken) throw new NotConnected("Gmail isn't connected");
+  try {
+    const tokens = await tokenRequest({ client_id: stored.clientId, client_secret: stored.clientSecret, refresh_token: stored.refreshToken, grant_type: "refresh_token" }, signal);
+    accessToken = { token: String(tokens.access_token), expires: Date.now() + (Number(tokens.expires_in) || 3600) * 1000 };
+    return accessToken.token;
+  } catch (err) {
+    // Revoked by the user, or expired: a client in testing mode gets tokens that last 7 days.
+    if ((err as { code?: unknown }).code !== "invalid_grant") throw err;
+    await save(clientOf(stored));
+    notify(await gmailStatus());
+    throw new NotConnected("Gmail access has expired or was removed, so connect Gmail again");
+  }
+}
+
+/** A GET from the Gmail API for the signed-in user, with one retry on an expired token. */
+async function gmail<T>(pathAndQuery: string, signal?: AbortSignal, retried = false): Promise<T> {
+  const res = await fetch(`${API}${pathAndQuery}`, { headers: { Authorization: `Bearer ${await token(signal)}` }, signal });
+  if (res.status === 401 && !retried) {
+    accessToken = null;
+    return gmail(pathAndQuery, signal, true);
+  }
+  if (!res.ok) throw new Error(`Gmail answered ${res.status}`);
+  return (await res.json()) as T;
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+}
+
+/**
+ * The reader for a run of `adapter` (AdapterContext.email), or undefined for a site without an
+ * `emailed` declaration. Each read searches only for messages from the declared senders received
+ * since the run started, or the last 3 minutes if that is later, checking each one's sender and
+ * time again; reads the newest that holds a code (or link) first, and never one already used.
+ */
+export function gmailReader(adapter: SignupAdapter, run: { signal: AbortSignal; startedAt: number; log(message: string): void }): EmailReader | undefined {
+  const declared = adapter.emailed;
+  if (!declared) return undefined;
+  const used = new Set<string>();
+  const what = "link" in declared ? ("link" as const) : ("code" as const);
+  return {
+    kind: what,
+    confirm: "confirm" in declared ? declared.confirm : undefined,
+    async read(stop) {
+      if (!(await gmailStatus()).connected) return { missing: "Gmail isn't connected, so your email wasn't read." };
+      const signal = AbortSignal.any([run.signal, ...(stop ? [stop] : [])]);
+      const since = Math.max(run.startedAt, Date.now() - LOOK_BACK_MS);
+      const query = encodeURIComponent(searchQuery(declared.from, since));
+      const deadline = Date.now() + WAIT_MS;
+      const unread = new Set<string>();
+      run.log(`Waiting up to 3 minutes for the ${what} ${adapter.name} emails you to reach Gmail. You can enter it in the panel yourself instead.`);
+      try {
+        while (!signal.aborted && Date.now() < deadline) {
+          const list = await gmail<{ messages?: Array<{ id: string }> }>(`/messages?q=${query}&maxResults=10`, signal);
+          const fresh: GmailMessage[] = [];
+          for (const { id } of list.messages ?? []) {
+            if (used.has(id) || unread.has(id)) continue;
+            const message = await gmail<GmailMessage>(`/messages/${encodeURIComponent(id)}?format=full`, signal);
+            if (Number(message.internalDate) >= since && fromSender(header(message, "From"), declared.from)) fresh.push(message);
+            else unread.add(id);
+          }
+          fresh.sort((a, b) => Number(b.internalDate) - Number(a.internalDate));
+          for (const message of fresh) {
+            const email = emailText(message);
+            const found = "link" in declared ? extractLink(email, declared.link, declared.linkPattern) : extractCode(email, declared.code);
+            // Read once: a message without what is wanted is not read again.
+            used.add(message.id);
+            if (found && ("link" in declared ? isAllowedUrl(adapter, found) : true)) return { found };
+          }
+          await sleep(POLL_MS, signal);
+        }
+      } catch (err) {
+        if (run.signal.aborted) throw run.signal.reason;
+        if (signal.aborted) return { missing: "" };
+        if (err instanceof NotConnected) return { missing: `${err.message}.` };
+        return { missing: `Gmail couldn't be read (${err instanceof Error ? err.message : String(err)}).` };
+      }
+      if (run.signal.aborted) throw run.signal.reason;
+      if (signal.aborted) return { missing: "" };
+      return { missing: `No email from ${adapter.name} with a ${what} reached your Gmail in 3 minutes.` };
+    },
+  };
+}
+
+/** The sidebar's Gmail settings, from its own page only (`fromSidebar`); status changes are pushed to it. */
+export function registerGmailIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void, send: (status: GmailStatus) => void): void {
+  notify = send;
+  ipcMain.handle("gmail:get", (event) => {
+    fromSidebar(event);
+    return gmailStatus();
+  });
+  ipcMain.handle("gmail:save-client", (event, clientId: string, clientSecret: string) => {
+    fromSidebar(event);
+    return saveGmailClient(String(clientId ?? ""), String(clientSecret ?? ""));
+  });
+  ipcMain.handle("gmail:connect", (event) => {
+    fromSidebar(event);
+    return connectGmail();
+  });
+  ipcMain.on("gmail:cancel-connect", (event) => {
+    fromSidebar(event);
+    cancelGmailConnect();
+  });
+  ipcMain.handle("gmail:disconnect", (event) => {
+    fromSidebar(event);
+    return disconnectGmail();
+  });
+}
