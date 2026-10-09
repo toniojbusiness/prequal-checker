@@ -47,11 +47,12 @@ export function toView(profile: Profile): ProfileView {
   return {
     ...rest,
     ssnLast4: ssn ? ssn.slice(-4) : null,
-    hasAccountPassword: accountPassword !== "",
-    hasAccountPasswordNoSpecial: accountPasswordNoSpecial !== "",
-    hasAccountPasswordLong: accountPasswordLong !== "",
-    hasAccountPasswordLongSpecial: accountPasswordLongSpecial !== "",
-    hasSecurityAnswer: securityAnswer !== "",
+    // A profile saved before a field existed lacks it: that is none saved too.
+    hasAccountPassword: !!accountPassword,
+    hasAccountPasswordNoSpecial: !!accountPasswordNoSpecial,
+    hasAccountPasswordLong: !!accountPasswordLong,
+    hasAccountPasswordLongSpecial: !!accountPasswordLongSpecial,
+    hasSecurityAnswer: !!securityAnswer,
   };
 }
 

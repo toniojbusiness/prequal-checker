@@ -156,6 +156,10 @@ test("the alternate passwords are checked, kept as typed, and never shown or rec
   assert.equal(view.hasAccountPasswordLongSpecial, true);
   assert.equal(toView(loaded).hasAccountPasswordLong, false);
   assert.equal(toView(loaded).hasAccountPasswordLongSpecial, false);
+  // The sidebar gets the profile as it was stored, before it is checked: an older one, too.
+  assert.equal(toView(older as Profile).hasAccountPasswordNoSpecial, false);
+  assert.equal(toView(older as Profile).hasAccountPasswordLong, false);
+  assert.equal(toView(older as Profile).hasAccountPasswordLongSpecial, false);
   const shown = JSON.stringify(view);
   for (const value of SAVED) assert.ok(!shown.includes(value));
 
