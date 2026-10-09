@@ -1,18 +1,66 @@
+/*
+ * Every color is a token here, light first and dark below, so both themes share the rules.
+ * The main process sets the theme (System, Light or Dark) as Electron's nativeTheme.themeSource,
+ * which is what prefers-color-scheme follows. Text tokens meet WCAG AA (4.5:1) on the
+ * backgrounds they are used on. --bg is also the window's background in main.ts.
+ */
 :root {
   --sidebar-width: 360px;
   --bg: #f6f7f9;
   --surface: #ffffff;
   --border: #e3e6eb;
   --text: #1c2129;
-  --muted: #69707d;
+  --muted: #626976;
   --accent: #2459d6;
-  --accent-hover: #1d4bb8;
-  --danger: #c4372f;
+  --accent-bg: #2459d6;
+  --accent-bg-hover: #1d4bb8;
+  --on-accent: #ffffff;
+  --accent-soft: #e6eefc;
+  --danger: #bb3329;
+  --danger-soft: #fbe7e5;
+  --warn-text: #7a4f00;
+  --warn-soft: #fff1d1;
+  --success-text: #1a6e38;
+  --success-soft: #e3f5e9;
+  --neutral-soft: #eef0f3;
+  --banner-bg: #fff8e8;
+  --banner-border: #f0c36d;
+  --shadow: rgb(0 0 0 / 0.08);
+  --focus-ring: color-mix(in srgb, var(--accent) 35%, transparent);
+  --scrollbar: #c3c8d0;
   --radius: 10px;
+  color-scheme: light;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   font-size: 13px;
   line-height: 1.45;
   color: var(--text);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171b;
+    --surface: #1e2126;
+    --border: #33373f;
+    --text: #e7e9ec;
+    --muted: #a0a7b2;
+    --accent: #7ea6ff;
+    --accent-bg: #3866d6;
+    --accent-bg-hover: #2f5bc4;
+    --on-accent: #ffffff;
+    --accent-soft: #1d2f55;
+    --danger: #ff8f86;
+    --danger-soft: #44201d;
+    --warn-text: #f2c560;
+    --warn-soft: #3a2d0e;
+    --success-text: #6fd394;
+    --success-soft: #15361f;
+    --neutral-soft: #2c3038;
+    --banner-bg: #2b2410;
+    --banner-border: #6b5418;
+    --shadow: rgb(0 0 0 / 0.4);
+    --scrollbar: #4a4f58;
+    color-scheme: dark;
+  }
 }
 
 * {
@@ -31,6 +79,7 @@ body {
   grid-template-columns: var(--sidebar-width) 1fr;
   background: var(--bg);
   overflow: hidden;
+  scrollbar-color: var(--scrollbar) transparent;
 }
 
 h1,
@@ -56,6 +105,13 @@ button {
   border-right: 1px solid var(--border);
 }
 
+.brand {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .brand h1 {
   font-size: 17px;
   font-weight: 650;
@@ -65,6 +121,24 @@ button {
 .brand p {
   margin-top: 2px;
   color: var(--muted);
+}
+
+.theme {
+  flex: none;
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.theme:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+  border-color: var(--accent);
 }
 
 .card {
@@ -115,13 +189,14 @@ button {
 }
 
 .primary {
-  border: 1px solid var(--accent);
-  background: var(--accent);
-  color: #fff;
+  border: 1px solid var(--accent-bg);
+  background: var(--accent-bg);
+  color: var(--on-accent);
 }
 
 .primary:hover:not(:disabled) {
-  background: var(--accent-hover);
+  border-color: var(--accent-bg-hover);
+  background: var(--accent-bg-hover);
 }
 
 .secondary {
@@ -194,7 +269,7 @@ button:disabled {
 
 .field input:focus,
 .field select:focus {
-  outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 0;
   border-color: var(--accent);
 }
@@ -264,20 +339,20 @@ fieldset.field legend {
 
 .choice-option input:checked + span {
   border-color: var(--accent);
-  background: #e6eefc;
+  background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
 }
 
 .choice-option input:focus-visible + span {
-  outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  outline: 2px solid var(--focus-ring);
 }
 
 .form-error {
   grid-column: 1 / -1;
   padding: 10px 12px;
   border-radius: 7px;
-  background: #fbe7e5;
+  background: var(--danger-soft);
   color: var(--danger);
 }
 
@@ -364,9 +439,9 @@ fieldset.field legend {
   display: grid;
   gap: 10px;
   padding: 14px;
-  border: 1px solid #f0c36d;
+  border: 1px solid var(--banner-border);
   border-radius: var(--radius);
-  background: #fff8e8;
+  background: var(--banner-bg);
 }
 
 .banner-actions {
@@ -398,7 +473,7 @@ fieldset.field legend {
 .tab[aria-selected="true"] {
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+  box-shadow: 0 1px 2px var(--shadow);
 }
 
 .tab-count {
@@ -427,7 +502,7 @@ fieldset.field legend {
 }
 
 .filter:focus {
-  outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 0;
   border-color: var(--accent);
 }
@@ -470,39 +545,39 @@ fieldset.field legend {
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
-  background: #eef0f3;
+  background: var(--neutral-soft);
   color: var(--muted);
 }
 
 .pill.running {
-  background: #e6eefc;
+  background: var(--accent-soft);
   color: var(--accent);
 }
 
 .pill.needs-user {
-  background: #fff1d1;
-  color: #8a5a00;
+  background: var(--warn-soft);
+  color: var(--warn-text);
 }
 
 .pill.ready-to-submit {
-  background: #e3f5e9;
-  color: #1d7a3e;
+  background: var(--success-soft);
+  color: var(--success-text);
 }
 
 .pill.results,
 .pill.submitted {
-  background: #e3f5e9;
-  color: #1d7a3e;
+  background: var(--success-soft);
+  color: var(--success-text);
 }
 
 .pill.failed {
-  background: #fbe7e5;
+  background: var(--danger-soft);
   color: var(--danger);
 }
 
 .pill.parked {
-  background: #fff1d1;
-  color: #8a5a00;
+  background: var(--warn-soft);
+  color: var(--warn-text);
 }
 
 /* YOLO runs */
@@ -575,22 +650,22 @@ fieldset.field legend {
 }
 
 .pill.yolo-running {
-  background: #e6eefc;
+  background: var(--accent-soft);
   color: var(--accent);
 }
 
 .pill.yolo-done {
-  background: #e3f5e9;
-  color: #1d7a3e;
+  background: var(--success-soft);
+  color: var(--success-text);
 }
 
 .pill.yolo-needs-user {
-  background: #fff1d1;
-  color: #8a5a00;
+  background: var(--warn-soft);
+  color: var(--warn-text);
 }
 
 .pill.yolo-failed {
-  background: #fbe7e5;
+  background: var(--danger-soft);
   color: var(--danger);
 }
 

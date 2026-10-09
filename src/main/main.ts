@@ -1,5 +1,5 @@
 import { started } from "./startup";
-import { app, BrowserWindow, ipcMain, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, ipcMain, nativeTheme, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -13,6 +13,7 @@ import { explore, parseSteps, type ExplorePage } from "./explore";
 import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { gmailReader, registerGmailIpc } from "./gmail/gmail";
 import { loadProfile, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
+import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 
 /** The value given after `flag` on the command line, if the flag is there. */
 function option(flag: string): string | undefined {
@@ -86,7 +87,7 @@ function createWindow(): void {
     minWidth: 1000,
     minHeight: 640,
     title: "Prequal Checker",
-    backgroundColor: "#f6f7f9",
+    backgroundColor: windowBackground(),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       sandbox: true,
@@ -94,6 +95,7 @@ function createWindow(): void {
       nodeIntegration: false,
     },
   });
+  followTheme(sidebar);
   sidebar.loadFile(path.join(__dirname, "renderer", "index.html"));
 
   site = new WebContentsView({
@@ -494,6 +496,15 @@ function registerIpc(): void {
     fromSidebar(event);
     return lastYoloRuns();
   });
+  ipcMain.handle("theme:get", (event) => {
+    fromSidebar(event);
+    return nativeTheme.themeSource;
+  });
+  ipcMain.handle("theme:set", async (event, theme: unknown) => {
+    fromSidebar(event);
+    if (!isTheme(theme)) throw new Error(`Unknown theme "${theme}"`);
+    await saveTheme(theme);
+  });
 }
 
 /**
@@ -632,7 +643,63 @@ async function snapshotUi(dir: string): Promise<void> {
   await shot("7b-gmail-signing-in");
   ui.send("gmail:status", { ...gmail, connected: true, account: "you@gmail.com" });
   await shot("7c-gmail-connected");
+  await snapshotThemes(shot);
   console.log(`SNAPSHOTS ${dir}`);
+}
+
+/** A made-up profile for the theme shots, saved only to the snapshot's own temp folder. */
+const SAMPLE_PROFILE = {
+  firstName: "Sam", middleName: "", lastName: "Sample", dateOfBirth: "1990-01-01", ssn: "000000000", email: "sam@example.com",
+  phone: "5555550100", phoneType: "mobile", addressLine1: "1 Example Street", addressLine2: "", city: "Springfield", state: "IL", zip: "00000",
+  annualIncome: 50000, netAnnualIncome: null, benefitIncome: "no", monthlyHousingPayment: 1000, housingStatus: "rent", employmentStatus: "employed",
+  occupation: "Teacher", bankAccounts: "checking", cashAdvance: "no", usCitizen: "yes", otherCitizenship: "no", preferredLanguage: "english",
+  accountPassword: "", securityAnswer: "", savedAnswers: [],
+} as unknown as ProfileInput;
+
+/**
+ * The main screen in the Light and Dark themes, picked in the sidebar's theme control as a
+ * user would: the YOLO confirmation, the profile editor, and every run and YOLO badge.
+ */
+async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = (code: string) => ui.executeJavaScript(code);
+  const both = async (name: string) => {
+    for (const theme of ["light", "dark"]) {
+      await js(`(() => { const t = document.getElementById("theme"); t.value = "${theme}"; t.dispatchEvent(new Event("change")); })()`);
+      await shot(`8-${theme}-${name}`);
+    }
+  };
+  await saveProfile(SAMPLE_PROFILE);
+  ui.reload();
+  await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
+  while (!(await js(`!!document.querySelector("#sites .site")`))) await new Promise((resolve) => setTimeout(resolve, 100));
+  await js(`document.getElementById("yolo").click()`);
+  while (!(await js(`!document.getElementById("yolo-confirm").hidden`))) await new Promise((resolve) => setTimeout(resolve, 100));
+  await both("yolo-confirm");
+  await js(`document.getElementById("yolo-cancel").click(); document.getElementById("profile-edit").click()`);
+  await both("profile-form");
+  await js(`document.querySelector(".profile-form [name=bankAccounts][value=checking]").scrollIntoView({ block: "center" })`);
+  await both("profile-form-choices");
+  await js(`document.querySelector(".profile-form .secondary").click()`);
+  const prequal = adapters.filter((a) => (a.kind ?? "prequal") === "prequal");
+  const states: RunState[] = ["running", "needs-user", "ready-to-submit", "failed", "submitted", "stopped"];
+  states.forEach((state, i) => sendStatus(prequal[i + 1]!.id, state, `Sample ${state} status`));
+  const now = Date.now();
+  const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  const yoloStates: YoloState[] = ["done", "needs-user", "failed", "stopped", "running", "queued", "queued"];
+  const run: YoloRun = {
+    kind: "prequal", test: false, startedAt: at(12), stopping: false,
+    sites: yoloStates.map((state, i) => ({
+      id: prequal[i]!.id, name: prequal[i]!.name, state, reason: state === "queued" || state === "running" ? "" : `Sample ${state} reason`,
+      ...(state === "queued" ? {} : { startedAt: at(12 - i * 2) }),
+      ...(state === "queued" || state === "running" ? {} : { endedAt: at(11 - i * 2) }),
+    })),
+  };
+  ui.send("yolo:status", run);
+  await js(`document.querySelector(".sidebar").scrollTop = 0`);
+  await both("badges");
+  await js(`document.getElementById("yolo-card").scrollIntoView({ block: "start" })`);
+  await both("yolo-badges");
 }
 
 /**
@@ -694,6 +761,7 @@ async function testYoloUi(ids: string[]): Promise<void> {
 
 app.whenReady().then(async () => {
   registerIpc();
+  loadTheme();
   createWindow();
   const snapshotIndex = process.argv.indexOf("--snapshot");
   if (snapshotIndex !== -1) {

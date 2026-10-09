@@ -1,4 +1,4 @@
-import { JOB_CATEGORIES, type Api, type ProfileInput, type ProfileView, type RunState, type RunStatus, type SavedAnswer, type SiteInfo, type YoloPlan, type YoloRun, type YoloSite, type YoloState } from "../shared/types";
+import { JOB_CATEGORIES, type Api, type ProfileInput, type ProfileView, type RunState, type RunStatus, type SavedAnswer, type SiteInfo, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState } from "../shared/types";
 import { initGmail } from "./gmail";
 
 declare global {
@@ -555,11 +555,13 @@ async function init(): Promise<void> {
     });
   }
   $("site-filter").addEventListener("input", renderSites);
+  const theme = $("theme") as HTMLSelectElement;
+  theme.addEventListener("change", () => void api.setTheme(theme.value as Theme));
   $("log").append(h("li", { className: "log-empty", textContent: "Nothing yet." }));
   api.onStatus(onStatus);
   api.onYolo(onYolo);
   initGmail(api, h, $("gmail-card"), cleanIpcError);
-  [profile, sites, yoloRuns] = await Promise.all([api.getProfile(), api.listSites(), api.lastYoloRuns()]);
+  [profile, sites, yoloRuns, theme.value] = await Promise.all([api.getProfile(), api.listSites(), api.lastYoloRuns(), api.getTheme()]);
   renderSummary();
   renderSites();
 }

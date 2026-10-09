@@ -26,6 +26,8 @@ const api: Api = {
   onGmail: (callback) => {
     ipcRenderer.on("gmail:status", (_event, status: GmailStatus) => callback(status));
   },
+  getTheme: () => ipcRenderer.invoke("theme:get"),
+  setTheme: (theme) => ipcRenderer.invoke("theme:set", theme),
 };
 
 contextBridge.exposeInMainWorld("api", api);

@@ -201,6 +201,9 @@ export interface GmailStatus {
   connecting: boolean;
 }
 
+/** The app's look: "system" follows the OS appearance as it changes. */
+export type Theme = "system" | "light" | "dark";
+
 export interface Api {
   getProfile(): Promise<ProfileView | null>;
   saveProfile(input: ProfileInput): Promise<ProfileView>;
@@ -225,4 +228,7 @@ export interface Api {
   /** Revokes the token with Google and forgets it. */
   disconnectGmail(): Promise<GmailStatus>;
   onGmail(callback: (status: GmailStatus) => void): void;
+  getTheme(): Promise<Theme>;
+  /** Applies the theme at once and remembers it across restarts. */
+  setTheme(theme: Theme): Promise<void>;
 }
