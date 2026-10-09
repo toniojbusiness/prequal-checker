@@ -1225,11 +1225,11 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
 }
 
 /**
- * `--test-yolo` and `--yolo`: runs a YOLO run of the named sites through the sidebar, as a user would: opens
- * their section, clicks YOLO, then the confirmation's start button, and waits for the queue to
- * end. A site the ledger has as done is left out, as in any YOLO run. `--resume` clicks the
- * section's last YOLO run's Continue instead of YOLO. `--stop-after <n>` clicks Stop while the
- * n-th site runs. `--shots <dir>` saves sidebar screenshots of the section, the confirmation, the
+ * `--test-yolo` and `--yolo`: runs a YOLO run of the named sites through the sidebar, as a user
+ * would: opens their section, clicks YOLO, then the confirmation's start button, and waits for the
+ * queue to end. A site the ledger has as done is left out, as in any YOLO run, unless
+ * `--include-done` ticks the box that includes it. `--resume` clicks the section's last YOLO
+ * run's Continue instead of YOLO. `--stop-after <n>` clicks Stop while the n-th site runs. `--shots <dir>` saves sidebar screenshots of the section, the confirmation, the
  * queue running and its summary.
  */
 async function yoloUi(ids: string[]): Promise<void> {
@@ -1258,6 +1258,8 @@ async function yoloUi(ids: string[]): Promise<void> {
   await shot(`1-${kind}-section`);
   await click(process.argv.includes("--resume") ? "#yolo-resume" : "#yolo");
   while (!(await js(`!document.getElementById("yolo-confirm").hidden`))) await sleep(100);
+  // `--include-done`: ticks the confirmation's box that runs the done sites again too.
+  if (process.argv.includes("--include-done")) await js(`(() => { const box = document.getElementById("yolo-include-done"); if (!box.closest("[hidden]")) { box.checked = true; box.dispatchEvent(new Event("change")); } })()`);
   console.log(`YOLO CONFIRM ${await js(`document.getElementById("yolo-confirm-message").innerText`)}`);
   await shot("2-confirm");
   await click("#yolo-go");
