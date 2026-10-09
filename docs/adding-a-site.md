@@ -73,7 +73,7 @@ don't cover. They are declared, with their full contracts, on `StepRules` in
 | `questions: SiteQuestion[]` | Fields the global questions don't recognise or answer wrongly, checked before them. | `QUESTIONS` in `questions.ts` |
 | `existingAccount: RegExp` | A sign-up's own wording for "this email already has an account". | `EXISTING_ACCOUNT*` in `stepFiller.ts` |
 | `existingAccountAt: string` | A selector for the sign-in step a known email gets, where no wording or button tells it from the next step (Tory Burch's "Welcome back"). | special cases in `fillSteps` |
-| `blockers: SiteBlocker[]` | A site's own code box or bot check, handed to the user. | `BLOCKER_PROBE` in `guards.ts` |
+| `blockers: SiteBlocker[]` | A site's own code box or bot check, handed to the user (an emailed code box marked `emailed: true`). | `BLOCKER_PROBE` in `guards.ts` |
 | `beforePage(ctx, scan)` | Actions at the start of every step, e.g. closing a pop-up that comes back. | special cases in `fillPage` |
 
 ```ts
@@ -148,6 +148,17 @@ adapter. The run then fills the form instead of handing the page over as it load
 user to tick the CAPTCHA, if one shows, just before it clicks create. A test run stops there, ready
 to submit. A prequalification sets it for a CAPTCHA beside its final button, which the user ticks
 with their own submit.
+
+### A code or link the site emails
+
+A sign-up whose site emails a code or a link that finishes the account declares who sends it on
+the adapter, `emailed`, so a run can read it from the user's Gmail once they have connected it
+([Gmail codes](gmail-codes.md)): `emailed: { from: ["example.com"] }` for a code, with `confirm`
+for a button that sends it in where nothing else clicks it, or
+`emailed: { from: ["example.com"], link: "example.com" }` for a link. A code box the global checks
+don't know is a site blocker marked `emailed: true`. Name the senders only from evidence (the
+site's own domain, a mailer the site's platform uses); leave the declaration off otherwise.
+Without Gmail, or when nothing arrives, the step goes to the user as before.
 
 ### A form inside a frame
 
@@ -311,7 +322,9 @@ in the dump, so a field only they answer shows as going to the user.
    application or purchase. Brands sharing one account system get one adapter whose name lists
    them all, since signing up on one creates the account on all.
 6. **CAPTCHAs, bot checks and emailed codes go to the user** through a hand-off, when they are
-   not a reason to drop the site (rule 9). Never get around bot protection. If a site blocks the embedded browser outright, report it as blocked.
+   not a reason to drop the site (rule 9), except an emailed code or link a site declares, which
+   a run reads from the user's Gmail when they have connected it ([Gmail codes](gmail-codes.md)).
+   Never get around bot protection. If a site blocks the embedded browser outright, report it as blocked.
    Set `testRunSideEffect` when even a test run texts or emails a code, and run such a flow live
    at most once.
 7. **Personal data:** never print, log, commit or screenshot profile values; don't read
