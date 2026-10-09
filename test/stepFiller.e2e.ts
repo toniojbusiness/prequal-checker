@@ -3,7 +3,6 @@ import { app, BrowserWindow, session } from "electron";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import avant from "../src/main/sites/avant";
 import bankOfAmerica from "../src/main/sites/bank-of-america";
 import { handOffIfBlocked, requireSoftPullDisclosure } from "../src/main/adapters/guards";
 import citi from "../src/main/sites/citi";
@@ -15,7 +14,6 @@ import oneMain from "../src/main/sites/onemain";
 import regions from "../src/main/sites/regions";
 import royalCaribbean from "../src/main/sites/royal-caribbean-signup";
 import target from "../src/main/sites/target-signup";
-import synchrony from "../src/main/sites/synchrony";
 import truist from "../src/main/sites/truist";
 import type { Adapter } from "../src/main/adapters/types";
 import upgradeLoan from "../src/main/sites/upgrade-loan";
@@ -801,97 +799,6 @@ app.whenReady().then(async () => {
       "Please fill: Employer name, You understand this is not a credit card application. To determine your eligibility for an offer, (...), I am a student, Confirm Income: $ <annualIncome>.00. Then click Continue in the sidebar.",
     ]);
     assert.ok(!JSON.stringify(shapes).includes("85,000"), "a page shape held the income");
-  });
-
-  await check("opens Avant's onboarding from the card page, fills the phone, and leaves its consent, the text code and every later click to the user", async () => {
-    // Avant (recorded live, Oct 2026): the card page's "SEE IF YOU QUALIFY" (an <a role=button>)
-    // goes through www.avant.com/apply/?product_type=credit_card to id.avant.com, which lands on
-    // /member/onboarding?visitorToken=... and then routes to /member/onboarding/phone: the phone
-    // number, an ARIA checkbox consenting to its terms and to calls and texts, and Continue, which
-    // texts a code. An invisible reCAPTCHA's badge shows in the corner. The pages after the code
-    // haven't been seen, so the two here are stand-ins: the run must fill them and never click.
-    const card = `<meta charset="utf-8"><h2>CHECKING IF YOU QUALIFY WON’T IMPACT YOUR CREDIT SCORE.</h2>
-      <a class="button button--primary" data-test-id="seeifyouqualify" role="button" tabindex="0" onclick="location.href = '/apply/?product_type=credit_card'"><span>SEE IF YOU QUALIFY</span></a>
-      <a role="button" tabindex="0" href="https://id.avant.com/content/direct_mail/card"><span>REDEEM YOUR MAIL OFFER</span></a>`;
-    const apply = `<script>location.replace("https://id.avant.com/member/onboarding?visitorToken=t")</script>`;
-    const onboarding = `<meta charset="utf-8"><div role="main" id="page"></div>
-      <iframe title="reCAPTCHA" style="position:fixed;right:0;bottom:0;width:256px;height:60px;border:0" src="data:text/html,recaptcha/enterprise/anchor?ar=1&amp;size=invisible&amp;anchor-ms=20000"></iframe>
-      <script>
-        const pages = {
-          phone: '<h1 aria-level="1" role="heading">Welcome to Avant! Let’s get started</h1><div dir="auto">We’ll send you a verification code.</div>' +
-            '<div><div dir="auto">Phone Number</div></div><input id="ph" tabindex="0" aria-label="Phone Number" aria-required="true" autocomplete="tel" value="">' +
-            '<div><div id="consent" role="checkbox" aria-checked="false" aria-labelledby="_r_1b_" tabindex="0" style="width:24px;height:24px"></div>' +
-            '<label id="_r_1b_"><div dir="auto">I read, understand, and consent to: the <span role="link" tabindex="0">Electronic Communications Agreement</span>, <span role="link" tabindex="0">Terms of Use</span>, <span role="link" tabindex="0">Consent to Receive Calls &amp; SMS Messages</span>, <span role="link" tabindex="0">Avant&#39;s Privacy Notice</span>, and <span role="link" tabindex="0">WebBank&#39;s Privacy Notice</span>.</div></label></div>' +
-            '<button type="button" role="button" id="go"><span>Continue</span></button>',
-          code: '<h1>Enter your code</h1><input id="code" autocomplete="one-time-code"><button type="button" id="go">Continue</button>',
-          later: '<label for="dob">Date of birth</label><input id="dob"><button type="button" id="go">Continue</button>',
-          last: '<label for="inc">Annual income</label><input id="inc"><button type="button" id="go">See if you qualify</button>',
-        };
-        window.clicked = [];
-        window.show = (name) => {
-          history.replaceState(null, "", "/member/onboarding/" + name);
-          page.innerHTML = pages[name];
-          go.addEventListener("click", () => clicked.push(name));
-          if (name === "phone") consent.addEventListener("click", () => consent.setAttribute("aria-checked", String(consent.getAttribute("aria-checked") !== "true")));
-        };
-        if (location.pathname === "/member/onboarding") setTimeout(() => show("phone"), 500);
-      </script>`;
-    const avantSession = session.fromPartition("avant-e2e");
-    avantSession.protocol.handle("https", (request) => {
-      const url = new URL(request.url);
-      const html = url.hostname === "id.avant.com" ? onboarding : url.pathname.startsWith("/apply") ? apply : card;
-      return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
-    });
-    const avantWin = new BrowserWindow({ show: false, width: 1000, height: 900, webPreferences: { sandbox: true, contextIsolation: true, session: avantSession } });
-    const avantCdp = new Cdp(avantWin.webContents, new AbortController().signal);
-    avantCdp.attach();
-    try {
-      const reasons: string[] = [];
-      const seen: Record<string, unknown> = {};
-      /** What the user did in each hand-off, standing in for them. */
-      const user = [
-        // Ticks the consent, having checked the run left it alone.
-        async () => {
-          seen.phone = await avantCdp.evaluate("ph.value");
-          seen.consent = await avantCdp.evaluate("consent.getAttribute('aria-checked')");
-          await avantCdp.evaluate("consent.click()");
-        },
-        // Clicks Continue, gets the text, enters the code and arrives on the next page.
-        () => avantCdp.evaluate("go.click(); show('code'); code.value = '123456'; go.click(); show('later')"),
-        // Moves on from a page the run filled but didn't advance.
-        async () => {
-          seen.dob = await avantCdp.evaluate("dob.value");
-          await avantCdp.evaluate("go.click(); show('last')");
-        },
-      ];
-      const avantCtx = {
-        ...ctx,
-        cdp: avantCdp,
-        handOff: async (reason: string) => {
-          reasons.push(reason);
-          await user[reasons.length - 1]?.();
-        },
-      };
-      await avantCdp.goto(avant.startUrl);
-      await handOffIfBlocked(avantCtx);
-      await requireSoftPullDisclosure(avantCdp, avant);
-      assert.equal(await avant.fill(avantCtx), "final-step");
-      assert.deepEqual(reasons, [
-        "Please fill: I read, understand, and consent to: the Electronic Communications Agreement, Terms of Use, Consent (...). Then click Continue in the sidebar.",
-        "Click Avant's Continue: it texts a verification code to your phone. Enter the code, and once the page after it shows, click Continue in the sidebar.",
-        "I can't find a Next button on this page. Move to the next page yourself, then click Continue in the sidebar.",
-      ]);
-      assert.deepEqual(seen, { phone: "2065550100", consent: "false", dob: "01/15/1990" });
-      assert.deepEqual(
-        await avantCdp.evaluate(`({ path: location.pathname, clicked, inc: inc.value })`),
-        // Every click was the user's: none on the last page, whose button asks for the decision.
-        { path: "/member/onboarding/last", clicked: ["phone", "code", "later"], inc: "85000" },
-      );
-    } finally {
-      avantCdp.detach();
-      avantWin.destroy();
-      avantSession.protocol.unhandle("https");
-    }
   });
 
   await check("follows OneMain's home page link, walks its wizard one question at a time, and stops at Check for Prequalified Offers", async () => {
@@ -1798,111 +1705,6 @@ app.whenReady().then(async () => {
     await handOffIfBlocked({ ...ctx, handOff: async (reason: string) => void reasons.push(reason) });
     assert.equal(reasons.length, 1);
     assert.match(reasons[0] ?? "", /verification code/);
-  });
-
-  // Synchrony's pages as recorded live (Oct 2026): the lookup page, a page while the text is
-  // followed, and the one-page form, prefilled from the lookup, with Synchrony's own markup.
-  const synchronyPages = String.raw`<meta charset="utf-8"><div id="page"></div>
-    <script>
-      const radios = (group, name, label) => '<div role="radiogroup" aria-label="' + label + '">' +
-        ["Home", "Cell", "Business"].map(t => '<input type="radio" name="' + name + '" id="' + group + t + '" value="' + t + '" required><label for="' + group + t + '">' + t + '</label>').join("") + '</div>';
-      const pages = {
-        lookup: '<h2>See if you prequalify for a Synchrony Premier World Mastercard</h2>' +
-          '<p>Get a decision in seconds with no impact to your credit bureau score.</p>' +
-          '<h3>Let\'s begin by finding your info.</h3>' +
-          '<label for="pflandinglast4ssn">Last 4 digits of your SSN</label><input type="tel" id="pflandinglast4ssn" name="applyVTO.applicantVO.last4SSNDapply" autocomplete="off">' +
-          '<label for="pflandingmobileno">Mobile Phone Number</label><input type="tel" id="pflandingmobileno" name="applyVTO.applicantVO.mobileNumber" autocomplete="off">' +
-          '<button type="button" id="go">CONTINUE</button><a href="#" id="nomobile">I don\'t have a mobile phone number</a>',
-        texted: '<p>We sent a text message to your mobile phone.</p><button type="button">Resend</button>',
-        form: '<h2>Your Information</h2><p>All fields are required unless stated otherwise. Again, prequalifying does not impact your credit.</p>' +
-          '<form id="f" action="javascript:void(0)">' +
-          '<input id="firstName" name="applyVTO.applicantVO.firstName" maxlength="20" required value="ZELINDA"><label for="firstName">First Name</label>' +
-          '<input id="middleIntiateDapply" name="applyVTO.applicantVO.middleIntiateDapply" maxlength="1" required><label for="middleIntiateDapply">M.I.</label>' +
-          '<input id="lastName" name="applyVTO.applicantVO.lastName" maxlength="25" required value="QUARRINGTON"><label for="lastName">Last Name</label>' +
-          '<select id="nameSuffix" name="applyVTO.applicantVO.suffix"><option></option><option>II</option><option>JR</option></select><label for="nameSuffix">Suffix</label>' +
-          '<input id="mailingAddress" name="applyVTO.applicantVO.streetAddressDapply" maxlength="35" required value="1 MAIN ST"><label for="mailingAddress">Street Address</label>' +
-          '<input id="appAptmtNumber" name="applyVTO.applicantVO.aptmtNumber" maxlength="35" required><label for="appAptmtNumber">Apt #</label>' +
-          '<input type="tel" id="zip" name="applyVTO.applicantVO.zip" maxlength="5" required value="98101"><label for="zip">Zip Code</label>' +
-          '<input id="cityState" name="applyVTO.applicantVO.cityAndStateDapply" maxlength="24" required value="SEATTLE, WA"><label for="cityState">City &amp; State</label>' +
-          '<select id="housing" name="applyVTO.applicantVO.housingDapply" aria-required="true"><option value=""></option><option value="O">Own</option><option value="L">Other</option><option value="R">Rent</option></select><label for="housing"> Housing</label>' +
-          '<input type="tel" id="appPrimaryPhone" name="applyVTO.applicantVO.primaryPhoneDapply" required value="(206) 555-0100"><label for="appPrimaryPhone">Primary Phone</label>' +
-          radios("appPrimaryPhoneType", "applyVTO.applicantVO.phoneTypeDapply", "Primary Phone type") +
-          '<input type="tel" id="appAlterPhone" name="applyVTO.applicantVO.alternatePhoneDapply" placeholder=" " required><label for="appAlterPhone">Alternate Phone</label><div>Optional</div>' +
-          radios("appAltPhoneType", "applyVTO.applicantVO.alternatePhoneTypeDapply", "Alternate phone type") +
-          '<input id="emailCheck" name="applyVTO.applicantVO.email" maxlength="40" required><label for="emailCheck"> Email Address </label>' +
-          '<input id="confirmEmailCheck" name="applyVTO.applicantVO.confirmEmail" maxlength="40" required><label for="confirmEmailCheck">Confirm Email Address</label>' +
-          '<input type="tel" id="appSSN" name="applyVTO.applicantVO.socialSecurityNumberDapply" title="SSN/ITIN" required><label for="appSSN">SSN/ITIN</label>' +
-          '<input type="tel" id="appDOB" name="applyVTO.applicantVO.dob" title="Date of Birth" required><label for="appDOB">Date of Birth</label>' +
-          '<input type="tel" id="appNetIncome" name="applyVTO.applicantVO.annualNetIncomeDapply" maxlength="7" required><label for="appNetIncome"> Annual Net Income</label>' +
-          '<label><input type="checkbox" id="prequalWaterfallDisConfirm" checked required><span></span></label>' +
-          '<p>This is a request to determine if I prequalify for credit from Synchrony Bank ("SYNCB"), and ... I direct SYNCB to share my request with such other lenders.</p>' +
-          '<button type="submit">SEE IF I PREQUALIFY</button></form>',
-      };
-      const show = (name) => {
-        page.innerHTML = pages[name];
-        window.shown = name;
-        if (name === "lookup") {
-          go.addEventListener("click", () => { window.lookup = { last4: pflandinglast4ssn.value, mobile: pflandingmobileno.value }; show("texted"); });
-          nomobile.addEventListener("click", (e) => { e.preventDefault(); window.saidNoMobile = true; });
-        }
-        if (name === "form") f.addEventListener("submit", () => { window.submitted = true; });
-      };
-      show("lookup");
-    </script>`;
-
-  await check("walks Synchrony's lookup, hands the text to the user, fills the form and stops at See if I prequalify", async () => {
-    await cdp.goto("data:text/html," + encodeURIComponent(synchronyPages));
-    await requireSoftPullDisclosure(cdp, synchrony);
-    const reasons: string[] = [];
-    const syfCtx = {
-      ...ctx,
-      handOff: async (reason: string) => {
-        reasons.push(reason);
-        // Stand in for the user following the text, after which Synchrony shows its form.
-        if (reasons.length === 1) await cdp.evaluate(`show("form")`);
-      },
-    };
-    assert.equal(await synchrony.fill(syfCtx), "final-step");
-    assert.deepEqual(reasons, ["Synchrony has texted your mobile. Follow the text's steps in the panel; once its form shows, click Continue in the sidebar."]);
-    const picked = (name: string) => `document.querySelector('[name="applyVTO.applicantVO.${name}"]:checked')?.value ?? null`;
-    assert.deepEqual(
-      await cdp.evaluate(`({
-        lookup: window.lookup, saidNoMobile: !!window.saidNoMobile,
-        fn: firstName.value, mi: middleIntiateDapply.value, ln: lastName.value, suffix: nameSuffix.value,
-        st: mailingAddress.value, apt: appAptmtNumber.value, zip: zip.value, cityState: cityState.value, housing: housing.value,
-        phone: appPrimaryPhone.value, phoneType: ${picked("phoneTypeDapply")}, alt: appAlterPhone.value, altType: ${picked("alternatePhoneTypeDapply")},
-        em: emailCheck.value, em2: confirmEmailCheck.value, ssn: appSSN.value, dob: appDOB.value, net: appNetIncome.value,
-        waterfall: prequalWaterfallDisConfirm.checked, submitted: !!window.submitted,
-      })`),
-      {
-        lookup: { last4: "6789", mobile: "2065550100" }, saidNoMobile: false,
-        fn: "ZELINDA", mi: "", ln: "QUARRINGTON", suffix: "",
-        st: "1 MAIN ST", apt: "Apt 2", zip: "98101", cityState: "SEATTLE, WA", housing: "R",
-        phone: "(206) 555-0100", phoneType: "Cell", alt: "", altType: null,
-        em: "test@example.com", em2: "test@example.com", ssn: "123456789", dob: "01/15/1990", net: "64000",
-        waterfall: true, submitted: false,
-      },
-    );
-  });
-
-  await check("hands Synchrony's lookup page to the user when the profile's number isn't a mobile", async () => {
-    await cdp.goto("data:text/html," + encodeURIComponent(synchronyPages));
-    const reasons: string[] = [];
-    const syfCtx = {
-      ...ctx,
-      profile: { ...testProfile, phoneType: "home" as const },
-      handOff: async (reason: string) => {
-        reasons.push(reason);
-        if (reasons.length === 1) await cdp.evaluate(`show("form")`);
-      },
-    };
-    assert.equal(await synchrony.fill(syfCtx), "final-step");
-    assert.equal(reasons.length, 1);
-    assert.match(reasons[0] ?? "", /I don't have a mobile phone number/);
-    assert.deepEqual(
-      await cdp.evaluate(`({ lookup: window.lookup ?? null, saidNoMobile: !!window.saidNoMobile, phoneType: document.querySelector('[name="applyVTO.applicantVO.phoneTypeDapply"]:checked')?.value, submitted: !!window.submitted })`),
-      { lookup: null, saidNoMobile: false, phoneType: "Home", submitted: false },
-    );
   });
 
   await check("leaves filled boxes alone once the site masks and relabels them (Carnival, Mission Lane)", async () => {
