@@ -1,5 +1,6 @@
-import { clickButton, fillSteps } from "../adapters/stepFiller";
+import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
+import { clickButtonIfShown } from "../adapters/kit/popups";
 
 /**
  * An Ulta Beauty account comes with Ulta Beauty Rewards, which is free. The rewards page sends a
@@ -18,7 +19,7 @@ export default {
   allowedDomains: ["ulta.com"],
   async fill(ctx) {
     // The cookie notice ("I Understand" or close) can cover the link; closing it agrees to nothing more.
-    await clickButton(ctx.cdp, /^close$/i, 5000).catch(() => {});
+    await clickButtonIfShown(ctx.cdp, /^close$/i);
     await ctx.cdp.waitFor('a[href*="/u/signup"]', 30_000);
     await ctx.cdp.click('a[href*="/u/signup"]');
     return fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, maxSteps: 4 });

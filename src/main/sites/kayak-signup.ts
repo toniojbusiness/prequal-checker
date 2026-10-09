@@ -2,6 +2,7 @@ import { DEEP } from "../cdp";
 import { handOffIfBlocked } from "../adapters/guards";
 import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
+import { clickButtonIfShown } from "../adapters/kit/popups";
 
 /** Page-side: where the email step led, once its lookup has answered. */
 const AFTER_EMAIL = `(() => {
@@ -39,7 +40,7 @@ export default {
   allowedDomains: ["kayak.com"],
   async fill(ctx) {
     const { cdp } = ctx;
-    await clickButton(cdp, /^i understand$/i, 5000).catch(() => undefined);
+    await clickButtonIfShown(cdp, /^i understand$/i);
     await clickButton(cdp, /^continue with email$/i, 30_000);
     await cdp.waitFor("#auth-email-input", 15_000);
     await cdp.fill("#auth-email-input", ctx.profile.email, { keyByKey: true });

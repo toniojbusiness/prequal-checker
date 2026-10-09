@@ -1,5 +1,6 @@
-import { clickButton, fillSteps } from "../adapters/stepFiller";
+import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
+import { clickButtonIfShown } from "../adapters/kit/popups";
 
 /**
  * Crate & Barrel (with Crate & Kids) has a create-account page of its own: first and last name,
@@ -17,7 +18,7 @@ export default {
   async fill(ctx) {
     await ctx.cdp.waitFor('input[name="firstName"]', 30_000);
     // The pop-up, if it opens, holds the page until answered.
-    await clickButton(ctx.cdp, /^maybe later$/i, 5000).catch(() => undefined);
+    await clickButtonIfShown(ctx.cdp, /^maybe later$/i);
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });
   },
 } satisfies SignupAdapter;

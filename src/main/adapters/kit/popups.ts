@@ -1,4 +1,5 @@
 import { DEEP, type Cdp } from "../../cdp";
+import { clickButton } from "../stepFiller";
 import type { AdapterContext } from "../types";
 
 /**
@@ -23,6 +24,22 @@ export async function clickIfShown(cdp: Cdp, selector: string, timeoutMs = 5000)
     await cdp.sleep(250);
   }
   return false;
+}
+
+/**
+ * Clicks the first button whose text matches if one shows within `timeoutMs` and takes a click,
+ * for a notice or offer that may or may not appear (KAYAK's "I understand" privacy notice, Crate &
+ * Barrel's "Maybe Later"): clickButton() without the failure when none shows. Returns whether one
+ * was clicked.
+ */
+export async function clickButtonIfShown(cdp: Cdp, text: RegExp, timeoutMs = 5000): Promise<boolean> {
+  try {
+    await clickButton(cdp, text, timeoutMs);
+    return true;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    return false;
+  }
 }
 
 /**

@@ -166,6 +166,7 @@ From `src/main/adapters/kit/`, for what happens before or around `fillSteps`:
 | `clickLink(cdp, text)` (`links.ts`) | Clicks the visible link whose text, aria-label or title matches, e.g. `/^create an account$/i`. `clickButton` from `stepFiller.ts` is its counterpart for buttons. |
 | `declineCookies(cdp, banner?)` (`cookieBanner.ts`) | Answers a cookie banner with the choice that shares the least, if it shows: by default its reject button, else its settings and their confirm button. `{ reject }` or `{ settings, confirm }` give the banner's own wording instead; `{ oneTrust: true }` answers a OneTrust banner by its ids, `{ osano: true }` an Osano one by its class names. |
 | `clickIfShown(cdp, selector)` (`popups.ts`) | Clicks a pop-up's close button if one shows. |
+| `clickButtonIfShown(cdp, text, timeoutMs?)` (`popups.ts`) | Clicks the button whose text matches if one shows within `timeoutMs` (5 s by default), e.g. a notice's `/^i understand$/i`: `clickButton` without the failure when none shows. |
 | `closeKlaviyoPopup(ctx, timeoutMs?)` (`popups.ts`) | Closes a Klaviyo email-offer pop-up (Morphe, Paula's Choice) by its markup, if one shows within `timeoutMs` (1 s by default), whatever the scan is kept to. |
 | `closeOfferPopup(ctx)` (`overlays.ts`) | Closes Attentive's text-offers pop-up (Crocs, Bergdorf Goodman). It takes the keyboard focus, and while it is open no box can be typed into. |
 | `enterEmail(ctx, page)` (`emailFirst.ts`) | Answers an email-first page shared by sign-in and sign-up, telling a new email from a known one. |
