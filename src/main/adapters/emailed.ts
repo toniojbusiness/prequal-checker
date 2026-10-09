@@ -44,6 +44,25 @@ const CODE_BOXES = (selector: string | undefined) => `(() => {
   return inputs.filter(el => el.maxLength === 1 && deepContains(form, el)).map(tag);
 })()`;
 
+/** The buttons that send a typed code in, by their text. */
+const SEND_CODE = /^(submit|send|verify|verify (code|email|my email|account)|confirm|confirm (code|email)|continue|next|done)$/i;
+
+/**
+ * Page-side: the button of the code box `box`'s own form (data-pq-id) that sends the code in
+ * (SEND_CODE), shown and not greyed out, tagged with a data-pq-id; or null, for none or several.
+ */
+const SEND_BUTTON = (box: string) => `(() => {
+  ${DEEP}
+  const el = deepAll('[data-pq-id="${box}"]')[0];
+  if (!el) return null;
+  const form = el.closest("form") ?? el.parentElement?.parentElement?.parentElement ?? document.body;
+  const re = new RegExp(${JSON.stringify(SEND_CODE.source)}, "i");
+  const found = deepAll("button, input[type=submit], [role=button]", form)
+    .filter(b => b.getClientRects().length > 0 && !b.disabled && b.getAttribute("aria-disabled") !== "true" && re.test((b.innerText || b.value || "").trim()));
+  if (found.length !== 1) return null;
+  return (found[0].dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10));
+})()`;
+
 /** Whether `blocker`, as the probe names it, is a code the site emailed: the global code check's, or a site blocker marked so. */
 export function isEmailedCode(blocker: string, blockers: readonly SiteBlocker[]): boolean {
   return blocker === "a verification code" || blockers.some((b) => b.emailed && b.what === blocker);
@@ -142,8 +161,9 @@ export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly S
   // Stopped early: the code box went, the user having entered the code.
   if (!("found" in read)) return read.missing === "" ? true : read.missing;
   const what = blockers.find((b) => b.what === blocker);
+  let boxes: string[] = [];
   try {
-    const boxes = await ctx.cdp.evaluate<string[]>(CODE_BOXES(what?.selector));
+    boxes = await ctx.cdp.evaluate<string[]>(CODE_BOXES(what?.selector));
     if (!boxes.length) return "The code reached your Gmail, but I couldn't find the box to type it in.";
     if (!(await typeCode(ctx, boxes, read.found))) return "The code reached your Gmail, but the box didn't keep all of it.";
   } catch (err) {
@@ -160,12 +180,24 @@ export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly S
       return "I typed the code from your email, but couldn't find the button that sends it.";
     }
   }
-  // The site checks the code, and moves on or says it's wrong. A step that still asks for it once
-  // the box is filled wants a button no declaration names: the user clicks it.
-  const deadline = Date.now() + SENT_MS;
+  // The site checks the code, and moves on or says it's wrong. A step that still asks for it a
+  // moment after the box is filled, with no declared button, gets the code's own form's button
+  // that sends it (SEND_CODE: Etsy's "Submit", Booking.com's "Verify email"), clicked once; one
+  // that still asks after that goes to the user.
+  const typed = Date.now();
+  const deadline = typed + SENT_MS;
+  let sent = !!email.confirm;
   do {
     await ctx.cdp.sleep(1000);
     if ((await blockerShowing(ctx.cdp, blockers).catch(() => "")) !== blocker) return true;
+    if (!sent && Date.now() - typed > 2500) {
+      sent = true;
+      const button = await ctx.cdp.evaluate<string | null>(SEND_BUTTON(boxes[0]!));
+      if (button) {
+        ctx.log("Sent the code with the button beside it");
+        await ctx.cdp.click(sel(button));
+      }
+    }
   } while (Date.now() < deadline);
   email.typedAt = undefined;
   return "I typed the code from your email; send it with the site's button in the panel.";

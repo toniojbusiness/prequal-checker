@@ -1978,6 +1978,22 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.sent"), "482913");
   });
 
+  await check("sends a typed emailed code with its form's own button when the site declares none (Etsy)", async () => {
+    // Etsy's code step stays on the page, its box filled, until the code is sent.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<div data-email-confirmation><h1>Confirm your email</h1>
+      <form onsubmit="event.preventDefault(); window.sent = code.value; document.body.innerHTML = '<p>Welcome</p>'">
+        <label for="code">Your 6-digit code</label><input id="code" inputmode="numeric" autocomplete="one-time-code">
+        <button>Submit</button>
+      </form></div>
+      <button>Sign in</button>`));
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, read: async () => ({ found: "482913" }) };
+    const blockers = [{ selector: "[data-email-confirmation]", what: "the code Etsy emailed you", emailed: true }];
+    await handOffIfBlocked({ ...ctx, email, handOff: async (reason: string) => void reasons.push(reason) }, blockers);
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.sent"), "482913");
+  });
+
   await check("types an emailed code again, slower, into a single box that dropped keys typed too fast", async () => {
     // A masked box that keeps a key only once 100 ms have passed since the last it kept.
     await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = otp.value; document.body.innerHTML = '<p>Welcome</p>'">
