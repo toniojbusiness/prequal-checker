@@ -373,7 +373,11 @@ export const QUESTIONS: Question[] = [
       // where the box also signs up for emails, texts or offers, which stay the user's choice.
       /^(?!.*\b(e-?mails?|texts?|sms|messages|marketing|promotion(al|s)?|offers|news(letters?)?)\b).*\byou (agree|accept) to (the|our|its|these)\b.{0,60}\b(terms|conditions)\b/,
       // Carnival: "... and accept the Carnival Rewards Loyalty Program Terms and Conditions".
-      /\baccept (the )?(\S+ ){0,6}terms (and|&) conditions\b/],
+      /\baccept (the )?(\S+ ){0,6}terms (and|&) conditions\b/,
+      // Agreeing to a privacy policy, a user agreement or a program's rules is agreeing to terms
+      // too ("I accept the Privacy Policy", "I agree to the User Agreement"); a box that also signs
+      // up for emails, texts or offers is marketing (found first), and stays the user's choice.
+      /^(?!.*\b(e-?mails?|texts?|sms|messages|marketing|promotion(al|s)?|offers|news(letters?)?)\b).*\b(agree|accept|consent)\b.{0,40}\b(privacy (policy|notice|statement)|user agreement|terms of (use|service|sale)|program rules|rules (and|&) regulations)\b/],
     controls: CHECKBOX,
     answer: (p) => (p.agreeToTerms === "yes" ? { kind: "check" } : null),
   },

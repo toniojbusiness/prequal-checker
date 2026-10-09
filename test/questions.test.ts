@@ -721,6 +721,12 @@ test("a sign-up unticks optional marketing boxes, and keeps required, bundled an
   ]) assert.deepEqual(planSignUp(optional(label), testProfile), { question: "marketingConsent", answer: uncheck() }, label);
   // Required boxes: terms are ticked, and a marketing box the site requires keeps what plan gives.
   assert.deepEqual(planSignUp(required("I agree to the Terms and Conditions"), testProfile), { question: "termsAgreement", answer: check() });
+  // Terms are ticked whether the site marks them required or not, privacy policies and user
+  // agreements included; a marketing box that mentions the privacy policy is still marketing.
+  for (const label of ["I agree to the Terms and Conditions", "I accept the Privacy Policy", "I have read and agree to the User Agreement", "I agree to the Program Rules & Regulations", "Yes, I accept the Terms of Use and the Privacy Notice"]) {
+    assert.deepEqual(planSignUp(optional(label), testProfile), { question: "termsAgreement", answer: check() }, label);
+  }
+  assert.deepEqual(planSignUp(optional("I would like to receive updates on the latest products and promotions via email or other channels. See Privacy Policy"), testProfile), { question: "marketingConsent", answer: uncheck() });
   assert.deepEqual(planSignUp(required("Yes, send me Staples promotional emails"), testProfile), { question: null, answer: null, kept: "required" });
   // A box bundling terms with marketing is never unticked, required or not.
   const bundled = "I agree to the Rewards Terms and Conditions and to receive marketing emails";
