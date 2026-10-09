@@ -110,7 +110,14 @@ function readable(email: EmailText): string {
  * inside it are dropped ("123 456" is typed as "123456").
  */
 export function extractCode(email: EmailText, pattern?: RegExp): string | null {
-  const text = readable(email);
+  const found = codeIn(readable(email), pattern);
+  // A plain-text part can leave the code out, for the HTML to show it (Tractor Supply's).
+  if (found || !email.text.trim() || !email.html.trim()) return found;
+  return codeIn([email.subject, htmlToText(email.html)].join("\n"), pattern);
+}
+
+/** The code in `text` (see extractCode), or null. */
+function codeIn(text: string, pattern?: RegExp): string | null {
   if (pattern) {
     const match = new RegExp(pattern.source, pattern.flags.replace("g", "")).exec(text);
     const code = match?.[1] ?? match?.[0];
