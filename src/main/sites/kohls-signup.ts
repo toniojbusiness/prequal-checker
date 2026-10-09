@@ -17,6 +17,10 @@ export default {
   startUrl: "https://www.kohls.com/myaccount/createaccount.jsp",
   allowedDomains: ["kohls.com"],
   captchaAtSubmit: true,
-  // One page, so there is never a button to advance with.
-  fill: (ctx) => fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, form: 'form:has([name="cpw"])', maxSteps: 2 }),
+  async fill(ctx) {
+    // The create button can show before the boxes do.
+    await ctx.cdp.waitFor('form input[name="cpw"]', 30_000);
+    // One page, so there is never a button to advance with.
+    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, form: 'form:has([name="cpw"])', maxSteps: 2 });
+  },
 } satisfies SignupAdapter;
