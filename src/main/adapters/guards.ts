@@ -35,6 +35,12 @@ export interface SiteBlocker {
 export const IMPERVA_CHALLENGE = 'iframe[src*="_Incapsula_Resource"]';
 
 /**
+ * What the probe calls a bot check that clears itself once it has looked at the browser
+ * (DataDome's device check): waited out before it counts as one to hand off.
+ */
+const DEVICE_CHECK = "a check of your browser";
+
+/**
  * Page-side check for CAPTCHAs and one-time-code prompts that a person has to handle, a site's
  * own blockers first. Only CAPTCHA frames on screen count: sites such as Citi load an unrendered
  * reCAPTCHA frame on every page for background scoring, which asks nothing of the user, and
@@ -53,6 +59,9 @@ const BLOCKER_PROBE = (blockers: readonly SiteBlocker[]) => `(() => {
     if (b.text && new RegExp(b.text[0], b.text[1]).test(document.body?.innerText ?? "")) return b.what;
     if (b.selector && deepAll(b.selector).some(el => shown(el) && !(el.matches("input, textarea") && el.value))) return b.what;
   }
+  // DataDome's device check (geo.captcha-delivery.com/interstitial/), a full-page frame that
+  // clears itself, before its slider (/captcha/), which a person has to do.
+  if (/\\bcaptcha-delivery\\.com\\/interstitial\\//i.test(frames)) return ${JSON.stringify(DEVICE_CHECK)};
   if (/recaptcha|hcaptcha|arkoselabs|funcaptcha|captcha/i.test(frames)) return "a CAPTCHA";
   // Cloudflare's interstitial (Famous Footwear's "Performing security verification ... Verify
   // you are human") keeps its checkbox frame in a closed shadow root, so it is known by its page.
@@ -88,8 +97,22 @@ export function blockerShowing(cdp: Cdp, blockers: readonly SiteBlocker[] = []):
  * with the submit (ctx.captchaAtSubmit). Returns whether it handed off.
  */
 export async function handOffIfBlocked(ctx: AdapterContext, blockers: readonly SiteBlocker[] = []): Promise<boolean> {
-  const blocker = await blockerShowing(ctx.cdp, blockers);
+  let blocker = await blockerShowing(ctx.cdp, blockers);
+  // A device check usually clears itself within seconds, reloading the page, which can then show
+  // the site or a CAPTCHA: what is left once it has gone is handed off, or the check if it stays.
+  const deadline = Date.now() + 15_000;
+  if (blocker === DEVICE_CHECK) ctx.log("The site is checking the browser, waiting for it to finish");
+  while (blocker === DEVICE_CHECK && Date.now() < deadline) {
+    await ctx.cdp.sleep(500);
+    blocker = await blockerShowing(ctx.cdp, blockers).catch((err) => {
+      // Read again once the reload has replaced the page.
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      return DEVICE_CHECK;
+    });
+  }
   if (!blocker || (blocker === "a CAPTCHA" && ctx.captchaAtSubmit)) return false;
-  await ctx.handOff(`The site is asking for ${blocker}. Complete it in the panel, then click Continue in the sidebar.`);
+  await ctx.handOff(blocker === DEVICE_CHECK
+    ? "The site's check of the browser hasn't finished. Wait for the site in the panel, doing anything it asks, then click Continue in the sidebar."
+    : `The site is asking for ${blocker}. Complete it in the panel, then click Continue in the sidebar.`);
   return true;
 }
