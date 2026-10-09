@@ -1,4 +1,4 @@
-import { clickButton, fillSteps } from "../adapters/stepFiller";
+import { clickButton, fillSteps, scanPage } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
 /** The create-account dialog, over the home page. */
@@ -16,7 +16,8 @@ const FORM = '[role="dialog"]:has(form)';
  * call a code, but only for that known account, so a new number gets no code before the account
  * is created. Creating the account also joins the Advance Rewards loyalty program, by the
  * dialog's own wording. The page runs an invisible reCAPTCHA Enterprise; a challenge that shows
- * goes to the user.
+ * goes to the user. A browser already signed in gets "Hello <name>" and "My Account" in that menu
+ * instead of "Create Account": an account made before this run.
  */
 export default {
   kind: "signup",
@@ -26,6 +27,15 @@ export default {
   allowedDomains: ["advanceautoparts.com"],
   async fill(ctx) {
     await clickButton(ctx.cdp, /^(sign in|open hamburger menu)$/i, 30_000);
+    // The menu draws one or the other.
+    for (const deadline = Date.now() + 15_000; Date.now() < deadline; await ctx.cdp.sleep(500)) {
+      const { buttons } = await scanPage(ctx.cdp);
+      if (buttons.some((b) => /^create account$/i.test(b.text))) break;
+      if (buttons.some((b) => /^my account$/i.test(b.text))) {
+        ctx.log("Already signed in to Advance Auto Parts, so there is nothing to create");
+        return "existing-account";
+      }
+    }
     await clickButton(ctx.cdp, /^create account$/i);
     await ctx.cdp.waitFor(`${FORM} input[name="phone"]`, 15_000);
     return fillSteps(ctx, {
