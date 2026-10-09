@@ -18,7 +18,7 @@ workers can add sites in parallel without merge conflicts.
 |---|---|
 | `src/main/sites/<id>.ts` | One site. The file name is the adapter id, in kebab-case. |
 | `src/main/sites/families/<family>.ts` | Code shared by brands that run one account system or one application (e.g. `urbn.ts`, `anf-join.ts`). Never treated as a site. |
-| `src/main/adapters/kit/` | Engine-owned helpers for sites: cookie banners, pop-ups, links, email-first pages. |
+| `src/main/adapters/kit/` | Engine-owned helpers for sites (see [Kit helpers](#kit-helpers)): cookie banners, pop-ups, links, email-first pages. |
 | `src/main/adapters/` | The engine: `stepFiller.ts`, `questions.ts`, `guards.ts`, `types.ts`. |
 | `src/main/sites.generated.ts` | The registry, written by `scripts/sites.mjs`. Gitignored; never edit it. |
 
@@ -44,8 +44,8 @@ task, in `kit/`.
 
 ### When a site needs something the engine can't do
 
-1. Work around it inside the site file if you can: a constant, a small local helper, a click
-   before `fillSteps`.
+1. Work around it inside the site file if you can: one of the site's own rules in `fillSteps`
+   (see [Site rules](#site-rules)), a constant, a small local helper, a click before `fillSteps`.
 2. Otherwise write a one-line engine request in your report, with the field's exact wording or
    the page evidence (control type, options, button text).
 3. If the site can't work without it, report the site as `needs-engine` and move on.
@@ -59,10 +59,110 @@ second site needs it. At that point an engine task moves it into the global tabl
 deletes the local copies. Don't copy another site's helper into your file; ask for the
 promotion.
 
+## Site rules
+
+`fillSteps(ctx, rules)` takes four optional rules of the site's own, for what the global tables
+don't cover. They are declared, with their full contracts, on `StepRules` in
+`src/main/adapters/stepFiller.ts`. Each stays in the site file until a second site needs it
+(the promotion rule above).
+
+| Rule | For | Instead of editing |
+|---|---|---|
+| `questions: SiteQuestion[]` | Fields the global questions don't recognise or answer wrongly, checked before them. | `QUESTIONS` in `questions.ts` |
+| `existingAccount: RegExp` | A sign-up's own wording for "this email already has an account". | `EXISTING_ACCOUNT*` in `stepFiller.ts` |
+| `blockers: SiteBlocker[]` | A site's own code box or bot check, handed to the user. | `BLOCKER_PROBE` in `guards.ts` |
+| `beforePage(ctx, scan)` | Actions at the start of every step, e.g. closing a pop-up that comes back. | special cases in `fillPage` |
+
+```ts
+import { text, type SiteQuestion } from "../adapters/questions";
+import { fillSteps } from "../adapters/stepFiller";
+import { clickIfShown } from "../adapters/kit/popups";
+
+/** Example asks for first and last name in one box, and which store is nearest. */
+const QUESTIONS: SiteQuestion[] = [
+  { id: "yourName", ask: [/^your name\b/], controls: ["text"], answer: (p) => text(`${p.firstName} ${p.lastName}`) },
+  { id: "nearestStore", ask: [/nearest store/], controls: ["select"], answer: () => null }, // the user picks
+];
+
+// In the adapter's fill(ctx):
+return fillSteps(ctx, {
+  next: /^continue$/i,
+  submit: /^create account$/i,
+  signUp: true,
+  questions: QUESTIONS,
+  existingAccount: /\bfound an online account with this e-?mail\b/i,
+  blockers: [{ text: /enter the 6 digit code/i, what: "the code it emailed you" }],
+  // A pop-up that comes back on every step.
+  beforePage: async ({ cdp }) => {
+    await clickIfShown(cdp, "[data-close-offer]", 1000);
+  },
+});
+```
+
+- A question's `answer(profile, field)` returns `text(...)`, `choice(pattern)`, `check()`,
+  `leave()` (leave the field as the site has it), or `null` for a known question the profile
+  can't answer, which a required field hands to the user. Reusing a global question's id gets
+  that question's handling: a sign-up's `termsAgreement` is ticked.
+- A blocker shows by its `text` on the page or its `selector` (an input counts while empty). Match
+  something that goes away once the user is done, or the run asks again on the next step.
+- `beforePage` runs before the page is judged, also on pages that turn out to be a sign-in or a
+  results page, and again after a hand-off: check `scan` before typing anything, and make it safe
+  to run twice.
+
+## Kit helpers
+
+From `src/main/adapters/kit/`, for what happens before or around `fillSteps`:
+
+| Helper | Does |
+|---|---|
+| `clickLink(cdp, text)` (`links.ts`) | Clicks the visible link whose text, aria-label or title matches, e.g. `/^create an account$/i`. `clickButton` from `stepFiller.ts` is its counterpart for buttons. |
+| `declineCookies(cdp, banner?)` (`cookieBanner.ts`) | Answers a cookie banner with the choice that shares the least, if it shows: by default its reject button, else its settings and their confirm button. `{ reject }` or `{ settings, confirm }` give the banner's own wording instead; `{ oneTrust: true }` answers a OneTrust banner by its ids. |
+| `clickIfShown(cdp, selector)` (`popups.ts`) | Clicks a pop-up's close button if one shows. |
+| `closeOfferPopup(ctx)` (`overlays.ts`) | Closes Attentive's text-offers pop-up. |
+| `enterEmail(ctx, page)` (`emailFirst.ts`) | Answers an email-first page shared by sign-in and sign-up, telling a new email from a known one. |
+| `submitEmailStep(ctx, box, button)` (`signupSteps.ts`) | Types the email into an email-first box and sends it on, once. |
+
+## Exploring a site
+
+Two tools replace scratch explore adapters, which are never registered or committed.
+
+**`--explore`** opens a site's start page, takes the steps you give it, and writes what every page
+showed: its fields as the filler reads them, buttons, links and frames, with labels redacted and
+no values. It only loads pages and clicks links and buttons; it never types into or fills a
+field.
+
+```
+node build.mjs
+npx electron . --isolated --explore <id or https:// address> \
+  [--steps "link:^sign in$;;button:^create an account$;;goto:https://..."] \
+  [--domains example.com,example-id.com] [--out /tmp/<id>-explore.json]
+```
+
+- The target is a registered site id or an `https://` address. The panel stays within the site's
+  `allowedDomains`, or for an address its domain, unless `--domains` names others.
+- Steps are separated by `;;`: `link:<pattern>` and `button:<pattern>` click by text (patterns
+  are case-insensitive), `goto:<url>` opens an address.
+- Each page prints one `EXPLORE` line; the dump's path is on the `EXPLORE DUMP` line (by default
+  under the run's storage folder, `explore/`). A step that fails is recorded with the page it
+  failed on, and the next step is tried. The exit code is 1 if any step or the run failed.
+
+**`scripts/plan-fields.mjs`** runs the question planner over a dump's fields with the test
+profile (`test/profile.ts`) and lists, page by page, which fields a run would answer (and with
+what), which it would leave, and which would go to the user. It is the build-phase signal that
+stands in for a live fill.
+
+```
+node scripts/plan-fields.mjs /tmp/<id>-explore.json [--signup]
+```
+
+A sign-up site's dump (or `--signup`) is planned as a sign-up. The site's own `questions` aren't
+in the dump, so a field only they answer shows as going to the user.
+
 ## How to add a site
 
 1. Find the site's real start page: the create-account page (sign-up) or the soft-pull start
-   page (prequalification).
+   page (prequalification). `--explore` an address and `plan-fields` its dump (see
+   [Exploring a site](#exploring-a-site)) to see what the filler would do there.
 2. Create `src/main/sites/<id>.ts`. Sign-up ids end in `-signup`, e.g. `home-depot-signup.ts`.
    The default export is the adapter, checked with `satisfies`:
 
@@ -98,10 +198,11 @@ promotion.
 
    `npx electron . --list-sites` then shows the new id.
 4. Live runs only when your task allows them. Each runs in its own fresh storage with a copy of
-   the saved profile, capped at about 9 minutes:
+   the saved profile, and stops itself at its time limit, 540 s unless `--time-limit <s>` says
+   otherwise (the same holds for `--explore`):
 
    ```
-   node build.mjs && perl -e 'alarm 540; exec @ARGV' npx electron . --isolated --test-run <id> > /tmp/<id>-run.log 2>&1
+   node build.mjs && npx electron . --isolated --test-run <id> > /tmp/<id>-run.log 2>&1
    ```
 
    The log's first line, `ISOLATED <dir>`, names the folder with that run's page shapes (labels
