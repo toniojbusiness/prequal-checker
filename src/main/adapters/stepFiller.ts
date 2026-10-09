@@ -1656,6 +1656,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         }
       }
       if (after.signature === scan.signature && after.buttons.some((b) => isSubmit(b, after))) {
+        // A site can look the email up only once the form is sent (Best Buy's "An account with this
+        // email already exists." over its form).
+        if (saysAccountExists(after.text, EXISTING_ACCOUNT_REPLY)) {
+          ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
+          return "existing-account";
+        }
         // A username the site refuses only once it is sent (taken): what the site says about it.
         const refusals: string[] = [];
         for (const field of after.fields.filter((f) => planFor(f, ctx, rules).question === "username")) {
