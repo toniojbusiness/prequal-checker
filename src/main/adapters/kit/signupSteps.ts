@@ -22,3 +22,13 @@ export async function submitEmailStep(ctx: AdapterContext, box: RegExp, button: 
   await ctx.cdp.sleep(1500);
   await clickButton(ctx.cdp, button);
 }
+
+/**
+ * Waits for a box on screen whose name, id, label or aria-label `pattern` matches (/\bfirst/ for
+ * the first-name box), for sites whose form shows a moment after the page: by its wording, not
+ * an attribute the site renames (JetBlue's "fname", HP's "firstName").
+ */
+export async function waitForBox(ctx: AdapterContext, pattern: RegExp, timeoutMs = 30_000, what = "the form"): Promise<void> {
+  const re = `new RegExp(${JSON.stringify(pattern.source)}, ${JSON.stringify(pattern.flags)})`;
+  await ctx.cdp.waitUntil(`[...document.querySelectorAll("input")].some(el => el.getClientRects().length > 0 && ${re}.test([el.name, el.id, el.getAttribute("aria-label"), el.labels?.[0]?.innerText].join(" ")))`, timeoutMs, what);
+}
