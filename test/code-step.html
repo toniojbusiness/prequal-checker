@@ -1,0 +1,10 @@
+<!doctype html>
+<!-- A sign-up's emailed-code step that sends itself once the code is in, which signs the new
+     account in and opens its account page (e.l.f.'s, on Shopify's customer accounts), whose
+     footer has a newsletter box. -->
+<h1>Enter code</h1>
+<form action="account.html">
+  <label for="code">6-digit code</label><input id="code" name="code" autocomplete="one-time-code">
+  <button hidden>Submit</button>
+</form>
+<script>code.addEventListener("input", () => code.value.length === 6 && code.form.submit());</script>

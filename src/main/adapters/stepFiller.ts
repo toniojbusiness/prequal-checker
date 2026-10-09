@@ -99,8 +99,10 @@ export interface StepRules {
   /**
    * Sign-ups only: the address (origin and path) of the site's account pages, signed in, where its
    * sign-up page sends a browser already signed in (American Eagle's create page opens its
-   * account summary). A step there stops the run with "existing-account", before anything is
-   * filled: the account was made before this run.
+   * account summary). A step there stops the run before anything is filled: with
+   * "existing-account" where the run has done nothing yet, as the account was made before it; with
+   * "submitted" once it has moved the sign-up on or typed its emailed code, which signed the new
+   * account in (e.l.f.'s, on Shopify's accounts, after its code).
    */
   signedInAt?: RegExp;
   /** The site's own code boxes or bot checks, handed to the user like the global ones. */
@@ -1548,6 +1550,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
   const keepTicked = new Set<string>();
   /** How often the page was filled again for marketing boxes the site ticked again, and which page. */
   let refills = { page: 0, count: 0 };
+  /** Whether the run has clicked a button that moves the sign-up on (see StepRules.signedInAt). */
+  let movedOn = false;
   /** The saved passwords typed on this site: one it turned down isn't typed again. */
   const typedPasswords = new Set<PasswordVariant>([ctx.passwordVariant ?? "main"]);
   let passwordRetried = false;
@@ -1592,8 +1596,9 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     }
     if (rules.signUp && rules.signedInAt?.test(scan.url)) {
       ctx.recordPage?.({ page, url: scan.url, fields: [], buttons: scan.buttons.map((b) => redact(b.text)) });
-      ctx.log(`Page ${page}: the site shows its account, already signed in, so there is nothing to create`);
-      return "existing-account";
+      const made = movedOn || !!ctx.email?.typedAt;
+      ctx.log(made ? `Page ${page}: the site shows the new account, signed in` : `Page ${page}: the site shows its account, already signed in, so there is nothing to create`);
+      return made ? "submitted" : "existing-account";
     }
     // Before filling: a sign-in page would otherwise get the saved password typed into it.
     const signInShowing = rules.signUp && !!rules.existingAccountAt && (await isShown(ctx.cdp, rules.existingAccountAt));
@@ -1798,6 +1803,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       continue;
     }
     await clickPastCover(ctx, sel(advance.pqId));
+    movedOn = true;
     if (await waitForSettledPage(ctx.cdp, scan.signature, undefined, form)) {
       await waitForPreviousStepGone(ctx.cdp, scan, undefined, form);
       page++;

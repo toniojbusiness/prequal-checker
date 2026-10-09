@@ -1499,6 +1499,16 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate<string>(`JSON.stringify([...document.querySelectorAll("input, select")].map((el) => el.type === "checkbox" || el.type === "radio" ? el.checked : el.value))`), before);
   });
 
+  await check("counts a sign-up whose emailed code opens the new account, signed in, as sent, filling nothing there (e.l.f.)", async () => {
+    await cdp.goto(pathToFileURL(path.join(__dirname, "..", "test", "code-step.html")).href);
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, read: async () => ({ found: "482913" }) };
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, email, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, { ...RULES, next: /^continue$/i, submit: /^create account$/i, signUp: true, signedInAt: /\/test\/account\.html$/ }), "submitted");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.newsTouched"), false);
+  });
+
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`
       <label for="st">State</label><select id="st" name="state" required><option value="">Select one</option></select>
