@@ -75,8 +75,9 @@ export interface StepRules {
   /**
    * Sign-ups only: the site's own wording for "this email already has an account" (e.g. "found
    * an online account with this email"), read where the global wording is: on a page without a
-   * Next or create button, and in the site's reply to a Next click that didn't move on. The run
-   * then stops with "existing-account".
+   * Next or create button, in the site's reply to a Next click that didn't move on, and on the
+   * final step once it is filled (a lookup as the email is typed). The run then stops with
+   * "existing-account".
    */
   existingAccount?: RegExp;
   /** The site's own code boxes or bot checks, handed to the user like the global ones. */
@@ -107,10 +108,11 @@ export const DEFAULT_RESULTS_PAGE = /congratulations|(?<!\bif )you(['’]| a)re 
 const EXISTING_ACCOUNT = /\bsign in to your account\b|\bwelcome back\b|\bchoose (a |your )?sign-?in method\b|\baccount (with (this|that) e-?mail( address)? )?already exists\b|\be-?mail( address)? is already (registered|in use|taken)\b|\balready (have|has) an? (\w+ )?account with (this|that)\b/i;
 
 /**
- * Sign-ups only: the site's reply to a Next click that says the email has an account already
- * (Urban Outfitters: "Looks like you already have an account!", Free People: "It looks like you
- * already have an account with us!"). Never the "Already have an account?" link of a create form,
- * nor the "Sign in to your account" one some show beside it.
+ * Sign-ups only: the site's reply to a Next click, or to the email typed into its final step,
+ * that says the email has an account already (Urban Outfitters: "Looks like you already have an
+ * account!", Free People: "It looks like you already have an account with us!", PetSmart: "An
+ * account already exists with this email address."). Never the "Already have an account?" link
+ * of a create form, nor the "Sign in to your account" one some show beside it.
  */
 const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) e-?mail( address)? )?already exists\b|\be-?mail( address)? (is )?already (registered|in use|taken)\b|\bthat e-?mail( address)? is already in use\b|\balready (been )?registered with (another|an) account\b|\bfound an online account with this e-?mail\b|\balready associated with (another|an) (online )?account\b/i;
 
@@ -1290,6 +1292,13 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     ctx.log(`Page ${page}: filled ${filled} of ${recognised} recognised question${recognised === 1 ? "" : "s"}`);
 
     if (final && rules.signUp) {
+      // A site can look the email up as it is typed and answer on the create page itself
+      // (PetSmart's "An account already exists with this email address." under its box), where
+      // the create button still shows. Read once the page is filled, before anything is handed off.
+      if (saysAccountExists(scan.text, EXISTING_ACCOUNT_REPLY)) {
+        ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
+        return "existing-account";
+      }
       // Only what the site requires goes to the user; optional consents stay as they are.
       if (unknown.length) {
         await handOff(`Please fill: ${listed(unknown)} Then click Continue in the sidebar.`);
