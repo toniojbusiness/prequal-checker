@@ -190,6 +190,7 @@ button {
 .primary,
 .secondary {
   height: 30px;
+  white-space: nowrap;
   padding: 0 14px;
   border-radius: 7px;
   font-weight: 550;
@@ -419,7 +420,26 @@ fieldset.field legend {
   color: var(--muted);
 }
 
-/* Gmail */
+/* Gmail: once connected, one row (folded) until Manage opens it */
+
+#gmail-card.folded .card-head {
+  margin-bottom: 0;
+}
+
+.gmail-account {
+  flex: 1;
+  min-width: 0;
+  margin: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--muted);
+}
+
+.gmail-account + .pill {
+  flex: none;
+}
 
 .gmail-body {
   display: grid;
@@ -463,11 +483,101 @@ fieldset.field legend {
   gap: 8px;
 }
 
-.handoff-site {
-  font-weight: 650;
+/* Sites */
+
+/* The tabs, filter and chips stay at the top of the sidebar as the list scrolls under them. */
+.sites-bar {
+  position: sticky;
+  top: -20px;
+  z-index: 1;
+  margin: 0 -14px;
+  padding: 0 14px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
 }
 
-/* Sites */
+.keys {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: help;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 16px;
+  padding: 0 3px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 15px;
+  text-align: center;
+  color: var(--text);
+}
+
+/* What the list shows, by where each site stands: a count over each name. */
+/* Each as wide as its name needs, and the rest of the row shared out. */
+.chips {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: auto;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.chip {
+  display: grid;
+  justify-items: center;
+  gap: 0;
+  min-width: 0;
+  padding: 3px 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.chip:hover {
+  background: var(--bg);
+}
+
+.chip-count {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.chip-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 550;
+}
+
+.chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chip[aria-pressed="true"] .chip-count {
+  color: var(--accent);
+}
+
+.chip:focus-visible,
+.tab:focus-visible,
+.link:focus-visible,
+.primary:focus-visible,
+.secondary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
 
 .tabs {
   display: grid;
@@ -525,38 +635,93 @@ fieldset.field legend {
   border-color: var(--accent);
 }
 
+/* One scroll for the whole sidebar: the list grows, with no box of its own to scroll. */
 .sites {
   list-style: none;
-  margin: 0;
+  margin: 0 -6px;
   padding: 0;
-  display: grid;
-  gap: 2px;
-  max-height: 360px;
-  overflow-y: auto;
+  scroll-margin-top: 140px;
 }
 
 .sites-empty {
-  padding: 8px 0 2px;
+  padding: 10px 0 2px;
   color: var(--muted);
 }
 
+/* Columns line up from row to row: the name, then the state and when, then the button. */
 .site {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: minmax(0, 1fr) 104px 54px;
   align-items: center;
-  gap: 10px;
-  padding: 6px 0;
+  column-gap: 8px;
+  padding: 7px 6px;
+  /* Clear of the sticky bar above when focus moves to a row under it. */
+  scroll-margin-top: 150px;
 }
 
 .site + .site {
   border-top: 1px solid var(--border);
-  padding-top: 8px;
+}
+
+.site:focus {
+  outline: none;
+}
+
+.site:focus-visible {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+
+.site-main {
+  display: grid;
+  min-width: 0;
+}
+
+.site-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.site-state {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.site-state .pill {
+  max-width: 100%;
+  padding: 2px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.site-when {
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.site-when:empty {
+  display: none;
+}
+
+.site .run {
+  width: 100%;
+  height: 28px;
+  padding: 0;
 }
 
 /* A row whose run waits on the user: its controls on a line of their own below. */
 .site.waiting {
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) 104px;
   row-gap: 8px;
+  background: var(--banner-bg);
 }
 
 .site-actions {
@@ -654,9 +819,25 @@ fieldset.field legend {
   color: var(--muted);
 }
 
+.yolo-details {
+  margin-top: 8px;
+}
+
+.yolo-details summary {
+  width: fit-content;
+  color: var(--accent);
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.yolo-details summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
 .yolo-sites {
-  max-height: 360px;
-  overflow-y: auto;
+  margin-top: 4px;
 }
 
 .yolo-wait {
@@ -810,24 +991,287 @@ fieldset.field legend {
   color: var(--muted);
 }
 
-/* Stage (the site panel is a native view laid over this area) */
+/* Stage: the site panel is a native view laid over it, below the header strip */
 
 .stage {
   display: grid;
-  place-items: center;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  overflow: hidden;
 }
 
-.empty {
-  max-width: 300px;
-  text-align: center;
+.panel-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 16px;
+  row-gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
 }
 
-.empty-title {
+.panel-site {
+  min-width: 0;
+}
+
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.panel-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.panel-title .pill {
+  flex: none;
+}
+
+.panel-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.panel-actions .link {
+  margin-right: 4px;
+  white-space: nowrap;
+}
+
+.secondary.danger {
+  color: var(--danger);
+}
+
+/* The run's latest line; while it waits on the user, all of what it asks. */
+.panel-message {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.panel-message.asks {
+  padding: 8px 12px;
+  border: 1px solid var(--banner-border);
+  border-radius: 8px;
+  background: var(--banner-bg);
+  color: var(--text);
+  white-space: normal;
+}
+
+/* Overview, in the panel's place while no site page shows */
+
+.overview {
+  grid-row: 1 / -1;
+  overflow-y: auto;
+  padding: 32px 40px 40px;
+}
+
+.overview > * {
+  max-width: 880px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.ov-title h1 {
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.ov-title p {
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+.ov-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 20px;
+  padding: 12px 14px;
+  border: 1px solid var(--banner-border);
+  border-radius: var(--radius);
+  background: var(--banner-bg);
+}
+
+.ov-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.ov-section {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.ov-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.ov-head h2 {
   font-size: 15px;
+  font-weight: 650;
+}
+
+.ov-total {
+  color: var(--muted);
+}
+
+.ov-hero {
+  color: var(--muted);
+}
+
+.ov-hero strong {
+  margin-right: 2px;
+  font-size: 32px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+/* Each part a status color, 2px of surface between them, labelled in the legend below. */
+.ov-bar {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+}
+
+.ov-part {
+  min-width: 4px;
+  border-radius: 3px;
+}
+
+:is(.ov-part, .ov-swatch).done {
+  --part: var(--success-text);
+}
+
+:is(.ov-part, .ov-swatch).needs {
+  --part: var(--warn-text);
+}
+
+:is(.ov-part, .ov-swatch).failed {
+  --part: var(--danger);
+}
+
+:is(.ov-part, .ov-swatch).other {
+  --part: var(--muted);
+}
+
+:is(.ov-part, .ov-swatch).not-run {
+  --part: var(--neutral-soft);
+}
+
+.ov-part,
+.ov-swatch {
+  background: var(--part);
+}
+
+.ov-legend {
+  list-style: none;
+  margin: 0 -6px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 12px;
+}
+
+.ov-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+}
+
+button.ov-row:hover {
+  background: var(--bg);
+}
+
+button.ov-row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+}
+
+.ov-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+/* The track's color is too faint to read alone: an outline marks it. */
+.ov-swatch.not-run {
+  box-shadow: inset 0 0 0 1px var(--scrollbar);
+}
+
+.ov-count {
+  margin-left: auto;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-needs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.ov-yolo {
+  color: var(--muted);
+}
+
+.ov-yolo strong {
+  color: var(--text);
   font-weight: 600;
 }
 
-.empty-body {
-  margin-top: 4px;
+.ov-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ov-keys {
+  margin-top: 24px;
+  text-align: center;
+  font-size: 12px;
   color: var(--muted);
 }

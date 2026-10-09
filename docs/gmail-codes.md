@@ -49,7 +49,8 @@ to your mail. Setting it up takes about ten minutes, once.
 2. Click **Connect**. Google's sign-in opens in your browser. Choose your Gmail account.
 3. Google warns that it "hasn't verified this app": that is your own app in testing mode. Click
    **Continue**, allow **View your email messages and settings**, and continue.
-4. The browser says you can close the tab, and the card shows **Connected** with your address.
+4. The browser says you can close the tab, and the card folds to one row: your address and
+   **Connected**. **Manage** opens it again, for **Edit client** and **Disconnect**.
 
 **Disconnect** revokes the app's access with Google and forgets it; the client stays saved, so
 connecting again is one click. You can also remove the access at

@@ -30,33 +30,29 @@
       <section class="card" id="gmail-card">
         <div class="card-head">
           <h2>Gmail codes</h2>
+          <span class="gmail-account" id="gmail-account" hidden></span>
           <span class="pill" id="gmail-state">Not connected</span>
+          <button class="link" id="gmail-manage" type="button" hidden aria-expanded="false" aria-controls="gmail-body">Manage</button>
         </div>
         <div id="gmail-body" class="gmail-body"></div>
       </section>
 
-      <section class="banner" id="handoff" hidden>
-        <p class="handoff-site" id="handoff-site"></p>
-        <p id="handoff-message"></p>
-        <div class="banner-actions">
-          <button class="secondary" id="handoff-reload" type="button" title="Loads the site's page in the panel again, for a check or page that got stuck">Reload</button>
-          <button class="secondary" id="handoff-skip" type="button">Skip</button>
-          <button class="primary" id="handoff-continue" type="button" title="Continues the run once you've done what it asks in the panel">Continue</button>
-        </div>
-      </section>
-
-      <section class="card">
+      <section class="card sites-card" id="sites-card">
         <div class="card-head">
           <h2>Sites</h2>
-          <button class="link danger" id="stop" type="button" hidden>Stop now</button>
+          <p class="keys" id="keys" aria-hidden="true"></p>
         </div>
-        <div class="tabs" role="tablist" aria-label="Kind of site">
-          <button class="tab" id="tab-prequal" type="button" role="tab" aria-selected="true" aria-controls="sites">Prequalification</button>
-          <button class="tab" id="tab-signup" type="button" role="tab" aria-selected="false" aria-controls="sites">Sign-ups</button>
-        </div>
-        <div class="site-tools">
-          <input class="filter" id="site-filter" type="search" placeholder="Filter sites" aria-label="Filter sites" autocomplete="off" />
-          <button class="secondary yolo" id="yolo" type="button">YOLO</button>
+        <!-- Stays at the top of the sidebar as the list scrolls under it. -->
+        <div class="sites-bar">
+          <div class="tabs" role="tablist" aria-label="Kind of site">
+            <button class="tab" id="tab-prequal" type="button" role="tab" aria-selected="true" aria-controls="sites">Prequalification</button>
+            <button class="tab" id="tab-signup" type="button" role="tab" aria-selected="false" aria-controls="sites">Sign-ups</button>
+          </div>
+          <div class="site-tools">
+            <input class="filter" id="site-filter" type="search" placeholder="Filter sites" aria-label="Filter sites" aria-keyshortcuts="Meta+F Control+F" autocomplete="off" />
+            <button class="secondary yolo" id="yolo" type="button">YOLO</button>
+          </div>
+          <div class="chips" id="chips" role="group" aria-label="Show sites"></div>
         </div>
         <p class="sites-note" id="sites-note" hidden>Add your profile to run sites.</p>
         <div class="banner confirm" id="yolo-confirm" hidden>
@@ -70,7 +66,8 @@
             <button class="primary" id="yolo-go" type="button">Start</button>
           </div>
         </div>
-        <ul id="sites" class="sites" role="tabpanel"></ul>
+        <ul id="sites" class="sites" role="tabpanel" aria-label="Sites"></ul>
+        <p class="sites-empty" id="sites-empty" hidden></p>
       </section>
 
       <section class="card" id="needs-card" hidden>
@@ -101,7 +98,10 @@
             <button class="secondary" id="yolo-wait-end" type="button" title="Starts the next site now">Go on now</button>
           </div>
         </div>
-        <div id="yolo-sites" class="yolo-sites"></div>
+        <details class="yolo-details" id="yolo-details">
+          <summary id="yolo-details-summary">Every site in it</summary>
+          <div id="yolo-sites" class="yolo-sites"></div>
+        </details>
       </section>
 
       <section class="card log-card">
@@ -114,10 +114,23 @@
     </aside>
 
     <main class="stage">
-      <div class="empty">
-        <p class="empty-title">No site open</p>
-        <p class="empty-body">Run a site from the left and its page opens here. You can type into it at any time.</p>
-      </div>
+      <!-- Over the site panel, a native view laid out below it (main.ts sizes it from this strip's height). -->
+      <header class="panel-head" id="panel-head" hidden>
+        <div class="panel-site">
+          <p class="panel-title"><span class="panel-name" id="panel-name"></span><span class="pill" id="panel-state"></span></p>
+          <p class="panel-meta" id="panel-meta"></p>
+        </div>
+        <div class="panel-actions">
+          <button class="secondary" id="panel-reload" type="button" title="Loads the site's page in the panel again, for a check or page that got stuck" hidden>Reload</button>
+          <button class="secondary" id="panel-skip" type="button" hidden>Skip</button>
+          <button class="primary" id="panel-continue" type="button" aria-keyshortcuts="Meta+Enter Control+Enter" hidden>Continue</button>
+          <button class="link" id="panel-yolo-stop" type="button" hidden>Stop after this site</button>
+          <button class="secondary danger" id="stop" type="button" hidden>Stop now</button>
+          <button class="secondary" id="panel-close" type="button" title="Hides this page and shows the overview; Show page brings it back" hidden>Close</button>
+        </div>
+        <p class="panel-message" id="panel-message" hidden></p>
+      </header>
+      <div class="overview" id="overview"></div>
     </main>
 
     <script src="renderer.js"></script>

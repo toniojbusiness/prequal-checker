@@ -3,7 +3,7 @@ import { app, BrowserWindow, ipcMain, Menu, nativeTheme, Notification, WebConten
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { NEEDS, needOf, needsYou, SIDEBAR_WIDTH, type Need, type Profile, type ProfileInput, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { NEEDS, needOf, needsYou, SIDEBAR_WIDTH, type Need, type PanelStatus, type Profile, type ProfileInput, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { adapters, findAdapter, isAllowedUrl } from "./adapters";
 import { followEmailedLink, LINK_OPENED } from "./adapters/emailed";
 import { handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
@@ -96,6 +96,10 @@ let yoloDone: Promise<void> | null = null;
 let endYoloWait: (() => void) | null = null;
 /** The notification that a run needs the user, kept so its click still works (one collected loses it). */
 let notice: Notification | null = null;
+/** The site panel: the site whose page it holds, and whether it shows (see PanelStatus). */
+let panel: PanelStatus = { siteId: null, open: false };
+/** Where the panel starts down the stage, below the sidebar page's header strip over it (panel:top). */
+let panelTop = 56;
 
 function createWindow(): void {
   const saved = savedBounds();
@@ -144,11 +148,30 @@ function createWindow(): void {
   };
   contents.on("will-navigate", guard);
   contents.on("will-redirect", guard);
+  // The page takes the keyboard once it shows; the sidebar's shortcuts still work from it.
+  contents.on("before-input-event", (event, input) => {
+    if (input.type !== "keyDown" || !(process.platform === "darwin" ? input.meta : input.control)) return;
+    if (input.key === "Enter" && activeRun?.resume) {
+      event.preventDefault();
+      activeRun.resume("continue");
+    } else if (input.key.toLowerCase() === "f") {
+      event.preventDefault();
+      sidebar.webContents.focus();
+      sidebar.webContents.send("keys:find");
+    }
+  });
 }
 
 function layout(): void {
   const [width, height] = sidebar.getContentSize() as [number, number];
-  site.setBounds({ x: SIDEBAR_WIDTH, y: 0, width: width - SIDEBAR_WIDTH, height });
+  site.setBounds({ x: SIDEBAR_WIDTH, y: panelTop, width: width - SIDEBAR_WIDTH, height: Math.max(0, height - panelTop) });
+}
+
+/** Shows or hides the panel, holding this site's page, and tells the sidebar. */
+function setPanel(next: PanelStatus): void {
+  panel = next;
+  site.setVisible(next.open);
+  sidebar.webContents.send("panel:status", panel);
 }
 
 function sendStatus(siteId: string, state: RunState, message: string): void {
@@ -368,7 +391,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
   let wall: string | undefined;
   activeRun = run;
   currentAdapter = adapter;
-  site.setVisible(true);
+  setPanel({ siteId, open: true });
   const cdp = new Cdp(site.webContents, signal, (url) => isAllowedUrl(adapter, url));
   let result: RunResult = { state: "failed", message: "The run ended without a status" };
   const status = (state: RunState, message: string) => {
@@ -825,7 +848,7 @@ function registerIpc(): void {
   });
   ipcMain.handle("sites:list", (event) => {
     fromSidebar(event);
-    return adapters.map(({ id, name, kind }) => ({ id, name, kind: kind ?? "prequal" }));
+    return adapters.map(({ id, name, kind, startUrl }): SiteInfo => ({ id, name, kind: kind ?? "prequal", domain: domainOf(startUrl) }));
   });
   ipcMain.handle("sites:run", async (event, siteId: string) => {
     fromSidebar(event);
@@ -900,6 +923,25 @@ function registerIpc(): void {
     fromSidebar(event);
     const stored = await loadProfile();
     return stored ? ledger.records(stored.email) : {};
+  });
+  ipcMain.handle("panel:get", (event): PanelStatus => {
+    fromSidebar(event);
+    return panel;
+  });
+  ipcMain.on("panel:open", (event) => {
+    fromSidebar(event);
+    if (panel.siteId) setPanel({ ...panel, open: true });
+  });
+  // Not while a run fills the page, so the user sees what it does.
+  ipcMain.on("panel:close", (event) => {
+    fromSidebar(event);
+    if (!activeRun) setPanel({ ...panel, open: false });
+  });
+  ipcMain.on("panel:top", (event, top: unknown) => {
+    fromSidebar(event);
+    if (typeof top !== "number" || !Number.isFinite(top)) return;
+    panelTop = Math.round(Math.min(Math.max(top, 0), 240));
+    layout();
   });
   ipcMain.handle("theme:get", (event) => {
     fromSidebar(event);

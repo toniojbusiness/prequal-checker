@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, GmailStatus, RunStatus, SiteRecord, YoloRun } from "../shared/types";
+import type { Api, GmailStatus, PanelStatus, RunStatus, SiteRecord, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfile: () => ipcRenderer.invoke("profile:get"),
@@ -36,6 +36,16 @@ const api: Api = {
   disconnectGmail: () => ipcRenderer.invoke("gmail:disconnect"),
   onGmail: (callback) => {
     ipcRenderer.on("gmail:status", (_event, status: GmailStatus) => callback(status));
+  },
+  panel: () => ipcRenderer.invoke("panel:get"),
+  onPanel: (callback) => {
+    ipcRenderer.on("panel:status", (_event, panel: PanelStatus) => callback(panel));
+  },
+  openPanel: () => ipcRenderer.send("panel:open"),
+  closePanel: () => ipcRenderer.send("panel:close"),
+  setPanelTop: (top) => ipcRenderer.send("panel:top", top),
+  onFind: (callback) => {
+    ipcRenderer.on("keys:find", () => callback());
   },
   getTheme: () => ipcRenderer.invoke("theme:get"),
   setTheme: (theme) => ipcRenderer.invoke("theme:set", theme),

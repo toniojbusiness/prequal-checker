@@ -1,4 +1,4 @@
-import { JOB_CATEGORIES, NEEDS, needOf, needsYou, type Api, type Need, type ProfileInput, type ProfileView, type RunState, type RunStatus, type SavedAnswer, type SiteInfo, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { JOB_CATEGORIES, NEEDS, needOf, needsYou, type Api, type Need, type ProfileInput, type ProfileView, type RunState, type RunStatus, type PanelStatus, type SavedAnswer, type SiteInfo, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { initGmail } from "./gmail";
 
 declare global {
@@ -345,6 +345,8 @@ function cleanIpcError(err: unknown): string {
 let sites: SiteInfo[] = [];
 /** Each site's live run state, as main last sent it. */
 const states = new Map<string, RunState>();
+/** Each site's last status message this session, as main last sent it. */
+const messages = new Map<string, string>();
 /** Each site's last outcome for the profile's email, from main's ledger. */
 let records = new Map<string, SiteRecord>();
 let kind: SiteInfo["kind"] = "prequal";
@@ -355,7 +357,7 @@ async function loadLedger(): Promise<void> {
 }
 
 /** A site's pill: its run going on, or else its last outcome, which survives a restart. */
-function siteState(id: string): { state: RunState; className: string; label: string; title: string } {
+function siteState(id: string): { state: RunState; className: string; label: string; title: string; at?: string } {
   const live = states.get(id);
   const record = live === "running" || live === "needs-user" ? undefined : records.get(id);
   if (!record) {
@@ -372,7 +374,45 @@ function siteState(id: string): { state: RunState; className: string; label: str
     className: hasAccount || filled ? "submitted" : needed ? "parked" : record.state,
     label: hasAccount ? "Has account" : filled ? "Done" : needed ? STATE_LABELS.parked : STATE_LABELS[record.state],
     title: `Last run ${timeOf(record.at)}: ${record.reason}`,
+    at: record.at,
   };
+}
+
+/**
+ * Where a site stands, for the filter chips and the overview. A site's run going on leaves it
+ * where its last run did, so its row stays put; "other" is a run stopped part way.
+ */
+type Standing = "not-run" | "needs" | "failed" | "done" | "other";
+type Chip = "all" | Exclude<Standing, "other">;
+
+const CHIPS: Array<[Chip, string]> = [["all", "All"], ["not-run", "Not run"], ["needs", "Needs you"], ["failed", "Failed"], ["done", "Done"]];
+let chip: Chip = "all";
+
+const LIVE_STANDING: Partial<Record<RunState, Standing>> = { parked: "needs", failed: "failed", "ready-to-submit": "done", results: "done", submitted: "done" };
+
+function standingOf(id: string): Standing {
+  const live = states.get(id);
+  if (live === "needs-user") return "needs";
+  const record = records.get(id);
+  if (!record) return (live && LIVE_STANDING[live]) || (!live || live === "idle" || live === "running" ? "not-run" : "other");
+  if (record.done || record.account) return "done";
+  if (needsYou(record)) return "needs";
+  return record.state === "failed" ? "failed" : "other";
+}
+
+/** How many of these sites stand where. */
+function standings(list: SiteInfo[]): Record<Standing, number> {
+  const counts: Record<Standing, number> = { "not-run": 0, needs: 0, failed: 0, done: 0, other: 0 };
+  for (const site of list) counts[standingOf(site.id)]++;
+  return counts;
+}
+
+/** A name's lead brand, and its other brands or a note, for a second line: "MyDisney" and "Disney Cruise Line, Disneyland, ...". */
+function nameParts(name: string): [string, string] {
+  const bracket = /^(.+?) \((.+)\)$/.exec(name);
+  if (bracket) return [bracket[1]!, bracket[2]!];
+  const comma = name.indexOf(", ");
+  return comma > 0 ? [name.slice(0, comma), name.slice(comma + 2)] : [name, ""];
 }
 
 function isBusy(): boolean {
@@ -385,6 +425,113 @@ function whyNotRun(busy: boolean): string {
   return busy ? "A site is running. Wait for it to end, or stop it." : "";
 }
 
+/** The data-focus key of a focused element that was rebuilt greyed out (a run started), to get focus back once it isn't. */
+let pendingFocus: string | null = null;
+
+/**
+ * Renders the dynamic part of the page, keeping keyboard focus where it was: an element rebuilt
+ * with the same data-focus key gets it back, so a status update never drops it.
+ */
+function keepFocus(render: () => void): void {
+  const active = document.activeElement as HTMLElement | null;
+  const key = active && active !== document.body ? active.dataset.focus : pendingFocus;
+  render();
+  if (!key || (document.activeElement && document.activeElement !== document.body)) return;
+  const again = document.querySelector<HTMLButtonElement>(`[data-focus="${CSS.escape(key)}"]`);
+  if (again && !again.disabled) {
+    again.focus({ preventScroll: true });
+    pendingFocus = null;
+  } else {
+    pendingFocus = key;
+  }
+}
+
+/** A site's row in the list, made once and updated in place, so a status update never rebuilds it. */
+interface SiteRow {
+  li: HTMLLIElement;
+  pill: HTMLElement;
+  when: HTMLTimeElement;
+  run: HTMLButtonElement;
+  actions: HTMLElement;
+  skip: HTMLButtonElement;
+}
+
+const rows = new Map<string, SiteRow>();
+/** The row the list's Tab stop is on: the last one focused. */
+let currentRow: string | null = null;
+
+function rowOf(site: SiteInfo): SiteRow {
+  const made = rows.get(site.id);
+  if (made) return made;
+  const [lead, more] = nameParts(site.name);
+  const pill = h("span", { className: "pill" });
+  const when = h("time", { className: "site-when" });
+  // Out of the Tab order: the row takes the keys (Enter runs it), and a click still works.
+  const run = h("button", { className: "secondary run", type: "button", tabIndex: -1 });
+  // The row keeps the keyboard: the button is greyed out while the site runs, which drops focus.
+  run.addEventListener("click", () => {
+    li.focus({ preventScroll: true });
+    void runOne(site.id);
+  });
+  const { el: actions, skip } = handOffControls();
+  const li = h(
+    "li",
+    { className: "site", id: `site-${site.id}`, tabIndex: -1 },
+    h("div", { className: "site-main" }, h("span", { className: "site-name", textContent: lead, title: site.name }), h("span", { className: "site-sub", textContent: more || site.domain, title: more || site.domain })),
+    h("div", { className: "site-state" }, pill, when),
+    run,
+    actions,
+  );
+  li.dataset.id = site.id;
+  li.setAttribute("aria-label", site.name);
+  const row = { li, pill, when, run, actions, skip };
+  rows.set(site.id, row);
+  return row;
+}
+
+function updateRow(row: SiteRow, site: SiteInfo, why: string): void {
+  const { state, className, label, title, at } = siteState(site.id);
+  // The run waits on the user: its row carries Reload, Skip and Continue.
+  const waiting = state === "needs-user";
+  row.li.classList.toggle("waiting", waiting);
+  row.pill.className = `pill ${className}`;
+  row.pill.textContent = label;
+  row.pill.title = title;
+  row.when.textContent = at ? whenOf(at) : "";
+  row.when.dateTime = at ?? "";
+  row.when.title = at ? `Last run ${timeOf(at)}` : "";
+  row.run.hidden = waiting;
+  // The pill says where it stands, so the button needs only the one word.
+  row.run.textContent = "Run";
+  row.run.disabled = !!why;
+  row.run.title = state === "running" ? "This site is running" : why || (state === "idle" ? `Run ${site.name}` : `Run ${site.name} again`);
+  row.actions.hidden = !waiting;
+  row.skip.title = skipTitle();
+}
+
+/** The current section's sites the filter text matches, by name or domain. */
+function filtered(): SiteInfo[] {
+  const text = ($("site-filter") as HTMLInputElement).value.trim().toLowerCase();
+  return sites.filter((s) => s.kind === kind && (s.name.toLowerCase().includes(text) || s.domain.includes(text)));
+}
+
+function renderChips(list: SiteInfo[]): void {
+  const counts = standings(list);
+  for (const [value] of CHIPS) {
+    const button = document.querySelector<HTMLButtonElement>(`#chips [data-chip="${value}"]`)!;
+    button.setAttribute("aria-pressed", String(value === chip));
+    button.querySelector(".chip-count")!.textContent = String(value === "all" ? list.length : counts[value]);
+  }
+}
+
+const EMPTY_CHIP: Record<Chip, string> = {
+  all: "No sites match.",
+  "not-run": "Every site here has been run.",
+  needs: "No sites here need you.",
+  failed: "No sites here failed.",
+  done: "No sites here are done yet.",
+};
+
 function renderSites(): void {
   const busy = isBusy();
   const why = whyNotRun(busy);
@@ -392,6 +539,7 @@ function renderSites(): void {
     const count = sites.filter((s) => s.kind === tab).length;
     const button = $(`tab-${tab}`);
     button.setAttribute("aria-selected", String(tab === kind));
+    button.tabIndex = tab === kind ? 0 : -1;
     button.replaceChildren(tab === "prequal" ? "Prequalification" : "Sign-ups", h("span", { className: "tab-count", textContent: String(count) }));
   }
   const yolo = $("yolo") as HTMLButtonElement;
@@ -400,27 +548,45 @@ function renderSites(): void {
   yolo.title = why || `Run all ${count} ${KIND_NAMES[kind]} one after another`;
   // Without a profile, the list says why every button is greyed out.
   $("sites-note").hidden = !!profile;
-  const filter = ($("site-filter") as HTMLInputElement).value.trim().toLowerCase();
-  const shown = sites.filter((s) => s.kind === kind && s.name.toLowerCase().includes(filter));
-  const empty = h("li", { className: "sites-empty", textContent: filter ? "No sites match." : "No sites yet." });
-  $("sites").replaceChildren(
-    ...(shown.length ? [] : [empty]),
-    ...shown.map((site) => {
-      const { state, className, label: pill, title } = siteState(site.id);
-      const name = h("span", { className: "site-name", textContent: site.name, title: site.name });
-      // The run waits on the user: its row carries the banner's controls.
-      if (state === "needs-user") return h("li", { className: "site waiting", id: `site-${site.id}` }, name, h("span", { className: `pill ${className}`, textContent: pill, title }), handOffControls());
-      const label = state === "running" ? "Running" : state === "idle" ? "Run" : "Run again";
-      const run = h("button", { className: "secondary", type: "button", textContent: label, disabled: !!why, title: state === "running" ? "This site is running" : why });
-      run.addEventListener("click", () => void runOne(site.id));
-      return h("li", { className: "site" }, name, h("span", { className: `pill ${className}`, textContent: pill, title }), run);
-    }),
-  );
-  const stop = $("stop");
-  stop.hidden = !busy;
-  stop.title = goingYolo() ? "Stops this site at once, and ends the YOLO run" : "Stops this site at once";
-  renderNeeds();
-  renderYolo();
+  const matching = filtered();
+  renderChips(matching);
+  const shown = matching.filter((s) => chip === "all" || standingOf(s.id) === chip);
+  const empty = $("sites-empty");
+  empty.hidden = !!shown.length;
+  empty.textContent = !sites.length ? "No sites yet." : ($("site-filter") as HTMLInputElement).value.trim() && !matching.length ? "No sites match." : EMPTY_CHIP[chip];
+
+  const list = $("sites");
+  const focused = document.activeElement?.closest<HTMLLIElement>("#sites .site") ?? null;
+  const focusedAt = focused ? [...list.children].indexOf(focused) : -1;
+  const wanted = shown.map((site) => {
+    const row = rowOf(site);
+    updateRow(row, site, why);
+    return row.li;
+  });
+  const keep = new Set<Element>(wanted);
+  for (const child of [...list.children]) if (!keep.has(child)) child.remove();
+  // Only rows out of place move, so the focused one stays in the page.
+  let before = list.firstElementChild;
+  for (const li of wanted) {
+    if (li === before) before = li.nextElementSibling;
+    else list.insertBefore(li, before);
+  }
+  // A focused row the chip no longer shows hands focus to the one now in its place.
+  if (focused && !focused.isConnected) {
+    const next = wanted[Math.min(focusedAt, wanted.length - 1)];
+    if (next) next.focus();
+    else $("site-filter").focus();
+  }
+  // One Tab stop in the list: the last row focused, or the first.
+  const stop = wanted.find((li) => li.dataset.id === currentRow) ?? wanted[0];
+  for (const li of wanted) li.tabIndex = li === stop ? 0 : -1;
+
+  keepFocus(() => {
+    renderNeeds();
+    renderYolo();
+    renderPanel();
+    renderOverview();
+  });
 }
 
 async function runOne(siteId: string): Promise<void> {
@@ -436,15 +602,15 @@ function skipTitle(): string {
   return goingYolo()?.attended ? "Sets this site aside under Needs you again, and goes on to the next" : "Ends this run, and sets the site aside under Needs you";
 }
 
-/** Reload, Skip and Continue, for a site row whose run waits on the user (the banner has its own). */
-function handOffControls(): HTMLElement {
+/** Reload, Skip and Continue, for a site row whose run waits on the user (the panel's header has its own). */
+function handOffControls(): { el: HTMLElement; skip: HTMLButtonElement } {
   const reload = h("button", { className: "secondary", type: "button", textContent: "Reload", title: "Loads the site's page in the panel again, for a check or page that got stuck" });
   const skip = h("button", { className: "secondary", type: "button", textContent: "Skip", title: skipTitle() });
-  const go = h("button", { className: "primary", type: "button", textContent: "Continue", title: "Continues the run once you've done what it asks in the panel" });
+  const go = h("button", { className: "primary", type: "button", textContent: "Continue", title: `Continues the run once you've done what it asks in the panel (${KEYS.mod}${KEYS.enter})` });
   reload.addEventListener("click", () => api.reload());
   skip.addEventListener("click", () => api.skip());
   go.addEventListener("click", () => api.resume());
-  return h("div", { className: "site-actions" }, reload, skip, go);
+  return { el: h("div", { className: "site-actions" }, reload, skip, go), skip };
 }
 
 // Needs you: the sites whose last run needs the user, grouped by what for
@@ -483,12 +649,14 @@ function renderNeeds(): void {
       // With one group, Go through all does the same.
       if (groups.length > 1) {
         const go = h("button", { className: "link", type: "button", textContent: "Go through", disabled: !!why, title: why || `Runs these ${list.length} again one at a time, each waiting for you` });
+        go.dataset.focus = `needs-go:${need}`;
         go.addEventListener("click", () => void confirmPass(need));
         head.append(go);
       }
       const rows = list.map((site) => {
         const reason = records.get(site.id)?.reason ?? "";
         const run = h("button", { className: "secondary", type: "button", textContent: "Run", disabled: !!why, title: why || "Runs it again, waiting for you where it needs you" });
+        run.dataset.focus = `needs-run:${site.id}`;
         run.addEventListener("click", () => void runOne(site.id));
         return h(
           "li",
@@ -665,6 +833,14 @@ function timeOf(iso: string): string {
   return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
 }
 
+/** "3:04 PM", or "Oct 8" on another day: a row's last run, short. */
+function whenOf(iso: string): string {
+  const date = new Date(iso);
+  return date.toDateString() === new Date().toDateString()
+    ? date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : date.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
 function durationOf(entry: YoloSite): string {
   if (!entry.startedAt || !entry.endedAt) return "";
   const seconds = Math.round((Date.parse(entry.endedAt) - Date.parse(entry.startedAt)) / 1000);
@@ -731,8 +907,259 @@ function renderYolo(): void {
     if (entry.reason || time) children.push(h("p", { className: "yolo-reason" }, ...(time ? [h("time", { textContent: time })] : []), entry.reason));
     return h("li", { className: "yolo-site" }, ...children);
   };
+  // Folded by default, as the site list shows each site's outcome too.
+  $("yolo-details-summary").textContent = `Every site in it · ${run.sites.length}`;
   // In queue order: the sites that need you are listed by what for under Needs you.
   $("yolo-sites").replaceChildren(h("ol", { className: "yolo-list" }, ...run.sites.map(row)));
+}
+
+// The site panel: a header strip over it while it shows, and the overview in its place when not
+
+let panel: PanelStatus = { siteId: null, open: false };
+
+/** Shows a section's list, and with `show` only its sites that stand there. */
+function showSites(next: SiteInfo["kind"], show: Chip = chip): void {
+  if (next !== kind) {
+    closeConfirm();
+    closePass();
+  }
+  kind = next;
+  chip = show;
+  renderSites();
+}
+
+/** The site, its state, what the run says, and what can be done about it: Continue where it waits, Stop while it runs. */
+function renderPanel(): void {
+  const head = $("panel-head");
+  const site = sites.find((s) => s.id === panel.siteId);
+  head.hidden = !panel.open || !site;
+  $("overview").hidden = !head.hidden;
+  if (!site) return;
+  const { state, className, label } = siteState(site.id);
+  const live = states.get(site.id);
+  const running = live === "running" || live === "needs-user";
+  const waiting = live === "needs-user";
+  $("panel-name").textContent = site.name;
+  $("panel-name").title = site.name;
+  const pill = $("panel-state");
+  pill.className = `pill ${className}`;
+  pill.textContent = label;
+  const yolo = goingYolo();
+  const at = yolo ? yolo.sites.findIndex((s) => s.id === site.id) : -1;
+  const place = yolo && at !== -1 ? `${yolo.attended ? "Needs you pass" : "YOLO"} · ${at + 1} of ${yolo.sites.length}` : "";
+  $("panel-meta").textContent = [site.domain, place].filter(Boolean).join(" · ");
+  for (const id of ["panel-reload", "panel-skip", "panel-continue"]) $(id).hidden = !waiting;
+  $("panel-skip").title = skipTitle();
+  $("panel-continue").title = `Continues the run once you've done what it asks in the panel (${KEYS.mod}${KEYS.enter})`;
+  const stopAfter = $("panel-yolo-stop") as HTMLButtonElement;
+  stopAfter.hidden = !yolo;
+  stopAfter.disabled = !!yolo?.stopping;
+  stopAfter.textContent = yolo?.stopping ? "Stopping after this site" : "Stop after this site";
+  stopAfter.title = yolo?.stopping ? "The YOLO run ends once this site's run does" : "Lets this site's run finish, then ends the YOLO run";
+  const stop = $("stop");
+  stop.hidden = !running;
+  stop.title = yolo ? "Stops this site at once, and ends the YOLO run" : "Stops this site at once";
+  $("panel-close").hidden = running;
+  // While it waits, what the run asks of the user; else its latest line, or how it last ended.
+  const message = $("panel-message");
+  const text = messages.get(site.id) ?? records.get(site.id)?.reason ?? "";
+  message.hidden = !text || state === "idle";
+  message.textContent = text;
+  message.title = text;
+  message.classList.toggle("asks", waiting);
+}
+
+/** A section's tile on the overview: where its sites stand, what needs the user, and its last YOLO run. */
+function overviewSection(section: SiteInfo["kind"], why: string): HTMLElement {
+  const list = sites.filter((s) => s.kind === section);
+  const counts = standings(list);
+  const title = section === "prequal" ? "Prequalification" : "Sign-ups";
+  const focusKey = (name: string) => `overview:${section}:${name}`;
+  const action = (className: string, content: Array<Node | string>, name: string, onClick: () => void, title = "", disabled = false) => {
+    const button = h("button", { className, type: "button", title, disabled }, ...content);
+    button.dataset.focus = focusKey(name);
+    button.addEventListener("click", onClick);
+    return button;
+  };
+
+  // A part-to-whole bar, each part labelled in the legend under it, never by color alone.
+  const parts: Array<[Standing, string]> = [["done", "Done"], ["needs", "Needs you"], ["failed", "Failed"], ["other", "Stopped"], ["not-run", "Not run"]];
+  const bar = h("div", { className: "ov-bar", role: "img" });
+  bar.setAttribute("aria-label", parts.filter(([part]) => counts[part]).map(([part, name]) => `${counts[part]} ${name.toLowerCase()}`).join(", "));
+  for (const [part, name] of parts) {
+    if (!counts[part] || part === "not-run") continue;
+    const segment = h("span", { className: `ov-part ${part}`, title: `${counts[part]} ${name.toLowerCase()}` });
+    segment.style.flexGrow = String(counts[part]);
+    bar.append(segment);
+  }
+  if (counts["not-run"]) {
+    const rest = h("span", { className: "ov-part not-run", title: `${counts["not-run"]} not run` });
+    rest.style.flexGrow = String(counts["not-run"]);
+    bar.append(rest);
+  }
+  const legend = h(
+    "ul",
+    { className: "ov-legend" },
+    ...parts
+      .filter(([part]) => part !== "other" || counts.other)
+      .map(([part, name]) => {
+        const label = [h("span", { className: `ov-swatch ${part}` }), h("span", { className: "ov-label", textContent: name }), h("span", { className: "ov-count", textContent: String(counts[part]) })];
+        // Stopped sites have no chip of their own: they show under All.
+        if (part === "other") return h("li", {}, h("span", { className: "ov-row" }, ...label));
+        return h("li", {}, action("ov-row", label, part, () => focusList(section, part as Chip), `Show the ${name.toLowerCase()} ${title.toLowerCase()} in the list`));
+      }),
+  );
+
+  const children: Array<Node | string> = [
+    h("header", { className: "ov-head" }, h("h2", { textContent: title }), h("span", { className: "ov-total", textContent: `${list.length} sites` })),
+    h("p", { className: "ov-hero" }, h("strong", { textContent: String(counts.done) }), ` of ${list.length} done`),
+    bar,
+    legend,
+  ];
+
+  // What the user is needed for, as Needs you groups it.
+  const needs = NEEDS.map((need): [Need, number] => [need, list.filter((s) => needsYou(records.get(s.id)) === need).length]).filter(([, n]) => n);
+  if (needs.length) {
+    const total = needs.reduce((n, [, count]) => n + count, 0);
+    children.push(
+      h(
+        "div",
+        { className: "ov-needs" },
+        h("p", { className: "ov-needs-list" }, h("strong", { textContent: "Needs you: " }), needs.map(([need, n]) => `${NEED_LABELS[need].toLowerCase()} ${n}`).join(" · ")),
+        action("secondary", [`Go through ${total}`], "pass", () => {
+          showSites(section);
+          void confirmPass(null);
+        }, why || `Runs the ${total} again one at a time, each waiting for you where it needs you`, !!why),
+      ),
+    );
+  }
+
+  const run = yoloRuns[section];
+  const actions: HTMLElement[] = [action("secondary yolo", ["YOLO"], "yolo", () => {
+    showSites(section);
+    void confirmYolo();
+  }, why || `Run the ${title.toLowerCase()} one after another`, !!why || !list.length)];
+  if (run) {
+    const going = !run.endedAt && !run.interrupted;
+    const done = run.sites.filter((s) => s.state === "done").length;
+    const left = yoloLeft(run).length;
+    const when = going ? `going on, ${run.sites.filter((s) => s.state !== "queued").length} of ${run.sites.length} so far`
+      : run.interrupted ? `started ${timeOf(run.resumedAt ?? run.startedAt)}; the app closed before it ended`
+      : `${left ? "stopped" : "finished"} ${timeOf(run.endedAt!)}`;
+    children.push(h("p", { className: "ov-yolo" }, h("strong", { textContent: `Last YOLO${run.test ? " (test)" : ""}: ` }), `${when}. ${done} of ${run.sites.length} done${left && !going ? `, ${left} not run yet` : ""}.`));
+    if (left && !going) {
+      actions.push(action("secondary", [`Continue the ${left} left`], "resume", () => {
+        showSites(section);
+        confirmResume(run);
+      }, why || `Runs the ${left} sites this YOLO run didn't get to`, !!why));
+    }
+  }
+  children.push(h("div", { className: "ov-actions" }, ...actions));
+  return h("section", { className: "ov-section" }, ...children);
+}
+
+/** The overview, in the panel's place while it is closed: where every section stands, and what to do next. */
+function renderOverview(): void {
+  const overview = $("overview");
+  if (overview.hidden) return;
+  const why = whyNotRun(isBusy());
+  const last = sites.find((s) => s.id === panel.siteId);
+  const intro: HTMLElement[] = [];
+  if (!profile) {
+    const add = h("button", { className: "primary", type: "button", textContent: "Add your profile" });
+    add.dataset.focus = "overview:profile";
+    add.addEventListener("click", () => {
+      openForm();
+      document.querySelector<HTMLElement>("#profile-form input")?.focus();
+    });
+    intro.push(h("div", { className: "ov-callout" }, h("p", { textContent: "Add your profile first. Every site is filled from it, and it stays encrypted on this Mac." }), add));
+  } else if (last) {
+    const show = h("button", { className: "secondary", type: "button", textContent: "Show page" });
+    show.dataset.focus = "overview:show";
+    show.addEventListener("click", () => api.openPanel());
+    intro.push(h("div", { className: "ov-callout" }, h("p", {}, `${last.name}'s page is still open behind this overview.`), show));
+  }
+  overview.replaceChildren(
+    h("header", { className: "ov-title" }, h("h1", { textContent: "Overview" }), h("p", { textContent: "Run a site from the list and its page opens here. You can type into it at any time." })),
+    ...intro,
+    h("div", { className: "ov-sections" }, overviewSection("prequal", why), overviewSection("signup", why)),
+    h("p", { className: "ov-keys" }, `${KEYS.mod}F finds a site · ↑ ↓ move through the list · ${KEYS.enter} runs the one selected · ${KEYS.mod}${KEYS.enter} continues a run waiting on you`),
+  );
+}
+
+/** Shows those sites in the list, and puts the keyboard on its first one. */
+function focusList(section: SiteInfo["kind"], show: Chip): void {
+  showSites(section, show);
+  const first = document.querySelector<HTMLElement>("#sites .site");
+  (first ?? $("site-filter")).focus();
+}
+
+// Keyboard: Cmd+F finds a site, the arrows move through the list, Enter runs the selected one
+
+const MAC = navigator.userAgent.includes("Mac");
+const KEYS = { mod: MAC ? "⌘" : "Ctrl+", enter: "↵" };
+
+function siteRows(): HTMLLIElement[] {
+  return [...document.querySelectorAll<HTMLLIElement>("#sites .site")];
+}
+
+function initKeys(): void {
+  $("keys").replaceChildren(
+    ...[[`${KEYS.mod}F`, "find"], ["↑↓", "move"], [KEYS.enter, "run"]].flatMap(([key, what], i) => [...(i ? [" "] : []), h("kbd", { textContent: key! }), ` ${what}`]),
+  );
+  $("keys").title = `${KEYS.mod}F finds a site. Up and down arrows move through the list. Enter runs the selected site. ${KEYS.mod}Enter continues a run waiting on you. Esc closes a confirmation.`;
+  const filter = $("site-filter") as HTMLInputElement;
+  const find = () => {
+    filter.focus();
+    filter.select();
+  };
+  // From the panel's page, main passes Cmd+F on (and Cmd+Enter straight to the run).
+  api.onFind(find);
+  document.addEventListener("keydown", (event) => {
+    const mod = MAC ? event.metaKey : event.ctrlKey;
+    if (mod && event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      find();
+    } else if (mod && event.key === "Enter" && [...states.values()].includes("needs-user")) {
+      event.preventDefault();
+      api.resume();
+    } else if (event.key === "Escape" && (plan || passPlan)) {
+      event.preventDefault();
+      closeConfirm();
+      closePass();
+    }
+  });
+  filter.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "Enter") return;
+    event.preventDefault();
+    siteRows()[0]?.focus();
+  });
+  $("sites").addEventListener("keydown", (event) => {
+    const row = (event.target as HTMLElement).closest<HTMLLIElement>(".site");
+    if (!row) return;
+    const list = siteRows();
+    const at = list.indexOf(row);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: list.length - 1 }[event.key];
+    if (to !== undefined) {
+      event.preventDefault();
+      if (to < 0) filter.focus();
+      else list[Math.min(to, list.length - 1)]?.focus();
+    } else if (event.key === "Enter" && event.target === row) {
+      event.preventDefault();
+      const run = rows.get(row.dataset.id!)?.run;
+      if (run && !run.hidden && !run.disabled) run.click();
+    } else if (event.key === "Escape" && event.target === row) {
+      filter.focus();
+    }
+  });
+  // The section tabs, as tabs go: the arrows move between them.
+  document.querySelector(".tabs")!.addEventListener("keydown", (event) => {
+    const key = (event as KeyboardEvent).key;
+    if (key !== "ArrowLeft" && key !== "ArrowRight") return;
+    event.preventDefault();
+    showSites(kind === "prequal" ? "signup" : "prequal");
+    $(`tab-${kind}`).focus();
+  });
 }
 
 /** The Activity lines shown until "Show all" is clicked (styles.css's .log:not(.all)), and kept at most. */
@@ -765,15 +1192,10 @@ function onStatus(status: RunStatus): void {
       renderSummary();
     });
   }
+  messages.set(status.siteId, status.message);
   const site = sites.find((s) => s.id === status.siteId);
   addLog(`${site?.name ?? status.siteId}: ${status.message}`, status.state === "failed");
   const waiting = status.state === "needs-user";
-  $("handoff").hidden = !waiting;
-  if (waiting) {
-    $("handoff-site").textContent = `${site?.name ?? status.siteId} needs you`;
-    $("handoff-message").textContent = status.message;
-    $("handoff-skip").title = skipTitle();
-  }
   // The site's tab shows its row, waiting there with the same controls.
   if (waiting && site && site.kind !== kind) {
     kind = site.kind;
@@ -786,9 +1208,11 @@ function onStatus(status: RunStatus): void {
 
 async function init(): Promise<void> {
   $("profile-edit").addEventListener("click", openForm);
-  $("handoff-continue").addEventListener("click", () => api.resume());
-  $("handoff-skip").addEventListener("click", () => api.skip());
-  $("handoff-reload").addEventListener("click", () => api.reload());
+  $("panel-continue").addEventListener("click", () => api.resume());
+  $("panel-skip").addEventListener("click", () => api.skip());
+  $("panel-reload").addEventListener("click", () => api.reload());
+  $("panel-close").addEventListener("click", () => api.closePanel());
+  $("panel-yolo-stop").addEventListener("click", () => api.stopYolo());
   $("pass-cancel").addEventListener("click", closePass);
   $("pass-go").addEventListener("click", () => void startPass());
   $("yolo-wait-end").addEventListener("click", () => api.endYoloWait());
@@ -803,17 +1227,25 @@ async function init(): Promise<void> {
     if (run) confirmResume(run);
   });
   $("yolo-include-done").addEventListener("change", renderConfirm);
-  for (const tab of ["prequal", "signup"] as const) {
-    $(`tab-${tab}`).addEventListener("click", () => {
-      if (tab !== kind) {
-        closeConfirm();
-        closePass();
-      }
-      kind = tab;
-      renderSites();
-    });
-  }
+  for (const tab of ["prequal", "signup"] as const) $(`tab-${tab}`).addEventListener("click", () => showSites(tab));
+  $("chips").append(
+    ...CHIPS.map(([value, label]) => {
+      const button = h("button", { className: "chip", type: "button" }, h("span", { className: "chip-count" }), h("span", { className: "chip-label", textContent: label }));
+      button.dataset.chip = value;
+      button.addEventListener("click", () => showSites(kind, value));
+      return button;
+    }),
+  );
   $("site-filter").addEventListener("input", renderSites);
+  // Focus the user moves elsewhere is theirs: nothing is given back later.
+  document.addEventListener("focusin", (event) => {
+    if ((event.target as HTMLElement).dataset.focus !== pendingFocus) pendingFocus = null;
+  });
+  $("sites").addEventListener("focusin", (event) => {
+    const row = (event.target as HTMLElement).closest<HTMLLIElement>(".site");
+    if (row) currentRow = row.dataset.id ?? null;
+  });
+  initKeys();
   const theme = $("theme") as HTMLSelectElement;
   theme.addEventListener("change", () => void api.setTheme(theme.value as Theme));
   $("log").append(h("li", { className: "log-empty", textContent: "Nothing yet." }));
@@ -827,11 +1259,19 @@ async function init(): Promise<void> {
     records.set(siteId, record);
     renderSites();
   });
+  api.onPanel((next) => {
+    panel = next;
+    renderSites();
+  });
+  // The panel starts below the strip over it, however tall a hand-off's message makes it.
+  new ResizeObserver(() => {
+    if (panel.open) api.setPanelTop($("panel-head").offsetHeight);
+  }).observe($("panel-head"));
   initGmail(api, h, $("gmail-card"), cleanIpcError);
   let current: RunStatus | null;
   let ledger: Record<string, SiteRecord>;
   let runs: YoloRun[];
-  [profile, sites, runs, ledger, theme.value, current] = await Promise.all([api.getProfile(), api.listSites(), api.lastYoloRuns(), api.siteLedger(), api.getTheme(), api.currentRun()]);
+  [profile, sites, runs, ledger, theme.value, current, panel] = await Promise.all([api.getProfile(), api.listSites(), api.lastYoloRuns(), api.siteLedger(), api.getTheme(), api.currentRun(), api.panel()]);
   records = new Map(Object.entries(ledger));
   for (const run of runs) {
     if (run.attended) pass = run;

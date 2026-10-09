@@ -139,6 +139,17 @@ export interface SiteInfo {
   name: string;
   /** A soft-pull prequalification, or a site account sign-up. */
   kind: "prequal" | "signup";
+  /** Its start page's domain, "capitalone.com". */
+  domain: string;
+}
+
+/**
+ * The site panel, as the sidebar shows it: the site whose page it holds (the last one run), or
+ * null before any, and whether it is showing. It hides, for the overview, once the user closes it.
+ */
+export interface PanelStatus {
+  siteId: string | null;
+  open: boolean;
 }
 
 /** "parked": a YOLO run's site ended at a step that needs the user, and the queue moved on. */
@@ -319,6 +330,16 @@ export interface Api {
   /** Revokes the token with Google and forgets it. */
   disconnectGmail(): Promise<GmailStatus>;
   onGmail(callback: (status: GmailStatus) => void): void;
+  panel(): Promise<PanelStatus>;
+  onPanel(callback: (panel: PanelStatus) => void): void;
+  /** Shows the panel's page again, after it was closed. */
+  openPanel(): void;
+  /** Hides the panel, once no run is going on, showing the overview. Its page is kept. */
+  closePanel(): void;
+  /** How far down the stage the panel starts: the height of its header strip, in CSS pixels. */
+  setPanelTop(top: number): void;
+  /** Cmd+F (Ctrl+F) was pressed with the panel's page focused: the sidebar's filter takes it. */
+  onFind(callback: () => void): void;
   getTheme(): Promise<Theme>;
   /** Applies the theme at once and remembers it across restarts. */
   setTheme(theme: Theme): Promise<void>;

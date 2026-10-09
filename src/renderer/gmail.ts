@@ -4,13 +4,18 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
 
 /**
  * The Gmail card: the user's own Google OAuth client (ID and secret, saved encrypted), Connect,
- * Disconnect, and whether Gmail is connected. Setup steps are in docs/gmail-codes.md.
+ * Disconnect, and whether Gmail is connected. Setup steps are in docs/gmail-codes.md. Once
+ * connected it folds to one row, its account and Manage, which opens the rest.
  */
 export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string): void {
   const pill = card.querySelector<HTMLElement>("#gmail-state")!;
   const body = card.querySelector<HTMLElement>("#gmail-body")!;
+  const account = card.querySelector<HTMLElement>("#gmail-account")!;
+  const manage = card.querySelector<HTMLButtonElement>("#gmail-manage")!;
   let status: GmailStatus = { clientId: "", connected: false, account: null, connecting: false };
   let editing = false;
+  /** Connected, with the rest of the card open (Manage). */
+  let managing = false;
   let error = "";
 
   const act = (run: () => Promise<GmailStatus>) => async () => {
@@ -56,11 +61,21 @@ export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: u
   }
 
   function render(): void {
+    if (!status.connected) managing = false;
     const state = status.connecting ? "Signing in" : status.connected ? "Connected" : "Not connected";
     pill.textContent = state;
     pill.className = `pill ${status.connecting ? "running" : status.connected ? "submitted" : ""}`;
     const failed = error ? [h("div", { className: "form-error", textContent: error })] : [];
     const edit = button("link", "Edit client", () => { editing = true; error = ""; render(); });
+    const folded = status.connected && !status.connecting && !editing && !managing && !error;
+    card.classList.toggle("folded", folded);
+    body.hidden = folded;
+    account.hidden = !status.connected || status.connecting;
+    account.textContent = status.account ?? "";
+    account.title = status.account ?? "";
+    manage.hidden = account.hidden || editing;
+    manage.textContent = managing ? "Done" : "Manage";
+    manage.setAttribute("aria-expanded", String(!folded));
     if (editing) {
       body.replaceChildren(note("From your Google Cloud project's Desktop app OAuth client (docs/gmail-codes.md)."), form(), ...failed);
     } else if (status.connecting) {
@@ -86,6 +101,10 @@ export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: u
     }
   }
 
+  manage.addEventListener("click", () => {
+    managing = !managing;
+    render();
+  });
   api.onGmail((next) => {
     status = next;
     render();
