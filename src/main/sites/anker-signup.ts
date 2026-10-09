@@ -18,6 +18,7 @@ const FORM = 'form:has(input[type="checkbox"]):not(:has(input[type="password"]))
  * is set. A known email gets "Email already registered". The cookie banner, which covers the page
  * until it is answered, is answered "Accept Only Essential Cookies". The social sign-ins are
  * never clicked.
+ * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
  */
 export default {
   kind: "signup",
@@ -25,6 +26,7 @@ export default {
   name: "Anker",
   startUrl: "https://passport.anker.com/login?app=ankerus",
   allowedDomains: ["anker.com"],
+  emailed: { from: ["anker.com"], link: "anker.com" },
   async fill(ctx) {
     await declineCookies(ctx.cdp, { reject: /^accept only essential cookies$/i, timeoutMs: 15_000 });
     // The tab: the form's own button of the same name isn't drawn until it is chosen.

@@ -1,4 +1,5 @@
 import { DEEP } from "../cdp";
+import { handOffIfBlocked } from "../adapters/guards";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import { declineCookies } from "../adapters/kit/cookieBanner";
@@ -28,7 +29,7 @@ const SIGN_IN = new Set(["PASSWORD_REQUIRED_SCREEN", "LOGIN_OPTIONS_SCREEN", "OT
  * with one of: a password to set for the new account (ACCOUNT_CREATED_SCREEN, whose password box
  * is marked "current-password", so it is typed here), name and password fields
  * (NEWACCOUNT_FIELDS_REQUIRED) or a code it emails (ACCOUNT_VERIFICATION_SCREEN), the last two
- * handed to the user. A known email gets its sign-in instead, which ends the run. The earlier
+ * handed to the user; Gmail types the code from the email first (see SignupAdapter.emailed). A known email gets its sign-in instead, which ends the run. The earlier
  * attempt's CONTINUE was answered with Akamai's challenge (a 428 and its /ap/cca-custom.htm
  * frame); a click that doesn't move on goes to the user. "Keep me logged in", which the site
  * ticks itself, is left as it is. The footer's "SIGN UP FOR FREE" and the social sign-in buttons
@@ -40,6 +41,7 @@ export default {
   name: "adidas",
   startUrl: "https://www.adidas.com/us/account-register",
   allowedDomains: ["adidas.com"],
+  emailed: { from: ["adidas.com"] },
   async fill(ctx) {
     const { cdp } = ctx;
     // The banner shows a few seconds after the page loads, and the pop-up only once it is answered.
@@ -62,6 +64,8 @@ export default {
       await cdp.click('[data-auto-id="ACCOUNT_CREATED_SCREEN"] button#login-submit-button');
       return "submitted";
     }
+    const code = [{ selector: '[data-auto-id="ACCOUNT_VERIFICATION_SCREEN"] input', what: "the code adidas emailed you", emailed: true }];
+    if (screen === "ACCOUNT_VERIFICATION_SCREEN" && (await handOffIfBlocked(ctx, code))) return "submitted";
     if (screen) {
       await ctx.handOff("adidas wants more to finish the new account (a password, your name or the code it emailed you). Finish it in the panel, then click Continue in the sidebar.");
     }

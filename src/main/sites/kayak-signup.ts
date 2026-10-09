@@ -26,7 +26,8 @@ const CODE_SHOWN = `(() => { ${DEEP} return deepAll("#code-input-0").some(el => 
  * account", which agrees to the terms ("By signing up, you accept our Terms of Use and Privacy
  * Policy") by the click itself. That click (email/startRegister) emails a 6-digit code; the
  * code page ("Please verify your email address", six boxes that send themselves once full)
- * goes to the user, and its answer creates the account. A known email gets that code page
+ * goes to the user, or Gmail types it from the email (see SignupAdapter.emailed), and its
+ * answer creates the account. A known email gets that code page
  * straight from the email step, which emails a sign-in code, or a password box: both end the
  * run. A test run sends nothing for a new email. A privacy notice ("I understand") can cover
  * the buttons; it is closed first. The register and code pages are mapped from the site's
@@ -38,6 +39,7 @@ export default {
   name: "KAYAK",
   startUrl: "https://www.kayak.com/login",
   allowedDomains: ["kayak.com"],
+  emailed: { from: ["kayak.com"] },
   async fill(ctx) {
     const { cdp } = ctx;
     await clickButtonIfShown(cdp, /^i understand$/i);

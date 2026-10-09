@@ -1,6 +1,9 @@
-import { handOffIfBlocked } from "../adapters/guards";
+import { handOffIfBlocked, type SiteBlocker } from "../adapters/guards";
 import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
+
+/** The code step's box (Auth0's, named "code"), for Gmail to type the code into. */
+const CODE: SiteBlocker[] = [{ selector: 'input[name="code"]', what: "the code Levi's emailed you", emailed: true }];
 
 /**
  * A Levi's account is a free Red Tab membership, on Levi's Auth0 sign-in (auth.levi.com). The
@@ -9,6 +12,8 @@ import type { SignupAdapter } from "../adapters/types";
  * one of these buttons says "Continue", so the email step is done here and only the step after
  * the code goes to fillSteps, where "Continue" is the create button. Continuing agrees to the
  * terms by the click itself; the "New subscribers get 15% off" email box is left as it is.
+ * Gmail types the code from the email and clicks the step's Continue (see SignupAdapter.emailed),
+ * or the code goes to the user.
  */
 export default {
   kind: "signup",
@@ -17,6 +22,7 @@ export default {
   startUrl: "https://www.levi.com/US/en_US/login",
   allowedDomains: ["levi.com"],
   testRunSideEffect: "emails you a verification code",
+  emailed: { from: ["levi.com"], confirm: /^continue$/i },
   async fill(ctx) {
     const { cdp } = ctx;
     // The link carries the sign-in's state; following it is what a click on it does.
@@ -34,10 +40,12 @@ export default {
       await ctx.handOff("Levi's didn't move on from its email step. Fix anything it highlighted and click Continue in the panel, then click Continue here.");
       await cdp.waitUntil(leftEmailStep, 5_000, "the step after the email");
     }
-    // The code Levi's emailed is the user's to enter.
+    // The code Levi's emailed: typed from Gmail, else the user's to enter.
     const onCodeStep = `location.pathname.startsWith("/u/email-identifier")`;
     while (await cdp.evaluate<boolean>(onCodeStep)) {
-      await ctx.handOff("Levi's emailed you a verification code. Enter it in the panel and click its Continue, then click Continue here.");
+      if (!(await handOffIfBlocked(ctx, CODE))) {
+        await ctx.handOff("Levi's emailed you a verification code. Enter it in the panel and click its Continue, then click Continue here.");
+      }
       await cdp.waitUntil(`!(${onCodeStep})`, 10_000).catch(() => undefined);
     }
     // A known email ends up on Auth0's sign-in pages instead, which are never filled.

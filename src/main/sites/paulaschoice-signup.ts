@@ -14,6 +14,7 @@ import type { SignupAdapter } from "../adapters/types";
  * its one-time-code button. Klaviyo's "Unlock Your Greatest Skin" offer pop-up opens a few seconds
  * into a visit, over the dialog. The page was mapped to its email step; the steps after it come
  * from the site's scripts.
+ * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
  */
 export default {
   kind: "signup",
@@ -21,6 +22,7 @@ export default {
   name: "Paula's Choice",
   startUrl: "https://www.paulaschoice.com/account",
   allowedDomains: ["paulaschoice.com"],
+  emailed: { from: ["paulaschoice.com"], link: "paulaschoice.com" },
   async fill(ctx) {
     await ctx.cdp.waitFor('input[name="email"]', 30_000);
     return fillSteps(ctx, {

@@ -26,6 +26,7 @@ const QUESTIONS: SiteQuestion[] = [
  * typing. Creating the account emails a link to activate it, which the user opens. The scan is
  * kept to the page's main column, away from the footer's newsletter form. The cookie notice,
  * which offers only "OK", is closed with its X.
+ * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
  */
 export default {
   kind: "signup",
@@ -33,6 +34,7 @@ export default {
   name: "SSENSE",
   startUrl: "https://www.ssense.com/en-us/account/login",
   allowedDomains: ["ssense.com"],
+  emailed: { from: ["ssense.com"], link: "ssense.com" },
   async fill(ctx) {
     await clickIfShown(ctx.cdp, "#onetrust-close-btn-container button", 8000);
     const email = await enterEmail(ctx, {

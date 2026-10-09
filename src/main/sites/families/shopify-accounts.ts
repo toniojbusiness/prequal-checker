@@ -16,6 +16,10 @@ import type { SignupAdapter } from "../../adapters/types";
  * number in shopify.com/authentication/<shopId>/login), so only that store's
  * shopify.com/<shopId>/account counts as signed in. Such a store's own /account/login and
  * /account/register are sign-in pages, not the account.
+ *
+ * Gmail reads the code (see SignupAdapter.emailed) from the store's own domain or Shopify's
+ * mailer, shopifyemail.com, which sends a store's account emails until the store sets up a
+ * sender of its own.
  */
 export function shopifyAccountsSignup(id: string, name: string, domain: string, accountHost: string, shopId?: string): SignupAdapter {
   return {
@@ -25,6 +29,7 @@ export function shopifyAccountsSignup(id: string, name: string, domain: string, 
     startUrl: `https://www.${domain}/account`,
     allowedDomains: accountHost.endsWith(`.${domain}`) ? [domain, "shop.app"] : [domain, accountHost, "shop.app"],
     testRunSideEffect: "emails you a verification code",
+    emailed: { from: [domain, "shopifyemail.com"] },
     async fill(ctx) {
       const outcome = await fillSteps(ctx, { next: /^continue$/i, submit: /^submit$/i, signUp: true, maxSteps: 3 });
       // Once the user has entered the code during the hand-off, the run may find itself on the

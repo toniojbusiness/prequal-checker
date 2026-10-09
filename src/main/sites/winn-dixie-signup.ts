@@ -27,7 +27,8 @@ const QUESTIONS: SiteQuestion[] = [
  * /V2/B2CAccounts/SignUpSignIn redirects to its "Log in" page (phone number or email), whose
  * "Sign up now" link opens the sign-up, in two pages, as the tenant's scripts (common.js) lay out:
  *
- * 1. "Sign Up": the email alone. "Send verification code" emails a code, which goes to the user;
+ * 1. "Sign Up": the email alone. "Send verification code" emails a code, which goes to the user
+ *    or Gmail types from the email (see SignupAdapter.emailed);
  *    "Verify code" checks it, and the script then clicks the page's hidden Continue itself.
  * 2. "Account details": first and last name (letters, spaces, hyphens and apostrophes only), a
  *    required phone number (10 digits), a 5-digit ZIP code, an optional date of birth, the
@@ -46,6 +47,7 @@ export default {
   startUrl: "https://www.winndixie.com/V2/B2CAccounts/SignUpSignIn",
   allowedDomains: ["winndixie.com"],
   testRunSideEffect: "emails you a verification code",
+  emailed: { from: ["winndixie.com"] },
   async fill(ctx) {
     await clickLink(ctx.cdp, /^sign up now$/i, 30_000);
     await ctx.cdp.waitFor("#emailVerificationControlv2_but_send_code, #email", 20_000);
@@ -62,7 +64,7 @@ export default {
       maxSteps: 6,
       questions: QUESTIONS,
       existingAccount: /\bthis email address (or phone number )?has an account associated with it\b/i,
-      blockers: [{ selector: "#emailVerificationCode", what: "the code it emailed you" }],
+      blockers: [{ selector: "#emailVerificationCode", what: "the code it emailed you", emailed: true }],
     });
   },
 } satisfies SignupAdapter;

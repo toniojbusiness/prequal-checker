@@ -5,7 +5,7 @@ import { enterEmail } from "../adapters/kit/emailFirst";
 /**
  * Nike's join page asks for the email first ("Enter your email to join us or sign in"). A new
  * email gets "Now let's make you a Nike Member.": the 8-digit code Nike has just emailed (the
- * user types it), first and last name, password, shopping preference (Men's or Women's), date
+ * user types it, or Gmail from the email: see SignupAdapter.emailed), first and last name, password, shopping preference (Men's or Women's), date
  * of birth, an email-offers box left as it is, and a box agreeing to Nike's Privacy Policy and
  * Terms of Use, then "Create Account". A known email gets "What's your password?" or a sign-in
  * code instead. Converse keeps accounts of its own (see converse-signup.ts).
@@ -17,6 +17,7 @@ export default {
   // Redirects to accounts.nike.com/lookup.
   startUrl: "https://www.nike.com/register",
   allowedDomains: ["nike.com"],
+  emailed: { from: ["nike.com"] },
   async fill(ctx) {
     const email = await enterEmail(ctx, {
       email: 'input[name="credential"]',

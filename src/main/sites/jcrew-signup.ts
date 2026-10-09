@@ -18,7 +18,8 @@ const QUESTIONS: SiteQuestion[] = [
  * Its button reads "SIGN UP & VERIFY EMAIL" while email verification is on (else "Sign Up"); the
  * click agrees to the J.Crew Passport terms "and to receiving marketing emails", with no box to
  * opt out, and emails a one-time passcode whose screen ("We’ve sent a one time passcode to")
- * goes to the user; the site creates the account once it is entered. An email already in use
+ * goes to the user, or Gmail types it from the email (see SignupAdapter.emailed); the site
+ * creates the account once it is entered. An email already in use
  * gets "This email is already in use. Please sign in." in reply. The footer's newsletter box
  * has a "sign up" button of its own, so the scan is kept to the dialog's form. Madewell, in the
  * same group, keeps separate accounts on a different storefront (madewell-signup).
@@ -29,6 +30,7 @@ export default {
   name: "J.Crew",
   startUrl: "https://www.jcrew.com/r/login",
   allowedDomains: ["jcrew.com"],
+  emailed: { from: ["jcrew.com"] },
   async fill(ctx) {
     await ctx.cdp.click('button[aria-describedby="signup-account-message"]', 30_000);
     await ctx.cdp.waitFor('form[aria-labelledby="signup-title"]', 15_000);
@@ -39,7 +41,7 @@ export default {
       signUp: true,
       form: 'form[aria-labelledby="signup-title"]',
       questions: QUESTIONS,
-      blockers: [{ text: /we[’']ve sent a one time passcode to/i, what: "the one-time passcode J.Crew emailed you" }],
+      blockers: [{ text: /we[’']ve sent a one time passcode to/i, what: "the one-time passcode J.Crew emailed you", emailed: true }],
       maxSteps: 2,
     });
   },

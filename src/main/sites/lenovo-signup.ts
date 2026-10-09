@@ -31,7 +31,7 @@ const QUESTIONS: SiteQuestion[] = [
  * years of age or older.", ending in "Continue". With the store's "Enable OTP Registration" on (it
  * was while mapping), "Continue" registers the account and opens "Verify Account": a 6-digit code
  * the site emails, typed one digit per box, which goes to the user before "Verify & Create
- * Account". A test run stops on "Continue", before any code is sent. The two register pages were
+ * Account", or Gmail types it from the email and clicks that (see SignupAdapter.emailed). A test run stops on "Continue", before any code is sent. The two register pages were
  * mapped with --explore by their addresses and the steps between them from the site's scripts;
  * the email lookup itself was never sent.
  */
@@ -41,6 +41,7 @@ export default {
   name: "Lenovo",
   startUrl: "https://account.lenovo.com/us/en/account/login/index.html",
   allowedDomains: ["lenovo.com"],
+  emailed: { from: ["lenovo.com"], confirm: /^verify & create account$/i },
   async fill(ctx) {
     const { cdp } = ctx;
     const found = await enterEmail(ctx, {
@@ -63,7 +64,7 @@ export default {
       signUp: true,
       form: FORM,
       questions: QUESTIONS,
-      blockers: [{ selector: 'input[aria-label="Digit 1 of 6"]', what: "the code it emailed you" }],
+      blockers: [{ selector: 'input[aria-label="Digit 1 of 6"]', what: "the code it emailed you", emailed: true }],
       maxSteps: 2,
     });
   },

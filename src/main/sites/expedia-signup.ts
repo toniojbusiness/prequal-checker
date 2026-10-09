@@ -33,7 +33,8 @@ async function buttonText(ctx: AdapterContext, selector: string): Promise<RegExp
  * hotels.com/user/create-account and expedia.com/signup open the same "Sign in or create an
  * account" page (vrbo.com/login too). It is email first and passwordless: after Continue the
  * site emails a 6-digit code ("Let's confirm it's you"), for a new email and a known one alike,
- * so even a test run emails a code. The code box goes to the user. A known email with a
+ * so even a test run emails a code. The code box goes to the user, or Gmail types it from
+ * the email (see SignupAdapter.emailed). A known email with a
  * password also gets a button for signing in with it, and the sign-up page answers some known
  * emails with "This email address is already associated with an account": both end the run.
  * The code page's button (the site's scripts log it as "sign_up.submitted") creates the account;
@@ -54,6 +55,7 @@ export default {
   startUrl: "https://www.expedia.com/signup",
   allowedDomains: ["expedia.com"],
   testRunSideEffect: "emails a 6-digit code to your email",
+  emailed: { from: ["expedia.com"] },
   async fill(ctx) {
     const { cdp } = ctx;
     await submitEmailStep(ctx, /loginformemailinput/, /^continue$/i);

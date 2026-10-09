@@ -21,7 +21,7 @@ const QUESTIONS: SiteQuestion[] = [
  * with a capital, a lowercase letter, a number and a symbol, its confirmation, and the optional
  * newsletter and SMS boxes, which are left as they are. Its "Create Account" button stays greyed
  * out until the form is valid, and creates the account; the site then emails a verification code
- * for its next step. A known email gets "Enter Your Password" instead; an older account the site
+ * for its next step, which Gmail types from the email (see SignupAdapter.emailed) or the user. A known email gets "Enter Your Password" instead; an older account the site
  * makes reset its password gets a code emailed right away and its reset step. The create form
  * was mapped from the site's scripts: the explorer can't type the email to reach it.
  */
@@ -31,6 +31,7 @@ export default {
   name: "Six Flags, Cedar Point and Knott's Berry Farm",
   startUrl: "https://www.sixflags.com/magicmountain",
   allowedDomains: ["sixflags.com"],
+  emailed: { from: ["sixflags.com"] },
   async fill(ctx) {
     const { cdp } = ctx;
     await declineCookies(cdp);

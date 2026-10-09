@@ -8,6 +8,7 @@ import type { SignupAdapter } from "../adapters/types";
  * analysis of consumption habits), which stay as they are. Its Subscribe registers the profile
  * (the drawer's own button, not a newsletter's: the newsletter lives elsewhere on the site), and
  * the site then emails a link for creating the password. Continuing accepts the privacy policy.
+ * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
  */
 export default {
   kind: "signup",
@@ -15,6 +16,7 @@ export default {
   name: "Costa Cruises",
   startUrl: "https://www.costacruises.com/c-club.html",
   allowedDomains: ["costacruises.com"],
+  emailed: { from: ["costacruises.com"], link: "costacruises.com" },
   async fill(ctx) {
     const { cdp } = ctx;
     await clickButton(cdp, /^sign up$/i, 30_000);

@@ -26,7 +26,8 @@ const QUESTIONS: SiteQuestion[] = [
  * your account" (/account/create): first and last name, the email again, a password with a
  * strength meter, the optional Fanatics ONE box and any consent boxes the shop adds, ending in
  * "Create account", which stays greyed out until the form is valid and creates the account.
- * Fanatics then emails a 6-digit code to verify it, handed to the user. A known email gets
+ * Fanatics then emails a 6-digit code to verify it, handed to the user, or typed by Gmail from
+ * the email (see SignupAdapter.emailed). A known email gets
  * "Welcome back" and its sign-in instead. The email box suggests domains as it is typed; the
  * email is kept as typed. The shop's email-offer pop-up is closed before the dialog is used.
  * Fanatics ONE's pages showed Cloudflare's check on 1 of 5 loads, handed to the user.
@@ -38,6 +39,7 @@ export default {
   // Redirects to the home page with the sign-in dialog open.
   startUrl: "https://www.fanatics.com/account",
   allowedDomains: ["fanatics.com"],
+  emailed: { from: ["fanatics.com"] },
   async fill(ctx) {
     const { cdp } = ctx;
     await cdp.waitFor(SIGN_IN_CONTINUE, 30_000);
@@ -51,7 +53,7 @@ export default {
       createPage: /^https:\/\/id\.fanatics\.com\/account\/create$/,
       signUp: true,
       questions: QUESTIONS,
-      blockers: [{ text: /\benter the 6-digit code\b|\bverify your account by entering the code\b/i, what: "the code Fanatics emailed you" }],
+      blockers: [{ text: /\benter the 6-digit code\b|\bverify your account by entering the code\b/i, what: "the code Fanatics emailed you", emailed: true }],
       maxSteps: 4,
     });
   },

@@ -26,6 +26,7 @@ const STEP = `(() => {
  * the address, which the account doesn't wait on. The modal cookie banner is Usercentrics'.
  * Akamai turns away curl and headless browsers, not the app's panel. The register page is
  * mapped from the service's scripts, not seen: reaching it means sending the email.
+ * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
  */
 export default {
   kind: "signup",
@@ -33,6 +34,7 @@ export default {
   name: "trivago",
   startUrl: "https://www.trivago.com/en-US",
   allowedDomains: ["trivago.com"],
+  emailed: { from: ["trivago.com"], link: "trivago.com" },
   async fill(ctx) {
     const { cdp } = ctx;
     await declineCookies(cdp, { reject: /^essential cookies only$/i, timeoutMs: 15_000 });

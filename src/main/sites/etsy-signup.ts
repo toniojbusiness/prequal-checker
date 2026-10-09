@@ -15,7 +15,8 @@ const LABEL_CONTINUE = `void document.querySelectorAll("clg-button[data-join-neu
  * Etsy's "Create your account" page is one form: email, first name and password, ending in
  * "Continue", which posts the account details. Etsy then confirms the email with a code it
  * emails, and can ask for a phone number to confirm by text, which can be skipped: both go to
- * the user. The page says "By continuing, you agree to our Terms of Use and Privacy Policy":
+ * the user, the emailed code once Gmail has tried to type it from the email (see
+ * SignupAdapter.emailed). The page says "By continuing, you agree to our Terms of Use and Privacy Policy":
  * there is no terms box. Etsy's bot check (DataDome's CAPTCHA) replaced the page on 1 of 5
  * loads, and the button runs an invisible reCAPTCHA, which can raise a challenge: both go to
  * the user too.
@@ -26,6 +27,7 @@ export default {
   name: "Etsy",
   startUrl: "https://www.etsy.com/join",
   allowedDomains: ["etsy.com"],
+  emailed: { from: ["etsy.com"] },
   fill: (ctx) =>
     // One page, so there is never a button to advance with.
     fillSteps(ctx, {
@@ -34,7 +36,7 @@ export default {
       signUp: true,
       form: "#join-neu-form",
       blockers: [
-        { selector: "[data-access-gateway-email-confirmation]", what: "the code Etsy emailed you" },
+        { selector: "[data-access-gateway-email-confirmation]", what: "the code Etsy emailed you", emailed: true },
         { selector: "[data-access-gateway-phone-confirmation]", what: "the code Etsy texted you" },
         { selector: "[data-access-gateway-phone-input]", what: "a phone number to confirm (or skip that step)" },
       ],

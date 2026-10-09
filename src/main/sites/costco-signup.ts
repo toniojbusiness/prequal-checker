@@ -16,7 +16,8 @@ const CODE_BOX = `(() => {
  * Today!", which sells the membership and is never followed. Create Account opens "Verify Your
  * Email": the email, then "Send Verification Code", which emails the user a code. While the
  * code is on its way the page shows nothing to fill, so the run waits for the code box and hands
- * it to the user (the guard does, as for any code). The rest of the form, ending in "Create
+ * it to the user (the guard does, as for any code), or Gmail types it from the email and clicks
+ * Azure AD B2C's "Verify code" (see SignupAdapter.emailed). The rest of the form, ending in "Create
  * Account", follows the code.
  */
 export default {
@@ -26,6 +27,7 @@ export default {
   startUrl: "https://www.costco.com/LogonForm",
   allowedDomains: ["costco.com"],
   testRunSideEffect: "emails you a verification code",
+  emailed: { from: ["costco.com"], confirm: /^verify code$/i },
   async fill(ctx) {
     await clickLink(ctx.cdp, /^create account$/i);
     const rules = { submit: /^create account$/i, signUp: true, maxSteps: 4 } as const;

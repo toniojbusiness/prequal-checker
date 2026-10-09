@@ -31,6 +31,7 @@ const EXISTING_ACCOUNT = /\b(this|the) email (\S+ )?is already in use\b|\bthis e
  * the membership; there is no password on the form: the site then emails a link "to verify your
  * email and create a password", which the user follows, so the saved password isn't used here.
  * Akamai and Kasada guard the site invisibly; no challenge showed on 3 loads.
+ * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
  */
 export default {
   kind: "signup",
@@ -38,6 +39,7 @@ export default {
   name: "Choice Privileges (Choice Hotels, Radisson Hotels Americas)",
   startUrl: "https://www.choicehotels.com/choice-privileges/account/enroll",
   allowedDomains: ["choicehotels.com"],
+  emailed: { from: ["choicehotels.com"], link: "choicehotels.com" },
   fill: (ctx) =>
     // One page: "Join Now" creates the membership.
     fillSteps(ctx, {

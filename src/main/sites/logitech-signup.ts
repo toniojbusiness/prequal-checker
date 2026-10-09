@@ -20,6 +20,7 @@ async function markCreateButton(ctx: AdapterContext): Promise<void> {
  * site then emails a link to verify the email ("Verify your email"). An invisible hCaptcha
  * guards the page and can raise a challenge, which goes to the user. "USE PASSKEY INSTEAD" and
  * "HAVE AN ACCOUNT? LOGIN" are never clicked. A known email gets "User account already exists."
+ * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
  */
 export default {
   kind: "signup",
@@ -27,6 +28,7 @@ export default {
   name: "Logitech",
   startUrl: "https://www.logitech.com/en-us/my-account",
   allowedDomains: ["logitech.com", "logi.com"],
+  emailed: { from: ["logitech.com", "logi.com"], link: "logi.com" },
   async fill(ctx) {
     await clickButton(ctx.cdp, /^create an account$/i, 30_000);
     await ctx.cdp.waitFor('input[name="First name"]', 30_000);

@@ -7,7 +7,8 @@ import { clickLink } from "../adapters/kit/links";
  * rewards), signed in through sso.dickssportinggoods.com (Auth0). The account page sends a
  * visitor to its sign-in page, whose "Join Now" link opens the sign-up: name, phone and email
  * first (/u/signup/identifier; the site's code only hands them to the next step), then a
- * 6-digit code the site emails, which the user enters (/u/email-identifier/challenge), then
+ * 6-digit code the site emails, which the user enters (/u/email-identifier/challenge) or Gmail
+ * types from the email (see SignupAdapter.emailed), then
  * the password step, whose Continue creates the account.
  */
 export default {
@@ -17,6 +18,7 @@ export default {
   startUrl: "https://www.dickssportinggoods.com/MyAccount/AccountSummary",
   allowedDomains: ["dickssportinggoods.com"],
   testRunSideEffect: "emails you a verification code",
+  emailed: { from: ["dickssportinggoods.com"] },
   async fill(ctx) {
     await ctx.cdp.waitUntil(`location.pathname === "/u/login/identifier"`, 30_000, "the sign-in page");
     await clickLink(ctx.cdp, /^join now$/i);

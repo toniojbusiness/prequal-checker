@@ -22,6 +22,7 @@ const AFTER_EMAIL = `(() => {
  * opting out of the free program first. Choosing the United States ticks the marketing emails
  * box by itself: that is the site's doing, and the run leaves it as the site has it. After the
  * create button, the site emails a link that completes the account.
+ * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
  */
 export default {
   kind: "signup",
@@ -29,6 +30,7 @@ export default {
   name: "Carnival Cruise Line",
   startUrl: "https://www.carnival.com/profile/signup-signin/sign-up",
   allowedDomains: ["carnival.com"],
+  emailed: { from: ["carnival.com"], link: "carnival.com" },
   async fill(ctx) {
     const { cdp } = ctx;
     // The cookie banner is a modal: the account setup form behind it can't be filled.

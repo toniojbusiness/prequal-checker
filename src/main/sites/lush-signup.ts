@@ -9,7 +9,8 @@ import { enterEmail } from "../adapters/kit/emailFirst";
  * Next looks it up ("Checking email") and redraws the page. A known email gets "Login" with a
  * password box and "Forgot your password?"; a new one gets "Sign up": the email again and a
  * required box, "By signing up you agree to our terms and conditions and privacy notice". That
- * page's Next emails a 6-digit code ("Check your email"), which goes to the user; "Submit code"
+ * page's Next emails a 6-digit code ("Check your email"), which goes to the user or Gmail types
+ * from the email (see SignupAdapter.emailed); "Submit code"
  * then leads to "Set password" (a password and its confirmation), whose button finishes the
  * account. The newsletter box shows only on links from a Lush campaign. Cloudflare can check the
  * visitor on www.lush.com before it sends them on ("Performing security verification"); that goes
@@ -22,6 +23,7 @@ export default {
   startUrl: "https://www.lush.com/api/auth/login",
   allowedDomains: ["lush.com"],
   testRunSideEffect: "emails you a verification code",
+  emailed: { from: ["lush.com"] },
   async fill(ctx) {
     // The check replaces the page, so the email box can't show until the user has passed it.
     await handOffIfBlocked(ctx);

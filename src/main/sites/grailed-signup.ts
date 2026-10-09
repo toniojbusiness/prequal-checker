@@ -15,6 +15,7 @@ const FORM = "form:has(#notification-checkbox)";
  * username" and emails a link to confirm the email: the username goes to the user, since the
  * profile has none. A known email is signed in with the password typed instead. Cloudflare's
  * check replaced the page on 1 of 4 loads, handed to the user.
+ * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
  */
 export default {
   kind: "signup",
@@ -22,6 +23,7 @@ export default {
   name: "Grailed",
   startUrl: "https://www.grailed.com/users/sign_up",
   allowedDomains: ["grailed.com"],
+  emailed: { from: ["grailed.com"], link: "grailed.com" },
   async fill(ctx) {
     const { cdp } = ctx;
     await handOffIfBlocked(ctx);

@@ -31,7 +31,8 @@ const STEP = `(() => {
  * social sign-ins). Booking Holdings' KAYAK and Priceline keep accounts of their own. The page's
  * scripts send the email to the account service, which answers with the next step's path:
  * - /otp/email-code, "Verify your email address": a 6-digit code it emails, for a new email and
- *   a known one alike, so even a test run emails a code. The six boxes go to the user. Their
+ *   a known one alike, so even a test run emails a code. The six boxes go to the user, or Gmail
+ *   types the code from the email (see SignupAdapter.emailed). Their
  *   "Verify email" counts as the create button, so a test run stops on it: past it a new email
  *   goes on to the steps below, which create the account and which a real run completes.
  * - /register/consent (in the US, "Enjoy instant discounts with Genius, our free loyalty
@@ -54,6 +55,7 @@ export default {
   startUrl: "https://account.booking.com/sign-in",
   allowedDomains: ["booking.com"],
   testRunSideEffect: "emails a 6-digit code to your email",
+  emailed: { from: ["booking.com"] },
   async fill(ctx) {
     const { cdp } = ctx;
     await submitEmailStep(ctx, /\busername\b/, /^continue with email$/i);

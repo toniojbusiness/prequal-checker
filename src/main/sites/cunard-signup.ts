@@ -11,6 +11,7 @@ import { declineCookies } from "../adapters/kit/cookieBanner";
  * (auth/user/create), and the site emails a link that activates it. The page links its Terms &
  * Conditions and Privacy Policy, with no box to tick. Neither required radio is marked
  * required, nor is the title.
+ * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
  */
 export default {
   kind: "signup",
@@ -18,6 +19,7 @@ export default {
   name: "Cunard",
   startUrl: "https://www.cunard.com/en-us/my-account-registration",
   allowedDomains: ["cunard.com"],
+  emailed: { from: ["cunard.com"], link: "cunard.com" },
   async fill(ctx) {
     await declineCookies(ctx.cdp);
     await ctx.cdp.waitFor('input[name="firstName"]', 30_000);

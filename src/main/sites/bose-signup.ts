@@ -13,7 +13,8 @@ const REGISTRATION = /\bi agree to the bose privacy policy\b/i;
  * - A known email goes to the sign-in step ("We found your account"), which ends the run.
  * - A new email gets "You will need to verify your email in order to create an account": "Send
  *   verification code" emails a code, valid for 5 minutes, so even a test run emails one. Its
- *   box goes to the user, and "Next" checks it and moves on by itself.
+ *   box goes to the user, or Gmail types the code from the email (see SignupAdapter.emailed),
+ *   and "Next" checks it and moves on by itself.
  * - The registration step ("All the fields are required"): first and last name, a password and
  *   the password again, possibly a country, an "I agree to the Bose Privacy Policy & Terms of
  *   Use" box, which is ticked (the create button stays greyed out until it is), and "Yes, I would
@@ -30,6 +31,7 @@ export default {
   startUrl: "https://www.bose.com/login?oauthProvider=Azure-AD-B2C",
   allowedDomains: ["bose.com"],
   testRunSideEffect: "emails you a verification code",
+  emailed: { from: ["bose.com"] },
   async fill(ctx) {
     await ctx.cdp.waitFor("input#email, input[name='Email']", 30_000);
     return fillSteps(ctx, {
@@ -40,7 +42,7 @@ export default {
       submitOnlyIfText: REGISTRATION,
       signUp: true,
       existingAccount: /\bwe found your account\b/i,
-      blockers: [{ selector: "#verificationCode", what: "the code Bose emailed you" }],
+      blockers: [{ selector: "#verificationCode", what: "the code Bose emailed you", emailed: true }],
       maxSteps: 6,
     });
   },

@@ -19,6 +19,7 @@ const QUESTIONS: SiteQuestion[] = [{ id: "phone", ask: [/\bphonenumber\b/], cont
  * site then emails a link to confirm the address before the account can sign in. A known email
  * gets "This email address is already associated with an account." Its cookie notice along the
  * bottom covers nothing and is left.
+ * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
  */
 export default {
   kind: "signup",
@@ -26,6 +27,7 @@ export default {
   name: "Michaels",
   startUrl: "https://www.michaels.com/signup",
   allowedDomains: ["michaels.com"],
+  emailed: { from: ["michaels.com"], link: "michaels.com" },
   async fill(ctx) {
     const form = 'form:has(input[name="phoneNumber"])';
     await ctx.cdp.waitFor(form, 30_000);
