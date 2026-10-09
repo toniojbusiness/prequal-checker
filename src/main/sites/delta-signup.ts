@@ -1,5 +1,6 @@
 import { withPasswordRule } from "../adapters/kit/password";
 import { withUsernameRule } from "../adapters/kit/username";
+import { DEEP } from "../cdp";
 import { QUESTIONS as GLOBAL_QUESTIONS, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
@@ -55,7 +56,8 @@ export default {
   allowedDomains: ["delta.com"],
   emailed: { from: ["delta.com"] },
   async fill(ctx) {
-    await ctx.cdp.waitFor('[name="month_dropdown"]', 30_000);
+    // The month list is a custom dropdown whose own element doesn't show: it is waited for by its presence.
+    await ctx.cdp.waitUntil(`(() => { ${DEEP} return !!deepOne('[name="month_dropdown"], #month_dropdown'); })()`, 30_000, "the date of birth's month list");
     const withPassword = withPasswordRule(ctx, takesPassword, "Delta takes only passwords of 8 to 20 characters with a number, a capital and a lowercase letter, no @ or <, at most 3 special characters, and not holding your email or username");
     const run = withUsernameRule(withPassword, USERNAME_RULE, "Delta takes only usernames of 6 or more letters and digits, not all digits");
     return fillSteps(run, {
