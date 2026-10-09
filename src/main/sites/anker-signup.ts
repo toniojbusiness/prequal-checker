@@ -19,8 +19,9 @@ const FORM = 'form:has(input[type="checkbox"]):not(:has(input[type="password"]))
  * until it is answered, is answered "Accept Only Essential Cookies". The social sign-ins are
  * never clicked.
  * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed). A
- * browser already signed in to Passport is sent on from its page to the store's account, through
- * Shopify's multipass sign-in on ankerus.myshopify.com: an account made before this run.
+ * browser already signed in to Passport is sent on from its log-in page to Passport's own account
+ * page (passport.anker.com/account), or to the store's account through Shopify's multipass
+ * sign-in on ankerus.myshopify.com: an account made before this run.
  */
 export default {
   kind: "signup",
@@ -31,7 +32,7 @@ export default {
   emailed: { from: ["anker.com"], link: "anker.com" },
   async fill(ctx) {
     await waitForSettledPage(ctx.cdp, null, 10_000);
-    if (!(await ctx.cdp.evaluate<string>("location.href")).startsWith("https://passport.anker.com/")) {
+    if (!(await ctx.cdp.evaluate<string>("location.href")).startsWith("https://passport.anker.com/login")) {
       ctx.log("Already signed in to Anker Passport, so there is nothing to create");
       return "existing-account";
     }
