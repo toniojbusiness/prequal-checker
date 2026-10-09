@@ -7,6 +7,8 @@ import {
   type BankAccounts, type CardPreference, type Education, type EmploymentLength, type EmploymentStatus, type HousingStatus, type Language,
   type Gender, type LoanPurpose, type NamePrefix, type PhoneType, type Profile, type ProfileInput, type ProfileView, type SavedAnswer, type Vehicle, type YesNo,
 } from "../shared/types";
+import { addAsked, applySiteAnswers, cleanSiteQuestions, findSiteQuestion, type AskedQuestion } from "./adapters/siteAnswers";
+import { SITE_QUESTIONS_LISTED } from "./siteQuestionsListed";
 
 const HOUSING: HousingStatus[] = ["rent", "own", "other"];
 const EMPLOYMENT: EmploymentStatus[] = ["employed", "self-employed", "unemployed", "retired", "student", "other"];
@@ -41,7 +43,7 @@ export async function loadProfile(): Promise<Profile | null> {
 }
 
 export function toView(profile: Profile): ProfileView {
-  const { ssn, accountPassword, securityAnswer, ...rest } = profile;
+  const { ssn, accountPassword, securityAnswer, siteQuestionsListed, ...rest } = profile;
   return { ...rest, ssnLast4: ssn ? ssn.slice(-4) : null, hasAccountPassword: accountPassword !== "", hasSecurityAnswer: securityAnswer !== "" };
 }
 
@@ -51,7 +53,10 @@ export async function saveProfile(input: ProfileInput): Promise<Profile> {
   const ssn = input.ssn.replace(/\D/g, "") || existing?.ssn || "";
   const accountPassword = input.accountPassword || existing?.accountPassword || "";
   const securityAnswer = input.securityAnswer || existing?.securityAnswer || "";
-  const profile = validateProfile({ ...input, ssn, accountPassword, securityAnswer });
+  // As stored, not as the editor opened them: a run can add some meanwhile.
+  const siteQuestions = applySiteAnswers(existing?.siteQuestions ?? [], Array.isArray(input.siteAnswers) ? input.siteAnswers : []);
+  const { siteAnswers: _, ...rest } = input;
+  const profile = validateProfile({ ...rest, ssn, accountPassword, securityAnswer, siteQuestions, siteQuestionsListed: existing?.siteQuestionsListed ?? 0 });
   await writeProfile(profile);
   return profile;
 }
@@ -70,6 +75,37 @@ export async function rememberAnswer(question: string, answer: string): Promise<
   if (!key || !answer.trim()) return;
   profile.savedAnswers = [...profile.savedAnswers.filter((s) => s.question !== key), { question: key, answer: answer.trim() }];
   await writeProfile(profile);
+}
+
+/**
+ * Adds questions a site asked that the profile couldn't answer, or saved answers it turned down,
+ * to the profile's site questions. Returns the saved profile, or null without one.
+ */
+export async function recordSiteQuestions(site: string, siteName: string, asked: AskedQuestion[]): Promise<Profile | null> {
+  requireEncryption();
+  const stored = await loadProfile();
+  if (!stored || !asked.length) return null;
+  const profile = validateProfile(stored);
+  profile.siteQuestions = addAsked(profile.siteQuestions, site, siteName, asked, new Date().toISOString());
+  await writeProfile(profile);
+  return profile;
+}
+
+/**
+ * Answers a site's question from the option the user picked on the site itself, during a
+ * hand-off, where it is one of the site questions. Returns the saved profile, or null if unchanged.
+ */
+export async function answerSiteQuestion(site: string, question: string, answer: string): Promise<Profile | null> {
+  requireEncryption();
+  const stored = await loadProfile();
+  if (!stored || !answer.trim()) return null;
+  const profile = validateProfile(stored);
+  const entry = findSiteQuestion(profile.siteQuestions.filter((e) => e.site === site), question, "choice");
+  if (!entry) return null;
+  entry.answer = answer.trim();
+  delete entry.rejected;
+  await writeProfile(profile);
+  return profile;
 }
 
 /**
@@ -130,7 +166,17 @@ export function validateProfile(p: Partial<Profile>): Profile {
     savedAnswers: Array.isArray(p.savedAnswers)
       ? p.savedAnswers.filter((s): s is SavedAnswer => typeof s?.question === "string" && typeof s?.answer === "string" && s.question !== "" && s.answer !== "")
       : [],
+    siteQuestions: cleanSiteQuestions(p.siteQuestions),
+    siteQuestionsListed: Number.isInteger(p.siteQuestionsListed) ? p.siteQuestionsListed! : 0,
   };
+  // Questions known ahead of time, added once per version of the list.
+  if (clean.siteQuestionsListed < SITE_QUESTIONS_LISTED.version) {
+    for (const q of SITE_QUESTIONS_LISTED.questions) {
+      if (findSiteQuestion(clean.siteQuestions.filter((e) => e.site === q.site), q.question, q.control)) continue;
+      clean.siteQuestions.push({ ...q, options: [...q.options] });
+    }
+    clean.siteQuestionsListed = SITE_QUESTIONS_LISTED.version;
+  }
   const errors: string[] = [];
   if (!clean.firstName || !clean.lastName) errors.push("first and last name are required");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(clean.dateOfBirth) || Number.isNaN(Date.parse(clean.dateOfBirth))) errors.push("date of birth must be YYYY-MM-DD");

@@ -383,6 +383,87 @@ fieldset.field legend {
   padding-top: 2px;
 }
 
+/* The profile card's count of site questions left to answer: opens them in the editor. */
+.questions-badge {
+  margin-left: auto;
+  border: 0;
+}
+
+.questions-badge:hover {
+  text-decoration: underline;
+}
+
+.questions-badge:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.form-section .tab-count {
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+.site-questions-intro {
+  grid-column: 1 / -1;
+  margin-top: -4px;
+}
+
+.site-question-sites {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+}
+
+.site-question-sites .saved-empty {
+  margin: 0;
+  color: var(--muted);
+}
+
+.site-question-site h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.site-questions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.site-question {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 10px;
+  row-gap: 4px;
+  align-items: end;
+}
+
+/* Unanswered: marked at its edge, as Needs you marks its sites. */
+.site-question.open {
+  margin-left: -10px;
+  padding-left: 8px;
+  border-left: 2px solid var(--banner-border);
+}
+
+.site-question .link {
+  height: 30px;
+}
+
+.site-question-rejected,
+.site-question .field-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.site-question-rejected {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--danger);
+}
+
 .saved-answers {
   grid-column: 1 / -1;
   list-style: none;
@@ -916,6 +997,10 @@ kbd {
 .needs-group .link {
   margin-left: auto;
   font-size: 12px;
+}
+
+.needs-group .link + .link {
+  margin-left: 12px;
 }
 
 .needs-list {

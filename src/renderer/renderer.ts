@@ -1,4 +1,4 @@
-import { JOB_CATEGORIES, NEEDS, needOf, needsYou, type Api, type Need, type ProfileInput, type ProfileView, type RunState, type RunStatus, type PanelStatus, type SavedAnswer, type SiteInfo, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { JOB_CATEGORIES, NEEDS, needOf, needsYou, type Api, type Need, type ProfileInput, type ProfileView, type RunState, type RunStatus, type PanelStatus, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { initGmail } from "./gmail";
 
 declare global {
@@ -239,6 +239,11 @@ let profile: ProfileView | null = null;
 
 function renderSummary(): void {
   const summary = $("profile-summary");
+  const badge = $("profile-questions") as HTMLButtonElement;
+  const open = profile?.siteQuestions.filter((q) => !q.answer).length ?? 0;
+  badge.hidden = !open;
+  badge.textContent = `${open} site question${open === 1 ? "" : "s"}`;
+  badge.title = `${open === 1 ? "A question" : `${open} questions`} sites asked that your profile can't answer. Answer ${open === 1 ? "it" : "them"} once and later runs fill ${open === 1 ? "it" : "them"} in.`;
   if (!profile) {
     summary.replaceChildren(h("p", { className: "empty-profile", textContent: "No profile yet. Add yours to start." }));
     $("profile-edit").textContent = "Add";
@@ -251,18 +256,19 @@ function renderSummary(): void {
   $("profile-edit").textContent = "Edit";
 }
 
-function openForm(): void {
+function openForm(scrollTo?: "site-questions"): void {
   const form = $("profile-form") as HTMLFormElement;
   const controls = SECTIONS.flatMap(({ title, fields }) => [
     h("h3", { className: "form-section", textContent: title }),
     ...fields.map((spec) => renderControl(spec, (SECRET_KEYS as readonly string[]).includes(spec.key) || !profile ? "" : String(profile[spec.key as keyof ProfileView] ?? ""))),
   ]);
   const saved = renderSavedAnswers(profile?.savedAnswers ?? []);
+  const asked = renderSiteQuestions(profile?.siteQuestions ?? []);
   const error = h("div", { className: "form-error", hidden: true });
   const cancel = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
   const save = h("button", { className: "primary", type: "submit", textContent: "Save" });
   cancel.addEventListener("click", closeForm);
-  form.replaceChildren(...controls, ...saved.nodes, error, h("div", { className: "form-actions" }, cancel, save));
+  form.replaceChildren(...controls, ...asked.nodes, ...saved.nodes, error, h("div", { className: "form-actions" }, cancel, save));
   form.onsubmit = async (event) => {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(form)) as Record<string, string>;
@@ -274,6 +280,7 @@ function openForm(): void {
       loanAmount: data.loanAmount ? Number(data.loanAmount) : null,
       monthlyExpenses: data.monthlyExpenses ? Number(data.monthlyExpenses) : null,
       savedAnswers: saved.current(),
+      siteAnswers: asked.current(),
     } as unknown as ProfileInput;
     save.disabled = true;
     try {
@@ -290,6 +297,57 @@ function openForm(): void {
   form.hidden = false;
   $("profile-summary").hidden = true;
   $("profile-edit").hidden = true;
+  $("profile-questions").hidden = true;
+  if (scrollTo) asked.nodes[0]?.scrollIntoView({ block: "start" });
+}
+
+/**
+ * Site questions: what sites asked that nothing above answers, by site, unanswered sites first,
+ * each with a dropdown of the site's options or a box to type in, and Remove. Saved with the
+ * profile as answers to apply (SiteAnswerInput), so questions a run adds meanwhile stay.
+ */
+function renderSiteQuestions(entries: SiteQuestionEntry[]): { nodes: HTMLElement[]; current: () => SiteAnswerInput[] } {
+  const inputs: Array<{ entry: SiteQuestionEntry; read: () => string; removed: () => boolean }> = [];
+  const open = entries.filter((e) => !e.answer).length;
+  const bySite = new Map<string, SiteQuestionEntry[]>();
+  for (const entry of entries) bySite.set(entry.site, [...(bySite.get(entry.site) ?? []), entry]);
+  // Sites with questions to answer first, the one a run asked last at the top, then by name.
+  const latest = (group: SiteQuestionEntry[]) => group.reduce((at, e) => (e.at && e.at > at ? e.at : at), "");
+  const groups = [...bySite.values()].sort((a, b) =>
+    Number(b.some((e) => !e.answer)) - Number(a.some((e) => !e.answer)) || latest(b).localeCompare(latest(a)) || a[0]!.siteName.localeCompare(b[0]!.siteName));
+  const item = (entry: SiteQuestionEntry): HTMLElement => {
+    const options = entry.control === "choice" && entry.options.length ? [...entry.options, ...(entry.answer && !entry.options.includes(entry.answer) ? [entry.answer] : [])] : null;
+    const control = options
+      ? h("select", {}, h("option", { value: "", textContent: "Not answered", selected: !entry.answer }), ...options.map((o) => h("option", { value: o, textContent: o, selected: o === entry.answer })))
+      : h("input", { type: "text", value: entry.answer, placeholder: entry.control === "choice" ? "As the site lists it" : "Not answered", autocomplete: "off" });
+    const remove = h("button", { className: "link danger", type: "button", textContent: "Remove", title: "Forget this question: a run that meets it again asks you, and lists it here again" });
+    const row = h(
+      "li",
+      { className: entry.answer ? "site-question" : "site-question open" },
+      h("label", { className: "field" }, h("span", { textContent: entry.question }), control),
+      remove,
+      ...(entry.rejected ? [h("p", { className: "site-question-rejected", textContent: `Your last answer didn't work on the site: ${entry.rejected}` })] : []),
+      ...(entry.note ? [h("small", { className: "field-hint", textContent: entry.note })] : []),
+    );
+    let removed = false;
+    remove.addEventListener("click", () => {
+      removed = true;
+      row.remove();
+    });
+    inputs.push({ entry, read: () => (control as HTMLInputElement | HTMLSelectElement).value.trim(), removed: () => removed });
+    return row;
+  };
+  const list = groups.length
+    ? groups.map((group) => h("section", { className: "site-question-site" }, h("h4", { textContent: group[0]!.siteName }), h("ul", { className: "site-questions" }, ...group.map(item))))
+    : [h("p", { className: "saved-empty", textContent: "None yet. When a site asks something your profile can't answer, it's listed here for you to answer once." })];
+  const head = h("h3", { className: "form-section", id: "site-questions" }, "Site questions", ...(open ? [h("span", { className: "tab-count", textContent: `${open} to answer` })] : []));
+  const intro = h("p", { className: "field-hint site-questions-intro", textContent: "Questions sites asked that nothing above answers. Answer one here and later runs on that site fill it in." });
+  return {
+    nodes: [head, intro, h("div", { className: "site-question-sites" }, ...list)],
+    current: () =>
+      inputs.flatMap(({ entry, read, removed }) =>
+        removed() ? [{ site: entry.site, question: entry.question, answer: "", remove: true }] : read() !== entry.answer ? [{ site: entry.site, question: entry.question, answer: read() }] : []),
+  };
 }
 
 /** The answers saved from sites, each removable (the site then asks again). */
@@ -646,6 +704,13 @@ function renderNeeds(): void {
   $("needs-groups").replaceChildren(
     ...groups.flatMap(([need, list]) => {
       const head = h("h3", { className: "needs-group" }, h("span", { textContent: NEED_LABELS[need] }), h("span", { className: "tab-count", textContent: String(list.length) }));
+      // Questions the profile can't answer wait under Profile > Site questions, to answer once.
+      const asked = need === "question" ? (profile?.siteQuestions ?? []).filter((q) => !q.answer && list.some((s) => s.id === q.site)).length : 0;
+      if (asked) {
+        const answer = h("button", { className: "link", type: "button", textContent: "Answer in profile", title: `${asked} of their questions ${asked === 1 ? "is" : "are"} under Profile > Site questions: answered there, later runs fill ${asked === 1 ? "it" : "them"} in` });
+        answer.addEventListener("click", () => openForm("site-questions"));
+        head.append(answer);
+      }
       // With one group, Go through all does the same.
       if (groups.length > 1) {
         const go = h("button", { className: "link", type: "button", textContent: "Go through", disabled: !!why, title: why || `Runs these ${list.length} again one at a time, each waiting for you` });
@@ -1207,7 +1272,14 @@ function onStatus(status: RunStatus): void {
 }
 
 async function init(): Promise<void> {
-  $("profile-edit").addEventListener("click", openForm);
+  $("profile-edit").addEventListener("click", () => openForm());
+  $("profile-questions").addEventListener("click", () => openForm("site-questions"));
+  // A run added a site question, or the site turned a saved answer down.
+  api.onProfile((view) => {
+    profile = view;
+    if (($("profile-form") as HTMLFormElement).hidden) renderSummary();
+    renderNeeds();
+  });
   $("panel-continue").addEventListener("click", () => api.resume());
   $("panel-skip").addEventListener("click", () => api.skip());
   $("panel-reload").addEventListener("click", () => api.reload());

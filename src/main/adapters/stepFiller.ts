@@ -1,7 +1,8 @@
-import type { Profile } from "../../shared/types";
+import type { Profile, SiteQuestionEntry } from "../../shared/types";
 import { DEEP, type Cdp } from "../cdp";
 import { blockerShowing, handOffIfBlocked, isCaptcha, theBlocker, type SiteBlocker } from "./guards";
 import { plan, planSignUp, questionText, type Answer, type Control, type FieldInfo, type Matcher, type SiteQuestion } from "./questions";
+import { answerControl, answerOf, findSiteQuestion, type AskedQuestion } from "./siteAnswers";
 import type { AdapterContext } from "./types";
 
 export interface StepRules {
@@ -891,7 +892,7 @@ const OPTION_TEXT = `const optionText = el => el.innerText.trim().replace(/\\s+/
  * dropdowns (Carvana's) only take a choice from the keyboard, so it then moves
  * the highlight with the arrow keys and presses Enter. Never guesses.
  */
-async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: (text: string) => boolean): Promise<boolean> {
+async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: (text: string) => boolean, quiet = false): Promise<boolean> {
   const { cdp } = ctx;
   const box = sel(field.pqId);
   if (field.value && matches(field.value)) return true;
@@ -933,7 +934,7 @@ async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: 
   };
   const option = options.find((o) => matches(o.text));
   if (!option) {
-    ctx.log(`${field.label}: no option fits your profile (options: ${options.map((o) => `"${o.text}"`).join(", ") || "none appeared"})`);
+    if (!quiet) ctx.log(`${field.label}: no option fits your profile (options: ${options.map((o) => `"${o.text}"`).join(", ") || "none appeared"})`);
     await close();
     return false;
   }
@@ -1107,10 +1108,60 @@ function isAnswered(field: PageField, all: PageField[]): boolean {
  * marketing boxes (planSignUp). `keepTicked` marks one the site turned out to need ticked, which
  * is ticked again.
  */
-function planFor(field: PageField, profile: Profile, rules: StepRules, keepTicked = false): ReturnType<typeof planSignUp> {
-  if (!rules.signUp) return plan(field, profile, rules.questions);
-  const planned = planSignUp(field, profile, rules.questions);
-  return keepTicked && planned.answer?.kind === "uncheck" ? { question: planned.question, answer: { kind: "check" } } : planned;
+function planFor(field: PageField, ctx: AdapterContext, rules: StepRules, keepTicked = false): ReturnType<typeof planSignUp> & { site?: SiteQuestionEntry } {
+  const signUp = rules.signUp ? planSignUp(field, ctx.profile, rules.questions) : null;
+  const planned = signUp && keepTicked && signUp.answer?.kind === "uncheck" ? { question: signUp.question, answer: { kind: "check" } as Answer } : signUp ?? plan(field, ctx.profile, rules.questions);
+  if (planned.answer || (planned.question && NOT_FROM_SITE.has(planned.question))) return planned;
+  // A question the profile can't answer that the user has answered under Profile > Site questions.
+  const site = siteQuestionFor(ctx, field);
+  return site ? { question: planned.question ?? "siteQuestion", answer: answerOf(site), site } : planned;
+}
+
+/** Questions never answered from a site question: only the user has the code, and the rest are the profile's own. */
+const NOT_FROM_SITE = new Set(["oneTimeCode", "accountPassword", "ssn", "ssnLast4", "securityQuestion"]);
+
+/** The site question a field asks, if it has a saved answer. Never for a password box or a checkbox. */
+function siteQuestionFor(ctx: AdapterContext, field: PageField): SiteQuestionEntry | undefined {
+  const control = answerControl(field.control);
+  if (!control || field.inputType === "password" || !ctx.siteQuestions?.length) return undefined;
+  const entry = findSiteQuestion(ctx.siteQuestions, questionText(field), control);
+  return entry?.answer ? entry : undefined;
+}
+
+/**
+ * A question for the site questions, as the page asks it: its wording, profile values taken out,
+ * and a choice's options. A custom dropdown is opened to read them, and closed again.
+ */
+async function askedQuestion(ctx: AdapterContext, field: PageField, all: PageField[], redact: (s: string) => string, rejected?: string): Promise<AskedQuestion | null> {
+  const control = answerControl(field.control);
+  const question = redact(questionText(field)).replace(/[\s*:]+$/, "").trim().slice(0, 200);
+  if (!control || field.inputType === "password" || !question) return null;
+  let options: string[] = [];
+  if (field.control === "radio") options = all.filter((f) => f.group === field.group).map((f) => f.label.trim());
+  else if (field.control === "select" && !field.custom) options = field.options.filter((o) => o.value !== "" && !PROMPT.test(o.text.trim())).map((o) => o.text.trim());
+  else if (field.control === "select") {
+    try {
+      await pickCustomOption(ctx, field, (t) => { options.push(t.trim()); return false; }, true);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      ctx.log(`${question}: couldn't read its options (${err instanceof Error ? err.message : String(err)})`);
+    }
+  }
+  options = [...new Set(options.filter(Boolean).map(redact))].slice(0, 300);
+  return { question, control, options, ...(rejected ? { rejected } : {}) };
+}
+
+/**
+ * A hand-off naming site questions also says where to answer them for next time, before its "Then
+ * click Continue": by name, where the hand-off names other questions too (`all` false).
+ */
+function withSiteQuestions(reason: string, open: AskedQuestion[], all: boolean): string {
+  const one = open.length === 1;
+  const names = open.map((q) => `"${q.question}"`);
+  const which = all ? (one ? "it" : "them") : one ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  const pointer = `Answer ${which} once under Profile > Site questions and later runs fill ${one ? "it" : "them"} in.`;
+  const at = reason.lastIndexOf(" Then click Continue");
+  return at === -1 ? `${reason} ${pointer}` : `${reason.slice(0, at)} ${pointer}${reason.slice(at)}`;
 }
 
 /**
@@ -1233,6 +1284,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
   asked: PageField[];
   /** Boxes that wouldn't take the profile's answer, by field key. */
   failedKeys: Set<string>;
+  /** Required questions handed to the user that are site questions: none of the profile's, or saved answers the site turned down. */
+  open: AskedQuestion[];
   /** Marketing boxes the site had ticked and the run unticked, by field key. */
   unticked: Map<string, PageField>;
 }> {
@@ -1240,6 +1293,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
   const failed = new Set<string>();
   /** What the site said about answers it refused, by field key. */
   const refused = new Map<string, string>();
+  /** Saved site answers the site turned down, and why, by field key: what it said, or what didn't fit. */
+  const siteRefused = new Map<string, { why: string; said: boolean }>();
   /** Questions answered once more on a later scan (see worthAnotherTry). */
   const retried = new Set<string>();
   /** Questions we recognise but have no profile answer for, by field key. */
@@ -1258,7 +1313,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       if (seen.has(key)) continue;
       seen.add(key);
       const members = field.group ? scan.fields.filter((f) => f.group === field.group) : [field];
-      const { question, answer, kept } = planFor(field, ctx.profile, rules, keepTicked.has(key));
+      const { question, answer, kept, site } = planFor(field, ctx, rules, keepTicked.has(key));
       if (kept && field.checked && !retried.has(key)) {
         ctx.log(`${redact(fieldName(field))}: ${kept === "required"
           ? "a marketing box the site requires, so it stays ticked"
@@ -1288,9 +1343,18 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       let ok = false;
       /** A marketing box ticked as it is about to be unticked. */
       let ticked = false;
+      /** The site question whose saved answer went in, or was tried. */
+      let fromSite = site;
       try {
         ticked = answer.kind === "uncheck" && (await isChecked(ctx.cdp, field.pqId));
         ok = await applyAnswer(ctx, field, scan.fields, answer);
+        // None of a choice's options fits the profile's answer (ASICS has no gender for a
+        // non-binary profile): the site question's saved answer, where the user gave one.
+        if (!ok && !site && (field.control === "select" || field.control === "radio")) {
+          fromSite = siteQuestionFor(ctx, field);
+          const saved = fromSite && answerOf(fromSite);
+          if (saved) ok = await applyAnswer(ctx, field, scan.fields, saved);
+        }
       } catch (err) {
         // A page that fights one answer (e.g. a covered control) shouldn't end the run.
         if (err instanceof DOMException && err.name === "AbortError") throw err;
@@ -1298,6 +1362,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       }
       if (ok) {
         filled++;
+        if (fromSite) ctx.log(`${redact(fieldName(field))}: filled from your answer under Profile > Site questions`);
         if (ticked) {
           unticked.set(key, field);
           ctx.log(`${redact(fieldName(field))}: an optional marketing box the site had ticked, so it is unticked`);
@@ -1306,6 +1371,13 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
         retried.add(key);
         seen.delete(key);
         recognised--;
+      } else if (fromSite) {
+        // The site turned the saved answer down: it is unanswered again, with what the site said.
+        const said = await siteMessage(ctx, field, redact);
+        const why = said || (fromSite.control === "choice" ? `none of its options is "${redact(fromSite.answer)}"` : `it didn't take "${redact(fromSite.answer)}"`);
+        siteRefused.set(key, { why, said: !!said });
+        ctx.log(`Couldn't fill "${redact(fieldName(field))}" with your answer under Profile > Site questions (${said ? `the site says: ${said}` : why})`);
+        failed.add(key);
       } else {
         // A username can be taken, or not of the site's length or characters: what the site says
         // goes with the hand-off.
@@ -1324,6 +1396,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
 
   const unknown: string[] = [];
   const asked: PageField[] = [];
+  const open: AskedQuestion[] = [];
   const judged = new Set<string>();
   for (const field of scan.fields) {
     const key = fieldKey(field, scan.fields);
@@ -1332,17 +1405,26 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
     // Named as the page shows it now: Regions' "Confirm Income: $ ..." repeats the income typed.
     if (pending.has(key)) pending.set(key, redact(fieldName(field)));
     const answered = isAnswered(field, scan.fields);
-    const { question, answer } = planFor(field, ctx.profile, rules, keepTicked.has(key));
+    const { question, answer } = planFor(field, ctx, rules, keepTicked.has(key));
     const known = question !== null && answer !== null;
     // A sign-up goes on without an optional field it couldn't fill: the account doesn't need it.
     const needed = field.required || (rules.signUp ? question !== null && ACCOUNT_ESSENTIALS.has(question) : !answered);
     if (failed.has(key) ? needed : !known && field.required && !answered) {
       const said = refused.get(key);
-      unknown.push(`${redact(fieldName(field))}${said ? ` (the site says: ${said})` : ""}`);
+      const site = siteRefused.get(key);
+      unknown.push(`${redact(fieldName(field))}${said ? ` (the site says: ${said})` : site ? ` (${site.said ? "the site says: " : "your saved answer: "}${site.why})` : ""}`);
+      // A site question: one no question here answers, one the site's own rules leave to the user,
+      // one whose options don't fit the profile's answer, or one whose saved answer was turned down.
+      const own = answer === null && !!rules.questions?.some((q) => q.id === question);
+      const unfit = failed.has(key) && (field.control === "select" || field.control === "radio") && !ACCOUNT_ESSENTIALS.has(question ?? "");
+      if (!answered && (siteRefused.has(key) || question === null || own || unfit)) {
+        const q = await askedQuestion(ctx, field, scan.fields, redact, siteRefused.get(key)?.why);
+        if (q) open.push(q);
+      }
     }
     if (!answered && answer === null && (field.control === "radio" || field.control === "select")) asked.push(field);
   }
-  return { recognised, filled, unknown: [...new Set(unknown)], pending: [...new Set(pending.values())], fields, asked, failedKeys: failed, unticked };
+  return { recognised, filled, unknown: [...new Set(unknown)], pending: [...new Set(pending.values())], fields, asked, failedKeys: failed, unticked, open };
 }
 
 /**
@@ -1402,7 +1484,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     }
     const loaded = await loadedAt(ctx.cdp);
     const refusedHere = refused.get(scan.signature) ?? new Set<string>();
-    const { recognised, filled, unknown, pending, fields, asked, failedKeys, unticked } = await fillPage(ctx, redact, rules, refusedHere, keepTicked);
+    const { recognised, filled, unknown, pending, fields, asked, failedKeys, unticked, open } = await fillPage(ctx, redact, rules, refusedHere, keepTicked);
     refused.set(scan.signature, new Set([...refusedHere, ...failedKeys]));
     // A page the site loads again while it is being filled (Michael Kors' create page, a few
     // seconds in) has lost what was typed, and what beforePage did to it: it is filled again.
@@ -1410,9 +1492,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       ctx.log(`Page ${page}: the site loaded the page again while it was being filled, filling it again`);
       continue;
     }
-    // Whatever the user picks for questions the profile can't answer is saved for next time.
+    // Whatever the user picks for questions the profile can't answer is saved for next time. A
+    // site question also goes under Profile > Site questions, for the user to answer there once.
     const handOff = async (reason: string) => {
-      await ctx.handOff(reason);
+      const listing = open.length > 0 && !!ctx.recordQuestions && reason.startsWith("Please fill:");
+      if (listing) await ctx.recordQuestions!(open);
+      await ctx.handOff(listing ? withSiteQuestions(reason, open, open.length === unknown.length) : reason);
       await learnAnswers(ctx, asked, form);
     };
     const missing = pending.length ? ` Your profile has no answer for: ${listed(pending)}` : "";
@@ -1461,7 +1546,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     if (rules.signUp && (next || final)) {
       if (refills.page !== page) refills = { page, count: 0 };
       const scoped = inActionForm(withoutSignIn(scan), [rules.next, rules.submit]);
-      const ticked = scoped.fields.filter((f) => f.checked && planFor(f, ctx.profile, rules, keepTicked.has(fieldKey(f, scoped.fields))).answer?.kind === "uncheck");
+      const ticked = scoped.fields.filter((f) => f.checked && planFor(f, ctx, rules, keepTicked.has(fieldKey(f, scoped.fields))).answer?.kind === "uncheck");
       for (const field of ticked) {
         ctx.log(`${redact(fieldName(field))}: the site ticked it again, ${refills.count < 3 ? "so the page is filled again" : "after it was unticked three times, so it is left ticked"}`);
       }
@@ -1512,7 +1597,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       if (after.signature === scan.signature && after.buttons.some((b) => isSubmit(b, after))) {
         // A username the site refuses only once it is sent (taken): what the site says about it.
         const refusals: string[] = [];
-        for (const field of after.fields.filter((f) => planFor(f, ctx.profile, rules).question === "username")) {
+        for (const field of after.fields.filter((f) => planFor(f, ctx, rules).question === "username")) {
           const said = await siteMessage(ctx, field, redact);
           if (said) refusals.push(` For "${redact(fieldName(field))}" it says: ${said}${/[.!?]$/.test(said) ? "" : "."}`);
         }

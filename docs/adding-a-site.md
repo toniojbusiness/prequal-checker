@@ -105,8 +105,9 @@ return fillSteps(ctx, {
 
 - A question's `answer(profile, field)` returns `text(...)`, `choice(pattern)`, `check()`,
   `uncheck()`, `leave()` (leave the field as the site has it), or `null` for a known question the profile
-  can't answer, which a required field hands to the user. Reusing a global question's id gets
-  that question's handling: a sign-up's `termsAgreement` is ticked.
+  can't answer, which a required field hands to the user and lists as a site question (below).
+  Reusing a global question's id gets that question's handling: a sign-up's `termsAgreement` is
+  ticked.
 - A blocker shows by its `text` on the page or its `selector` (an input counts while empty). Match
   something that goes away once the user is done, or the run asks again on the next step. The
   global checks in `guards.ts` already hand off CAPTCHA frames, an unticked "I'm not a robot" box
@@ -120,6 +121,27 @@ return fillSteps(ctx, {
   results page, and again after a hand-off: check `scan` before typing anything, and make it safe
   to run twice. With `form` set, `scan` holds only the form's own fields and buttons, never a
   pop-up's: close a pop-up by its selector (`clickIfShown`, `closeKlaviyoPopup`).
+
+### Site questions
+
+A required question the profile has no answer for is a site question: one no question
+recognises, one the site's own `questions` answer with `null` (Six Flags' "Select Home Park"),
+or a dropdown or radio group none of whose options fits the profile's answer (ASICS lists no
+gender for a non-binary profile). When a run hands it to the user, it is also kept with the
+profile (`siteQuestions`, in the encrypted store), one entry per site and wording: the site, the
+question as the site words it, text or choice, and a choice's options (a custom dropdown is opened
+to read them), never a profile value. The hand-off says so, and the user answers it once under
+Profile > Site questions. Later runs on that site fill it from that answer, matched by the
+question's wording, small changes allowed (`sameQuestion` in `adapters/siteAnswers.ts`), and a
+choice by its option's text; one the site turns down is unanswered again, with what the site
+said. Checkboxes and password boxes are never site questions, and a code, the password, the SSN
+or the security question never comes from one.
+
+So a site file needs nothing for a question only the user can answer: leave it unrecognised, or
+give it a site question answering `null` where the global questions would answer it wrongly. Put
+a question a site report finds ahead of time in `SITE_QUESTIONS_LISTED`
+(`src/main/siteQuestionsListed.ts`), with its exact wording, control and options, and bump its
+version, so the user can answer it before any run asks.
 
 ### Optional fields
 
@@ -386,5 +408,7 @@ in the dump, so a field only they answer shows as going to the user.
    doesn't clear by itself), or a code texted to the user's phone. A check seen on only some loads,
    and an emailed code or link, don't drop a site. Report a dropped site with the check or the
    text that drops it.
-10. **Profile gaps:** a question the profile can't answer is handed to the user. Don't add profile
-    fields yourself; report the question's exact wording, control type and options.
+10. **Profile gaps:** a question the profile can't answer is handed to the user and listed under
+    Profile > Site questions (see [Site questions](#site-questions)). Don't add profile fields
+    yourself; report the question's exact wording, control type and options, and add it to
+    `SITE_QUESTIONS_LISTED`.

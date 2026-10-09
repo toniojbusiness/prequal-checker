@@ -13,7 +13,7 @@ import { explore, parseSteps, type ExplorePage } from "./explore";
 import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { gmailReader, gmailStatus, registerGmailIpc } from "./gmail/gmail";
 import { isDone, SiteLedger } from "./ledger";
-import { loadProfile, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
+import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { rememberBounds, savedBounds } from "./window";
 
@@ -406,7 +406,17 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
     allowSubmit: adapter.kind === "signup" && !trial,
     saveAnswer: async (question, answer) => {
       await rememberAnswer(question, answer);
+      showProfile(await answerSiteQuestion(siteId, question, answer));
       status("running", `Saved your answer to "${question}" to your profile`);
+    },
+    siteQuestions: profile.siteQuestions.filter((q) => q.site === siteId),
+    recordQuestions: async (asked) => {
+      showProfile(await recordSiteQuestions(siteId, adapter.name, asked));
+      const names = (list: typeof asked) => list.map((q) => `"${q.question}"`).join(", ");
+      const turnedDown = asked.filter((q) => q.rejected);
+      const added = asked.filter((q) => !q.rejected);
+      if (added.length) status("running", `Listed ${names(added)} under Profile > Site questions, for you to answer`);
+      if (turnedDown.length) status("running", `${names(turnedDown)} ${turnedDown.length === 1 ? "is" : "are"} unanswered again under Profile > Site questions`);
     },
     captchaAtSubmit: !!adapter.captchaAtSubmit,
     log: (message) => status("running", message),
@@ -506,6 +516,11 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
   }
   const settled = recordOutcome(adapter, profile, result, mode, startedAt);
   return { ...settled, ...(wall && result.state !== "cancelled" ? { wall } : {}) };
+}
+
+/** Shows the sidebar the saved profile as a run changed it: its site questions. */
+function showProfile(profile: Profile | null): void {
+  if (profile) sidebar.webContents.send("profile:update", toView(profile));
 }
 
 /** A run's message as it is saved: profile values and email addresses redacted. */
@@ -1102,7 +1117,7 @@ const SAMPLE_PROFILE = {
   phone: "5555550100", phoneType: "mobile", addressLine1: "1 Example Street", addressLine2: "", city: "Springfield", state: "IL", zip: "00000",
   annualIncome: 50000, netAnnualIncome: null, benefitIncome: "no", monthlyHousingPayment: 1000, housingStatus: "rent", employmentStatus: "employed",
   occupation: "Teacher", bankAccounts: "checking", cashAdvance: "no", usCitizen: "yes", otherCitizenship: "no", preferredLanguage: "english",
-  accountPassword: "", securityAnswer: "", savedAnswers: [],
+  accountPassword: "", securityAnswer: "", savedAnswers: [], siteAnswers: [],
 } as unknown as ProfileInput;
 
 /**

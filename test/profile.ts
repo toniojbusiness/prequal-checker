@@ -50,4 +50,6 @@ export const testProfile: Profile = {
   agreeToTerms: "",
   contactConsent: "",
   savedAnswers: [],
+  siteQuestions: [],
+  siteQuestionsListed: 0,
 };

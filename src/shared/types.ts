@@ -43,6 +43,45 @@ export interface SavedAnswer {
   answer: string;
 }
 
+/**
+ * A site question: one a site asked that the profile has no field for (Six Flags' "Select Home
+ * Park"), kept with the profile so the user answers it once, under Profile > Site questions, and
+ * later runs on that site fill it. It holds the site's wording and options, never a profile value.
+ */
+export interface SiteQuestionEntry {
+  /** The site's id. */
+  site: string;
+  /** Its name, as the site list shows it. */
+  siteName: string;
+  /** The question as the site words it: a radio group's question, another control's label. */
+  question: string;
+  /** Text: a box to type in. Choice: a dropdown or radio buttons, picked by option text. */
+  control: "text" | "choice";
+  /** A choice's options as the site showed them; empty where it hasn't been seen open yet. */
+  options: string[];
+  /** The user's answer, an option's text for a choice; empty while unanswered. */
+  answer: string;
+  /** What the site said when it turned the saved answer down, which made it unanswered again. */
+  rejected?: string;
+  /** When the site last asked it, ISO; absent for a question listed from site reports. */
+  at?: string;
+  /** For a question listed ahead of time: when a run asks it. */
+  note?: string;
+}
+
+/** An answer to a site question from the profile editor, or its removal. */
+export interface SiteAnswerInput {
+  site: string;
+  question: string;
+  answer: string;
+  remove?: boolean;
+}
+
+/** A site question's identity: its site and wording, normalised. */
+export function siteQuestionKey(q: Pick<SiteQuestionEntry, "site" | "question">): string {
+  return `${q.site}\n${answerKey(q.question)}`;
+}
+
 export interface Profile {
   firstName: string;
   /** Optional; empty means "no middle name". */
@@ -126,13 +165,20 @@ export interface Profile {
   contactConsent: "" | YesNo;
   /** Answers given on sites to questions with no field above, reused on later runs. */
   savedAnswers: SavedAnswer[];
+  /** Questions sites asked that nothing above answers, with the user's answers (SiteQuestionEntry). */
+  siteQuestions: SiteQuestionEntry[];
+  /** The version of the questions listed ahead of time (SITE_QUESTIONS_LISTED) already added. */
+  siteQuestionsListed: number;
 }
 
 /** What the sidebar is allowed to see: the SSN never leaves the main process. */
-export type ProfileView = Omit<Profile, "ssn" | "accountPassword" | "securityAnswer"> & { ssnLast4: string | null; hasAccountPassword: boolean; hasSecurityAnswer: boolean };
+export type ProfileView = Omit<Profile, "ssn" | "accountPassword" | "securityAnswer" | "siteQuestionsListed"> & { ssnLast4: string | null; hasAccountPassword: boolean; hasSecurityAnswer: boolean };
 
-/** An empty `ssn`, `accountPassword` or `securityAnswer` keeps the stored one. */
-export type ProfileInput = Omit<Profile, "ssn"> & { ssn: string };
+/**
+ * An empty `ssn`, `accountPassword` or `securityAnswer` keeps the stored one. Site questions are
+ * kept as stored, as runs add them while the editor is open: `siteAnswers` answers or removes them.
+ */
+export type ProfileInput = Omit<Profile, "ssn" | "siteQuestions" | "siteQuestionsListed"> & { ssn: string; siteAnswers: SiteAnswerInput[] };
 
 export interface SiteInfo {
   id: string;
@@ -288,6 +334,8 @@ export type Theme = "system" | "light" | "dark";
 export interface Api {
   getProfile(): Promise<ProfileView | null>;
   saveProfile(input: ProfileInput): Promise<ProfileView>;
+  /** The saved profile as it changes outside the editor: a run added or turned down a site question. */
+  onProfile(callback: (profile: ProfileView) => void): void;
   listSites(): Promise<SiteInfo[]>;
   runSite(siteId: string): Promise<void>;
   /** The run going on's latest status, or null for none. */

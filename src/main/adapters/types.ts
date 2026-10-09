@@ -1,5 +1,6 @@
-import type { Profile } from "../../shared/types";
+import type { Profile, SiteQuestionEntry } from "../../shared/types";
 import type { Cdp } from "../cdp";
+import type { AskedQuestion } from "./siteAnswers";
 import type { FillOutcome, PageShape } from "./stepFiller";
 
 export interface AdapterContext {
@@ -17,6 +18,16 @@ export interface AdapterContext {
   allowSubmit?: boolean;
   /** Saves the user's answer to a multiple-choice question the profile has no field for. */
   saveAnswer?(question: string, answer: string): Promise<void>;
+  /**
+   * This site's site questions (Profile.siteQuestions): their saved answers fill what the profile
+   * can't, or where none of a choice's options fits the profile's answer.
+   */
+  siteQuestions?: readonly SiteQuestionEntry[];
+  /**
+   * Adds required questions the profile can't answer, and saved answers the site turned down, to
+   * the site questions, so the user can answer them under Profile > Site questions for next time.
+   */
+  recordQuestions?(asked: AskedQuestion[]): Promise<void>;
   /** From the adapter's `captchaAtSubmit`: a CAPTCHA on the page is the user's, done with the submit. */
   captchaAtSubmit?: boolean;
   /**
