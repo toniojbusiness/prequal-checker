@@ -19,7 +19,7 @@ export function findAdapter(id: string): Adapter {
   return adapter;
 }
 
-export function isAllowedUrl(adapter: Adapter, url: string): boolean {
+export function isAllowedUrl(adapter: Pick<Adapter, "allowedDomains">, url: string): boolean {
   let host: string;
   try {
     const parsed = new URL(url);

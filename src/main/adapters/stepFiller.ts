@@ -399,7 +399,7 @@ export async function scopeTo(cdp: Cdp, selector: string): Promise<void> {
  * rendering: its fields unchanged across consecutive checks. Returns false if
  * it never moved off `previous`.
  */
-async function waitForSettledPage(cdp: Cdp, previous: string | null, timeoutMs = 15_000, form?: string): Promise<boolean> {
+export async function waitForSettledPage(cdp: Cdp, previous: string | null, timeoutMs = 15_000, form?: string): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   let last = previous ?? (await scanPage(cdp, form)).signature;
   let stableFor = 0;

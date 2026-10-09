@@ -8,7 +8,8 @@ import { adapters, findAdapter, isAllowedUrl } from "./adapters";
 import { handOffIfBlocked, requireSoftPullDisclosure } from "./adapters/guards";
 import type { Adapter, AdapterContext } from "./adapters/types";
 import { Cdp, DEEP } from "./cdp";
-import { scanPage, type FillOutcome } from "./adapters/stepFiller";
+import { explore, parseSteps, type ExplorePage } from "./explore";
+import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { loadProfile, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 
 /** The value given after `flag` on the command line, if the flag is there. */
@@ -18,7 +19,7 @@ function option(flag: string): string | undefined {
 }
 
 /**
- * `--time-limit <s>` (540 by default): how long each --test-run site may take.
+ * `--time-limit <s>` (540 by default): how long each --test-run site, or an --explore, may take.
  * The run is then stopped and reported as failed, so no run outlives its limit.
  */
 const timeLimitMs = (() => {
@@ -53,7 +54,7 @@ app.userAgentFallback = app.userAgentFallback.replace(/ (Electron|prequal-checke
 let sidebar: BrowserWindow;
 let site: WebContentsView;
 /** The site whose domains the panel may currently navigate within. */
-let currentAdapter: Adapter | null = null;
+let currentAdapter: Pick<Adapter, "allowedDomains"> | null = null;
 let activeRun: { controller: AbortController; resume: (() => void) | null } | null = null;
 
 function createWindow(): void {
@@ -314,6 +315,66 @@ async function dumpSite(siteId: string): Promise<void> {
   cdp.detach();
 }
 
+/** An address's registrable domain, near enough: "example.com" for www.example.com, "example.co.uk" for shop.example.co.uk. */
+function domainOf(url: string): string {
+  const labels = new URL(url).hostname.split(".");
+  const countryCode = labels.length > 2 && labels.at(-1)!.length === 2 && /^(co|com|net|org|gov|ac|edu)$/.test(labels.at(-2)!);
+  return labels.slice(countryCode ? -3 : -2).join(".");
+}
+
+/**
+ * `--explore <id or url> [--steps <steps>] [--domains <a,b>] [--out <file>]`: for writing a site
+ * file without a scratch adapter. Opens a site's start page (or the address), takes each step
+ * (see parseSteps: click a link or button by its text, or go to an address), and writes a dump of
+ * every page's fields, buttons, links and frames: labels redacted, no values. It never types into
+ * or fills a field. The panel stays within the site's allowedDomains, or for an address its
+ * domain, unless --domains names others. Returns whether it got through every step it could take.
+ */
+async function exploreSite(target: string): Promise<boolean> {
+  const byUrl = /^[a-z]+:\/\//i.test(target);
+  if (byUrl && !target.startsWith("https://")) throw new Error(`--explore takes a site id or an https:// address, not "${target}"`);
+  const adapter = byUrl ? null : findAdapter(target);
+  const startUrl = adapter?.startUrl ?? target;
+  const allowedDomains = option("--domains")?.split(",").filter(Boolean) ?? adapter?.allowedDomains ?? [domainOf(startUrl)];
+  const steps = parseSteps(option("--steps") ?? "");
+  // Labels and page text can repeat what the site remembers (a returning visitor's email).
+  const profile = await loadProfile().catch(() => null);
+  const redactProfile = profile ? redactor(profile) : (s: string) => s;
+  const redact = (s: string) => redactProfile(s).replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "<email>");
+
+  currentAdapter = { allowedDomains };
+  site.setVisible(true);
+  const controller = new AbortController();
+  const limit = startTimeLimit(controller);
+  const cdp = new Cdp(site.webContents, controller.signal);
+  const pages: ExplorePage[] = [];
+  let failure: string | undefined;
+  cdp.attach();
+  try {
+    await explore(cdp, startUrl, steps, {
+      redact,
+      allowed: (url) => isAllowedUrl({ allowedDomains }, url),
+      onPage: (page) => {
+        pages.push(page);
+        console.log(`EXPLORE ${pages.length} ${page.step}: ${page.url} - ${page.fields.length} fields, ${page.buttons.length} buttons, ${page.links.length} links, ${page.frames.length} frames${page.blocker ? `, ${page.blocker}` : ""}${page.error ? ` (failed: ${page.error})` : ""}`);
+      },
+    });
+  } catch (err) {
+    failure = limit.passed() ? (controller.signal.reason as Error).message : err instanceof Error ? err.message : String(err);
+    console.log(`EXPLORE failed: ${redact(failure)}`);
+  } finally {
+    cdp.detach();
+    limit.stop();
+  }
+  const name = adapter?.id ?? new URL(startUrl).hostname;
+  const out = option("--out") ?? path.join(app.getPath("userData"), "explore", `${name}-${Date.now()}.json`);
+  await mkdir(path.dirname(out), { recursive: true });
+  const dump = { target, site: adapter && { id: adapter.id, kind: adapter.kind ?? "prequal" }, startUrl, allowedDomains, steps: steps.map((s) => s.spec), failure: failure && redact(failure), pages };
+  await writeFile(out, JSON.stringify(dump, null, 2));
+  console.log(`EXPLORE DUMP ${out}`);
+  return !failure && pages.every((p) => !p.error);
+}
+
 /**
  * `--snapshot <dir>`: screenshots the sidebar in its main states, for UI review.
  * Captures only the app's own page; the site panel is a separate view.
@@ -384,6 +445,11 @@ app.whenReady().then(async () => {
     // For scripts/test-sites.mjs: every site, and what a test run of it does outside the app.
     console.log(`SITES ${JSON.stringify(adapters.map(({ id, name, kind, testRunSideEffect }) => ({ id, name, kind: kind ?? "prequal", testRunSideEffect })))}`);
     app.quit();
+    return;
+  }
+  if (process.argv.includes("--explore")) {
+    if (await exploreSite(option("--explore") ?? "")) app.quit();
+    else app.exit(1);
     return;
   }
   const dumpIndex = process.argv.indexOf("--dump-site");
