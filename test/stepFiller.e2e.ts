@@ -1247,6 +1247,19 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("!!window.promoClosed"), false);
   });
 
+  await check("closes Attentive's text-offers frame that takes the focus from a sign-up's form, then fills it (La-Z-Boy)", async () => {
+    // The frame opens over the page and takes the focus; Escape in it closes it, as it does live.
+    const frame = `<iframe id="attentive_creative" style="position:fixed;inset:0;width:100%;height:100%;border:0" srcdoc="<input id=phone autofocus><script>phone.focus(); addEventListener('keydown', (e) => e.key === 'Escape' && parent.postMessage('close', '*'))</script>"></iframe>
+      <script>addEventListener("message", () => document.getElementById("attentive_creative").remove()); setTimeout(() => document.getElementById("attentive_creative").focus(), 300)</script>`;
+    await cdp.goto("data:text/html," + encodeURIComponent(`${SIGNUP_FORM}${frame}`));
+    await cdp.sleep(800);
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.created"), 1);
+  });
+
   await check("leaves a sign-up dialog over the page's own boxes open (Costa)", async () => {
     // The page's search box sits under the dialog, which has a cross of its own.
     const form = SIGNUP_FORM.replace('<form', '<div id="dialog" style="position:fixed;inset:0;background:#fff;overflow:auto"><button aria-label="Close" onclick="dialog.remove()">X</button><form').replace("</form>", "</form></div>");

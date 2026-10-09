@@ -1,5 +1,6 @@
 import type { PasswordVariant, Profile, SiteQuestionEntry } from "../../shared/types";
 import { DEEP, type Cdp } from "../cdp";
+import { closeOfferPopup } from "./kit/overlays";
 import { blockerShowing, handOffIfBlocked, isCaptcha, theBlocker, type SiteBlocker } from "./guards";
 import { nameOf, nextPassword, ruleFromMessage, savedPasswords, withPassword } from "./passwords";
 import { plan, planSignUp, questionText, type Answer, type Control, type FieldInfo, type Matcher, type SiteQuestion } from "./questions";
@@ -1588,6 +1589,10 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
   // Each pass either advances a page or waits on the user, so bound passes rather than pages.
   passes: for (let pass = 1; pass <= (rules.maxSteps ?? 15) * 2; pass++) {
     await handOffIfBlocked(ctx, blockers);
+    // Attentive's text-offers frame takes the keyboard focus from the form whenever it opens
+    // (La-Z-Boy's, Gap's, a few seconds in): closed before every step, as the sites that open it
+    // early already do themselves.
+    await closeOfferPopup(ctx, 0);
     await closeCover(ctx, form);
     let scan = await scanPage(ctx.cdp, form);
     if (rules.beforePage) {
