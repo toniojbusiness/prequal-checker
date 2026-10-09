@@ -23,7 +23,7 @@ const QUESTIONS: SiteQuestion[] = [
  * month, day and year, country, ZIP, email and password), ending in SUBMIT, which creates the
  * account. No booking is needed. Its optional Seabourn Club enrollment box is left unticked, and
  * its promotional emails box comes ticked and is left as the site has it: unticking it is the
- * user's choice. The cookie banner is declined.
+ * user's choice. Osano's cookie banner is declined, its optional categories switched off.
  */
 export default {
   kind: "signup",
@@ -32,7 +32,7 @@ export default {
   startUrl: "https://www.seabourn.com/en/us/plan-a-cruise/post-booking/registration",
   allowedDomains: ["seabourn.com"],
   async fill(ctx) {
-    await declineCookies(ctx.cdp);
+    await declineCookies(ctx.cdp, { osano: true });
     await ctx.cdp.waitFor('input[name="firstName"]', 30_000);
     // The site takes only passwords of 7 to 30 characters; another saved one would be refused,
     // so the user picks one for this site.

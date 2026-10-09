@@ -27,6 +27,11 @@ export interface CookieBanner {
    * preference center and saved.
    */
   oneTrust?: boolean;
+  /**
+   * An Osano banner (Seabourn's), answered through Osano's own class names: its "Manage
+   * Preferences" drawer, with every optional category it starts switched on switched off, saved.
+   */
+  osano?: boolean;
   /** How long to wait for the banner, which may not show at all (an earlier visit answered it). */
   timeoutMs?: number;
 }
@@ -39,6 +44,7 @@ export interface CookieBanner {
 export async function declineCookies(cdp: Cdp, banner: CookieBanner = {}): Promise<void> {
   const { timeoutMs = 8000 } = banner;
   if (banner.oneTrust) return declineOneTrust(cdp, timeoutMs);
+  if (banner.osano) return declineOsano(cdp, timeoutMs);
   const own = banner.reject || banner.settings;
   const reject = own ? banner.reject : REJECT;
   const settings = own ? banner.settings : SETTINGS;
@@ -106,5 +112,29 @@ async function declineOneTrust(cdp: Cdp, timeoutMs: number): Promise<void> {
     }
   }
   await cdp.click("#onetrust-pc-sdk .save-preference-btn-handler");
+  await cdp.sleep(500);
+}
+
+/** Osano's banner by its class names. Its drawer starts with every category switched on. */
+async function declineOsano(cdp: Cdp, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await cdp.evaluate<boolean>(shown(".osano-cm-dialog .osano-cm-manage")))) {
+    if (Date.now() > deadline) return;
+    await cdp.sleep(250);
+  }
+  await cdp.click(".osano-cm-dialog .osano-cm-manage");
+  await cdp.waitFor(".osano-cm-save", 5000);
+  // Each switch on, and not locked on (Essential), is an optional category: click its label,
+  // which draws the switch.
+  const on = await cdp.evaluate<string[]>(`[...document.querySelectorAll("input.osano-cm-toggle__input")]
+    .filter(el => el.checked && !el.disabled)
+    .map(el => { el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10); (el.labels?.[0] ?? el).dataset.pqClick = el.dataset.pqId; return el.dataset.pqId; })`);
+  for (const id of on) {
+    await cdp.click(`[data-pq-click="${id}"]`);
+    if (await cdp.evaluate<boolean>(`document.querySelector('[data-pq-id="${id}"]').checked`)) {
+      throw new Error("Couldn't switch off a cookie category in the site's cookie settings");
+    }
+  }
+  await cdp.click(".osano-cm-save");
   await cdp.sleep(500);
 }
