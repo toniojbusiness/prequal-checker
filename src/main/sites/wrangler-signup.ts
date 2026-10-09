@@ -11,8 +11,9 @@ import type { SignupAdapter } from "../adapters/types";
  * letter), ending in "JOIN NOW". That click agrees to the Rewards terms and to Wrangler's
  * marketing emails, with no way to opt out of the emails. Cloudflare's "Performing security
  * verification" page came before the first page of every fresh visit while mapping (10 of 10),
- * and never moved on by itself (45 s), so it goes to the user. OneTrust's cookie notice offers
- * only its close button, and Attentive's text-offers pop-up can open a few seconds in.
+ * and never moved on by itself (45 s); the global checks load it again once, which has got the
+ * page every time. OneTrust's cookie notice offers only its close button, and Attentive's
+ * text-offers pop-up can open a few seconds in.
  */
 export default {
   kind: "signup",

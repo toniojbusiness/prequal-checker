@@ -112,8 +112,9 @@ return fillSteps(ctx, {
   drawn on the page, Cloudflare's and Imperva's challenge pages (`IMPERVA_CHALLENGE` names
   Imperva's frame, for a site that waits for its page or the challenge), Cloudflare Turnstile's
   "Verify you are human" box, HUMAN's press-and-hold, DataDome's slider and one-time-code boxes on
-  screen; DataDome's device check and a Turnstile box are given 15 s to clear themselves first.
-  Don't add a site copy of any of them.
+  screen. DataDome's device check, a Turnstile box and Cloudflare's challenge page are given 15 s
+  to clear themselves first, and a Cloudflare page that stays is loaded again once. Don't add a
+  site copy of any of them.
 - `beforePage` runs before the page is judged, also on pages that turn out to be a sign-in or a
   results page, and again after a hand-off: check `scan` before typing anything, and make it safe
   to run twice. With `form` set, `scan` holds only the form's own fields and buttons, never a

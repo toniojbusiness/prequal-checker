@@ -53,8 +53,14 @@ const ROBOT_BOX = `an "I'm not a robot" box`;
  */
 const TURNSTILE = `Cloudflare's "Verify you are human" box`;
 
+/**
+ * Cloudflare's challenge page ("Just a moment...", "Performing security verification"), which
+ * replaces the site's page and moves on to it by itself once it has looked at the browser.
+ */
+const CLOUDFLARE_CHECK = "Cloudflare's check that you are human";
+
 /** Bot checks that can clear themselves, given a few seconds. */
-const SELF_CLEARING = [DEVICE_CHECK, TURNSTILE];
+const SELF_CLEARING = [DEVICE_CHECK, TURNSTILE, CLOUDFLARE_CHECK];
 
 /** Whether a blocker is a CAPTCHA, framed or on the page: one ctx.captchaAtSubmit leaves for the submit. */
 export function isCaptcha(blocker: string): boolean {
@@ -97,7 +103,7 @@ const BLOCKER_PROBE = (blockers: readonly SiteBlocker[]) => `(() => {
     && (shown(el) || [...(el.labels ?? [])].some(shown)))) return ${JSON.stringify(ROBOT_BOX)};
   // Cloudflare's interstitial (Famous Footwear's "Performing security verification ... Verify
   // you are human") keeps its checkbox frame in a closed shadow root, so it is known by its page.
-  if (document.title === "Just a moment..." || /\\bverify you are human\\b/i.test(document.body?.innerText ?? "")) return "a check that you are human";
+  if (document.title === "Just a moment..." || /\\bverify you are human\\b/i.test(document.body?.innerText ?? "")) return ${JSON.stringify(CLOUDFLARE_CHECK)};
   // Cloudflare Turnstile's widget keeps its frame in a closed shadow root too, beside its answer
   // box (cf-turnstile-response), which it fills once it is satisfied: a widget on screen whose
   // box is still empty. Its frame (challenges.cloudflare.com) where it can be seen.
@@ -129,25 +135,49 @@ export function blockerShowing(cdp: Cdp, blockers: readonly SiteBlocker[] = []):
 }
 
 /**
+ * Waits up to 15 s for a bot check that can clear itself to go, and returns what the page shows
+ * then: the site, something else to hand off (a device check can reload into a CAPTCHA), or the
+ * same check if it stays.
+ */
+async function waitOut(ctx: AdapterContext, blockers: readonly SiteBlocker[], blocker: string): Promise<string> {
+  const deadline = Date.now() + 15_000;
+  if (SELF_CLEARING.includes(blocker)) ctx.log("The site is checking the browser, waiting for it to finish");
+  while (SELF_CLEARING.includes(blocker) && Date.now() < deadline) {
+    await ctx.cdp.sleep(500);
+    blocker = await probeOr(ctx, blockers, blocker);
+  }
+  return blocker;
+}
+
+/** What blockerShowing finds, or `before` while a reload is replacing the page; read again then. */
+function probeOr(ctx: AdapterContext, blockers: readonly SiteBlocker[], before: string): Promise<string> {
+  return blockerShowing(ctx.cdp, blockers).catch((err) => {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    return before;
+  });
+}
+
+/**
  * Hands off to the user whenever the page is showing something only a person should complete,
  * by the global checks or the site's own `blockers`. Not a CAPTCHA on a site that has it ticked
  * with the submit (ctx.captchaAtSubmit). Returns whether it handed off.
  */
 export async function handOffIfBlocked(ctx: AdapterContext, blockers: readonly SiteBlocker[] = []): Promise<boolean> {
-  let blocker = await blockerShowing(ctx.cdp, blockers);
-  // A device check usually clears itself within seconds, reloading the page, which can then show
-  // the site or a CAPTCHA: what is left once it has gone is handed off, or the check if it stays.
-  // So does a Turnstile box, more often than not.
-  const deadline = Date.now() + 15_000;
-  if (SELF_CLEARING.includes(blocker)) ctx.log("The site is checking the browser, waiting for it to finish");
-  while (SELF_CLEARING.includes(blocker) && Date.now() < deadline) {
-    const waiting = blocker;
-    await ctx.cdp.sleep(500);
-    blocker = await blockerShowing(ctx.cdp, blockers).catch((err) => {
-      // Read again once the reload has replaced the page.
+  let blocker = await waitOut(ctx, blockers, await blockerShowing(ctx.cdp, blockers));
+  // Cloudflare's challenge page can stay in the panel where a fresh load of the same address
+  // passes at once (Wrangler's, on every fresh visit), so it is loaded again once, without the
+  // challenge's own query, before it goes to the user.
+  if (blocker === CLOUDFLARE_CHECK) {
+    ctx.log("Cloudflare's check hasn't finished, loading the page again");
+    const url = new URL(ctx.cdp.url());
+    for (const key of [...url.searchParams.keys()]) if (key.startsWith("__cf_chl")) url.searchParams.delete(key);
+    try {
+      await ctx.cdp.goto(url.href);
+    } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
-      return waiting;
-    });
+      ctx.log(`Couldn't load the page again (${err instanceof Error ? err.message : String(err)})`);
+    }
+    blocker = await waitOut(ctx, blockers, await probeOr(ctx, blockers, blocker));
   }
   if (!blocker || (isCaptcha(blocker) && ctx.captchaAtSubmit)) return false;
   await ctx.handOff(blocker === DEVICE_CHECK
