@@ -29,6 +29,12 @@ export interface SiteBlocker {
 }
 
 /**
+ * Imperva (Incapsula)'s challenge, which replaces the page with a full-page frame of its own
+ * (H-E-B's log-in page): for an adapter waiting on either its page or the challenge.
+ */
+export const IMPERVA_CHALLENGE = 'iframe[src*="_Incapsula_Resource"]';
+
+/**
  * Page-side check for CAPTCHAs and one-time-code prompts that a person has to handle, a site's
  * own blockers first. Only CAPTCHA frames on screen count: sites such as Citi load an unrendered
  * reCAPTCHA frame on every page for background scoring, which asks nothing of the user, and
@@ -51,6 +57,8 @@ const BLOCKER_PROBE = (blockers: readonly SiteBlocker[]) => `(() => {
   // Cloudflare's interstitial (Famous Footwear's "Performing security verification ... Verify
   // you are human") keeps its checkbox frame in a closed shadow root, so it is known by its page.
   if (document.title === "Just a moment..." || /\\bverify you are human\\b/i.test(document.body?.innerText ?? "")) return "a check that you are human";
+  // Imperva's challenge frame, from the site's own /_Incapsula_Resource address.
+  if (deepAll(${JSON.stringify(IMPERVA_CHALLENGE)}).some(shown)) return "a check that you are human";
   // Bot checks drawn without a CAPTCHA frame (Bath & Body Works' "Press & Hold to confirm you are
   // a human (and not a bot)"), which replace the page.
   if (/\\bpress (&|and) hold\\b|\\b(confirm|verify) (that )?you('| a)re (a )?human\\b/i.test(document.body?.innerText ?? "")) return "a bot check";
