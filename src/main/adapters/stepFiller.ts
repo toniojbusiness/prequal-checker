@@ -613,6 +613,8 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       // (cut short, a case changed) nor as its digits alone, which would make the account's
       // password one the user never chose. It is never a lookup's either.
       const password = isSavedPassword(ctx, answer.text);
+      // A username is the user's chosen name: typed as it is or not at all, never as its digits.
+      const exact = password || (ctx.profile.username !== "" && answer.text === ctx.profile.username);
       if (password ? field.value === answer.text : alreadyFilled(field.value, answer.text)) return true;
       // A date box is never a lookup, though Kohl's birthday box is marked as one.
       if (field.combobox && field.inputType !== "date" && !password) {
@@ -636,8 +638,8 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       // Masked fields (dates, phones, SSNs) often refuse pasted text, or add their own
       // separators, so fall back to real key presses, then to the digits alone.
       const attempts = [{ text: answer.text, keyByKey: false }, { text: answer.text, keyByKey: true }];
-      if (!password && /\d/.test(answer.text) && /[^\d]/.test(answer.text)) attempts.push({ text: digits(answer.text), keyByKey: true });
-      for (const formatted of password ? [] : FORMATS[answer.text.length] ?? []) {
+      if (!exact && /\d/.test(answer.text) && /[^\d]/.test(answer.text)) attempts.push({ text: digits(answer.text), keyByKey: true });
+      for (const formatted of exact ? [] : FORMATS[answer.text.length] ?? []) {
         if (/^\d+$/.test(answer.text)) attempts.push({ text: formatted(answer.text), keyByKey: true });
       }
       // A field with room for more characters than the bare digits expects separators
@@ -998,7 +1000,7 @@ function listed(names: string[]): string {
 
 /** Profile fields that identify the person; the multiple-choice answers do not. */
 export const PERSONAL_FIELDS = [
-  "firstName", "middleName", "lastName", "dateOfBirth", "ssn", "email", "phone", "addressLine1", "addressLine2",
+  "firstName", "middleName", "lastName", "dateOfBirth", "ssn", "email", "username", "phone", "addressLine1", "addressLine2",
   "city", "zip", "annualIncome", "monthlyHousingPayment", "occupation", "accountPassword",
 ] as const satisfies ReadonlyArray<keyof Profile>;
 
@@ -1118,10 +1120,45 @@ function inActionForm(scan: PageScan, actions: RegExp[]): PageScan {
 }
 
 /**
- * What every account is made of. A sign-up hands these to the user when they fail, whether or
- * not the site marks them required: Bergdorf Goodman marks none of its boxes.
+ * What every account is made of, and the username it signs in with where the form asks for one.
+ * A sign-up hands these to the user when they fail, whether or not the site marks them required:
+ * Bergdorf Goodman marks none of its boxes.
  */
-const ACCOUNT_ESSENTIALS = new Set(["email", "accountPassword", "firstName", "lastName", "fullName"]);
+const ACCOUNT_ESSENTIALS = new Set(["email", "accountPassword", "firstName", "lastName", "fullName", "username"]);
+
+/**
+ * Page-side: what the site says about a box it refused, e.g. "Username is taken.": the text its
+ * aria-errormessage names, else an error or alert beside it (one its aria-describedby names, or
+ * one within three levels up that doesn't hold the box itself), else, while the box is flagged
+ * invalid, what its aria-describedby names. Never a hint the box merely carries. Empty if none shows.
+ */
+const SITE_MESSAGE = (selector: string) => `(() => {
+  ${DEEP}
+  const el = deepOne(${JSON.stringify(selector)});
+  if (!el) return "";
+  const ERROR = '[role="alert"], [aria-live="assertive"], [class*="error" i], [class*="invalid" i]';
+  const shown = n => n.getClientRects().length > 0 && getComputedStyle(n).visibility !== "hidden";
+  const said = n => (n && shown(n) ? n.innerText.trim().replace(/\\s+/g, " ") : "");
+  const named = attr => (el.getAttribute(attr) ?? "").split(/\\s+/).map(id => byId(el, id)).filter(Boolean);
+  const first = nodes => nodes.map(said).find(Boolean) ?? "";
+  const invalid = el.getAttribute("aria-invalid") === "true";
+  let text = first(named("aria-errormessage")) || first(named("aria-describedby").filter(n => n.matches(ERROR)));
+  for (let box = el.parentElement, i = 0; !text && box && i < 3; box = box.parentElement, i++) {
+    text = first([...box.querySelectorAll(ERROR)].filter(n => !deepContains(n, el)));
+  }
+  return text || (invalid ? named("aria-describedby").map(said).filter(Boolean).join(" ") : "");
+})()`;
+
+/** What the site says about a box it refused, cut short and with profile values taken out. */
+async function siteMessage(ctx: AdapterContext, field: PageField, redact: (s: string) => string): Promise<string> {
+  try {
+    const said = redact(await ctx.cdp.evaluate<string>(SITE_MESSAGE(sel(field.pqId))));
+    return said.length <= 200 ? said : `${said.slice(0, 200).replace(/\s+\S*$/, "")} (...)`;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    return "";
+  }
+}
 
 /**
  * Whether a question the run couldn't answer gets one more try, on the next scan: the site
@@ -1177,7 +1214,7 @@ async function emptyRefusedPassword(ctx: AdapterContext, field: PageField, redac
  * city and ZIP after an address pick), rescanning until nothing new shows up.
  * Unanswerable required questions are judged on the page's final state.
  */
-async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rules: StepRules): Promise<{
+async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rules: StepRules, refusedBefore: ReadonlySet<string> = new Set()): Promise<{
   recognised: number;
   filled: number;
   unknown: string[];
@@ -1185,9 +1222,13 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
   fields: PageShape["fields"];
   /** Multiple-choice questions left unanswered, whose answers the user gives are saved. */
   asked: PageField[];
+  /** Boxes that wouldn't take the profile's answer, by field key. */
+  failedKeys: Set<string>;
 }> {
   const seen = new Set<string>();
   const failed = new Set<string>();
+  /** What the site said about answers it refused, by field key. */
+  const refused = new Map<string, string>();
   /** Questions answered once more on a later scan (see worthAnotherTry). */
   const retried = new Set<string>();
   /** Questions we recognise but have no profile answer for, by field key. */
@@ -1219,6 +1260,12 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       });
       if (question && !answer && !isAnswered(field, scan.fields)) pending.set(key, redact(fieldName(field)));
       if (!question || !answer || answer.kind === "leave") continue;
+      // A box that wouldn't take the profile's answer and that the user has filled since, during
+      // the hand-off (a username of their own where the saved one was taken): theirs stays.
+      if (refusedBefore.has(key) && field.control === "text" && field.value !== "") {
+        ctx.log(`${redact(fieldName(field))}: keeping what you filled in`);
+        continue;
+      }
       recognised++;
       acted++;
       let ok = false;
@@ -1235,7 +1282,11 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
         seen.delete(key);
         recognised--;
       } else {
-        ctx.log(`Couldn't answer "${redact(fieldName(field))}" from your profile`);
+        // A username can be taken, or not of the site's length or characters: what the site says
+        // goes with the hand-off.
+        const said = question === "username" ? await siteMessage(ctx, field, redact) : "";
+        if (said) refused.set(key, said);
+        ctx.log(`Couldn't answer "${redact(fieldName(field))}" from your profile${said ? ` (the site says: ${said})` : ""}`);
         failed.add(key);
         if (answer.kind === "text" && isSavedPassword(ctx, answer.text)) await emptyRefusedPassword(ctx, field, redact);
         else if (rules.signUp && !field.required && !ACCOUNT_ESSENTIALS.has(question) && field.control === "text" && !field.custom) await emptyOptional(ctx, field, redact);
@@ -1260,10 +1311,13 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
     const known = question !== null && answer !== null;
     // A sign-up goes on without an optional field it couldn't fill: the account doesn't need it.
     const needed = field.required || (rules.signUp ? question !== null && ACCOUNT_ESSENTIALS.has(question) : !answered);
-    if (failed.has(key) ? needed : !known && field.required && !answered) unknown.push(redact(fieldName(field)));
+    if (failed.has(key) ? needed : !known && field.required && !answered) {
+      const said = refused.get(key);
+      unknown.push(`${redact(fieldName(field))}${said ? ` (the site says: ${said})` : ""}`);
+    }
     if (!answered && answer === null && (field.control === "radio" || field.control === "select")) asked.push(field);
   }
-  return { recognised, filled, unknown: [...new Set(unknown)], pending: [...new Set(pending.values())], fields, asked };
+  return { recognised, filled, unknown: [...new Set(unknown)], pending: [...new Set(pending.values())], fields, asked, failedKeys: failed };
 }
 
 /**
@@ -1289,6 +1343,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
   let handedOff: string | null = null;
   /** The page found empty and given time to load once, before it counts as one to stop on. */
   let waitedOnEmpty = 0;
+  /** Boxes that wouldn't take the profile's answer, by the page they are on: what the user fills there stays. */
+  const refused = new Map<string, Set<string>>();
   // Sites keep rendering after their first content appears; read the form once it is complete.
   await waitForSettledPage(ctx.cdp, null, 10_000, form);
 
@@ -1316,7 +1372,9 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       return "existing-account";
     }
     const loaded = await loadedAt(ctx.cdp);
-    const { recognised, filled, unknown, pending, fields, asked } = await fillPage(ctx, redact, rules);
+    const refusedHere = refused.get(scan.signature) ?? new Set<string>();
+    const { recognised, filled, unknown, pending, fields, asked, failedKeys } = await fillPage(ctx, redact, rules, refusedHere);
+    refused.set(scan.signature, new Set([...refusedHere, ...failedKeys]));
     // A page the site loads again while it is being filled (Michael Kors' create page, a few
     // seconds in) has lost what was typed, and what beforePage did to it: it is filled again.
     if ((await loadedAt(ctx.cdp)) !== loaded) {
@@ -1400,7 +1458,13 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       await handOffIfBlocked(ctx, blockers);
       const after = await scanPage(ctx.cdp, form);
       if (after.signature === scan.signature && after.buttons.some((b) => isSubmit(b, after))) {
-        await handOff(`The site hasn't created the account yet. Fix anything it highlighted and click "${create.text}" in the panel yourself, then click Continue in the sidebar.`);
+        // A username the site refuses only once it is sent (taken): what the site says about it.
+        const refusals: string[] = [];
+        for (const field of after.fields.filter((f) => planFor(f, ctx.profile, rules).question === "username")) {
+          const said = await siteMessage(ctx, field, redact);
+          if (said) refusals.push(` For "${redact(fieldName(field))}" it says: ${said}${/[.!?]$/.test(said) ? "" : "."}`);
+        }
+        await handOff(`The site hasn't created the account yet.${refusals.join("")} Fix anything it highlighted and click "${create.text}" in the panel yourself, then click Continue in the sidebar.`);
       }
       return "submitted";
     }

@@ -1,4 +1,5 @@
 import { withPasswordRule } from "../adapters/kit/password";
+import { withUsernameRule } from "../adapters/kit/username";
 import { QUESTIONS as GLOBAL_QUESTIONS, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
@@ -6,13 +7,20 @@ import type { Profile } from "../../shared/types";
 
 /**
  * The form's password rule, as its own message lists it: 8 to 20 characters with a number, a
- * capital and a lowercase letter, no "@" or "<", at most 3 special characters, and not the
- * email (nor the SkyMiles number or username, which the run doesn't know).
+ * capital and a lowercase letter, no "@" or "<", at most 3 special characters, and not holding
+ * the email or the username (nor the SkyMiles number, which the run doesn't know).
  */
 const takesPassword = (password: string, p: Profile) =>
   /^(?=.*\d)(?=.*[A-Z])(?=.*[a-z])[^@<]{8,20}$/.test(password)
   && (password.match(/[^A-Za-z0-9]/g) ?? []).length <= 3
-  && !(p.email && password.toLowerCase().includes(p.email.toLowerCase()));
+  && ![p.email, p.username].some((v) => v && password.toLowerCase().includes(v.toLowerCase()));
+
+/**
+ * The username rule, from the form's definitions and message: at least 6 letters and digits, no
+ * special characters, and not all digits (the site reads that as a SkyMiles number). Unique too,
+ * which only the site can tell: it says "A unique username is required for each account."
+ */
+const USERNAME_RULE = /^(?!\d+$)[A-Za-z0-9]{6,132}$/;
 
 const global = (id: string) => GLOBAL_QUESTIONS.find((q) => q.id === id)!;
 
@@ -30,9 +38,9 @@ const QUESTIONS: SiteQuestion[] = [
  * optional suffix, the date of birth, see QUESTIONS, and gender, its list "Male" and "Female"),
  * then "NEXT"; "Contact Info" (the email twice, an unticked "Subscribe to email notifications"
  * box, left, and the address: country, on the US, an optional company, two lines, city, a state
- * list and postal code), then "NEXT"; and "Login Info" (a username, required and not in the
- * profile, so the user's; the password twice; and two security questions with answers, also the
- * user's), then "Submit", which creates the account. Creating it signs the new member in and
+ * list and postal code), then "NEXT"; and "Login Info" (a username, required: the profile's when
+ * it fits USERNAME_RULE, else the user's; the password twice; and two security questions with
+ * answers, the user's), then "Submit", which creates the account. Creating it signs the new member in and
  * emails a code to confirm the email (Ping Identity), which goes to the user, or Gmail types it
  * from the email (see SignupAdapter.emailed); a test run stops on "Submit" and sends nothing. There is no terms box. The page draws its form a few
  * seconds after it loads (none of it showed on one of 3 loads at first), so the run waits for
@@ -48,7 +56,8 @@ export default {
   emailed: { from: ["delta.com"] },
   async fill(ctx) {
     await ctx.cdp.waitFor('[name="month_dropdown"]', 30_000);
-    const run = withPasswordRule(ctx, takesPassword, "Delta takes only passwords of 8 to 20 characters with a number, a capital and a lowercase letter, no @ or <, at most 3 special characters, and not your email");
+    const withPassword = withPasswordRule(ctx, takesPassword, "Delta takes only passwords of 8 to 20 characters with a number, a capital and a lowercase letter, no @ or <, at most 3 special characters, and not holding your email or username");
+    const run = withUsernameRule(withPassword, USERNAME_RULE, "Delta takes only usernames of 6 or more letters and digits, not all digits");
     return fillSteps(run, {
       next: /^next$/i,
       submit: /^submit$/i,

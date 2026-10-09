@@ -85,6 +85,7 @@ export function validateProfile(p: Partial<Profile>): Profile {
     dateOfBirth: str(p.dateOfBirth),
     ssn: str(p.ssn),
     email: str(p.email),
+    username: str(p.username),
     phone: str(p.phone).replace(/\D/g, ""),
     phoneType: (p.phoneType ?? "") as PhoneType,
     addressLine1: str(p.addressLine1),
@@ -136,6 +137,7 @@ export function validateProfile(p: Partial<Profile>): Profile {
   if (!/^\d{9}$/.test(clean.ssn)) errors.push("SSN must be 9 digits");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(clean.email)) errors.push("email is invalid");
   if (!/^\d{10}$/.test(clean.phone)) errors.push("phone must be 10 digits");
+  if (/\s/.test(clean.username)) errors.push("username can't contain spaces");
   if (!clean.addressLine1 || !clean.city) errors.push("street address and city are required");
   if (!/^[A-Z]{2}$/.test(clean.state)) errors.push("state must be a 2-letter code");
   if (!/^\d{5}$/.test(clean.zip)) errors.push("ZIP must be 5 digits");

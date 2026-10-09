@@ -8,6 +8,7 @@ export const testProfile: Profile = {
   dateOfBirth: "1990-01-15",
   ssn: "123456789",
   email: "test@example.com",
+  username: "",
   phone: "2065550100",
   phoneType: "mobile",
   addressLine1: "1 Main St",

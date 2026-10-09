@@ -9,6 +9,9 @@ const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
 
 const globalQuestion = (id: string) => GLOBAL_QUESTIONS.find((q) => q.id === id)!;
 
+/** The user ID rule, as the form words it: "a minimum of 7 characters and at least 1 letter. Cannot use spaces or symbols." */
+const USER_ID_RULE = /^(?=.*[A-Za-z])[A-Za-z0-9]{7,}$/;
+
 /**
  * The form's boxes are Auro web components whose labels the scan doesn't read, so they are known
  * by their names and ids alone.
@@ -32,8 +35,15 @@ const QUESTIONS: SiteQuestion[] = [
   { id: "state", ask: [/^enrollment-mailingaddress-state-input\b/], controls: ["text"], answer: () => leave() },
   // The optional "Preferred departure airport", a home airport the profile doesn't hold.
   { id: "departureAirport", ask: [/^preferred-departure-city-input\b/], controls: ["text"], answer: () => leave() },
-  // "Use your email or create a user ID with a minimum of 7 characters and at least 1 letter."
-  { id: "userId", ask: [/^userid \| enrollment-userid-input\b/], controls: ["text"], answer: (p) => text(p.email) },
+  // "Use your email or create a user ID with a minimum of 7 characters and at least 1 letter.":
+  // the profile's username where it fits USER_ID_RULE, else the email. One the site refuses
+  // (taken) goes to the user, with what the site says, as the global username's does.
+  {
+    id: "username",
+    ask: [/^userid \| enrollment-userid-input\b/],
+    controls: ["text"],
+    answer: (p) => text(USER_ID_RULE.test(p.username) ? p.username : p.email),
+  },
   // A user name and password box kept off screen, see-through and out of the tab order, for
   // password managers. Never typed into.
   { id: "decoyLogin", ask: [/^dummy(username|password)\b/], controls: ["text"], answer: () => leave() },
@@ -60,8 +70,8 @@ const LABEL_JOIN_BUTTON = `(() => {
  * middle and last name, an optional suffix (left), gender (M, F, X or U as on the travel ID; the
  * profile's male or female, else the user's), date of birth in parts (see QUESTIONS), phone with
  * its calling code, email, the mailing address (see QUESTIONS for its country and state), an
- * optional preferred departure airport (left), a user ID (the email, which the site allows) and
- * a password. "Yes, I need access to my account information" (for an existing member's number)
+ * optional preferred departure airport (left), a user ID (the profile's username where it fits
+ * the site's rule, else the email, which the site allows; see QUESTIONS) and a password. "Yes, I need access to my account information" (for an existing member's number)
  * and the optional "Join our email list" box are left as they are; "By joining Atmos Rewards, I
  * agree to the Atmos Rewards terms and conditions" has no box. "Join Atmos Rewards" creates the
  * account (see LABEL_JOIN_BUTTON), after which the site signs the new member in and opens the

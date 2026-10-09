@@ -47,6 +47,8 @@ type FieldSpec = {
   type?: string;
   placeholder?: string;
   autocomplete?: AutoFill;
+  /** A line under the control saying what it is for. */
+  hint?: string;
   /** Rendered as a dropdown. */
   options?: Array<[string, string]>;
   /** Rendered as option buttons. */
@@ -67,6 +69,7 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
       { key: "dateOfBirth", label: "Date of birth", type: "date" },
       { key: "ssn", label: "SSN", type: "password", autocomplete: "off" },
       { key: "email", label: "Email", type: "email", wide: true, autocomplete: "email" },
+      { key: "username", label: "Username (optional)", wide: true, autocomplete: "username", hint: "Some sites ask you to choose one when you sign up. Leave it empty to choose it on each site." },
       { key: "phone", label: "Phone", type: "tel", wide: true, autocomplete: "tel" },
       { key: "phoneType", label: "Phone type", wide: true, radios: [["mobile", "Mobile"], ["home", "Home"], ["work", "Work"]] },
       { key: "accountPassword", label: "Password for sites that need an account (optional, 8+ characters)", type: "password", wide: true, autocomplete: "new-password" },
@@ -228,7 +231,8 @@ function renderControl(spec: FieldSpec, current: string): HTMLElement {
           : spec.placeholder ?? "",
         autocomplete: spec.autocomplete ?? "off",
       });
-  return h("label", { className: spec.wide ? "field wide" : "field" }, h("span", { textContent: spec.label }), control);
+  const hint = spec.hint ? [h("small", { className: "field-hint", textContent: spec.hint })] : [];
+  return h("label", { className: spec.wide ? "field wide" : "field" }, h("span", { textContent: spec.label }), control, ...hint);
 }
 
 let profile: ProfileView | null = null;

@@ -5,6 +5,9 @@ import { handOffIfBlocked } from "../adapters/guards";
 /** The email sign-up form, apart from the header's own "SIGN UP" button. */
 const FORM = "form:has(#notification-checkbox)";
 
+/** The step after "Sign up": "Now add a username", one "Username" box and "Create Username". */
+const USERNAME_FORM = 'form:has(input[name="username"])';
+
 /**
  * Grailed's sign-up page offers Google, Facebook and Apple, and "CREATE ACCOUNT WITH EMAIL",
  * which shows the email form: email and password, an optional "Sign up for email to access
@@ -12,9 +15,11 @@ const FORM = "form:has(#notification-checkbox)";
  * invisible reCAPTCHA (it can raise a challenge for the user) and creates the account. The
  * page says "By creating an account, I accept Grailed's Terms of Service": there is no terms
  * box. Grailed then says "Congratulations, we've created your Grailed account! Now add a
- * username" and emails a link to confirm the email: the username goes to the user, since the
- * profile has none. A known email is signed in with the password typed instead. Cloudflare's
- * check replaced the page on 1 of 4 loads, handed to the user.
+ * username" and emails a link to confirm the email. The username is the profile's, sent with
+ * "Create Username" (the site's scripts check nothing before sending it); without one, or when the
+ * site refuses it ("Username is taken.", "Please don't use offensive words."), it goes to the
+ * user. A known email is signed in with the password typed instead. Cloudflare's check replaced
+ * the page on 1 of 4 loads, handed to the user.
  * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
  */
 export default {
@@ -29,14 +34,25 @@ export default {
     await handOffIfBlocked(ctx);
     await clickButton(cdp, /^create account with email$/i, 30_000);
     await cdp.waitFor(`${FORM} #password`, 15_000);
-    // One page, so there is never a button to advance with.
-    return fillSteps(ctx, {
+    // One page, so there is never a button to advance with. Without a saved username, the
+    // username step after "Sign up" goes to the user.
+    const { username } = ctx.profile;
+    const created = await fillSteps(ctx, {
       next: /(?!)/,
       submit: /^sign up$/i,
       signUp: true,
       form: FORM,
-      blockers: [{ selector: 'input[name="username"]', what: "a username for your Grailed account" }],
+      blockers: username ? [] : [{ selector: 'input[name="username"]', what: "a username for your Grailed account" }],
       maxSteps: 2,
     });
+    if (created !== "submitted" || !username) return created;
+    try {
+      await cdp.waitFor(USERNAME_FORM, 15_000);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      ctx.log("Grailed didn't ask for a username after Sign up");
+      return created;
+    }
+    return fillSteps(ctx, { next: /(?!)/, submit: /^create username$/i, signUp: true, form: USERNAME_FORM, maxSteps: 2 });
   },
 } satisfies SignupAdapter;

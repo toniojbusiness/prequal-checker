@@ -566,6 +566,18 @@ export const QUESTIONS: Question[] = [
 
   // Contact
   { id: "email", ask: [/e-?mail/], controls: TEXT, answer: (p) => text(p.email) },
+  // A username the sign-up asks you to choose (Southwest's "Username", "Create a username", "Screen
+  // name", "Choose your user ID"): the profile's, else the user's. After "email", so a box that
+  // takes an email too ("Email or username", "User ID or email") is the email's, and known by the
+  // label's own wording, not a name or autocomplete of "username", which email boxes carry too.
+  // Nor "Username or phone number", which a sign-in box asks.
+  {
+    id: "username",
+    ask: [/^((create|choose|pick|enter|select|set up|make) )?((a|an|your) )?(new )?(user ?name|user ?id|screen ?name)\b(?! *(or|\/|&)\b)/],
+    controls: TEXT,
+    // A box that takes only an email address wants the email.
+    answer: (p, f) => (f.inputType === "email" ? text(p.email) : p.username ? text(p.username) : null),
+  },
   // A second number and its type (Synchrony's optional "Alternate Phone", with Home, Cell or
   // Business radios): the profile holds one number, which belongs in the primary box.
   // Before "phone" and "phoneType".

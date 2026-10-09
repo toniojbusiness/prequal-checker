@@ -9,7 +9,8 @@ Prequal Checker fills two kinds of site from the user's saved, encrypted profile
   boxes, leaves optional consents as they are, and in a real run started by the user clicks the
   create button. Test runs stop on that button instead. An optional field that won't take the
   profile's answer is emptied again and left, never handed to the user; only what the site
-  requires is, and the email, password and names, which every account needs.
+  requires is, and the email, password and names, which every account needs, and a username
+  where the form asks for one.
 
 Each site is one file. Adding a site means adding that file and editing nothing else, so many
 workers can add sites in parallel without merge conflicts.
@@ -137,6 +138,28 @@ create form that marks its new password as a saved one and shows any of those (E
 needs nothing in the site file; one that shows none (trivago's page holds only its "Create
 password" box) names that box in `StepRules.newPassword`.
 
+### A username
+
+A sign-up box that asks you to choose a username ("Username", "Create a username", "Screen
+name", "Choose your user ID") is the global `username` question: it types the profile's
+username, and goes to the user when the profile has none. A box that takes an email too ("Email
+or username", "User ID or email") is the email's, and a box is known by its label's own wording,
+never by a name or autocomplete of "username", which email boxes carry too. A username box the
+label doesn't name (Alaska's web component) gets a site question with the id `username`, which
+keeps the global handling.
+
+- The site's own rule (length, allowed characters), read from its scripts or its hint, goes
+  through `withUsernameRule`, so a saved username that doesn't fit goes to the user instead of
+  being refused (`southwest-signup.ts`, `delta-signup.ts`). Where the site also takes the email
+  instead (Alaska), the site question types the email when the username doesn't fit.
+- A username the site refuses (taken, or not its length or characters) goes to the user with
+  what the site says beside the box: when the box is flagged invalid as it is filled, or when the
+  create button is clicked and the site stays on the form. What the user fills there during the
+  hand-off is kept: a box that wouldn't take the profile's answer is never typed over again.
+- A username asked after the account is created (Grailed's "Now add a username") is filled by a
+  second `fillSteps` scoped to that step, only when the profile has one; without one, a site
+  blocker on its box hands the step to the user.
+
 ### A CAPTCHA beside the create button
 
 A site whose form shows a CAPTCHA on every or most loads is not added (see
@@ -186,6 +209,7 @@ From `src/main/adapters/kit/`, for what happens before or around `fillSteps`:
 | `enterEmail(ctx, page)` (`emailFirst.ts`) | Answers an email-first page shared by sign-in and sign-up, telling a new email from a known one. |
 | `submitEmailStep(ctx, box, button)` (`signupSteps.ts`) | Types the email into an email-first box and sends it on, once. |
 | `withPasswordRule(ctx, rule, takes)` (`password.ts`) | The context to fill a sign-up with, given the site's password rule (a pattern, or a function of the password and profile) and the rule in words ("Lids takes only passwords of 8 to 20 characters"): `ctx` when the saved password fits, else one without it, so the password boxes go to the user. |
+| `withUsernameRule(ctx, rule, takes)` (`username.ts`) | The same for the profile's username, given the site's username rule ("Delta takes only usernames of 6 or more letters and digits, not all digits"): `ctx` when the saved username fits, else one without it, so the username box goes to the user. See [A username](#a-username). |
 | `LEAVE_SFCC_PHONE` (`questions.ts`) | A site question leaving a Salesforce Commerce Cloud form's optional phone (`dwfrm_profile_customer_phone`) empty, where a number opens or requires a marketing-texts box, consents to marketing calls or texts, or feeds a texted code. Say which in the doc comment. |
 
 ## Exploring a site

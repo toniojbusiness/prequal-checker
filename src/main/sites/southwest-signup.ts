@@ -1,4 +1,5 @@
 import { withPasswordRule } from "../adapters/kit/password";
+import { withUsernameRule } from "../adapters/kit/username";
 import { leave, text, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
@@ -10,6 +11,13 @@ import type { Gender } from "../../shared/types";
  * !@#$%^*();:/\,. allowed.
  */
 const PASSWORD_RULE = /^(?=.*[A-Z])(?=.*\d)[A-Za-z0-9][A-Za-z0-9!@#$%^*();:/\\,.]{7,15}$/;
+
+/**
+ * The username rule, from the form's scripts: 4 to 20 characters with at least one letter, and
+ * only letters, digits and @ . ~ _ - (the form's own list allows more, but the page refuses
+ * spaces and any of %^{}"<>`\:/?#[]!$&'()*+,;=).
+ */
+const USERNAME_RULE = /^(?=.*[A-Za-z])[A-Za-z0-9@.~_-]{4,20}$/;
 
 /**
  * Gender is a lookup box (role="combobox") listing "Male (M)", "Female (F)", "Undisclosed (U)" and
@@ -44,10 +52,12 @@ const QUESTIONS: SiteQuestion[] = [
  * last name, gender (see QUESTIONS), date of birth, an optional address (left, see QUESTIONS),
  * the phone's country code (left on the US) and number, the email twice, a username, a password,
  * and an unticked "Send the latest news, deals, and promotional offers" box (left). The username
- * is required and the profile has none, so it goes to the user, with the form's "Check
- * availability" button beside it. "Create account" enrolls in Rapid Rewards and agrees to its
- * rules; there is no terms box, and the site sends no code before or for it. An email with an
- * account gets "The account already exists". No bot check showed on 3 loads.
+ * is required: the profile's, when it fits USERNAME_RULE, else the user's. The form's "Check
+ * availability" button beside it is optional (the form only refuses a name it has found taken);
+ * a taken name is refused once "Create account" is clicked ("Username is already in use"), and
+ * then goes to the user. "Create account" enrolls in Rapid Rewards and agrees to its rules; there
+ * is no terms box, and the site sends no code before or for it. An email with an account gets
+ * "The account already exists". No bot check showed on 3 loads.
  */
 export default {
   kind: "signup",
@@ -57,7 +67,8 @@ export default {
   allowedDomains: ["southwest.com"],
   async fill(ctx) {
     await ctx.cdp.waitFor('input[name="username"]', 20_000);
-    const run = withPasswordRule(ctx, PASSWORD_RULE, "Southwest takes only passwords of 8 to 16 characters with a capital letter and a number, not starting with a special character, and with no special characters but !@#$%^*();:/\\,.");
+    const withPassword = withPasswordRule(ctx, PASSWORD_RULE, "Southwest takes only passwords of 8 to 16 characters with a capital letter and a number, not starting with a special character, and with no special characters but !@#$%^*();:/\\,.");
+    const run = withUsernameRule(withPassword, USERNAME_RULE, "Southwest takes only usernames of 4 to 20 characters with a letter, and with no characters but letters, digits and @ . ~ _ -");
     // One page: "Create account" creates the account.
     return fillSteps(run, {
       next: /(?!)/,

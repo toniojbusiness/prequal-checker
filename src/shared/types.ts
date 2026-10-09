@@ -53,6 +53,11 @@ export interface Profile {
   /** 9 digits, no dashes */
   ssn: string;
   email: string;
+  /**
+   * For sign-ups that ask you to choose a username. Optional; empty means none: those boxes go to
+   * the user, as does one the site refuses (taken, or not its length or characters).
+   */
+  username: string;
   /** 10 digits, no formatting */
   phone: string;
   phoneType: PhoneType;

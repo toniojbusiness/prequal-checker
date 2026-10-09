@@ -72,6 +72,23 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["ssnLast4", field("text", "SSN (last four)")],
   ["email", field("text", "Email address")],
   ["email", field("text", "E-mail")],
+  // A username a sign-up asks you to choose.
+  ["username", field("text", "Username")],
+  ["username", field("text", "User name *")],
+  ["username", field("text", "Create a username")],
+  ["username", field("text", "Choose your user ID")],
+  ["username", field("text", "Screen name")],
+  ["username", { ...field("text", "Username"), haystack: "username | username | username | off" }], // Southwest
+  ["username", { ...field("text", "Username"), haystack: "username | login info | textfield | off" }], // Delta's step shape
+  // A box that also takes an email, a sign-in's, or an email box named "username", is the email's.
+  ["email", field("text", "Email or username")],
+  ["email", field("text", "User ID or email")],
+  ["email", field("text", "Enter your username or email")],
+  ["email", field("text", "Email address")],
+  ["email", { ...field("text", "Email address"), haystack: "email address | signinname | signinname | username" }],
+  ["email", { ...field("text", "Email"), haystack: "email * | username | username | email" }],
+  ["phone", field("text", "Username or phone number")], // not the username
+  [null, { ...field("text", ""), haystack: "callback_4 | username" }],
   ["phone", field("text", "Mobile phone number")],
   ["phone", field("text", "Primary phone")],
   ["phone", field("text", "Cell number")],
@@ -618,6 +635,18 @@ test("new profile answers and answers saved from sites fill what the profile use
   assert.deepEqual(plan(field("checkbox", "I agree to the Terms and Conditions"), p).answer, { kind: "check" });
   const saved = { ...testProfile, savedAnswers: [{ question: "gender", answer: "Prefer not to say" }] };
   assert.deepEqual(pick(field("select", "Gender *"), ["Female", "Male", "Prefer not to say"], saved), ["Prefer not to say"]);
+});
+
+test("a username is the profile's, else the user's; a box that takes only an email gets the email", () => {
+  const f = field("text", "Create a username");
+  assert.equal(plan(f, testProfile).answer, null);
+  assert.deepEqual(plan(f, { ...testProfile, username: "zquarrington" }).answer, { kind: "text", text: "zquarrington", pick: undefined });
+  assert.deepEqual(plan(field("text", "Username", "", "email"), { ...testProfile, username: "zquarrington" }).answer, { kind: "text", text: testProfile.email, pick: undefined });
+});
+
+test("page shapes and hand-offs never hold the username", () => {
+  const redact = redactor({ ...testProfile, username: "zquarrington" });
+  assert.equal(redact('Sorry, "ZQuarrington" is taken'), 'Sorry, "<username>" is taken');
 });
 
 test("a balance transfer is the user's choice for each application (U.S. Bank)", () => {
