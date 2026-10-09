@@ -28,7 +28,8 @@ export interface StepRules {
   /**
    * Sign-up sites only: on the final step, tick required terms-of-service boxes (creating the
    * account means agreeing to them), leave optional consents (texts, offers) as they are, and
-   * click `submit` once nothing the site requires is left, when ctx.allowSubmit says so.
+   * click `submit` once nothing the site requires is left, when ctx.allowSubmit says so. An
+   * optional field the profile's answer won't go into is emptied and left, not handed to the user.
    */
   signUp?: boolean;
   /**
@@ -1023,6 +1024,23 @@ function inActionForm(scan: PageScan, actions: RegExp[]): PageScan {
 }
 
 /**
+ * Sign-ups only: empties an optional box the run typed into but couldn't fill, rather than leave
+ * the site holding part of an answer it flags invalid (H&M's optional birth date boxes). A value
+ * the site had there before stays.
+ */
+async function emptyOptional(ctx: AdapterContext, field: PageField, redact: (s: string) => string): Promise<void> {
+  try {
+    const shown = await readValue(ctx.cdp, field.pqId);
+    if (shown === "" || shown === field.value) return;
+    await ctx.cdp.fill(sel(field.pqId), "");
+    ctx.log(`${redact(fieldName(field))}: the site doesn't require it, so it is left empty`);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    ctx.log(`${redact(fieldName(field))}: couldn't empty it (${err instanceof Error ? err.message : String(err)})`);
+  }
+}
+
+/**
  * Answers every recognised question on the current page, including ones that
  * appear only after earlier answers (e.g. "Last name" after "First name", or
  * city and ZIP after an address pick), rescanning until nothing new shows up.
@@ -1082,6 +1100,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       else {
         ctx.log(`Couldn't answer "${redact(fieldName(field))}" from your profile`);
         failed.add(key);
+        if (rules.signUp && !field.required && field.control === "text" && !field.custom) await emptyOptional(ctx, field, redact);
       }
     }
     if (!acted) break;
@@ -1101,7 +1120,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
     const answered = isAnswered(field, scan.fields);
     const { question, answer } = planFor(field, ctx.profile, rules);
     const known = question !== null && answer !== null;
-    if (failed.has(key) ? field.required || !answered : !known && field.required && !answered) unknown.push(redact(fieldName(field)));
+    // A sign-up goes on without an optional field it couldn't fill: the account doesn't need it.
+    if (failed.has(key) ? field.required || (!rules.signUp && !answered) : !known && field.required && !answered) unknown.push(redact(fieldName(field)));
     if (!answered && answer === null && (field.control === "radio" || field.control === "select")) asked.push(field);
   }
   return { recognised, filled, unknown: [...new Set(unknown)], pending: [...new Set(pending.values())], fields, asked };
