@@ -190,7 +190,11 @@ export class Cdp {
       if (!(err instanceof Error && /off screen or covered/.test(err.message))) throw err;
       await this.evaluate(`(() => { const el = ${visibleQuery(selector)}; el.scrollIntoView({ block: "center", behavior: "instant" }); el.focus(); })()`);
     }
-    await this.evaluate(`(() => { const el = ${visibleQuery(selector)}; el.select?.(); })()`);
+    // Keys go to whatever has the focus: a pop-up that takes it back as the box gets it (Attentive's
+    // text-offers frame, over Bergdorf Goodman's form) would get what is typed, profile values
+    // included. Only a box that holds the focus is typed into.
+    const focused = await this.evaluate<boolean>(`(() => { ${DEEP} const el = deepAll(${JSON.stringify(selector)}).find(el => el.getClientRects().length > 0); const active = deepActive(); el?.select?.(); return !!el && !!active && deepContains(el, active); })()`);
+    if (!focused) throw new Error(`Couldn't type into ${selector}: something else on the page has the keyboard focus`);
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Backspace", windowsVirtualKeyCode: 8 });
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", windowsVirtualKeyCode: 8 });
     if (text && keyByKey) await this.typeKeys(text);
