@@ -38,7 +38,8 @@ const MANUAL_ADDRESS = `(() => {
  * Program Rules and Terms of Use (and, for California, to give personal information for the
  * program); a marketing-emails box shows only for Canada. "Finish" stays greyed out until the
  * form is complete, then emails a verification code ("Please verify your email"); the account is
- * created only once that code is entered, which is the user's. Next comes an optional two-factor
+ * created only once that code is entered, which is the user's, or Gmail's from the email (see
+ * SignupAdapter.emailed). Next comes an optional two-factor
  * enrolment with "Skip for now". The site's script has no CAPTCHA, and its bot check (Akamai)
  * showed nothing on 3 loads. The OneTrust cookie banner is declined.
  */
@@ -48,6 +49,7 @@ export default {
   name: "MGM Rewards",
   startUrl: "https://www.mgmresorts.com/identity/",
   allowedDomains: ["mgmresorts.com"],
+  emailed: { from: ["mgmresorts.com"] },
   async fill(ctx) {
     const { cdp } = ctx;
     await declineCookies(cdp, { oneTrust: true });
@@ -68,7 +70,7 @@ export default {
       next: /(?!)/,
       submit: /^finish$/i,
       signUp: true,
-      blockers: [{ text: /\bplease verify your email\b/i, what: "the verification code MGM emailed you" }],
+      blockers: [{ text: /\bplease verify your email\b/i, what: "the verification code MGM emailed you", emailed: true }],
       maxSteps: 2,
       beforePage: async ({ cdp }) => {
         if (await cdp.evaluate<boolean>(MANUAL_ADDRESS)) await cdp.sleep(500);
