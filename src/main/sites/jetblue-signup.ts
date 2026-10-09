@@ -1,3 +1,4 @@
+import { waitForBox } from "../adapters/kit/signupSteps";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
@@ -20,7 +21,7 @@ export default {
   startUrl: "https://www.jetblue.com/trueblue/signup",
   allowedDomains: ["jetblue.com"],
   async fill(ctx) {
-    await ctx.cdp.waitFor('input[name="fname"]', 30_000);
+    await waitForBox(ctx, /\bfirst|fname/i, 30_000, "the sign-up form");
     // One page: "Sign Up" creates the account.
     return fillSteps(ctx, {
       next: /(?!)/,
