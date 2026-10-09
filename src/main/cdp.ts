@@ -252,12 +252,16 @@ export class Cdp {
     if (blur) await this.evaluate(`(() => { ${visibleQuery(selector)}.blur(); })()`);
   }
 
-  /** Types `text` key by key into whatever has focus, without clearing it first. */
-  async typeKeys(text: string): Promise<void> {
+  /**
+   * Types `text` key by key into whatever has focus, without clearing it first, `delayMs` apart
+   * for a box that drops keys typed too fast.
+   */
+  async typeKeys(text: string, delayMs = 0): Promise<void> {
     for (const char of text) {
       this.signal.throwIfAborted();
       await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: char, text: char, unmodifiedText: char });
       await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: char });
+      if (delayMs) await this.sleep(delayMs);
     }
   }
 

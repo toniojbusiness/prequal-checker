@@ -16,7 +16,8 @@ const sel = (pqId: string) => `[data-pq-id="${pqId}"]`;
  * site blocker's own (`selector`, an input or the element holding it), else a box marked
  * autocomplete="one-time-code", else one named like a code box, else a lone numeric or short
  * box. A box taking one character is one of several, one per digit (Lenovo's, KAYAK's): all of
- * those in its form come back.
+ * those in its form come back. So do 4 to 8 boxes found together in one form that set no length
+ * (Booking.com's six, each "character N of 6"): one per character too.
  */
 const CODE_BOXES = (selector: string | undefined) => `(() => {
   ${DEEP}
@@ -36,6 +37,8 @@ const CODE_BOXES = (selector: string | undefined) => `(() => {
   ].find(found => found.length) ?? [];
   const first = boxes[0];
   if (!first) return [];
+  const group = first.closest("form") ?? first.parentElement?.parentElement ?? document.body;
+  if (boxes.length >= 4 && boxes.length <= 8 && boxes.every(el => el.maxLength <= 1 && deepContains(group, el))) return boxes.map(tag);
   if (first.maxLength !== 1) return [tag(first)];
   const form = first.closest("form") ?? first.parentElement?.parentElement ?? document.body;
   return inputs.filter(el => el.maxLength === 1 && deepContains(form, el)).map(tag);
@@ -58,23 +61,56 @@ async function untilGone(ctx: AdapterContext, blockers: readonly SiteBlocker[], 
   }
 }
 
-/** Types `code` into the boxes CODE_BOXES found: one box, or one digit per box. */
-async function typeCode(ctx: AdapterContext, boxes: string[], code: string): Promise<void> {
+/** How long apart the code's characters are typed, then on the slower try once a box didn't keep them all. */
+const KEY_DELAYS_MS = [60, 200];
+
+/**
+ * Page-side: what the boxes (data-pq-ids) hold, joined, letters and digits only, or null once any
+ * is gone (the site took the code and moved on).
+ */
+const BOXES_HOLD = (boxes: string[]) => `(() => {
+  ${DEEP}
+  const els = ${JSON.stringify(boxes)}.map(id => deepAll('[data-pq-id="' + id + '"]')[0]);
+  if (els.some(el => !el || el.getClientRects().length === 0)) return null;
+  return els.map(el => el.value).join("").replace(/[^a-z0-9]/gi, "");
+})()`;
+
+/** Clicks `box` and checks it has the keyboard focus, so what is typed goes nowhere else. */
+async function focusBox(ctx: AdapterContext, box: string): Promise<void> {
   const { cdp } = ctx;
-  if (boxes.length === 1) {
-    await cdp.fill(sel(boxes[0]!), code, { keyByKey: true, blur: false });
-    return;
+  await cdp.click(sel(box));
+  const focused = await cdp.evaluate<boolean>(`(() => { ${DEEP} const el = deepAll(${JSON.stringify(sel(box))})[0]; const active = deepActive(); return !!el && !!active && deepContains(el, active); })()`);
+  if (!focused) throw new Error("something else on the page has the keyboard focus");
+}
+
+/**
+ * Types `code` into the boxes CODE_BOXES found, a key at a time: one box, or one character per
+ * box. Each box is emptied first. Once typed, the boxes are read back: boxes that didn't keep it
+ * all (a box that drops keys typed too fast, a split box that takes only some) are typed again,
+ * slower, once. Returns whether the boxes hold the code, or have gone with it.
+ */
+async function typeCode(ctx: AdapterContext, boxes: string[], code: string): Promise<boolean> {
+  const { cdp } = ctx;
+  // A box per character moves the focus on by itself as each is typed; each is clicked anyway, so
+  // a box that doesn't still gets its character. Several boxes that aren't one per character take
+  // it all from the first.
+  const each = boxes.length > 1 && boxes.length === code.length;
+  const typed = (held: string | null) => held === null || held.toLowerCase() === code.replace(/[^a-z0-9]/gi, "").toLowerCase();
+  for (const delayMs of KEY_DELAYS_MS) {
+    for (const [i, box] of (each ? boxes : boxes.slice(0, 1)).entries()) {
+      await focusBox(ctx, box);
+      // Only a box holding something is cleared: Backspace in an empty one goes back a box in many.
+      if (await cdp.evaluate<boolean>(`(() => { ${DEEP} const el = deepAll(${JSON.stringify(sel(box))})[0]; el.select?.(); return !!el.value; })()`)) {
+        await cdp.press("Backspace");
+        await cdp.sleep(delayMs);
+      }
+      await cdp.typeKeys(each ? code[i]! : code, delayMs);
+    }
+    // Sites check the code as the last character goes in, and can redraw the boxes meanwhile.
+    await cdp.sleep(500);
+    if (typed(await cdp.evaluate<string | null>(BOXES_HOLD(boxes)))) return true;
   }
-  // A box per digit moves the focus on by itself as each is typed; each is clicked anyway, so a
-  // box that doesn't still gets its digit. Several boxes that aren't one per digit take it all
-  // from the first.
-  const each = boxes.length === code.length;
-  for (const [i, box] of (each ? boxes : boxes.slice(0, 1)).entries()) {
-    await cdp.click(sel(box));
-    const focused = await cdp.evaluate<boolean>(`(() => { ${DEEP} const el = deepAll(${JSON.stringify(sel(box))})[0]; const active = deepActive(); return !!el && !!active && deepContains(el, active); })()`);
-    if (!focused) throw new Error("something else on the page has the keyboard focus");
-    await cdp.typeKeys(each ? code[i]! : code);
-  }
+  return false;
 }
 
 /**
@@ -109,7 +145,7 @@ export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly S
   try {
     const boxes = await ctx.cdp.evaluate<string[]>(CODE_BOXES(what?.selector));
     if (!boxes.length) return "The code reached your Gmail, but I couldn't find the box to type it in.";
-    await typeCode(ctx, boxes, read.found);
+    if (!(await typeCode(ctx, boxes, read.found))) return "The code reached your Gmail, but the box didn't keep all of it.";
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     return `The code reached your Gmail, but I couldn't type it in (${err instanceof Error ? err.message : String(err)}).`;

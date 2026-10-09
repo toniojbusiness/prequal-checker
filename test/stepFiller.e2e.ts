@@ -1908,6 +1908,64 @@ app.whenReady().then(async () => {
     assert.match(reasons[0] ?? "", /verification code/);
   });
 
+  await check("types an emailed code one character per box into boxes that set no length (Booking.com)", async () => {
+    // Booking.com (observed live): six one-time-code boxes with no maxlength, each moving the
+    // focus on once it holds a character, and a "Verify email" that sends them.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = [...document.querySelectorAll('[name^=code_]')].map((b) => b.value).join(''); document.body.innerHTML = '<p>Welcome</p>'">
+      <p>We sent a verification code to your email. Enter this code to continue.</p>
+      ${[0, 1, 2, 3, 4, 5].map((i) => `<input type="text" name="code_${i}" autocomplete="one-time-code" aria-label="Enter verification code character ${i + 1} of 6">`).join("")}
+      <button>Verify email</button></form>
+      <script>
+        const boxes = [...document.querySelectorAll("[name^=code_]")];
+        boxes.forEach((box, i) => box.addEventListener("input", () => { box.value = box.value.slice(-1); if (box.value) boxes[i + 1]?.focus(); }));
+      </script>`));
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, confirm: /^verify email$/i, read: async () => ({ found: "4KQZ7B" }) };
+    await handOffIfBlocked({ ...ctx, email, handOff: async (reason: string) => void reasons.push(reason) });
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.sent"), "4KQZ7B");
+  });
+
+  await check("types an emailed code into split boxes of one character that move on by keydown", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = [...document.querySelectorAll('input')].map((b) => b.value).join(''); document.body.innerHTML = '<p>Welcome</p>'">
+      <p>Enter the verification code we emailed you.</p>
+      ${[1, 2, 3, 4, 5, 6].map((i) => `<input type="text" inputmode="numeric" maxlength="1" aria-label="Verification code digit ${i}">`).join("")}
+      <button>Verify</button></form>
+      <script>
+        const boxes = [...document.querySelectorAll("input")];
+        boxes.forEach((box, i) => box.addEventListener("keydown", (e) => {
+          if (e.key === "Backspace" && !box.value) { e.preventDefault(); if (boxes[i - 1]) { boxes[i - 1].value = ""; boxes[i - 1].focus(); } return; }
+          if (!/^\\d$/.test(e.key)) return;
+          e.preventDefault(); box.value = e.key; boxes[i + 1]?.focus();
+        }));
+      </script>`));
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, confirm: /^verify$/i, read: async () => ({ found: "482913" }) };
+    await handOffIfBlocked({ ...ctx, email, handOff: async (reason: string) => void reasons.push(reason) });
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.sent"), "482913");
+  });
+
+  await check("types an emailed code again, slower, into a single box that dropped keys typed too fast", async () => {
+    // A masked box that keeps a key only once 100 ms have passed since the last it kept.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = otp.value; document.body.innerHTML = '<p>Welcome</p>'">
+      <label for="otp">Verification code</label><input id="otp" autocomplete="one-time-code">
+      <button>Confirm</button></form>
+      <script>
+        let kept = "", last = 0;
+        otp.addEventListener("input", () => {
+          const now = performance.now();
+          if (otp.value.length > kept.length && now - last < 100) otp.value = kept;
+          else { kept = otp.value; last = now; }
+        });
+      </script>`));
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, confirm: /^confirm$/i, read: async () => ({ found: "77310" }) };
+    await handOffIfBlocked({ ...ctx, email, handOff: async (reason: string) => void reasons.push(reason) });
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.sent"), "77310");
+  });
+
   await check("leaves filled boxes alone once the site masks and relabels them (Carnival, Mission Lane)", async () => {
     // Observed live: on leaving a box, Carnival shows its email as "j•••e@example.com" and its
     // label gains a checkmark; Mission Lane shows the SSN as "***-**-6789".
