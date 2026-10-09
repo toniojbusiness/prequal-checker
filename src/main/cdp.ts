@@ -56,6 +56,14 @@ export class Cdp {
       if (this.signal.aborted || code !== "ERR_ABORTED") throw err;
       const deadline = Date.now() + 15_000;
       while (this.contents.isLoading() && Date.now() < deadline) await this.sleep(POLL_MS);
+      // Unless what took over is the page before, outside this site: the last site's bot check
+      // reloading itself aborted this load (Timberland's, as Tire Rack's opened), and it is still
+      // showing. One more try; a second gives up rather than read that page as this site's.
+      const shown = this.contents.getURL();
+      if (!this.allowed(shown)) {
+        if (retry) return this.goto(url, false);
+        throw new Error(`The site didn't open: the panel still shows ${new URL(shown).hostname}`);
+      }
     }
   }
 
