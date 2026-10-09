@@ -582,6 +582,13 @@ export async function clickPastCovers(cdp: Cdp, selector: string): Promise<boole
     return false;
   } catch (err) {
     if (!(err instanceof Error && /off screen or covered/.test(err.message))) throw err;
+    // Attentive's offer frame (La-Z-Boy's, over its create button) closes on Escape, as for a person.
+    if (await cdp.evaluate<boolean>(`(() => { const f = document.querySelector("iframe#attentive_creative"); if (!f || f.getBoundingClientRect().width <= 50) return false; f.focus(); return true; })()`)) {
+      await cdp.press("Escape");
+      await cdp.sleep(1500);
+      await cdp.click(selector);
+      return true;
+    }
     const closer = await cdp.evaluate<string | null>(COVER_CLOSE(selector));
     if (!closer) throw err;
     await cdp.click(sel(closer));
