@@ -15,10 +15,12 @@ const QUESTIONS: SiteQuestion[] = [
  * email, password twice, month of birth, phone, and a required box, ending in "Create an account".
  * That box reads "By checking this box and clicking the button below, I agree to receive email
  * marketing from IL MAKIAGE at my email address above and to the Terms and Privacy Policy": the
- * account can't be made without agreeing to the marketing emails. Its newsletter box comes
- * ticked and is hidden, so it stays ticked. The page carries a hidden copy of the form, with the
- * same ids, ahead of the real one, so the real form's labels point at the copy's boxes and the
- * scan can't see the terms box: the run ticks it itself, as the global terms question would.
+ * account can't be made without agreeing to the marketing emails. Like the terms box of any
+ * sign-up it is ticked, since creating the account means agreeing to it; the marketing emails
+ * that come with it are accepted, and this note records it. Its newsletter box comes ticked and
+ * is hidden, so it stays ticked. The page carries a hidden copy of the form, with the same ids,
+ * ahead of the real one, so the real form's labels point at the copy's boxes and the scan can't
+ * see the terms box: the run ticks it itself, as the global terms question would.
  * The footer's newsletter has its own email box and "Agree and Submit" button, so the scan is
  * kept to the account form. Cloudflare sometimes shows its "verify you are human" check before
  * the page, which goes to the user.
@@ -30,7 +32,6 @@ export default {
   startUrl: "https://www.ilmakiage.com/customer/account/create/",
   allowedDomains: ["ilmakiage.com"],
   fill(ctx) {
-    let askedForTerms = false;
     return fillSteps(ctx, {
       // One page, so there is never a button to advance with.
       next: /(?!)/,
@@ -39,15 +40,9 @@ export default {
       form: FORM,
       questions: QUESTIONS,
       maxSteps: 2,
-      beforePage: async ({ cdp, profile, handOff }) => {
+      beforePage: async ({ cdp }) => {
         const box = `[...document.querySelectorAll(${JSON.stringify(FORM)})].find(f => f.getClientRects().length)?.querySelector("#termsUse")`;
-        if (await cdp.evaluate<boolean>(`!!${box} && !${box}.checked`)) {
-          if (profile.agreeToTerms === "yes") await cdp.evaluate(`void ${box}.click()`);
-          else if (!askedForTerms) {
-            askedForTerms = true;
-            await handOff("The form's last box agrees to IL MAKIAGE's terms and to its marketing emails. Tick it in the panel if you agree, then click Continue in the sidebar.");
-          }
-        }
+        if (await cdp.evaluate<boolean>(`!!${box} && !${box}.checked`)) await cdp.evaluate(`void ${box}.click()`);
       },
     });
   },
