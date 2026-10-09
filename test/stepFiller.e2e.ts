@@ -2091,6 +2091,20 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.sent"), "482913");
   });
 
+  await check("takes a code box the site clears as it accepts the code as sent, not refused (Harris Teeter)", async () => {
+    // Once the sixth digit is in, the site checks the code, empties the box and moves on a moment later.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<p>We have sent a code to your email. Please enter it below.</p>
+      <label for="code">Verification code</label><input id="code" autocomplete="one-time-code">
+      <script>window.sends = 0; code.addEventListener("input", () => { if (code.value.length !== 6) return; window.sends++; window.sent = code.value; code.value = ""; setTimeout(() => (document.body.innerHTML = "<p>Welcome</p>"), 600); });</script>`));
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, read: async () => ({ found: "604918" }) };
+    await handOffIfBlocked({ ...ctx, email, handOff: async (reason: string) => void reasons.push(reason) });
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.sent"), "604918");
+    // Typed once: a second try would send the code again.
+    assert.equal(await cdp.evaluate("window.sends"), 1);
+  });
+
   await check("types an emailed code again, slower, into a single box that dropped keys typed too fast", async () => {
     // A masked box that keeps a key only once 100 ms have passed since the last it kept.
     await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = otp.value; document.body.innerHTML = '<p>Welcome</p>'">

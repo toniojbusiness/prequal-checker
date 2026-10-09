@@ -111,7 +111,7 @@ async function focusBox(ctx: AdapterContext, box: string): Promise<void> {
  * all (a box that drops keys typed too fast, a split box that takes only some) are typed again,
  * slower, once. Returns whether the boxes hold the code, or have gone with it.
  */
-async function typeCode(ctx: AdapterContext, boxes: string[], code: string): Promise<boolean> {
+async function typeCode(ctx: AdapterContext, boxes: string[], code: string, stillAsked: () => Promise<boolean>): Promise<boolean> {
   const { cdp } = ctx;
   // A box per character moves the focus on by itself as each is typed; each is clicked anyway, so
   // a box that doesn't still gets its character. Several boxes that aren't one per character take
@@ -128,9 +128,12 @@ async function typeCode(ctx: AdapterContext, boxes: string[], code: string): Pro
       }
       await cdp.typeKeys(each ? code[i]! : code, delayMs);
     }
-    // Sites check the code as the last character goes in, and can redraw the boxes meanwhile.
-    await cdp.sleep(500);
-    if (typed(await cdp.evaluate<string | null>(BOXES_HOLD(boxes)))) return true;
+    // Sites check the code as the last character goes in, and can redraw or empty the boxes
+    // meanwhile: a step that has gone took the code, which is never typed twice.
+    await cdp.sleep(1000);
+    const held = await cdp.evaluate<string | null>(BOXES_HOLD(boxes));
+    // Boxes emptied with the step no longer asking took the code; ones holding part of it didn't.
+    if (typed(held) || (held === "" && !(await stillAsked()))) return true;
   }
   return false;
 }
@@ -168,7 +171,9 @@ export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly S
   try {
     boxes = await ctx.cdp.evaluate<string[]>(CODE_BOXES(what?.selector));
     if (!boxes.length) return "The code reached your Gmail, but I couldn't find the box to type it in.";
-    if (!(await typeCode(ctx, boxes, read.found))) return "The code reached your Gmail, but the box didn't keep all of it.";
+    // A site can clear its box as it takes the code: the step gone is the code taken (Harris Teeter's).
+    const stillAsked = async () => (await blockerShowing(ctx.cdp, blockers).catch(() => blocker)) === blocker;
+    if (!(await typeCode(ctx, boxes, read.found, stillAsked))) return "The code reached your Gmail, but the box didn't keep all of it.";
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     return `The code reached your Gmail, but I couldn't type it in (${err instanceof Error ? err.message : String(err)}).`;
