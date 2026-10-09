@@ -73,8 +73,8 @@ An app in testing mode gets sign-ins that last 7 days. Once one has expired, the
 - **Encrypted access.** The client ID and secret and Gmail's refresh token are stored encrypted
   with the operating system's key, as the profile is (`gmail.bin` in the app's data folder),
   never in plain text. The short-lived access token is kept only in memory.
-- **Never in test runs.** `--test-run` never reads Gmail: typing a code there would create the
-  account the test run must not create.
+- **Never in test runs.** `--test-run` and `--test-yolo` never read Gmail: typing a code there
+  would create the account a test run must not create.
 
 ## Adding a site's email
 

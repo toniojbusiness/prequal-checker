@@ -251,8 +251,8 @@ async function runSite(adapter: Adapter, profile: Profile, park = false): Promis
     },
     captchaAtSubmit: !!adapter.captchaAtSubmit,
     log: (message) => status("running", message),
-    // Never in a test run, whose copy of the app has no Gmail: a code typed there would create the account.
-    email: adapter.kind === "signup" && !testRun ? gmailReader(adapter, { signal, startedAt: Date.now(), log: (message) => status("running", message) }) : undefined,
+    // Never in a test run or test YOLO run: a code typed there would create the account.
+    email: adapter.kind === "signup" && !trial ? gmailReader(adapter, { signal, startedAt: Date.now(), log: (message) => status("running", message) }) : undefined,
     handOff: async (reason) => {
       // A run stopped meanwhile would never resume.
       signal.throwIfAborted();
