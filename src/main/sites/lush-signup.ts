@@ -15,6 +15,8 @@ import { enterEmail } from "../adapters/kit/emailFirst";
  * account. The newsletter box shows only on links from a Lush campaign. Cloudflare can check the
  * visitor on www.lush.com before it sends them on ("Performing security verification"); that goes
  * to the user.
+ * Seen in a real run: past the emailed code the "Set password" page's button reads "Update
+ * password".
  */
 export default {
   kind: "signup",
@@ -34,6 +36,6 @@ export default {
       knownEmail: /\bforgot your password\b/i,
     });
     if (email === "existing-account") return email;
-    return fillSteps(ctx, { next: /^(next|submit code)$/i, submit: /^set password$/i, signUp: true, maxSteps: 5 });
+    return fillSteps(ctx, { next: /^(next|submit code)$/i, submit: /^(set|update) password$/i, signUp: true, maxSteps: 5 });
   },
 } satisfies SignupAdapter;
