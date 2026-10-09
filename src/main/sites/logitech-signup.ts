@@ -1,3 +1,4 @@
+import { waitForBox } from "../adapters/kit/signupSteps";
 import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { AdapterContext, SignupAdapter } from "../adapters/types";
 
@@ -32,7 +33,7 @@ export default {
   emailed: { from: ["logitech.com", "logi.com"], link: "logi.com" },
   async fill(ctx) {
     await clickButton(ctx.cdp, /^create an account$/i, 30_000);
-    await ctx.cdp.waitFor('input[name="First name"]', 30_000);
+    await waitForBox(ctx, /\bfirst/i, 30_000, "the create-account form");
     await markCreateButton(ctx);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, {
