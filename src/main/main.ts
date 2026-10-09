@@ -11,6 +11,24 @@ import { Cdp, DEEP } from "./cdp";
 import { scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { loadProfile, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 
+/** The value given after `flag` on the command line, if the flag is there. */
+function option(flag: string): string | undefined {
+  const index = process.argv.indexOf(flag);
+  return index === -1 ? undefined : process.argv[index + 1];
+}
+
+/**
+ * `--time-limit <s>` (540 by default): how long each --test-run site may take.
+ * The run is then stopped and reported as failed, so no run outlives its limit.
+ */
+const timeLimitMs = (() => {
+  const value = option("--time-limit");
+  if (value === undefined) return 540_000;
+  const seconds = Number(value);
+  if (!(seconds > 0)) throw new Error(`--time-limit takes a number of seconds, not "${value}"`);
+  return seconds * 1000;
+})();
+
 // Snapshot mode must never see or overwrite the real profile.
 if (process.argv.includes("--snapshot")) {
   app.setPath("userData", path.join(app.getPath("temp"), `prequal-snapshot-${process.pid}`));
@@ -129,6 +147,32 @@ async function startRun(siteId: string): Promise<void> {
  */
 const testRun = process.argv.includes("--test-run");
 
+/**
+ * Starts the time limit (--time-limit) on a run: once it passes, `controller` is aborted and the
+ * page's loading stopped. A run that still hasn't ended 15 s later (a page script that never
+ * returns) ends the app with exit code 1. Call `stop` when the run ends.
+ */
+function startTimeLimit(controller: AbortController): { stop(): void; passed(): boolean } {
+  let passed = false;
+  let backstop: NodeJS.Timeout | undefined;
+  const timer = setTimeout(() => {
+    passed = true;
+    controller.abort(new DOMException(`Stopped at the ${timeLimitMs / 1000} s time limit (--time-limit)`, "AbortError"));
+    site.webContents.stop();
+    backstop = setTimeout(() => {
+      console.error(`The run didn't stop at its ${timeLimitMs / 1000} s time limit; quitting`);
+      app.exit(1);
+    }, 15_000);
+  }, timeLimitMs);
+  return {
+    stop: () => {
+      clearTimeout(timer);
+      clearTimeout(backstop);
+    },
+    passed: () => passed,
+  };
+}
+
 /** Page-side: labels of fields the site flags as invalid, and its visible error messages. No values. */
 const SITE_COMPLAINTS = `(() => {
   ${DEEP}
@@ -146,6 +190,7 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
   const siteId = adapter.id;
   const run: NonNullable<typeof activeRun> = { controller: new AbortController(), resume: null };
   const { signal } = run.controller;
+  const limit = testRun ? startTimeLimit(run.controller) : null;
   activeRun = run;
   currentAdapter = adapter;
   site.setVisible(true);
@@ -197,7 +242,8 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
       : OUTCOME_MESSAGE[outcome];
     status(OUTCOME_STATE[outcome], message);
   } catch (err) {
-    if (signal.aborted) status("cancelled", "Stopped");
+    if (limit?.passed()) status("failed", (signal.reason as Error).message);
+    else if (signal.aborted) status("cancelled", "Stopped");
     else status("failed", err instanceof Error ? err.message : String(err));
   } finally {
     if (testRun) {
@@ -205,6 +251,7 @@ async function runSite(adapter: Adapter, profile: Profile): Promise<void> {
       console.log(`TEST ${siteId} SITE SAYS ${JSON.stringify(complaints)}`);
     }
     cdp.detach();
+    limit?.stop();
     activeRun = null;
   }
 }

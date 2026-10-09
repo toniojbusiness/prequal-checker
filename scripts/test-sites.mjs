@@ -17,7 +17,8 @@ const concurrency = Number(option("--parallel") ?? 4);
 const kind = option("--kind");
 const named = args.filter((a, i) => !a.startsWith("--") && !["--parallel", "--kind"].includes(args[i - 1]));
 const electron = path.join("node_modules", ".bin", "electron");
-const RUN_LIMIT_MS = 9 * 60_000;
+// A backstop: each run stops itself at its --time-limit (540 s by default) and reports why.
+const RUN_LIMIT_MS = 10 * 60_000;
 
 execFileSync("node", ["build.mjs"], { stdio: "inherit" });
 const listing = execFileSync(electron, [".", "--list-sites"], { encoding: "utf8" });
