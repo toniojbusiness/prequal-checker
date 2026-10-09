@@ -1,3 +1,4 @@
+import { started } from "./startup";
 import { app, BrowserWindow, ipcMain, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -23,7 +24,8 @@ if (process.argv.includes("--isolated")) {
   const dir = mkdtempSync(path.join(app.getPath("temp"), "prequal-isolated-"));
   if (existsSync(real)) copyFileSync(real, path.join(dir, "profile.bin"));
   app.setPath("userData", dir);
-  app.on("will-quit", () => rmSync(path.join(dir, "profile.bin"), { force: true }));
+  // On every way out, app.exit() included, which skips will-quit.
+  process.on("exit", () => rmSync(path.join(dir, "profile.bin"), { force: true }));
   console.log(`ISOLATED ${dir}`);
 }
 
@@ -345,7 +347,9 @@ app.whenReady().then(async () => {
       console.error(err);
     }
     app.quit();
+    return;
   }
+  started();
 });
 
 app.on("window-all-closed", () => app.quit());
