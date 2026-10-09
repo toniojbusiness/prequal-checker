@@ -238,9 +238,9 @@ export class Cdp {
 
   /**
    * Replaces the field's value with `text`, as if typed. `keyByKey` sends a
-   * key press per character instead of inserting the text in one go.
+   * key press per character instead of inserting the text in one go, `keyDelayMs` apart.
    */
-  async fill(selector: string, text: string, { blur = true, keyByKey = false } = {}): Promise<void> {
+  async fill(selector: string, text: string, { blur = true, keyByKey = false, keyDelayMs = 0 } = {}): Promise<void> {
     try {
       await this.click(selector);
     } catch (err) {
@@ -263,7 +263,8 @@ export class Cdp {
     if (!focus.focused) throw new Error(`Couldn't type into ${selector}: something else on the page has the keyboard focus (${focus.holder})`);
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Backspace", windowsVirtualKeyCode: 8 });
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", windowsVirtualKeyCode: 8 });
-    if (text && keyByKey) await this.typeKeys(text);
+    if (keyDelayMs) await this.sleep(keyDelayMs);
+    if (text && keyByKey) await this.typeKeys(text, keyDelayMs);
     else if (text) await this.contents.debugger.sendCommand("Input.insertText", { text });
     if (blur) await this.evaluate(`(() => { ${visibleQuery(selector)}.blur(); })()`);
   }

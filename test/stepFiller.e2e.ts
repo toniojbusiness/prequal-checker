@@ -1283,6 +1283,19 @@ app.whenReady().then(async () => {
     assert.deepEqual(await cdp.evaluate("[!!window.linked, !!window.pressed, !!document.getElementById('onetrust-banner-sdk')]"), [true, true, false]);
   });
 
+  await check("types a phone number slower into a mask that drops keys typed too fast (Teva)", async () => {
+    // Keeps a digit only once 100 ms have passed since the last it kept, and no pasted text.
+    const phone = `<label for="ph">* Phone Number</label><input id="ph" name="phone" type="tel">
+      <script>let last = 0; ph.addEventListener("beforeinput", (e) => { if (!e.data) return; const now = performance.now(); if (e.data.length > 1 || now - last < 100) e.preventDefault(); else last = now; });</script>`;
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM
+      .replace('<button id="create">', `${phone}<button id="create">`)
+      .replace('f.addEventListener("submit", () => { window.created++;', 'f.addEventListener("submit", () => { if (ph.value.length !== 10) return; window.created++;')));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+    assert.equal(await cdp.evaluate("window.created"), 1);
+  });
+
   await check("leaves a sign-up dialog over the page's own boxes open (Costa)", async () => {
     // The page's search box sits under the dialog, which has a cross of its own.
     const form = SIGNUP_FORM.replace('<form', '<div id="dialog" style="position:fixed;inset:0;background:#fff;overflow:auto"><button aria-label="Close" onclick="dialog.remove()">X</button><form').replace("</form>", "</form></div>");

@@ -742,10 +742,12 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       }
       // Masked fields (dates, phones, SSNs) often refuse pasted text, or add their own
       // separators, so fall back to real key presses, then to the digits alone.
-      const attempts = [{ text: answer.text, keyByKey: false }, { text: answer.text, keyByKey: true }];
+      const attempts: Array<{ text: string; keyByKey: boolean; keyDelayMs?: number }> = [{ text: answer.text, keyByKey: false }, { text: answer.text, keyByKey: true }];
       // A phone box's mask can show pasted digits yet keep only what it saw typed, and the site
-      // then calls the number invalid once the form is sent (Caesars', Michaels'): key presses first.
+      // then calls the number invalid once the form is sent (Caesars', Michaels'): key presses
+      // first, and slower ones after, for a mask that drops keys typed too fast (Teva's).
       if (field.inputType === "tel") attempts.reverse();
+      attempts.push({ text: answer.text, keyByKey: true, keyDelayMs: 150 });
       if (!exact && /\d/.test(answer.text) && /[^\d]/.test(answer.text)) attempts.push({ text: digits(answer.text), keyByKey: true });
       for (const formatted of exact ? [] : FORMATS[answer.text.length] ?? []) {
         if (/^\d+$/.test(answer.text)) attempts.push({ text: formatted(answer.text), keyByKey: true });
@@ -759,7 +761,7 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       const wantsSeparators = /^\d+$/.test(answer.text) && !!FORMATS[answer.text.length] && maxLength > answer.text.length;
       let shown = "";
       for (const attempt of attempts) {
-        await cdp.fill(sel(field.pqId), attempt.text, { keyByKey: attempt.keyByKey });
+        await cdp.fill(sel(field.pqId), attempt.text, { keyByKey: attempt.keyByKey, keyDelayMs: attempt.keyDelayMs });
         shown = await readValue(cdp, field.pqId);
         if (password ? shown !== answer.text : !alreadyFilled(shown, answer.text) && !masksTyped(shown, answer.text)) continue;
         if (wantsSeparators && /^\d+$/.test(shown) && /^\d+$/.test(attempt.text)) continue;
