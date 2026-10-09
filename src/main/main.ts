@@ -43,7 +43,7 @@ const testRun = process.argv.includes("--test-run");
 
 /**
  * `--test-yolo <site>[,<site>...] [--shots <dir>] [--stop-after <n>]`: a YOLO run of just these
- * sites, all of one kind, clicked through the sidebar as a user would (see testYoloUi). Every
+ * sites, all of one kind, clicked through the sidebar as a user would (see yoloUi). Every
  * run in it is a test run: a sign-up stops on its create button, so no account is made.
  */
 const testYoloIds = option("--test-yolo")?.split(",").filter(Boolean);
@@ -56,6 +56,23 @@ const testMode = process.argv.includes("--test-mode");
 
 /** Runs that never submit or create anything, and print their status lines. */
 const trial = testRun || testYoloIds !== undefined || testMode;
+
+/**
+ * `--yolo <signup|prequal|site,...> --create-accounts [--resume]`: a real YOLO run from the
+ * command line, of a section or of just these sites, clicked through the sidebar as --test-yolo
+ * is (see yoloUi). Sign-ups in it create real accounts, so it runs only with --create-accounts
+ * and never with a test flag. Status lines go to stdout, profile values and emails redacted.
+ */
+const realYoloIds = (() => {
+  const value = option("--yolo");
+  if (value === undefined) return undefined;
+  if (trial) throw new Error("--yolo is a real run: it can't go with --test-run, --test-yolo or --test-mode");
+  if (!process.argv.includes("--create-accounts")) throw new Error("--yolo creates real accounts: add --create-accounts to run it");
+  return isKind(value) ? adapters.filter((a) => (a.kind ?? "prequal") === value).map((a) => a.id) : value.split(",").filter(Boolean);
+})();
+
+/** The sites a command-line YOLO run takes, test or real: a section's run of them leaves the rest out. */
+const cliYoloIds = testYoloIds ?? realYoloIds;
 
 /** Each site's last outcome; test runs keep theirs apart. */
 const ledger = new SiteLedger(trial);
@@ -401,6 +418,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
   const status = (state: RunState, message: string) => {
     result = { state, message };
     sendStatus(siteId, state, message);
+    if (realYoloIds) console.log(`RUN ${siteId} ${state}: ${redactReason(profile, message)}`);
   };
   const shapesDir = path.join(app.getPath("userData"), "page-shapes", siteId, new Date().toISOString().replace(/[:.]/g, "-"));
   const ctx: AdapterContext = {
@@ -515,6 +533,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
       const complaints = await cdp.evaluate(SITE_COMPLAINTS).catch((err) => `unavailable (${err})`);
       console.log(`TEST ${siteId} SITE SAYS ${JSON.stringify(complaints)}`);
     }
+    if (realYoloIds) await reportPage(siteId, profile, cdp);
     // Only a queue backs off from a wall (runYolo), and only a site it got stuck on.
     if (mode !== "single" && !wall && ["failed", "stopped", "parked"].includes(result.state) && (await blockPageShowing())) wall = "showed an Access Denied page";
     cdp.detach();
@@ -529,6 +548,25 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
 /** Shows the sidebar the saved profile as a run changed it: its site questions. */
 function showProfile(profile: Profile | null): void {
   if (profile) sidebar.webContents.send("profile:update", toView(profile));
+}
+
+/**
+ * For a command-line YOLO run (--yolo): where the site's run left the panel, and what the site
+ * says there, redacted, and with `--shots <dir>` a screenshot of it, as evidence of how it ended.
+ */
+async function reportPage(siteId: string, profile: Profile, cdp: Cdp): Promise<void> {
+  const say = (line: string) => console.log(`RUN ${siteId} ${redactReason(profile, line)}`);
+  say(`PAGE ${site.webContents.getURL()} | ${site.webContents.getTitle()}`);
+  const complaints = await cdp.evaluate(SITE_COMPLAINTS).catch((err) => `unavailable (${err})`);
+  say(`SITE SAYS ${JSON.stringify(complaints)}`);
+  const dir = option("--shots");
+  if (!dir) return;
+  try {
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, `${siteId}-${Date.now()}.png`), (await site.webContents.capturePage()).toPNG());
+  } catch (err) {
+    console.error(`Could not save ${siteId}'s screenshot`, err);
+  }
 }
 
 /** A run's message as it is saved: profile values and email addresses redacted. */
@@ -592,7 +630,7 @@ function isNeedOrAll(need: unknown): need is Need | null {
 
 /** A section's sites in list order: those a YOLO run of it takes. */
 function yoloSites(kind: SiteInfo["kind"]): Adapter[] {
-  return adapters.filter((a) => (a.kind ?? "prequal") === kind && (!testYoloIds || testYoloIds.includes(a.id)));
+  return adapters.filter((a) => (a.kind ?? "prequal") === kind && (!cliYoloIds || cliYoloIds.includes(a.id)));
 }
 
 function yoloFile(run: YoloRun): string {
@@ -802,7 +840,7 @@ async function waitAfterWall(run: YoloRun, name: string, wall: string, walls: nu
       ? `${name} ${wall}, so the next site waits a while, in case sites are flagging this network.`
       : `${walls} sites in a row met a bot wall (${name} ${wall}), so the next site waits longer.`,
   };
-  if (trial) console.log(`YOLO waiting ${ms / 1000} s: ${run.waiting.reason}`);
+  if (cliYoloIds) console.log(`YOLO waiting ${ms / 1000} s: ${run.waiting.reason}`);
   publishYolo(run);
   await new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, ms);
@@ -841,7 +879,7 @@ async function runYolo(run: YoloRun): Promise<void> {
     if (settled.need) entry.need = settled.need;
     else delete entry.need;
     entry.endedAt = new Date().toISOString();
-    if (trial) console.log(`YOLO ${entry.id} ${entry.state}: ${entry.reason}${settled.wall ? ` (bot wall: ${settled.wall})` : ""}`);
+    if (cliYoloIds) console.log(`YOLO ${entry.id} ${entry.state}: ${entry.reason}${settled.wall ? ` (bot wall: ${settled.wall})` : ""}`);
     publishYolo(run);
     walls = settled.wall ? walls + 1 : 0;
     const more = run.sites.slice(index + 1).some((s) => s.state === "queued");
@@ -1187,16 +1225,16 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
 }
 
 /**
- * `--test-yolo`: runs a YOLO run of the named sites through the sidebar, as a user would: opens
+ * `--test-yolo` and `--yolo`: runs a YOLO run of the named sites through the sidebar, as a user would: opens
  * their section, clicks YOLO, then the confirmation's start button, and waits for the queue to
  * end. A site the ledger has as done is left out, as in any YOLO run. `--resume` clicks the
  * section's last YOLO run's Continue instead of YOLO. `--stop-after <n>` clicks Stop while the
  * n-th site runs. `--shots <dir>` saves sidebar screenshots of the section, the confirmation, the
  * queue running and its summary.
  */
-async function testYoloUi(ids: string[]): Promise<void> {
+async function yoloUi(ids: string[]): Promise<void> {
   const kinds = new Set(ids.map((id) => findAdapter(id).kind ?? "prequal"));
-  if (kinds.size !== 1) throw new Error("--test-yolo takes sites of one kind");
+  if (kinds.size !== 1) throw new Error("A command-line YOLO run takes sites of one kind");
   const [kind] = kinds;
   const stopAfter = Number(option("--stop-after") ?? 0);
   const dir = option("--shots");
@@ -1256,9 +1294,9 @@ app.whenReady().then(async () => {
     app.quit();
     return;
   }
-  if (testYoloIds) {
+  if (cliYoloIds) {
     try {
-      await testYoloUi(testYoloIds);
+      await yoloUi(cliYoloIds);
     } catch (err) {
       console.error(err);
       app.exit(1);
