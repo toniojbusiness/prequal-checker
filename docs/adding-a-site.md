@@ -63,7 +63,7 @@ promotion.
 
 ## Site rules
 
-`fillSteps(ctx, rules)` takes four optional rules of the site's own, for what the global tables
+`fillSteps(ctx, rules)` takes five optional rules of the site's own, for what the global tables
 don't cover. They are declared, with their full contracts, on `StepRules` in
 `src/main/adapters/stepFiller.ts`. Each stays in the site file until a second site needs it
 (the promotion rule above).
@@ -72,6 +72,7 @@ don't cover. They are declared, with their full contracts, on `StepRules` in
 |---|---|---|
 | `questions: SiteQuestion[]` | Fields the global questions don't recognise or answer wrongly, checked before them. | `QUESTIONS` in `questions.ts` |
 | `existingAccount: RegExp` | A sign-up's own wording for "this email already has an account". | `EXISTING_ACCOUNT*` in `stepFiller.ts` |
+| `existingAccountAt: string` | A selector for the sign-in step a known email gets, where no wording or button tells it from the next step (Tory Burch's "Welcome back"). | special cases in `fillSteps` |
 | `blockers: SiteBlocker[]` | A site's own code box or bot check, handed to the user. | `BLOCKER_PROBE` in `guards.ts` |
 | `beforePage(ctx, scan)` | Actions at the start of every step, e.g. closing a pop-up that comes back. | special cases in `fillPage` |
 

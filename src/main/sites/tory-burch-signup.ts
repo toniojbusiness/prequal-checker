@@ -11,28 +11,17 @@ const PASSWORD_RULE = /^(?=.*\d)(?=.*[a-z])(?=.*[A-Z])(?=.*[!"#$%&'()*+,\-./:;<=
 /**
  * The account drawer's forms, by the names its scripts give them: the first step, the new
  * email's last step ("Eligible"), and the last steps for an email the site knows only from its
- * mailing list or a guest order, which create the account too. Plus the mark left on a sign-in
- * step (MARK_SIGN_IN).
+ * mailing list or a guest order, which create the account too.
  */
 const FORM = ["CreateAccountInitForm", "Eligible", "EligibleSignUp", "IneligibleSignUp", "IneligibleSignUpOptIn"]
   .map((name) => `form[name="${name}"]`)
-  .concat("[data-pq-sign-in-step]")
   .join(", ");
 
 /**
  * For an email that has an account, the drawer's next step asks for its password to sign in
- * ("Welcome back"), with a "SUBMIT" that reads like the new email's create button. Those forms
- * get a mark beside them, with nothing to fill or click, which the run reads instead, so it sees
- * a page saying the account exists.
+ * ("Welcome back"), with a "SUBMIT" that reads like the new email's create button.
  */
-const MARK_SIGN_IN = `(() => {
-  const signIn = document.querySelector('form[name="EligibleSignIn"], form[name="Ineligible"]');
-  if (!signIn || document.querySelector("[data-pq-sign-in-step]")) return;
-  const mark = document.createElement("div");
-  mark.dataset.pqSignInStep = "";
-  mark.style.cssText = "width: 1px; height: 1px";
-  signIn.before(mark);
-})()`;
+const SIGN_IN = 'form[name="EligibleSignIn"], form[name="Ineligible"]';
 
 /** Tags the close button of the email sign-up pop-up (EmailSignupPopup), if it shows. */
 const TAG_POPUP_CLOSE = `(() => {
@@ -65,7 +54,7 @@ async function closeSignupPopup(ctx: AdapterContext, timeoutMs: number): Promise
  * (already the shop's) and, where the site asks for it, the birthday's month and day, ending in
  * "SUBMIT", which creates the account. That step comes from the site's scripts and content
  * (welcome-flow-popup), not from a page seen live. An email that has an account gets a
- * "Welcome back" sign-in instead (see MARK_SIGN_IN); one the site knows only from its mailing
+ * "Welcome back" sign-in instead (see SIGN_IN); one the site knows only from its mailing
  * list or a guest order gets a last step ending in "Create an account". The email sign-up
  * pop-up that can cover the account button is closed.
  */
@@ -102,11 +91,9 @@ export default {
       signUp: true,
       form: FORM,
       existingAccount: /\blooks like you (already )?have an account\b/i,
+      existingAccountAt: SIGN_IN,
       maxSteps: 4,
-      beforePage: async (ctx) => {
-        await closeSignupPopup(ctx, 0);
-        await ctx.cdp.evaluate<void>(MARK_SIGN_IN);
-      },
+      beforePage: (ctx) => closeSignupPopup(ctx, 0),
     });
   },
 } satisfies SignupAdapter;

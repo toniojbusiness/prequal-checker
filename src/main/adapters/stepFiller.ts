@@ -80,6 +80,13 @@ export interface StepRules {
    * "existing-account".
    */
   existingAccount?: RegExp;
+  /**
+   * Sign-ups only: CSS selector for what the site shows in place of its next step when the email
+   * has an account, where no wording or button tells the two apart (Tory Burch's "Welcome back"
+   * sign-in step ends in a "SUBMIT" like its create step). Read at the start of every step,
+   * before anything is filled: one showing stops the run with "existing-account".
+   */
+  existingAccountAt?: string;
   /** The site's own code boxes or bot checks, handed to the user like the global ones. */
   blockers?: SiteBlocker[];
   /**
@@ -483,6 +490,11 @@ function masksTyped(shown: string, want: string): boolean {
   const typed = chars(want);
   return seen.some((c) => mask.test(c)) && seen.length === typed.length
     && seen.every((c, i) => mask.test(c) || c.toLowerCase() === typed[i]?.toLowerCase());
+}
+
+/** Whether an element matching `selector` shows, inside shadow roots too. */
+function isShown(cdp: Cdp, selector: string): Promise<boolean> {
+  return cdp.evaluate<boolean>(`(() => { ${DEEP} return deepAll(${JSON.stringify(selector)}).some(el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden"); })()`);
 }
 
 function isChecked(cdp: Cdp, pqId: string): Promise<boolean> {
@@ -1249,7 +1261,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       return "results-page";
     }
     // Before filling: a sign-in page would otherwise get the saved password typed into it.
-    if (rules.signUp && !formStep && saysAccountExists(scan.text, EXISTING_ACCOUNT)) {
+    const signInShowing = rules.signUp && !!rules.existingAccountAt && (await isShown(ctx.cdp, rules.existingAccountAt));
+    if (rules.signUp && (signInShowing || (!formStep && saysAccountExists(scan.text, EXISTING_ACCOUNT)))) {
       ctx.recordPage?.({ page, url: scan.url, fields: [], buttons: scan.buttons.map((b) => redact(b.text)) });
       ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
       return "existing-account";
