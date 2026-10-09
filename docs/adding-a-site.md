@@ -276,7 +276,9 @@ in the dump, so a field only they answer shows as going to the user.
    at most once.
 7. **Personal data:** never print, log, commit or screenshot profile values; don't read
    `profile.bin`; no screenshots of filled pages. The saved password goes only into real
-   password boxes.
+   password boxes, and only exactly as saved: never reshaped, nor as its digits alone. A box that
+   won't take it as it is is emptied and goes to the user. A site's own code that types it does
+   the same.
 8. **An existing account counts as done.** If the profile's email already has an account, the run
    stops with "existing-account"; don't try other emails.
 9. **Drop a site** (no file) if it no longer exists, has no self-serve online flow, or only offers

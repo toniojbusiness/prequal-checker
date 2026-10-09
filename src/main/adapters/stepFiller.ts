@@ -464,6 +464,11 @@ function alreadyFilled(value: string, want: string): boolean {
   return value.trim().toLowerCase().startsWith(want.trim().toLowerCase());
 }
 
+/** Whether an answer is the saved account password, which goes in only exactly as saved. */
+function isSavedPassword(ctx: AdapterContext, text: string): boolean {
+  return ctx.profile.accountPassword !== "" && text === ctx.profile.accountPassword;
+}
+
 /**
  * Whether a secure field shows what was typed, hidden: every character it shows is a mask or
  * matches the one typed there, separators aside. Chase's SSN reads "•••-••-••••", Mission
@@ -553,9 +558,13 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
         return true;
       }
       if (field.control !== "text") return false;
-      if (alreadyFilled(field.value, answer.text)) return true;
+      // The saved password goes in exactly as saved or not at all: never as the site reshapes it
+      // (cut short, a case changed) nor as its digits alone, which would make the account's
+      // password one the user never chose. It is never a lookup's either.
+      const password = isSavedPassword(ctx, answer.text);
+      if (password ? field.value === answer.text : alreadyFilled(field.value, answer.text)) return true;
       // A date box is never a lookup, though Kohl's birthday box is marked as one.
-      if (field.combobox && field.inputType !== "date") {
+      if (field.combobox && field.inputType !== "date" && !password) {
         for (const typed of [answer.text, ...(answer.also ?? [])]) {
           if (await pickSuggestion(ctx, field, typed, answer.pick ?? [])) return true;
         }
@@ -576,8 +585,8 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       // Masked fields (dates, phones, SSNs) often refuse pasted text, or add their own
       // separators, so fall back to real key presses, then to the digits alone.
       const attempts = [{ text: answer.text, keyByKey: false }, { text: answer.text, keyByKey: true }];
-      if (/\d/.test(answer.text) && /[^\d]/.test(answer.text)) attempts.push({ text: digits(answer.text), keyByKey: true });
-      for (const formatted of FORMATS[answer.text.length] ?? []) {
+      if (!password && /\d/.test(answer.text) && /[^\d]/.test(answer.text)) attempts.push({ text: digits(answer.text), keyByKey: true });
+      for (const formatted of password ? [] : FORMATS[answer.text.length] ?? []) {
         if (/^\d+$/.test(answer.text)) attempts.push({ text: formatted(answer.text), keyByKey: true });
       }
       // A field with room for more characters than the bare digits expects separators
@@ -591,7 +600,7 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       for (const attempt of attempts) {
         await cdp.fill(sel(field.pqId), attempt.text, { keyByKey: attempt.keyByKey });
         shown = await readValue(cdp, field.pqId);
-        if (!alreadyFilled(shown, answer.text) && !masksTyped(shown, answer.text)) continue;
+        if (password ? shown !== answer.text : !alreadyFilled(shown, answer.text) && !masksTyped(shown, answer.text)) continue;
         if (wantsSeparators && /^\d+$/.test(shown) && /^\d+$/.test(attempt.text)) continue;
         // A masked field can show the digits yet not register them: the site then flags it
         // invalid once we leave it, so that counts as a failed attempt.
@@ -599,7 +608,7 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       }
       const attrs = await cdp.evaluate<string>(`(el => ["type", "inputmode", "maxlength", "pattern", "placeholder"].map(a => el.getAttribute(a) && a + "=" + el.getAttribute(a)).filter(Boolean).join(" "))(${query(sel(field.pqId))})`);
       // Nothing at all about a password: even its shape gives away its length and symbols.
-      if (field.inputType === "password" || (ctx.profile.accountPassword !== "" && answer.text === ctx.profile.accountPassword)) {
+      if (field.inputType === "password" || password) {
         ctx.log(`${field.label}: the field didn't take what was typed (${attrs || "no input hints"})`);
         return false;
       }
@@ -1084,6 +1093,23 @@ async function emptyOptional(ctx: AdapterContext, field: PageField, redact: (s: 
 }
 
 /**
+ * Empties a box that refused the saved password, unless it holds exactly that: whatever else the
+ * site made of it (cut short, reshaped) must never become the account's password. The box then
+ * goes to the user, as an account's password always does when it fails.
+ */
+async function emptyRefusedPassword(ctx: AdapterContext, field: PageField, redact: (s: string) => string): Promise<void> {
+  try {
+    const shown = await readValue(ctx.cdp, field.pqId);
+    if (shown === "" || shown === ctx.profile.accountPassword) return;
+    await ctx.cdp.fill(sel(field.pqId), "");
+    ctx.log(`${redact(fieldName(field))}: emptied what the box made of your saved password, for you to fill`);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    ctx.log(`${redact(fieldName(field))}: couldn't empty it (${err instanceof Error ? err.message : String(err)})`);
+  }
+}
+
+/**
  * Answers every recognised question on the current page, including ones that
  * appear only after earlier answers (e.g. "Last name" after "First name", or
  * city and ZIP after an address pick), rescanning until nothing new shows up.
@@ -1149,7 +1175,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       } else {
         ctx.log(`Couldn't answer "${redact(fieldName(field))}" from your profile`);
         failed.add(key);
-        if (rules.signUp && !field.required && !ACCOUNT_ESSENTIALS.has(question) && field.control === "text" && !field.custom) await emptyOptional(ctx, field, redact);
+        if (answer.kind === "text" && isSavedPassword(ctx, answer.text)) await emptyRefusedPassword(ctx, field, redact);
+        else if (rules.signUp && !field.required && !ACCOUNT_ESSENTIALS.has(question) && field.control === "text" && !field.custom) await emptyOptional(ctx, field, redact);
       }
     }
     if (!acted) break;
