@@ -134,6 +134,8 @@ export interface PageScan {
   buttons: Array<{ pqId: string; text: string; disabled: boolean; form: string }>;
   text: string;
   signature: string;
+  /** A modal pop-up outside the form the scan is kept to (StepRules.form, scopeTo) hides all of it. */
+  covered: boolean;
 }
 
 /** A page's structure without any values, for turning real pages into test fixtures. */
@@ -377,7 +379,9 @@ const SCAN = (form?: string) => `(() => {
   const dialog = deepAll('dialog[open], [role=dialog], [aria-modal=true]').filter(el => shown(el) && onScreen(el.getBoundingClientRect())).at(-1);
   // No body yet while a navigation is replacing the page (U.S. Bank's card page opening its application).
   const text = dialog ? dialog.innerText : document.body?.innerText ?? "";
-  return { url: location.origin + location.pathname, fields, buttons, text, signature };
+  // A modal outside the form leaves nothing of it reachable (Morphe's Klaviyo offer pop-up).
+  const covered = !!modal && !!scope && !deepContains(modal, scope) && !deepContains(scope, modal);
+  return { url: location.origin + location.pathname, fields, buttons, text, signature, covered };
 })()`;
 
 export function scanPage(cdp: Cdp, form?: string): Promise<PageScan> {
@@ -1241,6 +1245,11 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         waitedOnEmpty = page;
         ctx.log(`Page ${page}: nothing showing yet, waiting for it to load`);
         await waitForSettledPage(ctx.cdp, scan.signature, 10_000, form);
+        continue;
+      }
+      if (scan.covered) {
+        await handOff("A pop-up is covering the form. Close it in the panel, then click Continue in the sidebar.");
+        handedOff = scan.signature;
         continue;
       }
       // No way forward and nothing we know here: not a form step to act on.
