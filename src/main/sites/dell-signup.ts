@@ -12,7 +12,9 @@ const FORM = 'form:has(input[name="EmailAddress"])';
  * unticked boxes, "Yes, I would like Dell to send me email communications." and one that also
  * enrolls the account in the Dell Rewards program, both left as they are, ending in "Create
  * Account". The register page needs the sign-in service's session, so the run starts on the home
- * page. No CAPTCHA showed while mapping.
+ * page. No CAPTCHA showed while mapping. Seen in a real run: "Create Account" leads to "Email
+ * Verification", six boxes for a code Dell emails, and "Verify"; Gmail types the code (see
+ * SignupAdapter.emailed).
  */
 export default {
   kind: "signup",
@@ -20,6 +22,7 @@ export default {
   name: "Dell",
   startUrl: "https://www.dell.com/en-us",
   allowedDomains: ["dell.com"],
+  emailed: { from: ["dell.com"], confirm: /^verify$/i },
   async fill(ctx) {
     await clickLink(ctx.cdp, /^create account$/i, 30_000);
     await ctx.cdp.waitFor(`${FORM} input[name="FirstName"]`, 30_000);
