@@ -173,7 +173,10 @@ npx electron . --isolated --explore <id or https:// address> \
   are case-insensitive), `goto:<url>` opens an address.
 - Each page prints one `EXPLORE` line; the dump's path is on the `EXPLORE DUMP` line (by default
   under the run's storage folder, `explore/`). A step that fails is recorded with the page it
-  failed on, and the next step is tried. The exit code is 1 if any step or the run failed.
+  failed on, and the next step is tried. A bot check gets the time a run gives it to clear
+  (Cloudflare's page is loaded again once); one that stays ends the walk on an `EXPLORE stopped`
+  line, as no step can be taken on it. The exit code is 1 if any step or the run failed or the
+  walk stopped early.
 
 **`scripts/plan-fields.mjs`** runs the question planner over a dump's fields with the test
 profile (`test/profile.ts`) and lists, page by page, which fields a run would answer (and with

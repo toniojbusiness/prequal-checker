@@ -1,5 +1,5 @@
 import { DEEP, type Cdp } from "./cdp";
-import { blockerShowing } from "./adapters/guards";
+import { blockerLeft, blockerShowing, clearsItself } from "./adapters/guards";
 import { clickLink } from "./adapters/kit/links";
 import { clickButton, scanPage, waitForSettledPage } from "./adapters/stepFiller";
 
@@ -144,22 +144,45 @@ async function readPage(cdp: Cdp, step: string, redact: (s: string) => string): 
 }
 
 /**
+ * Gives a bot check that can clear itself its time, as a run does (guards.ts' blockerLeft, which
+ * can load a Cloudflare page again once), so the page read is the one a run would see. A page
+ * that can't be probed is read as it is.
+ */
+async function letBotCheckClear(cdp: Cdp, log: (line: string) => void): Promise<void> {
+  try {
+    if (!clearsItself(await blockerShowing(cdp))) return;
+    await blockerLeft(cdp, [], log);
+  } catch (err) {
+    if (aborted(err)) throw err;
+  }
+  // What it cleared into, or loaded again, renders like any page.
+  await settle(cdp);
+}
+
+/**
  * Opens `startUrl`, then takes each step, reporting every page to `onPage` as it is read: the
  * start page and the page after each step. A step that fails, or whose page can't be read, is
- * reported with the page it failed on, and the next step is tried. Only loads pages and clicks
- * links and buttons: it never types into or fills a field. `allowed` tells whether a goto step's
- * address may be opened.
+ * reported with the page it failed on, and the next step is tried. A page that shows a bot check
+ * even after it has had its time to clear ends the walk: no step can be taken on it. Returns why
+ * it ended early, if it did. Only loads pages and clicks links and buttons: it never types into or
+ * fills a field. `allowed` tells whether a goto step's address may be opened.
  */
 export async function explore(
   cdp: Cdp,
   startUrl: string,
   steps: ExploreStep[],
-  { redact, allowed, onPage }: { redact: (s: string) => string; allowed: (url: string) => boolean; onPage: (page: ExplorePage) => void },
-): Promise<void> {
+  { redact, allowed, onPage, log }: { redact: (s: string) => string; allowed: (url: string) => boolean; onPage: (page: ExplorePage) => void; log: (line: string) => void },
+): Promise<string | undefined> {
+  const stopped = (page: ExplorePage, left: number) =>
+    page.blocker && left ? `the page shows ${page.blocker}, so the ${left === 1 ? "last step wasn't" : `last ${left} steps weren't`} taken` : undefined;
   await cdp.goto(startUrl);
   await settle(cdp);
-  onPage(await readPage(cdp, "start", redact));
-  for (const step of steps) {
+  await letBotCheckClear(cdp, log);
+  const start = await readPage(cdp, "start", redact);
+  onPage(start);
+  let why = stopped(start, steps.length);
+  if (why) return why;
+  for (const [i, step] of steps.entries()) {
     let error: string | undefined;
     try {
       if (step.kind === "goto") {
@@ -172,8 +195,12 @@ export async function explore(
       error = messageOf(err);
     }
     await settle(cdp);
+    await letBotCheckClear(cdp, log);
     const page = await readPage(cdp, step.spec, redact);
     const errors = [error && redact(error), page.error].filter(Boolean);
     onPage({ ...page, ...(errors.length ? { error: errors.join("; ") } : {}) });
+    why = stopped(page, steps.length - i - 1);
+    if (why) return why;
   }
+  return undefined;
 }

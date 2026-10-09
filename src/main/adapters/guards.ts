@@ -62,6 +62,11 @@ const CLOUDFLARE_CHECK = "Cloudflare's check that you are human";
 /** Bot checks that can clear themselves, given a few seconds. */
 const SELF_CLEARING = [DEVICE_CHECK, TURNSTILE, CLOUDFLARE_CHECK];
 
+/** Whether a blocker is a bot check that can clear itself (blockerLeft waits for it). */
+export function clearsItself(blocker: string): boolean {
+  return SELF_CLEARING.includes(blocker);
+}
+
 /** Whether a blocker is a CAPTCHA, framed or on the page: one ctx.captchaAtSubmit leaves for the submit. */
 export function isCaptcha(blocker: string): boolean {
   return blocker === "a CAPTCHA" || blocker === ROBOT_BOX || blocker === TURNSTILE;
@@ -139,22 +144,43 @@ export function blockerShowing(cdp: Cdp, blockers: readonly SiteBlocker[] = []):
  * then: the site, something else to hand off (a device check can reload into a CAPTCHA), or the
  * same check if it stays.
  */
-async function waitOut(ctx: AdapterContext, blockers: readonly SiteBlocker[], blocker: string): Promise<string> {
+async function waitOut(cdp: Cdp, blockers: readonly SiteBlocker[], blocker: string, log: (message: string) => void): Promise<string> {
   const deadline = Date.now() + 15_000;
-  if (SELF_CLEARING.includes(blocker)) ctx.log("The site is checking the browser, waiting for it to finish");
-  while (SELF_CLEARING.includes(blocker) && Date.now() < deadline) {
-    await ctx.cdp.sleep(500);
-    blocker = await probeOr(ctx, blockers, blocker);
+  if (clearsItself(blocker)) log("The site is checking the browser, waiting for it to finish");
+  while (clearsItself(blocker) && Date.now() < deadline) {
+    await cdp.sleep(500);
+    blocker = await probeOr(cdp, blockers, blocker);
   }
   return blocker;
 }
 
 /** What blockerShowing finds, or `before` while a reload is replacing the page; read again then. */
-function probeOr(ctx: AdapterContext, blockers: readonly SiteBlocker[], before: string): Promise<string> {
-  return blockerShowing(ctx.cdp, blockers).catch((err) => {
+function probeOr(cdp: Cdp, blockers: readonly SiteBlocker[], before: string): Promise<string> {
+  return blockerShowing(cdp, blockers).catch((err) => {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     return before;
   });
+}
+
+/**
+ * What the page is showing that only a person should complete, as blockerShowing tells, once the
+ * bot checks that can clear themselves have had their time. Cloudflare's challenge page can stay
+ * in the panel where a fresh load of the same address passes at once (Wrangler's, on every fresh
+ * visit), so it is loaded again once, without the challenge's own query, before it counts.
+ */
+export async function blockerLeft(cdp: Cdp, blockers: readonly SiteBlocker[], log: (message: string) => void): Promise<string> {
+  const blocker = await waitOut(cdp, blockers, await blockerShowing(cdp, blockers), log);
+  if (blocker !== CLOUDFLARE_CHECK) return blocker;
+  log("Cloudflare's check hasn't finished, loading the page again");
+  const url = new URL(cdp.url());
+  for (const key of [...url.searchParams.keys()]) if (key.startsWith("__cf_chl")) url.searchParams.delete(key);
+  try {
+    await cdp.goto(url.href);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    log(`Couldn't load the page again (${err instanceof Error ? err.message : String(err)})`);
+  }
+  return waitOut(cdp, blockers, await probeOr(cdp, blockers, blocker), log);
 }
 
 /**
@@ -163,22 +189,7 @@ function probeOr(ctx: AdapterContext, blockers: readonly SiteBlocker[], before: 
  * with the submit (ctx.captchaAtSubmit). Returns whether it handed off.
  */
 export async function handOffIfBlocked(ctx: AdapterContext, blockers: readonly SiteBlocker[] = []): Promise<boolean> {
-  let blocker = await waitOut(ctx, blockers, await blockerShowing(ctx.cdp, blockers));
-  // Cloudflare's challenge page can stay in the panel where a fresh load of the same address
-  // passes at once (Wrangler's, on every fresh visit), so it is loaded again once, without the
-  // challenge's own query, before it goes to the user.
-  if (blocker === CLOUDFLARE_CHECK) {
-    ctx.log("Cloudflare's check hasn't finished, loading the page again");
-    const url = new URL(ctx.cdp.url());
-    for (const key of [...url.searchParams.keys()]) if (key.startsWith("__cf_chl")) url.searchParams.delete(key);
-    try {
-      await ctx.cdp.goto(url.href);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") throw err;
-      ctx.log(`Couldn't load the page again (${err instanceof Error ? err.message : String(err)})`);
-    }
-    blocker = await waitOut(ctx, blockers, await probeOr(ctx, blockers, blocker));
-  }
+  const blocker = await blockerLeft(ctx.cdp, blockers, (message) => ctx.log(message));
   if (!blocker || (isCaptcha(blocker) && ctx.captchaAtSubmit)) return false;
   await ctx.handOff(blocker === DEVICE_CHECK
     ? "The site's check of the browser hasn't finished. Wait for the site in the panel, doing anything it asks, then click Continue in the sidebar."

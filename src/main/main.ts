@@ -328,7 +328,8 @@ function domainOf(url: string): string {
  * (see parseSteps: click a link or button by its text, or go to an address), and writes a dump of
  * every page's fields, buttons, links and frames: labels redacted, no values. It never types into
  * or fills a field. The panel stays within the site's allowedDomains, or for an address its
- * domain, unless --domains names others. Returns whether it got through every step it could take.
+ * domain, unless --domains names others. A bot check that stays ends it early (see explore).
+ * Returns whether it got through every step.
  */
 async function exploreSite(target: string): Promise<boolean> {
   const byUrl = /^[a-z]+:\/\//i.test(target);
@@ -349,16 +350,19 @@ async function exploreSite(target: string): Promise<boolean> {
   const cdp = new Cdp(site.webContents, controller.signal);
   const pages: ExplorePage[] = [];
   let failure: string | undefined;
+  let stopped: string | undefined;
   cdp.attach();
   try {
-    await explore(cdp, startUrl, steps, {
+    stopped = await explore(cdp, startUrl, steps, {
       redact,
       allowed: (url) => isAllowedUrl({ allowedDomains }, url),
+      log: (line) => console.log(`EXPLORE ${redact(line)}`),
       onPage: (page) => {
         pages.push(page);
         console.log(`EXPLORE ${pages.length} ${page.step}: ${page.url} - ${page.fields.length} fields, ${page.buttons.length} buttons, ${page.links.length} links, ${page.frames.length} frames${page.blocker ? `, ${page.blocker}` : ""}${page.error ? ` (failed: ${page.error})` : ""}`);
       },
     });
+    if (stopped) console.log(`EXPLORE stopped: ${stopped}`);
   } catch (err) {
     failure = limit.passed() ? (controller.signal.reason as Error).message : err instanceof Error ? err.message : String(err);
     console.log(`EXPLORE failed: ${redact(failure)}`);
@@ -369,10 +373,10 @@ async function exploreSite(target: string): Promise<boolean> {
   const name = adapter?.id ?? new URL(startUrl).hostname;
   const out = option("--out") ?? path.join(app.getPath("userData"), "explore", `${name}-${Date.now()}.json`);
   await mkdir(path.dirname(out), { recursive: true });
-  const dump = { target, site: adapter && { id: adapter.id, kind: adapter.kind ?? "prequal" }, startUrl, allowedDomains, steps: steps.map((s) => s.spec), failure: failure && redact(failure), pages };
+  const dump = { target, site: adapter && { id: adapter.id, kind: adapter.kind ?? "prequal" }, startUrl, allowedDomains, steps: steps.map((s) => s.spec), failure: failure && redact(failure), stopped, pages };
   await writeFile(out, JSON.stringify(dump, null, 2));
   console.log(`EXPLORE DUMP ${out}`);
-  return !failure && pages.every((p) => !p.error);
+  return !failure && !stopped && pages.every((p) => !p.error);
 }
 
 /**
