@@ -1210,15 +1210,17 @@ app.whenReady().then(async () => {
     assert.deepEqual(reasons, [`The site hasn't created the account yet. Fix anything it highlighted and click "Create Account" in the panel yourself, then click Continue in the sidebar.`]);
   });
 
-  await check("stops a sign-up whose create button the site answers with an existing account (Best Buy)", async () => {
-    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
-      'f.addEventListener("submit", () => { window.created++;',
-      'f.addEventListener("submit", () => { window.created++; f.insertAdjacentHTML("afterbegin", "<p role=alert>An account with this email already exists. Please sign in or use a different email address.</p>"); return;',
-    )));
-    const reasons: string[] = [];
-    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
-    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "existing-account");
-    assert.deepEqual(reasons, []);
+  await check("stops a sign-up whose create button the site answers with an existing account (Best Buy, Azamara)", async () => {
+    for (const reply of ["An account with this email already exists. Please sign in or use a different email address.", "We found some errors. A user with this Primary email already exists"]) {
+      await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
+        'f.addEventListener("submit", () => { window.created++;',
+        `f.addEventListener("submit", () => { window.created++; f.insertAdjacentHTML("afterbegin", "<p role=alert>${reply}</p>"); return;`,
+      )));
+      const reasons: string[] = [];
+      const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+      assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "existing-account", reply);
+      assert.deepEqual(reasons, []);
+    }
   });
 
   await check("closes a banner or pop-up covering the form or its create button, then creates the account (Calphalon, Aeropostale, Bloomingdale's)", async () => {
