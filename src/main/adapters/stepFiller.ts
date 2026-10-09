@@ -562,7 +562,8 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       // A field with room for more characters than the bare digits expects separators
       // (Home Depot's SSN allows 11, for 123-45-6789): bare digits there aren't done. Only for
       // numbers that have a separated form: Bank of America's ZIP allows 10 for ZIP+4,
-      // Synchrony's income box 7 digits.
+      // Synchrony's income box 7 digits. Unless the separators typed are dropped too: Kohl's
+      // mobile box allows 14 and keeps only the digits of "(555) 555-5555".
       const maxLength = await cdp.evaluate<number>(`${query(sel(field.pqId))}?.maxLength ?? -1`);
       const wantsSeparators = /^\d+$/.test(answer.text) && !!FORMATS[answer.text.length] && maxLength > answer.text.length;
       let shown = "";
@@ -570,7 +571,7 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
         await cdp.fill(sel(field.pqId), attempt.text, { keyByKey: attempt.keyByKey });
         shown = await readValue(cdp, field.pqId);
         if (!alreadyFilled(shown, answer.text) && !masksTyped(shown, answer.text)) continue;
-        if (wantsSeparators && /^\d+$/.test(shown)) continue;
+        if (wantsSeparators && /^\d+$/.test(shown) && /^\d+$/.test(attempt.text)) continue;
         // A masked field can show the digits yet not register them: the site then flags it
         // invalid once we leave it, so that counts as a failed attempt.
         if (!(await siteFlagsInvalid(cdp, field.pqId))) return true;
