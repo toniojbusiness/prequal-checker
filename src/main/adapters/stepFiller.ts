@@ -1308,11 +1308,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     const skip = recognised === 0 && rules.skip ? scan.buttons.find((b) => rules.skip!.test(b.text)) : undefined;
     const advance = skip ?? next;
     if (!advance && recognised === 0 && handedOff !== scan.signature) {
-      // No field or button at all: the page is still loading (Gap's email lookup, after its
-      // Continue, shows nothing for a few seconds), so it gets a while longer, once.
-      if (!scan.fields.length && !scan.buttons.length && waitedOnEmpty !== page) {
+      // No field, and no button to go on with: the page may still be loading (Gap's email
+      // lookup, after its Continue, shows only "Back" and a spinner for a few seconds), so it
+      // gets a while longer, once.
+      if (!scan.fields.length && waitedOnEmpty !== page) {
         waitedOnEmpty = page;
-        ctx.log(`Page ${page}: nothing showing yet, waiting for it to load`);
+        ctx.log(`Page ${page}: nothing to fill yet, waiting for it to load`);
         await waitForSettledPage(ctx.cdp, scan.signature, 10_000, form);
         continue;
       }
