@@ -1351,6 +1351,40 @@ async function siteMessage(ctx: AdapterContext, field: PageField, redact: (s: st
   }
 }
 
+/**
+ * Page-side: what the page announces as its alerts and errors, shown: role=alert and live
+ * regions, and boxes its site names as errors, of 10 to 300 characters, holding no field.
+ */
+const ALERTS = `(() => {
+  ${DEEP}
+  const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+  const textOf = el => (el.innerText || "").trim().replace(/\\s+/g, " ");
+  const found = deepAll('[role=alert], [aria-live=assertive], [aria-live=polite], [class*="error-message" i], [class*="errormessage" i], [class*="alert-danger" i], [class*="form-error" i]')
+    .filter(el => shown(el) && !el.querySelector("input, select, textarea") && textOf(el).length >= 10 && textOf(el).length <= 300)
+    .map(textOf);
+  return [...new Set(found)];
+})()`;
+
+/** What the page newly announces since `before` (ALERTS), joined, with profile values taken out. */
+async function newAlerts(ctx: AdapterContext, before: readonly string[], redact: (s: string) => string): Promise<string> {
+  try {
+    const now = await ctx.cdp.evaluate<string[]>(ALERTS);
+    const fresh = now.filter((t) => !before.includes(t)).slice(0, 2).map((t) => redact(t).replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "<email>"));
+    return fresh.join(" ");
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    return "";
+  }
+}
+
+/** The alerts showing now (ALERTS), to tell what a click adds. */
+function alertsNow(ctx: AdapterContext): Promise<string[]> {
+  return ctx.cdp.evaluate<string[]>(ALERTS).catch((err) => {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    return [];
+  });
+}
+
 /** Wording in a site's reply that turns a form down as a bot: a CAPTCHA or bot score failed. */
 /** What a bot manager's 403 or 429 says, when it says anything. */
 const BLOCK_REPLY = /^(access denied|forbidden|403 forbidden|request blocked|blocked|too many requests|unauthorized request)\b/i;
@@ -1815,6 +1849,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       if (!ctx.allowSubmit) return "final-step";
       ctx.log(`Page ${page}: everything is filled, clicking "${create.text}"`);
       const sentAt = Date.now();
+      const alertsBefore = await alertsNow(ctx);
       await clickPastCover(ctx, sel(create.pqId));
       await waitForSettledPage(ctx.cdp, scan.signature, undefined, form);
       // Sites often challenge the click itself (a CAPTCHA or a code), or refuse it with an error.
@@ -1858,7 +1893,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
           const said = await siteMessage(ctx, field, redact);
           if (said) refusals.push(` For "${redact(fieldName(field))}" it says: ${said}${/[.!?]$/.test(said) ? "" : "."}`);
         }
-        const said = answer.said ? ` It answered: "${answer.said}"${/[.!?]$/.test(answer.said) ? "" : "."}` : "";
+        const alert = await newAlerts(ctx, alertsBefore, redact);
+        const said = alert ? ` It says: "${alert}"` : answer.said ? ` It answered: "${answer.said}"${/[.!?]$/.test(answer.said) ? "" : "."}` : "";
         await handOff(`The site hasn't created the account yet.${said}${refusals.join("")} Fix anything it highlighted and click "${create.text}" in the panel yourself, then click Continue in the sidebar.`);
       }
       return "submitted";
@@ -1917,6 +1953,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       continue;
     }
     const sentAt = Date.now();
+    const alertsBefore = await alertsNow(ctx);
     await clickPastCover(ctx, sel(advance.pqId));
     movedOn = true;
     if (await waitForSettledPage(ctx.cdp, scan.signature, undefined, form)) {
@@ -1936,7 +1973,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         handedOff = scan.signature;
         continue;
       }
-      const said = answer.said ? ` It answered: "${answer.said}"${/[.!?]$/.test(answer.said) ? "" : "."}` : "";
+      const alert = await newAlerts(ctx, alertsBefore, redact);
+      const said = alert ? ` It says: "${alert}"` : answer.said ? ` It answered: "${answer.said}"${/[.!?]$/.test(answer.said) ? "" : "."}` : "";
       await handOff(`The site didn't move on.${said}${missing} Fix anything it highlighted, then click Continue in the sidebar.`);
       handedOff = scan.signature;
     }

@@ -1793,6 +1793,15 @@ app.whenReady().then(async () => {
     }
   });
 
+  await check("says what the page announces when its Next doesn't move on (Regions)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<h1>Your address</h1><div role="alert" id="al"></div>
+      <label for="st">Street address</label><input id="st" name="street">
+      <button onclick="al.textContent = 'At this time, we can only open an account for residents who live in a state where Example Bank has branches.'">Next</button>`));
+    const reasons: string[] = [];
+    await fillSteps({ ...ctx, handOff: async (reason: string) => { reasons.push(reason); throw new Error("parked"); } }, RULES).catch((err: Error) => { if (err.message !== "parked") throw err; });
+    assert.deepEqual(reasons, [`The site didn't move on. It says: "At this time, we can only open an account for residents who live in a state where Example Bank has branches." Fix anything it highlighted, then click Continue in the sidebar.`]);
+  });
+
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`
       <label for="st">State</label><select id="st" name="state" required><option value="">Select one</option></select>
