@@ -8,7 +8,8 @@ import type { SignupAdapter } from "../adapters/types";
  * terms by the click itself; "SIGN UP WITH FACEBOOK" and "SIGN UP WITH APPLE" are never clicked.
  * The footer's newsletter form asks for an email too, so the scan is kept to the account form.
  * The account menu's dialog offers the same sign-up, an email first. J.Crew, in the same group,
- * keeps separate accounts on a different storefront (jcrew-signup).
+ * keeps separate accounts on a different storefront (jcrew-signup). Once the account is made, the
+ * page stays on /register with no word of it; a browser signed in is sent on to /account/.
  */
 export default {
   kind: "signup",
@@ -19,6 +20,14 @@ export default {
   async fill(ctx) {
     await ctx.cdp.waitFor('input[name="firstName"]', 30_000);
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^sign up now$/i, signUp: true, form: 'form:has(input[name="firstName"])', maxSteps: 2 });
+    return fillSteps(ctx, {
+      next: /(?!)/,
+      submit: /^sign up now$/i,
+      signUp: true,
+      form: 'form:has(input[name="firstName"])',
+      // Signed in, /register opens "Account Details", whose own form asks for the names too.
+      signedInAt: /^https:\/\/www\.madewell\.com\/account\//,
+      maxSteps: 2,
+    });
   },
 } satisfies SignupAdapter;
