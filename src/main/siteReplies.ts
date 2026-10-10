@@ -176,10 +176,14 @@ export function watchReplies(contents: WebContents): { since(at: number): Promis
 /**
  * The replies to a button's click, as a line for the log and the hand-off: those that report a
  * failure, else every request it sent with its status, at most four, e.g.
- * `POST www.example.com/api/register 400 "Invalid phone number"`. "" when it sent nothing.
+ * `POST www.example.com/api/register 400 "Invalid phone number"`. "" when it sent nothing. A
+ * request sent again with the same reply is told once, with how many times (a bot sensor's
+ * posts, which would otherwise crowd out the sign-up's own request, as on Madewell).
  */
 export function describeReplies(replies: readonly SiteReply[]): string {
   const failed = replies.filter((r) => r.said || r.status >= 400);
-  const shown = (failed.length ? failed : replies).slice(-4);
-  return shown.map((r) => `${r.method} ${r.url} ${r.status}${r.said ? ` "${r.said}"` : r.keys?.length ? ` {${r.keys.join(",")}}` : ""}`).join("; ");
+  const told = (r: SiteReply) => `${r.method} ${r.url} ${r.status}${r.said ? ` "${r.said}"` : r.keys?.length ? ` {${r.keys.join(",")}}` : ""}`;
+  const times = new Map<string, number>();
+  for (const r of failed.length ? failed : replies) times.set(told(r), (times.get(told(r)) ?? 0) + 1);
+  return [...times].slice(-4).map(([line, n]) => (n > 1 ? `${line} x${n}` : line)).join("; ");
 }

@@ -36,6 +36,15 @@ test("replies: the failed ones, else everything sent, at most four", () => {
   assert.equal(describeReplies([1, 2, 3, 4, 5].map((n) => r(`a.test/${n}`, 200))).split("; ").length, 4);
 });
 
+test("replies: one sent again with the same reply is told once, with how many times, so it leaves room for the rest", () => {
+  const r = (url: string, status = 201) => ({ at: 0, method: "POST", url, status, said: "", keys: ["success"] });
+  const sensor = "www.example.com/Uw2WWX/jM85/m1/7dJr";
+  assert.equal(
+    describeReplies([r(sensor), r("www.example.com/api/transact/signup/", 200), r(sensor), { ...r("www.example.com/api/transact/shopperContext/", 200), method: "PUT" }, r(sensor), r("www.example.com/api/transact/token/", 200)]),
+    `POST ${sensor} 201 {success} x3; POST www.example.com/api/transact/signup/ 200 {success}; PUT www.example.com/api/transact/shopperContext/ 200 {success}; POST www.example.com/api/transact/token/ 200 {success}`,
+  );
+});
+
 test("reply keys: a JSON object's field names, two levels down, never its values", () => {
   assert.deepEqual(replyKeys(JSON.stringify({ result: { valid: true, email: "a@b.com" }, redirect: "/x" })), ["result{valid,email}", "redirect"]);
   assert.deepEqual(replyKeys("[1,2]"), []);
