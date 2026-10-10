@@ -2,12 +2,16 @@ import type { WebContents, WebFrameMain } from "electron";
 
 const POLL_MS = 250;
 
+
 /**
  * Drives a WebContents through the in-process DevTools protocol, so no
  * remote-debugging port is ever opened. Input goes through real mouse and
  * keyboard events, which framework-controlled inputs (React etc.) accept.
  */
 export class Cdp {
+  /** How long a page may take to load before the run gives up on it (see loadWithin). */
+  static loadMs = 90_000;
+
   constructor(
     private readonly contents: WebContents,
     private readonly signal: AbortSignal,
@@ -41,7 +45,7 @@ export class Cdp {
   async goto(url: string, retry = true): Promise<void> {
     this.signal.throwIfAborted();
     try {
-      await this.contents.loadURL(url);
+      await this.loadWithin(url);
     } catch (err) {
       const code = (err as { code?: string }).code;
       // A connection the site drops gets one more try, as a reload would (Gap's start page,
@@ -66,6 +70,29 @@ export class Cdp {
         if (retry) return this.goto(url, false);
         throw new Error(`The site didn't open: the panel still shows ${new URL(shown).hostname}`);
       }
+    }
+  }
+
+  /**
+   * Loads `url`, giving up after Cdp.loadMs: a site that never answers (Oceania's, once, its page
+   * still the last site's after nine minutes) is stopped, and the run told so, rather than
+   * waited on until its time limit.
+   */
+  private async loadWithin(url: string): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(Object.assign(new Error(`The site didn't load in ${Cdp.loadMs / 1000} s`), { code: "LOAD_TIMEOUT" })), Cdp.loadMs);
+    });
+    try {
+      const load = this.contents.loadURL(url);
+      // Stopped once it is late, the load rejects too, with no one waiting on it.
+      load.catch(() => {});
+      await Promise.race([load, late]);
+    } catch (err) {
+      if ((err as { code?: string }).code === "LOAD_TIMEOUT") this.contents.stop();
+      throw err;
+    } finally {
+      clearTimeout(timer);
     }
   }
 

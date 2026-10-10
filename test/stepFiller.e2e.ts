@@ -1847,6 +1847,25 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("st.value"), "WA");
   });
 
+  await check("gives up on a page that never loads rather than wait out the run (Oceania)", async () => {
+    const slowSession = session.fromPartition("slow-load-e2e");
+    // Answers nothing, ever, as a site that doesn't respond.
+    slowSession.protocol.handle("https", () => new Promise<Response>(() => {}));
+    const slowWin = new BrowserWindow({ show: false, webPreferences: { sandbox: true, session: slowSession } });
+    const loadMs = Cdp.loadMs;
+    Cdp.loadMs = 3000;
+    try {
+      const slowCdp = new Cdp(slowWin.webContents, new AbortController().signal);
+      const started = Date.now();
+      await assert.rejects(slowCdp.goto("https://never.test/"), (err: Error & { code?: string }) => err.code === "LOAD_TIMEOUT" && /didn't load in 3 s/.test(err.message));
+      assert.ok(Date.now() - started < 10_000);
+    } finally {
+      Cdp.loadMs = loadMs;
+      slowWin.destroy();
+      slowSession.protocol.unhandle("https");
+    }
+  });
+
   await check("opens a start page that a redirect replaces while it loads", async () => {
     await cdp.goto(pathToFileURL(path.join(__dirname, "..", "test", "redirect.html")).href);
     await cdp.waitUntil(`location.hash === "#landed"`, 5000);

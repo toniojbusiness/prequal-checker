@@ -358,7 +358,7 @@ interface Settled {
 const PAGE_WALL = /check of the browser|check that you are human|bot check|bot protection|press (&|and) hold/i;
 
 /** Page load errors of a site, or its bot management, dropping or refusing the connection. */
-const NETWORK_BLOCKS = new Set(["ERR_CONNECTION_RESET", "ERR_CONNECTION_CLOSED", "ERR_CONNECTION_REFUSED", "ERR_CONNECTION_TIMED_OUT", "ERR_TIMED_OUT", "ERR_EMPTY_RESPONSE", "ERR_HTTP2_PROTOCOL_ERROR", "ERR_SSL_PROTOCOL_ERROR"]);
+const NETWORK_BLOCKS = new Set(["ERR_CONNECTION_RESET", "ERR_CONNECTION_CLOSED", "ERR_CONNECTION_REFUSED", "ERR_CONNECTION_TIMED_OUT", "ERR_TIMED_OUT", "ERR_EMPTY_RESPONSE", "ERR_HTTP2_PROTOCOL_ERROR", "ERR_SSL_PROTOCOL_ERROR", "LOAD_TIMEOUT"]);
 
 /** Page-side: whether the page is a bot manager's block page (Akamai's Access Denied, Cloudflare's, Imperva's). */
 const BLOCK_PAGE = `(() => {
