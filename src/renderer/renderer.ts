@@ -777,7 +777,7 @@ async function confirmPass(need: Need | null): Promise<void> {
     need ? `Go through the ${what} under ${NEED_LABELS[need]}, one at a time?` : `Go through the ${what} that need you, one at a time?`,
     "Each runs again and waits for you where it needs you: do what it asks in the panel and click Continue, or Skip to set it aside again.",
     kind === "signup"
-      ? "Each creates a real account once it is past that."
+      ? test ? "Each stops on its create button once it is past that." : "Each creates a real account once it is past that."
       : "Each waits on its final step for you to review and submit it, then the next one starts.",
   ];
   const message = $("pass-confirm-message");
@@ -873,7 +873,9 @@ function renderConfirm(): void {
   ];
   if (count) {
     if (planned === "signup") {
-      parts.push("Each creates a real account with your saved profile and account password.");
+      parts.push(test
+        ? "Each is filled with your saved profile and account password, up to its create button."
+        : "Each creates a real account with your saved profile and account password.");
       if (!profile?.hasAccountPassword) parts.push("You have no account password saved, so most will need you.");
     } else {
       parts.push("Each is filled up to its final step and never submitted.");
