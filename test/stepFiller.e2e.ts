@@ -1393,9 +1393,18 @@ app.whenReady().then(async () => {
         addEventListener("message", () => { const f = document.getElementById("attentive_creative"); f.inert = true; f.blur(); document.body.focus(); f.style.opacity = "0"; setTimeout(() => f.remove(), 2000); });
         setTimeout(() => document.getElementById("attentive_creative").focus(), 300);
       </script>`));
-    await closeOfferPopup(ctx, 5000);
+    assert.equal(await closeOfferPopup(ctx, 5000), true);
+    await cdp.sleep(2500);
     assert.equal(await cdp.evaluate("!!document.getElementById('dlg')"), true);
     assert.equal(await cdp.evaluate("!!document.getElementById('attentive_creative')"), false);
+  });
+
+  await check("leaves Attentive's small teaser bubble alone, pressing no Escape on the page's dialog (Yankee Candle)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<div id="dlg" role="dialog"><label for="fn">First name</label><input id="fn"><button autofocus>Create Account</button></div>
+      <div style="position:fixed;left:0;bottom:0;width:100vw;height:0"><iframe id="attentive_creative" style="width:186px;height:60px;border:0" srcdoc="<p>15% off</p>"></iframe></div>
+      <script>addEventListener("keydown", (e) => { if (e.key === "Escape") dlg.remove(); });</script>`));
+    await closeOfferPopup(ctx, 2000);
+    assert.equal(await cdp.evaluate("!!document.getElementById('dlg')"), true);
   });
 
   await check("closes Attentive's text-offers frame that opens partway through a form and takes the focus, then answers again (Aeropostale)", async () => {
