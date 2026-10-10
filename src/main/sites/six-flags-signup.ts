@@ -15,7 +15,8 @@ const QUESTIONS: SiteQuestion[] = [
  * one Amazon Cognito user pool whose home park is only a profile field. A park page's "Login /
  * Sign Up" opens a dialog asking for an email ("If we find an account associated with your
  * email, we'll request your password"); its "Submit" looks the email up behind an invisible
- * reCAPTCHA. A new email gets "Create An Account" ("Enter your information below to create your
+ * reCAPTCHA. A new email gets "Email Not Found" ("... not associated with an account") and a
+ * "Sign Up" button, as seen live in October 2026, which opens "Create An Account" ("Enter your information below to create your
  * account."): first and last name, birthday (14 or older), "Select Home Park*", country and
  * state, an optional phone (only the SMS box requires one), a password of 8 or more characters
  * with a capital, a lowercase letter, a number and a symbol, its confirmation, and the optional
@@ -39,13 +40,15 @@ export default {
     const email = await enterEmail(ctx, {
       email: 'input[name="email"]',
       button: /^submit$/i,
-      newEmail: /enter your information below to create your account/i,
+      // Or, as seen in October 2026, "Email Not Found" with a "Sign Up" button that opens the form.
+      newEmail: /enter your information below to create your account|\bemail not found\b|\bnot associated with an account\b/i,
       knownEmail: /enter your password|verification code/i,
     });
     if (email === "existing-account") {
       ctx.log("Six Flags already has an account for this email, so there is nothing to create");
       return "existing-account";
     }
+    if (!(await cdp.exists('input[name="firstName"]'))) await clickButton(cdp, /^sign up$/i, 15_000);
     await cdp.waitFor('input[name="firstName"]', 15_000);
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, questions: QUESTIONS, maxSteps: 2 });
   },
