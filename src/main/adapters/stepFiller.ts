@@ -803,6 +803,12 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       return false;
     }
     case "choice": {
+      // Where no option fits, the answer's second choice (a card preference of "no preference"
+      // takes "Building credit").
+      if (answer.otherwise) {
+        if (await applyAnswer(ctx, field, all, { kind: "choice", option: answer.option })) return true;
+        return applyAnswer(ctx, field, all, { kind: "choice", option: answer.otherwise });
+      }
       if (field.custom) return pickCustomOption(ctx, field, (t) => answer.option.test(t));
       if (field.control === "select") {
         const option = (await selectOptions(cdp, field)).find((o) => o.value !== "" && (answer.option.test(o.text) || answer.option.test(o.value)));

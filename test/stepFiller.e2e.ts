@@ -1746,6 +1746,18 @@ app.whenReady().then(async () => {
     }
   });
 
+  await check("answers a card-kind question with no preference, or Building credit where the site offers no such choice (Bank of America)", async () => {
+    for (const [options, want] of [[["Cash back", "Travel", "No preference"], "No preference"], [["Cash back", "Travel", "Building credit"], "Building credit"]] as const) {
+      await cdp.goto("data:text/html," + encodeURIComponent(`
+        <label for="kind">What kind of card are you interested in?</label><select id="kind" required><option value="">Select one</option>${options.map((o) => `<option>${o}</option>`).join("")}</select>
+        <button>Submit</button>`));
+      const reasons: string[] = [];
+      assert.equal(await fillSteps({ ...ctx, profile: { ...testProfile, cardPreference: "no-preference" }, handOff: async (reason: string) => void reasons.push(reason) }, { ...RULES, next: /(?!)/ }), "final-step");
+      assert.deepEqual(reasons, []);
+      assert.equal(await cdp.evaluate("kind.value"), want);
+    }
+  });
+
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`
       <label for="st">State</label><select id="st" name="state" required><option value="">Select one</option></select>

@@ -30,8 +30,8 @@ export type Answer =
    * spellings to type into a lookup that offers nothing for `text` (Costa lists "USA").
    */
   | { kind: "text"; text: string; pick?: Matcher[]; also?: string[] }
-  /** Choose the select option or radio whose text matches. */
-  | { kind: "choice"; option: Matcher }
+  /** Choose the select option or radio whose text matches, else the one `otherwise` matches. */
+  | { kind: "choice"; option: Matcher; otherwise?: Matcher }
   /** Tick this checkbox. */
   | { kind: "check" }
   /** Untick this checkbox. */
@@ -67,8 +67,8 @@ export type SiteQuestion = Question;
 
 /** Type `t`; `pick` and `also` as in Answer, for a lookup. */
 export const text = (t: string, pick?: Matcher[], also?: string[]): Answer => ({ kind: "text", text: t, pick, ...(also ? { also } : {}) });
-/** Choose the option whose text matches. */
-export const choice = (option: Matcher): Answer => ({ kind: "choice", option });
+/** Choose the option whose text matches, else, where none does, the one `otherwise` matches. */
+export const choice = (option: Matcher, otherwise?: Matcher): Answer => ({ kind: "choice", option, ...(otherwise ? { otherwise } : {}) });
 /** Tick the checkbox. */
 export const check = (): Answer => ({ kind: "check" });
 /** Untick the checkbox. */
@@ -871,7 +871,8 @@ export const QUESTIONS: Question[] = [
     id: "cardPreference",
     ask: [/\b(kind|type) of (credit )?card\b/, /\bcard (are you )?(most )?interested in\b/],
     controls: CHOICE,
-    answer: (p) => (p.cardPreference ? choice(CARD_PREFERENCE[p.cardPreference]) : null),
+    // No preference is "Building credit" where a site offers no such choice (the captain's rule).
+    answer: (p) => (!p.cardPreference ? null : p.cardPreference === "no-preference" ? choice(CARD_PREFERENCE["no-preference"], CARD_PREFERENCE["building-credit"]) : choice(CARD_PREFERENCE[p.cardPreference])),
   },
 
   // Citizenship: "another country" first, since its wording also mentions citizenship.
