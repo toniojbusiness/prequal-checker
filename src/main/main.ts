@@ -1126,8 +1126,9 @@ async function exploreSite(target: string): Promise<boolean> {
 /**
  * `--count-emails <ISO time> [--sites <id,...>]`: for each sign-up (or these sites), how many
  * emails Gmail has from its domains (allowedDomains and emailed.from) since that time, to check
- * that a real run's account was made (a welcome or confirmation email). Nothing is read: only
- * the count is printed.
+ * that a real run's account was made (a welcome or confirmation email), with how many of them
+ * welcome the user, send a code or link, or are anything else, told by their subjects alone
+ * (emailKind). No email's body is read, and only the counts are printed.
  */
 async function countEmails(since: string): Promise<void> {
   const at = Date.parse(since);
@@ -1135,8 +1136,11 @@ async function countEmails(since: string): Promise<void> {
   const ids = option("--sites")?.split(",").filter(Boolean);
   for (const adapter of adapters.filter((a) => (ids ? ids.includes(a.id) : a.kind === "signup"))) {
     const senders = [...new Set([...adapter.allowedDomains, ...(adapter.kind === "signup" && adapter.emailed ? adapter.emailed.from : [])])];
-    const count = await countMessagesFrom(senders, at).catch((err) => `failed (${err instanceof Error ? err.message : err})`);
-    console.log(`EMAILS ${adapter.id} ${count}`);
+    const counted = await countMessagesFrom(senders, at).then(
+      ({ count, kinds }) => `${count} welcome=${kinds.welcome} code=${kinds.code} other=${kinds.other}`,
+      (err) => `failed (${err instanceof Error ? err.message : err})`,
+    );
+    console.log(`EMAILS ${adapter.id} ${counted}`);
   }
 }
 

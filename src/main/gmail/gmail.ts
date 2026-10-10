@@ -7,7 +7,7 @@ import path from "node:path";
 import type { GmailStatus } from "../../shared/types";
 import { isAllowedUrl } from "../adapters";
 import type { Adapter, EmailReader } from "../adapters/types";
-import { emailText, extractCode, extractLink, fromSender, header, searchQuery, type GmailMessage } from "./extract";
+import { emailKind, emailText, extractCode, extractLink, fromSender, header, searchQuery, type EmailKind, type GmailMessage } from "./extract";
 
 /**
  * Gmail access for reading the codes and links sign-ups email (docs/gmail-codes.md): OAuth 2.0
@@ -319,13 +319,19 @@ export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; starte
 
 /**
  * How many messages Gmail has from any of `senders` (addresses or domains) received since `since`
- * (ms), at most 50: for checking that a sign-up's welcome or confirmation email came, without
- * reading any of them.
+ * (ms), at most 50, spam included, and how many of them welcome the user, send a code or link, or
+ * are anything else, by their subject alone (emailKind): for checking that a sign-up's welcome or
+ * confirmation email came. Only the subject header is fetched, and nothing of it is kept.
  */
-export async function countMessagesFrom(senders: readonly string[], since: number): Promise<number> {
+export async function countMessagesFrom(senders: readonly string[], since: number): Promise<{ count: number; kinds: Record<EmailKind, number> }> {
   const query = encodeURIComponent(searchQuery(senders, since));
-  const list = await gmail<{ messages?: Array<{ id: string }> }>(`/messages?q=${query}&maxResults=50`);
-  return list.messages?.length ?? 0;
+  const list = await gmail<{ messages?: Array<{ id: string }> }>(`/messages?q=${query}&maxResults=50&includeSpamTrash=true`);
+  const kinds: Record<EmailKind, number> = { welcome: 0, code: 0, other: 0 };
+  for (const { id } of list.messages ?? []) {
+    const message = await gmail<GmailMessage>(`/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Subject`);
+    kinds[emailKind(header(message, "Subject"))]++;
+  }
+  return { count: list.messages?.length ?? 0, kinds };
 }
 
 /** The sidebar's Gmail settings, from its own page only (`fromSidebar`); status changes are pushed to it. */

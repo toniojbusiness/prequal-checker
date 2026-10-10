@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import booking from "../src/main/sites/booking-signup";
-import { emailText, extractCode, extractLink, fromSender, htmlToText, searchQuery, senderAddress, type GmailMessage, type MessagePart } from "../src/main/gmail/extract";
+import { emailKind, emailText, extractCode, extractLink, fromSender, htmlToText, searchQuery, senderAddress, type EmailKind, type GmailMessage, type MessagePart } from "../src/main/gmail/extract";
 
 const b64url = (s: string) => Buffer.from(s, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
@@ -123,3 +123,24 @@ test("text: nested parts and base64url bodies are read; attachments aren't", () 
   assert.equal(text.text, "Ünïcode code 2468 ~~>>??");
   assert.equal(htmlToText("<p>a&nbsp;b</p><script>x()</script><br>c&#x2F;d"), "a b\nc/d");
 });
+
+/** [subject, its kind]: made-up subjects of the kinds sign-ups send. */
+const KINDS: Array<[string, EmailKind]> = [
+  ["Welcome to Example Rewards!", "welcome"],
+  ["Thanks for joining Example", "welcome"],
+  ["Your Example account has been created", "welcome"],
+  ["You're in! Here's your member number", "welcome"],
+  ["Enrollment complete", "welcome"],
+  ["582014 is your verification code", "code"],
+  ["Welcome! Please verify your email", "code"],
+  ["Confirm your email address", "code"],
+  ["Your one-time passcode", "code"],
+  ["Activate your account", "code"],
+  ["40% off everything this weekend", "other"],
+  ["New arrivals you'll love", "other"],
+  ["", "other"],
+];
+
+for (const [subject, kind] of KINDS) {
+  test(`an email titled "${subject}" counts as ${kind}`, () => assert.equal(emailKind(subject), kind));
+}

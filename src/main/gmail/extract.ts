@@ -211,3 +211,22 @@ export function searchQuery(senders: readonly string[], since: number): string {
   const from = senders.map((s) => `from:${s}`).join(" OR ");
   return `${senders.length > 1 ? `(${from})` : from} after:${Math.floor(since / 1000) - 60}`;
 }
+
+/** What an email is about, by its subject alone, for counting a sign-up's emails without reading them. */
+export type EmailKind = "welcome" | "code" | "other";
+
+/** A subject sending a code or a link to verify the email: no account yet until it is used. */
+const CODE_SUBJECT = /\b(codes?|passcode|one[- ]?time|otp|pin|verif(y|ication)|confirm (your )?(e-?mail|account|address|registration)|activate)\b/i;
+
+/** A subject welcoming a new member or saying the account is made. */
+const WELCOME_SUBJECT = /\bwelcome\b|\bthanks? (you )?for (joining|signing up|registering|creating)\b|\byou(['’]re| are) (in|now a member|all set|registered)\b|\baccount (has been |is )?(created|confirmed|activated|ready)\b|\b(registration|enrollment|sign-?up) (is )?(complete|confirmed|successful)\b|\bmember(ship)? (number|id|card)\b/i;
+
+/**
+ * Whether a subject welcomes the user or confirms the account, sends a code or a link to verify,
+ * or is anything else (offers, news). A code wins over a welcome: "Welcome! Verify your email".
+ */
+export function emailKind(subject: string): EmailKind {
+  if (CODE_SUBJECT.test(subject)) return "code";
+  if (WELCOME_SUBJECT.test(subject)) return "welcome";
+  return "other";
+}
