@@ -1,4 +1,4 @@
-import { check, leave, QUESTIONS as GLOBAL_QUESTIONS, type SiteQuestion } from "../adapters/questions";
+import { check, leave, QUESTIONS as GLOBAL_QUESTIONS, text, type SiteQuestion } from "../adapters/questions";
 import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import { declineCookies } from "../adapters/kit/cookieBanner";
@@ -30,6 +30,10 @@ const QUESTIONS: SiteQuestion[] = [
   { ...GLOBAL_QUESTIONS.find((q) => q.id === "addressLine2")!, ask: [/^mailing address line 2\b/] },
   // The phone number's dialling code, which follows the country of residence by itself.
   { id: "phoneCountry", ask: [/^country selector$/], controls: ["select"], answer: () => leave() },
+  // The phone box (react-international-phone) reads a number typed without its dialling code as
+  // starting with one: in a real run it became another country's number, and the site refused it.
+  // So the US code goes first.
+  { id: "phone", ask: [/\bphonenumber\b/], controls: ["text"], answer: (p) => text(`+1${p.phone}`) },
 ];
 
 /**
