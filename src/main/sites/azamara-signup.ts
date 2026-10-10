@@ -3,6 +3,7 @@ import type { SignupAdapter } from "../adapters/types";
 import { clickLink } from "../adapters/kit/links";
 import { withPasswordRule } from "../adapters/kit/password";
 import { clickIfShown } from "../adapters/kit/popups";
+import { declineCookies } from "../adapters/kit/cookieBanner";
 
 /** The site's password rule: at least 8 characters, with a lowercase letter, a capital and a number. */
 const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
@@ -25,6 +26,8 @@ export default {
   allowedDomains: ["azamara.com"],
   async fill(ctx) {
     const { cdp } = ctx;
+    // A first visit gets OneTrust's cookie banner over the widget's "Sign up" link.
+    await declineCookies(cdp, { oneTrust: true });
     await clickIfShown(cdp, "#welcome-gate .btn-close", 8000);
     await clickLink(cdp, /^sign up$/i);
     await cdp.waitFor('input[name="userProfile.firstName"]', 15_000);
