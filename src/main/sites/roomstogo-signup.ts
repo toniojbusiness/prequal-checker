@@ -1,6 +1,7 @@
 import { check, type SiteQuestion } from "../adapters/questions";
 import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
+import { declineCookies } from "../adapters/kit/cookieBanner";
 import { clickIfShown } from "../adapters/kit/popups";
 
 const FORM = 'form:has(input[name="firstName"])';
@@ -23,6 +24,7 @@ const QUESTIONS: SiteQuestion[] = [
  * location picker opens over the page with a backdrop that covers the header, closed by a click
  * on the backdrop. The dialog's boxes are drawn as buttons with role="checkbox", each beside a
  * hidden copy for the form. The footer's email and ZIP sign-up is another form, never filled.
+ * Its OneTrust cookie banner, which covers the create button, is answered first.
  */
 export default {
   kind: "signup",
@@ -31,6 +33,8 @@ export default {
   startUrl: "https://www.roomstogo.com/",
   allowedDomains: ["roomstogo.com"],
   async fill(ctx) {
+    // Its OneTrust cookie banner along the bottom covers the create button, as seen in a real run.
+    await declineCookies(ctx.cdp, { oneTrust: true });
     await clickIfShown(ctx.cdp, '[id^="headlessui-popover-backdrop"]', 8000);
     await clickButton(ctx.cdp, /^(open menu|account menu)$/i, 30_000);
     await clickButton(ctx.cdp, /^log ?in or create account$/i);
