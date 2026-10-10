@@ -54,7 +54,7 @@ export default {
     const { cdp } = ctx;
     await declineCookies(cdp, { oneTrust: true });
     const email = await enterEmail(ctx, {
-      email: 'input[name="email"]',
+      email: 'input#email, input[name="email"]',
       button: /^next$/i,
       newEmail: /\bjoin mgm rewards\b/i,
       knownEmail: /\bwelcome back!|\bwe found your account\b/i,
