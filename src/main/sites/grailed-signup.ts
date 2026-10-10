@@ -32,6 +32,12 @@ export default {
   async fill(ctx) {
     const { cdp } = ctx;
     await handOffIfBlocked(ctx);
+    // The sign-up page sends a browser signed in to Grailed on to its home page, as seen in a real
+    // run after its account was made: there is nothing to create.
+    if ((await cdp.evaluate<string>("location.pathname")) === "/") {
+      ctx.log("Grailed opened its home page, signed in, so there is an account and nothing to create");
+      return "existing-account";
+    }
     await clickButton(cdp, /^create account with email$/i, 30_000);
     await cdp.waitFor(`${FORM} #password`, 15_000);
     // One page, so there is never a button to advance with. Without a saved username, the
