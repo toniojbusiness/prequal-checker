@@ -280,8 +280,11 @@ export class Cdp {
   async typeKeys(text: string, delayMs = 0): Promise<void> {
     for (const char of text) {
       this.signal.throwIfAborted();
-      await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: char, text: char, unmodifiedText: char });
-      await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: char });
+      // With the key's code and number as a keyboard gives them, for pages that read a key by its
+      // keyCode (one-digit code boxes that keep only keys 0 to 9 by number, Kroger's).
+      const codes = keyCodes(char);
+      await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: char, text: char, unmodifiedText: char, ...codes });
+      await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: char, ...codes });
       if (delayMs) await this.sleep(delayMs);
     }
   }
@@ -353,6 +356,16 @@ export class Cdp {
 }
 
 const KEY_CODES = { Backspace: 8, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38 } as const;
+
+/** A letter's or digit's key code and number, as a US keyboard sends them; none for other characters. */
+function keyCodes(char: string): { code?: string; windowsVirtualKeyCode?: number; nativeVirtualKeyCode?: number } {
+  if (/^[0-9]$/.test(char)) return { code: `Digit${char}`, windowsVirtualKeyCode: char.charCodeAt(0), nativeVirtualKeyCode: char.charCodeAt(0) };
+  if (/^[a-z]$/i.test(char)) {
+    const upper = char.toUpperCase();
+    return { code: `Key${upper}`, windowsVirtualKeyCode: upper.charCodeAt(0), nativeVirtualKeyCode: upper.charCodeAt(0) };
+  }
+  return {};
+}
 
 /**
  * Page-side helpers (statements, for the start of a script's body) that also see inside
