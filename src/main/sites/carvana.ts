@@ -7,6 +7,9 @@ export default {
   name: "Carvana",
   startUrl: "https://www.carvana.com/financing",
   allowedDomains: ["carvana.com"],
+  // Seen in a real run: an account the email already has signs in with a code emailed from
+  // comms.carvana.com, which Gmail types.
+  emailed: { from: ["carvana.com"] },
   testRunSideEffect: "creates a Carvana account with your saved password",
   softPullPhrases: ["no hit to your credit", "no impact to your credit score"],
   async fill(ctx) {
