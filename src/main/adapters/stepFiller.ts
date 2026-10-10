@@ -1592,11 +1592,14 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
     if (failed.has(key) ? needed : !known && field.required && !answered) {
       const said = refused.get(key);
       const site = siteRefused.get(key);
-      unknown.push(`${redact(fieldName(field))}${said ? ` (the site says: ${said})` : site ? ` (${site.said ? "the site says: " : "your saved answer: "}${site.why})` : ""}`);
+      // A list of states without the profile's (Truist's, of the states it serves): the site isn't
+      // open to the user's state, which no answer under Profile > Site questions changes.
+      const notServed = failed.has(key) && question === "state" && (field.control === "select" || field.control === "radio");
+      unknown.push(`${redact(fieldName(field))}${notServed ? " (the site doesn't list your state, so it may not be open to where you live)" : said ? ` (the site says: ${said})` : site ? ` (${site.said ? "the site says: " : "your saved answer: "}${site.why})` : ""}`);
       // A site question: one no question here answers, one the site's own rules leave to the user,
       // one whose options don't fit the profile's answer, or one whose saved answer was turned down.
       const own = answer === null && !!rules.questions?.some((q) => q.id === question);
-      const unfit = failed.has(key) && (field.control === "select" || field.control === "radio") && !ACCOUNT_ESSENTIALS.has(question ?? "");
+      const unfit = failed.has(key) && (field.control === "select" || field.control === "radio") && !ACCOUNT_ESSENTIALS.has(question ?? "") && !notServed;
       if (!answered && (siteRefused.has(key) || question === null || own || unfit)) {
         const q = await askedQuestion(ctx, field, scan.fields, redact, siteRefused.get(key)?.why);
         if (q) open.push(q);

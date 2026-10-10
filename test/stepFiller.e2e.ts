@@ -2477,13 +2477,15 @@ app.whenReady().then(async () => {
     assert.deepEqual(reasons, ["Please fill: I agree to check for available offers without impacting my credit score. Then click Continue in the sidebar."]);
   });
 
-  await check("closes a dropdown behind its backdrop when it doesn't list the profile's state (Truist)", async () => {
+  await check("closes a dropdown behind its backdrop when it doesn't list the profile's state, and says so rather than ask it as a site question (Truist)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(truistPage(["Alabama", "Florida", "West Virginia"])));
     const reasons: string[] = [];
-    assert.equal(await truist.fill({ ...ctx, handOff: async (reason: string) => void reasons.push(reason) }), "final-step");
+    const listed: string[] = [];
+    assert.equal(await truist.fill({ ...ctx, handOff: async (reason: string) => void reasons.push(reason), recordQuestions: async (asked) => void listed.push(...asked.map((q) => q.question)) }), "final-step");
+    assert.deepEqual(listed, []);
     const form = await cdp.evaluate<{ st: string; backdrop: boolean; zip: string; submitted: boolean }>(READ_TRUIST);
     assert.deepEqual([form.st, form.backdrop, form.zip, form.submitted], ["", false, "98101", false]);
-    assert.deepEqual(reasons, ["Please fill: State, I agree to check for available offers without impacting my credit score. Then click Continue in the sidebar."]);
+    assert.deepEqual(reasons, ["Please fill: State (the site doesn't list your state, so it may not be open to where you live), I agree to check for available offers without impacting my credit score. Then click Continue in the sidebar."]);
   });
 
   await check("opens Ollo's pre-approval from its offer-check page, fills it and stops at Check for Pre-Approval (Merrick Bank)", async () => {
