@@ -60,8 +60,11 @@ const SEND_BUTTON = (box: string, step?: string) => `(() => {
   const own = ${JSON.stringify(step ?? "")} && deepAll(${JSON.stringify(step ?? "")}).find(s => deepContains(s, el));
   const form = own || el.closest("form") || el.parentElement?.parentElement?.parentElement || document.body;
   const re = new RegExp(${JSON.stringify(SEND_CODE.source)}, "i");
-  const found = deepAll("button, input[type=submit], [role=button]", form)
+  const sends = within => deepAll("button, input[type=submit], [role=button]", within)
     .filter(b => b.getClientRects().length > 0 && !b.disabled && b.getAttribute("aria-disabled") !== "true" && re.test((b.innerText || b.value || "").trim()));
+  // Else the page's one such button, where the step's markup holds none (Etsy's).
+  const near = sends(form);
+  const found = near.length === 1 ? near : sends(document.body);
   if (found.length !== 1) return null;
   return (found[0].dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10));
 })()`;

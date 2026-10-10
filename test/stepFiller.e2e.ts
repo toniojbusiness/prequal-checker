@@ -2107,11 +2107,11 @@ app.whenReady().then(async () => {
 
   await check("sends a typed emailed code with its form's own button when the site declares none (Etsy)", async () => {
     // Etsy's code step stays on the page, its box filled, until the code is sent.
-    // Its box and its button sit apart, in no form: the step's own element holds both.
+    // Its box and its button sit apart, in no form, the button outside even the step's own element.
     await cdp.goto("data:text/html," + encodeURIComponent(`<div data-email-confirmation><h1>Confirm your email</h1>
       <div><div><div><label for="code">Your 6-digit code</label><input id="code" inputmode="numeric" autocomplete="one-time-code"></div></div></div>
-      <p>Resend code in 43s</p>
-      <div><button onclick="window.sent = code.value; document.body.innerHTML = '<p>Welcome</p>'">Submit</button></div></div>
+      <p>Resend code in 43s</p></div>
+      <div><button onclick="window.sent = code.value; document.body.innerHTML = '<p>Welcome</p>'">Submit</button></div>
       <button>Sign in</button>`));
     const reasons: string[] = [];
     const email = { kind: "code" as const, read: async () => ({ found: "482913" }) };
