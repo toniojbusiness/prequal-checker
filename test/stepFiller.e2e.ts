@@ -1075,6 +1075,34 @@ app.whenReady().then(async () => {
     assert.deepEqual(await cdp.evaluate("({ created: window.created, terms: terms.checked })"), { created: 0, terms: false });
   });
 
+  await check("fills date part boxes the site flags until the whole date is in (United, Samsung)", async () => {
+    // Each part is flagged invalid as it is left while another part is still empty.
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <h1>Create an account</h1>
+      <form id="f" action="javascript:void(0)">
+        <label for="em">Email address</label><input id="em" name="email" type="email" required>
+        <label for="pw">Create a password</label><input id="pw" name="password" type="password" required>
+        <fieldset><legend>Date of birth</legend>
+          <label for="mo">Month</label><select id="mo" required><option value="">Month</option>${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join("")}</select>
+          <label for="dd">Day</label><input id="dd" inputmode="numeric" maxlength="2" required>
+          <label for="yy">Year</label><input id="yy" inputmode="numeric" maxlength="4" required>
+        </fieldset>
+        <button id="create">Create Account</button>
+      </form>
+      <script>
+        const parts = [mo, dd, yy];
+        const judge = () => { const whole = parts.every((p) => p.value); for (const p of parts) p.setAttribute("aria-invalid", String(!whole && p.value !== "")); };
+        for (const p of parts) p.addEventListener("blur", judge);
+      </script>`));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "final-step");
+    assert.deepEqual(reasons, []);
+    const [y, m, d] = signupProfile.dateOfBirth.split("-");
+    assert.deepEqual(await cdp.evaluate("({ mo: mo.value, dd: dd.value, yy: yy.value, invalid: [mo, dd, yy].some((p) => p.getAttribute('aria-invalid') === 'true') })"),
+      { mo: String(Number(m)), dd: d, yy: y, invalid: false });
+  });
+
   await check("a sign-up unticks optional marketing boxes the site ticks, and keeps required and other boxes", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`
       <h1>Create an account</h1>

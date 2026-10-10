@@ -653,6 +653,9 @@ function isChecked(cdp: Cdp, pqId: string): Promise<boolean> {
   return cdp.evaluate<boolean>(`(el => el.checked === true || el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true")(${query(sel(pqId))})`);
 }
 
+/** A box labelled only as one part of a date. */
+const DATE_PART_BOX = /^(day|month|year|dd|mm|yy|yyyy)$/i;
+
 /** Standard ways to write a number of a given length: 9 digits as an SSN, 10 as a US phone. */
 const FORMATS: Record<number, Array<(d: string) => string>> = {
   9: [(d) => `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}`],
@@ -783,6 +786,10 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
         // A masked field can show the digits yet not register them: the site then flags it
         // invalid once we leave it, so that counts as a failed attempt.
         if (!(await siteFlagsInvalid(cdp, field.pqId))) return true;
+        // Except a box for one part of a date, which can stay flagged until the whole date is in
+        // (United's Day until its Year is typed, Samsung's Day and Year): showing exactly what was
+        // typed, it is filled. The site judges the date once every part is.
+        if (DATE_PART_BOX.test(field.label.trim()) && shown === attempt.text) return true;
       }
       const attrs = await cdp.evaluate<string>(`(el => ["type", "inputmode", "maxlength", "pattern", "placeholder"].map(a => el.getAttribute(a) && a + "=" + el.getAttribute(a)).filter(Boolean).join(" "))(${query(sel(field.pqId))})`);
       // Nothing at all about a password: even its shape gives away its length and symbols.
