@@ -1909,6 +1909,16 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("ph.value.replace(/\\D/g, '')"), testProfile.phone);
   });
 
+  await check("never closes a sign-up dialog of one email box and its Continue as if it were an offer (Sephora)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<p>Beauty Insider</p><label for="nl">Sign up for Sephora Emails</label><input id="nl" type="email"><button>Sign Up</button>
+      <div role="dialog" aria-modal="true" style="position:fixed;inset:0;background:#fff"><button aria-label="Close" onclick="this.parentElement.remove()">X</button>
+        <h2>Create an Account</h2><label for="em">Email Address</label><input id="em" type="email"><button onclick="window.continued = em.value">Continue</button></div>`));
+    const reasons: string[] = [];
+    await fillSteps({ ...ctx, profile: signupProfile, handOff: async (reason: string) => { reasons.push(reason); throw new Error("parked"); } }, { next: /^continue$/i, submit: /^join now$/i, signUp: true, maxSteps: 2 }).catch(() => "");
+    assert.equal(await cdp.evaluate("window.continued"), signupProfile.email);
+    assert.equal(await cdp.evaluate("nl.value"), "");
+  });
+
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`
       <label for="st">State</label><select id="st" name="state" required><option value="">Select one</option></select>

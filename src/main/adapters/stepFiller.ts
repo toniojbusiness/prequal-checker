@@ -529,7 +529,7 @@ const sel = (pqId: string) => `[data-pq-id="${pqId}"]`;
  * no cover holding more than one box, or a password box: that is a form (Costa's sign-up dialog
  * over its page's search box), not an offer.
  */
-const COVER_CLOSE = (selector: string) => `(() => {
+const COVER_CLOSE = (selector: string, keep: readonly RegExp[] = []) => `(() => {
   ${DEEP}
   const words = c => [c.innerText, c.getAttribute("aria-label"), c.getAttribute("title"), typeof c.className === "string" ? c.className : ""].filter(Boolean).join(" ").trim();
   const closerOf = el => {
@@ -553,6 +553,11 @@ const COVER_CLOSE = (selector: string) => `(() => {
     // boxes): an offer asks for an email at most.
     const boxes = deepAll("input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea", cover).filter(b => b.getClientRects().length > 0);
     if (boxes.length > 1 || boxes.some(b => b.type === "password")) return null;
+    // Nor one holding a button the run's own steps take (Sephora's sign-up dialog, an email box and
+    // its "Continue"): that is the form.
+    const keep = ${JSON.stringify(keep.map((re) => [re.source, re.flags]))}.map(([s, f]) => new RegExp(s, f));
+    const buttonText = b => (b.innerText || b.value || b.getAttribute("aria-label") || "").trim();
+    if (keep.length && deepAll("button, [role=button], input[type=submit]", cover).some(b => b.getClientRects().length > 0 && keep.some(re => re.test(buttonText(b))))) return null;
     const controls = deepAll("button, a, [role=button], [aria-label], [class*=close i]", cover).filter(c => c.getClientRects().length > 0);
     const closer = controls.find(c => { const w = words(c); return /^(close|dismiss|no|no,? thanks|not now|maybe later|skip|x|×|✕|✖)$|\\bclose\\b|\\bdismiss\\b/i.test(w) && !/accept|agree|allow|sign ?up|subscribe|spin|submit/i.test(c.innerText || ""); });
     if (closer) return closer;
@@ -578,9 +583,9 @@ const COVER_CLOSE = (selector: string) => `(() => {
  * offer, over its create form) by its close button (see COVER_CLOSE). Returns whether one was
  * closed.
  */
-async function closeCover(ctx: AdapterContext, form?: string): Promise<boolean> {
+async function closeCover(ctx: AdapterContext, form?: string, keep: readonly RegExp[] = []): Promise<boolean> {
   const within = form ? [`${form} input:not([type=hidden])`, `${form} select`, `${form} textarea`] : ["input:not([type=hidden])", "select", "textarea"];
-  const closer = await ctx.cdp.evaluate<string | null>(COVER_CLOSE(within.join(", ")));
+  const closer = await ctx.cdp.evaluate<string | null>(COVER_CLOSE(within.join(", "), keep));
   if (!closer) return false;
   await ctx.cdp.click(sel(closer));
   ctx.log("Closed a pop-up covering the form");
@@ -1745,7 +1750,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     // (La-Z-Boy's, Gap's, a few seconds in): closed before every step, as the sites that open it
     // early already do themselves.
     await closeOfferPopup(ctx, 0);
-    await closeCover(ctx, form);
+    await closeCover(ctx, form, [rules.next, rules.submit]);
     let scan = await scanPage(ctx.cdp, form);
     if (rules.beforePage) {
       await rules.beforePage(ctx, scan);
