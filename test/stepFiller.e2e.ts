@@ -2235,6 +2235,21 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.sent"), "604918");
   });
 
+  await check("sends a typed code with a web component's button whose wording comes through a slot (Etsy)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<div data-access-gateway-email-confirmation>
+      <p>Enter the code we emailed you.</p><label for="otp">Verification code</label><input id="otp" autocomplete="one-time-code">
+      <x-button>Verify</x-button></div><p>Resend code in 42s</p>
+      <script>
+        customElements.define("x-button", class extends HTMLElement {
+          constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = "<button><slot></slot></button>"; this.shadowRoot.querySelector("button").addEventListener("click", () => { window.sent = otp.value; }); }
+        });
+      </script>`));
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, read: async () => ({ found: "482913" }) };
+    await handOffIfBlocked({ ...ctx, email, handOff: async (reason: string) => void reasons.push(reason) }, [{ selector: "[data-access-gateway-email-confirmation]", what: "the code Example emailed you", emailed: true }]);
+    assert.equal(await cdp.evaluate("window.sent"), "482913");
+  });
+
   await check("types an emailed code into split boxes of one character that move on by keydown", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = [...document.querySelectorAll('input')].map((b) => b.value).join(''); document.body.innerHTML = '<p>Welcome</p>'">
       <p>Enter the verification code we emailed you.</p>
