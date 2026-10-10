@@ -21,7 +21,8 @@ const LAST_STEP = /\bstep (\d+) of \1\b/i;
  * of the "Step N of M" the page shows, and "Continue" (or "Create Account") creates the account
  * on the last one. A step without that line gets neither, so its button goes to the user rather
  * than risk creating the account. Gmail reads the code (see SignupAdapter.emailed) from the
- * banner's domain or Kroger's; "Verify Code" then sends it on as a step button.
+ * banner's domain or Kroger's and types it into the six "Digit N of 6" boxes, and their "Verify"
+ * (once "Verify Code") sends it in.
  */
 export function krogerSignup(id: string, name: string, domain: string): SignupAdapter {
   return {
@@ -32,7 +33,7 @@ export function krogerSignup(id: string, name: string, domain: string): SignupAd
     allowedDomains: domain === "kroger.com" ? [domain] : [domain, "kroger.com"],
     testRunSideEffect: "emails you a verification code",
     // Kroger's own code comes from its mailing domain, krogermail.com (e.krogermail.com).
-    emailed: { from: domain === "kroger.com" ? [domain, "krogermail.com"] : [domain, "kroger.com", "krogermail.com"] },
+    emailed: { from: domain === "kroger.com" ? [domain, "krogermail.com"] : [domain, "kroger.com", "krogermail.com"], confirm: /^verify( code)?$/i },
     async fill(ctx) {
       // The sign-in page takes a few seconds to load from login.kroger.com.
       await clickLink(ctx.cdp, /^create an account$/i, 45_000);
