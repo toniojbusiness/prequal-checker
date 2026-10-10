@@ -13,8 +13,8 @@ import { enterEmail } from "../adapters/kit/emailFirst";
  * Continue), a password of at least 8 characters with an uppercase and a lowercase letter, a number
  * and a special character, and, where the site shows it, a box accepting the Terms of Service,
  * ticked; ending in "Create account". The page's "Continue" also agrees to the Terms of Service.
- * The site can ask for a CAPTCHA when the form is sent, which goes to the user, and may email a
- * code to verify the address after the account is created. The create form was read from the
+ * The site can ask for a CAPTCHA when the form is sent, which goes to the user, and emails a code
+ * to verify the address, which Gmail types (see SignupAdapter.emailed). The create form was read from the
  * site's script, as the email step can't be passed without typing.
  */
 export default {
@@ -23,6 +23,8 @@ export default {
   name: "Eventbrite",
   startUrl: "https://www.eventbrite.com/signin/signup/",
   allowedDomains: ["eventbrite.com"],
+  // The code it emails once the form is sent ("Resend code"), from its own domain.
+  emailed: { from: ["eventbrite.com"] },
   async fill(ctx) {
     const email = await enterEmail(ctx, {
       email: 'input#email[name="email"]',
