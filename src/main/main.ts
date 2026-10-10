@@ -767,7 +767,7 @@ async function yoloQueue(kind: SiteInfo["kind"], includeDone: boolean): Promise<
   const sites = yoloSites(kind);
   if (includeDone) return sites;
   const stored = await loadProfile();
-  const records = stored ? ledger.records(stored.email) : {};
+  const records = stored ? ledger.records(testEmail ?? stored.email) : {};
   return sites.filter((a) => !isDone(records[a.id]));
 }
 
@@ -836,7 +836,7 @@ function passQueue(kind: SiteInfo["kind"], need: Need | null, records: Record<st
 
 async function planPass(kind: SiteInfo["kind"], need: Need | null): Promise<YoloPlan> {
   const stored = await loadProfile();
-  const count = stored ? passQueue(kind, need, ledger.records(stored.email)).length : 0;
+  const count = stored ? passQueue(kind, need, ledger.records(testEmail ?? stored.email)).length : 0;
   return { kind, count, done: 0, test: trial };
 }
 
@@ -1031,7 +1031,8 @@ function registerIpc(): void {
   ipcMain.handle("ledger:get", async (event) => {
     fromSidebar(event);
     const stored = await loadProfile();
-    return stored ? ledger.records(stored.email) : {};
+    // A --test-email run's outcomes are kept for that address.
+    return stored ? ledger.records(testEmail ?? stored.email) : {};
   });
   ipcMain.handle("panel:get", (event): PanelStatus => {
     fromSidebar(event);
