@@ -3,7 +3,7 @@ import { app, BrowserWindow, ipcMain, Menu, nativeTheme, Notification, WebConten
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { NEEDS, needOf, needsYou, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { NEEDS, needOf, needsYou, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { adapters, findAdapter, isAllowedUrl } from "./adapters";
 import { followEmailedLink, LINK_OPENED } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
@@ -564,7 +564,16 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
 
 /** Shows the sidebar the saved profile as a run changed it: its site questions. */
 function showProfile(profile: Profile | null): void {
-  if (profile) sidebar.webContents.send("profile:update", toView(profile));
+  if (profile) sidebar.webContents.send("profile:update", profileView(profile));
+}
+
+/**
+ * The profile as the sidebar shows it: a removed site's questions stay saved, so its answers are
+ * back if the site is, but aren't listed or counted as open while it is out of the app.
+ */
+function profileView(profile: Profile): ProfileView {
+  const view = toView(profile);
+  return { ...view, siteQuestions: view.siteQuestions.filter((q) => adapters.some((a) => a.id === q.site)) };
 }
 
 /**
@@ -927,11 +936,11 @@ function registerIpc(): void {
   ipcMain.handle("profile:get", async (event) => {
     fromSidebar(event);
     const profile = await loadProfile();
-    return profile && toView(profile);
+    return profile && profileView(profile);
   });
   ipcMain.handle("profile:save", async (event, input: ProfileInput) => {
     fromSidebar(event);
-    return toView(await saveProfile(input));
+    return profileView(await saveProfile(input));
   });
   ipcMain.handle("sites:list", (event) => {
     fromSidebar(event);
