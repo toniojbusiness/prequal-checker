@@ -4,6 +4,8 @@ import type { SignupAdapter } from "../adapters/types";
 /**
  * Princess's "Create an account" is one page (login details, profile with title and birthday,
  * address, phones, whether you have cruised before, offers by email), ending in CREATE ACCOUNT.
+ * The site then emails a link to verify the address, which Gmail opens in the panel (see
+ * SignupAdapter.emailed).
  */
 export default {
   kind: "signup",
@@ -12,6 +14,8 @@ export default {
   // /my-princess/register/ redirects here.
   startUrl: "https://www.princess.com/my-princess/create-account/",
   allowedDomains: ["princess.com"],
+  // "We've emailed you a verification link", from princess.com, once CREATE ACCOUNT is clicked.
+  emailed: { from: ["princess.com"], link: "princess.com" },
   async fill(ctx) {
     await ctx.cdp.waitFor('input[name="contactEmail"]', 30_000);
     // One page, so there is never a button to advance with.
