@@ -1,3 +1,4 @@
+import { clickLink } from "../adapters/kit/links";
 import { handOffIfBlocked, type SiteBlocker } from "../adapters/guards";
 import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
@@ -47,6 +48,18 @@ export default {
         await ctx.handOff("Levi's emailed you a verification code. Enter it in the panel and click its Continue, then click Continue here.");
       }
       await cdp.waitUntil(`!(${onCodeStep})`, 10_000).catch(() => undefined);
+    }
+    // Auth0's passkey offer, seen in a real run after the code (/u/signup/passkeys): declined, as
+    // the account signs in with its password.
+    if (await cdp.evaluate<boolean>(`location.pathname.startsWith("/u/signup/passkeys")`)) {
+      const skip = /^(continue without( a)? passkeys?|remind me later|not now|skip( for now)?|maybe later|no,? thanks)$/i;
+      try {
+        await clickButton(cdp, skip, 5000);
+      } catch {
+        await clickLink(cdp, skip, 5000);
+      }
+      ctx.log("Declined Levi's offer to set up a passkey");
+      await cdp.waitUntil(`!location.pathname.startsWith("/u/signup/passkeys")`, 15_000, "the step after the passkey offer");
     }
     // A known email ends up on Auth0's sign-in pages instead, which are never filled.
     if (await cdp.evaluate<boolean>(`location.pathname.startsWith("/u/login")`)) {
