@@ -22,6 +22,7 @@ import usBank from "../src/main/sites/us-bank";
 import wellsFargo from "../src/main/sites/wells-fargo";
 import { clickButton, fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
 import { clickLink } from "../src/main/adapters/kit/links";
+import { declineCookies } from "../src/main/adapters/kit/cookieBanner";
 import { enterEmail } from "../src/main/adapters/kit/emailFirst";
 import type { AdapterContext } from "../src/main/adapters/types";
 import type { Profile } from "../src/shared/types";
@@ -1834,6 +1835,14 @@ app.whenReady().then(async () => {
     await clickLink(cdp, /^log ?in$/i, 5000);
     await clickButton(cdp, /^register$/i, 5000);
     assert.deepEqual(await cdp.evaluate("[!!window.linked, !!window.pressed]"), [true, true]);
+  });
+
+  await check("switches off a OneTrust cookie category whose switch is folded out of sight (MGM)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<div id="onetrust-banner-sdk">We use cookies <button id="onetrust-pc-btn-handler" onclick="document.getElementById('onetrust-pc-sdk').hidden = false">Cookie Settings</button></div>
+      <div id="onetrust-pc-sdk" hidden><details><summary>Performance</summary><input type="checkbox" class="category-switch-handler" id="ot-group-id-C0002" checked><label for="ot-group-id-C0002">Performance</label></details>
+      <button class="save-preference-btn-handler" onclick="window.saved = document.getElementById('ot-group-id-C0002').checked ? 'on' : 'off'">Confirm My Choices</button></div>`));
+    await declineCookies(cdp, { oneTrust: true });
+    assert.equal(await cdp.evaluate("window.saved"), "off");
   });
 
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {

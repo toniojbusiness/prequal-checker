@@ -106,7 +106,14 @@ async function declineOneTrust(cdp: Cdp, timeoutMs: number): Promise<void> {
     .filter(el => el.checked && !el.disabled).map(el => el.id)`);
   for (const id of on) {
     const label = `#onetrust-pc-sdk label[for="${id}"]`;
-    await cdp.click(label);
+    // A category folded shut keeps its switch out of sight (MGM's): its switch is switched off
+    // as a click on it would.
+    try {
+      await cdp.click(label, 2000);
+    } catch (err) {
+      if (!(err instanceof Error && /off screen or covered|Timed out waiting|Nothing to click/.test(err.message))) throw err;
+      await cdp.evaluate(`document.getElementById(${JSON.stringify(id)}).click()`);
+    }
     if (await cdp.evaluate<boolean>(`document.getElementById(${JSON.stringify(id)}).checked`)) {
       throw new Error("Couldn't switch off a cookie category in the site's cookie settings");
     }
