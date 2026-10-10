@@ -1,3 +1,4 @@
+import { withPasswordRule } from "../adapters/kit/password";
 import { submitEmailStep } from "../adapters/kit/signupSteps";
 import { text, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
@@ -12,6 +13,13 @@ const QUESTIONS: SiteQuestion[] = [
     answer: (p) => text(`${p.dateOfBirth.slice(5, 7)}/${p.dateOfBirth.slice(8, 10)}`),
   },
 ];
+
+/**
+ * The password rule, as the form lists it ("Your password must include: 8 to 24 characters, A
+ * number, A lowercase letter, A special character, An uppercase letter"); its box drops a space
+ * typed into it, so none may hold one.
+ */
+const PASSWORD_RULE = /^(?=.*\d)(?=.*[a-z])(?=.*[A-Z])(?=.*[^A-Za-z0-9\s])\S{8,24}$/;
 
 /** Gap's page once its bot protection has refused the email lookup: the sign-in page again. */
 const REFUSED = `new URLSearchParams(location.search).get("errorCode") === "sessionTimeout"`;
@@ -60,6 +68,7 @@ export default {
     // The page shows "Loading" before its email box.
     await ctx.cdp.waitFor('input[name="email"]', 30_000);
     await enterEmail(ctx);
-    return fillSteps(ctx, { next: /^continue$/i, submit: /^create account$/i, signUp: true, questions: QUESTIONS, maxSteps: 4 });
+    const run = withPasswordRule(ctx, PASSWORD_RULE, "Gap takes only passwords of 8 to 24 characters with a number, a lowercase and an uppercase letter and a special character, and no spaces");
+    return fillSteps(run, { next: /^continue$/i, submit: /^create account$/i, signUp: true, questions: QUESTIONS, maxSteps: 4 });
   },
 } satisfies SignupAdapter;
