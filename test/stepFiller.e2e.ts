@@ -1436,10 +1436,11 @@ app.whenReady().then(async () => {
     }
   });
 
-  await check("closes a cookie notice, a survey or an email offer over a sign-up's form, then creates the account (Rooms To Go, Venetian, Norwegian, Bloomingdale's)", async () => {
+  {
     // The notice and the survey are laid over the button alone, the offer over the whole form.
     const over = `<script>const r = create.getBoundingClientRect(); const c = document.getElementById("cover"); Object.assign(c.style, { position: "fixed", left: "0", right: "0", top: (r.top - 10) + "px", height: (r.height + 20) + "px", background: "#eee" });</script>`;
-    for (const cover of [
+    const names = ["Rooms To Go", "TrustArc", "Venetian", "Norwegian", "Bloomingdale's"];
+    for (const [i, cover] of [
       // Rooms To Go: a cookie notice with only "OK" and "Cookie Settings".
       `<div id="cover" class="onetrust-banner">We use cookies and similar technologies. <button onclick="this.parentElement.remove()">OK</button> <button>Cookie Settings</button></div>${over}`,
       // TrustArc's cookie bar, declined with its "Required Only".
@@ -1450,7 +1451,8 @@ app.whenReady().then(async () => {
       `<div id="cover" role="dialog">Will you help us by completing a short survey? <button>YES</button> <button onclick="this.parentElement.remove()">NO</button></div>${over}`,
       // Bloomingdale's: an email offer over the whole form, with an email box of its own.
       `<div role="dialog" style="position:fixed;inset:0;background:#fff"><button aria-label="Close" onclick="this.parentElement.remove()">X</button><p>Get 15% off when you sign up for emails.</p><input type="email" placeholder="Enter email address here"><button>Subscribe now</button></div>`,
-    ]) {
+    ].entries()) {
+      await check(`closes a cookie notice, a survey or an email offer over a sign-up's form, then creates the account (${names[i]})`, async () => {
       await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace("</form>", `</form>${cover}`)));
       const reasons: string[] = [];
       const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
@@ -1458,8 +1460,9 @@ app.whenReady().then(async () => {
       assert.deepEqual(reasons, []);
       assert.equal(await cdp.evaluate("window.created"), 1);
       assert.equal(await cdp.evaluate("!!window.accepted"), false);
+      });
     }
-  });
+  }
 
   await check("hands a sign-up's required question to the user, then creates the account", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
