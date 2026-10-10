@@ -1352,6 +1352,9 @@ async function siteMessage(ctx: AdapterContext, field: PageField, redact: (s: st
 }
 
 /** Wording in a site's reply that turns a form down as a bot: a CAPTCHA or bot score failed. */
+/** What a bot manager's 403 or 429 says, when it says anything. */
+const BLOCK_REPLY = /^(access denied|forbidden|403 forbidden|request blocked|blocked|too many requests|unauthorized request)\b/i;
+
 const BOT_REPLY = /\b(re)?captcha\b|\bhcaptcha\b|\bbot (detected|score)\b|\bnot a robot\b|\bverify (that )?you are (a )?human\b|\bsuspicious (activity|request)\b|\bautomated (requests?|traffic)\b/i;
 
 /**
@@ -1359,14 +1362,18 @@ const BOT_REPLY = /\b(re)?captcha\b|\bhcaptcha\b|\bbot (detected|score)\b|\bnot 
  * page where it was: the line for the log (describeReplies), what the replies say (their `said`),
  * and the replies themselves. Profile values are taken out.
  */
-async function repliesSince(ctx: AdapterContext, at: number, redact: (s: string) => string): Promise<{ line: string; said: string; replies: SiteReply[] }> {
-  const none = { line: "", said: "", replies: [] };
+async function repliesSince(ctx: AdapterContext, at: number, redact: (s: string) => string): Promise<{ line: string; said: string; replies: SiteReply[]; blocked: string }> {
+  const none = { line: "", said: "", replies: [], blocked: "" };
   if (!ctx.replies) return none;
   try {
     const replies = await ctx.replies(at);
     const email = (s: string) => redact(s).replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "<email>");
     const said = [...new Set(replies.map((r) => r.said).filter(Boolean))].map(email).join("; ");
-    return { line: email(describeReplies(replies)), said, replies };
+    // A bot manager's refusal: a failed CAPTCHA or bot score in words, or a 403 or 429 that says
+    // only that (Ashley's bare 403, Choice Hotels' "Access Denied").
+    const refusal = replies.find((r) => (r.status === 403 || r.status === 429) && (!r.said || BLOCK_REPLY.test(r.said)));
+    const blocked = BOT_REPLY.test(said) ? said : refusal ? (refusal.said ? email(refusal.said) : `a bare ${refusal.status}`) : "";
+    return { line: email(describeReplies(replies)), said, replies, blocked };
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     return none;
@@ -1837,8 +1844,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
           return "existing-account";
         }
         // A form turned down as a bot's is a bot check, which the user can't fix in the form.
-        if (BOT_REPLY.test(answer.said)) {
-          await handOff(`The site turned "${create.text}" down as a bot check (it answered: "${answer.said}"), so the account wasn't created. Try again later in the panel, then click Continue in the sidebar.`);
+        if (answer.blocked) {
+          await handOff(`The site turned "${create.text}" down as a bot check (it answered: "${answer.blocked}"), so the account wasn't created. Try again later in the panel, then click Continue in the sidebar.`);
           handedOff = after.signature;
           continue;
         }
@@ -1921,8 +1928,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
         return "existing-account";
       }
-      if (BOT_REPLY.test(answer.said)) {
-        await handOff(`The site turned "${advance.text}" down as a bot check (it answered: "${answer.said}"). Try again later in the panel, then click Continue in the sidebar.`);
+      if (answer.blocked) {
+        await handOff(`The site turned "${advance.text}" down as a bot check (it answered: "${answer.blocked}"). Try again later in the panel, then click Continue in the sidebar.`);
         handedOff = scan.signature;
         continue;
       }

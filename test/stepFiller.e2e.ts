@@ -1268,6 +1268,8 @@ app.whenReady().then(async () => {
     const cases: Array<[string, { status: number; body: string }, string, RegExp | null]> = [
       ["a field it refuses (Crate & Barrel)", { status: 400, body: JSON.stringify({ errors: [{ field: "phone", message: "Please enter a valid phone number." }], email: testProfile.email }) }, "submitted", /^The site hasn't created the account yet\. It answered: "Please enter a valid phone number\." Fix anything/],
       ["a failed CAPTCHA (OXO)", { status: 200, body: JSON.stringify({ success: false, message: "reCAPTCHA verification failed" }) }, "parked", /down as a bot check \(it answered: "reCAPTCHA verification failed"\)/],
+      ["a bot manager's bare 403 (Ashley)", { status: 403, body: "" }, "parked", /down as a bot check \(it answered: "a bare 403"\)/],
+      ["a bot manager's Access Denied (Choice Hotels)", { status: 403, body: JSON.stringify({ errors: [{ message: "Access Denied" }] }) }, "parked", /down as a bot check \(it answered: "Access Denied"\)/],
       ["an existing account", { status: 409, body: JSON.stringify({ error: "An account with this email address already exists." }) }, "existing-account", null],
     ];
     for (const [what, answer, outcome, said] of cases) {

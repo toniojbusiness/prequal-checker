@@ -107,30 +107,39 @@ export function watchReplies(contents: WebContents): { since(at: number): Promis
   const kept = (p: Pending) =>
     ["XHR", "Fetch", "Document"].includes(p.type) && !NOT_THE_SITE.test(new URL(p.url).hostname)
     && (p.status >= 400 || !["GET", "HEAD", "OPTIONS"].includes(p.method));
+  /** Replies kept as their headers came, by request: their bodies are read once they finish loading. */
+  const answered = new Map<string, SiteReply>();
   const onMessage = (_event: unknown, method: string, params: Record<string, any>) => {
     if (method === "Network.requestWillBeSent") {
       if (!/^https?:/.test(params.request?.url ?? "")) return;
       pending.set(params.requestId, { method: params.request.method, url: params.request.url, status: 0, type: params.type ?? "" });
     } else if (method === "Network.responseReceived") {
       const p = pending.get(params.requestId);
-      if (p) {
-        p.status = params.response?.status ?? 0;
-        p.type ||= params.type ?? "";
-      }
-    } else if (method === "Network.loadingFinished") {
-      const p = pending.get(params.requestId);
       pending.delete(params.requestId);
-      if (!p || !kept(p)) return;
+      if (!p) return;
+      p.status = params.response?.status ?? 0;
+      p.type ||= params.type ?? "";
+      if (!kept(p)) return;
+      // Kept now, without what it says: a reply whose body never finishes loading still counts.
+      const reply: SiteReply = { at: Date.now(), method: p.method, url: replyAddress(p.url), status: p.status, said: replySaid("", p.status) };
+      replies.push(reply);
+      answered.set(params.requestId, reply);
+    } else if (method === "Network.loadingFinished") {
+      const reply = answered.get(params.requestId);
+      answered.delete(params.requestId);
+      if (!reply) return;
       const read = contents.debugger
         .sendCommand("Network.getResponseBody", { requestId: params.requestId })
         .then((r: { body: string; base64Encoded: boolean }) => (r.base64Encoded ? "" : r.body.slice(0, 65_536)), () => "")
         .then((body: string) => {
-          replies.push({ at: Date.now(), method: p.method, url: replyAddress(p.url), status: p.status, said: replySaid(body, p.status) });
+          reply.said = replySaid(body, reply.status);
+          reply.at = Date.now();
         });
       reading.add(read);
       void read.finally(() => reading.delete(read));
     } else if (method === "Network.loadingFailed") {
       pending.delete(params.requestId);
+      answered.delete(params.requestId);
     }
   };
   contents.debugger.on("message", onMessage);
@@ -143,6 +152,7 @@ export function watchReplies(contents: WebContents): { since(at: number): Promis
     stop() {
       contents.debugger.removeListener("message", onMessage);
       pending.clear();
+      answered.clear();
     },
   };
 }
