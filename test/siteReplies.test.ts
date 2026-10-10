@@ -1,7 +1,7 @@
 // What a site's replies to its own requests say, from made-up replies.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describeReplies, replyAddress, replySaid } from "../src/main/siteReplies";
+import { describeReplies, replyAddress, replyKeys, replySaid } from "../src/main/siteReplies";
 
 /** [what, body, status, what it says] */
 const SAID: Array<[string, string, number, string]> = [
@@ -34,4 +34,12 @@ test("replies: the failed ones, else everything sent, at most four", () => {
   assert.equal(describeReplies([r("a.test/register", 200)]), "POST a.test/register 200");
   assert.equal(describeReplies([]), "");
   assert.equal(describeReplies([1, 2, 3, 4, 5].map((n) => r(`a.test/${n}`, 200))).split("; ").length, 4);
+});
+
+test("reply keys: a JSON object's field names, two levels down, never its values", () => {
+  assert.deepEqual(replyKeys(JSON.stringify({ result: { valid: true, email: "a@b.com" }, redirect: "/x" })), ["result{valid,email}", "redirect"]);
+  assert.deepEqual(replyKeys("[1,2]"), []);
+  assert.deepEqual(replyKeys("<html>"), []);
+  const r = { at: 0, method: "POST", url: "a.test/signup", status: 200, said: "", keys: ["result{valid}"] };
+  assert.equal(describeReplies([r]), "POST a.test/signup 200 {result{valid}}");
 });

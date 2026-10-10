@@ -17,6 +17,20 @@ export interface SiteReply {
   status: number;
   /** What the reply says about a failure, or "" for none (see replySaid). */
   said: string;
+  /** A JSON reply's own field names, without their values, for telling what it holds. */
+  keys?: string[];
+}
+
+/** A JSON body's field names, two levels down at most, without values: "" for a body that isn't an object. */
+export function replyKeys(body: string): string[] {
+  try {
+    const json = JSON.parse(body) as unknown;
+    if (!json || typeof json !== "object" || Array.isArray(json)) return [];
+    return Object.entries(json as Record<string, unknown>).slice(0, 8).map(([k, v]) =>
+      v && typeof v === "object" && !Array.isArray(v) ? `${k}{${Object.keys(v as object).slice(0, 6).join(",")}}` : k);
+  } catch {
+    return [];
+  }
 }
 
 /** Hosts that only measure or advertise: their requests never answer a form. */
@@ -133,6 +147,8 @@ export function watchReplies(contents: WebContents): { since(at: number): Promis
         .then((r: { body: string; base64Encoded: boolean }) => (r.base64Encoded ? "" : r.body.slice(0, 65_536)), () => "")
         .then((body: string) => {
           reply.said = replySaid(body, reply.status);
+          const keys = replyKeys(body);
+          if (keys.length) reply.keys = keys;
           reply.at = Date.now();
         });
       reading.add(read);
@@ -165,5 +181,5 @@ export function watchReplies(contents: WebContents): { since(at: number): Promis
 export function describeReplies(replies: readonly SiteReply[]): string {
   const failed = replies.filter((r) => r.said || r.status >= 400);
   const shown = (failed.length ? failed : replies).slice(-4);
-  return shown.map((r) => `${r.method} ${r.url} ${r.status}${r.said ? ` "${r.said}"` : ""}`).join("; ");
+  return shown.map((r) => `${r.method} ${r.url} ${r.status}${r.said ? ` "${r.said}"` : r.keys?.length ? ` {${r.keys.join(",")}}` : ""}`).join("; ");
 }
