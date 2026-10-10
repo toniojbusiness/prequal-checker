@@ -20,7 +20,14 @@ export async function closeOfferPopup(ctx: AdapterContext, timeoutMs = 10_000): 
   // It ignores keys while it slides in.
   await cdp.sleep(2500);
   for (let attempt = 0; attempt < 4; attempt++) {
-    await cdp.evaluate(`document.querySelector(${JSON.stringify(OFFER_POPUP)})?.focus()`);
+    // Escape only into the popup: pressed on the page it closes the page's own dialog, the form
+    // in it (Yankee Candle's "Create an Account", once the popup had gone and its frame lost the focus).
+    const focused = await cdp.evaluate<boolean>(`(() => { const f = document.querySelector(${JSON.stringify(OFFER_POPUP)}); f?.focus(); return !!f && document.activeElement === f; })()`);
+    if (!focused) {
+      if (!(await cdp.evaluate<boolean>(offerPopupShown))) return true;
+      await cdp.sleep(1500);
+      continue;
+    }
     await cdp.press("Escape");
     await cdp.sleep(1500);
     if (!(await cdp.evaluate<boolean>(offerPopupShown))) return true;

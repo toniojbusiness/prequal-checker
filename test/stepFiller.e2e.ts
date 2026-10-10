@@ -22,6 +22,7 @@ import usBank from "../src/main/sites/us-bank";
 import wellsFargo from "../src/main/sites/wells-fargo";
 import { clickButton, fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
 import { clickLink } from "../src/main/adapters/kit/links";
+import { closeOfferPopup } from "../src/main/adapters/kit/overlays";
 import { declineCookies } from "../src/main/adapters/kit/cookieBanner";
 import { enterEmail } from "../src/main/adapters/kit/emailFirst";
 import type { AdapterContext } from "../src/main/adapters/types";
@@ -1380,6 +1381,21 @@ app.whenReady().then(async () => {
     const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
     assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
     assert.equal(await cdp.evaluate("window.created"), 1);
+  });
+
+  await check("closes Attentive's text-offers frame without pressing Escape on the page's own dialog as the frame fades (Yankee Candle)", async () => {
+    // The form is in a dialog that closes on Escape; the frame closes on its first Escape and
+    // stays laid out, out of reach of the focus, for two seconds as it fades.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<div id="dlg" role="dialog"><label for="fn">First name</label><input id="fn"></div>
+      <iframe id="attentive_creative" style="position:fixed;inset:0;width:100%;height:100%;border:0" srcdoc="<input id=phone autofocus><script>phone.focus(); addEventListener('keydown', (e) => e.key === 'Escape' && parent.postMessage('close', '*'))</script>"></iframe>
+      <script>
+        addEventListener("keydown", (e) => { if (e.key === "Escape") dlg.remove(); });
+        addEventListener("message", () => { const f = document.getElementById("attentive_creative"); f.inert = true; f.blur(); document.body.focus(); f.style.opacity = "0"; setTimeout(() => f.remove(), 2000); });
+        setTimeout(() => document.getElementById("attentive_creative").focus(), 300);
+      </script>`));
+    await closeOfferPopup(ctx, 5000);
+    assert.equal(await cdp.evaluate("!!document.getElementById('dlg')"), true);
+    assert.equal(await cdp.evaluate("!!document.getElementById('attentive_creative')"), false);
   });
 
   await check("closes Attentive's text-offers frame that opens partway through a form and takes the focus, then answers again (Aeropostale)", async () => {
