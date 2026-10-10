@@ -2485,6 +2485,43 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.sent"), "482913");
   });
 
+  await check("tells a web component's host of a dropdown picked and a box typed in its shadow root, as a person's input does (American Airlines)", async () => {
+    // American Airlines' enrollment (recorded live, Oct 2026): React keeps the form's state from
+    // each adc-select host's input event, which reaches it only composed out of its shadow root,
+    // and the date of birth from the adc-date-input host's keyup alone. Its create button sends
+    // that state, so a pick or a date the page never heard of comes back "Gender is required".
+    await cdp.goto("data:text/html," + encodeURIComponent(`<div id="form">
+      <x-text name="firstName" label="First name"></x-text>
+      <x-date name="dob" label="Date of birth"></x-date>
+      <x-select name="gender" label="Gender" options="Select your gender|Male (M)|Female (F)"></x-select>
+      <x-select name="country" label="Country / region" options="Select a country/region|United States|Canada"></x-select>
+      <button type="button" id="create">Create account</button></div>
+      <script>
+        window.state = {};
+        const shadow = (el, html) => { el.attachShadow({ mode: "open" }).innerHTML = html; return el.shadowRoot; };
+        customElements.define("x-text", class extends HTMLElement {
+          connectedCallback() { shadow(this, '<label for="i">' + this.getAttribute("label") + '</label><input id="i" type="text">'); }
+        });
+        customElements.define("x-date", class extends HTMLElement {
+          connectedCallback() { shadow(this, '<label for="d">' + this.getAttribute("label") + '</label><input id="d" type="text" placeholder="mm/dd/yyyy">'); }
+        });
+        customElements.define("x-select", class extends HTMLElement {
+          connectedCallback() {
+            const options = this.getAttribute("options").split("|").map((o, i) => '<option value="' + (i ? o : "") + '">' + o + '</option>').join("");
+            shadow(this, '<label for="s">' + this.getAttribute("label") + '</label><select id="s" required>' + options + '</select>');
+          }
+          get value() { return this.shadowRoot.querySelector("select").value; }
+        });
+        document.querySelectorAll("x-select").forEach((host) => host.addEventListener("input", () => { state[host.getAttribute("name")] = host.value; }));
+        document.querySelector("x-date").addEventListener("keyup", (e) => { state.dob = e.currentTarget.shadowRoot.querySelector("input").value; });
+      </script>`));
+    const reasons: string[] = [];
+    const run = { ...ctx, profile: { ...signupProfile, gender: "male" as const }, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(run, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 }), "final-step");
+    assert.deepEqual(reasons, []);
+    assert.deepEqual(await cdp.evaluate("window.state"), { dob: "01/15/1990", gender: "Male (M)", country: "United States" });
+  });
+
   await check("types an emailed code into one-digit boxes that keep only keys 0 to 9 by their keyCode (Harris Teeter)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = [...document.querySelectorAll('input')].map((b) => b.value).join(''); document.body.innerHTML = '<p>Welcome</p>'">
       <p>We have sent a code to your email. Please enter it below.</p>

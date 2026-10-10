@@ -767,7 +767,7 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
         await cdp.evaluate(`(el => {
           el.focus();
           Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, ${JSON.stringify(answer.text)});
-          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
           el.dispatchEvent(new Event("change", { bubbles: true }));
           el.blur();
         })(${query(sel(field.pqId))})`);

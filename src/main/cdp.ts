@@ -306,7 +306,13 @@ export class Cdp {
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", windowsVirtualKeyCode: 8 });
     if (keyDelayMs) await this.sleep(keyDelayMs);
     if (text && keyByKey) await this.typeKeys(text, keyDelayMs);
-    else if (text) await this.contents.debugger.sendCommand("Input.insertText", { text });
+    else if (text) {
+      await this.contents.debugger.sendCommand("Input.insertText", { text });
+      // Typing ends with a key let go: some pages read the box only then (American Airlines'
+      // date of birth, kept in its form's state from keyup alone).
+      const last = text.slice(-1);
+      await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: last, ...keyCodes(last) });
+    }
     if (blur) await this.evaluate(`(() => { ${visibleQuery(selector)}.blur(); })()`);
   }
 
@@ -364,7 +370,9 @@ export class Cdp {
       el.focus();
       const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
       setter.call(el, option.value);
-      el.dispatchEvent(new Event("input", { bubbles: true }));
+      // Composed, as a person's pick is: a dropdown inside a web component tells its host too
+      // (American Airlines' adc-select, whose page keeps the choice from the host's input event).
+      el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
       el.blur();
       return true;
