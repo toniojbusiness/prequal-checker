@@ -13,6 +13,7 @@ import { explore, parseSteps, type ExplorePage } from "./explore";
 import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { countMessagesFrom, gmailReader, gmailStatus, registerGmailIpc } from "./gmail/gmail";
 import { isDone, SiteLedger } from "./ledger";
+import { watchReplies } from "./siteReplies";
 import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { rememberBounds, savedBounds } from "./window";
@@ -502,8 +503,11 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
     }
   }
 
+  let replies: ReturnType<typeof watchReplies> | null = null;
   try {
     cdp.attach();
+    replies = watchReplies(site.webContents);
+    ctx.replies = (at) => replies!.since(at);
     status("running", `Opening ${adapter.name}`);
     await cdp.goto(adapter.startUrl);
     await handOffIfBlocked(ctx);
@@ -548,6 +552,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
     if (realYoloIds) await reportPage(siteId, profile);
     // Only a queue backs off from a wall (runYolo), and only a site it got stuck on.
     if (mode !== "single" && !wall && ["failed", "stopped", "parked"].includes(result.state) && (await blockPageShowing())) wall = "showed an Access Denied page";
+    replies?.stop();
     cdp.detach();
     limit?.stop();
     activeRun = null;

@@ -1,0 +1,37 @@
+// What a site's replies to its own requests say, from made-up replies.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { describeReplies, replyAddress, replySaid } from "../src/main/siteReplies";
+
+/** [what, body, status, what it says] */
+const SAID: Array<[string, string, number, string]> = [
+  ["a JSON error's message", JSON.stringify({ message: "Invalid phone number" }), 400, "Invalid phone number"],
+  ["GraphQL errors, the data left out", JSON.stringify({ data: { createAccount: null }, errors: [{ message: "Email is already registered", path: ["createAccount"] }] }), 200, "Email is already registered"],
+  ["success: false with a reason", JSON.stringify({ success: false, reason: "reCAPTCHA verification failed" }), 200, "reCAPTCHA verification failed"],
+  ["a status of error", JSON.stringify({ status: "error", errorMessage: "Error saving changes." }), 200, "Error saving changes."],
+  ["nested field errors", JSON.stringify({ fieldErrors: { errors: [{ field: "zip", code: "INVALID_ZIP", description: "Enter a valid ZIP code" }] } }), 422, "INVALID_ZIP; Enter a valid ZIP code"],
+  ["a reply with no failure", JSON.stringify({ success: true, message: "Account created", customerId: "123" }), 200, ""],
+  ["an empty errors list", JSON.stringify({ errors: [], token: "abc" }), 200, ""],
+  ["an error page's title", "<html><head><title>403 Forbidden</title></head><body>...</body></html>", 403, "403 Forbidden"],
+  ["a short plain-text error", "Too many requests, try again later", 429, "Too many requests, try again later"],
+  ["a token-like plain body", "eyJhbGciOiJIUzI1NiJ9.e30.abc", 401, ""],
+  ["a plain body that succeeded", "OK", 200, ""],
+];
+
+for (const [what, body, status, said] of SAID) {
+  test(`reply: ${what}`, () => assert.equal(replySaid(body, status), said));
+}
+
+test("reply address: host and path, no query, long tokens and emails taken out", () => {
+  assert.equal(replyAddress("https://www.example.com/api/v1/register?email=a%40b.com&t=1"), "www.example.com/api/v1/register");
+  assert.equal(replyAddress("https://id.example.com/session/3f2a9c0e-1b2d-4c5e-8f9a-0b1c2d3e4f5a/verify"), "id.example.com/session/<x>/verify");
+  assert.equal(replyAddress("https://www.example.com/users/someone@example.com/exists"), "www.example.com/users/<email>/exists");
+});
+
+test("replies: the failed ones, else everything sent, at most four", () => {
+  const r = (url: string, status: number, said = "") => ({ at: 0, method: "POST", url, status, said });
+  assert.equal(describeReplies([r("a.test/log", 200), r("a.test/register", 400, "Invalid phone")]), `POST a.test/register 400 "Invalid phone"`);
+  assert.equal(describeReplies([r("a.test/register", 200)]), "POST a.test/register 200");
+  assert.equal(describeReplies([]), "");
+  assert.equal(describeReplies([1, 2, 3, 4, 5].map((n) => r(`a.test/${n}`, 200))).split("; ").length, 4);
+});

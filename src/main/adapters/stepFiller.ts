@@ -5,6 +5,7 @@ import { blockerShowing, handOffIfBlocked, isCaptcha, theBlocker, type SiteBlock
 import { nameOf, nextPassword, ruleFromMessage, savedPasswords, withPassword } from "./passwords";
 import { plan, planSignUp, questionText, type Answer, type Control, type FieldInfo, type Matcher, type SiteQuestion } from "./questions";
 import { answerControl, answerOf, findSiteQuestion, type AskedQuestion } from "./siteAnswers";
+import { describeReplies, type SiteReply } from "../siteReplies";
 import type { AdapterContext } from "./types";
 
 export interface StepRules {
@@ -1336,6 +1337,28 @@ async function siteMessage(ctx: AdapterContext, field: PageField, redact: (s: st
   }
 }
 
+/** Wording in a site's reply that turns a form down as a bot: a CAPTCHA or bot score failed. */
+const BOT_REPLY = /\b(re)?captcha\b|\bhcaptcha\b|\bbot (detected|score)\b|\bnot a robot\b|\bverify (that )?you are (a )?human\b|\bsuspicious (activity|request)\b|\bautomated (requests?|traffic)\b/i;
+
+/**
+ * What the site's own requests got back since `at` (AdapterContext.replies), when a click left the
+ * page where it was: the line for the log (describeReplies), what the replies say (their `said`),
+ * and the replies themselves. Profile values are taken out.
+ */
+async function repliesSince(ctx: AdapterContext, at: number, redact: (s: string) => string): Promise<{ line: string; said: string; replies: SiteReply[] }> {
+  const none = { line: "", said: "", replies: [] };
+  if (!ctx.replies) return none;
+  try {
+    const replies = await ctx.replies(at);
+    const email = (s: string) => redact(s).replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "<email>");
+    const said = [...new Set(replies.map((r) => r.said).filter(Boolean))].map(email).join("; ");
+    return { line: email(describeReplies(replies)), said, replies };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    return none;
+  }
+}
+
 /**
  * Whether a question the run couldn't answer gets one more try, on the next scan: the site
  * replaced its box as it was answered (Kohl's re-renders its form as it finishes loading, late
@@ -1766,6 +1789,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       }
       if (!ctx.allowSubmit) return "final-step";
       ctx.log(`Page ${page}: everything is filled, clicking "${create.text}"`);
+      const sentAt = Date.now();
       await clickPastCover(ctx, sel(create.pqId));
       await waitForSettledPage(ctx.cdp, scan.signature, undefined, form);
       // Sites often challenge the click itself (a CAPTCHA or a code), or refuse it with an error.
@@ -1787,11 +1811,21 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         }
       }
       if (after.signature === scan.signature && after.buttons.some((b) => isSubmit(b, after))) {
+        // What the site's own requests got back: the reply to the form says why it stayed (an
+        // invalid field, a failed CAPTCHA), or that nothing failed at all.
+        const answer = await repliesSince(ctx, sentAt, redact);
+        if (answer.line) ctx.log(`Page ${page}: the site answered "${create.text}" with ${answer.line}`);
         // A site can look the email up only once the form is sent (Best Buy's "An account with this
-        // email already exists." over its form).
-        if (saysAccountExists(after.text, EXISTING_ACCOUNT_REPLY)) {
+        // email already exists." over its form), and say so on the page or in its reply.
+        if (saysAccountExists(after.text, EXISTING_ACCOUNT_REPLY) || saysAccountExists(answer.said, EXISTING_ACCOUNT_REPLY)) {
           ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
           return "existing-account";
+        }
+        // A form turned down as a bot's is a bot check, which the user can't fix in the form.
+        if (BOT_REPLY.test(answer.said)) {
+          await handOff(`The site turned "${create.text}" down as a bot check (it answered: "${answer.said}"), so the account wasn't created. Try again later in the panel, then click Continue in the sidebar.`);
+          handedOff = after.signature;
+          continue;
         }
         // A username the site refuses only once it is sent (taken): what the site says about it.
         const refusals: string[] = [];
@@ -1799,7 +1833,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
           const said = await siteMessage(ctx, field, redact);
           if (said) refusals.push(` For "${redact(fieldName(field))}" it says: ${said}${/[.!?]$/.test(said) ? "" : "."}`);
         }
-        await handOff(`The site hasn't created the account yet.${refusals.join("")} Fix anything it highlighted and click "${create.text}" in the panel yourself, then click Continue in the sidebar.`);
+        const said = answer.said ? ` It answered: "${answer.said}"${/[.!?]$/.test(answer.said) ? "" : "."}` : "";
+        await handOff(`The site hasn't created the account yet.${said}${refusals.join("")} Fix anything it highlighted and click "${create.text}" in the panel yourself, then click Continue in the sidebar.`);
       }
       return "submitted";
     }
@@ -1856,19 +1891,28 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       handedOff = scan.signature;
       continue;
     }
+    const sentAt = Date.now();
     await clickPastCover(ctx, sel(advance.pqId));
     movedOn = true;
     if (await waitForSettledPage(ctx.cdp, scan.signature, undefined, form)) {
       await waitForPreviousStepGone(ctx.cdp, scan, undefined, form);
       page++;
     } else {
+      const answer = await repliesSince(ctx, sentAt, redact);
+      if (answer.line) ctx.log(`Page ${page}: the site answered "${advance.text}" with ${answer.line}`);
       // A sign-up form can answer its own Next with "Looks like you already have an account!"
       // and stay put (Urban Outfitters'): the form's buttons still show, so only now does it count.
-      if (rules.signUp && saysAccountExists((await scanPage(ctx.cdp)).text, EXISTING_ACCOUNT_REPLY)) {
+      if (rules.signUp && (saysAccountExists((await scanPage(ctx.cdp)).text, EXISTING_ACCOUNT_REPLY) || saysAccountExists(answer.said, EXISTING_ACCOUNT_REPLY))) {
         ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
         return "existing-account";
       }
-      await handOff(`The site didn't move on.${missing} Fix anything it highlighted, then click Continue in the sidebar.`);
+      if (BOT_REPLY.test(answer.said)) {
+        await handOff(`The site turned "${advance.text}" down as a bot check (it answered: "${answer.said}"). Try again later in the panel, then click Continue in the sidebar.`);
+        handedOff = scan.signature;
+        continue;
+      }
+      const said = answer.said ? ` It answered: "${answer.said}"${/[.!?]$/.test(answer.said) ? "" : "."}` : "";
+      await handOff(`The site didn't move on.${said}${missing} Fix anything it highlighted, then click Continue in the sidebar.`);
       handedOff = scan.signature;
     }
   }

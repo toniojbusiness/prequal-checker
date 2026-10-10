@@ -1,5 +1,6 @@
 import type { PasswordVariant, Profile, SiteQuestionEntry } from "../../shared/types";
 import type { Cdp } from "../cdp";
+import type { SiteReply } from "../siteReplies";
 import type { SavedPassword } from "./passwords";
 import type { AskedQuestion } from "./siteAnswers";
 import type { FillOutcome, PageShape } from "./stepFiller";
@@ -51,6 +52,11 @@ export interface AdapterContext {
    * and with null where the box keeps one the user typed during a hand-off.
    */
   passwordTyped?(variant: PasswordVariant | null): void;
+  /**
+   * The replies to the site's own requests since `at` (ms) that sent something or failed
+   * (SiteReply): what a create or Next button got back when the page stayed put.
+   */
+  replies?(at: number): Promise<SiteReply[]>;
 }
 
 /** The run's side of SignupAdapter.emailed: see AdapterContext.email. */

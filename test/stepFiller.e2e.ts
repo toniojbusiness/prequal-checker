@@ -24,6 +24,7 @@ import { clickLink } from "../src/main/adapters/kit/links";
 import type { AdapterContext } from "../src/main/adapters/types";
 import type { Profile } from "../src/shared/types";
 import { Cdp } from "../src/main/cdp";
+import { watchReplies } from "../src/main/siteReplies";
 import { testProfile } from "./profile";
 
 const RULES: StepRules = {
@@ -1223,6 +1224,56 @@ app.whenReady().then(async () => {
       assert.deepEqual(reasons, []);
     }
   });
+
+  {
+    // The form posts to the site's own API, which turns it down; the page shows nothing about it.
+    const replySession = session.fromPartition("site-replies-e2e");
+    let reply = { status: 400, body: "" };
+    replySession.protocol.handle("https", (request) => new URL(request.url).pathname === "/api/register"
+      ? new Response(reply.body, { status: reply.status, headers: { "content-type": "application/json" } })
+      : new Response(SIGNUP_FORM.replace(
+        'f.addEventListener("submit", () => { window.created++;',
+        'f.addEventListener("submit", () => { window.created++; fetch("/api/register", { method: "POST", body: JSON.stringify({ email: em.value }) }); return;',
+      ), { headers: { "content-type": "text/html; charset=utf-8" } }));
+    const replyWin = new BrowserWindow({ show: false, width: 1000, height: 900, webPreferences: { sandbox: true, contextIsolation: true, session: replySession } });
+    const cases: Array<[string, { status: number; body: string }, string, RegExp | null]> = [
+      ["a field it refuses (Crate & Barrel)", { status: 400, body: JSON.stringify({ errors: [{ field: "phone", message: "Please enter a valid phone number." }], email: testProfile.email }) }, "submitted", /^The site hasn't created the account yet\. It answered: "Please enter a valid phone number\." Fix anything/],
+      ["a failed CAPTCHA (OXO)", { status: 200, body: JSON.stringify({ success: false, message: "reCAPTCHA verification failed" }) }, "parked", /down as a bot check \(it answered: "reCAPTCHA verification failed"\)/],
+      ["an existing account", { status: 409, body: JSON.stringify({ error: "An account with this email address already exists." }) }, "existing-account", null],
+    ];
+    for (const [what, answer, outcome, said] of cases) {
+      await check(`says what the site's reply to the create button said, when the page stays put: ${what}`, async () => {
+        reply = answer;
+        const replyCdp = new Cdp(replyWin.webContents, new AbortController().signal);
+        replyCdp.attach();
+        const watch = watchReplies(replyWin.webContents);
+        try {
+          await replyCdp.goto("https://www.example.test/register");
+          const reasons: string[] = [];
+          const logs: string[] = [];
+          const run: AdapterContext = {
+            ...ctx, cdp: replyCdp, profile: signupProfile, allowSubmit: true, replies: (at) => watch.since(at), log: (line) => void logs.push(line),
+            handOff: async (reason) => {
+              reasons.push(reason);
+              if (/bot check/.test(reason)) throw new Error("parked");
+            },
+          };
+          const got = await fillSteps(run, SIGNUP_RULES).catch((err: Error) => (err.message === "parked" ? "parked" : Promise.reject(err)));
+          assert.equal(got, outcome);
+          if (said) assert.match(reasons[0] ?? "", said);
+          else assert.deepEqual(reasons, []);
+          // The log names the request and what its reply said, never the email it echoes.
+          assert.ok(logs.some((l) => l.includes(`"Create Account" with POST www.example.test/api/register ${answer.status}`)), logs.join(" / "));
+          assert.ok(!logs.join(" ").includes(testProfile.email));
+        } finally {
+          watch.stop();
+          replyCdp.detach();
+        }
+      });
+    }
+    replyWin.destroy();
+    replySession.protocol.unhandle("https");
+  }
 
   await check("hands off a sign-up whose create button the site answers with Access Denied (Dillard's)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
