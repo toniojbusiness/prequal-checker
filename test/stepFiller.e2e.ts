@@ -1436,12 +1436,14 @@ app.whenReady().then(async () => {
     }
   });
 
-  await check("closes a cookie notice, a survey or an email offer over a sign-up's form, then creates the account (Rooms To Go, Norwegian, Bloomingdale's)", async () => {
+  await check("closes a cookie notice, a survey or an email offer over a sign-up's form, then creates the account (Rooms To Go, Venetian, Norwegian, Bloomingdale's)", async () => {
     // The notice and the survey are laid over the button alone, the offer over the whole form.
     const over = `<script>const r = create.getBoundingClientRect(); const c = document.getElementById("cover"); Object.assign(c.style, { position: "fixed", left: "0", right: "0", top: (r.top - 10) + "px", height: (r.height + 20) + "px", background: "#eee" });</script>`;
     for (const cover of [
       // Rooms To Go: a cookie notice with only "OK" and "Cookie Settings".
       `<div id="cover" class="onetrust-banner">We use cookies and similar technologies. <button onclick="this.parentElement.remove()">OK</button> <button>Cookie Settings</button></div>${over}`,
+      // Venetian: TrustArc's cookie bar, declined with its "Required Only".
+      `<div id="cover" class="truste-consent-track">This site uses cookies. <button onclick="window.accepted = true">Accept Cookies</button> <button onclick="this.parentElement.remove()">Required Only</button></div>${over}`,
       // Norwegian: a survey invitation over the form, answered "No".
       `<div id="cover" role="dialog">Will you help us by completing a short survey? <button>YES</button> <button onclick="this.parentElement.remove()">NO</button></div>${over}`,
       // Bloomingdale's: an email offer over the whole form, with an email box of its own.
@@ -1453,6 +1455,7 @@ app.whenReady().then(async () => {
       assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
       assert.deepEqual(reasons, []);
       assert.equal(await cdp.evaluate("window.created"), 1);
+      assert.equal(await cdp.evaluate("!!window.accepted"), false);
     }
   });
 
