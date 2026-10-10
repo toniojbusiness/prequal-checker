@@ -1848,6 +1848,16 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.saved"), "off");
   });
 
+  await check("types a phone number's bare digits into a roomy box that refuses separators (JetBlue, Caesars)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<label for="ph">Phone Number</label><input id="ph" type="tel" maxlength="20" name="phone">
+      <button>Submit</button>
+      <script>ph.addEventListener("blur", () => ph.setAttribute("aria-invalid", String(!/^\\d{10}$/.test(ph.value))));</script>`));
+    const reasons: string[] = [];
+    assert.equal(await fillSteps({ ...ctx, handOff: async (reason: string) => void reasons.push(reason) }, { ...RULES, next: /(?!)/ }), "final-step");
+    assert.deepEqual(reasons, []);
+    assert.deepEqual(await cdp.evaluate("[ph.value, ph.getAttribute('aria-invalid')]"), [testProfile.phone, "false"]);
+  });
+
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`
       <label for="st">State</label><select id="st" name="state" required><option value="">Select one</option></select>

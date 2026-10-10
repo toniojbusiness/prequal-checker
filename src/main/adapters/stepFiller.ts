@@ -775,9 +775,12 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       // (Home Depot's SSN allows 11, for 123-45-6789): bare digits there aren't done. Only for
       // numbers that have a separated form: Bank of America's ZIP allows 10 for ZIP+4,
       // Synchrony's income box 7 digits. Unless the separators typed are dropped too: Kohl's
-      // mobile box allows 14 and keeps only the digits of "(555) 555-5555".
+      // mobile box allows 14 and keeps only the digits of "(555) 555-5555". Not a phone number's 10
+      // digits: phone boxes with room to spare take the bare digits, and some refuse any other form
+      // (JetBlue's "Use only numbers 0-9", Caesars' "not more than 12 digits"); one that wants
+      // separators puts them in itself as the digits are typed, or flags the bare digits.
       const maxLength = await cdp.evaluate<number>(`${query(sel(field.pqId))}?.maxLength ?? -1`);
-      const wantsSeparators = /^\d+$/.test(answer.text) && !!FORMATS[answer.text.length] && maxLength > answer.text.length;
+      const wantsSeparators = /^\d+$/.test(answer.text) && answer.text.length !== 10 && !!FORMATS[answer.text.length] && maxLength > answer.text.length;
       let shown = "";
       for (const attempt of attempts) {
         await cdp.fill(sel(field.pqId), attempt.text, { keyByKey: attempt.keyByKey, keyDelayMs: attempt.keyDelayMs });
