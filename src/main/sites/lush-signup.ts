@@ -15,8 +15,9 @@ import { enterEmail } from "../adapters/kit/emailFirst";
  * account. The newsletter box shows only on links from a Lush campaign. Cloudflare can check the
  * visitor on www.lush.com before it sends them on ("Performing security verification"); that goes
  * to the user.
- * Seen in a real run: past the emailed code the "Set password" page's button reads "Update
- * password".
+ * Seen in real runs: past the emailed code the "Set password" page's button reads "Update
+ * password", and an email that began signing up before goes from the first Next straight to the
+ * code.
  */
 export default {
   kind: "signup",
@@ -32,7 +33,9 @@ export default {
     const email = await enterEmail(ctx, {
       email: 'input[name="email"]',
       button: /^next$/i,
-      newEmail: /\bby signing up you agree\b/i,
+      // Or straight to its code ("Check your email", "A code was sent to ..."), as an email that
+      // began signing up before gets.
+      newEmail: /\bby signing up you agree\b|\ba code was sent to\b/i,
       knownEmail: /\bforgot your password\b/i,
     });
     if (email === "existing-account") return email;
