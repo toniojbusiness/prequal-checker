@@ -101,6 +101,21 @@ export function replyAddress(url: string): string {
   }
 }
 
+/**
+ * Where a run left the page, as the log keeps it: the address without its fragment, a query
+ * value kept only when it is a plain word ("registration=true", "messageType=NewAccount"), any
+ * other (a member number, a name, a token) taken out.
+ */
+export function pageAddress(url: string): string {
+  try {
+    const u = new URL(url);
+    const query = [...u.searchParams].map(([k, v]) => `${k}=${/^[A-Za-z_-]{1,24}$/.test(v) ? v : "<x>"}`).join("&");
+    return `${u.origin}${u.pathname}${query ? `?${query}` : ""}`.replace(/[\w.+-]+(@|%40)[\w-]+(\.[\w-]+)+/g, "<email>");
+  } catch {
+    return "";
+  }
+}
+
 interface Pending {
   method: string;
   url: string;

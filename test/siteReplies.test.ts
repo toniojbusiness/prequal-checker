@@ -1,7 +1,7 @@
 // What a site's replies to its own requests say, from made-up replies.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describeReplies, replyAddress, replyKeys, replySaid } from "../src/main/siteReplies";
+import { describeReplies, pageAddress, replyAddress, replyKeys, replySaid } from "../src/main/siteReplies";
 
 /** [what, body, status, what it says] */
 const SAID: Array<[string, string, number, string]> = [
@@ -51,4 +51,11 @@ test("reply keys: a JSON object's field names, two levels down, never its values
   assert.deepEqual(replyKeys("<html>"), []);
   const r = { at: 0, method: "POST", url: "a.test/signup", status: 200, said: "", keys: ["result{valid}"] };
   assert.equal(describeReplies([r]), "POST a.test/signup 200 {result{valid}}");
+});
+
+test("page address: plain-word query values kept, a member number, a name or a token taken out", () => {
+  assert.equal(pageAddress("https://www.example.com/web/welcome?firstName=Zelinda%20%20&memberNumber=R9X2K41&registration=true#top"), "https://www.example.com/web/welcome?firstName=<x>&memberNumber=<x>&registration=true");
+  assert.equal(pageAddress("https://www.example.com/account/?messageType=NewAccount"), "https://www.example.com/account/?messageType=NewAccount");
+  assert.equal(pageAddress("https://www.example.com/a/z@example.com/b"), "https://www.example.com/a/<email>/b");
+  assert.equal(pageAddress("not a url"), "");
 });

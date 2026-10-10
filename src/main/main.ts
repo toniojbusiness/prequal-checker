@@ -13,7 +13,7 @@ import { explore, parseSteps, type ExplorePage } from "./explore";
 import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { countMessagesFrom, gmailReader, gmailStatus, registerGmailIpc } from "./gmail/gmail";
 import { isDone, SiteLedger } from "./ledger";
-import { watchReplies } from "./siteReplies";
+import { pageAddress, watchReplies } from "./siteReplies";
 import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { rememberBounds, savedBounds } from "./window";
@@ -595,7 +595,7 @@ function profileView(profile: Profile): ProfileView {
  */
 async function reportPage(siteId: string, profile: Profile): Promise<void> {
   const say = (line: string) => console.log(`RUN ${siteId} ${redactReason(profile, line)}`);
-  say(`PAGE ${site.webContents.getURL()} | ${site.webContents.getTitle()}`);
+  say(`PAGE ${pageAddress(site.webContents.getURL())} | ${site.webContents.getTitle()}`);
   // Read from the page itself: a run parked or stopped has aborted its cdp.
   const read = (site.webContents.executeJavaScript(SITE_COMPLAINTS) as Promise<unknown>).catch((err) => `unavailable (${err})`);
   const complaints = await Promise.race([read, new Promise((resolve) => setTimeout(() => resolve("unavailable (no answer in 5 s)"), 5000))]);
