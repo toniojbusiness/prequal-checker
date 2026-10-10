@@ -60,6 +60,12 @@ export default {
       }
       ctx.log("Declined Levi's offer to set up a passkey");
       await cdp.waitUntil(`!location.pathname.startsWith("/u/signup/passkeys")`, 15_000, "the step after the passkey offer");
+      // The new account, signed in, back on the shop, as seen in a real run: there is nothing left.
+      await cdp.sleep(3000);
+      if (await cdp.evaluate<boolean>(`location.host === "www.levi.com"`)) {
+        ctx.log("Levi's opened its shop, signed in to the new account");
+        return "submitted";
+      }
     }
     // A known email ends up on Auth0's sign-in pages instead, which are never filled.
     if (await cdp.evaluate<boolean>(`location.pathname.startsWith("/u/login")`)) {
