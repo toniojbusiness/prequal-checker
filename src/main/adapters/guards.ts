@@ -1,5 +1,6 @@
 import { DEEP, type Cdp } from "../cdp";
 import { enterEmailedCode, isEmailedCode } from "./emailed";
+import type { FillOutcome } from "./stepFiller";
 import type { Adapter, AdapterContext } from "./types";
 
 /** Waits for the soft-pull disclosure; sites often render their content a moment after loading. */
@@ -228,4 +229,42 @@ export function parkedReason(reason: string): string {
   }
   if (kept && !/[.!?]$/.test(kept)) kept += ".";
   return `${kept} Run it again to get back to this step.`.trim();
+}
+
+/**
+ * Page-side: whether the page shows a visitor signed in: a visible "Sign out" or "Log out" link or
+ * button, or a greeting of the profile's first name ("Hi, Alex"). Where a sign-up's start page
+ * leads a signed-in browser elsewhere, this is what tells.
+ */
+const SIGNED_IN = (firstName: string) => `(() => {
+  ${DEEP}
+  const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+  const said = el => (el.innerText || el.getAttribute("aria-label") || el.title || "").trim().replace(/\\s+/g, " ");
+  if (deepAll("a, button, [role=button], [role=menuitem]").some(el => shown(el) && /^(sign|log) ?out$/i.test(said(el)))) return true;
+  const greeting = ${JSON.stringify(greetingOf(firstName))};
+  return !!greeting && new RegExp(greeting, "i").test(document.body?.innerText ?? "");
+})()`;
+
+/** A pattern for a page greeting the user by their first name ("Hi, Alex"), or "" without one. */
+function greetingOf(firstName: string): string {
+  return firstName ? `\\b(hi|hello|hey|welcome( back)?),? ${firstName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b` : "";
+}
+
+/**
+ * Runs a sign-up's `fill`, and where it fails because the page it expected never came (a link or
+ * button not found, a form not shown) while the panel shows the user signed in, counts that as
+ * an existing account: a browser signed in to the site is sent past its sign-up pages (Dell's
+ * home page then has no "Create Account", Grailed's sign-up page opens the site). Other failures,
+ * and every failure on a page not signed in, stand.
+ */
+export async function fillOrSignedIn(adapter: Adapter, ctx: AdapterContext): Promise<FillOutcome> {
+  try {
+    return await adapter.fill(ctx);
+  } catch (err) {
+    if (adapter.kind !== "signup" || !(err instanceof Error) || !/^(Couldn't find the |Timed out waiting for )/.test(err.message)) throw err;
+    const signedIn = await ctx.cdp.evaluate<boolean>(SIGNED_IN(ctx.profile.firstName)).catch(() => false);
+    if (!signedIn) throw err;
+    ctx.log("The site shows you signed in already, so there is an account and nothing to create");
+    return "existing-account";
+  }
 }

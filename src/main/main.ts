@@ -6,7 +6,7 @@ import path from "node:path";
 import { NEEDS, needOf, needsYou, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { adapters, findAdapter, isAllowedUrl } from "./adapters";
 import { followEmailedLink, LINK_OPENED } from "./adapters/emailed";
-import { handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
+import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import type { Adapter, AdapterContext } from "./adapters/types";
 import { Cdp, DEEP } from "./cdp";
 import { explore, parseSteps, type ExplorePage } from "./explore";
@@ -513,7 +513,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
     await handOffIfBlocked(ctx);
     arrived = true;
     await requireSoftPullDisclosure(cdp, adapter);
-    const outcome = await adapter.fill(ctx);
+    const outcome = await fillOrSignedIn(adapter, ctx);
     signal.throwIfAborted();
     // The panel moves on to the next site, so the user sees a prequalification's end first.
     const review = mode === "pass" && adapter.kind !== "signup" ? PASS_REVIEW[outcome] : undefined;

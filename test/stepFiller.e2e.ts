@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import bankOfAmerica from "../src/main/sites/bank-of-america";
-import { handOffIfBlocked, requireSoftPullDisclosure } from "../src/main/adapters/guards";
+import { fillOrSignedIn, handOffIfBlocked, requireSoftPullDisclosure } from "../src/main/adapters/guards";
 import citi from "../src/main/sites/citi";
 import chase from "../src/main/sites/chase";
 import homeDepot from "../src/main/sites/home-depot";
@@ -1815,6 +1815,15 @@ app.whenReady().then(async () => {
     assert.deepEqual(reasons, [`The site didn't move on from its email step. It says: "Oops! Looks like something went wrong. Please refresh the page and try again." Go on to its create-account form in the panel, then click Continue in the sidebar.`]);
     // Typed a key at a time.
     assert.equal(await cdp.evaluate("window.keys"), signupProfile.email.length);
+  });
+
+  await check("counts a sign-up whose start page shows the user signed in, with no way to its form, as an existing account (Dell, Grailed)", async () => {
+    const site = { kind: "signup" as const, id: "x-signup", name: "X", startUrl: "https://x.test/", allowedDomains: ["x.test"], fill: async (run: AdapterContext) => { await clickLink(run.cdp, /^create account$/i, 1500); return "submitted" as const; } };
+    for (const [page, signedIn] of [[`<p>Hi, ${testProfile.firstName}</p><a href="#">Orders</a>`, true], [`<a href="#">My account</a><button>Sign Out</button>`, true], [`<a href="#">Sign in</a>`, false]] as const) {
+      await cdp.goto("data:text/html," + encodeURIComponent(page));
+      if (signedIn) assert.equal(await fillOrSignedIn(site, ctx), "existing-account", page);
+      else await assert.rejects(fillOrSignedIn(site, ctx), /Couldn't find the/, page);
+    }
   });
 
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {
