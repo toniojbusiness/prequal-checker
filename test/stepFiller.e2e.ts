@@ -1332,7 +1332,7 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.created"), 1);
   });
 
-  await check("closes a banner or pop-up covering the form or its create button, then creates the account (Calphalon, Aeropostale, Bloomingdale's)", async () => {
+  await check("closes a banner covering a sign-up's create button, then creates the account (Calphalon, Aeropostale)", async () => {
     // A cookie banner fixed over the bottom of the window, where the button is, with a cross that
     // closes it beside "Manage Preferences"; and a spin-the-wheel offer over the page.
     // Each is laid over the button alone, so the rest of the form fills as usual.
@@ -1340,6 +1340,24 @@ app.whenReady().then(async () => {
     for (const cover of [
       `<div id="cover" class="cookie-banner">We use cookies. <button>Manage Preferences</button> <button aria-label="Close" onclick="this.parentElement.remove()">\u00d7</button></div>${over}`,
       `<div id="cover" class="spin-wheel-popup"><button>SPIN</button> <span class="modal-close" role="button" style="display:inline-block;width:24px;height:24px" onclick="this.parentElement.remove()"></span></div>${over}`,
+    ]) {
+      await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace("</form>", `</form>${cover}`)));
+      const reasons: string[] = [];
+      const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+      assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+      assert.deepEqual(reasons, []);
+      assert.equal(await cdp.evaluate("window.created"), 1);
+    }
+  });
+
+  await check("closes a cookie notice, a survey or an email offer over a sign-up's form, then creates the account (Rooms To Go, Norwegian, Bloomingdale's)", async () => {
+    // The notice and the survey are laid over the button alone, the offer over the whole form.
+    const over = `<script>const r = create.getBoundingClientRect(); const c = document.getElementById("cover"); Object.assign(c.style, { position: "fixed", left: "0", right: "0", top: (r.top - 10) + "px", height: (r.height + 20) + "px", background: "#eee" });</script>`;
+    for (const cover of [
+      // Rooms To Go: a cookie notice with only "OK" and "Cookie Settings".
+      `<div id="cover" class="onetrust-banner">We use cookies and similar technologies. <button onclick="this.parentElement.remove()">OK</button> <button>Cookie Settings</button></div>${over}`,
+      // Norwegian: a survey invitation over the form, answered "No".
+      `<div id="cover" role="dialog">Will you help us by completing a short survey? <button>YES</button> <button onclick="this.parentElement.remove()">NO</button></div>${over}`,
       // Bloomingdale's: an email offer over the whole form, with an email box of its own.
       `<div role="dialog" style="position:fixed;inset:0;background:#fff"><button aria-label="Close" onclick="this.parentElement.remove()">X</button><p>Get 15% off when you sign up for emails.</p><input type="email" placeholder="Enter email address here"><button>Subscribe now</button></div>`,
     ]) {

@@ -542,9 +542,15 @@ const COVER_CLOSE = (selector: string) => `(() => {
     // boxes): an offer asks for an email at most.
     const boxes = deepAll("input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea", cover).filter(b => b.getClientRects().length > 0);
     if (boxes.length > 1 || boxes.some(b => b.type === "password")) return null;
-    return deepAll("button, a, [role=button], [aria-label], [class*=close i]", cover)
-      .filter(c => c.getClientRects().length > 0)
-      .find(c => { const w = words(c); return /^(close|dismiss|no,? thanks|x|×|✕|✖)$|\\bclose\\b|\\bdismiss\\b/i.test(w) && !/accept|agree|allow|sign ?up|subscribe|spin|submit/i.test(c.innerText || ""); });
+    const controls = deepAll("button, a, [role=button], [aria-label], [class*=close i]", cover).filter(c => c.getClientRects().length > 0);
+    const closer = controls.find(c => { const w = words(c); return /^(close|dismiss|no|no,? thanks|not now|maybe later|skip|x|×|✕|✖)$|\\bclose\\b|\\bdismiss\\b/i.test(w) && !/accept|agree|allow|sign ?up|subscribe|spin|submit/i.test(c.innerText || ""); });
+    if (closer) return closer;
+    // A cookie notice with no way to close it but its answer (Rooms To Go's "OK" and "Cookie
+    // Settings"): declined where it offers that, else acknowledged, as using the site agrees to it.
+    if (!/cookie/i.test(cover.innerText || "")) return null;
+    const said = c => (c.innerText || c.value || "").trim();
+    return controls.find(c => /^(reject|decline)( all)?( cookies)?$|^(only )?(necessary|essential)( cookies)?( only)?$/i.test(said(c)))
+      ?? controls.find(c => /^(ok|okay|got it|i understand|understood|continue)$/i.test(said(c)));
   };
   for (const el of deepAll(${JSON.stringify(selector)}).filter(e => e.getClientRects().length > 0)) {
     const closer = closerOf(el);
