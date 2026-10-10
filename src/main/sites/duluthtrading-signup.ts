@@ -16,7 +16,8 @@ export default {
   startUrl: "https://www.duluthtrading.com/register",
   allowedDomains: ["duluthtrading.com"],
   async fill(ctx) {
-    const form = 'form:has(input[name="registration-email-field"])';
+    // By its test id and the email box's id: the boxes lost their names in October 2026.
+    const form = 'form[data-testid="registration-form"], form:has(#registration-email-field), form:has(input[name="registration-email-field"])';
     await ctx.cdp.waitFor(form, 30_000);
     await declineCookies(ctx.cdp, { oneTrust: true });
     // One page, so there is never a button to advance with.
