@@ -1873,6 +1873,15 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("document.querySelector('[name=title]').value"), "Mr.");
   });
 
+  await check("fills a form beside a cookie bar that calls itself modal (Raymour & Flanigan)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM + `<div id="onetrust-banner-sdk" aria-modal="true" role="dialog" style="position:fixed;left:0;right:0;bottom:0;height:120px;background:#eee">We use cookies. <button>Accept All Cookies</button> <button>Cookies Settings</button></div>`));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.created"), 1);
+  });
+
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`
       <label for="st">State</label><select id="st" name="state" required><option value="">Select one</option></select>

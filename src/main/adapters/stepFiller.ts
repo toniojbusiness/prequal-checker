@@ -305,8 +305,12 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
   // parked off screen: H&M's cookie settings panel waits beside the page until it slides in. Nor
   // a button marked aria-modal, which only dialogs can be (Sally Beauty's newsletter teaser).
   const onScreen = r => r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+  // Nor a cookie banner that calls itself modal but holds no box to fill (OneTrust's bar along the
+  // bottom of Raymour & Flanigan's page): the form beside it is the user's to reach.
+  const consentBar = el => /onetrust|cookie|consent|truste|osano|didomi|cookiebot|usercentrics/i.test(el.id + " " + (typeof el.className === "string" ? el.className : ""))
+    && !deepAll("input:not([type=checkbox]):not([type=radio]):not([type=hidden]), select, textarea", el).some(shown);
   const modal = deepAll("dialog, [aria-modal=true]")
-    .filter(el => (el.matches(":modal") || el.getAttribute("aria-modal") === "true") && shown(el)
+    .filter(el => (el.matches(":modal") || el.getAttribute("aria-modal") === "true") && shown(el) && !consentBar(el)
       && !/^(button|link)$/.test(el.getAttribute("role") || "")
       && !el.closest("[aria-hidden=true]") && onScreen(el.getBoundingClientRect())
       && el.getBoundingClientRect().width >= 50 && el.getBoundingClientRect().height >= 50
@@ -449,7 +453,7 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
   // with an account.") are what tell.
   const isModal = el => el.matches(":modal") || el.getAttribute("aria-modal") === "true";
   const dialog = deepAll('dialog[open], [role=dialog], [aria-modal=true]')
-    .filter(el => shown(el) && onScreen(el.getBoundingClientRect()) && (isModal(el) || fieldEls.every(f => deepContains(el, f))))
+    .filter(el => shown(el) && !consentBar(el) && onScreen(el.getBoundingClientRect()) && (isModal(el) || fieldEls.every(f => deepContains(el, f))))
     .at(-1);
   // No body yet while a navigation is replacing the page (U.S. Bank's card page opening its application).
   const text = dialog ? dialog.innerText : document.body?.innerText ?? "";
