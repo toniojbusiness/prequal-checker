@@ -174,6 +174,9 @@ function createWindow(): void {
   };
   contents.on("will-navigate", guard);
   contents.on("will-redirect", guard);
+  // A page asking "Leave site?" as it is left (Truist's application) would keep the next site
+  // from opening: the panel leaves it, as a run moves on only once it is done with the page.
+  contents.on("will-prevent-unload", (event) => event.preventDefault());
   // The page takes the keyboard once it shows; the sidebar's shortcuts still work from it.
   contents.on("before-input-event", (event, input) => {
     if (input.type !== "keyDown" || !(process.platform === "darwin" ? input.meta : input.control)) return;
