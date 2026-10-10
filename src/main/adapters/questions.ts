@@ -531,7 +531,9 @@ export const QUESTIONS: Question[] = [
   {
     id: "birthDay",
     // Holland America's day box says only "Birth Date", but its placeholder (last in the haystack) is "DD".
-    ask: [/bday-day/, /\bbirth(day|date)? day\b/, /\bday of birth\b/, /^(day|dd)\b.*\b(birth|dob)/, /\b(birth|dob)[ _-]day\b/, /\bdob_?day\b/, /^day\s*(\||$).*birth/, /birth(day|[\s_]?date)?[\s_\-[\]]+day\b/, /\b(birth|dob).*\| dd$/],
+    // Not a box asking for the whole date, whatever its autocomplete says (Six Flags' "Birthday*",
+    // MM/DD/YYYY, marked "bday-day").
+    ask: [/^(?!.*\bmm ?\/ ?dd ?\/ ?yy(yy)?\b).*bday-day/, /\bbirth(day|date)? day\b/, /\bday of birth\b/, /^(day|dd)\b.*\b(birth|dob)/, /\b(birth|dob)[ _-]day\b/, /\bdob_?day\b/, /^day\s*(\||$).*birth/, /birth(day|[\s_]?date)?[\s_\-[\]]+day\b/, /\b(birth|dob).*\| dd$/],
     controls: TEXT_OR_CHOICE,
     answer: (p, f) => {
       const day = Number(p.dateOfBirth.slice(8, 10));

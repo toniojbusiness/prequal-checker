@@ -126,6 +126,8 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["oneTimeCode", field("text", "Enter the verification code")],
   ["oneTimeCode", field("text", "One-time passcode")],
   ["oneTimeCode", field("text", "Digit 2 of 6")],
+  // Six Flags marks its whole-date box "bday-day".
+  ["dateOfBirth", { ...field("text", "Birthday*"), haystack: "birthday* | dateofbirth | dateofbirth | bday-day | mm/dd/yyyy" }],
   ["accountPassword", { ...field("text", "Password", "", "password"), haystack: "password | password" }],
   ["accountPassword", field("text", "Create a password")],
 
