@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:http";
 import path from "node:path";
 import type { GmailStatus } from "../../shared/types";
 import { isAllowedUrl } from "../adapters";
-import type { EmailReader, SignupAdapter } from "../adapters/types";
+import type { Adapter, EmailReader } from "../adapters/types";
 import { emailText, extractCode, extractLink, fromSender, header, searchQuery, type GmailMessage } from "./extract";
 
 /**
@@ -268,7 +268,7 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
  * since the run started, or the last 3 minutes if that is later, checking each one's sender and
  * time again; reads the newest that holds a code (or link) first, and never one already used.
  */
-export function gmailReader(adapter: SignupAdapter, run: { signal: AbortSignal; startedAt: number; log(message: string): void }): EmailReader | undefined {
+export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; startedAt: number; log(message: string): void }): EmailReader | undefined {
   const declared = adapter.emailed;
   if (!declared) return undefined;
   const used = new Set<string>();

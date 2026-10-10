@@ -32,9 +32,9 @@ export interface AdapterContext {
   /** From the adapter's `captchaAtSubmit`: a CAPTCHA on the page is the user's, done with the submit. */
   captchaAtSubmit?: boolean;
   /**
-   * Reads what the site emails (SignupAdapter.emailed) from the user's Gmail. Set for a sign-up
-   * that declares it, outside test runs, whether or not Gmail is connected: an emailed-code step
-   * then asks it before handing the code to the user.
+   * Reads what the site emails (SignupAdapter.emailed, PrequalAdapter.emailed) from the user's
+   * Gmail. Set for a site that declares it, outside test runs, whether or not Gmail is connected:
+   * an emailed-code step then asks it before handing the code to the user.
    */
   email?: EmailReader;
   /**
@@ -129,6 +129,11 @@ export interface PrequalAdapter extends BaseAdapter {
    * the form rather than handing the page over first.
    */
   captchaAtSubmit?: boolean;
+  /**
+   * A code the site emails to sign in to the account its prequalification needs (Carvana's "We've
+   * sent a code to your email"), for Gmail to type as for a sign-up (EmailedCode). Never in a test run.
+   */
+  emailed?: EmailedCode;
   /** Fills the form and stops on the final review step. Must never submit. */
   fill(ctx: AdapterContext): Promise<FillOutcome>;
 }
