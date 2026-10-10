@@ -20,12 +20,12 @@ export async function clickLink(cdp: Cdp, text: RegExp, timeoutMs = 15_000): Pro
     const id = await cdp.evaluate<string | null>(find);
     if (id) {
       try {
-        await clickPastCovers(cdp, `[data-pq-id="${id}"]`);
+        await clickPastCovers(cdp, `[data-pq-id="${id}"]`, 2000);
         return;
       } catch (err) {
         // The page drew the link anew as it was about to be clicked (Norwegian Cruise Line's menu,
         // as its page finishes loading): found again and clicked, while there is time.
-        if (!(err instanceof Error && /^Nothing to click for/.test(err.message)) || Date.now() > deadline) throw err;
+        if (!(err instanceof Error && /^(Nothing to click for|Timed out waiting for "\[data-pq-id)/.test(err.message)) || Date.now() > deadline) throw err;
       }
     }
     await cdp.sleep(300);

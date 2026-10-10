@@ -599,9 +599,9 @@ async function closeCover(ctx: AdapterContext, form?: string, keep: readonly Reg
  * Next and create buttons, and the links and buttons sites click to reach their forms (Samsung's,
  * Sally Beauty's, Rooms To Go's, under a cookie banner or an offer).
  */
-export async function clickPastCovers(cdp: Cdp, selector: string): Promise<boolean> {
+export async function clickPastCovers(cdp: Cdp, selector: string, timeoutMs?: number): Promise<boolean> {
   try {
-    await cdp.click(selector);
+    await cdp.click(selector, timeoutMs);
     return false;
   } catch (err) {
     if (!(err instanceof Error && /off screen or covered/.test(err.message))) throw err;
@@ -1224,11 +1224,11 @@ export async function clickButton(cdp: Cdp, text: RegExp, timeoutMs = 15_000): P
     const button = (await scanPage(cdp)).buttons.find((b) => !b.disabled && text.test(b.text));
     if (button) {
       try {
-        await clickPastCovers(cdp, sel(button.pqId));
+        await clickPastCovers(cdp, sel(button.pqId), 2000);
         return;
       } catch (err) {
         // Drawn anew as it was about to be clicked: found again, while there is time (see clickLink).
-        if (!(err instanceof Error && /^Nothing to click for/.test(err.message)) || Date.now() > deadline) throw err;
+        if (!(err instanceof Error && /^(Nothing to click for|Timed out waiting for "\[data-pq-id)/.test(err.message)) || Date.now() > deadline) throw err;
       }
     }
     await cdp.sleep(300);
