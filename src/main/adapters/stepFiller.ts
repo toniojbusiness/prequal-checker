@@ -1377,8 +1377,21 @@ async function newAlerts(ctx: AdapterContext, before: readonly string[], redact:
   }
 }
 
+/**
+ * Why a click since `at` left the page where it was, for kit helpers that click on their own
+ * (enterEmail): what the page newly announces since `alertsBefore` (alertsNow), what the site's
+ * replies say, and a bot manager's refusal among them; the replies' line goes to the log.
+ */
+export async function whyItStayed(ctx: AdapterContext, at: number, alertsBefore: readonly string[], what: string): Promise<{ said: string; blocked: string }> {
+  const redact = redactor(ctx.profile);
+  const answer = await repliesSince(ctx, at, redact);
+  if (answer.line) ctx.log(`The site answered "${what}" with ${answer.line}`);
+  const alert = await newAlerts(ctx, alertsBefore, redact);
+  return { said: alert || answer.said, blocked: answer.blocked };
+}
+
 /** The alerts showing now (ALERTS), to tell what a click adds. */
-function alertsNow(ctx: AdapterContext): Promise<string[]> {
+export function alertsNow(ctx: AdapterContext): Promise<string[]> {
   return ctx.cdp.evaluate<string[]>(ALERTS).catch((err) => {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     return [];

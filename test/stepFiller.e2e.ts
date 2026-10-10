@@ -22,6 +22,7 @@ import usBank from "../src/main/sites/us-bank";
 import wellsFargo from "../src/main/sites/wells-fargo";
 import { clickButton, fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
 import { clickLink } from "../src/main/adapters/kit/links";
+import { enterEmail } from "../src/main/adapters/kit/emailFirst";
 import type { AdapterContext } from "../src/main/adapters/types";
 import type { Profile } from "../src/shared/types";
 import { Cdp } from "../src/main/cdp";
@@ -1800,6 +1801,20 @@ app.whenReady().then(async () => {
     const reasons: string[] = [];
     await fillSteps({ ...ctx, handOff: async (reason: string) => { reasons.push(reason); throw new Error("parked"); } }, RULES).catch((err: Error) => { if (err.message !== "parked") throw err; });
     assert.deepEqual(reasons, [`The site didn't move on. It says: "At this time, we can only open an account for residents who live in a state where Example Bank has branches." Fix anything it highlighted, then click Continue in the sidebar.`]);
+  });
+
+  await check("says what an email-first page announces when its Continue doesn't move on (Lululemon)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<h1>Sign in or create an account</h1><div role="alert" id="al"></div>
+      <label for="em">Email address</label><input id="em" name="username" type="email" oninput="window.keys = (window.keys || 0) + 1">
+      <button onclick="al.textContent = 'Oops! Looks like something went wrong. Please refresh the page and try again.'">Continue</button>`));
+    const reasons: string[] = [];
+    const got = await enterEmail({ ...ctx, profile: signupProfile, handOff: async (reason: string) => void reasons.push(reason) }, {
+      email: 'input[name="username"]', button: /^continue$/i, newEmail: /become a member/i, knownEmail: /enter your password/i,
+    }, 3000);
+    assert.equal(got, "new");
+    assert.deepEqual(reasons, [`The site didn't move on from its email step. It says: "Oops! Looks like something went wrong. Please refresh the page and try again." Go on to its create-account form in the panel, then click Continue in the sidebar.`]);
+    // Typed a key at a time.
+    assert.equal(await cdp.evaluate("window.keys"), signupProfile.email.length);
   });
 
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {

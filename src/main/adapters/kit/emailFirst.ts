@@ -1,6 +1,6 @@
 import { DEEP } from "../../cdp";
 import { handOffIfBlocked } from "../guards";
-import { clickButton } from "../stepFiller";
+import { alertsNow, clickButton, whyItStayed } from "../stepFiller";
 import type { AdapterContext } from "../types";
 
 export interface EmailFirstPage {
@@ -23,7 +23,11 @@ export interface EmailFirstPage {
 export async function enterEmail(ctx: AdapterContext, page: EmailFirstPage, timeoutMs = 30_000): Promise<"new" | "existing-account"> {
   const { cdp } = ctx;
   await cdp.waitFor(page.email, timeoutMs);
-  await cdp.fill(page.email, ctx.profile.email);
+  // Key by key, as sites check the address as it is typed before they take the button.
+  await cdp.fill(page.email, ctx.profile.email, { keyByKey: true });
+  await cdp.sleep(1000);
+  const sentAt = Date.now();
+  const alertsBefore = await alertsNow(ctx);
   await clickButton(cdp, page.button);
   const text = `(() => { ${DEEP} return document.body?.innerText ?? ""; })()`;
   const deadline = Date.now() + timeoutMs;
@@ -33,7 +37,14 @@ export async function enterEmail(ctx: AdapterContext, page: EmailFirstPage, time
     if (page.newEmail.test(shown)) return "new";
     if (page.knownEmail.test(shown)) return "existing-account";
     if (Date.now() > deadline) {
-      await ctx.handOff("The site didn't move on from its email step. Go on to its create-account form in the panel, then click Continue in the sidebar.");
+      // What the site said about it, if anything: an error on the page, its reply, or its bot check.
+      const why = await whyItStayed(ctx, sentAt, alertsBefore, page.button.source);
+      if (why.blocked) {
+        await ctx.handOff(`The site turned its email step down as a bot check (it answered: "${why.blocked}"). Try again later in the panel, then click Continue in the sidebar.`);
+        return "new";
+      }
+      const said = why.said ? ` It says: "${why.said}"` : "";
+      await ctx.handOff(`The site didn't move on from its email step.${said} Go on to its create-account form in the panel, then click Continue in the sidebar.`);
       return "new";
     }
     await cdp.sleep(500);
