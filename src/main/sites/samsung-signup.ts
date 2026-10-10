@@ -28,7 +28,8 @@ const QUESTIONS: SiteQuestion[] = [
  * Samsung account": email, password twice, first and last name, date of birth (a month list,
  * day and year boxes) and ZIP code, all required, ending in "Next". "Next" is the create button:
  * it sends the details and opens the email check ("Verify your account"), where the site emails
- * a code, handed to the user, and may then ask to verify a phone number by text or call. A test
+ * a code, which Gmail types (see SignupAdapter.emailed), and may then ask to verify a phone number
+ * by text or call, which goes to the user. A test
  * run stops on "Next", before any code is sent. The two forms carry reCAPTCHA Enterprise's
  * invisible badge, which can turn into a checkbox the user ticks (captchaAtSubmit). Mapped with
  * --explore up to "Create your Samsung account" (reached by its address, without ticking the
@@ -41,6 +42,8 @@ export default {
   name: "Samsung",
   startUrl: "https://www.samsung.com/us/",
   allowedDomains: ["samsung.com"],
+  // Its account emails come from samsung-mail.com (the code of a real run's "Verify your account").
+  emailed: { from: ["samsung-mail.com"] },
   captchaAtSubmit: true,
   async fill(ctx) {
     const { cdp } = ctx;
@@ -55,7 +58,10 @@ export default {
       createPage: /\/iam\/sign-up\/informations\b/,
       questions: QUESTIONS,
       existingAccount: /\bthat email address is already registered\b/i,
-      blockers: [{ text: /\bverify your (account|phone)\b/i, what: "the code it sent you" }],
+      blockers: [
+        { text: /\bverify your account\b/i, what: "the code Samsung emailed you", emailed: true },
+        { text: /\bverify your phone\b/i, what: "the code it texted you" },
+      ],
       maxSteps: 4,
     });
   },
