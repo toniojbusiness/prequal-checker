@@ -1,3 +1,4 @@
+import { QUESTIONS, type FieldInfo } from "../adapters/questions";
 import { clickButton, fillSteps, scanPage } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import { declineCookies } from "../adapters/kit/cookieBanner";
@@ -55,7 +56,7 @@ export default {
     await cdp.waitFor("#accountSetupFirstName", 15_000);
     // The form's boxes carry no labels the filler can read: the password box is known only by its
     // id, and the filler doesn't take the Rewards wording for a terms agreement. Gender is
-    // required, though not marked so, and the profile doesn't hold it.
+    // required, though not marked so.
     const missing: string[] = [];
     if (ctx.profile.accountPassword) await cdp.fill("#accountSetupPassword", ctx.profile.accountPassword);
     else missing.push("Password");
@@ -65,7 +66,15 @@ export default {
     const ticked = !!rewards && (await cdp.evaluate<boolean>(`document.querySelector('[data-pq-id="${rewards.pqId}"]')?.checked === true`));
     ctx.log(ticked ? "Ticked the Carnival Rewards terms" : "Couldn't tick the Carnival Rewards terms");
     if (!ticked) missing.push("the Carnival Rewards terms box");
-    if (!(await cdp.evaluate<string>(`document.querySelector("#accountSetupGender")?.value ?? ""`))) missing.push("Gender");
+    // Its gender list (#accountSetupGender), unlabelled for the filler: the profile's gender, as the
+    // global question picks it, where it has one.
+    if (!(await cdp.evaluate<string>(`document.querySelector("#accountSetupGender")?.value ?? ""`))) {
+      const answer = QUESTIONS.find((q) => q.id === "gender")!.answer(ctx.profile, { control: "select", label: "Gender" } as FieldInfo);
+      const options = await cdp.evaluate<Array<{ value: string; text: string }>>(`[...(document.querySelector("select#accountSetupGender")?.options ?? [])].map(o => ({ value: o.value, text: o.text.trim() }))`);
+      const option = answer?.kind === "choice" ? options.find((o) => o.value && answer.option.test(o.text)) : undefined;
+      if (option) await cdp.select("select#accountSetupGender", option.value);
+      if (!(await cdp.evaluate<string>(`document.querySelector("#accountSetupGender")?.value ?? ""`))) missing.push("Gender");
+    }
     if (missing.length) await ctx.handOff(`Please fill: ${missing.join(", ")}. Then click Continue.`);
     // One page, so there is never a button to advance with: its CONTINUE creates the account.
     return fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, maxSteps: 2 });
