@@ -25,8 +25,8 @@ const ON_DEPOSIT_PAGE = `/^\\/(credit-line|fund)/i.test(location.pathname) || [.
  * as a person does; true once it shows. False where it isn't there or lists no email choice.
  */
 const PICK_EMAIL = `(() => {
-  const el = document.querySelector('select[name="otpMethod"]');
-  const option = el && [...el.options].find(o => o.value && /e-?mail/i.test(o.text));
+  const el = [...document.querySelectorAll('select[name="otpMethod"]')].find(s => s.getClientRects().length > 0);
+  const option = el && [...el.options].find(o => o.value && /e-?mail/i.test(o.text + " " + o.value));
   if (!option) return false;
   el.focus();
   Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(el, option.value);
