@@ -8,7 +8,9 @@ import type { SignupAdapter } from "../../adapters/types";
  * /account redirects, through a shop.app check for a Shop session, to one "Sign in or create an
  * account" email page, whose "Continue" emails a 6-digit code ("Enter code"); the account
  * exists once that code is submitted, which the user does. "Continue with" Shop is never
- * clicked. The page's "Submit" is a hidden enter-key button, not a step. An email that already
+ * clicked. The page's "Submit" is a hidden enter-key button, not a step. Some stores open their
+ * home page, signed in, once the code is in (Fenty Beauty's), rather than the account's pages:
+ * any of the store's own pages but its sign-in counts as signed in (see signedInAt). An email that already
  * has an account gets the same code and is signed in, so the run can't tell the two apart. Most
  * stores pre-tick "Email me with news and offers", which is unticked.
  *
@@ -64,9 +66,10 @@ export function shopifyAccountsSignup(id: string, name: string, domain: string, 
       // Once the code is in, from Gmail or the user, the store opens the new account's pages, whose
       // footer can carry a newsletter email box that must never be filled (e.l.f.'s).
       const host = (h: string) => h.replace(/\./g, "\\.");
+      const storePages = `(www\\.)?${host(domain)}/(?!account/(login|register)|customer_authentication|authentication|challenge|password)`;
       const signedInAt = new RegExp(shopId
-        ? `^https://(${host(accountHost)}/${shopId}/account|(www\\.)?${host(domain)}/account(?!/(login|register)))`
-        : `^https://(${host(accountHost)}/(?!authentication)|(www\\.)?${host(domain)}/account)`);
+        ? `^https://(${host(accountHost)}/${shopId}/account|${storePages})`
+        : `^https://(${host(accountHost)}/(?!authentication)|${storePages})`);
       const outcome = await fillSteps(ctx, { next: /^continue$/i, submit: /^submit$/i, signUp: true, signedInAt, maxSteps: 3 });
       return outcome === "unrecognized-page" && (await signedIn()) ? "submitted" : outcome;
     },

@@ -25,6 +25,7 @@ import type { AdapterContext } from "../src/main/adapters/types";
 import type { Profile } from "../src/shared/types";
 import { Cdp } from "../src/main/cdp";
 import { watchReplies } from "../src/main/siteReplies";
+import { shopifyAccountsSignup } from "../src/main/sites/families/shopify-accounts";
 import { testProfile } from "./profile";
 
 const RULES: StepRules = {
@@ -1703,6 +1704,46 @@ app.whenReady().then(async () => {
     assert.equal(await fillSteps(signupCtx, { ...RULES, next: /^continue$/i, submit: /^create account$/i, signUp: true, signedInAt: /\/test\/account\.html$/ }), "submitted");
     assert.deepEqual(reasons, []);
     assert.equal(await cdp.evaluate("window.newsTouched"), false);
+  });
+
+  await check("a Shopify store's sign-up counts the store's home page after the code as signed in, filling nothing there (Fenty Beauty)", async () => {
+    // The store's /account sends a visitor to the email page on its account host; the code signs
+    // the new account in and opens the store's home page, whose footer has a newsletter box.
+    const pages: Record<string, string> = {
+      "/authentication/login": `<h1>Sign in or create an account</h1>
+        <form action="/authentication/code" onsubmit="window.parent.sent = (window.parent.sent || 0) + 1">
+          <label for="em">Email</label><input id="em" name="email" type="email" required>
+          <label><input type="checkbox" id="news" checked> Email me with news and offers</label>
+          <button type="button">Continue with</button><button type="submit">Continue</button><button type="submit" hidden>Submit</button>
+        </form>`,
+      "/authentication/code": `<h1>Enter code</h1><form action="https://www.shop.test/"><label for="code">6-digit code</label><input id="code" name="code" autocomplete="one-time-code"><button hidden>Submit</button></form>
+        <script>code.addEventListener("input", () => code.value.length === 6 && code.form.submit());</script>`,
+      "/": `<h1>Welcome to the store</h1><footer><form><label for="nl">Email</label><input id="nl" type="email"><button>Sign up</button></form></footer>`,
+    };
+    const shopSession = session.fromPartition("shopify-store-e2e");
+    shopSession.protocol.handle("https", (request) => {
+      const url = new URL(request.url);
+      if (url.host === "www.shop.test" && url.pathname === "/account") return Response.redirect("https://account.shop.test/authentication/login", 302);
+      return new Response(pages[url.pathname] ?? "", { headers: { "content-type": "text/html; charset=utf-8" } });
+    });
+    const shopWin = new BrowserWindow({ show: false, width: 1000, height: 900, webPreferences: { sandbox: true, contextIsolation: true, session: shopSession } });
+    try {
+      const store = shopifyAccountsSignup("shop-signup", "Example Store", "shop.test", "account.shop.test");
+      const shopCdp = new Cdp(shopWin.webContents, new AbortController().signal, (url) => new URL(url).hostname.endsWith("shop.test"));
+      shopCdp.attach();
+      await shopCdp.goto(store.startUrl);
+      const reasons: string[] = [];
+      const email = { kind: "code" as const, read: async () => ({ found: "482913" }) };
+      const run: AdapterContext = { ...ctx, cdp: shopCdp, profile: signupProfile, allowSubmit: true, email, handOff: async (reason) => void reasons.push(reason) };
+      assert.equal(await store.fill(run), "submitted");
+      assert.deepEqual(reasons, []);
+      assert.equal(await shopCdp.evaluate("location.href"), "https://www.shop.test/?code=482913");
+      assert.equal(await shopCdp.evaluate("nl.value"), "");
+      shopCdp.detach();
+    } finally {
+      shopWin.destroy();
+      shopSession.protocol.unhandle("https");
+    }
   });
 
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {
