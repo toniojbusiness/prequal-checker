@@ -11,10 +11,19 @@ import type { SignupAdapter } from "../adapters/types";
 const takesPassword = (password: string) =>
   password.length >= 8 && [/[A-Z]/, /[a-z]/, /\d/, /[^A-Za-z0-9]/].filter((re) => re.test(password)).length >= 3;
 
+/**
+ * The date of birth's box: a date picker (vue-datepicker) labelled only by its placeholder,
+ * MM/DD/YYYY, which takes a typed date only once Enter is pressed in it. The create button waits
+ * for it ("PLEASE ENTER YOUR DATE OF BIRTH.", greyed out), as seen in a real run.
+ */
+const DATE_BOX = '[data-test-id="dp-input"]';
+
 const QUESTIONS: SiteQuestion[] = [
   // "By checking the box, I request and consent to receive SMS messages about promotional
   // materials ...": optional, and the user's own choice.
   { id: "smsConsent", ask: [/^by checking the box,? i request and consent to receive sms messages\b/], controls: ["checkbox"], answer: () => leave() },
+  // The date of birth's date picker, filled before the rest (see DATE_BOX): left as it is then.
+  { id: "dateOfBirth", ask: [/^datepicker input\b/], controls: ["text"], answer: () => leave() },
 ];
 
 /**
@@ -53,11 +62,22 @@ export default {
       return "existing-account";
     }
     await cdp.waitFor('input[name="firstName"]', 30_000);
+    if (await cdp.exists(DATE_BOX)) {
+      const [y, m, d] = ctx.profile.dateOfBirth.split("-");
+      await cdp.fill(DATE_BOX, `${m}/${d}/${y}`, { blur: false, keyByKey: true });
+      await cdp.press("Enter");
+      await cdp.sleep(300);
+      await cdp.evaluate(`document.querySelector(${JSON.stringify(DATE_BOX)})?.blur()`);
+      if (!/\d{2}\/\d{2}\/\d{4}/.test(await cdp.evaluate<string>(`document.querySelector(${JSON.stringify(DATE_BOX)})?.value ?? ""`))) ctx.log("Venetian's date picker didn't take the date of birth");
+    }
     const run = withPasswordRule(ctx, takesPassword, "Venetian Rewards takes only passwords of at least 8 characters with three of a capital letter, a lowercase letter, a number and a special character");
     // One page: "Create Account" creates the account.
     return fillSteps(run, {
       next: /(?!)/,
-      submit: /^create account$/i,
+      // Its button names what is still missing until the form is complete ("PLEASE ENTER YOUR DATE
+      // OF BIRTH.", "YOU MUST ACCEPT THE TERMS AND CONDITIONS TO CONTINUE", greyed out), then
+      // reads "Create Account".
+      submit: /^(create account|please (enter|select|choose|check|provide|confirm) .+|you must .+)$/i,
       signUp: true,
       questions: QUESTIONS,
       existingAccount: /\balready a member\?|\bit looks like you have already registered\b/i,
