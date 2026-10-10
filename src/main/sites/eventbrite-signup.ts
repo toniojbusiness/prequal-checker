@@ -9,7 +9,8 @@ import { enterEmail } from "../adapters/kit/emailFirst";
  * account without one (a past ticket order), for which the site emails a set-password link, or a
  * social sign-in it is connected to; a new one gets "Create an account", the create form: the
  * email (shown, with "Edit Email"), "Confirm email" (which refuses pasted text), first and last
- * name, a password of at least 8 characters with an uppercase and a lowercase letter, a number
+ * name (seen live in October 2026 as a step of its own: first name, an optional last name and
+ * Continue), a password of at least 8 characters with an uppercase and a lowercase letter, a number
  * and a special character, and, where the site shows it, a box accepting the Terms of Service,
  * ticked; ending in "Create account". The page's "Continue" also agrees to the Terms of Service.
  * The site can ask for a CAPTCHA when the form is sent, which goes to the user, and may email a
@@ -26,14 +27,15 @@ export default {
     const email = await enterEmail(ctx, {
       email: 'input#email[name="email"]',
       button: /^continue$/i,
-      newEmail: /\bconfirm email\b/i,
+      // Its create form now opens on the names ("First name", "Last name (optional)", Continue).
+      newEmail: /\bconfirm email\b|\bfirst name\b/i,
       knownEmail: /\bwelcome back\b|\benter your password to log in\b|\balready in our system\b|\bhas been used in eventbrite before\b|\byour account is connected to (apple|facebook|google)\b|\bsocial account associated\b/i,
     });
     if (email === "existing-account") {
       ctx.log("Eventbrite already has an account for this email, so there is nothing to create");
       return "existing-account";
     }
-    // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });
+    // The names' Continue leads on to the rest of the form, ending in "Create account".
+    return fillSteps(ctx, { next: /^continue$/i, submit: /^create account$/i, signUp: true, maxSteps: 4 });
   },
 } satisfies SignupAdapter;
