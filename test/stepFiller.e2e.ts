@@ -1949,6 +1949,16 @@ app.whenReady().then(async () => {
     assert.equal(await blockerShowing(cdp), "a check of your browser");
   });
 
+  await check("unticks a marketing box drawn by an svg laid over its see-through input (Duluth Trading)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace('<label><input type="checkbox" id="offers" name="offers"> Email me special offers</label>',
+      `<div style="position:relative;width:20px;height:20px;display:inline-block"><input type="checkbox" id="offers" aria-label="I'm interested in receiving email deals" checked style="position:absolute;inset:0;margin:0;opacity:0;width:20px;height:20px"><span style="position:absolute;inset:0" onclick="offers.click()"><svg width="20" height="20"><rect width="20" height="20"/></svg></span></div>`)));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "final-step");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("offers.checked"), false);
+  });
+
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`
       <label for="st">State</label><select id="st" name="state" required><option value="">Select one</option></select>

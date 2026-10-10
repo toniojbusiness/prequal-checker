@@ -176,7 +176,15 @@ export class Cdp {
         const label = el.id && el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]');
         // Exactly on it: not merely on something that contains it, which is also what shows
         // where a scrolling box clips it (Carvana's Next, below the dialog's visible part).
-        const exactAt = (top) => !!top && (deepContains(el, top) || (label && deepContains(label, top)) || top.closest("label")?.control === el);
+        // A checkbox or radio drawn by a sibling laid over the see-through input (Duluth Trading's
+        // marketing box: an svg tick over it): a click there lands on the box, so it counts, where
+        // the box they share is the input's own size.
+        const drawnOver = (top) => {
+          if (!el.matches("input[type=checkbox], input[type=radio]") || !el.parentElement || !el.parentElement.contains(top)) return false;
+          const p = el.parentElement.getBoundingClientRect(), own = el.getBoundingClientRect();
+          return p.width * p.height <= 4 * Math.max(1, own.width * own.height);
+        };
+        const exactAt = (top) => !!top && (deepContains(el, top) || (label && deepContains(label, top)) || top.closest("label")?.control === el || drawnOver(top));
         // The centre, unless a link other than the element sits there (Zumiez's terms checkbox
         // spans its whole label, whose "Terms and Conditions" link is at the centre) or the
         // element doesn't (Rockler's two-line offers label leaves its centre to the row around
