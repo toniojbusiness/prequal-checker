@@ -106,6 +106,9 @@ const BLOCKER_PROBE = (blockers: readonly SiteBlocker[]) => `(() => {
   // DataDome's device check (geo.captcha-delivery.com/interstitial/), a full-page frame that
   // clears itself, before its slider (/captcha/), which a person has to do.
   if (/\\bcaptcha-delivery\\.com\\/interstitial\\//i.test(frames)) return ${JSON.stringify(DEVICE_CHECK)};
+  // AWS WAF's challenge page (Backcountry's): a blank page running its challenge.js, which
+  // reloads the site once the browser passes.
+  if (!(document.body?.innerText ?? "").trim() && document.querySelector('script[src*="awswaf.com"][src*="/challenge.js"]')) return ${JSON.stringify(DEVICE_CHECK)};
   if (/recaptcha|hcaptcha|arkoselabs|funcaptcha|captcha/i.test(frames)) return "a CAPTCHA";
   // While unticked; its label is tied to it, wraps it or follows it.
   const robot = /^i('|’)?m not a robot$/i;

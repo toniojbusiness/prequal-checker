@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import bankOfAmerica from "../src/main/sites/bank-of-america";
-import { fillOrSignedIn, handOffIfBlocked, requireSoftPullDisclosure } from "../src/main/adapters/guards";
+import { blockerShowing, fillOrSignedIn, handOffIfBlocked, requireSoftPullDisclosure } from "../src/main/adapters/guards";
 import citi from "../src/main/sites/citi";
 import chase from "../src/main/sites/chase";
 import homeDepot from "../src/main/sites/home-depot";
@@ -1942,6 +1942,11 @@ app.whenReady().then(async () => {
     await fillSteps({ ...ctx, profile: signupProfile, handOff: async (reason: string) => { reasons.push(reason); throw new Error("parked"); } }, { next: /^continue$/i, submit: /^join now$/i, signUp: true, maxSteps: 2 }).catch(() => "");
     assert.equal(await cdp.evaluate("window.continued"), signupProfile.email);
     assert.equal(await cdp.evaluate("nl.value"), "");
+  });
+
+  await check("knows AWS WAF's blank challenge page as a check of the browser (Backcountry)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<head><script>window.gokuProps = {}</script><script src="https://abc.us-west-1.token.awswaf.com/abc/def/ghi/challenge.js"></script></head><body><div id="challenge-container"></div></body>`));
+    assert.equal(await blockerShowing(cdp), "a check of your browser");
   });
 
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {
