@@ -791,8 +791,8 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       const maxLength = await cdp.evaluate<number>(`${query(sel(field.pqId))}?.maxLength ?? -1`);
       const wantsSeparators = /^\d+$/.test(answer.text) && answer.text.length !== 10 && !!FORMATS[answer.text.length] && maxLength > answer.text.length;
       // A box the site flags invalid while it is still empty (Raymour & Flanigan's names and email,
-      // until the whole form is in) says nothing about what is typed into it: one showing exactly
-      // that is filled, as a date's parts are.
+      // until the whole form is in, O'Reilly's phone) says nothing about what is typed into it: one
+      // showing it, in the site's own format, is filled, as a date's parts are.
       const flaggedEmpty = !field.value && (await cdp.evaluate<boolean>(`(el => el?.getAttribute("aria-invalid") === "true")(${query(sel(field.pqId))})`));
       let shown = "";
       for (const attempt of attempts) {
@@ -807,7 +807,7 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
         // (United's Day until its Year is typed, Samsung's Day and Year): showing exactly what was
         // typed, it is filled. The site judges the date once every part is.
         if (DATE_PART_BOX.test(field.label.trim()) && shown === attempt.text) return true;
-        if (flaggedEmpty && shown === attempt.text) return true;
+        if (flaggedEmpty && (password ? shown === answer.text : alreadyFilled(shown, answer.text))) return true;
       }
       const attrs = await cdp.evaluate<string>(`(el => ["type", "inputmode", "maxlength", "pattern", "placeholder"].map(a => el.getAttribute(a) && a + "=" + el.getAttribute(a)).filter(Boolean).join(" "))(${query(sel(field.pqId))})`);
       // Nothing at all about a password: even its shape gives away its length and symbols.

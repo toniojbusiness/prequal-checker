@@ -1894,6 +1894,16 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.created"), 1);
   });
 
+  await check("fills a phone box the site flags invalid while empty, in the format its mask gives it (O'Reilly)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<label for="ph">Phone Number*</label><input id="ph" type="tel" name="phoneNumber" aria-invalid="true" aria-required="true">
+      <button>Submit</button>
+      <script>ph.addEventListener("input", () => { const d = ph.value.replace(/\\D/g, "").slice(0, 10); ph.value = d.length > 6 ? "(" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6) : d; });</script>`));
+    const reasons: string[] = [];
+    assert.equal(await fillSteps({ ...ctx, handOff: async (reason: string) => void reasons.push(reason) }, { ...RULES, next: /(?!)/ }), "final-step");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("ph.value.replace(/\\D/g, '')"), testProfile.phone);
+  });
+
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`
       <label for="st">State</label><select id="st" name="state" required><option value="">Select one</option></select>
