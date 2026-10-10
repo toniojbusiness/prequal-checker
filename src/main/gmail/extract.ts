@@ -33,8 +33,9 @@ const CANDIDATE = /(?<![\w$#£€.,:/@+-]|\d[ -]|\)\s?)(\d{4,8}|\d{3,4}[ -]\d{3,
 /** Words that sit near a code: "Your verification code is", "Enter this passcode". */
 const KEYWORD = /\b(?:codes?|verification|verify|passcode|one[- ]?time|otp|pin)\b/gi;
 
-/** How far from those words, in characters, a code may be. */
+/** How far from those words, in characters, a code may be; one on a line of its own, further. */
 const NEAR = 80;
+const NEAR_ALONE = 200;
 
 /** The value of the header `name` (any case), or "". */
 export function header(message: GmailMessage, name: string): string {
@@ -131,7 +132,10 @@ function codeIn(text: string, pattern?: RegExp): string | null {
     for (const k of keywords) {
       // A code after its word ("code: 123456") reads closer than one before it ("123456 is your code").
       const distance = k.end <= start ? start - k.end : k.start >= end ? (k.start - end) * 1.5 : 0;
-      if (distance <= NEAR && (!best || distance < best.distance)) best = { code: m[0].replace(/[\s-]/g, ""), distance };
+      // A code on a line of its own reads as the code from further off (MyDisney's, under two
+      // sentences about how long it lasts).
+      const alone = /(^|\n)\s*$/.test(text.slice(Math.max(0, start - 4), start)) && /^\s*(\n|$)/.test(text.slice(end, end + 4));
+      if (distance <= (alone ? NEAR_ALONE : NEAR) && (!best || distance < best.distance)) best = { code: m[0].replace(/[\s-]/g, ""), distance };
     }
   }
   return best?.code ?? null;
