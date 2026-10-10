@@ -1442,8 +1442,10 @@ app.whenReady().then(async () => {
     for (const cover of [
       // Rooms To Go: a cookie notice with only "OK" and "Cookie Settings".
       `<div id="cover" class="onetrust-banner">We use cookies and similar technologies. <button onclick="this.parentElement.remove()">OK</button> <button>Cookie Settings</button></div>${over}`,
-      // Venetian: TrustArc's cookie bar, declined with its "Required Only".
+      // TrustArc's cookie bar, declined with its "Required Only".
       `<div id="cover" class="truste-consent-track">This site uses cookies. <button onclick="window.accepted = true">Accept Cookies</button> <button onclick="this.parentElement.remove()">Required Only</button></div>${over}`,
+      // Venetian: TrustArc's bar with only "CONTINUE TO SITE" and "MANAGE PREFERENCES".
+      `<div id="cover" class="truste-consent-track">This website uses cookies, pixels, and similar technologies. <button onclick="this.parentElement.remove()">CONTINUE TO SITE</button> <button>MANAGE PREFERENCES</button></div>${over}`,
       // Norwegian: a survey invitation over the form, answered "No".
       `<div id="cover" role="dialog">Will you help us by completing a short survey? <button>YES</button> <button onclick="this.parentElement.remove()">NO</button></div>${over}`,
       // Bloomingdale's: an email offer over the whole form, with an email box of its own.

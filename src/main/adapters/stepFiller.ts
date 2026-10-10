@@ -557,12 +557,12 @@ const COVER_CLOSE = (selector: string) => `(() => {
     const closer = controls.find(c => { const w = words(c); return /^(close|dismiss|no|no,? thanks|not now|maybe later|skip|x|×|✕|✖)$|\\bclose\\b|\\bdismiss\\b/i.test(w) && !/accept|agree|allow|sign ?up|subscribe|spin|submit/i.test(c.innerText || ""); });
     if (closer) return closer;
     // A cookie notice with no way to close it but its answer (Rooms To Go's "OK" and "Cookie
-    // Settings"): declined where it offers that (TrustArc's "Required Only", on Venetian's), else
-    // acknowledged, as using the site agrees to it.
+    // Settings"): declined where it offers that (TrustArc's "Required Only"), else acknowledged, as
+    // using the site agrees to it (Venetian's TrustArc bar: "CONTINUE TO SITE").
     if (!/cookie/i.test(cover.innerText || "")) return null;
     const said = c => (c.innerText || c.value || "").trim();
     return controls.find(c => /^(reject|decline)( all)?( cookies)?$|^(only )?(necessary|essential|required)( cookies)?( only)?$/i.test(said(c)))
-      ?? controls.find(c => /^(ok|okay|got it|i understand|understood|continue)$/i.test(said(c)));
+      ?? controls.find(c => /^(ok|okay|got it|i understand|understood|continue|continue to (the )?(web)?site)$/i.test(said(c)));
   };
   for (const el of deepAll(${JSON.stringify(selector)}).filter(e => e.getClientRects().length > 0)) {
     const closer = closerOf(el);
