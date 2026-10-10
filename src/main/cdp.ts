@@ -165,7 +165,9 @@ export class Cdp {
         // and uncovered in every enclosing document too. A cross-origin parent hides where the
         // frame sits: the rest of the way is taken from outside (Cdp.placeInPage).
         const up = ${CLIMB}(x, y);
-        return { ...up, hit: hit && up.visible, exact: exact && up.visible };
+        // What is there instead, by tag, id and class only, for saying what covers it.
+        const cover = !onScreen ? "off screen" : !top ? "nothing" : [top.tagName.toLowerCase(), top.id && "#" + top.id, typeof top.className === "string" && top.className.trim() && "." + top.className.trim().split(/\\s+/).slice(0, 2).join(".")].filter(Boolean).join("").slice(0, 80);
+        return { ...up, hit: hit && up.visible, exact: exact && up.visible, cover };
       };
       if (${scroll} || !measure().exact) el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       const first = measure();
@@ -190,7 +192,7 @@ export class Cdp {
       point = await place();
     }
     if (!point) throw new Error(`Nothing to click for ${selector}`);
-    if (!point.hit) throw new Error(`Couldn't click ${selector}: it is off screen or covered by something else`);
+    if (!point.hit) throw new Error(`Couldn't click ${selector}: it is off screen or covered by something else (${(point as { cover?: string }).cover || "in a frame"})`);
     for (const type of ["mouseMoved", "mousePressed", "mouseReleased"] as const) {
       await this.contents.debugger.sendCommand("Input.dispatchMouseEvent", {
         type,
