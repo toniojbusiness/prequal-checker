@@ -59,6 +59,18 @@ const testMode = process.argv.includes("--test-mode");
 const trial = testRun || testYoloIds !== undefined || testMode;
 
 /**
+ * `--test-email <address>` (with a test flag only): test runs fill this email in place of the
+ * saved profile's, which keeps its own. For sweeping the sites with an address no code goes to.
+ */
+const testEmail = (() => {
+  const value = option("--test-email");
+  if (value === undefined) return undefined;
+  if (!trial) throw new Error("--test-email is for test runs: add --test-run, --test-yolo or --test-mode");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value)) throw new Error(`--test-email takes an email address, not "${value}"`);
+  return value;
+})();
+
+/**
  * `--yolo <signup|prequal|site,...> --create-accounts [--resume]`: a real YOLO run from the
  * command line, of a section or of just these sites, clicked through the sidebar as --test-yolo
  * is (see yoloUi). Sign-ups in it create real accounts, so it runs only with --create-accounts
@@ -205,7 +217,6 @@ function setPanel(next: PanelStatus): void {
 }
 
 function sendStatus(siteId: string, state: RunState, message: string): void {
-  if (trial) console.log(`TEST ${siteId} ${state}: ${message}`);
   const status: RunStatus = { siteId, state, message };
   // Kept for a sidebar that loads again mid-run (run:current).
   if (activeRun) activeRun.status = status;
@@ -254,12 +265,13 @@ const YOLO_MESSAGE: Record<Exclude<FillOutcome, "final-step">, string> = {
   "existing-account": "This email already has an account here, so there is nothing to create.",
 };
 
-/** The saved profile, checked for a run. */
+/** The saved profile, checked for a run, with --test-email's address in a test run that has one. */
 async function profileForRun(): Promise<Profile> {
   const stored = await loadProfile();
   if (!stored) throw new Error("Save your profile before running a site");
   try {
-    return validateProfile(stored);
+    const profile = validateProfile(stored);
+    return testEmail ? { ...profile, email: testEmail } : profile;
   } catch (err) {
     const problems = err instanceof Error ? err.message.replace(/^Profile not saved: /, "") : String(err);
     throw new Error(`Your profile needs updating before this run (click Edit): ${problems}`);
@@ -431,6 +443,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
   const status = (state: RunState, message: string) => {
     result = { state, message };
     sendStatus(siteId, state, message);
+    if (trial) console.log(`TEST ${siteId} ${state}: ${redactReason(profile, message)}`);
     if (realYoloIds) console.log(`RUN ${siteId} ${state}: ${redactReason(profile, message)}`);
   };
   const shapesDir = path.join(app.getPath("userData"), "page-shapes", siteId, new Date().toISOString().replace(/[:.]/g, "-"));
@@ -547,9 +560,9 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
   } finally {
     if (testRun) {
       const complaints = await cdp.evaluate(SITE_COMPLAINTS).catch((err) => `unavailable (${err})`);
-      console.log(`TEST ${siteId} SITE SAYS ${JSON.stringify(complaints)}`);
+      console.log(`TEST ${siteId} SITE SAYS ${redactReason(profile, JSON.stringify(complaints))}`);
     }
-    if (realYoloIds) await reportPage(siteId, profile);
+    if (cliYoloIds) await reportPage(siteId, profile);
     // Only a queue backs off from a wall (runYolo), and only a site it got stuck on.
     if (mode !== "single" && !wall && ["failed", "stopped", "parked"].includes(result.state) && (await blockPageShowing())) wall = "showed an Access Denied page";
     replies?.stop();
@@ -577,7 +590,7 @@ function profileView(profile: Profile): ProfileView {
 }
 
 /**
- * For a command-line YOLO run (--yolo): where the site's run left the panel, and what the site
+ * For a command-line YOLO run (--yolo or --test-yolo): where the site's run left the panel, and what the site
  * says there, redacted, and with `--shots <dir>` a screenshot of it, as evidence of how it ended.
  */
 async function reportPage(siteId: string, profile: Profile): Promise<void> {
@@ -1367,9 +1380,7 @@ app.whenReady().then(async () => {
     await new Promise<void>((resolve) => sidebar.webContents.once("did-finish-load", () => resolve()));
     for (const id of ids.length ? ids : adapters.map((a) => a.id)) {
       try {
-        const stored = await loadProfile();
-        if (!stored) throw new Error("no saved profile");
-        await runSite(findAdapter(id), validateProfile(stored), "single");
+        await runSite(findAdapter(id), await profileForRun(), "single");
       } catch (err) {
         console.log(`TEST ${id} failed: ${err instanceof Error ? err.message : err}`);
       }
