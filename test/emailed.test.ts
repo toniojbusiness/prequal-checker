@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import booking from "../src/main/sites/booking-signup";
+import eventbrite from "../src/main/sites/eventbrite-signup";
 import { emailKind, emailText, extractCode, extractLink, fromSender, htmlToText, searchQuery, senderAddress, type EmailKind, type GmailMessage, type MessagePart } from "../src/main/gmail/extract";
 
 const b64url = (s: string) => Buffer.from(s, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -144,3 +145,17 @@ const KINDS: Array<[string, EmailKind]> = [
 for (const [subject, kind] of KINDS) {
   test(`an email titled "${subject}" counts as ${kind}`, () => assert.equal(emailKind(subject), kind));
 }
+
+test("code: Eventbrite's code of capital letters and digits, on a line of its own under its words", () => {
+  const pattern = eventbrite.emailed && "code" in eventbrite.emailed ? eventbrite.emailed.code : undefined;
+  const email = (c: string) => message({
+    from: "Eventbrite <noreply@login.eventbrite.com>",
+    subject: "Your Eventbrite verification code",
+    text: `Hi there,\r\n\r\nEnter this code to verify your email.\r\n\r\n${c}\r\n\r\nIt expires in 10 minutes. Didn't ask for it? Ignore this email.\r\n\r\nEventbrite, 95 Third Street, San Francisco, CA 94103`,
+  });
+  // The default finds only digits: that is why Eventbrite's code was never typed.
+  assert.equal(code(email("4KQZBM")), null);
+  assert.equal(code(email("4KQZBM"), pattern), "4KQZBM");
+  assert.equal(code(email("QWZBMT"), pattern), "QWZBMT");
+  assert.equal(code(message({ text: "Welcome to Eventbrite.\r\n\r\nTICKET\r\n" }), pattern), null);
+});

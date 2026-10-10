@@ -3,6 +3,12 @@ import type { SignupAdapter } from "../adapters/types";
 import { enterEmail } from "../adapters/kit/emailFirst";
 
 /**
+ * The emailed code: six capital letters and digits on a line of their own, under the line that
+ * names it a code, which the default (digits only) never finds.
+ */
+const CODE = /\b(?:[Cc]ode|[Vv]erif\w*)\b[^\n]*\n(?:[ \t\r]*\n)*[ \t]*([A-Z0-9]{6})[ \t\r]*(?:\n|$)/;
+
+/**
  * Eventbrite signs in and creates accounts from one email-first page ("Welcome! What's your
  * email?"). Continue looks the email up: a known one gets "Welcome back" and its password, or
  * "Looks like you're already in our system! Check your email to create a new password." for an
@@ -14,7 +20,7 @@ import { enterEmail } from "../adapters/kit/emailFirst";
  * and a special character, and, where the site shows it, a box accepting the Terms of Service,
  * ticked; ending in "Create account". The page's "Continue" also agrees to the Terms of Service.
  * The site can ask for a CAPTCHA when the form is sent, which goes to the user, and emails a code
- * to verify the address, which Gmail types (see SignupAdapter.emailed). The create form was read from the
+ * of capital letters and digits to verify the address, which Gmail types (see CODE). The create form was read from the
  * site's script, as the email step can't be passed without typing.
  */
 export default {
@@ -23,8 +29,9 @@ export default {
   name: "Eventbrite",
   startUrl: "https://www.eventbrite.com/signin/signup/",
   allowedDomains: ["eventbrite.com"],
-  // The code it emails once the form is sent ("Resend code"), from its own domain.
-  emailed: { from: ["eventbrite.com"] },
+  // The code it emails once the form is sent ("Resend code"), from its own domain
+  // (login.eventbrite.com).
+  emailed: { from: ["eventbrite.com"], code: CODE },
   async fill(ctx) {
     const email = await enterEmail(ctx, {
       email: 'input#email[name="email"]',
