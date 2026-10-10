@@ -1019,6 +1019,7 @@ const STATE_NAMES: Record<string, string> = {
   VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
 };
 
-function stateName(code: string): string {
+/** A US state's name from its code ("WA" is "Washington"); another code as it is. */
+export function stateName(code: string): string {
   return STATE_NAMES[code] ?? code;
 }

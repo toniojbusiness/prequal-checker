@@ -1,6 +1,6 @@
 import { withPasswordRule } from "../adapters/kit/password";
 import { withUsernameRule } from "../adapters/kit/username";
-import { leave, text, type SiteQuestion } from "../adapters/questions";
+import { leave, stateName, text, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import type { Gender } from "../../shared/types";
@@ -41,15 +41,17 @@ const QUESTIONS: SiteQuestion[] = [
   },
   // Already "United States of America (+1)"; the global questions would type the number into it.
   { id: "phoneCountryCode", ask: [/^phone country\/region code\b/], controls: ["text"], answer: () => leave() },
-  // The optional address: its State and Country are lookups that list names only ("Washington",
-  // "United States of America"), which the profile's state code doesn't pick, and the site refuses
-  // an address without them ("US state is invalid"). So none of it is filled.
-  { id: "address", ask: [/^(street address|apt\/suite|city\/town|zip\/postal code)\b/, /^(state|country) \|/], controls: ["text"], answer: () => leave() },
+  // The address, now required ("Enter street address."): its State and Country are lookups that
+  // list names only ("Washington", "United States of America"), so the state is typed by its name
+  // and picked from the list, and the country, already the US, is kept. The street, apartment,
+  // city and ZIP are the global questions'.
+  { id: "country", ask: [/^country \| countrycode\b/], controls: ["text"], answer: () => text("United States", [/^united states of america$/i]) },
+  { id: "state", ask: [/^state \| stateprovinceregion\b/], controls: ["text"], answer: (p) => text(stateName(p.state), [new RegExp(`^${stateName(p.state)}$`, "i")]) },
 ];
 
 /**
  * Southwest's "Join Rapid Rewards" page (southwest.com/loyalty/enroll) is one form: first and
- * last name, gender (see QUESTIONS), date of birth, an optional address (left, see QUESTIONS),
+ * last name, gender (see QUESTIONS), date of birth, the address (see QUESTIONS),
  * the phone's country code (left on the US) and number, the email twice, a username, a password,
  * and an unticked "Send the latest news, deals, and promotional offers" box (left). The username
  * is required: the profile's, when it fits USERNAME_RULE, else the user's. The form's "Check
