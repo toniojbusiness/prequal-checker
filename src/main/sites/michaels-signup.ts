@@ -8,10 +8,10 @@ import type { SignupAdapter } from "../adapters/types";
  * "Continue" is clicked, as seen in a real run in October 2026, so it is filled), the email, a password (6 to 20 characters with an upper- and a lower-case letter and a digit,
  * no spaces), an optional birthday as MM/DD, and a Michaels-emails box and a texts box, both left
  * as they are. "Continue" creates the account and agrees to the terms by the click itself; the
- * site then emails a link to confirm the address before the account can sign in. A known email
+ * site then asks for a code it emails to confirm the address. A known email
  * gets "This email address is already associated with an account." Its cookie notice along the
  * bottom covers nothing and is left.
- * Once it is sent, Gmail opens the emailed link in the panel (see SignupAdapter.emailed).
+ * Gmail types the code from the email (see SignupAdapter.emailed).
  */
 export default {
   kind: "signup",
@@ -19,7 +19,8 @@ export default {
   name: "Michaels",
   startUrl: "https://www.michaels.com/signup",
   allowedDomains: ["michaels.com"],
-  emailed: { from: ["michaels.com"], link: "michaels.com" },
+  // A real run in October 2026 got a code to type after "Continue", from michaels.com.
+  emailed: { from: ["michaels.com"] },
   async fill(ctx) {
     const form = 'form:has(input[name="phoneNumber"])';
     await ctx.cdp.waitFor(form, 30_000);
