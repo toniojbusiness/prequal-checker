@@ -1882,6 +1882,18 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.created"), 1);
   });
 
+  await check("fills boxes the site flags invalid from the start until the whole form is in (Raymour & Flanigan)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(/<input id="(fn|ln|em)"/g, '<input aria-invalid="true" id="$1"') + `<script>
+      const boxes = [fn, ln, em]; const judge = () => { const whole = [fn, ln, em, pw].every((b) => b.value); for (const b of boxes) b.setAttribute("aria-invalid", String(!whole)); };
+      for (const b of [fn, ln, em, pw]) b.addEventListener("blur", judge);
+    </script>`));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.created"), 1);
+  });
+
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`
       <label for="st">State</label><select id="st" name="state" required><option value="">Select one</option></select>
