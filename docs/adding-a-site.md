@@ -167,7 +167,9 @@ them (the first two with a log line when the site ticks them):
 
 A required box that also signs up for marketing is ticked or handed to the user as any required
 box is, and the account is created with that marketing, which the site file's doc comment notes
-(Staples, Wrangler, HSN). If the create or Next button stays greyed out once a box is unticked,
+(Staples, Wrangler, HSN). One that also agrees to terms or a privacy policy is ticked, on a
+sign-up or a prequalification, and the log says so (First Progress' resident certification, which
+also agrees to marketing texts). If the create or Next button stays greyed out once a box is unticked,
 or goes away, the run ticks it again and says so. A label whose `*` only points to fine print
 (DSW's "Sign up for emails & get 10% off today!*") reads as required: give it a site question
 answering `uncheck()`, and say in the doc comment that the form leaves it optional.

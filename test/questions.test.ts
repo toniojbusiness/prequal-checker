@@ -730,9 +730,13 @@ test("a sign-up unticks optional marketing boxes, and keeps required, bundled an
   }
   assert.deepEqual(planSignUp(optional("I would like to receive updates on the latest products and promotions via email or other channels. See Privacy Policy"), testProfile), { question: "marketingConsent", answer: uncheck() });
   assert.deepEqual(planSignUp(required("Yes, send me Staples promotional emails"), testProfile), { question: null, answer: null, kept: "required" });
-  // A box bundling terms with marketing is never unticked, required or not.
+  // A box bundling terms with marketing is never unticked, required or not; one the site requires
+  // is ticked, and says so, on a sign-up as on a prequalification (First Progress').
   const bundled = "I agree to the Rewards Terms and Conditions and to receive marketing emails";
-  assert.notEqual(planSignUp(required(bundled), testProfile).answer?.kind, "uncheck");
+  assert.deepEqual(planSignUp(required(bundled), testProfile), { question: "termsAgreement", answer: check(), bundled: true });
+  const firstProgress = required("I certify that I am a U.S. resident over the age of 18 and agree to the First Progress Digital Privacy Policy I agree to receive periodic marketing and account notification messages from First Progress. Message frequency will vary. SMS Message and data rates may apply - reply STOP to cancel or HELP for help. Terms & Conditions. *");
+  assert.deepEqual(plan(firstProgress, testProfile), { question: "termsAgreement", answer: check(), bundled: true });
+  assert.deepEqual(plan(optional(firstProgress.label), testProfile).answer?.kind === "check", false);
   assert.equal(planSignUp(optional(bundled), testProfile).kept, "unsure");
   assert.equal(planSignUp(optional("Sign me up for text alerts. I agree to the Terms of Use"), testProfile).kept, "unsure");
   assert.equal(planSignUp(optional("I am 18 or older and want to receive promotional emails"), testProfile).kept, "unsure");

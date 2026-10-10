@@ -905,8 +905,13 @@ export function classify(field: FieldInfo, siteQuestions: readonly SiteQuestion[
 }
 
 /** The answer to give a field, plus what the field was recognised as. */
-export function plan(field: FieldInfo, profile: Profile, siteQuestions: readonly SiteQuestion[] = []): { question: string | null; answer: Answer | null } {
+export function plan(field: FieldInfo, profile: Profile, siteQuestions: readonly SiteQuestion[] = []): { question: string | null; answer: Answer | null; bundled?: true } {
   const question = classify(field, siteQuestions);
+  // A box the site requires that agrees to its terms or privacy policy and also signs up for
+  // marketing (First Progress': "... and agree to the First Progress Digital Privacy Policy I agree
+  // to receive periodic marketing and account notification messages"): ticked, as nothing goes on
+  // without it, and `bundled` says so for the log.
+  if ((!question || question.id === "marketingConsent") && bundlesTerms(field)) return { question: "termsAgreement", answer: check(), bundled: true };
   const answer = question ? question.answer(profile, field) : null;
   if (answer) return { question: question!.id, answer };
   // A multiple-choice question the user answered on an earlier run (see SavedAnswer).
@@ -959,6 +964,11 @@ const ALSO_AGREES = [
   /\b\d{2}\+? (years|yrs|or (older|over))\b|\bof (legal )?age\b/,
 ];
 
+/** A checkbox the site requires whose wording agrees to terms or a privacy policy, whatever else it signs up for. */
+function bundlesTerms(field: FieldInfo): boolean {
+  return field.control === "checkbox" && field.required === true && ALSO_AGREES.slice(0, 2).some((re) => re.test(field.haystack));
+}
+
 /**
  * Sign-ups only: the answer to give a field, by `plan`, except that creating the account agrees
  * to the site's terms, so a terms box is ticked, and that an optional marketing box (MARKETING)
@@ -968,7 +978,7 @@ const ALSO_AGREES = [
  */
 export function planSignUp(field: FieldInfo, profile: Profile, siteQuestions: readonly SiteQuestion[] = []): ReturnType<typeof plan> & { kept?: "required" | "unsure" } {
   const planned = plan(field, profile, siteQuestions);
-  if (planned.question === "termsAgreement") return { question: planned.question, answer: check() };
+  if (planned.question === "termsAgreement") return { ...planned, answer: check() };
   // A site's own `uncheck()` stands, as any other answer of a site question.
   if ((planned.question !== null && planned.question !== "marketingConsent") || planned.answer?.kind === "uncheck") return planned;
   if (field.control !== "checkbox" || ENROLLS.test(field.haystack) || !MARKETING.some((re) => re.test(field.haystack))) return planned;

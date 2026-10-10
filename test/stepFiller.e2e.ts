@@ -1095,7 +1095,7 @@ app.whenReady().then(async () => {
     assert.deepEqual(await cdp.evaluate("({ offers: offers.checked, news: news.checked, rewards: rewards.checked, alerts: alerts.checked, kmsi: kmsi.checked })"),
       { offers: false, news: false, rewards: true, alerts: true, kmsi: true });
     assert.ok(logs.some((l) => /^Sign up for emails to receive a special offer: an optional marketing box the site had ticked, so it is unticked$/.test(l)), logs.join("\n"));
-    assert.ok(logs.some((l) => /^I agree to the Rewards Terms .*: a marketing box the site requires, so it stays ticked$/.test(l)), logs.join("\n"));
+    assert.ok(logs.some((l) => /^I agree to the Rewards Terms .*: a box the site requires that agrees to its terms and also signs up for marketing, so it is ticked$/.test(l)), logs.join("\n"));
     assert.ok(logs.some((l) => /^Sign me up for text alerts.*: a marketing box that may be required/.test(l)), logs.join("\n"));
   });
 

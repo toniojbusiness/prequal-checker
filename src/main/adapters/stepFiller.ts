@@ -1456,7 +1456,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       if (seen.has(key)) continue;
       seen.add(key);
       const members = field.group ? scan.fields.filter((f) => f.group === field.group) : [field];
-      const { question, answer, kept, site } = planFor(field, ctx, rules, keepTicked.has(key));
+      const { question, answer, kept, site, bundled } = planFor(field, ctx, rules, keepTicked.has(key));
       if (kept && field.checked && !retried.has(key)) {
         ctx.log(`${redact(fieldName(field))}: ${kept === "required"
           ? "a marketing box the site requires, so it stays ticked"
@@ -1517,6 +1517,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
         filled++;
         if (answer.kind === "text" && isSavedPassword(ctx, answer.text)) ctx.passwordTyped?.(ctx.passwordVariant ?? "main");
         if (fromSite) ctx.log(`${redact(fieldName(field))}: filled from your answer under Profile > Site questions`);
+        if (bundled) ctx.log(`${redact(fieldName(field))}: a box the site requires that agrees to its terms and also signs up for marketing, so it is ticked`);
         if (ticked) {
           unticked.set(key, field);
           ctx.log(`${redact(fieldName(field))}: an optional marketing box the site had ticked, so it is unticked`);
