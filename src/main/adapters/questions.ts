@@ -208,7 +208,8 @@ function addressSuggestionRanking(street: string, city: string, state: string, z
 }
 
 /** The United States as a country list names it. Not "US Minor Outlying Islands" or "U.S. Virgin Islands". */
-const US_COUNTRY = /^(the )?(united states( of america)?|usa?|u\.s\.(a\.)?)( \((us|usa)\))?( \+1)?$/i;
+// MGM's list reads "United States of America (the)".
+const US_COUNTRY = /^(the )?(united states( of america)?|usa?|u\.s\.(a\.)?)( \((us|usa|the)\))?( \+1)?$/i;
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
@@ -632,8 +633,10 @@ export const QUESTIONS: Question[] = [
     ask: [/country.?code/, /country\/region code/, /calling code/, /dial(l?ing)? code/],
     controls: CHOICE,
     answer: () => choice({
-      // "+1", or a bare 1 in brackets (Delta's "United States (1)").
-      test: (o) => (/\+\s?1(?![\d-])/.test(o) || /\(\s?1\s?\)/.test(o)) && !/[a-z]{2,}/i.test(o.replace(/\b(us|usa|u\.s\.(a\.)?|united states( of america)?)\b/gi, "")),
+      // "+1", or a bare 1 in brackets (Delta's "United States (1)"), or the US by name alone in a
+      // list of countries' names (MGM's "Country code").
+      test: (o) => ((/\+\s?1(?![\d-])/.test(o) || /\(\s?1\s?\)/.test(o)) && !/[a-z]{2,}/i.test(o.replace(/\b(us|usa|u\.s\.(a\.)?|united states( of america)?)\b/gi, "")))
+        || /^(the )?united states( of america)?( \(the\))?$/i.test(o.trim()),
     }),
   },
   // Where a form has a box per kind of phone (Princess: "Mobile phone", "Home phone"), only the

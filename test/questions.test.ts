@@ -765,3 +765,11 @@ test("a sign-up unticks optional marketing boxes, and keeps required, bundled an
   const paperless = optional("Sign up for eStatements");
   assert.deepEqual(planSignUp(paperless, testProfile), plan(paperless, testProfile));
 });
+
+test("the US by the names country lists give it: \"United States of America (the)\", and \"United States\" in a list of calling codes (MGM)", () => {
+  const country = plan(field("select", "Country"), testProfile).answer;
+  assert.ok(country?.kind === "choice" && country.option.test("United States of America (the)"));
+  assert.ok(country?.kind === "choice" && !country.option.test("United States Minor Outlying Islands (the)"));
+  const code = plan(field("select", "Country code"), testProfile).answer;
+  assert.ok(code?.kind === "choice" && code.option.test("United States") && code.option.test("+1") && !code.option.test("Canada") && !code.option.test("United Kingdom"));
+});
