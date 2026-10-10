@@ -1200,8 +1200,13 @@ export async function clickButton(cdp: Cdp, text: RegExp, timeoutMs = 15_000): P
   while (Date.now() < deadline) {
     const button = (await scanPage(cdp)).buttons.find((b) => !b.disabled && text.test(b.text));
     if (button) {
-      await clickPastCovers(cdp, sel(button.pqId));
-      return;
+      try {
+        await clickPastCovers(cdp, sel(button.pqId));
+        return;
+      } catch (err) {
+        // Drawn anew as it was about to be clicked: found again, while there is time (see clickLink).
+        if (!(err instanceof Error && /^Nothing to click for/.test(err.message)) || Date.now() > deadline) throw err;
+      }
     }
     await cdp.sleep(300);
   }

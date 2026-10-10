@@ -1826,6 +1826,16 @@ app.whenReady().then(async () => {
     }
   });
 
+  await check("clicks a link or button the page draws anew as it is found (Norwegian Cruise Line, O'Reilly)", async () => {
+    // The menu is replaced, link and all, every 10 ms for a while.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<nav id="nav"></nav><script>
+      let n = 0; const draw = () => { nav.innerHTML = '<a href="#" onclick="window.linked = true">Log In</a><button onclick="window.pressed = true">Register</button>'; if (++n < 150) setTimeout(draw, 10); }; draw();
+    </script>`));
+    await clickLink(cdp, /^log ?in$/i, 5000);
+    await clickButton(cdp, /^register$/i, 5000);
+    assert.deepEqual(await cdp.evaluate("[!!window.linked, !!window.pressed]"), [true, true]);
+  });
+
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`
       <label for="st">State</label><select id="st" name="state" required><option value="">Select one</option></select>
