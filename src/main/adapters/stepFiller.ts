@@ -138,10 +138,11 @@ const EXISTING_ACCOUNT = /\bsign in to your account\b|\bwelcome back\b|\bchoose 
  * Sign-ups only: the site's reply to a Next click, or to the email typed into its final step,
  * that says the email has an account already (Urban Outfitters: "Looks like you already have an
  * account!", Free People: "It looks like you already have an account with us!", PetSmart: "An
- * account already exists with this email address."). Never the "Already have an account?" link
+ * account already exists with this email address.", Costa: "This email address appears to be
+ * associated with an existing account."). Never the "Already have an account?" link
  * of a create form, nor the "Sign in to your account" one some show beside it.
  */
-const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) e-?mail( address)? )?already exists\b|\be-?mail( address)? (is )?already (registered|in use|taken)\b|\bthat e-?mail( address)? is already in use\b|\balready (been )?registered with (another|an) account\b|\bfound an online account with this e-?mail\b|\balready associated with (another|an) (online )?account\b|\ba user with this (\w+ )?e-?mail( address)? already exists\b/i;
+const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) e-?mail( address)? )?already exists\b|\be-?mail( address)? (is )?already (registered|in use|taken)\b|\bthat e-?mail( address)? is already in use\b|\balready (been )?registered with (another|an) account\b|\bfound an online account with this e-?mail\b|\balready associated with (another|an) (online )?account\b|\bassociated with an existing account\b|\ba user with this (\w+ )?e-?mail( address)? already exists\b/i;
 
 export interface PageField extends FieldInfo {
   pqId: string;
