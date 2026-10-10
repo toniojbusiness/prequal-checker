@@ -20,6 +20,22 @@ const ON_CODE_PAGE = `!!document.querySelector('select[name="otpMethod"]') || /^
 const ON_DEPOSIT_PAGE = `/^\\/(credit-line|fund)/i.test(location.pathname) || [...document.querySelectorAll("input, select")].some(el =>
   el.getClientRects().length > 0 && /card.?(num|no)|cc-(number|exp|csc)|cvv|cvc|expir|routing|account.?(num|no)|deposit/i.test([el.name, el.id, el.autocomplete, el.placeholder, el.labels?.[0]?.innerText].join(" ")))`;
 
+/**
+ * Page-side: on Basic info, picks "Email" for "How should we verify your account?" (otpMethod),
+ * as a person does; true once it shows. False where it isn't there or lists no email choice.
+ */
+const PICK_EMAIL = `(() => {
+  const el = document.querySelector('select[name="otpMethod"]');
+  const option = el && [...el.options].find(o => o.value && /e-?mail/i.test(o.text));
+  if (!option) return false;
+  el.focus();
+  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(el, option.value);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  el.blur();
+  return el.value === option.value;
+})()`;
+
 const path = (cdp: Cdp) => cdp.evaluate<string>("location.pathname");
 
 /** Clicks the page's enabled NEXT button and waits for another page; false if it can't. */
@@ -48,7 +64,8 @@ async function advance(ctx: AdapterContext, from: string): Promise<boolean> {
 // app.openskycc.com is one app, a page per step ("1 of 9"):
 //  Basic info, at the start URL: name, email, mobile number, an optional consent to marketing
 //    texts and emails (left alone), and "How should we verify your account?" (text or email).
-//    Its Next sends a code (/otp-check), so the user picks, clicks Next and enters it.
+//    Its Next sends a code (/otp-check): the run picks email and clicks Next, and Gmail types
+//    the code from the email (see PrequalAdapter.emailed), else the user enters it.
 //  Then, as the app's own code lays them out (not yet seen live, being past the code):
 //  /get-options (income, housing payment), /credit-line-options (the deposit, which is the
 //  credit line), /identity-verification (date of birth, SSN), /id-confirm ("Looks Good"),
@@ -62,6 +79,8 @@ export default {
   startUrl: "https://app.openskycc.com/Secured/Apply",
   allowedDomains: ["openskycc.com"],
   softPullPhrases: ["no credit check to apply"],
+  // From its own domain: no OpenSky email has been seen yet.
+  emailed: { from: ["openskycc.com"] },
   async fill(ctx) {
     for (let pass = 0; pass < 24; pass++) {
       const at = await path(ctx.cdp);
@@ -76,6 +95,13 @@ export default {
       const outcome = await fillSteps(ctx, { next: /(?!)/, submit: new RegExp(`${NEXT.source}|${SUBMIT.source}`, "i"), maxSteps: 1 });
       if (outcome !== "final-step") return outcome;
       if ((await scanPage(ctx.cdp)).buttons.some((b) => SUBMIT.test(b.text))) return "final-step";
+      // The code goes by email where Gmail can read it: "Email" is chosen, and Next sends it.
+      if (await ctx.cdp.evaluate<boolean>(PICK_EMAIL)) {
+        ctx.log("Chose to get OpenSky's code by email");
+        if (await advance(ctx, at)) continue;
+      }
+      // Gmail typed the code: its Next sends it in.
+      if (ctx.email?.typedAt && (await ctx.cdp.evaluate<boolean>(ON_CODE_PAGE)) && (await advance(ctx, at))) continue;
       if (await ctx.cdp.evaluate<boolean>(ON_CODE_PAGE)) {
         await ctx.handOff(
           `OpenSky verifies you with a code. Under "How should we verify your account?" choose text or email, click Next, and enter the code it sends. Once its next page shows, click Continue in the sidebar.`,

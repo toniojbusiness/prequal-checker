@@ -11,6 +11,7 @@ import homeDepot from "../src/main/sites/home-depot";
 import merrick from "../src/main/sites/merrick";
 import missionLane from "../src/main/sites/mission-lane";
 import oneMain from "../src/main/sites/onemain";
+import opensky from "../src/main/sites/opensky";
 import regions from "../src/main/sites/regions";
 import royalCaribbean from "../src/main/sites/royal-caribbean-signup";
 import target from "../src/main/sites/target-signup";
@@ -1758,6 +1759,37 @@ app.whenReady().then(async () => {
       assert.equal(await fillSteps({ ...ctx, profile: { ...testProfile, cardPreference: "no-preference" }, handOff: async (reason: string) => void reasons.push(reason) }, { ...RULES, next: /(?!)/ }), "final-step");
       assert.deepEqual(reasons, []);
       assert.equal(await cdp.evaluate("kind.value"), want);
+    }
+  });
+
+  await check("OpenSky gets its code by email for Gmail to type, and goes on to its final step", async () => {
+    const pages: Record<string, string> = {
+      "/Secured/Apply": `<h1>Basic info</h1><p>No credit check to apply.</p><form action="/otp-check">
+        <label for="fn">First Name</label><input id="fn" name="firstName">
+        <label for="otp">How should we verify your account?</label><select id="otp" name="otpMethod"><option value="">Select</option><option value="sms">Text message</option><option value="email">Email</option></select>
+        <button>Next</button></form>`,
+      "/otp-check": `<h1>Enter the code</h1><form action="/terms-and-conditions"><label for="code">Verification code</label><input id="code" name="code" autocomplete="one-time-code"><button>Next</button></form>`,
+      "/terms-and-conditions": `<h1>Terms and Conditions</h1><button>Submit Application</button>`,
+    };
+    const skySession = session.fromPartition("opensky-e2e");
+    skySession.protocol.handle("https", (request) => new Response(pages[new URL(request.url).pathname] ?? "", { headers: { "content-type": "text/html; charset=utf-8" } }));
+    const skyWin = new BrowserWindow({ show: false, width: 1000, height: 900, webPreferences: { sandbox: true, contextIsolation: true, session: skySession } });
+    try {
+      const skyCdp = new Cdp(skyWin.webContents, new AbortController().signal);
+      skyCdp.attach();
+      await skyCdp.goto("https://app.openskycc.com/Secured/Apply");
+      const reasons: string[] = [];
+      const sent: string[] = [];
+      const email = { kind: "code" as const, read: async () => { sent.push(await skyCdp.evaluate<string>("location.pathname")); return { found: "482913" }; } };
+      const run: AdapterContext = { ...ctx, cdp: skyCdp, email, handOff: async (reason) => void reasons.push(reason) };
+      assert.equal(await opensky.fill(run), "final-step");
+      assert.deepEqual(reasons, []);
+      assert.deepEqual(sent, ["/otp-check"]);
+      assert.equal(await skyCdp.evaluate("location.pathname"), "/terms-and-conditions");
+      skyCdp.detach();
+    } finally {
+      skyWin.destroy();
+      skySession.protocol.unhandle("https");
     }
   });
 
