@@ -61,9 +61,13 @@ const only = process.env.PQ_CHECK;
 /** How long one check may take: one that hangs fails, and the rest still run. */
 const CHECK_LIMIT_MS = 90_000;
 
+/** The check running now, for saying which one a run cut short was in. */
+let running = "";
+
 async function check(name: string, body: () => Promise<void>): Promise<void> {
   if (only && !name.includes(only)) return;
   let timer: NodeJS.Timeout | undefined;
+  running = name;
   try {
     await Promise.race([body(), new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`didn't finish in ${CHECK_LIMIT_MS / 1000} s`)), CHECK_LIMIT_MS)))]);
     results.push([name, null]);
@@ -77,7 +81,7 @@ async function check(name: string, body: () => Promise<void>): Promise<void> {
 // A run cut short (e.g. the process is sent SIGTERM) quits normally, which would pass
 // silently; app.exit below skips this event, so reaching it means checks never reported.
 app.on("will-quit", () => {
-  console.log("FAIL the run ended before every check reported");
+  console.log(`FAIL the run ended before every check reported, ${results.length} checks in${running ? `, during "${running}"` : ""}`);
   app.exit(1);
 });
 
