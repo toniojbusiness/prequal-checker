@@ -1244,8 +1244,8 @@ app.whenReady().then(async () => {
     assert.deepEqual(reasons, [`The site hasn't created the account yet. Fix anything it highlighted and click "Create Account" in the panel yourself, then click Continue in the sidebar.`]);
   });
 
-  await check("stops a sign-up whose create button the site answers with an existing account (Best Buy, Azamara, Costa)", async () => {
-    for (const reply of ["An account with this email already exists. Please sign in or use a different email address.", "We found some errors. A user with this Primary email already exists", "This email address appears to be associated with an existing account. If the email address is indeed yours, request a new password."]) {
+  await check("stops a sign-up whose create button the site answers with an existing account (Best Buy, Azamara, Costa, Dell)", async () => {
+    for (const reply of ["An account with this email already exists. Please sign in or use a different email address.", "We found some errors. A user with this Primary email already exists", "This email address appears to be associated with an existing account. If the email address is indeed yours, request a new password.", "The email address you have entered is already registered with Dell. Please sign in with password or OTP."]) {
       await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
         'f.addEventListener("submit", () => { window.created++;',
         `f.addEventListener("submit", () => { window.created++; f.insertAdjacentHTML("afterbegin", "<p role=alert>${reply}</p>"); return;`,
