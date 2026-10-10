@@ -86,6 +86,9 @@ async function untilGone(ctx: AdapterContext, blockers: readonly SiteBlocker[], 
   }
 }
 
+/** How long a site may take to check a code typed in, emptying its boxes meanwhile. */
+const CHECK_MS = 5000;
+
 /** How long apart the code's characters are typed, then on the slower try once a box didn't keep them all. */
 const KEY_DELAYS_MS = [60, 200];
 
@@ -132,11 +135,18 @@ async function typeCode(ctx: AdapterContext, boxes: string[], code: string, stil
       await cdp.typeKeys(each ? code[i]! : code, delayMs);
     }
     // Sites check the code as the last character goes in, and can redraw or empty the boxes
-    // meanwhile: a step that has gone took the code, which is never typed twice.
-    await cdp.sleep(1000);
-    const held = await cdp.evaluate<string | null>(BOXES_HOLD(boxes));
-    // Boxes emptied with the step no longer asking took the code; ones holding part of it didn't.
-    if (typed(held) || (held === "" && !(await stillAsked()))) return true;
+    // meanwhile, taking a few seconds over it: a step that has gone took the code. Boxes emptied
+    // are never typed into again (that would send the code twice); only boxes holding part of it,
+    // a box that dropped keys, get the slower try.
+    let held: string | null = "";
+    for (const deadline = Date.now() + CHECK_MS; Date.now() < deadline; ) {
+      await cdp.sleep(1000);
+      held = await cdp.evaluate<string | null>(BOXES_HOLD(boxes));
+      if (typed(held)) return true;
+      if (held !== "") break;
+      if (!(await stillAsked())) return true;
+    }
+    if (held === "") return false;
   }
   return false;
 }
