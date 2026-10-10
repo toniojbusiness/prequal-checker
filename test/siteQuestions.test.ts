@@ -93,11 +93,11 @@ test("questions known ahead of time are listed once per version, and one removed
   assert.equal(listed.siteQuestionsListed, SITE_QUESTIONS_LISTED.version);
   assert.deepEqual(listed.siteQuestions.map((q) => q.site), SITE_QUESTIONS_LISTED.questions.map((q) => q.site));
   assert.ok(listed.siteQuestions.every((q) => q.answer === "" && !q.at));
-  const removed = applySiteAnswers(listed.siteQuestions, [{ site: "six-flags-signup", question: "Select Home Park", answer: "", remove: true }]);
+  const removed = applySiteAnswers(listed.siteQuestions, [{ site: "asics-signup", question: "Gender", answer: "", remove: true }]);
   const again = validateProfile({ ...listed, siteQuestions: removed });
-  assert.ok(!again.siteQuestions.some((q) => q.site === "six-flags-signup"));
+  assert.ok(!again.siteQuestions.some((q) => q.site === "asics-signup"));
   // A question a run already recorded isn't listed twice.
-  const recorded = validateProfile({ ...testProfile, siteQuestions: [entry({ question: "Home park", answer: "Cedar Point" })] });
-  assert.equal(recorded.siteQuestions.filter((q) => q.site === "six-flags-signup").length, 1);
-  assert.equal(recorded.siteQuestions[0]!.answer, "Cedar Point");
+  const recorded = validateProfile({ ...testProfile, siteQuestions: [entry({ site: "asics-signup", siteName: "ASICS", question: "Gender*", options: ["Men", "Women"], answer: "Men" })] });
+  assert.equal(recorded.siteQuestions.filter((q) => q.site === "asics-signup").length, 1);
+  assert.equal(recorded.siteQuestions[0]!.answer, "Men");
 });

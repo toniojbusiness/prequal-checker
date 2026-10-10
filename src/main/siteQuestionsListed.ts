@@ -11,15 +11,6 @@ export const SITE_QUESTIONS_LISTED: { version: number; questions: SiteQuestionEn
   version: 1,
   questions: [
     {
-      site: "six-flags-signup",
-      siteName: "Six Flags, Cedar Point and Knott's Berry Farm",
-      question: "Select Home Park",
-      control: "choice",
-      options: [],
-      answer: "",
-      note: "Type the park as the site lists it; once a run has seen the list, pick it from there.",
-    },
-    {
       site: "asics-signup",
       siteName: "ASICS",
       question: "Gender",

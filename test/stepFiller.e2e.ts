@@ -12,11 +12,9 @@ import merrick from "../src/main/sites/merrick";
 import missionLane from "../src/main/sites/mission-lane";
 import oneMain from "../src/main/sites/onemain";
 import opensky from "../src/main/sites/opensky";
-import regions from "../src/main/sites/regions";
 import royalCaribbean from "../src/main/sites/royal-caribbean-signup";
 import target from "../src/main/sites/target-signup";
-import truist from "../src/main/sites/truist";
-import type { Adapter } from "../src/main/adapters/types";
+import type { Adapter, PrequalAdapter } from "../src/main/adapters/types";
 import upgradeLoan from "../src/main/sites/upgrade-loan";
 import usBank from "../src/main/sites/us-bank";
 import wellsFargo from "../src/main/sites/wells-fargo";
@@ -31,6 +29,25 @@ import { Cdp } from "../src/main/cdp";
 import { watchReplies } from "../src/main/siteReplies";
 import { shopifyAccountsSignup } from "../src/main/sites/families/shopify-accounts";
 import { testProfile } from "./profile";
+
+// Two prequalifications since removed from the app (Regions and Truist don't serve the
+// profile's state), kept here as the shapes of form the engine still has to fill.
+const regions = {
+  id: "regions",
+  name: "Regions",
+  startUrl: "https://apply.regions.com/creditcards/",
+  allowedDomains: ["regions.com"],
+  softPullPhrases: ["no impact to your credit score"],
+  fill: (ctx) => fillSteps(ctx, { next: /^continue$/i, submit: /^check for offers$/i, maxSteps: 6 }),
+} satisfies PrequalAdapter;
+const truist = {
+  id: "truist",
+  name: "Truist",
+  startUrl: "https://creditcard.digitalcommerce.truist.com/product/dcfo",
+  allowedDomains: ["truist.com"],
+  softPullPhrases: ["with no impact to your credit score", "without impacting my credit score"],
+  fill: (ctx) => fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, maxSteps: 2 }),
+} satisfies PrequalAdapter;
 
 const RULES: StepRules = {
   next: /^next$/i,

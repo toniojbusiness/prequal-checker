@@ -125,7 +125,7 @@ return fillSteps(ctx, {
 ### Site questions
 
 A required question the profile has no answer for is a site question: one no question
-recognises, one the site's own `questions` answer with `null` (Six Flags' "Select Home Park"),
+recognises, one the site's own `questions` answer with `null` (a theme park's "Select Home Park"),
 or a dropdown or radio group none of whose options fits the profile's answer (ASICS lists no
 gender for a non-binary profile). When a run hands it to the user, it is also kept with the
 profile (`siteQuestions`, in the encrypted store), one entry per site and wording: the site, the
