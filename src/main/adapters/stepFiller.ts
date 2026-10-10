@@ -1833,7 +1833,9 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
         return "existing-account";
       }
-      // Only what the site requires goes to the user.
+      // Only what the site requires goes to the user. A code box can show only now (Harris
+      // Teeter's, a moment after its step): it goes the code's way, from Gmail where it can.
+      if (unknown.length && (await handOffIfBlocked(ctx, blockers))) continue;
       if (unknown.length) {
         await handOff(`Please fill: ${listed(unknown)} Then click Continue in the sidebar.`);
         handedOff = scan.signature;
@@ -1923,6 +1925,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       if (toFill.length) await handOff(`Please fill: ${listed(toFill)} Then click Continue in the sidebar.`);
       return "final-step";
     }
+    if (unknown.length && (await handOffIfBlocked(ctx, blockers))) continue;
     if (unknown.length) {
       await handOff(`Please fill: ${listed(unknown)} Then click Continue in the sidebar.`);
       handedOff = scan.signature;

@@ -2288,7 +2288,7 @@ app.whenReady().then(async () => {
   await check("finds and types an emailed code into boxes labelled only \"Digit 1 of 6\" (Harris Teeter)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = [...document.querySelectorAll('input')].map((b) => b.value).join(''); document.body.innerHTML = '<p>Welcome</p>'">
       <p>We have sent a code to your email that expires in 20 minutes. Please enter it below.</p>
-      ${[1, 2, 3, 4, 5, 6].map((i) => `<input type="text" inputmode="numeric" maxlength="1" aria-label="Digit ${i} of 6">`).join("")}
+      ${[1, 2, 3, 4, 5, 6].map((i) => `<input type="text" inputmode="numeric" maxlength="1" name="otpDigit${i}" aria-label="Digit ${i} of 6">`).join("")}
       <button>Verify Code</button></form>
       <script>
         const boxes = [...document.querySelectorAll("input")];
@@ -2319,7 +2319,7 @@ app.whenReady().then(async () => {
   await check("types an emailed code into one-digit boxes that keep only keys 0 to 9 by their keyCode (Harris Teeter)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = [...document.querySelectorAll('input')].map((b) => b.value).join(''); document.body.innerHTML = '<p>Welcome</p>'">
       <p>We have sent a code to your email. Please enter it below.</p>
-      ${[1, 2, 3, 4, 5, 6].map((i) => `<input type="text" inputmode="numeric" maxlength="1" aria-label="Digit ${i} of 6">`).join("")}
+      ${[1, 2, 3, 4, 5, 6].map((i) => `<input type="text" inputmode="numeric" maxlength="1" name="otpDigit${i}" aria-label="Digit ${i} of 6">`).join("")}
       <button>Verify Code</button></form>
       <script>
         const boxes = [...document.querySelectorAll("input")];
@@ -2333,6 +2333,18 @@ app.whenReady().then(async () => {
     const email = { kind: "code" as const, confirm: /^verify code$/i, read: async () => ({ found: "604918" }) };
     await handOffIfBlocked({ ...ctx, email, handOff: async (reason: string) => void reasons.push(reason) });
     assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.sent"), "604918");
+  });
+
+  await check("takes a step's code boxes the code's way, from Gmail, never as questions for the user (Harris Teeter)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<h1>Step 2 of 8</h1><form id="f" onsubmit="event.preventDefault(); window.sent = [...document.querySelectorAll('[name^=otp]')].map((b) => b.value).join(''); document.body.innerHTML = '<p>Welcome</p>'">
+      <p>We have sent a code to your email. Please enter it below.</p>
+      ${[1, 2, 3, 4, 5, 6].map((i) => `<input type="text" inputmode="numeric" maxlength="1" name="otpDigit${i}" aria-label="Digit ${i} of 6" required>`).join("")}
+      <button>Verify Code</button></form>`));
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, confirm: /^verify code$/i, read: async () => ({ found: "604918" }) };
+    await fillSteps({ ...ctx, profile: signupProfile, email, handOff: async (reason: string) => void reasons.push(reason) }, { next: /^verify code$/i, submit: /^create account$/i, signUp: true, maxSteps: 2 }).catch(() => "");
+    assert.ok(!reasons.some((r) => /Please fill: Digit/.test(r)), reasons.join(" / "));
     assert.equal(await cdp.evaluate("window.sent"), "604918");
   });
 
