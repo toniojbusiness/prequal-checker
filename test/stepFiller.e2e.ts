@@ -1858,6 +1858,21 @@ app.whenReady().then(async () => {
     assert.deepEqual(await cdp.evaluate("[ph.value, ph.getAttribute('aria-invalid')]"), [testProfile.phone, "false"]);
   });
 
+  await check("picks a title from a text box that opens a list of options (Cunard)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<div style="position:relative"><input type="text" placeholder="Select title or start typing" name="title" aria-haspopup="listbox" aria-controls="title-dropdown">
+      <ul id="title-dropdown" role="listbox" hidden>${["Mr.", "Mrs.", "Miss", "Ms.", "Dr."].map((t, i) => `<li id="o${i}" role="option" aria-selected="false">${t}</li>`).join("")}</ul></div>
+      <label for="fn">First name</label><input id="fn" name="firstName"><button>Continue</button>
+      <script>
+        const box = document.querySelector("[name=title]"), list = document.getElementById("title-dropdown");
+        box.addEventListener("click", () => { list.hidden = false; });
+        list.addEventListener("click", (e) => { const o = e.target.closest("[role=option]"); if (o) { box.value = o.textContent; list.hidden = true; } });
+      </script>`));
+    const reasons: string[] = [];
+    assert.equal(await fillSteps({ ...ctx, profile: { ...testProfile, namePrefix: "mr" }, handOff: async (reason: string) => void reasons.push(reason) }, { ...RULES, next: /(?!)/, submit: /^continue$/i }), "final-step");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("document.querySelector('[name=title]').value"), "Mr.");
+  });
+
   await check("waits for a State list the site fills in after the page shows (Bank of America)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`
       <label for="st">State</label><select id="st" name="state" required><option value="">Select one</option></select>

@@ -227,7 +227,11 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
   const labelEl = el => (el.id && el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]')) || el.closest("label") || forName(el) || nextLabel(el);
   // A button that opens a listbox is a dropdown (the ARIA "select-only combobox", e.g. Chase's).
   // Truist's are <input type="button" role="combobox">, showing the choice as their value.
-  const isDropdown = el => (el.getAttribute("role") === "combobox" && (!isNative(el) || el.type === "button")) || (el.tagName === "BUTTON" && el.getAttribute("aria-haspopup") === "listbox");
+  // So is a text box with no role of its own that opens a list of options it names (Cunard's
+  // title: "Select title or start typing", aria-controls its listbox of Mr., Mrs. ...).
+  const listboxInput = el => el.tagName === "INPUT" && el.type === "text" && !el.getAttribute("role") && el.getAttribute("aria-haspopup") === "listbox"
+    && byId(el, el.getAttribute("aria-controls"))?.querySelector('[role="option"]');
+  const isDropdown = el => (el.getAttribute("role") === "combobox" && (!isNative(el) || el.type === "button")) || (el.tagName === "BUTTON" && el.getAttribute("aria-haspopup") === "listbox") || !!listboxInput(el);
   // A dropdown can list its own value display among the elements naming it (Wells Fargo's names
   // its label and the chosen state): inside the dropdown, only <label> elements label it.
   const labelledBy = el => {
