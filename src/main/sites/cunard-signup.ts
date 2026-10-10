@@ -23,8 +23,9 @@ export default {
   async fill(ctx) {
     await declineCookies(ctx.cdp);
     await ctx.cdp.waitFor('input[name="firstName"]', 30_000);
-    // The title is required, though not marked so, and the profile doesn't hold it.
-    if (!(await ctx.cdp.evaluate<string>(`document.querySelector('input[name="title"]')?.value ?? ""`))) {
+    // The title is required, though not marked so: the profile's, where it has one, as the global
+    // question picks it on the page, else the user's.
+    if (!ctx.profile.namePrefix && !(await ctx.cdp.evaluate<string>(`document.querySelector('input[name="title"]')?.value ?? ""`))) {
       await ctx.handOff('Please choose your Title (Dr., Miss, Mr., Mrs., Ms. or Mstr.) at the top of the form, then click Continue.');
     }
     return fillSteps(ctx, { next: /^continue$/i, submit: /^create (my |your )?account$/i, signUp: true, maxSteps: 3 });
