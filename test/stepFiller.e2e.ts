@@ -2522,6 +2522,36 @@ app.whenReady().then(async () => {
     assert.deepEqual(await cdp.evaluate("window.state"), { dob: "01/15/1990", gender: "Male (M)", country: "United States" });
   });
 
+  await check("reads a step again when the site draws its boxes anew as a list is picked, and answers every box (Delta)", async () => {
+    // Delta's "Contact Info" (recorded live, Oct 2026): picking the country, or the state, draws
+    // every box of the step anew a moment later, keeping what was typed in its form's model.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<h2>Contact Info</h2><div id="step"></div><button type="button">Next</button>
+      <script>
+        window.model = { country: "", line1: "", city: "", state: "", zip: "" };
+        window.draws = 0;
+        const draw = () => {
+          draws++;
+          step.innerHTML = '<label for="c">Country/Region</label><select id="c"><option value="">Select One</option><option>Canada</option><option>United States</option></select>'
+            + '<label for="a">Address Line 1</label><input id="a" type="text"><label for="t">City</label><input id="t" type="text">'
+            + (model.country === "United States" ? '<label for="s">State/Province</label><select id="s"><option value="">Select One</option><option value="OR">Oregon</option><option value="WA">Washington</option></select>' : "")
+            + '<label for="z">Postal Code</label><input id="z" type="text">';
+          c.value = model.country; a.value = model.line1; t.value = model.city; z.value = model.zip;
+          if (window.s) s.value = model.state;
+          c.addEventListener("change", () => { model.country = c.value; setTimeout(draw, 300); });
+          if (window.s) s.addEventListener("change", () => { model.state = s.value; setTimeout(draw, 300); });
+          for (const [box, k] of [[a, "line1"], [t, "city"], [z, "zip"]]) box.addEventListener("input", () => { model[k] = box.value; });
+        };
+        draw();
+      </script>`));
+    const reasons: string[] = [];
+    const started = Date.now();
+    assert.equal(await fillSteps({ ...ctx, profile: signupProfile, handOff: async (reason: string) => void reasons.push(reason) }, { next: /(?!)/, submit: /^next$/i, signUp: true, maxSteps: 2 }), "final-step");
+    assert.deepEqual(await cdp.evaluate("window.model"), { country: "United States", line1: "1 Main St", city: "Seattle", state: "WA", zip: "98101" });
+    assert.deepEqual(reasons, []);
+    // No box waited for in vain: each redraw is read again at once.
+    assert.ok(Date.now() - started < 20_000, `took ${Date.now() - started} ms`);
+  });
+
   await check("types an emailed code into one-digit boxes that keep only keys 0 to 9 by their keyCode (Harris Teeter)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = [...document.querySelectorAll('input')].map((b) => b.value).join(''); document.body.innerHTML = '<p>Welcome</p>'">
       <p>We have sent a code to your email. Please enter it below.</p>

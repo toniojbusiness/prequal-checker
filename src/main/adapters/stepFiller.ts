@@ -1545,11 +1545,22 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
   const { form } = rules;
   const rescan = async () => (rules.signUp ? inActionForm(withoutSignIn(await scanPage(ctx.cdp, form, rules.newPassword)), [rules.next, rules.submit]) : scanPage(ctx.cdp, form));
   let scan = await rescan();
+  /** Times the site drew the step's boxes anew partway through a round (see below). */
+  let redraws = 0;
   for (let round = 0; round < 6; round++) {
     let acted = 0;
+    /** The box about to be answered is gone: the site drew the step anew, so the scan is stale. */
+    let redrawn = false;
     for (const field of scan.fields) {
       const key = fieldKey(field, scan.fields);
       if (seen.has(key)) continue;
+      // Delta's contact step draws all its boxes anew as its country or state is picked: every
+      // box after one would be waited for in vain, and lose its one more try. The step is read
+      // again first, and its boxes answered as they are now.
+      if (redraws < 8 && !(await ctx.cdp.evaluate<boolean>(`!!${query(sel(field.pqId))}`))) {
+        redrawn = true;
+        break;
+      }
       seen.add(key);
       const members = field.group ? scan.fields.filter((f) => f.group === field.group) : [field];
       const { question, answer, kept, site, bundled } = planFor(field, ctx, rules, keepTicked.has(key));
@@ -1644,7 +1655,10 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
         } else if (rules.signUp && !field.required && !ACCOUNT_ESSENTIALS.has(question) && field.control === "text" && !field.custom) await emptyOptional(ctx, field, redact);
       }
     }
-    if (!acted) break;
+    if (redrawn) {
+      redraws++;
+      round--;
+    } else if (!acted) break;
     await waitForSettledPage(ctx.cdp, null, 4000, form);
     scan = await rescan();
   }
