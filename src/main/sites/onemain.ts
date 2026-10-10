@@ -62,7 +62,8 @@ export default {
     await declineCookies(ctx.cdp, { reject: /^reject all( optional)?$/i, timeoutMs: 5000 });
     await openFlow(ctx.cdp);
     const amount = await loanAmount(ctx.cdp);
-    if (amount && !amount.value) {
+    // The profile's loan amount goes in as the page is filled; without one, the user picks it.
+    if (amount && !amount.value && !ctx.profile.loanAmount) {
       await ctx.handOff("Enter the loan amount you want in the panel, then click Continue in the sidebar.");
     }
     return fillSteps(ctx, {

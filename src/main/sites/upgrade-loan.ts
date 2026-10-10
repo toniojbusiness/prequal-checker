@@ -31,7 +31,8 @@ export default {
   softPullPhrases: ["won’t impact your credit score", "won't impact your credit score"],
   async fill(ctx) {
     const choices = await loanChoices(ctx.cdp);
-    if (choices.some((f) => !f.value)) {
+    // The profile's amount and purpose go in as the page is filled; without them, the user picks.
+    if (choices.some((f) => !f.value) && (!ctx.profile.loanAmount || !ctx.profile.loanPurpose)) {
       await ctx.handOff("Enter the loan amount and purpose you want in the panel, then click Continue in the sidebar.");
     }
     return fillSteps(ctx, {
