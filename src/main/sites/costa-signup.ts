@@ -16,7 +16,8 @@ export default {
   name: "Costa Cruises",
   startUrl: "https://www.costacruises.com/c-club.html",
   allowedDomains: ["costacruises.com"],
-  emailed: { from: ["costacruises.com"], link: "costacruises.com" },
+  // Seen in a real run: the link comes from Costa's Italian domain, costa.it.
+  emailed: { from: ["costacruises.com", "costa.it"], link: "costacruises.com" },
   async fill(ctx) {
     const { cdp } = ctx;
     await clickButton(cdp, /^sign up$/i, 30_000);
