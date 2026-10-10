@@ -9,7 +9,6 @@ import citi from "../src/main/sites/citi";
 import chase from "../src/main/sites/chase";
 import homeDepot from "../src/main/sites/home-depot";
 import merrick from "../src/main/sites/merrick";
-import missionLane from "../src/main/sites/mission-lane";
 import oneMain from "../src/main/sites/onemain";
 import opensky from "../src/main/sites/opensky";
 import royalCaribbean from "../src/main/sites/royal-caribbean-signup";
@@ -30,8 +29,16 @@ import { watchReplies } from "../src/main/siteReplies";
 import { shopifyAccountsSignup } from "../src/main/sites/families/shopify-accounts";
 import { testProfile } from "./profile";
 
-// Two prequalifications since removed from the app (Regions and Truist don't serve the
-// profile's state), kept here as the shapes of form the engine still has to fill.
+// Prequalifications since removed from the app (Regions, Truist and Mission Lane don't serve
+// the profile's state), kept here as the shapes of form the engine still has to fill.
+const missionLane = {
+  id: "mission-lane",
+  name: "Mission Lane",
+  startUrl: "https://apply.missionlane.com/prequalification?inviteCode=MLPQDT8081",
+  allowedDomains: ["missionlane.com"],
+  softPullPhrases: ["no hit to your credit score", "no impact on my credit score"],
+  fill: (ctx) => fillSteps(ctx, { next: /(?!)/, submit: /^see if i(['’]ll| will) be approved$/i, maxSteps: 2 }),
+} satisfies PrequalAdapter;
 const regions = {
   id: "regions",
   name: "Regions",
