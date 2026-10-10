@@ -178,10 +178,12 @@ export class Cdp {
         // where a scrolling box clips it (Carvana's Next, below the dialog's visible part).
         // A checkbox or radio drawn by a sibling laid over the see-through input (Duluth Trading's
         // marketing box: an svg tick over it): a click there lands on the box, so it counts, where
-        // the box they share is the input's own size.
+        // that sibling is the input's own size.
         const drawnOver = (top) => {
-          if (!el.matches("input[type=checkbox], input[type=radio]") || !el.parentElement || !el.parentElement.contains(top)) return false;
-          const p = el.parentElement.getBoundingClientRect(), own = el.getBoundingClientRect();
+          if (!el.matches("input[type=checkbox], input[type=radio]") || !el.parentElement) return false;
+          const sibling = [...el.parentElement.children].find(c => c !== el && c.contains(top));
+          if (!sibling) return false;
+          const p = sibling.getBoundingClientRect(), own = el.getBoundingClientRect();
           return p.width * p.height <= 4 * Math.max(1, own.width * own.height);
         };
         const exactAt = (top) => !!top && (deepContains(el, top) || (label && deepContains(label, top)) || top.closest("label")?.control === el || drawnOver(top));
