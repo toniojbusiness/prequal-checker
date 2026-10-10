@@ -1166,7 +1166,7 @@ async function countEmails(since: string): Promise<void> {
     // `--from <domain,...>`: these senders instead, for finding who sends a site's emails.
     const senders = option("--from")?.split(",").filter(Boolean) ?? [...new Set([...adapter.allowedDomains, ...(adapter.kind === "signup" && adapter.emailed ? adapter.emailed.from : [])])];
     const counted = await countMessagesFrom(senders, at).then(
-      ({ count, kinds }) => `${count} welcome=${kinds.welcome} code=${kinds.code} other=${kinds.other}`,
+      ({ count, kinds, spam }) => `${count} welcome=${kinds.welcome} code=${kinds.code} other=${kinds.other} spam=${spam}`,
       (err) => `failed (${err instanceof Error ? err.message : err})`,
     );
     console.log(`EMAILS ${adapter.id} ${counted}`);

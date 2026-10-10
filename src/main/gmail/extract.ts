@@ -13,6 +13,8 @@ export interface GmailMessage {
   id: string;
   /** When Gmail received it, in milliseconds since 1970, as a string. */
   internalDate?: string;
+  /** Gmail's labels for it, e.g. "INBOX" or "SPAM". */
+  labelIds?: string[];
   payload?: MessagePart;
 }
 
