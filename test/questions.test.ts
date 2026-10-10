@@ -125,6 +125,7 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["oneTimeCode", field("text", "passcode input digit 1")],
   ["oneTimeCode", field("text", "Enter the verification code")],
   ["oneTimeCode", field("text", "One-time passcode")],
+  ["oneTimeCode", field("text", "Digit 2 of 6")],
   ["accountPassword", { ...field("text", "Password", "", "password"), haystack: "password | password" }],
   ["accountPassword", field("text", "Create a password")],
 

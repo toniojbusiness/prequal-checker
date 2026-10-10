@@ -412,8 +412,8 @@ export const QUESTIONS: Question[] = [
   // user has it. Before "accountPassword", which "passcode" would otherwise match.
   {
     id: "oneTimeCode",
-    // Dick's: "Enter the 6-digit code".
-    ask: [/one.?time/, /\botp\b/, /verification code/, /(pass|security|access) ?code.*\bdigit\b/, /\bdigit\b.*(pass|security|access) ?code/, /\b\d[- ]?digit code\b/],
+    // Dick's: "Enter the 6-digit code". Harris Teeter's boxes, one per digit: "Digit 1 of 6".
+    ask: [/one.?time/, /\botp\b/, /verification code/, /(pass|security|access) ?code.*\bdigit\b/, /\bdigit\b.*(pass|security|access) ?code/, /\b\d[- ]?digit code\b/, /^digit \d of \d\b/],
     controls: TEXT,
     answer: () => null,
   },

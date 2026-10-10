@@ -133,8 +133,8 @@ const BLOCKER_PROBE = (blockers: readonly SiteBlocker[]) => `(() => {
   // screen: Kroger's sign-up carries its code box hidden from the start, until the code is sent.
   if (deepAll('input[autocomplete="one-time-code"]').some(el => shown(el) && !el.value)) return "a verification code";
   // Code boxes the site doesn't mark up as such (Upgrade's "passcode", one box per digit).
-  // Dick's: "Enter the 6-digit code", in a box named "code".
-  const codeBox = /passcode|one.?time|\\botp\\b|verification.?code|\\b\\d[- ]?digit code\\b/i;
+  // Dick's: "Enter the 6-digit code", in a box named "code". Harris Teeter's: "Digit 1 of 6".
+  const codeBox = /passcode|one.?time|\\botp\\b|verification.?code|\\b\\d[- ]?digit code\\b|^digit \\d of \\d$/i;
   const named = el => [el.name, el.id, el.getAttribute("aria-label"), el.labels?.[0]?.innerText].filter(Boolean).join(" ");
   if (deepAll("input").some(el => el.type !== "password" && el.type !== "hidden" && shown(el) && !el.value && codeBox.test(named(el)))) return "a verification code";
   return "";

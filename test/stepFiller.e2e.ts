@@ -2219,6 +2219,22 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.sent"), "4KQZ7B");
   });
 
+  await check("finds and types an emailed code into boxes labelled only \"Digit 1 of 6\" (Harris Teeter)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = [...document.querySelectorAll('input')].map((b) => b.value).join(''); document.body.innerHTML = '<p>Welcome</p>'">
+      <p>We have sent a code to your email that expires in 20 minutes. Please enter it below.</p>
+      ${[1, 2, 3, 4, 5, 6].map((i) => `<input type="text" inputmode="numeric" maxlength="1" aria-label="Digit ${i} of 6">`).join("")}
+      <button>Verify Code</button></form>
+      <script>
+        const boxes = [...document.querySelectorAll("input")];
+        boxes.forEach((box, i) => box.addEventListener("input", () => { if (box.value) boxes[i + 1]?.focus(); }));
+      </script>`));
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, confirm: /^verify code$/i, read: async () => ({ found: "604918" }) };
+    await handOffIfBlocked({ ...ctx, email, handOff: async (reason: string) => void reasons.push(reason) });
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.sent"), "604918");
+  });
+
   await check("types an emailed code into split boxes of one character that move on by keydown", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = [...document.querySelectorAll('input')].map((b) => b.value).join(''); document.body.innerHTML = '<p>Welcome</p>'">
       <p>Enter the verification code we emailed you.</p>
