@@ -1129,8 +1129,9 @@ async function exploreSite(target: string): Promise<boolean> {
 }
 
 /**
- * `--count-emails <ISO time> [--sites <id,...>]`: for each sign-up (or these sites), how many
- * emails Gmail has from its domains (allowedDomains and emailed.from) since that time, to check
+ * `--count-emails <ISO time> [--sites <id,...>] [--from <domain,...>]`: for each sign-up (or these
+ * sites), how many emails Gmail has from its domains (allowedDomains and emailed.from, or the
+ * `--from` senders, to find who sends a site's emails) since that time, to check
  * that a real run's account was made (a welcome or confirmation email), with how many of them
  * welcome the user, send a code or link, or are anything else, told by their subjects alone
  * (emailKind). No email's body is read, and only the counts are printed.
@@ -1140,7 +1141,8 @@ async function countEmails(since: string): Promise<void> {
   if (Number.isNaN(at)) throw new Error(`--count-emails takes an ISO time, not "${since}"`);
   const ids = option("--sites")?.split(",").filter(Boolean);
   for (const adapter of adapters.filter((a) => (ids ? ids.includes(a.id) : a.kind === "signup"))) {
-    const senders = [...new Set([...adapter.allowedDomains, ...(adapter.kind === "signup" && adapter.emailed ? adapter.emailed.from : [])])];
+    // `--from <domain,...>`: these senders instead, for finding who sends a site's emails.
+    const senders = option("--from")?.split(",").filter(Boolean) ?? [...new Set([...adapter.allowedDomains, ...(adapter.kind === "signup" && adapter.emailed ? adapter.emailed.from : [])])];
     const counted = await countMessagesFrom(senders, at).then(
       ({ count, kinds }) => `${count} welcome=${kinds.welcome} code=${kinds.code} other=${kinds.other}`,
       (err) => `failed (${err instanceof Error ? err.message : err})`,
