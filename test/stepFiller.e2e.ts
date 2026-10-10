@@ -1271,6 +1271,7 @@ app.whenReady().then(async () => {
       ["a bot manager's bare 403 (Ashley)", { status: 403, body: "" }, "parked", /down as a bot check \(it answered: "a bare 403"\)/],
       ["a bot manager's Access Denied (Choice Hotels)", { status: 403, body: JSON.stringify({ errors: [{ message: "Access Denied" }] }) }, "parked", /down as a bot check \(it answered: "Access Denied"\)/],
       ["an existing account", { status: 409, body: JSON.stringify({ error: "An account with this email address already exists." }) }, "existing-account", null],
+      ["an existing account by its user id (Universal Studios Hollywood)", { status: 409, body: JSON.stringify({ error: "Conflict", message: "An account with that user id already exists" }) }, "existing-account", null],
     ];
     for (const [what, answer, outcome, said] of cases) {
       await check(`says what the site's reply to the create button said, when the page stays put: ${what}`, async () => {
