@@ -39,6 +39,11 @@ const CODE_BOXES = (selector: string | undefined) => `(() => {
   if (!first) return [];
   const group = first.closest("form") ?? first.parentElement?.parentElement ?? document.body;
   if (boxes.length >= 4 && boxes.length <= 8 && boxes.every(el => el.maxLength <= 1 && deepContains(group, el))) return boxes.map(tag);
+  // A first box marked as the code's, followed by one-character boxes for the rest (Harris
+  // Teeter's six "Digit N of 6" number boxes, only the first marked one-time-code, with no length):
+  // one per character too.
+  const rest = inputs.filter(el => el !== first && el.maxLength === 1 && deepContains(group, el));
+  if (rest.length >= 3 && rest.length <= 7) return [first, ...rest].map(tag);
   if (first.maxLength !== 1) return [tag(first)];
   const form = first.closest("form") ?? first.parentElement?.parentElement ?? document.body;
   return inputs.filter(el => el.maxLength === 1 && deepContains(form, el)).map(tag);
@@ -109,8 +114,11 @@ const BOXES_HOLD = (boxes: string[]) => `(() => {
 /** Clicks `box` and checks it has the keyboard focus, so what is typed goes nowhere else. */
 async function focusBox(ctx: AdapterContext, box: string): Promise<void> {
   const { cdp } = ctx;
+  const has = () => cdp.evaluate<boolean>(`(() => { ${DEEP} const el = deepAll(${JSON.stringify(sel(box))})[0]; const active = deepActive(); return !!el && !!active && deepContains(el, active); })()`);
+  // A box the site moved the focus to as the last character went in is typed into as it is.
+  if (await has()) return;
   await cdp.click(sel(box));
-  const focused = await cdp.evaluate<boolean>(`(() => { ${DEEP} const el = deepAll(${JSON.stringify(sel(box))})[0]; const active = deepActive(); return !!el && !!active && deepContains(el, active); })()`);
+  const focused = await has();
   if (!focused) throw new Error("something else on the page has the keyboard focus");
 }
 

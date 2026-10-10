@@ -2450,6 +2450,22 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.sent"), "604918");
   });
 
+  await check("types an emailed code one digit per box where only the first box is marked one-time-code (Harris Teeter)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form name="one-time-code" onsubmit="event.preventDefault()"><h1>Verify Your Email Address</h1>
+      <p>We have sent a code to your email that expires in 20 minutes. Please enter it below.</p>
+      ${[1, 2, 3, 4, 5, 6].map((i) => `<input type="number" aria-label="Digit ${i} of 6" inputmode="decimal" id="otc-${i}" ${i === 1 ? 'autocomplete="one-time-code"' : 'min="0" max="9" maxlength="1"'} required>`).join("")}
+      </form>
+      <script>
+        const boxes = [...document.querySelectorAll("input")];
+        boxes.forEach((box, i) => box.addEventListener("input", () => { if (box.value.length > 1) box.value = box.value.slice(0, 1); if (box.value) boxes[i + 1]?.focus(); if (boxes.every((b) => b.value)) { window.sent = boxes.map((b) => b.value).join(""); document.body.innerHTML = "<p>Welcome</p>"; } }));
+      </script>`));
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, read: async () => ({ found: "604918" }) };
+    await handOffIfBlocked({ ...ctx, email, handOff: async (reason: string) => void reasons.push(reason) });
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.sent"), "604918");
+  });
+
   await check("types an emailed code into split boxes of one character that move on by keydown", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = [...document.querySelectorAll('input')].map((b) => b.value).join(''); document.body.innerHTML = '<p>Welcome</p>'">
       <p>Enter the verification code we emailed you.</p>
