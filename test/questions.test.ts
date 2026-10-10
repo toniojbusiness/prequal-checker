@@ -116,6 +116,8 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["alternatePhone", { ...field("radio", "Home", "Alternate phone type"), haystack: "home | alternate phone type | applyvto.applicantvo.alternatephonetypedapply | appaltphonetypehome" }],
   // Upgrade splits the number into three boxes; the last one's id says "suffix".
   ["phoneAreaCode", field("text", "Primary Phone Number area code", "Primary Phone Number")],
+  // Delta's one box for the whole number.
+  ["phone", field("text", "Area Code + Phone #", "Phone Number")],
   ["phonePrefix", field("text", "Primary Phone Number first 3 digits", "Primary Phone Number")],
   ["phoneLineNumber", field("text", "Primary Phone Number last 4 digits", "Primary Phone Number")],
   ["phoneLineNumber", { ...field("text", "Primary Phone Number last 4 digits"), haystack: "primary phone number last 4 digits | borrowerphonenumber | borrowerphonenumber-suffix" }],
@@ -690,6 +692,18 @@ test("page shapes and hand-offs never hold the income, even with thousands separ
   assert.equal(redact("Confirm Income: $ 85,000.00"), "Confirm Income: $ <annualIncome>.00");
   assert.equal(redact("Income 85000"), "Income <annualIncome>");
   assert.equal(redact("Payment $1,800"), "Payment $<monthlyHousingPayment>");
+});
+
+test("a sign-up fills the boxes under a Mailing Address heading as its address, not a second one (Delta, Choice Hotels)", () => {
+  const under = (control: Control, label: string) => field(control, label, "Mailing Address");
+  assert.equal(planSignUp(under("text", "Address Line 1"), testProfile).question, "addressLine1");
+  assert.equal(planSignUp(under("text", "City"), testProfile).question, "city");
+  assert.equal(planSignUp(under("text", "Postal Code"), testProfile).question, "zip");
+  assert.equal(planSignUp(under("select", "State/Province"), testProfile).question, "state");
+  // A box that names itself a mailing address, and a prequalification's, are still left.
+  assert.equal(planSignUp(field("text", "Mailing address"), testProfile).question, "mailingAddress");
+  assert.equal(planSignUp(field("checkbox", "My mailing address is different", "Mailing Address"), testProfile).question, "mailingAddress");
+  assert.equal(plan(under("text", "Address Line 1"), testProfile).question, "mailingAddress");
 });
 
 test("a sign-up unticks optional marketing boxes, and keeps required, bundled and other boxes", () => {

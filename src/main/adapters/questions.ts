@@ -619,7 +619,8 @@ export const QUESTIONS: Question[] = [
       return f.control === "text" ? text("United States", [us], ["USA"]) : choice(us);
     },
   },
-  { id: "phoneAreaCode", ask: [/area code/], controls: TEXT, answer: (p) => text(p.phone.slice(0, 3)) },
+  // Not one box for the area code and the rest (Delta's "Area Code + Phone #"): the whole number.
+  { id: "phoneAreaCode", ask: [/area code(?!\s*(\+|and|&|plus)\s*(phone|number|#))/], controls: TEXT, answer: (p) => text(p.phone.slice(0, 3)) },
   { id: "phonePrefix", ask: [/phone.*\b(first|middle) (3|three)\b/, /phone.*\b(prefix|exchange)\b/], controls: TEXT, answer: (p) => text(p.phone.slice(3, 6)) },
   { id: "phoneLineNumber", ask: [/phone.*\b(last|final) (4|four)\b/, /phone.*\bline number\b/], controls: TEXT, answer: (p) => text(p.phone.slice(6)) },
   // The dialing code chosen beside a phone box (Urban Outfitters' "Country Code"): the profile's
@@ -977,6 +978,15 @@ function bundlesTerms(field: FieldInfo): boolean {
  * as the site has it, or handed to the user when required and empty); `kept` says why.
  */
 export function planSignUp(field: FieldInfo, profile: Profile, siteQuestions: readonly SiteQuestion[] = []): ReturnType<typeof plan> & { kept?: "required" | "unsure" } {
+  // A sign-up asks for one address. Its boxes under a "Mailing Address" heading (Delta's, Choice
+  // Hotels') are that address, not a second one to leave: only a box whose own label says
+  // "mailing" is.
+  const section = /\bmailing\b(?! list)/;
+  if (field.control !== "checkbox" && section.test(field.question.toLowerCase()) && !section.test(field.label.toLowerCase())) {
+    const unheaded = { ...field, question: "", haystack: field.haystack.split(" | ").filter((part) => part !== field.question.toLowerCase()).join(" | ") };
+    const replanned = plan(unheaded, profile, siteQuestions);
+    if (replanned.question !== "mailingAddress") return planSignUp(unheaded, profile, siteQuestions);
+  }
   const planned = plan(field, profile, siteQuestions);
   if (planned.question === "termsAgreement") return { ...planned, answer: check() };
   // A site's own `uncheck()` stands, as any other answer of a site question.
