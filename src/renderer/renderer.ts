@@ -1,5 +1,6 @@
-import { JOB_CATEGORIES, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { JOB_CATEGORIES, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { initGmail } from "./gmail";
+import { initProfiles, type ProfileSwitcher } from "./profiles";
 
 declare global {
   interface Window {
@@ -247,6 +248,8 @@ function renderControl(spec: FieldSpec, current: string): HTMLElement {
 }
 
 let profile: ProfileView | null = null;
+/** The switcher over the summary; made once the profiles are known (init). */
+let switcher: ProfileSwitcher | null = null;
 
 function renderSummary(): void {
   const summary = $("profile-summary");
@@ -256,7 +259,7 @@ function renderSummary(): void {
   badge.textContent = `${open} site question${open === 1 ? "" : "s"}`;
   badge.title = `${open === 1 ? "A question" : `${open} questions`} sites asked that your profile can't answer. Answer ${open === 1 ? "it" : "them"} once and later runs fill ${open === 1 ? "it" : "them"} in.`;
   if (!profile) {
-    summary.replaceChildren(h("p", { className: "empty-profile", textContent: "No profile yet. Add yours to start." }));
+    summary.replaceChildren(h("p", { className: "empty-profile", textContent: "Nothing saved in this profile yet. Add your details to start." }));
     $("profile-edit").textContent = "Add";
     return;
   }
@@ -306,6 +309,7 @@ function openForm(scrollTo?: "site-questions"): void {
     }
   };
   form.hidden = false;
+  switcher?.setEditing(true);
   $("profile-summary").hidden = true;
   $("profile-edit").hidden = true;
   $("profile-questions").hidden = true;
@@ -386,6 +390,7 @@ function renderSavedAnswers(answers: SavedAnswer[]): { nodes: HTMLElement[]; cur
 
 function closeForm(): void {
   ($("profile-form") as HTMLFormElement).hidden = true;
+  switcher?.setEditing(false);
   $("profile-summary").hidden = false;
   $("profile-edit").hidden = false;
   renderSummary();
@@ -672,6 +677,7 @@ function renderSites(): void {
     renderPanel();
     renderOverview();
   });
+  switcher?.render();
 }
 
 async function runOne(siteId: string): Promise<void> {
@@ -911,6 +917,16 @@ async function startYolo(): Promise<void> {
     else await api.startYolo(planned, count, includeDone);
   } catch (err) {
     addLog(cleanIpcError(err), true);
+  }
+}
+
+/** The profile's latest YOLO runs, from main, in place of any shown. */
+function showRuns(runs: YoloRun[]): void {
+  pass = null;
+  for (const section of Object.keys(yoloRuns) as Array<SiteInfo["kind"]>) delete yoloRuns[section];
+  for (const run of runs) {
+    if (run.attended) pass = run;
+    else yoloRuns[run.kind] = run;
   }
 }
 
@@ -1270,6 +1286,13 @@ function addLog(message: string, failed = false): void {
   renderLogMore();
 }
 
+/** Empties the Activity log: what it said was of another profile's runs. */
+function clearLog(): void {
+  $("log").classList.remove("all");
+  $("log").replaceChildren(h("li", { className: "log-empty", textContent: "Nothing yet." }));
+  renderLogMore();
+}
+
 function renderLogMore(): void {
   const log = $("log");
   const more = $("log-more");
@@ -1368,16 +1391,34 @@ async function init(): Promise<void> {
   new ResizeObserver(() => {
     if (panel.open) api.setPanelTop($("panel-head").offsetHeight);
   }).observe($("panel-head"));
-  initGmail(api, h, $("gmail-card"), cleanIpcError);
+  const gmail = initGmail(api, h, $("gmail-card"), cleanIpcError);
   let current: RunStatus | null;
   let ledger: Record<string, SiteRecord>;
   let runs: YoloRun[];
-  [profile, sites, runs, ledger, theme.value, current, panel] = await Promise.all([api.getProfile(), api.listSites(), api.lastYoloRuns(), api.siteLedger(), api.getTheme(), api.currentRun(), api.panel()]);
+  let profiles: ProfilesView;
+  [profiles, profile, sites, runs, ledger, theme.value, current, panel] = await Promise.all([api.getProfiles(), api.getProfile(), api.listSites(), api.lastYoloRuns(), api.siteLedger(), api.getTheme(), api.currentRun(), api.panel()]);
   records = new Map(Object.entries(ledger));
-  for (const run of runs) {
-    if (run.attended) pass = run;
-    else yoloRuns[run.kind] = run;
-  }
+  showRuns(runs);
+  switcher = initProfiles(api, h, $("profile-card"), profiles, {
+    cleanError: cleanIpcError,
+    why: () => (isBusy() ? "A site is running. Wait for it to end, or stop it, to change profiles." : ""),
+    switched: async () => {
+      // Nothing of the last profile stays: its runs' states and lines, its outcomes, YOLO runs and Gmail.
+      closeConfirm();
+      closePass();
+      states.clear();
+      messages.clear();
+      clearLog();
+      let ledger: Record<string, SiteRecord>;
+      let runs: YoloRun[];
+      [profile, ledger, runs, panel] = await Promise.all([api.getProfile(), api.siteLedger(), api.lastYoloRuns(), api.panel(), gmail.refresh()]);
+      records = new Map(Object.entries(ledger));
+      showRuns(runs);
+      renderSummary();
+      renderSites();
+    },
+    log: addLog,
+  });
   renderSummary();
   // A run going on as the sidebar loads (it was reloaded): its banner and Stop show again.
   if (current) onStatus(current);

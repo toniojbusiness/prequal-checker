@@ -24,6 +24,17 @@
           <button class="pill parked questions-badge" id="profile-questions" type="button" hidden></button>
           <button class="link" id="profile-edit" type="button">Edit</button>
         </div>
+        <!-- The profile in use, and the menu that switches, adds, renames and deletes profiles (profiles.ts). -->
+        <div class="profile-switcher" id="profile-switcher">
+          <button class="switcher" id="profile-switch" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu">
+            <span class="switcher-name" id="profile-switch-name"></span>
+            <span class="switcher-count" id="profile-switch-count"></span>
+          </button>
+          <div class="menu" id="profile-menu" role="menu" aria-label="Profiles" hidden></div>
+        </div>
+        <form class="profile-name-form" id="profile-name-form" hidden novalidate></form>
+        <div class="banner confirm" id="profile-delete" hidden></div>
+        <div class="form-error" id="profile-switch-error" role="alert" hidden></div>
         <div id="profile-summary" class="summary"></div>
         <form id="profile-form" class="profile-form" hidden novalidate></form>
       </section>

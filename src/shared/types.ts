@@ -387,6 +387,20 @@ export interface ProfilesView {
 export type Theme = "system" | "light" | "dark";
 
 export interface Api {
+  getProfiles(): Promise<ProfilesView>;
+  /**
+   * Uses profile `id` from now on, remembered across restarts: its values, Site questions, Gmail,
+   * site outcomes, YOLO history and browser storage. Not while a site runs or Gmail signs in.
+   */
+  switchProfile(id: string): Promise<ProfilesView>;
+  /** Adds a profile, blank or (`copy`) with the values of the one in use, and switches to it. */
+  addProfile(name: string, copy: boolean): Promise<ProfilesView>;
+  renameProfile(id: string, name: string): Promise<ProfilesView>;
+  /**
+   * Deletes a profile and everything kept for it, never the last one; one in use switches to
+   * another first. `notice` is set when its Gmail access couldn't be revoked with Google.
+   */
+  deleteProfile(id: string): Promise<ProfilesView & { notice?: string }>;
   /** The saved profile in use, or null before its values are saved. */
   getProfile(): Promise<ProfileView | null>;
   saveProfile(input: ProfileInput): Promise<ProfileView>;

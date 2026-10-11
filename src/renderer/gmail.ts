@@ -7,7 +7,7 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
  * Disconnect, and whether Gmail is connected. Setup steps are in docs/gmail-codes.md. Once
  * connected it folds to one row, its account and Manage, which opens the rest.
  */
-export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string): void {
+export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string): { refresh(): Promise<void> } {
   const pill = card.querySelector<HTMLElement>("#gmail-state")!;
   const body = card.querySelector<HTMLElement>("#gmail-body")!;
   const account = card.querySelector<HTMLElement>("#gmail-account")!;
@@ -109,9 +109,19 @@ export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: u
     status = next;
     render();
   });
-  render();
-  void api.getGmail().then((s) => {
-    status = s;
+  const refresh = async () => {
+    status = await api.getGmail();
     render();
-  });
+  };
+  render();
+  void refresh();
+  return {
+    // Another profile's connection: what this card showed or was typed into it is dropped.
+    async refresh() {
+      editing = false;
+      managing = false;
+      error = "";
+      await refresh();
+    },
+  };
 }

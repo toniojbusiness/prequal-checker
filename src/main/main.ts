@@ -1,9 +1,9 @@
 import { started } from "./startup";
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, session, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { NEEDS, needOf, needsYou, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { NEEDS, needOf, needsYou, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { adapters, findAdapter, isAllowedUrl } from "./adapters";
 import { followEmailedLink, LINK_OPENED } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
@@ -11,11 +11,11 @@ import type { Adapter, AdapterContext } from "./adapters/types";
 import { Cdp, DEEP } from "./cdp";
 import { explore, parseSteps, type ExplorePage } from "./explore";
 import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
-import { countMessagesFrom, gmailReader, gmailStatus, registerGmailIpc } from "./gmail/gmail";
+import { copyGmailClient, countMessagesFrom, gmailReader, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
 import { isDone, SiteLedger } from "./ledger";
 import { pageAddress, watchReplies } from "./siteReplies";
 import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
-import { COPIED, copyProfiles, openProfiles, profileDir, profilePartition, type Vault } from "./profiles";
+import { addProfile, COPIED, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesView, profileStore, renameProfile, switchProfile, type Vault } from "./profiles";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { rememberBounds, savedBounds } from "./window";
 
@@ -979,12 +979,92 @@ function stopYolo(): void {
   endYoloWait?.();
 }
 
+// Profiles
+
+/** Throws why the profile in use can't change now: a site is running, or Gmail is signing in. */
+function canChangeProfile(): void {
+  if (activeRun || yoloGoing()) throw new Error("A site is running. Wait for it to end, or stop it, to change profiles.");
+  if (gmailSigningIn()) throw new Error("Finish or cancel the Gmail sign-in first, to change profiles.");
+}
+
+/**
+ * Once the profile in use has changed: nothing of the last one stays in this process. Its YOLO
+ * run is forgotten (its summary is saved in its folder), and the panel, which held its last
+ * site's page, is made again in this profile's browser storage, empty and closed.
+ */
+function profileChanged(): void {
+  yolo = null;
+  yoloDone = null;
+  currentAdapter = null;
+  const old = site;
+  sidebar.contentView.removeChildView(old);
+  old.webContents.close();
+  createSiteView();
+  setPanel({ siteId: null, open: false });
+}
+
+/** Deletes profile `id`, revoking its Gmail access and clearing its browser storage; a notice says what couldn't be done. */
+async function removeProfile(id: string): Promise<ProfilesView & { notice?: string }> {
+  const using = id === profileId();
+  if (using) canChangeProfile();
+  if (profilesView().profiles.length === 1) throw new Error("This is your only profile, so it can't be deleted");
+  const { dir, partition } = profileStore(id);
+  const failed = await revokeGmailOf(dir);
+  // Checked again: a run may have started while Google was asked.
+  if (using) canChangeProfile();
+  deleteProfile(id);
+  if (using) profileChanged();
+  const storage = session.fromPartition(partition);
+  await storage.clearStorageData();
+  await storage.clearCache();
+  const notice = failed && `Google couldn't be reached to revoke the deleted profile's Gmail access (${failed}). Remove "Prequal Checker" at myaccount.google.com/connections.`;
+  return { ...profilesView(), ...(notice ? { notice } : {}) };
+}
+
+function registerProfileIpc(): void {
+  ipcMain.handle("profiles:get", (event): ProfilesView => {
+    fromSidebar(event);
+    return profilesView();
+  });
+  ipcMain.handle("profiles:switch", (event, id: unknown): ProfilesView => {
+    fromSidebar(event);
+    if (typeof id !== "string") throw new Error("Bad profile request");
+    if (id !== profileId()) {
+      canChangeProfile();
+      switchProfile(id);
+      profileChanged();
+    }
+    return profilesView();
+  });
+  ipcMain.handle("profiles:add", (event, name: unknown, copy: unknown): ProfilesView => {
+    fromSidebar(event);
+    if (typeof name !== "string" || typeof copy !== "boolean") throw new Error("Bad profile request");
+    canChangeProfile();
+    // Each profile connects its own Gmail, with the same client to start with.
+    addProfile(name, copy, copyGmailClient);
+    profileChanged();
+    return profilesView();
+  });
+  ipcMain.handle("profiles:rename", (event, id: unknown, name: unknown): ProfilesView => {
+    fromSidebar(event);
+    if (typeof id !== "string" || typeof name !== "string") throw new Error("Bad profile request");
+    renameProfile(id, name);
+    return profilesView();
+  });
+  ipcMain.handle("profiles:delete", (event, id: unknown) => {
+    fromSidebar(event);
+    if (typeof id !== "string") throw new Error("Bad profile request");
+    return removeProfile(id);
+  });
+}
+
 /** Only the sidebar's own page may call the privileged IPC handlers. */
 function fromSidebar(event: IpcMainInvokeEvent | IpcMainEvent): void {
   if (event.sender !== sidebar.webContents) throw new Error("IPC from untrusted sender");
 }
 
 function registerIpc(): void {
+  registerProfileIpc();
   registerGmailIpc(fromSidebar, (status) => sidebar.webContents.send("gmail:status", status));
   ipcMain.handle("profile:get", async (event) => {
     fromSidebar(event);
@@ -1280,7 +1360,8 @@ const SAMPLE_PROFILE = {
 
 /**
  * The main screen in the Light and Dark themes, picked in the sidebar's theme control as a
- * user would: the YOLO confirmation, the profile editor, and every run and YOLO badge.
+ * user would: the profile menu and what it asks, the YOLO confirmation, the profile editor, and
+ * every run and YOLO badge.
  */
 async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<void> {
   const ui = sidebar.webContents;
@@ -1292,9 +1373,23 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
     }
   };
   await saveProfile(SAMPLE_PROFILE);
+  // A second profile, for the menu that switches between them; the sample stays in use.
+  const sample = profileId();
+  renameProfile(sample, "Sam");
+  addProfile("Alex", false);
+  switchProfile(sample);
   ui.reload();
   await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
   while (!(await js(`!!document.querySelector("#sites .site")`))) await new Promise((resolve) => setTimeout(resolve, 100));
+  const menuItem = (text: string) => js(`[...document.querySelectorAll("#profile-menu .menu-item")].find((b) => b.textContent.includes(${JSON.stringify(text)})).click()`);
+  await js(`document.getElementById("profile-switch").click()`);
+  await both("profile-menu");
+  await menuItem("New copy");
+  await both("profile-add");
+  await js(`document.querySelector("#profile-name-form .secondary").click(); document.getElementById("profile-switch").click()`);
+  await menuItem("Delete");
+  await both("profile-delete");
+  await js(`document.querySelector("#profile-delete .secondary").click()`);
   await js(`document.getElementById("yolo").click()`);
   while (!(await js(`!document.getElementById("yolo-confirm").hidden`))) await new Promise((resolve) => setTimeout(resolve, 100));
   await both("yolo-confirm");

@@ -2,6 +2,11 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { Api, GmailStatus, PanelStatus, ProfileView, RunStatus, SiteRecord, YoloRun } from "../shared/types";
 
 const api: Api = {
+  getProfiles: () => ipcRenderer.invoke("profiles:get"),
+  switchProfile: (id) => ipcRenderer.invoke("profiles:switch", id),
+  addProfile: (name, copy) => ipcRenderer.invoke("profiles:add", name, copy),
+  renameProfile: (id, name) => ipcRenderer.invoke("profiles:rename", id, name),
+  deleteProfile: (id) => ipcRenderer.invoke("profiles:delete", id),
   getProfile: () => ipcRenderer.invoke("profile:get"),
   saveProfile: (input) => ipcRenderer.invoke("profile:save", input),
   onProfile: (callback) => {

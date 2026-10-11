@@ -1,0 +1,266 @@
+import type { Api, ProfileRef, ProfilesView } from "../shared/types";
+
+type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
+
+export interface ProfileSwitcher {
+  /** Hidden while the profile editor is open, so its edits are never left behind by a switch. */
+  setEditing(editing: boolean): void;
+  render(): void;
+}
+
+interface Options {
+  cleanError(err: unknown): string;
+  /** Why the profile in use can't change now (a site is running), or "". */
+  why(): string;
+  /** The profile in use changed: everything shown of the last one is dropped and this one's loaded. */
+  switched(view: ProfilesView): Promise<void>;
+  log(message: string, failed?: boolean): void;
+}
+
+/**
+ * The profile card's switcher: the profile in use, and a menu that lists every saved profile to
+ * switch to, then New blank profile, New copy, Rename and Delete. Adding and renaming ask for a
+ * name in the card; deleting asks first, naming the profile, and is never offered for the last
+ * one. Every change is made by the main process, which also refuses to switch while a site runs.
+ */
+export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesView, opts: Options): ProfileSwitcher {
+  const switcher = card.querySelector<HTMLElement>("#profile-switcher")!;
+  const button = card.querySelector<HTMLButtonElement>("#profile-switch")!;
+  const menu = card.querySelector<HTMLElement>("#profile-menu")!;
+  const nameForm = card.querySelector<HTMLFormElement>("#profile-name-form")!;
+  const confirm = card.querySelector<HTMLElement>("#profile-delete")!;
+  const error = card.querySelector<HTMLElement>("#profile-switch-error")!;
+  let editing = false;
+  /** What the card asks, if anything: a new profile's name (blank or a copy), a new name, or to confirm a delete. */
+  let asking: { kind: "add"; copy: boolean } | { kind: "rename" } | { kind: "delete" } | null = null;
+
+  const active = (): ProfileRef => view.profiles.find((p) => p.id === view.active) ?? view.profiles[0]!;
+
+  const fail = (err: unknown) => {
+    error.textContent = opts.cleanError(err);
+    error.hidden = false;
+  };
+
+  /** Runs a change in the main process, and takes the profiles as they are after it. */
+  async function change(run: () => Promise<ProfilesView & { notice?: string }>, done: (before: ProfileRef) => string): Promise<boolean> {
+    const before = active();
+    error.hidden = true;
+    try {
+      const next = await run();
+      const switched = next.active !== view.active;
+      view = { active: next.active, profiles: next.profiles };
+      asking = null;
+      if (switched) await opts.switched(view);
+      opts.log(done(before));
+      if (next.notice) opts.log(next.notice, true);
+      render();
+      return true;
+    } catch (err) {
+      fail(err);
+      render();
+      return false;
+    }
+  }
+
+  function closeMenu(focus = true): void {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+    if (focus) button.focus();
+  }
+
+  function items(): HTMLButtonElement[] {
+    return [...menu.querySelectorAll<HTMLButtonElement>(".menu-item:not(:disabled)")];
+  }
+
+  function openMenu(): void {
+    renderMenu();
+    menu.hidden = false;
+    button.setAttribute("aria-expanded", "true");
+    (menu.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? items()[0])?.focus();
+  }
+
+  function item(text: Array<Node | string>, onClick: () => void, props: Partial<HTMLButtonElement> = {}, role = "menuitem"): HTMLButtonElement {
+    const el = h("button", { className: "menu-item", type: "button", tabIndex: -1, ...props }, ...text);
+    el.setAttribute("role", role);
+    el.addEventListener("click", () => {
+      closeMenu(false);
+      onClick();
+    });
+    return el;
+  }
+
+  function renderMenu(): void {
+    const why = opts.why();
+    const current = active();
+    const label = (name: string) => h("span", { className: "menu-label", textContent: name, title: name });
+    const choices = view.profiles.map((p) => {
+      const on = p.id === view.active;
+      const el = item([h("span", { className: "menu-check", ariaHidden: "true", textContent: on ? "✓" : "" }), label(p.name)], () => {
+        if (on) {
+          button.focus();
+          return;
+        }
+        void change(() => api.switchProfile(p.id), () => `Now using the profile "${p.name}".`).then(() => button.focus());
+      }, { disabled: !on && !!why, title: on ? "The profile in use" : why || `Use ${p.name}'s profile from now on` }, "menuitemradio");
+      el.setAttribute("aria-checked", String(on));
+      return el;
+    });
+    const only = view.profiles.length === 1;
+    const sep = h("div", { className: "menu-sep" });
+    sep.setAttribute("role", "separator");
+    const actions = [
+      item([h("span", { className: "menu-check" }), label("New blank profile")], () => ask({ kind: "add", copy: false }), { disabled: !!why, title: why || "Adds an empty profile and switches to it" }),
+      item([h("span", { className: "menu-check" }), label(`New copy of ${current.name}`)], () => ask({ kind: "add", copy: true }), {
+        disabled: !!why, title: why || "Adds a profile with this one's details, passwords and Site questions answers (not its site outcomes, YOLO history or Gmail connection), and switches to it",
+      }),
+      item([h("span", { className: "menu-check" }), label(`Rename ${current.name}…`)], () => ask({ kind: "rename" })),
+      item([h("span", { className: "menu-check" }), label(`Delete ${current.name}…`)], () => ask({ kind: "delete" }), {
+        className: "menu-item danger", disabled: only || !!why, title: only ? "Your only profile can't be deleted" : why || "Deletes this profile and everything kept for it, after you confirm",
+      }),
+    ];
+    menu.replaceChildren(...choices, sep, ...actions);
+  }
+
+  /** A name for a new profile that no other has: "Profile 2", or for a copy "Sam copy". */
+  function freeName(copy: boolean): string {
+    const taken = (name: string) => view.profiles.some((p) => p.name.toLowerCase() === name.toLowerCase());
+    const base = copy ? `${active().name.slice(0, 35)} copy` : "Profile";
+    if (copy && !taken(base)) return base;
+    let n = copy ? 2 : view.profiles.length + 1;
+    while (taken(`${base} ${n}`)) n++;
+    return `${base} ${n}`;
+  }
+
+  function ask(next: NonNullable<typeof asking>): void {
+    asking = next;
+    error.hidden = true;
+    render();
+    if (next.kind === "delete") confirm.querySelector<HTMLButtonElement>(".secondary")?.focus();
+    else nameForm.querySelector<HTMLInputElement>("input")?.select();
+  }
+
+  function cancel(): void {
+    asking = null;
+    error.hidden = true;
+    render();
+    button.focus();
+  }
+
+  function renderNameForm(): void {
+    if (asking?.kind !== "add" && asking?.kind !== "rename") return;
+    const { kind } = asking;
+    const copy = asking.kind === "add" && asking.copy;
+    const current = active();
+    const input = h("input", { name: "profileName", value: kind === "rename" ? current.name : freeName(copy), maxLength: 40, autocomplete: "off", spellcheck: false });
+    const back = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
+    const go = h("button", { className: "primary", type: "submit", textContent: kind === "rename" ? "Rename" : "Add profile" });
+    back.addEventListener("click", cancel);
+    const label = kind === "rename" ? `New name for ${current.name}` : copy ? `Name for the copy of ${current.name}` : "Name for the new profile";
+    nameForm.replaceChildren(
+      h("label", { className: "field wide" }, h("span", { textContent: label }), input),
+      h("div", { className: "form-actions" }, back, go),
+    );
+    nameForm.onsubmit = (event) => {
+      event.preventDefault();
+      go.disabled = true;
+      const name = input.value;
+      void change(
+        () => (kind === "rename" ? api.renameProfile(current.id, name) : api.addProfile(name, copy)),
+        () => kind === "rename" ? `Renamed the profile "${current.name}" to "${active().name}".` : `Added the profile "${active().name}"${copy ? `, a copy of "${current.name}"` : ""}, and switched to it.`,
+      ).then((ok) => {
+        go.disabled = false;
+        if (ok) button.focus();
+        else input.focus();
+      });
+    };
+  }
+
+  function renderConfirm(): void {
+    if (asking?.kind !== "delete") return;
+    const current = active();
+    const back = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
+    const go = h("button", { className: "secondary danger", type: "button", textContent: `Delete ${current.name}`, title: `Delete ${current.name}` });
+    back.addEventListener("click", cancel);
+    go.addEventListener("click", () => {
+      go.disabled = true;
+      void change(() => api.deleteProfile(current.id), () => `Deleted the profile "${current.name}". Now using "${active().name}".`).then(() => {
+        go.disabled = false;
+        button.focus();
+      });
+    });
+    confirm.replaceChildren(
+      h("p", {}, "Delete the profile ", h("strong", { textContent: current.name }), "? Its details, passwords, Site questions, Gmail connection, site outcomes and YOLO history are removed from this Mac, and its Gmail access is revoked. Accounts it made on sites stay."),
+      h("div", { className: "banner-actions" }, back, go),
+    );
+  }
+
+  function render(): void {
+    const current = active();
+    switcher.hidden = editing;
+    button.disabled = !!asking;
+    card.querySelector("#profile-switch-name")!.textContent = current.name;
+    button.title = `${current.name}: the profile every run uses. Click to switch, add, rename or delete profiles.`;
+    const count = card.querySelector<HTMLElement>("#profile-switch-count")!;
+    count.textContent = view.profiles.length > 1 ? `${view.profiles.length} profiles` : "";
+    nameForm.hidden = editing || (asking?.kind !== "add" && asking?.kind !== "rename");
+    confirm.hidden = editing || asking?.kind !== "delete";
+    if (editing) error.hidden = true;
+    // Built when asked, not on every render, so a status update never resets what is typed.
+    if (nameForm.hidden) nameForm.replaceChildren();
+    else if (!nameForm.childElementCount) renderNameForm();
+    if (confirm.hidden) confirm.replaceChildren();
+    else if (!confirm.childElementCount) renderConfirm();
+    if (!menu.hidden) {
+      const focused = (document.activeElement as HTMLElement | null)?.textContent;
+      renderMenu();
+      [...menu.querySelectorAll<HTMLButtonElement>(".menu-item")].find((el) => el.textContent === focused)?.focus();
+    }
+  }
+
+  button.addEventListener("click", () => (menu.hidden ? openMenu() : closeMenu()));
+  button.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    openMenu();
+  });
+  menu.addEventListener("keydown", (event) => {
+    const list = items();
+    const at = list.indexOf(document.activeElement as HTMLButtonElement);
+    const to = { ArrowDown: (at + 1) % list.length, ArrowUp: (at - 1 + list.length) % list.length, Home: 0, End: list.length - 1 }[event.key];
+    if (to !== undefined) {
+      event.preventDefault();
+      list[to]?.focus();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMenu();
+    } else if (event.key === "Tab") {
+      closeMenu(false);
+    }
+  });
+  // A click anywhere else closes the menu, as a native one does.
+  document.addEventListener("mousedown", (event) => {
+    if (!switcher.contains(event.target as Node)) closeMenu(false);
+  });
+  card.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && asking) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+    }
+  });
+  render();
+
+  return {
+    setEditing(next) {
+      editing = next;
+      if (editing) {
+        closeMenu(false);
+        asking = null;
+      }
+      render();
+    },
+    render,
+  };
+}
