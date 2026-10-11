@@ -1,4 +1,4 @@
-import { choice, leave, type SiteQuestion } from "../adapters/questions";
+import { choice, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import { declineCookies } from "../adapters/kit/cookieBanner";
@@ -11,14 +11,12 @@ const QUESTIONS: SiteQuestion[] = [
   // Yes or No, both required by the site's form settings though not marked so.
   { id: "existingReservation", ask: [/\bexistingreservation\b/], controls: ["select"], answer: () => choice(/^no$/i) },
   { id: "travelAdvisor", ask: [/\bworkingwithta\b/], controls: ["select"], answer: () => choice(/^no$/i) },
-  // Optional, and giving one tells the site it may call you: its form settings send doNotCall
-  // false with a phone number and true without one.
-  { id: "phone", ask: [/\bphonenumber\b/], controls: ["text"], answer: () => leave() },
 ];
 
 /**
  * Oceania Cruises' header "SIGN IN / CREATE ACCOUNT" links "Create Account" to /register/, a
- * form in two steps. The first asks for title, name, country, state, phone and email; its NEXT
+ * form in two steps. The first asks for title, name, country, state, phone (required since
+ * October 2026: "Phone Number is required.") and email; its NEXT
  * looks the email up first (the site's code posts it to its existing-account check) and shows
  * the second step only once the lookup answers that the email is new, a moment later: confirm
  * email, password twice, whether you have a reservation or a travel advisor outside Oceania,
