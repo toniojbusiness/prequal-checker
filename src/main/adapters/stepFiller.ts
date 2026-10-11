@@ -1703,6 +1703,21 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
 }
 
 /**
+ * The page once its buttons have names again: a site can draw a button anew as its form changes,
+ * without its name for a moment (Shopify's icon-only Continue loses its aria-label as the email is
+ * typed or a box unticked), and a page read then has no Continue, only the create button. Read
+ * again for up to 2 s; a button that never has a name is left as it is.
+ */
+async function scanNamed(cdp: Cdp, form?: string): Promise<PageScan> {
+  let scan = await scanPage(cdp, form);
+  for (let tries = 0; tries < 10 && scan.buttons.some((b) => !b.text); tries++) {
+    await cdp.sleep(200);
+    scan = await scanPage(cdp, form);
+  }
+  return scan;
+}
+
+/**
  * Walks a multi-step form: answers recognised questions from the profile,
  * hands unknown required ones to the user, and clicks only `rules.next`
  * buttons. Stops without submitting on the final step (a submit button and
@@ -1832,7 +1847,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       return again.length > 0;
     };
     // Answers can reveal more questions and buttons, so judge the page as it is now.
-    scan = await scanPage(ctx.cdp, form);
+    scan = await scanNamed(ctx.cdp, form);
     const shape: PageShape = { page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) };
     const next = scan.buttons.find((b) => isNext(b, scan));
     const submitShowing = scan.buttons.some((b) => isSubmit(b, scan));

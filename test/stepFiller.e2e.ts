@@ -1709,6 +1709,48 @@ app.whenReady().then(async () => {
     }
   });
 
+  await check("a Shopify store's sign-up waits for its icon Continue to get its name back as the form redraws (AGOLDE, Alex and Ani, Altra)", async () => {
+    // The Continue arrow is named only by its aria-label, which it loses for a while whenever the
+    // form changes (typing the email, unticking the box); the hidden Submit does nothing.
+    const pages: Record<string, string> = {
+      "/authentication/login": `<h1>Sign in or create an account</h1>
+        <form action="/authentication/code" id="f">
+          <label for="em">Email</label><input id="em" name="email" type="email" required>
+          <label><input type="checkbox" id="news" checked> Email me with news and offers</label>
+          <button type="button">Continue with</button><button type="submit" id="go" aria-label="Continue"><svg width="16" height="16"></svg></button>
+          <button type="button" aria-hidden="true" tabindex="-1">Submit</button>
+        </form>
+        <script>let t; const redraw = () => { go.removeAttribute("aria-label"); clearTimeout(t); t = setTimeout(() => go.setAttribute("aria-label", "Continue"), 1500); };
+          f.addEventListener("input", redraw); f.addEventListener("change", redraw);</script>`,
+      "/authentication/code": `<h1>Enter code</h1><form action="https://account.shop.test/orders"><label for="code">6-digit code</label><input id="code" name="code" autocomplete="one-time-code"><button hidden>Submit</button></form>
+        <script>code.addEventListener("input", () => code.value.length === 6 && code.form.submit());</script>`,
+      "/orders": `<h1>Orders</h1>`,
+    };
+    const shopSession = session.fromPartition("shopify-icon-e2e");
+    shopSession.protocol.handle("https", (request) => {
+      const url = new URL(request.url);
+      if (url.host === "www.shop.test" && url.pathname === "/account") return Response.redirect("https://account.shop.test/authentication/login", 302);
+      return new Response(pages[url.pathname] ?? "", { headers: { "content-type": "text/html; charset=utf-8" } });
+    });
+    const shopWin = new BrowserWindow({ show: false, width: 1000, height: 900, webPreferences: { sandbox: true, contextIsolation: true, session: shopSession } });
+    try {
+      const store = shopifyAccountsSignup("shop-signup", "Example Store", "shop.test", "account.shop.test");
+      const shopCdp = new Cdp(shopWin.webContents, new AbortController().signal, (url) => new URL(url).hostname.endsWith("shop.test"));
+      shopCdp.attach();
+      await shopCdp.goto(store.startUrl);
+      const reasons: string[] = [];
+      const email = { kind: "code" as const, read: async () => ({ found: "482913" }) };
+      const run: AdapterContext = { ...ctx, cdp: shopCdp, profile: signupProfile, allowSubmit: true, email, handOff: async (reason) => { reasons.push(reason); throw new Error("handed off"); } };
+      assert.equal(await store.fill(run), "submitted");
+      assert.deepEqual(reasons, []);
+      assert.equal(await shopCdp.evaluate("location.pathname"), "/orders");
+      shopCdp.detach();
+    } finally {
+      shopWin.destroy();
+      shopSession.protocol.unhandle("https");
+    }
+  });
+
   await check("answers a card-kind question with no preference, or Building credit where the site offers no such choice (Bank of America)", async () => {
     for (const [options, want] of [[["Cash back", "Travel", "No preference"], "No preference"], [["Cash back", "Travel", "Building credit"], "Building credit"]] as const) {
       await cdp.goto("data:text/html," + encodeURIComponent(`
