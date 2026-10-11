@@ -52,6 +52,10 @@ export async function declineCookies(cdp: Cdp, banner: CookieBanner = {}): Promi
   const deadline = Date.now() + timeoutMs;
   let rejected = false;
   while (Date.now() < deadline) {
+    // A OneTrust banner, whatever its wording: its preference center's save button can read
+    // otherwise than CONFIRM (Holland America's, WeatherTech's, on a first visit), so it is
+    // answered through OneTrust's own ids.
+    if (!own && (await cdp.evaluate<boolean>(shown("#onetrust-banner-sdk")))) return declineOneTrust(cdp, Math.max(0, deadline - Date.now()));
     const buttons = (await scanPage(cdp)).buttons.filter((b) => !b.disabled);
     // Holland America's page carries the banner twice, one copy under the other: each is
     // answered in turn, the one on top first.

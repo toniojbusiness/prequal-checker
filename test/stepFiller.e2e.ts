@@ -1906,6 +1906,14 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.saved"), "off");
   });
 
+  await check("answers a OneTrust banner by its ids, whatever its preference center's save button reads (Holland America, WeatherTech)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<div id="onetrust-banner-sdk">We use cookies <button id="onetrust-accept-btn-handler">Accept All</button> <button id="onetrust-pc-btn-handler" onclick="document.getElementById('onetrust-pc-sdk').hidden = false">Cookie Settings</button></div>
+      <div id="onetrust-pc-sdk" hidden><input type="checkbox" class="category-switch-handler" id="ot-group-id-C0004" checked><label for="ot-group-id-C0004">Targeting</label>
+      <button class="save-preference-btn-handler" onclick="window.saved = document.getElementById('ot-group-id-C0004').checked ? 'on' : 'off'">Allow Selection</button></div>`));
+    await declineCookies(cdp);
+    assert.equal(await cdp.evaluate("window.saved"), "off");
+  });
+
   await check("types a phone number's bare digits into a roomy box that refuses separators (JetBlue, Caesars)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<label for="ph">Phone Number</label><input id="ph" type="tel" maxlength="20" name="phone">
       <button>Submit</button>
