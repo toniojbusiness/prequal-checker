@@ -1,8 +1,9 @@
-import type { PasswordVariant, Profile, SiteQuestionEntry } from "../../shared/types";
+import type { PasswordVariant, PrequalOutcome, Profile, SiteQuestionEntry } from "../../shared/types";
 import type { Cdp } from "../cdp";
 import type { SiteReply } from "../siteReplies";
 import type { SavedPassword } from "./passwords";
 import type { AskedQuestion } from "./siteAnswers";
+import type { SubmitDecision } from "./softPull";
 import type { FillOutcome, PageShape } from "./stepFiller";
 
 export interface AdapterContext {
@@ -15,9 +16,16 @@ export interface AdapterContext {
   recordPage?(shape: PageShape): void;
   /**
    * Sign-up sites only: whether the run may click the button that creates the account. Off in
-   * test runs, which stop on that button instead. Prequalification runs never submit.
+   * test runs, which stop on that button instead. Prequalifications have prequalSubmit.
    */
   allowSubmit?: boolean;
+  /**
+   * Prequalifications in a YOLO run only, never a test run: their final step is submitted where
+   * its page says the check is a soft pull (submitDecision, with the site's softPullPhrases as
+   * `phrases`), and `report` hears what was decided and how it came out. Unset, the run stops on
+   * the final step for the user to review and submit.
+   */
+  prequalSubmit?: { phrases: readonly string[]; report(report: SubmitReport): void };
   /** Saves the user's answer to a multiple-choice question the profile has no field for. */
   saveAnswer?(question: string, answer: string): Promise<void>;
   /**
@@ -58,6 +66,9 @@ export interface AdapterContext {
    */
   replies?(at: number): Promise<SiteReply[]>;
 }
+
+/** What a run with AdapterContext.prequalSubmit did on the final step: submitted it, or left it for review and why. */
+export type SubmitReport = { sent: true; wording: string; outcome: PrequalOutcome } | { sent: false; decision: Extract<SubmitDecision, { submit: false }> };
 
 /** The run's side of SignupAdapter.emailed: see AdapterContext.email. */
 export interface EmailReader {
@@ -121,12 +132,16 @@ interface BaseAdapter {
   testRunSideEffect?: string;
 }
 
-/** A soft-pull prequalification: filled up to its final step, which the user submits. */
+/**
+ * A soft-pull prequalification: filled up to its final step, which the user submits, or a YOLO run
+ * does where that page says the check is a soft pull (AdapterContext.prequalSubmit).
+ */
 export interface PrequalAdapter extends BaseAdapter {
   kind?: "prequal";
   /**
    * Phrases the site must show before anything is filled, proving the check is a soft pull.
-   * Matching is case-insensitive; any one phrase is enough.
+   * Matching is case-insensitive; any one phrase is enough. On the final step they count, beside
+   * the global wording (submitDecision), as the page saying so for a YOLO run to submit it.
    */
   softPullPhrases: string[];
   /**
@@ -140,7 +155,7 @@ export interface PrequalAdapter extends BaseAdapter {
    * sent a code to your email"), for Gmail to type as for a sign-up (EmailedCode). Never in a test run.
    */
   emailed?: EmailedCode;
-  /** Fills the form and stops on the final review step. Must never submit. */
+  /** Fills the form and stops on the final review step. Only fillSteps submits it, given prequalSubmit. */
   fill(ctx: AdapterContext): Promise<FillOutcome>;
 }
 

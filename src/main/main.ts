@@ -7,7 +7,8 @@ import { NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, ty
 import { adapters, findAdapter, isAllowedUrl } from "./adapters";
 import { followEmailedLink, LINK_OPENED } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
-import type { Adapter, AdapterContext } from "./adapters/types";
+import { reviewMessage, submittedMessage } from "./adapters/softPull";
+import type { Adapter, AdapterContext, SubmitReport } from "./adapters/types";
 import { Cdp, DEEP } from "./cdp";
 import { explore, parseSteps, type ExplorePage } from "./explore";
 import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
@@ -74,14 +75,16 @@ const testEmail = (() => {
 /**
  * `--yolo <signup|prequal|site,...> --create-accounts [--resume]`: a real YOLO run from the
  * command line, of a section or of just these sites, clicked through the sidebar as --test-yolo
- * is (see yoloUi). Sign-ups in it create real accounts, so it runs only with --create-accounts
- * and never with a test flag. Status lines go to stdout, profile values and emails redacted.
+ * is (see yoloUi). Sign-ups in it create real accounts, and prequalifications are submitted where
+ * their final page says the check is a soft pull, as in the app's own YOLO run, so it runs only with
+ * --create-accounts and never with a test flag. Status lines go to stdout, profile values and
+ * emails redacted.
  */
 const realYoloIds = (() => {
   const value = option("--yolo");
   if (value === undefined) return undefined;
   if (trial) throw new Error("--yolo is a real run: it can't go with --test-run, --test-yolo or --test-mode");
-  if (!process.argv.includes("--create-accounts")) throw new Error("--yolo creates real accounts: add --create-accounts to run it");
+  if (!process.argv.includes("--create-accounts")) throw new Error("--yolo creates real accounts and submits soft-pull prequalifications: add --create-accounts to run it");
   return isKind(value) ? adapters.filter((a) => (a.kind ?? "prequal") === value).map((a) => a.id) : value.split(",").filter(Boolean);
 })();
 
@@ -278,6 +281,7 @@ const OUTCOME_STATE: Record<FillOutcome, RunState> = {
   "unrecognized-page": "stopped",
   submitted: "submitted",
   "existing-account": "stopped",
+  "review-before-submit": "ready-to-submit",
 };
 
 /** A form outcome's message in the panel, for a run the user can see there. */
@@ -287,13 +291,15 @@ const OUTCOME_MESSAGE: Record<FillOutcome, string> = {
   "unrecognized-page": "Stopped on a page with no questions I recognise. Take a look in the panel.",
   submitted: "Sign-up sent. If the site asks for a verification code or shows an error, finish it in the panel.",
   "existing-account": "This email already has an account here, so there is nothing to create. Sign in in the panel if you want to.",
+  "review-before-submit": "Form filled up to the final step but not submitted. Review it in the panel, and submit it yourself if it looks right.",
 };
 
 /**
  * The same, for a YOLO run's summary: the next site has replaced the panel by the time it is read.
- * A prequalification's final step is the user's, so it isn't here (see yoloOutcome).
+ * A prequalification's final step, submitted or not, is worded from what the run found there
+ * (RunResult.prequal), so it isn't here (see yoloOutcome).
  */
-const YOLO_MESSAGE: Record<Exclude<FillOutcome, "final-step">, string> = {
+const YOLO_MESSAGE: Record<Exclude<FillOutcome, "final-step" | "review-before-submit">, string> = {
   "results-page": "Your results were shown in the panel. Run it again to see them.",
   "unrecognized-page": "Stopped on a page with no questions I recognise. Run it again to look at it in the panel.",
   submitted: "Sign-up sent.",
@@ -377,6 +383,8 @@ interface RunResult {
   emailed?: "link opened" | "link unread" | "code unread";
   /** The saved password last typed into the site's password box, by name. */
   password?: PasswordVariant;
+  /** A YOLO run's prequalification: whether its final step was submitted, and how it came out, or why not. */
+  prequal?: SubmitReport;
 }
 
 /** A parked run's hand-off: the run ends there rather than waiting for the user. */
@@ -475,6 +483,8 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
   let result: RunResult = { state: "failed", message: "The run ended without a status" };
   /** The saved password last typed into a password box; null once the box keeps one the user typed. */
   let password: PasswordVariant | null = null;
+  /** What a YOLO run did on a prequalification's final step (ctx.prequalSubmit). */
+  let prequal: SubmitReport | undefined;
   const status = (state: RunState, message: string) => {
     result = { state, message };
     sendStatus(siteId, state, message);
@@ -487,6 +497,11 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
     profile,
     // A test run stops on a sign-up's create button rather than making the account.
     allowSubmit: adapter.kind === "signup" && !trial,
+    // Only a YOLO run submits a prequalification, and only where its final page says it is a soft
+    // pull; a single run, a pass over Needs you and any test leave it to the user.
+    prequalSubmit: adapter.kind !== "signup" && park && !trial
+      ? { phrases: adapter.softPullPhrases, report: (report) => (prequal = report) }
+      : undefined,
     saveAnswer: async (question, answer) => {
       await rememberAnswer(question, answer);
       showProfile(await answerSiteQuestion(siteId, question, answer));
@@ -575,9 +590,11 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
     // A sign-up reaches its final step only in a test run, which stops on the create button.
     const message = adapter.kind === "signup" && outcome === "final-step"
       ? "Sign-up form filled; this test run stopped on the create button. A real run creates the account."
+      : prequal ? (prequal.sent ? submittedMessage(prequal.wording, prequal.outcome) : reviewMessage(prequal.decision))
       : review ? PASS_REVIEWED[outcome]! : linked ?? OUTCOME_MESSAGE[outcome];
     status(OUTCOME_STATE[outcome], message);
     result.outcome = outcome;
+    if (prequal) result.prequal = prequal;
     if (outcome === "submitted" && adapter.kind === "signup" && adapter.emailed && !trial) {
       // A link not opened, or a code Gmail couldn't read, leaves the account for the user to finish.
       if ("link" in adapter.emailed) result.emailed = linked === LINK_OPENED ? "link opened" : "link unread";
@@ -663,12 +680,14 @@ function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mo
   const at = new Date().toISOString();
   // A sign-up sent but maybe not finished (its emailed code or link unread) isn't counted yet.
   const account = result.outcome === "existing-account" ? "existing" : result.outcome === "submitted" && adapter.kind === "signup" && state === "done" ? "created" : undefined;
-  const need = state === "needs-user" ? needOf(reason) : undefined;
+  // Whatever the page's wording quoted in it says, a prequalification left unsubmitted is to review.
+  const need = state === "needs-user" ? (result.outcome === "review-before-submit" ? "review" : needOf(reason)) : undefined;
+  const prequal = result.prequal?.sent ? { ...result.prequal.outcome, said: redactReason(profile, result.prequal.outcome.said) } : undefined;
   // Which saved password to sign in with: only for an account the run made.
   const password = account === "created" ? result.password : undefined;
   const record: SiteRecord = {
     state: park && state === "needs-user" ? "parked" : result.state, done: state === "done", reason, at,
-    ...(account ? { account } : {}), ...(password ? { password } : {}), ...(need ? { need } : {}),
+    ...(account ? { account } : {}), ...(password ? { password } : {}), ...(need ? { need } : {}), ...(prequal ? { prequal } : {}),
   };
   // A run stopped part way leaves a site under Needs you there, with what for.
   const before = ledger.records(profile.email)[adapter.id];
@@ -771,9 +790,10 @@ function savedYoloRuns(): Partial<Record<SiteInfo["kind"], YoloRun>> {
  * has moved on to the next site. `attended`: a run the user watched, not one parked in a YOLO
  * run, so a prequalification's final step is in front of them in the panel.
  */
-function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed }: RunResult, attended = false): [YoloState, string] {
+function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed, prequal }: RunResult, attended = false): [YoloState, string] {
   switch (state) {
     case "submitted":
+      if (prequal?.sent) return ["done", message];
       if (emailed === "link unread") return ["needs-user", message.replace(/^Sign-up sent\. /, "Sign-up sent, but it may not be finished. ")];
       if (emailed === "code unread") {
         return ["needs-user", "Sign-up sent, but this site emails a code to finish the account and Gmail isn't connected to read it, so it may not be finished. Check your email, and sign in on the site to finish it."];
@@ -782,6 +802,8 @@ function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed }: Run
     case "results":
       return ["done", YOLO_MESSAGE["results-page"]];
     case "ready-to-submit":
+      // Left for review, with why: its final page didn't say the check is a soft pull.
+      if (outcome === "review-before-submit") return ["needs-user", message];
       // A sign-up stops on its create button only in a test run; a prequalification always does.
       return adapter.kind === "signup" || attended
         ? ["done", message]

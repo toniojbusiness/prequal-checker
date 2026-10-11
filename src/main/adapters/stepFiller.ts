@@ -1,10 +1,11 @@
-import type { PasswordVariant, Profile, SiteQuestionEntry } from "../../shared/types";
+import type { PasswordVariant, PrequalOutcome, Profile, SiteQuestionEntry } from "../../shared/types";
 import { DEEP, type Cdp } from "../cdp";
 import { closeOfferPopup } from "./kit/overlays";
 import { blockerShowing, handOffIfBlocked, isCaptcha, theBlocker, type SiteBlocker } from "./guards";
 import { nameOf, nextPassword, ruleFromMessage, savedPasswords, withPassword } from "./passwords";
 import { plan, planSignUp, questionText, type Answer, type Control, type FieldInfo, type Matcher, type SiteQuestion } from "./questions";
 import { answerControl, answerOf, findSiteQuestion, type AskedQuestion } from "./siteAnswers";
+import { prequalResult, submitDecision } from "./softPull";
 import { describeReplies, type SiteReply } from "../siteReplies";
 import type { AdapterContext } from "./types";
 
@@ -18,7 +19,8 @@ export interface StepRules {
   skip?: RegExp;
   /**
    * The button that submits the application. A page showing one and no Next
-   * button is the final step: the run fills it and stops, so the user submits.
+   * button is the final step: the run fills it and stops, so the user submits,
+   * unless a YOLO run may submit it (AdapterContext.prequalSubmit).
    */
   submit: RegExp;
   /**
@@ -118,7 +120,8 @@ export interface StepRules {
   beforePage?(ctx: AdapterContext, scan: PageScan): Promise<void>;
 }
 
-export type FillOutcome = "final-step" | "results-page" | "unrecognized-page" | "submitted" | "existing-account";
+/** "review-before-submit": a YOLO run's prequalification, filled, that its final step's page kept it from submitting (submitDecision). */
+export type FillOutcome = "final-step" | "results-page" | "unrecognized-page" | "submitted" | "existing-account" | "review-before-submit";
 
 /** Buttons that mean "sign in or create an account", which only the user should do. */
 const ACCOUNT_WALL = /continue with (google|apple|facebook|microsoft)|sign in with|^(sign|log) ?in$|create (an |your )?account/i;
@@ -1704,7 +1707,9 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
  * hands unknown required ones to the user, and clicks only `rules.next`
  * buttons. Stops without submitting on the final step (a submit button and
  * no Next), on results or offer pages, and on pages it can't act on. Sign-ups
- * (`rules.signUp`) are the one exception: their final step is submitted. A sign-up whose email
+ * (`rules.signUp`) are one exception: their final step is submitted. A YOLO run's prequalification
+ * (ctx.prequalSubmit) is the other: its final step is submitted where its page says the check is a
+ * soft pull, and the page that follows read for how it came out (submitPrequal). A sign-up whose email
  * the site already knows stops on the sign-in page it shows instead. A sign-up whose site turns
  * the saved password down, without a rule of its own declared (withPasswordRule), is filled once
  * more with the next saved password that fits the rule the site states (nextPassword), if any.
@@ -1965,7 +1970,29 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       const captcha = ctx.captchaAtSubmit ? await blockerShowing(ctx.cdp, blockers) : "";
       if (isCaptcha(captcha)) toFill.push(theBlocker(captcha));
       if (toFill.length) await handOff(`Please fill: ${listed(toFill)} Then click Continue in the sidebar.`);
-      return "final-step";
+      if (!ctx.prequalSubmit) return "final-step";
+      // What the user filled is read again before anything is submitted (a YOLO run parks instead).
+      if (toFill.length && handedOff !== scan.signature) {
+        handedOff = scan.signature;
+        continue;
+      }
+      const submit = scan.buttons.find((b) => isSubmit(b, scan))!;
+      // The whole page, not only the form: the wording often sits beside it or above the button.
+      const decision = submitDecision((await scanPage(ctx.cdp)).text, ctx.prequalSubmit.phrases);
+      if (!decision.submit) {
+        ctx.log(`Page ${page}: not clicking "${submit.text}", as ${decision.why}`);
+        ctx.prequalSubmit.report({ sent: false, decision: { ...decision, wording: redact(decision.wording) } });
+        return "review-before-submit";
+      }
+      if (submit.disabled && !(await waitForEnabled(ctx.cdp, submit.pqId))) {
+        await handOff(`"${submit.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue in the sidebar.`);
+        handedOff = scan.signature;
+        continue;
+      }
+      ctx.log(`Page ${page}: the page says "${redact(decision.wording)}", so clicking "${submit.text}"`);
+      const outcome = await submitPrequal(ctx, rules, submit, scan.signature, redact, (b, at) => isNext(b, at) || isSubmit(b, at));
+      ctx.prequalSubmit.report({ sent: true, wording: redact(decision.wording), outcome });
+      return "submitted";
     }
     if (unknown.length && (await handOffIfBlocked(ctx, blockers))) continue;
     if (unknown.length) {
@@ -2044,4 +2071,36 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     }
   }
   throw new Error("Form had more pages than expected; stopping");
+}
+
+/**
+ * Clicks a prequalification's final button (`submit`, on the page `signature`) and reads how it
+ * came out from the page the site shows next (prequalResult), waiting up to 30 s past a "checking"
+ * page for one that says. `formButton` tells a page's Next or submit button. A site that stays on
+ * the form, or asks for a code or a bot check, goes to the user, then the page they leave is read.
+ */
+async function submitPrequal(
+  ctx: AdapterContext, rules: StepRules, submit: PageScan["buttons"][number], signature: string, redact: (s: string) => string,
+  formButton: (b: PageScan["buttons"][number], page: PageScan) => boolean,
+): Promise<PrequalOutcome> {
+  const sentAt = Date.now();
+  const alertsBefore = await alertsNow(ctx);
+  await clickPastCover(ctx, sel(submit.pqId));
+  const moved = await waitForSettledPage(ctx.cdp, signature, undefined, rules.form);
+  await handOffIfBlocked(ctx, rules.blockers);
+  if (!moved && (await scanPage(ctx.cdp, rules.form)).buttons.some((b) => rules.submit.test(b.text))) {
+    const answer = await repliesSince(ctx, sentAt, redact);
+    if (answer.line) ctx.log(`The site answered "${submit.text}" with ${answer.line}`);
+    const alert = await newAlerts(ctx, alertsBefore, redact);
+    const said = alert ? ` It says: "${alert}"` : answer.said ? ` It answered: "${answer.said}"${/[.!?]$/.test(answer.said) ? "" : "."}` : "";
+    await ctx.handOff(`The site didn't move on from "${submit.text}".${said} Fix anything it highlighted and click "${submit.text}" in the panel yourself, then click Continue in the sidebar.`);
+  }
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const page = await scanPage(ctx.cdp);
+    const formStep = page.buttons.some((b) => formButton(b, page));
+    const outcome = prequalResult(page.text, formStep);
+    if (outcome.result !== "no-decision" || formStep || Date.now() > deadline) return { ...outcome, said: redact(outcome.said) };
+    await ctx.cdp.sleep(1000);
+  }
 }

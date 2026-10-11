@@ -8,7 +8,7 @@
     "typecheck": "node scripts/sites.mjs && tsc -p .",
     "start": "node build.mjs && electron .",
     "dump": "node build.mjs && electron . --dump-site",
-    "test": "node scripts/sites.mjs && esbuild test/questions.test.ts test/emailed.test.ts test/handoff.test.ts test/needs.test.ts test/siteQuestions.test.ts test/passwords.test.ts test/siteReplies.test.ts test/profiles.test.ts test/stepFiller.e2e.ts --bundle --platform=node --format=cjs --external:electron --outdir=dist-test --log-level=warning && node --test dist-test/questions.test.js dist-test/emailed.test.js dist-test/handoff.test.js dist-test/needs.test.js dist-test/siteQuestions.test.js dist-test/passwords.test.js dist-test/siteReplies.test.js dist-test/profiles.test.js && electron dist-test/stepFiller.e2e.js",
+    "test": "node scripts/sites.mjs && esbuild test/questions.test.ts test/emailed.test.ts test/handoff.test.ts test/needs.test.ts test/siteQuestions.test.ts test/passwords.test.ts test/siteReplies.test.ts test/profiles.test.ts test/softPull.test.ts test/stepFiller.e2e.ts --bundle --platform=node --format=cjs --external:electron --outdir=dist-test --log-level=warning && node --test dist-test/questions.test.js dist-test/emailed.test.js dist-test/handoff.test.js dist-test/needs.test.js dist-test/siteQuestions.test.js dist-test/passwords.test.js dist-test/siteReplies.test.js dist-test/profiles.test.js dist-test/softPull.test.js && electron dist-test/stepFiller.e2e.js",
     "test:sites": "node scripts/test-sites.mjs"
   },
   "type": "commonjs",

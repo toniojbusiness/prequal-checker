@@ -3,7 +3,13 @@
 Prequal Checker fills two kinds of site from the user's saved, encrypted profile:
 
 - **Prequalifications** (`PrequalAdapter`): soft-pull credit prequalification forms. The run fills
-  the form and stops on the final button, which the user clicks. It never submits.
+  the form and stops on the final button, which the user clicks. Only a real YOLO run of the
+  section (the app's, or `--yolo ... --create-accounts`) clicks it, and only where that page itself
+  says checking won't affect the credit score, is a soft pull or a prequalification check, or
+  needs no credit check, and mentions no hard inquiry or hard pull (`src/main/adapters/softPull.ts`;
+  the site's `softPullPhrases` count there too). Any other is left under Needs you, to review
+  before submitting. A submitted one's result (offers shown, approved, declined, no decision) goes
+  to the site ledger in the site's own words.
 - **Sign-ups** (`SignupAdapter`, `kind: "signup"`): free site accounts. The run fills the
   create-account form from the profile and a saved account password (see "A password" below), ticks required terms
   boxes, unticks optional marketing boxes the site ticks (see "Marketing boxes" below), and in a
@@ -411,7 +417,8 @@ in the dump, so a field only they answer shows as going to the user.
    identity domain only if the flow needs it.
 4. **Prequalifications are soft-pull only.** `softPullPhrases` must be wording the site really
    shows where filling starts. A hard-pull-only, invitation-only or no-prequal product gets no
-   adapter.
+   adapter. Where the final step words its soft pull in a way the global wording misses, a phrase
+   of it in `softPullPhrases` lets a YOLO run submit it.
 5. **Sign-ups are free accounts only.** Never start a paid membership, subscription, card
    application or purchase. Brands sharing one account system get one adapter whose name lists
    them all, since signing up on one creates the account on all.

@@ -1,4 +1,4 @@
-import { type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { initGmail } from "./gmail";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
 
@@ -570,7 +570,7 @@ function siteState(id: string): { state: RunState; className: string; label: str
   return {
     state: record.state,
     className: hasAccount || filled ? "submitted" : needed ? "parked" : record.state,
-    label: hasAccount ? "Has account" : filled ? "Done" : needed ? STATE_LABELS.parked : STATE_LABELS[record.state],
+    label: hasAccount ? "Has account" : filled ? "Done" : needed ? STATE_LABELS.parked : record.prequal ? PREQUAL_RESULTS[record.prequal.result] : STATE_LABELS[record.state],
     title: `Last run ${timeOf(record.at)}: ${record.reason}`,
     at: record.at,
   };
@@ -1008,7 +1008,9 @@ function renderConfirm(): void {
         : "Each creates a real account with your saved profile and account password.");
       if (!profile?.hasAccountPassword) parts.push("You have no account password saved, so most will need you.");
     } else {
-      parts.push("Each is filled up to its final step and never submitted.");
+      parts.push(test
+        ? "Each is filled up to its final step and never submitted."
+        : "Each is filled up to its final step and submitted if that page says checking won't affect your credit score and doesn't mention a hard inquiry. Any other waits for you to review and submit it.");
     }
     parts.push("A site that needs you is set aside under Needs you, with why, and the next one starts.");
   }

@@ -279,7 +279,26 @@ export interface SiteRecord {
   password?: PasswordVariant;
   /** What the site needs the user for, while it does: it is under Needs you until a run gets past it. */
   need?: Need;
+  /** A prequalification a YOLO run submitted: how it came out, in the site's own words. */
+  prequal?: PrequalOutcome;
 }
+
+/** How a submitted prequalification came out: offers shown, approved, declined, or no decision yet. */
+export type PrequalResult = "offers" | "approved" | "declined" | "no-decision";
+
+export interface PrequalOutcome {
+  result: PrequalResult;
+  /** The site's sentence that says so, profile values redacted; empty where none did. */
+  said: string;
+}
+
+/** Each result as the site list and summaries name it. */
+export const PREQUAL_RESULTS: Record<PrequalResult, string> = {
+  offers: "Offers shown",
+  approved: "Approved",
+  declined: "Declined",
+  "no-decision": "No decision",
+};
 
 /**
  * What a site needs the user for, from its hand-off's wording: a bot check, an emailed code or

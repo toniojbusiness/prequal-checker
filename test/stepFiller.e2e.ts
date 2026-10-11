@@ -20,7 +20,7 @@ import { clickLink } from "../src/main/adapters/kit/links";
 import { closeOfferPopup } from "../src/main/adapters/kit/overlays";
 import { declineCookies } from "../src/main/adapters/kit/cookieBanner";
 import { enterEmail } from "../src/main/adapters/kit/emailFirst";
-import type { AdapterContext } from "../src/main/adapters/types";
+import type { AdapterContext, SubmitReport } from "../src/main/adapters/types";
 import type { Profile } from "../src/shared/types";
 import { Cdp } from "../src/main/cdp";
 import { watchReplies } from "../src/main/siteReplies";
@@ -2820,6 +2820,54 @@ app.whenReady().then(async () => {
   await check("refuses a page without the disclosure", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<p>Apply now. This is a hard inquiry.</p>`));
     await assert.rejects(requireSoftPullDisclosure(cdp, site, 2000), /no longer shows its soft-pull disclosure/);
+  });
+
+  // A YOLO run's prequalification (ctx.prequalSubmit): its final step is submitted only where the
+  // page says the check won't affect the credit score, and the page after it read for the result.
+  const PREQUAL: StepRules = { next: /^next$/i, submit: /^see my offers$/i, maxSteps: 3 };
+  const prequalFixture = (name: string) => pathToFileURL(path.join(__dirname, "..", "test", `prequal-${name}.html`)).href;
+  const submitting = (reports: SubmitReport[]): AdapterContext => ({ ...ctx, prequalSubmit: { phrases: [], report: (r) => reports.push(r) } });
+  const READ_PREQUAL = `({ fn: document.getElementById("fn")?.value ?? null, inc: document.getElementById("inc")?.value ?? null, submitted: window.submitted, text: document.body.innerText.trim() })`;
+
+  await check("YOLO prequal: submits a final step that says checking won't affect the credit score, and reads the decline", async () => {
+    const reports: SubmitReport[] = [];
+    await cdp.goto(prequalFixture("soft"));
+    assert.equal(await fillSteps(submitting(reports), PREQUAL), "submitted");
+    assert.deepEqual(reports, [{
+      sent: true,
+      wording: "Checking for offers won’t affect your credit score.",
+      outcome: { result: "declined", said: "Unfortunately, we don’t have an offer for you at this time." },
+    }]);
+    const after = await cdp.evaluate<{ submitted: boolean; text: string }>(READ_PREQUAL);
+    assert.equal(after.submitted, true);
+    assert.match(after.text, /^Your results/);
+  });
+
+  await check("YOLO prequal: leaves a final step that mentions a hard inquiry filled, unsubmitted, with its wording", async () => {
+    const reports: SubmitReport[] = [];
+    await cdp.goto(prequalFixture("hard"));
+    assert.equal(await fillSteps(submitting(reports), PREQUAL), "review-before-submit");
+    assert.deepEqual(reports, [{
+      sent: false,
+      decision: { submit: false, wording: "Submitting this request results in a hard inquiry on your credit report.", why: "it mentions a hard inquiry" },
+    }]);
+    const after = await cdp.evaluate<Record<string, unknown>>(READ_PREQUAL);
+    assert.deepEqual([after.fn, after.inc, after.submitted], ["Zelinda", "85000", false]);
+  });
+
+  await check("YOLO prequal: leaves a final step that says nothing about the credit check filled and unsubmitted", async () => {
+    const reports: SubmitReport[] = [];
+    await cdp.goto(prequalFixture("none"));
+    assert.equal(await fillSteps(submitting(reports), PREQUAL), "review-before-submit");
+    assert.deepEqual(reports, [{ sent: false, decision: { submit: false, wording: "", why: "it doesn't say checking won't affect your credit score" } }]);
+    assert.equal((await cdp.evaluate<Record<string, unknown>>(READ_PREQUAL)).submitted, false);
+  });
+
+  await check("a prequal run without prequalSubmit (a single Run) stops on the final step, even where it says no credit impact", async () => {
+    await cdp.goto(prequalFixture("soft"));
+    assert.equal(await fillSteps(ctx, PREQUAL), "final-step");
+    const after = await cdp.evaluate<Record<string, unknown>>(READ_PREQUAL);
+    assert.deepEqual([after.inc, after.submitted], ["85000", false]);
   });
 
   for (const [name, error] of results) console.log(`${error ? "FAIL" : "PASS"} ${name}${error ? `\n  ${error}` : ""}`);
