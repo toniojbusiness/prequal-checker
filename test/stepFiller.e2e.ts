@@ -2017,7 +2017,7 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("st.value"), "WA");
   });
 
-  await check("gives up on a page that never loads rather than wait out the run (Oceania)", async () => {
+  await check("gives up on a page that never loads rather than wait out the run (Oceania), but uses one drawn in full but for a picture (World Market)", async () => {
     const slowSession = session.fromPartition("slow-load-e2e");
     // Answers nothing, ever, as a site that doesn't respond.
     slowSession.protocol.handle("https", () => new Promise<Response>(() => {}));
@@ -2026,9 +2026,18 @@ app.whenReady().then(async () => {
     Cdp.loadMs = 3000;
     try {
       const slowCdp = new Cdp(slowWin.webContents, new AbortController().signal);
+      slowCdp.attach();
       const started = Date.now();
       await assert.rejects(slowCdp.goto("https://never.test/"), (err: Error & { code?: string }) => err.code === "LOAD_TIMEOUT" && /didn't load in 3 s/.test(err.message));
       assert.ok(Date.now() - started < 10_000);
+      // A page drawn in full but for one picture that never comes (World Market's sign-in page)
+      // is used as it shows.
+      slowSession.protocol.unhandle("https");
+      slowSession.protocol.handle("https", (request) => new URL(request.url).pathname === "/login"
+        ? Promise.resolve(new Response(`<h1>Sign in</h1><p>${"Sign in to your account to see your orders and saved items. ".repeat(3)}</p><label>Email<input id="em"></label><img src="https://shop.test/never.png">`, { headers: { "content-type": "text/html" } }))
+        : new Promise<Response>(() => {}));
+      await slowCdp.goto("https://shop.test/login");
+      assert.equal(await slowCdp.evaluate("!!document.getElementById('em')"), true);
     } finally {
       Cdp.loadMs = loadMs;
       slowWin.destroy();

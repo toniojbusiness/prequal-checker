@@ -89,10 +89,27 @@ export class Cdp {
       load.catch(() => {});
       await Promise.race([load, late]);
     } catch (err) {
-      if ((err as { code?: string }).code === "LOAD_TIMEOUT") this.contents.stop();
+      if ((err as { code?: string }).code !== "LOAD_TIMEOUT") throw err;
+      this.contents.stop();
+      // A page drawn in full but for something it fetches that never finishes (World Market's
+      // sign-in page) is used as it shows: only a page with nothing on it didn't load.
+      if (this.allowed(this.contents.getURL()) && (await this.drawn())) return;
       throw err;
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  /** Whether the page shows a document of its own, read and drawn, with words on it. */
+  private async drawn(): Promise<boolean> {
+    try {
+      const result = await this.contents.debugger.sendCommand("Runtime.evaluate", {
+        expression: `document.readyState !== "loading" && (document.body?.innerText ?? "").trim().length > 100`,
+        returnByValue: true,
+      });
+      return result.result?.value === true;
+    } catch {
+      return false;
     }
   }
 
