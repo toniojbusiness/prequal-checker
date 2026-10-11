@@ -1,6 +1,15 @@
+import { choice, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import { clickIfShown } from "../adapters/kit/popups";
+
+/**
+ * Its required "My Preferred Theatre" lists Landmark's cinemas, none in Nevada: a harmless
+ * preference, so the first one listed is picked.
+ */
+const QUESTIONS: SiteQuestion[] = [
+  { id: "preferredTheatre", ask: [/^my preferred theatre\b/, /preferredcinemaid/], controls: ["select"], answer: () => choice({ test: (o) => o.trim() !== "" }) },
+];
 
 /**
  * Landmark Theatres' own site (its loyalty program): email twice, names, birth date, ZIP, mobile,
@@ -18,6 +27,6 @@ export default {
     // Its Didomi cookie notice covers the newsletter box until answered.
     await clickIfShown(ctx.cdp, "#didomi-notice-disagree-button", 8000);
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, form: 'form:has(input#loyalty-zip-code)', maxSteps: 2 });
+    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, questions: QUESTIONS, form: 'form:has(input#loyalty-zip-code)', maxSteps: 2 });
   },
 } satisfies SignupAdapter;
