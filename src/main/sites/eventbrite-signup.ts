@@ -3,10 +3,11 @@ import type { SignupAdapter } from "../adapters/types";
 import { enterEmail } from "../adapters/kit/emailFirst";
 
 /**
- * The emailed code: six capital letters and digits on a line of their own, under the line that
- * names it a code, which the default (digits only) never finds.
+ * The emailed code: six capital letters and digits (or, since October 2026, digits only) on a line
+ * of their own, a few lines under the line that names it a code ("Here's your one-time code", then
+ * a line on using it and its expiry), which the default (digits only) never finds when it has letters.
  */
-const CODE = /\b(?:[Cc]ode|[Vv]erif\w*)\b[^\n]*\n(?:[ \t\r]*\n)*[ \t]*([A-Z0-9]{6})[ \t\r]*(?:\n|$)/;
+const CODE = /\b(?:[Cc]ode|[Vv]erif\w*)\b[^\n]*\n(?:[^\n]*\n){0,8}?[ \t]*([A-Z0-9]{6})[ \t\r]*(?:\n|$)/;
 
 /**
  * Eventbrite signs in and creates accounts from one email-first page ("Welcome! What's your

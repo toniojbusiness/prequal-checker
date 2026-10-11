@@ -168,3 +168,14 @@ test("code: Eventbrite's code of capital letters and digits, on a line of its ow
   assert.equal(code(email("QWZBMT"), pattern), "QWZBMT");
   assert.equal(code(message({ text: "Welcome to Eventbrite.\r\n\r\nTICKET\r\n" }), pattern), null);
 });
+
+test("code: Eventbrite's code a few lines under the words that name it, digits only too", () => {
+  const pattern = eventbrite.emailed && "code" in eventbrite.emailed ? eventbrite.emailed.code : undefined;
+  const email = (c: string) => message({
+    from: "Eventbrite <noreply@order.eventbrite.com>",
+    subject: "Your Eventbrite one-time code",
+    text: `Here's your one-time code\r\n\r\nUse this code to log in, it expires in 10 minutes.\r\n\r\nIt expires in 10 minutes.\r\n\r\n${c}\r\n\r\nDidn't ask for it? Ignore this email.`,
+  });
+  assert.equal(code(email("482913"), pattern), "482913");
+  assert.equal(code(email("4KQZBM"), pattern), "4KQZBM");
+});
