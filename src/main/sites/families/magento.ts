@@ -1,5 +1,4 @@
 import { declineCookies, type CookieBanner } from "../../adapters/kit/cookieBanner";
-import { clickIfShown } from "../../adapters/kit/popups";
 import type { SiteQuestion } from "../../adapters/questions";
 import { fillSteps, waitForSettledPage, type FillOutcome } from "../../adapters/stepFiller";
 import type { AdapterContext, SignupAdapter } from "../../adapters/types";
@@ -13,9 +12,6 @@ const FORM = 'form[action*="/account/createpost"]';
 
 /** Whether the create form shows: a store's other pages can carry it hidden, in a sign-in pop-up (Bulk Reef Supply's account page). */
 const FORM_SHOWN = `[...document.querySelectorAll(${JSON.stringify(FORM)})].some(f => f.getClientRects().length > 0)`;
-
-/** Whether the page runs Amasty's cookie scripts, which draw its cookie bar from a template a few seconds in. */
-const AMASTY = `!!document.querySelector('[x-data^="initAmCookie"]') || [...document.scripts].some(s => /initAmCookie|data-amcookie-js/.test(s.textContent))`;
 
 /** Fields Magento's validation (data-validate, required-entry) requires. */
 const REQUIRED = `${FORM} [data-validate*="required"], ${FORM} .required-entry`;
@@ -40,9 +36,9 @@ export interface MagentoStore {
   /** The store's own questions (StepRules.questions). */
   questions?: SiteQuestion[];
   /**
-   * A required terms or consent box whose label is mostly links to the policies (Replay's, Peg
-   * Perego's): a click on the label opens a policy instead of ticking it, so its own box is ticked
-   * before the form is filled.
+   * A required terms or consent box whose label won't take a click (Replay's and Peg Perego's are
+   * mostly links to the policies, 4 Wheel Parts' lies under a layer): its own box is ticked before
+   * the form is filled.
    */
   terms?: string;
   /**
@@ -65,7 +61,7 @@ export interface MagentoStore {
  * existing account, and any other goes to the user. A browser signed in to the store is sent on to
  * its account page, an account made before this run. Many stores carry an invisible reCAPTCHA,
  * which asks nothing unless it turns into a challenge, which goes to the user. A cookie banner is
- * declined, and Amasty's cookie bar closed.
+ * declined.
  */
 export function magentoSignup(id: string, name: string, startUrl: string, store: MagentoStore = {}): SignupAdapter {
   const host = new URL(startUrl).hostname;
@@ -86,9 +82,6 @@ export function magentoSignup(id: string, name: string, startUrl: string, store:
       }
       await store.prepare?.(ctx);
       if (store.terms) await cdp.evaluate(`(b => b && !b.checked && b.click())(document.querySelector(${JSON.stringify(store.terms)}))`);
-      // Amasty's cookie bar (Hyvä's), drawn over the whole page a few seconds in, offers only Accept
-      // and its settings: its close button leaves the optional cookies off, as no choice was made.
-      if (await cdp.evaluate<boolean>(AMASTY)) await clickIfShown(cdp, 'button[aria-label="Close Cookie Bar"]', 10_000);
       await declineCookies(cdp, { timeoutMs: 4000, ...store.cookies });
       await cdp.waitFor(FORM, 15_000);
       // Luma keeps what it requires in its own validation rules rather than the required attribute.
