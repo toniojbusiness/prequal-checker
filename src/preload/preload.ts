@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, GmailStatus, PanelStatus, ProfileView, RunStatus, SiteRecord, YoloRun } from "../shared/types";
+import type { Api, GmailStatus, HealthView, PanelStatus, ProfileView, RunStatus, SiteRecord, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -55,6 +55,13 @@ const api: Api = {
   setPanelTop: (top) => ipcRenderer.send("panel:top", top),
   onFind: (callback) => {
     ipcRenderer.on("keys:find", () => callback());
+  },
+  getHealth: () => ipcRenderer.invoke("health:get"),
+  planHealth: () => ipcRenderer.invoke("health:plan"),
+  startHealth: (count) => ipcRenderer.invoke("health:start", count),
+  stopHealth: () => ipcRenderer.send("health:stop"),
+  onHealth: (callback) => {
+    ipcRenderer.on("health:status", (_event, view: HealthView) => callback(view));
   },
   getTheme: () => ipcRenderer.invoke("theme:get"),
   setTheme: (theme) => ipcRenderer.invoke("theme:set", theme),

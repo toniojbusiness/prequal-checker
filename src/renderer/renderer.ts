@@ -1,5 +1,6 @@
 import { type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { initGmail } from "./gmail";
+import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
 
 declare global {
@@ -613,13 +614,22 @@ function nameParts(name: string): [string, string] {
   return comma > 0 ? [name.slice(0, comma), name.slice(comma + 2)] : [name, ""];
 }
 
-function isBusy(): boolean {
+/** The Health check card, once made (init). */
+let healthCard: HealthCard | null = null;
+
+/** A site runs, or a YOLO run or pass goes on. */
+function siteBusy(): boolean {
   return [...states.values()].some((s) => s === "running" || s === "needs-user") || !!goingYolo();
+}
+
+function isBusy(): boolean {
+  return siteBusy() || !!healthCard?.going();
 }
 
 /** Why the Run and YOLO buttons are greyed out, or "" while they aren't. */
 function whyNotRun(busy: boolean): string {
   if (!profile) return "Add your profile to run sites.";
+  if (healthCard?.going()) return "A health check is running. Wait for it to end, or stop it.";
   return busy ? "A site is running. Wait for it to end, or stop it." : "";
 }
 
@@ -800,6 +810,7 @@ function renderSites(): void {
     renderYolo();
     renderPanel();
     renderOverview();
+    healthCard?.render();
   });
   switcher?.render();
 }
@@ -1334,6 +1345,14 @@ function renderOverview(): void {
     show.addEventListener("click", () => api.openPanel());
     intro.push(h("div", { className: "ov-callout" }, h("p", {}, `${last.name}'s page is still open behind this overview.`), show));
   }
+  // The weekly health check, while one is due.
+  const remind = profile ? healthCard?.reminder() : null;
+  if (remind) {
+    const check = h("button", { className: "secondary", type: "button", textContent: "Run health check", disabled: !!why, title: why || "Runs every site once in test mode, to find the ones to fix" });
+    check.dataset.focus = "overview:health";
+    check.addEventListener("click", () => void healthCard?.confirm());
+    intro.push(h("div", { className: "ov-callout health-callout" }, h("p", {}, h("strong", { textContent: "Health check due. " }), remind), check));
+  }
   overview.replaceChildren(
     h("header", { className: "ov-title" }, h("h1", { textContent: "Overview" }), h("p", { textContent: "Run a site from the list and its page opens here. You can type into it at any time." })),
     ...intro,
@@ -1537,6 +1556,13 @@ async function init(): Promise<void> {
     if (panel.open) api.setPanelTop($("panel-head").offsetHeight);
   }).observe($("panel-head"));
   const gmail = initGmail(api, h, $("gmail-card"), cleanIpcError);
+  healthCard = initHealth(api, h, $("health-card"), {
+    cleanError: cleanIpcError,
+    why: () => (!profile ? "Add your profile to run sites." : siteBusy() ? "A site is running. Wait for it to end, or stop it." : ""),
+    timeOf,
+    log: addLog,
+    changed: () => renderSites(),
+  });
   let current: RunStatus | null;
   let ledger: Record<string, SiteRecord>;
   let runs: YoloRun[];

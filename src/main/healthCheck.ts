@@ -1,0 +1,198 @@
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { HEALTH_DUE_DAYS, needOf, type HealthCheck, type HealthOutcome, type HealthSite, type HealthView } from "../shared/types";
+import { parkedReason } from "./adapters/guards";
+import type { FillOutcome, PageShape } from "./adapters/stepFiller";
+
+/**
+ * The weekly health check's rules (the run itself is healthRunner.ts): how a site's test run is
+ * judged, how its form is compared with the last check's, and what is kept between checks.
+ */
+
+/** A site's form as a check saw it: per page reached, its fields' controls and wordings, sorted. */
+export type Fingerprint = string[][];
+
+/** A field's wording, without what changes from load to load: case, spacing, "*" and "(optional)". */
+function wordingOf(text: string): string {
+  return text.toLowerCase().replace(/\(optional\)|\*/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** The fields of each page a run recorded (AdapterContext.recordPage), in order: no values, only labels. */
+export function fingerprintOf(shapes: readonly PageShape[]): Fingerprint {
+  return shapes.map((shape) => [...new Set(shape.fields.map((f) => `${f.control}: ${wordingOf(f.question || f.label)}`).filter((key) => !/: $/.test(key)))].sort());
+}
+
+/** A field as a reason names it: its wording, quoted. */
+const quoted = (key: string) => `"${key.slice(key.indexOf(": ") + 2)}"`;
+
+/** Up to four fields, and how many more. */
+function some(keys: string[]): string {
+  return keys.slice(0, 4).map(quoted).join(", ") + (keys.length > 4 ? ` and ${keys.length - 4} more` : "");
+}
+
+/**
+ * How a site's form differs from the last check's, over the pages both reached: the fields new
+ * and gone, in words, or null for none (or nothing to compare with).
+ */
+export function formChange(before: Fingerprint | undefined, after: Fingerprint): string | null {
+  if (!before?.length || !after.length) return null;
+  const pages = Math.min(before.length, after.length);
+  const was = new Set(before.slice(0, pages).flat());
+  const now = new Set(after.slice(0, pages).flat());
+  const added = [...now].filter((k) => !was.has(k));
+  const gone = [...was].filter((k) => !now.has(k));
+  if (!added.length && !gone.length) return null;
+  return [added.length ? `new ${some(added)}` : "", gone.length ? `gone ${some(gone)}` : ""].filter(Boolean).join("; ");
+}
+
+/** Page or hand-off wording that asks for a code texted to a phone. */
+const TEXTED = /\b(texted|text message|sms)\b|\btext(ed)? (you )?a (\d-digit |verification |security )?code\b|\b(verify|confirm) your (phone|mobile)( number)?\b|\bphone number to confirm\b|\bcode (we )?sent to (your )?(phone|mobile|\(?\d{3}\)?|\*+|\+1)/i;
+
+/** Whether wording (a hand-off's, or the page's) asks for a code texted to a phone. */
+export function asksForText(text: string): boolean {
+  return TEXTED.test(text);
+}
+
+/** How a site's check ended, as healthRunner saw it. */
+export interface CheckEnd {
+  kind: HealthSite["kind"];
+  /** What the site's fill returned, if it did. */
+  outcome?: FillOutcome;
+  /** The hand-off that ended it: test runs stop at the first. */
+  handOff?: string;
+  /** Why it failed, if it did. */
+  error?: string;
+  /** A block the site put up: "showed an Access Denied page", "blocked the connection (ERR_CONNECTION_RESET)". */
+  blocked?: string;
+  /** The page asked for a code texted to a phone. */
+  texted?: boolean;
+  /** How its form differs from the last check's (formChange). */
+  change?: string | null;
+}
+
+/** A hand-off's reason without its instructions for the panel: "The site is asking for a CAPTCHA." */
+export function plainReason(reason: string): string {
+  let text = parkedReason(reason).replace(/ ?Run it again to get back to this step\.$/, "").trim();
+  // Then its last sentences that say what to do in the panel ("Complete it in the panel.").
+  for (let cut = text; ; text = cut) {
+    cut = text.replace(/(^|(?<=[.!?]) )[^.!?]*\bin the panel\b[^.!?]*[.!?]$/, "").trim();
+    if (cut === text || !cut) break;
+  }
+  return text || reason.trim();
+}
+
+/** What a site reached, for its reason, by how its fill ended. */
+const REACHED: Partial<Record<FillOutcome, string>> = {
+  "results-page": "Reached its results page.",
+  "existing-account": "The test address already has an account here, and the site said so.",
+  submitted: "Reached the site's account pages.",
+  "review-before-submit": "Filled up to its final step.",
+};
+
+/** A site's outcome and reason in a health check, from how its test run ended. */
+export function judge(end: CheckEnd): { outcome: HealthOutcome; reason: string } {
+  const handOff = end.handOff && plainReason(end.handOff);
+  if (end.texted || (end.handOff && asksForText(end.handOff))) {
+    return { outcome: "sms", reason: `Asked for a code texted to a phone${handOff ? `: ${handOff}` : "."}` };
+  }
+  if (end.blocked) return { outcome: "bot-check", reason: `The site ${end.blocked}.` };
+  if (end.handOff && needOf(end.handOff) === "bot-check") return { outcome: "bot-check", reason: handOff! };
+  let reached: string | undefined;
+  if (end.handOff && needOf(end.handOff) === "code") reached = "Reached its emailed-code step.";
+  else if (end.outcome === "final-step") reached = end.kind === "signup" ? "Filled up to its create button." : "Filled up to its final step.";
+  else if (end.outcome && REACHED[end.outcome]) reached = REACHED[end.outcome];
+  const changed = end.change ? `Its form changed since the last check: ${end.change}.` : "";
+  if (reached) return changed ? { outcome: "changed", reason: `${reached} ${changed}` } : { outcome: "passed", reason: reached };
+  if (end.outcome === "unrecognized-page") {
+    return { outcome: "changed", reason: ["Stopped on a page with no questions it recognises: its form may have changed.", changed].filter(Boolean).join(" ") };
+  }
+  const why = handOff ?? end.error ?? "The run ended without saying why.";
+  const unreached = `Didn't reach its code page or ${end.kind === "signup" ? "create button" : "final step"}: ${why}`;
+  return changed ? { outcome: "changed", reason: `${changed} ${unreached}` } : { outcome: "unreached", reason: unreached };
+}
+
+/** Whether the check's run of a site saw its whole form, so its fingerprint is the next check's to compare with. */
+export function keepsFingerprint(outcome: HealthOutcome, reason: string): boolean {
+  return outcome === "passed" || (outcome === "changed" && !reason.startsWith("Stopped on a page"));
+}
+
+/** The order a check takes the sites in: those the last check didn't get to first, then the longest unchecked. */
+export function checkOrder<T extends { id: string }>(sites: readonly T[], last: HealthCheck | null): T[] {
+  const ended = new Map((last?.sites ?? []).filter((s) => s.state === "checked" && s.outcome !== "skipped" && s.endedAt).map((s) => [s.id, s.endedAt!]));
+  return sites
+    .map((site, i) => ({ site, i, at: ended.get(site.id) ?? "" }))
+    .sort((a, b) => a.at.localeCompare(b.at) || a.i - b.i)
+    .map(({ site }) => site);
+}
+
+/** Whether another full check is due: none has ended in HEALTH_DUE_DAYS days. */
+export function isDue(lastFull: string | null, now = Date.now()): boolean {
+  return !lastFull || now - Date.parse(lastFull) > HEALTH_DUE_DAYS * 24 * 60 * 60_000;
+}
+
+/** About how long a check of `count` sites takes, `concurrency` at once, in minutes. */
+export function minutesFor(count: number, concurrency: number): number {
+  return Math.max(1, Math.round((count * 75) / concurrency / 60));
+}
+
+/** The saved health check: the last one, when the last full one ended, and each site's last fingerprint. */
+interface HealthFile {
+  check: HealthCheck | null;
+  lastFull: string | null;
+  fingerprints: Record<string, Fingerprint>;
+}
+
+/** The health check's file in a userData folder, global to every profile: it is about the sites. */
+export class HealthStore {
+  constructor(private readonly file: () => string) {}
+
+  load(): HealthFile {
+    const file = this.file();
+    try {
+      if (existsSync(file)) {
+        const data = JSON.parse(readFileSync(file, "utf8")) as HealthFile;
+        if (data && typeof data === "object" && data.fingerprints && typeof data.fingerprints === "object") return data;
+        throw new Error("not a health check record");
+      }
+    } catch (err) {
+      console.error("Could not read the health check record; starting a new one", err);
+      try {
+        renameSync(file, `${file}.unreadable-${Date.now()}`);
+      } catch (renameErr) {
+        console.error("Could not set the unreadable health check record aside", renameErr);
+      }
+    }
+    return { check: null, lastFull: null, fingerprints: {} };
+  }
+
+  save(data: HealthFile): void {
+    const file = this.file();
+    try {
+      writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 2), { mode: 0o600 });
+      renameSync(`${file}.tmp`, file);
+    } catch (err) {
+      console.error("Could not save the health check", err);
+    }
+  }
+
+  /** The saved check as the sidebar shows it; one that never ended was cut short by the app closing. */
+  view(going: HealthCheck | null, now = Date.now()): HealthView {
+    const data = this.load();
+    const check = going ?? interrupted(data.check);
+    return { check, lastFull: data.lastFull, due: isDue(data.lastFull, now) };
+  }
+}
+
+/** A saved check that never ended, as the app closing left it: its running sites weren't checked. */
+function interrupted(check: HealthCheck | null): HealthCheck | null {
+  if (!check || check.endedAt) return check;
+  return {
+    ...check,
+    interrupted: true,
+    sites: check.sites.map((s) => (s.state === "running" ? { ...s, state: "queued", reason: "", startedAt: undefined } : s)),
+  };
+}
+
+export function healthFile(userData: string): string {
+  return path.join(userData, "health-check.json");
+}

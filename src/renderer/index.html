@@ -49,6 +49,26 @@
         <div id="gmail-body" class="gmail-body"></div>
       </section>
 
+      <!-- Every site once in test mode, a few at a time: which changed or show bot checks (health.ts). -->
+      <section class="card" id="health-card">
+        <div class="card-head">
+          <h2>Health check</h2>
+          <span class="pill health-state" id="health-state" hidden></span>
+          <button class="link danger" id="health-stop" type="button" hidden>Stop</button>
+          <button class="link" id="health-run" type="button">Run check</button>
+        </div>
+        <p class="health-summary" id="health-summary"></p>
+        <div class="banner confirm" id="health-confirm" hidden>
+          <p id="health-confirm-message"></p>
+          <div class="banner-actions">
+            <button class="secondary" id="health-cancel" type="button">Cancel</button>
+            <button class="primary" id="health-go" type="button">Start</button>
+          </div>
+        </div>
+        <div class="banner yolo-wait" id="health-wait" hidden></div>
+        <div id="health-results" class="health-results"></div>
+      </section>
+
       <section class="card sites-card" id="sites-card">
         <div class="card-head">
           <h2>Sites</h2>

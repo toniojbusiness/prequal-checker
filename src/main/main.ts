@@ -3,18 +3,21 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, s
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { adapters, findAdapter, isAllowedUrl, sitePlatform } from "./adapters";
 import { followEmailedLink, LINK_OPENED } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
 import type { Adapter, AdapterContext, EmailReader, SubmitReport } from "./adapters/types";
 import { CodeQuotas, quotaFile, type CodeResult, type QuotaState } from "./codeQuota";
+import { checkOrder, HealthStore, healthFile, minutesFor } from "./healthCheck";
+import { runHealthCheck } from "./healthRunner";
 import { Cdp, DEEP } from "./cdp";
 import { explore, parseSteps, type ExplorePage } from "./explore";
 import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { copyGmailClient, countMessagesFrom, gmailReader, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
 import { isDone, SiteLedger } from "./ledger";
+import { BLOCK_PAGE, NETWORK_BLOCKS } from "./walls";
 import { pageAddress, watchReplies } from "./siteReplies";
 import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 import { endRunFolder, makeRunFolder, sweepRunFolders } from "./isolated";
@@ -88,6 +91,17 @@ const realYoloIds = (() => {
   if (trial) throw new Error("--yolo is a real run: it can't go with --test-run, --test-yolo or --test-mode");
   if (!process.argv.includes("--create-accounts")) throw new Error("--yolo creates real accounts and submits soft-pull prequalifications: add --create-accounts to run it");
   return isKind(value) ? adapters.filter((a) => (a.kind ?? "prequal") === value).map((a) => a.id) : value.split(",").filter(Boolean);
+})();
+
+/**
+ * `--health-check [<site>,<site>...]`: a health check (healthRunner.ts) clicked through the
+ * sidebar as a user would (see healthUi), of every site or just these. Only a check of every site
+ * counts for the sidebar's reminder.
+ */
+const healthIds = (() => {
+  if (!process.argv.includes("--health-check")) return undefined;
+  const value = option("--health-check");
+  return value && !value.startsWith("--") ? value.split(",").filter(Boolean) : [];
 })();
 
 /** The sites a command-line YOLO run takes, test or real: a section's run of them leaves the rest out. */
@@ -174,6 +188,10 @@ let currentAdapter: Pick<Adapter, "allowedDomains"> | null = null;
 /** The user's answer to a run waiting on them: go on, or set the site aside under Needs you. */
 type Answer = "continue" | "skip";
 let activeRun: { controller: AbortController; resume: ((answer: Answer) => void) | null; status: RunStatus | null } | null = null;
+/** The health check going on, if any, and what stops it. */
+let health: { check: HealthCheck; stop: AbortController; done: Promise<void> } | null = null;
+/** The saved health checks, global to the profiles: they are about the sites. */
+const healthStore = new HealthStore(() => healthFile(app.getPath("userData")));
 /** The YOLO run going on, if any. */
 let yolo: YoloRun | null = null;
 /** Ends once that YOLO run has. */
@@ -337,9 +355,15 @@ function yoloGoing(): boolean {
   return !!yolo && !yolo.endedAt;
 }
 
+/** Throws why no run may start: a site is running, or a health check is. */
+function canRun(): void {
+  if (activeRun || yoloGoing()) throw new Error("A site is already running");
+  if (health) throw new Error("A health check is running. Wait for it to end, or stop it.");
+}
+
 /** Validates up front so the caller sees setup errors; progress then streams as status events. */
 async function startRun(siteId: string): Promise<void> {
-  if (activeRun || yoloGoing()) throw new Error("A site is already running");
+  canRun();
   const adapter = findAdapter(siteId);
   const profile = await profileForRun();
   // Run as asked, but said: its code may not come.
@@ -428,16 +452,6 @@ interface Settled {
  * wherever they show. A CAPTCHA on a form counts only on the site's first page (see runSite).
  */
 const PAGE_WALL = /check of the browser|check that you are human|bot check|bot protection|press (&|and) hold/i;
-
-/** Page load errors of a site, or its bot management, dropping or refusing the connection. */
-const NETWORK_BLOCKS = new Set(["ERR_CONNECTION_RESET", "ERR_CONNECTION_CLOSED", "ERR_CONNECTION_REFUSED", "ERR_CONNECTION_TIMED_OUT", "ERR_TIMED_OUT", "ERR_EMPTY_RESPONSE", "ERR_HTTP2_PROTOCOL_ERROR", "ERR_SSL_PROTOCOL_ERROR", "LOAD_TIMEOUT"]);
-
-/** Page-side: whether the page is a bot manager's block page (Akamai's Access Denied, Cloudflare's, Imperva's). */
-const BLOCK_PAGE = `(() => {
-  const body = (document.body?.innerText ?? "").slice(0, 3000);
-  return /^(access denied|403 forbidden|forbidden)\\b|attention required! \\| cloudflare|access to this page has been denied/i.test(document.title.trim())
-    || /you don't have permission to access|sorry, you have been blocked|request unsuccessful\\. incapsula/i.test(body);
-})()`;
 
 /** Whether the panel shows a block page (BLOCK_PAGE): read for 2 s at most, as a page may never answer. */
 async function blockPageShowing(): Promise<boolean> {
@@ -899,7 +913,7 @@ async function planYolo(kind: SiteInfo["kind"]): Promise<YoloPlan> {
 
 /** Validates up front, like startRun; the queue then runs on, reported as yolo:status events. */
 async function startYolo(kind: SiteInfo["kind"], count: number, includeDone: boolean): Promise<void> {
-  if (activeRun || yoloGoing()) throw new Error("A site is already running");
+  canRun();
   await profileForRun();
   const queue = await yoloQueue(kind, includeDone);
   if (queue.length !== count) throw new Error("The list of sites changed. Click YOLO again.");
@@ -919,7 +933,7 @@ async function startYolo(kind: SiteInfo["kind"], count: number, includeDone: boo
 
 /** Continues the section's last YOLO run, stopped or cut short, with the `count` sites it didn't get to. */
 async function resumeYolo(kind: SiteInfo["kind"], count: number): Promise<void> {
-  if (activeRun || yoloGoing()) throw new Error("A site is already running");
+  canRun();
   const run = lastYoloRun(kind);
   const left = run ? yoloLeft(run) : [];
   if (!run || !left.length) throw new Error("That YOLO run has no sites left to run");
@@ -964,7 +978,7 @@ async function planPass(kind: SiteInfo["kind"], need: Need | null): Promise<Yolo
 
 /** Validates up front, like startYolo; the pass then runs on as a YOLO run that waits for the user. */
 async function startPass(kind: SiteInfo["kind"], need: Need | null, count: number): Promise<void> {
-  if (activeRun || yoloGoing()) throw new Error("A site is already running");
+  canRun();
   const profile = await profileForRun();
   const queue = passQueue(kind, need, ledger.records(profile.email));
   if (queue.length !== count) throw new Error("The Needs you list changed. Click Go through again.");
@@ -1137,11 +1151,102 @@ function codesWaiting(sites: Adapter[], email: string): NonNullable<YoloPlan["wa
   return [...byPlatform.values()];
 }
 
+// Health checks: every site once in test mode, a few at a time (healthRunner.ts)
+
+/** How many sites a health check runs at once: test-mode loads stay few. `--parallel <n>` (1 to 3) for a command-line one. */
+const HEALTH_CONCURRENCY = (() => {
+  const value = option("--parallel");
+  if (value === undefined) return 3;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > 3) throw new Error(`--parallel takes 1, 2 or 3, not "${value}"`);
+  return n;
+})();
+/** The least time between two of its sites starting. */
+const HEALTH_GAP_MS = 15_000;
+
+/** The sites a health check takes, in its order (checkOrder): every one, or a command-line check's. */
+function healthSites(): Adapter[] {
+  const sites = healthIds?.length ? healthIds.map(findAdapter) : adapters;
+  return checkOrder(sites, healthStore.load().check);
+}
+
+function sendHealth(): void {
+  sidebar.webContents.send("health:status", healthStore.view(health?.check ?? null));
+}
+
+function planHealth(): HealthPlan {
+  const count = healthSites().length;
+  return { count, concurrency: HEALTH_CONCURRENCY, minutes: minutesFor(count, HEALTH_CONCURRENCY) };
+}
+
+/**
+ * Starts a health check (healthRunner.ts) of every site, with the saved profile's values but
+ * HEALTH_EMAIL, in fresh storage: nothing is created and the ledger isn't touched. Saved as it
+ * goes; a full check that ends without Stop is the one the reminder counts.
+ */
+async function startHealth(count: number): Promise<void> {
+  canRun();
+  const profile = { ...(await profileForRun()), email: HEALTH_EMAIL };
+  const sites = healthSites();
+  if (sites.length !== count) throw new Error("The list of sites changed. Click Run check again.");
+  const saved = healthStore.load();
+  const check: HealthCheck = {
+    startedAt: new Date().toISOString(),
+    stopping: false,
+    full: !healthIds?.length,
+    concurrency: HEALTH_CONCURRENCY,
+    sites: sites.map((a) => ({ id: a.id, name: a.name, kind: a.kind ?? "prequal", state: "queued", reason: "" })),
+  };
+  const stop = new AbortController();
+  const publish = () => {
+    healthStore.save({ ...healthStore.load(), check });
+    sendHealth();
+  };
+  const run = async () => {
+    const fingerprints = await runHealthCheck(check, {
+      adapters: new Map(sites.map((a) => [a.id, a])),
+      profile,
+      parent: sidebar,
+      allowed: (adapter, url) => isAllowedUrl(adapter, url),
+      platformOf: sitePlatform,
+      quota: (platform, pending) => quotas.state(platform, HEALTH_EMAIL, Date.now(), pending),
+      recordCode: (platform, site, at) => void quotas.record(platform, HEALTH_EMAIL, { at, site, result: "unknown" }),
+      fingerprints: saved.fingerprints,
+      concurrency: HEALTH_CONCURRENCY,
+      gapMs: healthIds ? cliGapMs || HEALTH_GAP_MS : HEALTH_GAP_MS,
+      timeLimitMs,
+      publish,
+      ...(healthIds ? { log: (line: string) => console.log(line) } : {}),
+    }, stop.signal).catch((err) => {
+      console.error("The health check failed", err);
+      return {};
+    });
+    check.endedAt = new Date().toISOString();
+    const whole = check.full && !check.stopping && check.sites.every((s) => s.state === "checked");
+    const data = healthStore.load();
+    healthStore.save({ check, lastFull: whole ? check.endedAt : data.lastFull, fingerprints: { ...data.fingerprints, ...fingerprints } });
+    health = null;
+    sendHealth();
+  };
+  health = { check, stop, done: Promise.resolve() };
+  publish();
+  health.done = run();
+}
+
+function stopHealth(): void {
+  if (!health || health.check.stopping) return;
+  health.check.stopping = true;
+  health.stop.abort();
+  healthStore.save({ ...healthStore.load(), check: health.check });
+  sendHealth();
+}
+
 // Profiles
 
 /** Throws why the profile in use can't change now: a site is running, or Gmail is signing in. */
 function canChangeProfile(): void {
   if (activeRun || yoloGoing()) throw new Error("A site is running. Wait for it to end, or stop it, to change profiles.");
+  if (health) throw new Error("A health check is running. Wait for it to end, or stop it, to change profiles.");
   if (gmailSigningIn()) throw new Error("Finish or cancel the Gmail sign-in first, to change profiles.");
 }
 
@@ -1335,6 +1440,23 @@ function registerIpc(): void {
     if (typeof top !== "number" || !Number.isFinite(top)) return;
     panelTop = Math.round(Math.min(Math.max(top, 0), 240));
     layout();
+  });
+  ipcMain.handle("health:get", (event) => {
+    fromSidebar(event);
+    return healthStore.view(health?.check ?? null);
+  });
+  ipcMain.handle("health:plan", (event) => {
+    fromSidebar(event);
+    return planHealth();
+  });
+  ipcMain.handle("health:start", async (event, count: unknown) => {
+    fromSidebar(event);
+    if (typeof count !== "number") throw new Error("Bad health check request");
+    await startHealth(count);
+  });
+  ipcMain.on("health:stop", (event) => {
+    fromSidebar(event);
+    stopHealth();
   });
   ipcMain.handle("theme:get", (event) => {
     fromSidebar(event);
@@ -1607,11 +1729,63 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await js(`document.getElementById("tab-signup").click(); document.getElementById("yolo-details").open = true; document.getElementById("yolo-card").scrollIntoView({ block: "start" })`);
   await both("yolo-waiting-codes");
   await js(`document.getElementById("yolo-details").open = false; document.getElementById("tab-prequal").click()`);
+  await snapshotHealth(both);
   // A sign-up's account made with another of the saved passwords, as the ledger has it.
   const signup = adapters.find((a) => a.kind === "signup")!;
   ui.send("ledger:update", signup.id, { state: "submitted", done: true, reason: "Sample account created", at: at(5), account: "created", password: "long-special" } satisfies SiteRecord);
   await js(`document.getElementById("tab-signup").click(); document.querySelector(".sidebar").scrollTop = 0; document.getElementById("site-${signup.id}").scrollIntoView({ block: "center" })`);
   await both("signup-password");
+}
+
+/**
+ * The Health check card in its states, as main would push them: due with none run yet (and the
+ * overview's reminder), its confirmation, a check going on, and one ended with sites to look at.
+ * Nothing is run or saved.
+ */
+async function snapshotHealth(both: (name: string) => Promise<void>): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = (code: string) => ui.executeJavaScript(code);
+  const top = () => js(`document.querySelector(".sidebar").scrollTop = 0; document.getElementById("health-card").scrollIntoView({ block: "start" })`);
+  // The sample runs and YOLO runs end, so nothing shows as running.
+  for (const a of adapters.filter((a) => (a.kind ?? "prequal") === "prequal").slice(1, 3)) sendStatus(a.id, "stopped", "Sample stopped status");
+  for (const kind of ["prequal", "signup"] as const) ui.send("yolo:status", { kind, test: false, startedAt: new Date(Date.now() - 3_600_000).toISOString(), endedAt: new Date().toISOString(), stopping: false, sites: [] } satisfies YoloRun);
+  ui.send("health:status", { check: null, lastFull: null, due: true } satisfies HealthView);
+  await top();
+  await both("health-due");
+  await js(`document.getElementById("health-run").click()`);
+  while (!(await js(`!document.getElementById("health-confirm").hidden`))) await new Promise((resolve) => setTimeout(resolve, 100));
+  await top();
+  await both("health-confirm");
+  await js(`document.getElementById("health-cancel").click()`);
+  const now = Date.now();
+  const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  const sample = adapters.slice(0, 12);
+  const outcomes: Array<[HealthOutcome, string]> = [
+    ["passed", "Reached its emailed-code step."],
+    ["changed", 'Filled up to its create button. Its form changed since the last check: new "phone number".'],
+    ["bot-check", "The site is asking for a CAPTCHA."],
+    ["unreached", "Didn't reach its code page or create button: Couldn't find the Create account button"],
+    ["sms", "Asked for a code texted to a phone: The site is asking for the code it texted you."],
+    ["skipped", "Not checked this time: Shopify sends one address about 5 codes per 65 min, and this one has had 5. The next check takes it first."],
+  ];
+  const sites = sample.map((a, i): HealthCheck["sites"][number] => {
+    const [outcome, reason] = i < 6 ? outcomes[i]! : (["passed", "Filled up to its create button."] as const);
+    return { id: a.id, name: a.name, kind: a.kind ?? "prequal", state: "checked", outcome, reason, startedAt: at(60 - i * 2), endedAt: at(59 - i * 2) };
+  });
+  const going: HealthCheck = {
+    startedAt: at(60), stopping: false, full: true, concurrency: 3,
+    waiting: { until: new Date(now + 2 * 60_000).toISOString(), reason: "2 sites in a row showed a bot check, so the next site waits longer." },
+    sites: sites.map((s, i) => (i < 4 ? s : i < 7 ? { ...s, state: "running", outcome: undefined, reason: "", endedAt: undefined } : { ...s, state: "queued", outcome: undefined, reason: "", startedAt: undefined, endedAt: undefined })),
+  };
+  ui.send("health:status", { check: going, lastFull: null, due: true } satisfies HealthView);
+  await top();
+  await both("health-running");
+  ui.send("health:status", { check: { ...going, waiting: undefined, endedAt: at(30), sites }, lastFull: at(30), due: false } satisfies HealthView);
+  await top();
+  await both("health-results");
+  ui.send("health:status", { check: { ...going, waiting: undefined, endedAt: at(9 * 24 * 60), startedAt: at(9 * 24 * 60 + 60), sites }, lastFull: at(9 * 24 * 60), due: true } satisfies HealthView);
+  await top();
+  await both("health-overdue");
 }
 
 /**
@@ -1676,8 +1850,47 @@ async function yoloUi(ids: string[]): Promise<void> {
   console.log(`YOLO SUMMARY ${yoloFile(yolo!)}`);
 }
 
+/**
+ * `--health-check [<site>,...] [--parallel <n>] [--shots <dir>]`: a health check clicked through the sidebar as a
+ * user would: Run check, then the confirmation's start button; waits for it to end. Each site's
+ * outcome is printed as a HEALTH line as it is checked. `--shots <dir>` saves the card's
+ * confirmation, the check going on and its results.
+ */
+async function healthUi(): Promise<void> {
+  const ui = sidebar.webContents;
+  const dir = option("--shots");
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const js = (code: string) => ui.executeJavaScript(code);
+  const shot = async (name: string) => {
+    if (!dir) return;
+    await js(`document.getElementById("health-card").scrollIntoView({ block: "start" })`);
+    await sleep(400);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, `${name}.png`), (await ui.capturePage()).toPNG());
+  };
+  await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
+  while (!(await js(`!!document.querySelector("#sites .site")`))) await sleep(100);
+  await js(`document.getElementById("health-run").click()`);
+  while (!(await js(`!document.getElementById("health-confirm").hidden`))) await sleep(100);
+  console.log(`HEALTH CONFIRM ${await js(`document.getElementById("health-confirm-message").innerText`)}`);
+  await shot("1-confirm");
+  await js(`document.getElementById("health-go").click()`);
+  for (let waited = 0; !health; waited += 100) {
+    if (waited > 10_000) throw new Error(`The health check didn't start: ${await js(`document.querySelector("#log li:last-child")?.innerText`)}`);
+    await sleep(100);
+  }
+  const { done } = health;
+  await sleep(3000);
+  await shot("2-running");
+  await done;
+  await sleep(500);
+  await js(`document.querySelector("#health-results details") && (document.querySelector("#health-results details").open = true)`);
+  await shot("3-results");
+  console.log(`HEALTH SUMMARY ${await js(`document.getElementById("health-summary").innerText`)}`);
+}
+
 /** Started for a command-line run rather than to be used: what goes wrong is printed, not shown in a dialog. */
-const commandLine = cliYoloIds !== undefined || testRun || ["--snapshot", "--count-emails", "--explore", "--dump-site"].some((flag) => process.argv.includes(flag));
+const commandLine = cliYoloIds !== undefined || healthIds !== undefined || testRun || ["--snapshot", "--count-emails", "--explore", "--dump-site"].some((flag) => process.argv.includes(flag));
 
 /** Opens the saved profiles (profiles.ts), migrating an older version's one, or ends the app saying why it can't. */
 function openSavedProfiles(): boolean {
@@ -1709,6 +1922,17 @@ app.whenReady().then(async () => {
   const snapshotIndex = process.argv.indexOf("--snapshot");
   if (snapshotIndex !== -1) {
     await snapshotUi(process.argv[snapshotIndex + 1] ?? path.join(app.getPath("temp"), "prequal-snapshots"));
+    app.quit();
+    return;
+  }
+  if (healthIds) {
+    try {
+      await healthUi();
+    } catch (err) {
+      console.error(err);
+      app.exit(1);
+      return;
+    }
     app.quit();
     return;
   }

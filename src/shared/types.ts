@@ -403,6 +403,75 @@ export interface YoloPlan {
   waiting?: Array<{ platform: string; count: number; until: string }>;
 }
 
+/** The address a health check fills in, in place of the profile's: no account or code is the user's. */
+export const HEALTH_EMAIL = "test_app_cp123@gmail.com";
+
+/** How many days after a full health check the app reminds the user to run another. */
+export const HEALTH_DUE_DAYS = 7;
+
+/**
+ * How a site fared in a health check (src/main/healthCheck.ts): it reached its code page, create
+ * button or final step ("passed"); its form changed since the last check, or it stopped on a page
+ * it didn't recognise ("changed"); it didn't reach that step for another reason ("unreached");
+ * it showed a bot check, a CAPTCHA or a block ("bot-check"); it asked for a texted code ("sms");
+ * or it wasn't checked this time ("skipped"), as its platform won't send the test address
+ * another code yet.
+ */
+export type HealthOutcome = "passed" | "changed" | "unreached" | "bot-check" | "sms" | "skipped";
+
+/** A site's place in a health check. */
+export interface HealthSite {
+  id: string;
+  name: string;
+  kind: SiteInfo["kind"];
+  state: "queued" | "running" | "checked";
+  /** Once checked. */
+  outcome?: HealthOutcome;
+  /** What it reached, or why not, in words: no profile values. */
+  reason: string;
+  /** ISO times. */
+  startedAt?: string;
+  endedAt?: string;
+}
+
+/**
+ * A health check: every site run once in test mode, a few at a time, with HEALTH_EMAIL, stopping
+ * at its code page or create button. Saved after every change. It holds no profile values.
+ */
+export interface HealthCheck {
+  startedAt: string;
+  /** Unset while it goes on. */
+  endedAt?: string;
+  /** Stop was clicked: no more sites start, and those running end now. */
+  stopping: boolean;
+  /** The app closed before it ended. */
+  interrupted?: boolean;
+  /** Every site, not just some (a command-line check of named sites): only a full one counts for the reminder. */
+  full: boolean;
+  /** How many sites it runs at once. */
+  concurrency: number;
+  /** The next site waits, after bot walls in a row: until when, and why. */
+  waiting?: { until: string; reason: string };
+  sites: HealthSite[];
+}
+
+/** The health check as the sidebar shows it: the last one, and whether another is due. */
+export interface HealthView {
+  check: HealthCheck | null;
+  /** When the last full check that ran to its end ended, ISO, or null for none. */
+  lastFull: string | null;
+  /** No full check has ended within HEALTH_DUE_DAYS. */
+  due: boolean;
+}
+
+/** What a health check would do, for its confirmation. */
+export interface HealthPlan {
+  count: number;
+  concurrency: number;
+  /** About how long it takes, in minutes. */
+  minutes: number;
+}
+
 /** The Gmail connection that reads sign-up codes (docs/gmail-codes.md), as the sidebar sees it. */
 export interface GmailStatus {
   /** The saved Google OAuth client ID, or "" for none. Its secret never leaves the main process. */
@@ -506,6 +575,14 @@ export interface Api {
   setPanelTop(top: number): void;
   /** Cmd+F (Ctrl+F) was pressed with the panel's page focused: the sidebar's filter takes it. */
   onFind(callback: () => void): void;
+  /** The last health check and whether another is due. */
+  getHealth(): Promise<HealthView>;
+  planHealth(): Promise<HealthPlan>;
+  /** Starts a health check of every site; `count` must still match the plan. */
+  startHealth(count: number): Promise<void>;
+  /** Ends the health check going on: no more sites start, and those running stop. */
+  stopHealth(): void;
+  onHealth(callback: (view: HealthView) => void): void;
   getTheme(): Promise<Theme>;
   /** Applies the theme at once and remembers it across restarts. */
   setTheme(theme: Theme): Promise<void>;

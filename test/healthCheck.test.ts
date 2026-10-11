@@ -1,0 +1,88 @@
+// The health check's rules: how a site's test run is judged, its form compared with the last
+// check's, the order sites are taken in, and when the next check is due.
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import type { PageShape } from "../src/main/adapters/stepFiller";
+import { checkOrder, fingerprintOf, formChange, HealthStore, healthFile, isDue, judge, keepsFingerprint } from "../src/main/healthCheck";
+import type { HealthCheck } from "../src/shared/types";
+
+const field = (label: string, control = "text"): PageShape["fields"][number] => ({ control: control as never, inputType: control, label, question: "", name: "", required: true, combobox: false, matched: null });
+const shape = (...labels: string[]): PageShape => ({ page: 1, url: "https://example.com/", fields: labels.map((l) => field(l)), buttons: [] });
+
+test("a site that reached its code page, create button or final step passed", () => {
+  assert.deepEqual(judge({ kind: "signup", handOff: "The site is asking for a verification code. Complete it in the panel, then click Continue in the sidebar." }), { outcome: "passed", reason: "Reached its emailed-code step." });
+  assert.deepEqual(judge({ kind: "signup", outcome: "final-step" }), { outcome: "passed", reason: "Filled up to its create button." });
+  assert.deepEqual(judge({ kind: "prequal", outcome: "final-step" }), { outcome: "passed", reason: "Filled up to its final step." });
+  assert.equal(judge({ kind: "signup", outcome: "existing-account" }).outcome, "passed");
+});
+
+test("bot checks, blocks and texted codes are told apart from a step not reached", () => {
+  assert.deepEqual(judge({ kind: "signup", handOff: "The site is asking for a CAPTCHA. Complete it in the panel, then click Continue in the sidebar." }), { outcome: "bot-check", reason: "The site is asking for a CAPTCHA." });
+  assert.deepEqual(judge({ kind: "signup", error: "x", blocked: "blocked the connection (ERR_CONNECTION_RESET)" }), { outcome: "bot-check", reason: "The site blocked the connection (ERR_CONNECTION_RESET)." });
+  assert.equal(judge({ kind: "signup", handOff: "The site is asking for the code Etsy texted you. Complete it in the panel, then click Continue in the sidebar." }).outcome, "sms");
+  assert.equal(judge({ kind: "signup", handOff: "The site is asking for a verification code.", texted: true }).outcome, "sms");
+  assert.deepEqual(judge({ kind: "signup", handOff: "Please fill: Gender. Then click Continue in the sidebar." }), { outcome: "unreached", reason: "Didn't reach its code page or create button: Please fill: Gender." });
+  assert.deepEqual(judge({ kind: "prequal", error: "The site didn't load in 90 s" }), { outcome: "unreached", reason: "Didn't reach its code page or final step: The site didn't load in 90 s" });
+});
+
+test("a form that changed, or a page it doesn't recognise, is a changed form", () => {
+  assert.deepEqual(judge({ kind: "signup", outcome: "final-step", change: 'new "phone"' }), { outcome: "changed", reason: 'Filled up to its create button. Its form changed since the last check: new "phone".' });
+  assert.equal(judge({ kind: "signup", outcome: "unrecognized-page" }).outcome, "changed");
+  assert.equal(judge({ kind: "signup", error: "Couldn't find the Join button", change: 'gone "email"' }).outcome, "changed");
+  assert.equal(keepsFingerprint("passed", "Filled up to its create button."), true);
+  assert.equal(keepsFingerprint("changed", "Stopped on a page with no questions it recognises: its form may have changed."), false);
+  assert.equal(keepsFingerprint("unreached", "x"), false);
+});
+
+test("forms are compared by their fields' wordings over the pages both checks reached", () => {
+  const before = fingerprintOf([shape("Email *", "Password"), shape("First name")]);
+  assert.equal(formChange(before, fingerprintOf([shape("email", "Password (optional)"), shape("First name")])), null, "case, * and (optional) don't count");
+  assert.equal(formChange(before, fingerprintOf([shape("Email", "Password", "Phone number")])), 'new "phone number"', "a page not reached this time isn't compared");
+  assert.equal(formChange(before, fingerprintOf([shape("Email address"), shape("First name")])), 'new "email address"; gone "email", "password"');
+  assert.equal(formChange(undefined, before), null, "nothing to compare with the first time");
+  const many = fingerprintOf([shape("a", "b", "c", "d", "e", "f")]);
+  assert.equal(formChange(fingerprintOf([shape("z")]), many), 'new "a", "b", "c", "d" and 2 more; gone "z"');
+});
+
+test("a check takes first the sites the last one didn't get to, then the longest unchecked", () => {
+  const sites = ["a", "b", "c", "d"].map((id) => ({ id }));
+  const last: HealthCheck = {
+    startedAt: "2026-10-01T00:00:00Z", endedAt: "2026-10-01T02:00:00Z", stopping: false, full: true, concurrency: 3,
+    sites: [
+      { id: "a", name: "a", kind: "signup", state: "checked", outcome: "passed", reason: "", endedAt: "2026-10-01T01:30:00Z" },
+      { id: "b", name: "b", kind: "signup", state: "checked", outcome: "skipped", reason: "", endedAt: "2026-10-01T00:10:00Z" },
+      { id: "c", name: "c", kind: "signup", state: "checked", outcome: "passed", reason: "", endedAt: "2026-10-01T00:20:00Z" },
+    ],
+  };
+  assert.deepEqual(checkOrder(sites, last).map((s) => s.id), ["b", "d", "c", "a"]);
+  assert.deepEqual(checkOrder(sites, null).map((s) => s.id), ["a", "b", "c", "d"]);
+});
+
+test("a full check is due 7 days after the last one ended, or with none yet", () => {
+  const now = Date.parse("2026-10-11T12:00:00Z");
+  assert.equal(isDue(null, now), true);
+  assert.equal(isDue("2026-10-05T12:00:00Z", now), false);
+  assert.equal(isDue("2026-10-04T11:00:00Z", now), true);
+});
+
+test("a saved check the app closed during shows as cut short, its running sites not checked", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pq-health-"));
+  try {
+    const store = new HealthStore(() => healthFile(dir));
+    assert.deepEqual(store.view(null), { check: null, lastFull: null, due: true });
+    store.save({
+      check: { startedAt: "2026-10-11T10:00:00Z", stopping: false, full: true, concurrency: 3, sites: [{ id: "a", name: "a", kind: "signup", state: "running", reason: "", startedAt: "2026-10-11T10:00:00Z" }] },
+      lastFull: "2026-10-09T10:00:00Z",
+      fingerprints: {},
+    });
+    const view = store.view(null, Date.parse("2026-10-11T12:00:00Z"));
+    assert.equal(view.due, false);
+    assert.equal(view.check?.interrupted, true);
+    assert.equal(view.check?.sites[0]?.state, "queued");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

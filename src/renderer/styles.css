@@ -772,6 +772,67 @@ fieldset.field legend {
   gap: 8px;
 }
 
+/* Health check */
+
+.health-state {
+  flex: none;
+  margin-left: auto;
+}
+
+#health-card .card-head h2 {
+  margin-right: 8px;
+}
+
+.health-summary {
+  color: var(--muted);
+}
+
+.health-summary:empty {
+  display: none;
+}
+
+.health-summary.due {
+  color: var(--warn-text);
+}
+
+#health-wait {
+  margin-top: 10px;
+}
+
+.health-results:empty {
+  display: none;
+}
+
+.health-results {
+  margin-top: 10px;
+}
+
+.health-results .needs-site .pill {
+  justify-self: end;
+}
+
+.pill.health-passed {
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+
+.pill.health-changed {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.pill.health-unreached,
+.pill.health-bot-check,
+.pill.health-sms {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.pill.health-running {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 /* Sites */
 
 /* The tabs, filter and chips stay at the top of the sidebar as the list scrolls under them. */

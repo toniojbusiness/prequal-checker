@@ -1,0 +1,202 @@
+import { HEALTH_DUE_DAYS, HEALTH_EMAIL, type Api, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView } from "../shared/types";
+
+type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
+
+/** Each outcome as the card names it, in the order it lists the sites to look at. */
+const OUTCOMES: Record<HealthOutcome, { label: string; group: string }> = {
+  changed: { label: "Form changed", group: "Forms changed" },
+  "bot-check": { label: "Bot check", group: "Bot checks and blocks" },
+  sms: { label: "Texted code", group: "Texted codes" },
+  unreached: { label: "Didn't reach it", group: "Didn't reach their step" },
+  skipped: { label: "Not checked", group: "Not checked this time" },
+  passed: { label: "Passed", group: "Passed" },
+};
+
+/** The outcomes that need looking at: the site to fix, or remove. */
+const TO_FIX: HealthOutcome[] = ["changed", "bot-check", "sms", "unreached"];
+
+export interface HealthCard {
+  /** A health check is going on: no run may start. */
+  going(): boolean;
+  /** The reminder's words while a full check is due, for the overview; null while one isn't. */
+  reminder(): string | null;
+  /** Opens the card's confirmation, as its Run check does. */
+  confirm(): Promise<void>;
+  render(): void;
+}
+
+/**
+ * The Health check card: Run check, which every site runs once in test mode, a few at a time, with
+ * the test address; while it goes, how far it is and Stop; after it, the sites to look at, grouped
+ * by what they showed, and every site's outcome folded under them. A reminder shows while no full
+ * check has ended in HEALTH_DUE_DAYS days.
+ */
+export function initHealth(api: Api, h: H, card: HTMLElement, options: {
+  cleanError(err: unknown): string;
+  /** Why a check can't start now ("A site is running..."), or "". */
+  why(): string;
+  timeOf(iso: string): string;
+  log(message: string, failed?: boolean): void;
+  /** The check changed: the rest of the page re-renders (Run buttons, the overview's reminder). */
+  changed(): void;
+}): HealthCard {
+  const $ = (id: string) => card.querySelector<HTMLElement>(`#${id}`)!;
+  let view: HealthView = { check: null, lastFull: null, due: false };
+  let plan: HealthPlan | null = null;
+  let lastEnded: string | undefined;
+
+  const going = () => !!view.check && !view.check.endedAt && !view.check.interrupted;
+  const count = (check: HealthCheck, outcome: HealthOutcome) => check.sites.filter((s) => s.outcome === outcome).length;
+  const daysSince = (iso: string) => Math.floor((Date.now() - Date.parse(iso)) / (24 * 60 * 60_000));
+
+  function reminder(): string | null {
+    if (going() || !view.due) return null;
+    if (!view.lastFull) return "No health check has been run yet. One finds the sites whose forms changed or that started showing bot checks, so they are fixed before your next run.";
+    const days = daysSince(view.lastFull);
+    return `The last full health check was ${days} days ago (${options.timeOf(view.lastFull)}). Run one to find the sites whose forms changed or that started showing bot checks, before your next run.`;
+  }
+
+  async function confirm(): Promise<void> {
+    try {
+      plan = await api.planHealth();
+    } catch (err) {
+      options.log(options.cleanError(err), true);
+      return;
+    }
+    const { count: n, concurrency, minutes } = plan;
+    const time = minutes < 60 ? `about ${minutes} min` : `about ${Math.floor(minutes / 60)} h${minutes % 60 >= 5 ? ` ${Math.round((minutes % 60) / 5) * 5} min` : ""}`;
+    $("health-confirm-message").replaceChildren(
+      `Check all ${n} sites in test mode? Each loads once, in fresh browser storage, with your profile but the test address ${HEALTH_EMAIL}, and stops at its code page or create button. ${concurrency} run at once, spaced out; it takes ${time}. A platform that limits its codes (Shopify) has as many of its sites checked as it sends codes, and the rest go first next time. `,
+      h("strong", { className: "test-note", textContent: "Nothing is submitted or created, and your sites' outcomes stay as they are." }),
+    );
+    ($("health-go") as HTMLButtonElement).textContent = `Check ${n}`;
+    $("health-confirm").hidden = false;
+    render();
+    $("health-confirm").scrollIntoView({ block: "nearest" });
+  }
+
+  function closeConfirm(): void {
+    plan = null;
+    $("health-confirm").hidden = true;
+  }
+
+  async function start(): Promise<void> {
+    if (!plan) return;
+    const { count: n } = plan;
+    closeConfirm();
+    try {
+      await api.startHealth(n);
+    } catch (err) {
+      options.log(options.cleanError(err), true);
+    }
+  }
+
+  /** A site's row: its name, outcome and why. */
+  function row(site: HealthSite): HTMLElement {
+    const label = site.state === "running" ? "Checking" : site.state === "queued" ? "Not run" : OUTCOMES[site.outcome!].label;
+    const className = site.state === "running" ? "health-running" : site.state === "queued" ? "" : `health-${site.outcome}`;
+    return h(
+      "li",
+      { className: "needs-site" },
+      h("span", { className: "site-name", textContent: site.name, title: site.name }),
+      h("span", { className: `pill ${className}`, textContent: label }),
+      ...(site.reason ? [h("p", { className: "needs-reason", textContent: site.reason, title: site.reason })] : []),
+    );
+  }
+
+  function renderResults(check: HealthCheck): HTMLElement[] {
+    const groups = [...TO_FIX, "skipped" as const]
+      .map((outcome): [HealthOutcome, HealthSite[]] => [outcome, check.sites.filter((s) => s.outcome === outcome)])
+      .filter(([, list]) => list.length);
+    const running = check.sites.filter((s) => s.state === "running");
+    const nodes: HTMLElement[] = [];
+    if (running.length) nodes.push(h("h3", { className: "needs-group" }, h("span", { textContent: "Checking now" })), h("ol", { className: "needs-list" }, ...running.map(row)));
+    for (const [outcome, list] of groups) {
+      nodes.push(
+        h("h3", { className: "needs-group" }, h("span", { textContent: OUTCOMES[outcome].group }), h("span", { className: "tab-count", textContent: String(list.length) })),
+        h("ol", { className: "needs-list" }, ...list.map(row)),
+      );
+    }
+    const details = h(
+      "details",
+      { className: "yolo-details" },
+      h("summary", { textContent: `Every site in it · ${check.sites.length}` }),
+      h("ol", { className: "needs-list" }, ...check.sites.map(row)),
+    );
+    return [...nodes, details];
+  }
+
+  function render(): void {
+    const check = view.check;
+    const isGoing = going();
+    const why = options.why();
+    const run = $("health-run") as HTMLButtonElement;
+    run.hidden = isGoing;
+    run.disabled = !!why;
+    run.title = why || "Runs every site once in test mode with the test address, to find the ones to fix";
+    const stop = $("health-stop") as HTMLButtonElement;
+    stop.hidden = !isGoing;
+    stop.disabled = !!check?.stopping;
+    stop.textContent = check?.stopping ? "Stopping" : "Stop";
+    const pill = $("health-state");
+    const summary = $("health-summary");
+    const toFix = check ? TO_FIX.reduce((n, o) => n + count(check, o), 0) : 0;
+    if (isGoing && check) {
+      const done = check.sites.filter((s) => s.state === "checked").length;
+      pill.hidden = false;
+      pill.className = "pill health-state health-running";
+      pill.textContent = `${done} of ${check.sites.length}`;
+      summary.textContent = `Checking since ${options.timeOf(check.startedAt)}, ${check.concurrency} at once${toFix ? ` · ${toFix} to look at so far` : ""}.`;
+    } else if (check) {
+      pill.hidden = false;
+      pill.className = `pill health-state ${view.due ? "needs-user" : toFix ? "health-changed" : "health-passed"}`;
+      pill.textContent = view.due ? "Due" : toFix ? `${toFix} to look at` : "All passed";
+      const tally = (["passed", ...TO_FIX, "skipped"] as HealthOutcome[]).filter((o) => count(check, o)).map((o) => `${count(check, o)} ${OUTCOMES[o].label.toLowerCase()}`);
+      const left = check.sites.filter((s) => s.state !== "checked").length;
+      if (left) tally.push(`${left} not run`);
+      const when = check.interrupted ? `Started ${options.timeOf(check.startedAt)}; the app closed before it ended`
+        : `${left ? "Stopped" : "Checked"} ${options.timeOf(check.endedAt!)}${check.full ? "" : " (some sites)"}`;
+      summary.textContent = [when, ...tally].join(" · ");
+    } else {
+      pill.hidden = !view.due;
+      pill.className = "pill health-state needs-user";
+      pill.textContent = "Due";
+      summary.textContent = `None run yet. Every site once in test mode, to find those whose forms changed or that show bot checks, every ${HEALTH_DUE_DAYS} days.`;
+    }
+    // Due: said in words too, never by the pill's color alone; the overview has the reminder in full.
+    summary.classList.toggle("due", !!reminder());
+    if (check && reminder()) summary.textContent += view.lastFull ? ` · Due: the last full check was ${daysSince(view.lastFull)} days ago.` : " · Due: no check of every site has run yet.";
+    const wait = $("health-wait");
+    wait.hidden = !isGoing || !check?.waiting;
+    if (check?.waiting) wait.replaceChildren(h("p", {}, h("strong", { textContent: `Next site at ${options.timeOf(check.waiting.until)}.` }), ` ${check.waiting.reason}`));
+    // Folded once Run check or its confirmation is open: the results are the last check's.
+    const results = $("health-results");
+    const open = results.querySelector("details")?.open ?? false;
+    results.replaceChildren(...(check && $("health-confirm").hidden ? renderResults(check) : []));
+    const details = results.querySelector("details");
+    if (details) details.open = open;
+  }
+
+  function show(next: HealthView): void {
+    view = next;
+    const ended = next.check?.endedAt;
+    if (ended && ended !== lastEnded && lastEnded !== undefined && next.check) {
+      const toFix = TO_FIX.reduce((n, o) => n + count(next.check!, o), 0);
+      options.log(`Health check ${next.check.sites.some((s) => s.state !== "checked") ? "stopped" : "done"}: ${toFix ? `${toFix} site${toFix === 1 ? "" : "s"} to look at` : "every site checked passed"}.`);
+    }
+    lastEnded = ended ?? "";
+    render();
+    options.changed();
+  }
+
+  $("health-run").addEventListener("click", () => void confirm());
+  $("health-stop").addEventListener("click", () => api.stopHealth());
+  $("health-cancel").addEventListener("click", () => {
+    closeConfirm();
+    render();
+  });
+  $("health-go").addEventListener("click", () => void start());
+  api.onHealth(show);
+  void api.getHealth().then(show);
+  return { going, reminder, confirm, render };
+}
