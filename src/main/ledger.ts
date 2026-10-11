@@ -1,4 +1,3 @@
-import { app } from "electron";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -14,26 +13,33 @@ interface LedgerFile {
 }
 
 /**
- * Each site's last run outcome, kept across restarts in userData. Test runs (--test-run,
- * --test-yolo, --test-mode) keep their own file, so a test never makes a real YOLO run skip a
- * site that has no account.
+ * Each site's last run outcome, kept across restarts in the folder of the profile in use (`dir`),
+ * so each profile has its own. Test runs (--test-run, --test-yolo, --test-mode) keep their own
+ * file, so a test never makes a real YOLO run skip a site that has no account.
  */
 export class SiteLedger {
-  private data: LedgerFile | null = null;
+  /** The ledger last read, and its file: another profile's is read from its own. */
+  private cache: { file: string; data: LedgerFile } | null = null;
 
-  constructor(private readonly test: boolean) {}
+  constructor(private readonly test: boolean, private readonly dir: () => string) {}
 
   private file(): string {
-    return path.join(app.getPath("userData"), this.test ? "site-ledger-test.json" : "site-ledger.json");
+    return path.join(this.dir(), this.test ? "site-ledger-test.json" : "site-ledger.json");
   }
 
   private load(): LedgerFile {
-    if (this.data) return this.data;
     const file = this.file();
+    if (this.cache?.file === file) return this.cache.data;
+    const data = this.read(file);
+    this.cache = { file, data };
+    return data;
+  }
+
+  private read(file: string): LedgerFile {
     try {
       if (existsSync(file)) {
         const data = JSON.parse(readFileSync(file, "utf8")) as LedgerFile;
-        if (typeof data.salt === "string" && data.profiles && typeof data.profiles === "object") return (this.data = data);
+        if (typeof data.salt === "string" && data.profiles && typeof data.profiles === "object") return data;
         throw new Error("not a site ledger");
       }
     } catch (err) {
@@ -45,7 +51,7 @@ export class SiteLedger {
         console.error("Could not set the unreadable site ledger aside", renameErr);
       }
     }
-    return (this.data = { salt: randomBytes(16).toString("hex"), profiles: {} });
+    return { salt: randomBytes(16).toString("hex"), profiles: {} };
   }
 
   private keyOf(email: string): string {
@@ -62,13 +68,13 @@ export class SiteLedger {
    * was made with. Returns the saved record.
    */
   record(email: string, siteId: string, outcome: SiteRecord): SiteRecord {
+    const file = this.file();
     const data = this.load();
     const sites = (data.profiles[this.keyOf(email)] ??= {});
     const account = outcome.account ?? sites[siteId]?.account;
     const password = outcome.password ?? sites[siteId]?.password;
     const record: SiteRecord = { ...outcome, ...(account ? { account } : {}), ...(password ? { password } : {}) };
     sites[siteId] = record;
-    const file = this.file();
     try {
       writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 2), { mode: 0o600 });
       renameSync(`${file}.tmp`, file);

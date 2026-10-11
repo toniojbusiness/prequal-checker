@@ -1,6 +1,5 @@
-import { app, safeStorage } from "electron";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   answerKey, JOB_CATEGORIES,
@@ -8,6 +7,7 @@ import {
   type Gender, type LoanPurpose, type NamePrefix, type PhoneType, type Profile, type ProfileInput, type ProfileView, type SavedAnswer, type Vehicle, type YesNo,
 } from "../shared/types";
 import { addAsked, applySiteAnswers, cleanSiteQuestions, findSiteQuestion, type AskedQuestion } from "./adapters/siteAnswers";
+import { profileDir, profileVault } from "./profiles";
 import { SITE_QUESTIONS_LISTED } from "./siteQuestionsListed";
 
 const HOUSING: HousingStatus[] = ["rent", "own", "other"];
@@ -24,22 +24,15 @@ const VEHICLES: Vehicle[] = ["", "paid-off", "loan", "leasing", "none"];
 const GENDERS: Gender[] = ["", "female", "male", "non-binary", "prefer-not"];
 const NAME_PREFIXES: NamePrefix[] = ["", "mr", "ms", "mrs", "miss", "mx", "dr", "none"];
 
+/** The profile in use's values (see profiles.ts), encrypted. */
 function profilePath(): string {
-  return path.join(app.getPath("userData"), "profile.bin");
+  return path.join(profileDir(), "profile.bin");
 }
 
-function requireEncryption(): void {
-  // Never fall back to plaintext: on macOS this is backed by a Keychain-held key.
-  if (!safeStorage.isEncryptionAvailable()) {
-    throw new Error("OS encryption is unavailable, refusing to store the profile");
-  }
-}
-
-export async function loadProfile(): Promise<Profile | null> {
-  if (!existsSync(profilePath())) return null;
-  requireEncryption();
-  const decrypted = safeStorage.decryptString(await readFile(profilePath()));
-  return JSON.parse(decrypted) as Profile;
+/** The profile in use's values as saved, or null before they are; `file` is profilePath() unless given. */
+export async function loadProfile(file = profilePath()): Promise<Profile | null> {
+  if (!existsSync(file)) return null;
+  return JSON.parse(profileVault().decrypt(await readFile(file))) as Profile;
 }
 
 export function toView(profile: Profile): ProfileView {
@@ -57,8 +50,9 @@ export function toView(profile: Profile): ProfileView {
 }
 
 export async function saveProfile(input: ProfileInput): Promise<Profile> {
-  requireEncryption();
-  const existing = await loadProfile();
+  // Read and written in the same profile's folder, whatever happens meanwhile.
+  const file = profilePath();
+  const existing = await loadProfile(file);
   const ssn = input.ssn.replace(/\D/g, "") || existing?.ssn || "";
   const accountPassword = input.accountPassword || existing?.accountPassword || "";
   const accountPasswordNoSpecial = input.accountPasswordNoSpecial || existing?.accountPasswordNoSpecial || "";
@@ -69,24 +63,26 @@ export async function saveProfile(input: ProfileInput): Promise<Profile> {
   const siteQuestions = applySiteAnswers(existing?.siteQuestions ?? [], Array.isArray(input.siteAnswers) ? input.siteAnswers : []);
   const { siteAnswers: _, ...rest } = input;
   const profile = validateProfile({ ...rest, ssn, accountPassword, accountPasswordNoSpecial, accountPasswordLong, accountPasswordLongSpecial, securityAnswer, siteQuestions, siteQuestionsListed: existing?.siteQuestionsListed ?? 0 });
-  await writeProfile(profile);
+  await writeProfile(profile, file);
   return profile;
 }
 
-async function writeProfile(profile: Profile): Promise<void> {
-  await writeFile(profilePath(), safeStorage.encryptString(JSON.stringify(profile)), { mode: 0o600 });
+/** Written whole or not at all. */
+async function writeProfile(profile: Profile, file: string): Promise<void> {
+  await writeFile(`${file}.tmp`, profileVault().encrypt(JSON.stringify(profile)), { mode: 0o600 });
+  await rename(`${file}.tmp`, file);
 }
 
 /** Remembers the user's answer to a site question the profile has no field for. */
 export async function rememberAnswer(question: string, answer: string): Promise<void> {
-  requireEncryption();
-  const stored = await loadProfile();
+  const file = profilePath();
+  const stored = await loadProfile(file);
   if (!stored) return;
   const profile = validateProfile(stored);
   const key = answerKey(question);
   if (!key || !answer.trim()) return;
   profile.savedAnswers = [...profile.savedAnswers.filter((s) => s.question !== key), { question: key, answer: answer.trim() }];
-  await writeProfile(profile);
+  await writeProfile(profile, file);
 }
 
 /**
@@ -94,12 +90,12 @@ export async function rememberAnswer(question: string, answer: string): Promise<
  * to the profile's site questions. Returns the saved profile, or null without one.
  */
 export async function recordSiteQuestions(site: string, siteName: string, asked: AskedQuestion[]): Promise<Profile | null> {
-  requireEncryption();
-  const stored = await loadProfile();
+  const file = profilePath();
+  const stored = await loadProfile(file);
   if (!stored || !asked.length) return null;
   const profile = validateProfile(stored);
   profile.siteQuestions = addAsked(profile.siteQuestions, site, siteName, asked, new Date().toISOString());
-  await writeProfile(profile);
+  await writeProfile(profile, file);
   return profile;
 }
 
@@ -108,15 +104,15 @@ export async function recordSiteQuestions(site: string, siteName: string, asked:
  * hand-off, where it is one of the site questions. Returns the saved profile, or null if unchanged.
  */
 export async function answerSiteQuestion(site: string, question: string, answer: string): Promise<Profile | null> {
-  requireEncryption();
-  const stored = await loadProfile();
+  const file = profilePath();
+  const stored = await loadProfile(file);
   if (!stored || !answer.trim()) return null;
   const profile = validateProfile(stored);
   const entry = findSiteQuestion(profile.siteQuestions.filter((e) => e.site === site), question, "choice");
   if (!entry) return null;
   entry.answer = answer.trim();
   delete entry.rejected;
-  await writeProfile(profile);
+  await writeProfile(profile, file);
   return profile;
 }
 

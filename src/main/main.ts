@@ -1,6 +1,6 @@
 import { started } from "./startup";
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, Notification, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { NEEDS, needOf, needsYou, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
@@ -15,6 +15,7 @@ import { countMessagesFrom, gmailReader, gmailStatus, registerGmailIpc } from ".
 import { isDone, SiteLedger } from "./ledger";
 import { pageAddress, watchReplies } from "./siteReplies";
 import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
+import { COPIED, copyProfiles, openProfiles, profileDir, profilePartition, type Vault } from "./profiles";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { rememberBounds, savedBounds } from "./window";
 
@@ -96,8 +97,35 @@ const cliGapMs = (() => {
   return seconds * 1000;
 })();
 
-/** Each site's last outcome; test runs keep theirs apart. */
-const ledger = new SiteLedger(trial);
+/**
+ * `--profile <name>`: the saved profile this run uses, by its name in the profile card's list (any
+ * case), in place of the active one, which stays as it was. For --yolo, --test-run, --test-yolo
+ * and the rest; the app opened with it starts on that profile.
+ */
+const profileName = (() => {
+  const value = option("--profile");
+  if (process.argv.includes("--profile") && (value === undefined || value.startsWith("--"))) throw new Error("--profile takes a profile's name");
+  return value;
+})();
+
+/** Each site's last outcome, for the profile in use; test runs keep theirs apart. */
+const ledger = new SiteLedger(trial, profileDir);
+
+/** What encrypts every profile's files. Never plaintext: on macOS a Keychain-held key backs it. */
+const vault: Vault = {
+  encrypt: (text) => {
+    requireEncryption();
+    return safeStorage.encryptString(text);
+  },
+  decrypt: (data) => {
+    requireEncryption();
+    return safeStorage.decryptString(data);
+  },
+};
+
+function requireEncryption(): void {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error("OS encryption is unavailable, refusing to store or read profiles");
+}
 
 // Snapshot mode must never see or overwrite the real profile.
 if (process.argv.includes("--snapshot")) {
@@ -105,15 +133,17 @@ if (process.argv.includes("--snapshot")) {
 }
 
 // `--isolated` (with --test-run or --dump-site): fresh browser storage and a copy of the saved
-// profile, so several test runs can go at once without sharing cookies or sessions. The copy
-// is removed on quit; page shapes stay in the printed folder.
+// profiles (the active one, or --profile's, is used), so several test runs can go at once without
+// sharing cookies or sessions. The copy is removed on quit; page shapes stay in the printed folder.
 if (process.argv.includes("--isolated")) {
-  const real = path.join(app.getPath("userData"), "profile.bin");
+  const real = app.getPath("userData");
   const dir = mkdtempSync(path.join(app.getPath("temp"), "prequal-isolated-"));
-  if (existsSync(real)) copyFileSync(real, path.join(dir, "profile.bin"));
+  copyProfiles(real, dir);
   app.setPath("userData", dir);
   // On every way out, app.exit() included, which skips will-quit.
-  process.on("exit", () => rmSync(path.join(dir, "profile.bin"), { force: true }));
+  process.on("exit", () => {
+    for (const name of COPIED) rmSync(path.join(dir, name), { recursive: true, force: true });
+  });
   console.log(`ISOLATED ${dir}`);
 }
 
@@ -163,9 +193,15 @@ function createWindow(): void {
   followTheme(sidebar);
   sidebar.loadFile(path.join(__dirname, "renderer", "index.html"));
 
+  createSiteView();
+  sidebar.on("resize", layout);
+}
+
+/** The site panel, in the browser storage of the profile in use: cookies and sign-ins are its own. */
+function createSiteView(): void {
   site = new WebContentsView({
     webPreferences: {
-      partition: "persist:profile-default",
+      partition: profilePartition(),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -174,7 +210,6 @@ function createWindow(): void {
   site.setVisible(false);
   sidebar.contentView.addChildView(site);
   layout();
-  sidebar.on("resize", layout);
 
   const contents = site.webContents;
   contents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
@@ -674,8 +709,13 @@ function yoloSites(kind: SiteInfo["kind"]): Adapter[] {
   return adapters.filter((a) => (a.kind ?? "prequal") === kind && (!cliYoloIds || cliYoloIds.includes(a.id)));
 }
 
+/** The profile in use's YOLO runs. */
+function yoloDir(): string {
+  return path.join(profileDir(), "yolo-runs");
+}
+
 function yoloFile(run: YoloRun): string {
-  return path.join(app.getPath("userData"), "yolo-runs", `${run.startedAt.replace(/[:.]/g, "-")}-${run.kind}.json`);
+  return path.join(yoloDir(), `${run.startedAt.replace(/[:.]/g, "-")}-${run.kind}.json`);
 }
 
 /**
@@ -701,7 +741,7 @@ function lastYoloRun(kind: SiteInfo["kind"]): YoloRun | undefined {
 
 /** The latest saved YOLO run of each section. */
 function savedYoloRuns(): Partial<Record<SiteInfo["kind"], YoloRun>> {
-  const dir = path.join(app.getPath("userData"), "yolo-runs");
+  const dir = yoloDir();
   const latest: Partial<Record<SiteInfo["kind"], YoloRun>> = {};
   const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")).sort() : [];
   for (const file of files) {
@@ -1353,7 +1393,31 @@ async function yoloUi(ids: string[]): Promise<void> {
   console.log(`YOLO SUMMARY ${yoloFile(yolo!)}`);
 }
 
+/** Started for a command-line run rather than to be used: what goes wrong is printed, not shown in a dialog. */
+const commandLine = cliYoloIds !== undefined || testRun || ["--snapshot", "--count-emails", "--explore", "--dump-site"].some((flag) => process.argv.includes(flag));
+
+/** Opens the saved profiles (profiles.ts), migrating an older version's one, or ends the app saying why it can't. */
+function openSavedProfiles(): boolean {
+  try {
+    openProfiles(app.getPath("userData"), vault, profileName);
+    return true;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`Prequal Checker couldn't open the saved profiles: ${message}`);
+    if (!commandLine) dialog.showErrorBox("Prequal Checker couldn't open your profiles", message);
+    app.exit(1);
+    return false;
+  }
+}
+
 app.whenReady().then(async () => {
+  if (process.argv.includes("--list-sites")) {
+    // For scripts/test-sites.mjs: every site, and what a test run of it does outside the app.
+    console.log(`SITES ${JSON.stringify(adapters.map(({ id, name, kind, testRunSideEffect }) => ({ id, name, kind: kind ?? "prequal", testRunSideEffect })))}`);
+    app.quit();
+    return;
+  }
+  if (!openSavedProfiles()) return;
   registerIpc();
   loadTheme();
   setMenu();
@@ -1386,12 +1450,6 @@ app.whenReady().then(async () => {
         console.log(`TEST ${id} failed: ${err instanceof Error ? err.message : err}`);
       }
     }
-    app.quit();
-    return;
-  }
-  if (process.argv.includes("--list-sites")) {
-    // For scripts/test-sites.mjs: every site, and what a test run of it does outside the app.
-    console.log(`SITES ${JSON.stringify(adapters.map(({ id, name, kind, testRunSideEffect }) => ({ id, name, kind: kind ?? "prequal", testRunSideEffect })))}`);
     app.quit();
     return;
   }

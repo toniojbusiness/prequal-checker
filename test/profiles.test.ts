@@ -1,0 +1,320 @@
+// Several profiles: the first start's migration of an older version's one profile (cut short and
+// repeated too), switching, what each profile keeps to itself (its ledger, Site questions and
+// Gmail), --profile, and the copies --isolated makes. Every test works in its own temp userData,
+// with a stand-in for safeStorage.
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, test } from "node:test";
+import type { ProfileInput } from "../src/shared/types";
+import { copyGmailClient, gmailStatus, saveGmailClient } from "../src/main/gmail/gmail";
+import { SiteLedger } from "../src/main/ledger";
+import { loadProfile, recordSiteQuestions, saveProfile } from "../src/main/profile";
+import { addProfile, BACKUP, cleanName, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilesView, renameProfile, switchProfile, type Vault } from "../src/main/profiles";
+import { testProfile } from "./profile";
+
+/** Reversible, and not plaintext: a file read without it isn't the JSON written. */
+const vault: Vault = {
+  encrypt: (text) => Buffer.from(`enc:${Buffer.from(text).toString("base64")}`),
+  decrypt: (data) => {
+    const s = data.toString();
+    if (!s.startsWith("enc:")) throw new Error("not encrypted with this vault");
+    return Buffer.from(s.slice(4), "base64").toString();
+  },
+};
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function newRoot(): string {
+  const root = mkdtempSync(path.join(tmpdir(), "pq-profiles-test-"));
+  roots.push(root);
+  return root;
+}
+
+const input = (over: Partial<ProfileInput> = {}): ProfileInput => {
+  const { siteQuestions: _q, siteQuestionsListed: _l, ...rest } = testProfile;
+  return { ...rest, siteAnswers: [], ...over };
+};
+
+/** An older version's userData: its one profile and what was kept for it at the top. */
+function oldUserData(root: string): Record<string, string> {
+  const files: Record<string, string> = {
+    "profile.bin": vault.encrypt(JSON.stringify({ ...testProfile, siteQuestions: [{ site: "six-flags-signup", siteName: "Six Flags", question: "Home park", control: "text", options: [], answer: "Cedar Point" }] })).toString(),
+    "gmail.bin": vault.encrypt(JSON.stringify({ clientId: "1-x.apps.googleusercontent.com", clientSecret: "s", refreshToken: "r", account: "a@example.com" })).toString(),
+    "site-ledger.json": JSON.stringify({ salt: "aa", profiles: { k: { "x-signup": { state: "submitted", done: true, reason: "Sign-up sent.", at: "2026-10-01T00:00:00.000Z", account: "created" } } } }),
+    "site-ledger-test.json": JSON.stringify({ salt: "bb", profiles: {} }),
+    "yolo-runs/2026-10-01T00-00-00-000Z-signup.json": JSON.stringify({ kind: "signup", test: false, startedAt: "2026-10-01T00:00:00.000Z", stopping: false, sites: [] }),
+    "theme.json": JSON.stringify({ theme: "dark" }),
+  };
+  for (const [name, content] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    writeFileSync(path.join(root, name), content);
+  }
+  return files;
+}
+
+/** Every file under `dir`, by path, with its content. */
+function tree(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (at: string) => {
+    for (const name of readdirSync(at)) {
+      const full = path.join(at, name);
+      if (statSync(full).isDirectory()) walk(full);
+      else out[path.relative(dir, full)] = readFileSync(full, "utf8");
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+function assertMigrated(root: string, files: Record<string, string>): void {
+  const view = profilesView();
+  assert.equal(view.profiles.length, 1);
+  assert.equal(view.profiles[0]!.name, testProfile.firstName);
+  assert.equal(view.active, view.profiles[0]!.id);
+  const moved = Object.keys(files).filter((f) => f !== "theme.json");
+  for (const name of moved) {
+    // Every value kept, in the profile and in the backup; none left at the top.
+    assert.equal(readFileSync(path.join(profileDir(), name), "utf8"), files[name], name);
+    assert.equal(readFileSync(path.join(root, BACKUP, name), "utf8"), files[name], name);
+    assert.ok(!existsSync(path.join(root, name)), name);
+  }
+  // What isn't a person's stays where it was.
+  assert.equal(readFileSync(path.join(root, "theme.json"), "utf8"), files["theme.json"]);
+  assert.deepEqual(readdirSync(root).filter((f) => f.includes("partial") || f.endsWith(".lock") || f.endsWith(".tmp")), []);
+  assert.ok(!existsSync(path.join(root, "profiles", ".migrating")));
+}
+
+test("a new install starts with one empty profile, Profile 1", () => {
+  const root = newRoot();
+  openProfiles(root, vault);
+  assert.deepEqual(profilesView().profiles.map((p) => p.name), ["Profile 1"]);
+  assert.deepEqual(readdirSync(profileDir()), []);
+  // profiles.bin is encrypted: no name in it as plaintext.
+  assert.ok(!readFileSync(path.join(root, "profiles.bin"), "utf8").includes("Profile 1"));
+});
+
+test("an older version's profile becomes the first profile, named from its first name, with a backup", () => {
+  const root = newRoot();
+  const files = oldUserData(root);
+  openProfiles(root, vault);
+  assertMigrated(root, files);
+});
+
+test("a migrated profile without a first name, or that can't be read, is Profile 1", () => {
+  const root = newRoot();
+  writeFileSync(path.join(root, "gmail.bin"), vault.encrypt("{}"));
+  writeFileSync(path.join(root, "profile.bin"), "not encrypted");
+  openProfiles(root, vault);
+  assert.deepEqual(profilesView().profiles.map((p) => p.name), ["Profile 1"]);
+  assert.equal(readFileSync(path.join(profileDir(), "profile.bin"), "utf8"), "not encrypted");
+});
+
+test("migrating again does nothing: the same profile, the same files", () => {
+  const root = newRoot();
+  const files = oldUserData(root);
+  openProfiles(root, vault);
+  const id = profileId();
+  const before = tree(root);
+  openProfiles(root, vault);
+  openProfiles(root, vault);
+  assert.equal(profileId(), id);
+  assert.deepEqual(tree(root), before);
+  assertMigrated(root, files);
+});
+
+test("a migration cut short while saving the profiles is finished by the next start, every value kept", () => {
+  const root = newRoot();
+  const files = oldUserData(root);
+  const failing: Vault = { ...vault, encrypt: () => { throw new Error("cut short"); } };
+  assert.throws(() => openProfiles(root, failing), /cut short/);
+  // Moved into the backup and copied, but never saved in profiles.bin.
+  assert.ok(existsSync(path.join(root, BACKUP, "profile.bin")));
+  assert.ok(!existsSync(path.join(root, "profiles.bin")));
+  openProfiles(root, vault);
+  assertMigrated(root, files);
+});
+
+test("a migration cut short part way through the backup, or its copy, is finished by the next start", () => {
+  // Some files moved into the backup, the rest still at the top.
+  let root = newRoot();
+  let files = oldUserData(root);
+  mkdirSync(path.join(root, `${BACKUP}.partial`));
+  for (const f of ["profile.bin", "site-ledger.json"]) {
+    writeFileSync(path.join(root, `${BACKUP}.partial`, f), readFileSync(path.join(root, f)));
+    rmSync(path.join(root, f));
+  }
+  openProfiles(root, vault);
+  assertMigrated(root, files);
+
+  // The backup made, the profile's copy half made.
+  root = newRoot();
+  files = oldUserData(root);
+  mkdirSync(path.join(root, BACKUP));
+  for (const f of ["profile.bin", "gmail.bin", "site-ledger.json", "site-ledger-test.json", "yolo-runs"]) renameSync(path.join(root, f), path.join(root, BACKUP, f));
+  mkdirSync(path.join(root, "profiles.partial", "abc"), { recursive: true });
+  writeFileSync(path.join(root, "profiles.partial", "abc", "profile.bin"), "half");
+  openProfiles(root, vault);
+  assertMigrated(root, files);
+  assert.deepEqual(readdirSync(path.join(root, "profiles")), [profileId()]);
+});
+
+test("a migration's copy that was moved in place but not saved is made again; anything else there is left alone", () => {
+  const root = newRoot();
+  const files = oldUserData(root);
+  const failing: Vault = { ...vault, encrypt: () => { throw new Error("cut short"); } };
+  assert.throws(() => openProfiles(root, failing));
+  assert.ok(existsSync(path.join(root, "profiles", ".migrating")));
+  openProfiles(root, vault);
+  assertMigrated(root, files);
+  assert.equal(readdirSync(path.join(root, "profiles")).length, 1);
+
+  // profiles/ that no migration made, without profiles.bin: not removed.
+  const other = newRoot();
+  oldUserData(other);
+  mkdirSync(path.join(other, "profiles", "mine"), { recursive: true });
+  writeFileSync(path.join(other, "profiles", "mine", "profile.bin"), "keep");
+  assert.throws(() => openProfiles(other, vault), /without profiles\.bin/);
+  assert.equal(readFileSync(path.join(other, "profiles", "mine", "profile.bin"), "utf8"), "keep");
+  assert.ok(existsSync(path.join(other, BACKUP, "profile.bin")));
+});
+
+test("switching profiles is remembered across restarts; adding one switches to it", () => {
+  const root = newRoot();
+  oldUserData(root);
+  openProfiles(root, vault);
+  const first = profileId();
+  addProfile("Second", false);
+  const second = profileId();
+  assert.notEqual(second, first);
+  assert.notEqual(profileDir(), path.join(root, "profiles", first));
+  openProfiles(root, vault);
+  assert.equal(profileId(), second);
+  switchProfile(first);
+  openProfiles(root, vault);
+  assert.equal(profileId(), first);
+  assert.deepEqual(profilesView().profiles.map((p) => p.name), [testProfile.firstName, "Second"]);
+});
+
+test("names are tidied and unique in any case; the last profile is never deleted", () => {
+  const root = newRoot();
+  openProfiles(root, vault);
+  assert.equal(cleanName("  Sam   Sample ", []), "Sam Sample");
+  assert.throws(() => cleanName(" ", []), /name/);
+  assert.throws(() => cleanName("x".repeat(41), []), /40/);
+  assert.throws(() => addProfile("profile 1", false), /already has that name/);
+  assert.throws(() => deleteProfile(profileId()), /only profile/);
+  const first = profileId();
+  addProfile("Alex", false);
+  assert.throws(() => renameProfile(profileId(), "PROFILE 1"), /already has that name/);
+  renameProfile(first, "Sam");
+  // Deleting the one in use switches to another, and removes its folder.
+  const alex = profileDir();
+  deleteProfile(profileId());
+  assert.equal(profileId(), first);
+  assert.ok(!existsSync(alex));
+  assert.deepEqual(profilesView().profiles.map((p) => p.name), ["Sam"]);
+});
+
+test("--profile picks a profile by name in any case, without changing the active one", () => {
+  const root = newRoot();
+  oldUserData(root);
+  openProfiles(root, vault);
+  const first = profileId();
+  addProfile("Work Self", false);
+  const work = profileId();
+  switchProfile(first);
+  openProfiles(root, vault, "  work   SELF ");
+  assert.equal(profileId(), work);
+  assert.equal(profilesView().active, work);
+  openProfiles(root, vault);
+  assert.equal(profileId(), first);
+  // The name given is never repeated: it may be a profile value.
+  assert.throws(() => openProfiles(root, vault, "Nobody Here"), (err: Error) => /--profile names none of the 2/.test(err.message) && !err.message.includes("Nobody"));
+});
+
+test("each profile has its own site ledger", () => {
+  const root = newRoot();
+  openProfiles(root, vault);
+  const ledger = new SiteLedger(false, profileDir);
+  const record = { state: "submitted" as const, done: true, reason: "Sign-up sent.", at: "2026-10-01T00:00:00.000Z", account: "created" as const };
+  ledger.record(testProfile.email, "x-signup", record);
+  const first = profileId();
+  addProfile("Same Email", false);
+  // The same email, another profile: none of the first one's outcomes or accounts.
+  assert.deepEqual(ledger.records(testProfile.email), {});
+  ledger.record(testProfile.email, "y-signup", { ...record, account: undefined });
+  switchProfile(first);
+  assert.deepEqual(Object.keys(ledger.records(testProfile.email)), ["x-signup"]);
+  assert.equal(ledger.records(testProfile.email)["x-signup"]!.account, "created");
+});
+
+test("each profile has its own values and Site questions; a copy takes the values, not the ledger", async () => {
+  const root = newRoot();
+  openProfiles(root, vault);
+  await saveProfile(input({ firstName: "Ann" }));
+  await recordSiteQuestions("six-flags-signup", "Six Flags", [{ question: "Select Home Park", control: "choice", options: ["Cedar Point"] }]);
+  new SiteLedger(true, profileDir).record(testProfile.email, "x-signup", { state: "ready-to-submit", done: true, reason: "", at: "2026-10-01T00:00:00.000Z" });
+  const ann = profileId();
+
+  addProfile("Blank", false);
+  assert.equal(await loadProfile(), null);
+  await saveProfile(input({ firstName: "Bea" }));
+  assert.equal((await loadProfile())!.siteQuestions.some((q) => q.site === "six-flags-signup"), false);
+
+  switchProfile(ann);
+  addProfile("Ann copy", true);
+  const copy = (await loadProfile())!;
+  assert.equal(copy.firstName, "Ann");
+  assert.equal(copy.ssn, testProfile.ssn);
+  assert.ok(copy.siteQuestions.some((q) => q.site === "six-flags-signup" && q.question === "Select Home Park"));
+  assert.deepEqual(new SiteLedger(true, profileDir).records(testProfile.email), {});
+  assert.deepEqual(readdirSync(profileDir()), ["profile.bin"]);
+
+  switchProfile(ann);
+  assert.equal((await loadProfile())!.firstName, "Ann");
+});
+
+test("each profile connects its own Gmail; one added later gets the client, not the connection", async () => {
+  const root = newRoot();
+  openProfiles(root, vault);
+  await saveGmailClient("123-abc.apps.googleusercontent.com", "secret");
+  // Connected, as a finished sign-in leaves it.
+  writeFileSync(path.join(profileDir(), "gmail.bin"), vault.encrypt(JSON.stringify({ clientId: "123-abc.apps.googleusercontent.com", clientSecret: "secret", refreshToken: "token", account: "ann@example.com" })));
+  const ann = profileId();
+  assert.equal((await gmailStatus()).connected, true);
+
+  addProfile("Bea", false, copyGmailClient);
+  const bea = await gmailStatus();
+  assert.deepEqual(bea, { clientId: "123-abc.apps.googleusercontent.com", connected: false, account: null, connecting: false });
+  assert.ok(!vault.decrypt(readFileSync(path.join(profileDir(), "gmail.bin"))).includes("token"));
+
+  addProfile("Cy", false);
+  assert.equal((await gmailStatus()).clientId, "");
+
+  switchProfile(ann);
+  assert.deepEqual(await gmailStatus(), { clientId: "123-abc.apps.googleusercontent.com", connected: true, account: "ann@example.com", connecting: false });
+});
+
+test("--isolated copies the profiles and their list, never their Gmail, ledgers or histories", () => {
+  const root = newRoot();
+  oldUserData(root);
+  // An older version's userData: its profile copied as it is, to be migrated there.
+  const old = newRoot();
+  copyProfiles(root, old);
+  assert.deepEqual(readdirSync(old), ["profile.bin"]);
+
+  openProfiles(root, vault);
+  addProfile("Second", true);
+  const to = newRoot();
+  copyProfiles(root, to);
+  const copied = tree(to);
+  assert.deepEqual(Object.keys(copied).sort(), ["profiles.bin", ...profilesView().profiles.map((p) => path.join("profiles", p.id, "profile.bin"))].sort());
+  openProfiles(to, vault, testProfile.firstName);
+  assert.equal(profilesView().profiles.length, 2);
+  assert.ok(existsSync(path.join(profileDir(), "profile.bin")));
+});

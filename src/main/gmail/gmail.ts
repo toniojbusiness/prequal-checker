@@ -1,20 +1,23 @@
-import { app, ipcMain, safeStorage, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
 import type { GmailStatus } from "../../shared/types";
 import { isAllowedUrl } from "../adapters";
 import type { Adapter, EmailReader } from "../adapters/types";
+import { profileDir, profileId, profileVault } from "../profiles";
 import { emailKind, emailText, extractCode, extractLink, fromSender, header, searchQuery, type EmailKind, type GmailMessage } from "./extract";
 
 /**
  * Gmail access for reading the codes and links sign-ups email (docs/gmail-codes.md): OAuth 2.0
  * for installed apps, through the system browser and a loopback address, with PKCE, for the one
- * read-only scope. The client is the user's own Google Cloud "Desktop app" client. The client and
- * the refresh token are kept encrypted like the profile; the access token only in memory. Nothing
- * read from an email is kept or logged: a code is typed, a link opened, and both dropped.
+ * read-only scope. The client is the user's own Google Cloud "Desktop app" client. Each profile
+ * connects its own Gmail: the client and the refresh token are kept encrypted in the profile's
+ * folder like the profile, and a profile added later starts with the client but no token; the
+ * access token is kept only in memory, for the profile it was given to. Nothing read from an
+ * email is kept or logged: a code is typed, a link opened, and both dropped.
  */
 
 const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
@@ -38,19 +41,14 @@ interface Stored {
   account?: string;
 }
 
-function storePath(): string {
-  return path.join(app.getPath("userData"), "gmail.bin");
+/** The profile in use's Gmail access, or that of the profile whose folder is `dir`. */
+function storePath(dir = profileDir()): string {
+  return path.join(dir, "gmail.bin");
 }
 
-function requireEncryption(): void {
-  // Never fall back to plaintext, as for the profile.
-  if (!safeStorage.isEncryptionAvailable()) throw new Error("OS encryption is unavailable, refusing to store Gmail access");
-}
-
-async function load(): Promise<Stored | null> {
-  if (!existsSync(storePath())) return null;
-  requireEncryption();
-  return JSON.parse(safeStorage.decryptString(await readFile(storePath()))) as Stored;
+async function load(file = storePath()): Promise<Stored | null> {
+  if (!existsSync(file)) return null;
+  return JSON.parse(profileVault().decrypt(await readFile(file))) as Stored;
 }
 
 /** The client alone, without the account it was connected to. */
@@ -58,14 +56,45 @@ function clientOf({ clientId, clientSecret }: Stored): Stored {
   return { clientId, clientSecret };
 }
 
-async function save(stored: Stored): Promise<void> {
-  requireEncryption();
-  await writeFile(storePath(), safeStorage.encryptString(JSON.stringify(stored)), { mode: 0o600 });
+/** Written whole or not at all. */
+async function save(stored: Stored, file = storePath()): Promise<void> {
+  await writeFile(`${file}.tmp`, profileVault().encrypt(JSON.stringify(stored)), { mode: 0o600 });
+  await rename(`${file}.tmp`, file);
 }
 
-let accessToken: { token: string; expires: number } | null = null;
+/** For a profile added while another is in use (profiles.ts addProfile): the same client, without its account. */
+export function copyGmailClient(fromDir: string, toDir: string): void {
+  const from = storePath(fromDir);
+  if (!existsSync(from)) return;
+  const stored = JSON.parse(profileVault().decrypt(readFileSync(from))) as Stored;
+  const to = storePath(toDir);
+  writeFileSync(`${to}.tmp`, profileVault().encrypt(JSON.stringify(clientOf(stored))), { mode: 0o600 });
+  renameSync(`${to}.tmp`, to);
+}
+
+/**
+ * For a profile about to be deleted, whose folder is `dir`: revokes its Gmail access with Google.
+ * Resolves to why it couldn't, or "" when it could or there was none.
+ */
+export async function revokeGmailOf(dir: string): Promise<string> {
+  try {
+    const stored = await load(storePath(dir));
+    if (stored?.refreshToken) await revoke(stored.refreshToken, AbortSignal.timeout(10_000));
+    return "";
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+/** The access token, for the profile it was given to: another's is never sent. */
+let accessToken: { profile: string; token: string; expires: number } | null = null;
 let signIn: { cancel(): void } | null = null;
 let notify: (status: GmailStatus) => void = () => undefined;
+
+/** Whether a sign-in is waiting on Google: the profile in use can't change until it ends. */
+export function gmailSigningIn(): boolean {
+  return !!signIn;
+}
 
 export async function gmailStatus(): Promise<GmailStatus> {
   const stored = await load();
@@ -145,7 +174,10 @@ function awaitRedirect(server: Server, state: string): Promise<string> {
  */
 export async function connectGmail(): Promise<GmailStatus> {
   if (signIn) throw new Error("A Gmail sign-in is already open in your browser");
-  const stored = await load();
+  // Saved to the profile it was started for.
+  const file = storePath();
+  const profile = profileId();
+  const stored = await load(file);
   if (!stored?.clientId || !stored.clientSecret) throw new Error("Save your Google OAuth client ID and secret first");
   const verifier = base64url(randomBytes(32));
   const state = base64url(randomBytes(16));
@@ -190,9 +222,9 @@ export async function connectGmail(): Promise<GmailStatus> {
       if (refreshToken) await revoke(refreshToken).catch(() => undefined);
       throw new Error("Google didn't grant read access to Gmail. Connect again and allow \"View your email messages and settings\".");
     }
-    accessToken = { token: String(tokens.access_token), expires: Date.now() + (Number(tokens.expires_in) || 3600) * 1000 };
-    const profile = await gmail<{ emailAddress?: string }>("/profile");
-    await save({ ...stored, refreshToken, account: profile.emailAddress });
+    accessToken = { profile, token: String(tokens.access_token), expires: Date.now() + (Number(tokens.expires_in) || 3600) * 1000 };
+    const me = await gmail<{ emailAddress?: string }>("/profile");
+    await save({ ...stored, refreshToken, account: me.emailAddress }, file);
     return await gmailStatus();
   } finally {
     cancelGmailConnect();
@@ -204,8 +236,8 @@ export function cancelGmailConnect(): void {
   signIn?.cancel();
 }
 
-async function revoke(token: string): Promise<void> {
-  const res = await fetch(REVOKE_URL, { method: "POST", body: new URLSearchParams({ token }) });
+async function revoke(token: string, signal?: AbortSignal): Promise<void> {
+  const res = await fetch(REVOKE_URL, { method: "POST", body: new URLSearchParams({ token }), signal });
   // An unknown token (already revoked, or expired) needs nothing more.
   if (!res.ok && res.status !== 400) throw new Error(`Google answered ${res.status}`);
 }
@@ -228,17 +260,19 @@ export async function disconnectGmail(): Promise<GmailStatus> {
 class NotConnected extends Error {}
 
 async function token(signal?: AbortSignal): Promise<string> {
-  if (accessToken && accessToken.expires > Date.now() + 60_000) return accessToken.token;
-  const stored = await load();
+  const profile = profileId();
+  if (accessToken?.profile === profile && accessToken.expires > Date.now() + 60_000) return accessToken.token;
+  const file = storePath();
+  const stored = await load(file);
   if (!stored?.refreshToken) throw new NotConnected("Gmail isn't connected");
   try {
     const tokens = await tokenRequest({ client_id: stored.clientId, client_secret: stored.clientSecret, refresh_token: stored.refreshToken, grant_type: "refresh_token" }, signal);
-    accessToken = { token: String(tokens.access_token), expires: Date.now() + (Number(tokens.expires_in) || 3600) * 1000 };
+    accessToken = { profile, token: String(tokens.access_token), expires: Date.now() + (Number(tokens.expires_in) || 3600) * 1000 };
     return accessToken.token;
   } catch (err) {
     // Revoked by the user, or expired: a client in testing mode gets tokens that last 7 days.
     if ((err as { code?: unknown }).code !== "invalid_grant") throw err;
-    await save(clientOf(stored));
+    await save(clientOf(stored), file);
     notify(await gmailStatus());
     throw new NotConnected("Gmail access has expired or was removed, so connect Gmail again");
   }

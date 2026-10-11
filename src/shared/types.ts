@@ -369,10 +369,25 @@ export interface GmailStatus {
   connecting: boolean;
 }
 
+/** A saved profile, as the profile card's list names it. */
+export interface ProfileRef {
+  /** Its folder's name, never shown. */
+  id: string;
+  /** The user's name for it ("Sam", "Profile 2"), unique in any case. */
+  name: string;
+}
+
+/** Every saved profile, and the one in use: the only one any run, YOLO run or Gmail read uses. */
+export interface ProfilesView {
+  active: string;
+  profiles: ProfileRef[];
+}
+
 /** The app's look: "system" follows the OS appearance as it changes. */
 export type Theme = "system" | "light" | "dark";
 
 export interface Api {
+  /** The saved profile in use, or null before its values are saved. */
   getProfile(): Promise<ProfileView | null>;
   saveProfile(input: ProfileInput): Promise<ProfileView>;
   /** The saved profile as it changes outside the editor: a run added or turned down a site question. */

@@ -72,8 +72,11 @@ An app in testing mode gets sign-ins that last 7 days. Once one has expired, the
   in the panel, only on the site's own domain. Email bodies, subjects and codes are never logged,
   saved or shown in the activity list.
 - **Encrypted access.** The client ID and secret and Gmail's refresh token are stored encrypted
-  with the operating system's key, as the profile is (`gmail.bin` in the app's data folder),
-  never in plain text. The short-lived access token is kept only in memory.
+  with the operating system's key, as the profile is (`gmail.bin` in the profile's folder in the
+  app's data folder), never in plain text. The short-lived access token is kept only in memory.
+- **One Gmail per profile.** Each saved profile connects its own Gmail, and a run reads only the
+  Gmail of the profile in use. A profile added later starts with the same OAuth client, not
+  connected: click **Connect** with that profile in use. Deleting a profile revokes its access.
 - **Never in test runs.** `--test-run` and `--test-yolo` never read Gmail: typing a code there
   would create the account a test run must not create.
 

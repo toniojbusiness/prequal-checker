@@ -360,12 +360,16 @@ in the dump, so a field only they answer shows as going to the user.
 
    `npx electron . --list-sites` then shows the new id.
 4. Live runs only when your task allows them. Each runs in its own fresh storage with a copy of
-   the saved profile, and stops itself at its time limit, 540 s unless `--time-limit <s>` says
-   otherwise (the same holds for `--explore`):
+   the saved profiles, using the active one (the one the profile card shows), and stops itself at
+   its time limit, 540 s unless `--time-limit <s>` says otherwise (the same holds for `--explore`):
 
    ```
    node build.mjs && npx electron . --isolated --test-run <id> > /tmp/<id>-run.log 2>&1
    ```
+
+   `--profile <name>` runs it with another saved profile, by its name in the profile card's list
+   (any case), and leaves the active one as it is; `--test-yolo`, `--yolo` and
+   `npm run test:sites` take it too.
 
    The log's first line, `ISOLATED <dir>`, names the folder with that run's page shapes (labels
    only, values redacted). `--isolated --dump-site <id>` saves the start page's fields.
@@ -417,8 +421,9 @@ in the dump, so a field only they answer shows as going to the user.
    Never get around bot protection. If a site blocks the embedded browser outright, report it as blocked.
    Set `testRunSideEffect` when even a test run texts or emails a code, and run such a flow live
    at most once.
-7. **Personal data:** never print, log, commit or screenshot profile values; don't read
-   `profile.bin`; no screenshots of filled pages. The saved passwords go only into real
+7. **Personal data:** never print, log, commit or screenshot profile values (a profile's name
+   included, often a first name); don't read `profiles.bin` or any profile's `profile.bin`; no
+   screenshots of filled pages. The saved passwords go only into real
    password boxes, and only exactly as saved: never reshaped, nor as their digits alone. Logs and
    the site ledger name which one went in, never its value. A box that won't take it as it is is
    emptied and goes to the user, unless another saved password fits ([A password](#a-password)). A site's own code that types it does

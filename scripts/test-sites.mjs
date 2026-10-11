@@ -7,6 +7,7 @@
 //   npm run test:sites                       every site
 //   npm run test:sites -- chase target-signup   just these
 //   npm run test:sites -- --kind signup      one kind
+//   npm run test:sites -- --profile Sam      with that saved profile, not the active one
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -17,7 +18,8 @@ const flag = (name) => args.includes(name);
 const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const concurrency = Number(option("--parallel") ?? 4);
 const kind = option("--kind");
-const named = args.filter((a, i) => !a.startsWith("--") && !["--parallel", "--kind"].includes(args[i - 1]));
+const profile = option("--profile");
+const named = args.filter((a, i) => !a.startsWith("--") && !["--parallel", "--kind", "--profile"].includes(args[i - 1]));
 // The app itself, not its launcher (node_modules/.bin/electron): killing a launcher leaves the
 // app running, and the app ends itself only once the process that started it is gone.
 const electron = createRequire(import.meta.url)("electron");
@@ -67,7 +69,7 @@ function appLines(log, started) {
 function run(site) {
   return new Promise((resolve) => {
     const started = Date.now();
-    const child = spawn(electron, [".", "--isolated", "--test-run", site.id], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(electron, [".", "--isolated", "--test-run", site.id, ...(profile === undefined ? [] : ["--profile", profile])], { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     const log = [];
     const stdout = appLines(log, started);
