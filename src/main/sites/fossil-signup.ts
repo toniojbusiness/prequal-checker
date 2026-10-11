@@ -18,6 +18,7 @@ export default {
   name: "Fossil",
   startUrl: "https://www.fossil.com/en-us/login/?action=register",
   allowedDomains: ["fossil.com"],
+  platform: "sfcc",
   async fill(ctx) {
     const form = 'form:has(input[name="dwfrm_profile_customer_firstname"])';
     // The check replaces the page, so the form can't show until the user has passed it.

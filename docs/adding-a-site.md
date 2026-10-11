@@ -255,6 +255,24 @@ don't know is a site blocker marked `emailed: true`. Name the senders only from 
 site's own domain, a mailer the site's platform uses); leave the declaration off otherwise.
 Without Gmail, or when nothing arrives, the step goes to the user as before.
 
+### A platform
+
+Every site runs on a platform: the account system or shared sign-in service it depends on, whose
+limits and changes reach every site on it at once (`src/main/platforms.ts`). Shopify, for one,
+sends an email address about five sign-in codes across all its stores, then none for hours. A
+site that imports a family file is on that family's platform, found from the import itself, so
+a new family file needs no other edit: one whose name says Shopify, SFCC (Salesforce Commerce
+Cloud) or Magento joins that platform, and any other is a platform of its own. A site whose
+platform its imports don't show sets `platform` on the adapter: `"sfcc"` for a Salesforce
+Commerce Cloud store (its forms are `dwfrm_...`), or the id of the shared sign-in service it
+signs in through. Any other site is its own.
+
+`node scripts/platforms.mjs` counts the sign-ups on each shared platform (`--sites` lists
+them), and `npx electron . --list-sites` gives each site's. No shared platform may hold more
+than 20% of the sign-ups: the build fails, naming the platform and its count, once one does, so
+one platform's limit can't again take hundreds of sites at once. Add sign-ups on other platforms
+first.
+
 ### A form inside a frame
 
 A site that hosts its form in an iframe fills it through `ctx.cdp.inFrame(url)`, the first frame
@@ -396,7 +414,8 @@ in the dump, so a field only they answer shows as going to the user.
 - a sign-up's id doesn't end in `-signup`,
 - the start URL isn't https, or its host is outside `allowedDomains`, or `allowedDomains` is empty,
 - a file under `src/main/sites/` has a `console.log` or `DIAG` line left from exploring. Report
-  progress with `ctx.log`, and never log profile values.
+  progress with `ctx.log`, and never log profile values,
+- one shared platform holds more than 20% of the sign-ups (see [A platform](#a-platform)).
 
 `tsc` (`npm run typecheck`) names a site whose default export isn't a valid adapter.
 

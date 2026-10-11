@@ -15,6 +15,7 @@ export default {
   name: "Skechers",
   startUrl: "https://www.skechers.com/login/?action=register",
   allowedDomains: ["skechers.com"],
+  platform: "sfcc",
   async fill(ctx) {
     await ctx.cdp.waitFor('input[name="dwfrm_profile_customer_firstname"]', 30_000);
     await closeOfferPopup(ctx);

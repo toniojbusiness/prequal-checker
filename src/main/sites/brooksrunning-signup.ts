@@ -17,6 +17,7 @@ export default {
   name: "Brooks Running",
   startUrl: "https://www.brooksrunning.com/en_us/account-registration/",
   allowedDomains: ["brooksrunning.com"],
+  platform: "sfcc",
   async fill(ctx) {
     const form = 'form:has(input[name="dwfrm_profile_customer_firstname"])';
     await ctx.cdp.waitFor(form, 30_000);

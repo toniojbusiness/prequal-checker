@@ -14,6 +14,7 @@ export default {
   name: "New Balance",
   startUrl: "https://www.newbalance.com/login/",
   allowedDomains: ["newbalance.com"],
+  platform: "sfcc",
   async fill(ctx) {
     // A click before the page's scripts have started does nothing, so click until the tab opens.
     const form = 'input[name="dwfrm_profile_customer_firstname"]';

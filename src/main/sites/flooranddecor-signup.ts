@@ -28,6 +28,7 @@ export default {
   name: "Floor & Decor",
   startUrl: "https://www.flooranddecor.com/account-register",
   allowedDomains: ["flooranddecor.com"],
+  platform: "sfcc",
   async fill(ctx) {
     const form = "form[data-js-register-profile-form]";
     await ctx.cdp.waitFor(form, 30_000);

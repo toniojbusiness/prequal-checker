@@ -17,6 +17,7 @@ export default {
   name: "Sonos",
   startUrl: "https://www.sonos.com/en-us/myaccount",
   allowedDomains: ["sonos.com", "salesforce.com"],
+  platform: "sfcc",
   async fill(ctx) {
     await clickLink(ctx.cdp, /^create account$/i, 30_000);
     await ctx.cdp.waitFor('input[name="firstName"]', 30_000);

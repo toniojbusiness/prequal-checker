@@ -3,7 +3,8 @@
 // - a sign-up's id doesn't end in "-signup",
 // - its start URL isn't https, or its host is outside allowedDomains (or allowedDomains is empty),
 // - a file under src/main/sites/ has a console.log or DIAG line left from exploring,
-// - its `emailed` declaration names no sender, or a link domain outside allowedDomains.
+// - its `emailed` declaration names no sender, or a link domain outside allowedDomains,
+// - one shared platform (src/main/platforms.ts) holds more than 20% of the sign-ups.
 // It bundles the generated registry and loads it in plain Node, which exits with the message; an
 // equivalent check while Electron's main process loads would leave the app hanging instead.
 //
@@ -13,9 +14,20 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fail, GENERATED, loadTs, ROOT, SITES_DIR, writeSites } from "./sites.mjs";
 
-/** The registry's site files with their adapters, and the app's own URL rule. */
-function loadSites() {
-  return loadTs(`export { siteFiles } from "./${GENERATED}"; export { isAllowedUrl } from "./src/main/adapters";`, "check-sites-entry.ts");
+/** The registry's site files with their adapters and families, the app's own URL rule and its platforms. */
+export function loadSites() {
+  return loadTs(
+    `export { siteFamilies, siteFiles } from "./${GENERATED}"; export { isAllowedUrl } from "./src/main/adapters"; export { overCap, PLATFORM_CAP, platformCounts, platformOf } from "./src/main/platforms";`,
+    "check-sites-entry.ts",
+  );
+}
+
+/** Every sign-up's platform, and the counts per platform, from what loadSites loaded. */
+export function signupPlatforms({ siteFiles, siteFamilies, platformOf, platformCounts }) {
+  const signups = siteFiles
+    .filter(([, adapter]) => adapter?.kind === "signup")
+    .map(([file, adapter]) => ({ adapter, platform: platformOf(adapter, siteFamilies[file]) }));
+  return platformCounts(signups);
 }
 
 /** Every .ts file under src/main/sites/, families included. */
@@ -33,7 +45,7 @@ export async function checkSites() {
   } catch (err) {
     fail([`loading the sites failed: ${err?.errors?.map((e) => e.text).join("; ") || err?.message || err}`]);
   }
-  const { siteFiles, isAllowedUrl } = loaded;
+  const { siteFiles, isAllowedUrl, overCap } = loaded;
   const byId = new Map();
   for (const [file, adapter] of siteFiles) {
     const where = `${SITES_DIR}/${file}`;
@@ -70,6 +82,8 @@ export async function checkSites() {
       }
     }
   }
+  // One platform's limit (Shopify's codes per address) must never again take most of the app.
+  for (const message of overCap(signupPlatforms(loaded))) problems.push(`platforms: ${message} (counts: node scripts/platforms.mjs)`);
   for (const file of sourceFiles(SITES_DIR)) {
     readFileSync(path.join(ROOT, file), "utf8")
       .split("\n")

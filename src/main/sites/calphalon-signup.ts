@@ -40,6 +40,7 @@ export default {
   name: "Calphalon",
   startUrl: "https://www.calphalon.com/login#register",
   allowedDomains: ["calphalon.com"],
+  platform: "sfcc",
   async fill(ctx) {
     const form = 'form:has(input[name="dwfrm_profile_customer_firstname"])';
     // The check replaces the page, so the form can't show until the user has passed it.

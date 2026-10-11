@@ -1,4 +1,5 @@
-import { siteFiles } from "../sites.generated";
+import { platformOf, type Platform } from "../platforms";
+import { siteFamilies, siteFiles } from "../sites.generated";
 import type { Adapter } from "./types";
 
 /**
@@ -17,6 +18,11 @@ export function findAdapter(id: string): Adapter {
   const adapter = adapters.find((a) => a.id === id);
   if (!adapter) throw new Error(`Unknown site "${id}"`);
   return adapter;
+}
+
+/** The platform a site runs on: its own `platform`, its file's family import, or its own site (platforms.ts). */
+export function sitePlatform(adapter: Adapter): Platform {
+  return platformOf(adapter, siteFamilies[`${adapter.id}.ts`]);
 }
 
 export function isAllowedUrl(adapter: Pick<Adapter, "allowedDomains">, url: string): boolean {

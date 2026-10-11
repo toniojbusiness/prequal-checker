@@ -27,6 +27,7 @@ export default {
   name: "WeatherTech",
   startUrl: "https://www.weathertech.com/login/",
   allowedDomains: ["weathertech.com"],
+  platform: "sfcc",
   async fill(ctx) {
     const { cdp } = ctx;
     await declineCookies(cdp);

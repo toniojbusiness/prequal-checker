@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
-import { adapters, findAdapter, isAllowedUrl } from "./adapters";
+import { adapters, findAdapter, isAllowedUrl, sitePlatform } from "./adapters";
 import { followEmailedLink, LINK_OPENED } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
@@ -1538,8 +1538,9 @@ function openSavedProfiles(): boolean {
 
 app.whenReady().then(async () => {
   if (process.argv.includes("--list-sites")) {
-    // For scripts/test-sites.mjs: every site, and what a test run of it does outside the app.
-    console.log(`SITES ${JSON.stringify(adapters.map(({ id, name, kind, testRunSideEffect }) => ({ id, name, kind: kind ?? "prequal", testRunSideEffect })))}`);
+    // For scripts/test-sites.mjs: every site, what a test run of it does outside the app, and the
+    // platform it runs on (scripts/platforms.mjs counts them).
+    console.log(`SITES ${JSON.stringify(adapters.map((a) => ({ id: a.id, name: a.name, kind: a.kind ?? "prequal", testRunSideEffect: a.testRunSideEffect, platform: sitePlatform(a).name })))}`);
     app.quit();
     return;
   }

@@ -19,6 +19,7 @@ export default {
   name: "SharkNinja (Shark, Ninja)",
   startUrl: "https://www.sharkninja.com/register",
   allowedDomains: ["sharkninja.com"],
+  platform: "sfcc",
   async fill(ctx) {
     const form = 'form[name="dwfrm_profile"]';
     await ctx.cdp.waitFor(form, 30_000);

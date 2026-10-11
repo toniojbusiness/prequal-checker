@@ -16,6 +16,7 @@ export default {
   startUrl:
     "https://auth.bissell.com/authorize?response_type=code&client_id=cqemzszk9bFaAg2EQqDdpeHhPYoigdjN&redirect_uri=https%3A%2F%2Fwww.bissell.com%2Fon%2Fdemandware.store%2FSites-bissell-Site%2Fdefault%2FLogin-OAuthReentry&scope=openid+profile+email&ui_locales=en-US",
   allowedDomains: ["bissell.com"],
+  platform: "sfcc",
   async fill(ctx) {
     const { cdp } = ctx;
     // The link carries the sign-in's state; following it is what a click on it does.

@@ -32,6 +32,7 @@ export default {
   name: "Birkenstock",
   startUrl: "https://www.birkenstock.com/us/login/",
   allowedDomains: ["birkenstock.com"],
+  platform: "sfcc",
   async fill(ctx) {
     await declineCookies(ctx.cdp, { oneTrust: true });
     await closeOfferPopup(ctx);

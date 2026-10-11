@@ -22,6 +22,7 @@ export default {
   name: "Wrangler",
   startUrl: "https://www.wrangler.com/account/login",
   allowedDomains: ["wrangler.com"],
+  platform: "sfcc",
   async fill(ctx) {
     const { cdp } = ctx;
     const tab = "#register-tab";

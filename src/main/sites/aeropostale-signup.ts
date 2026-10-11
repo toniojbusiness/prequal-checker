@@ -12,6 +12,7 @@ export default {
   name: "Aeropostale",
   startUrl: "https://www.aeropostale.com/register/",
   allowedDomains: ["aeropostale.com"],
+  platform: "sfcc",
   async fill(ctx) {
     await scopeTo(ctx.cdp, 'form:has([name="dwfrm_profile_customer_email"])');
     // One page, so there is never a button to advance with.

@@ -20,6 +20,7 @@ export default {
   name: "Kendra Scott",
   startUrl: "https://www.kendrascott.com/login",
   allowedDomains: ["kendrascott.com"],
+  platform: "sfcc",
   async fill(ctx) {
     await ctx.cdp.waitFor("#create-account-tab", 30_000);
     await closeOfferPopup(ctx);

@@ -42,6 +42,7 @@ export default {
   name: "ASICS",
   startUrl: "https://www.asics.com/us/en-us/login/",
   allowedDomains: ["asics.com", "commercecloud.salesforce.com"],
+  platform: "sfcc",
   async fill(ctx) {
     const { cdp } = ctx;
     await declineCookies(cdp, { oneTrust: true, timeoutMs: 15_000 });

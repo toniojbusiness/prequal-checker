@@ -14,6 +14,7 @@ export default {
   name: "Converse",
   startUrl: "https://www.converse.com/register",
   allowedDomains: ["converse.com"],
+  platform: "sfcc",
   async fill(ctx) {
     await ctx.cdp.waitFor('input[name="dwfrm_profile_customer_firstname"]', 30_000);
     // One page, so there is never a button to advance with.

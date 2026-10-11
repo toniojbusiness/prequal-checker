@@ -130,6 +130,12 @@ interface BaseAdapter {
    * Sweeps of every site (npm run test:sites) skip it unless asked to include it.
    */
   testRunSideEffect?: string;
+  /**
+   * The platform the site runs on (src/main/platforms.ts), where its family import doesn't say:
+   * "sfcc" for a Salesforce Commerce Cloud store, or a shared sign-in service's id. Unset, a
+   * site that imports a family file is on that family's platform, and any other is its own.
+   */
+  platform?: string;
 }
 
 /**
