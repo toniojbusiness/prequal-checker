@@ -214,6 +214,14 @@ export function searchQuery(senders: readonly string[], since: number): string {
   return `${senders.length > 1 ? `(${from})` : from} after:${Math.floor(since / 1000) - 60}`;
 }
 
+/**
+ * The Gmail API's message list for that search, at most `max`, Spam included: a site's code or
+ * welcome can land there, and Gmail's list leaves Spam (and Trash) out unless asked.
+ */
+export function messagesSearch(senders: readonly string[], since: number, max: number): string {
+  return `/messages?q=${encodeURIComponent(searchQuery(senders, since))}&maxResults=${max}&includeSpamTrash=true`;
+}
+
 /** What an email is about, by its subject alone, for counting a sign-up's emails without reading them. */
 export type EmailKind = "welcome" | "code" | "other";
 

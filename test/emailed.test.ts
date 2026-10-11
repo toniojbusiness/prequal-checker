@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import booking from "../src/main/sites/booking-signup";
 import eventbrite from "../src/main/sites/eventbrite-signup";
-import { emailKind, emailText, extractCode, extractLink, fromSender, htmlToText, searchQuery, senderAddress, type EmailKind, type GmailMessage, type MessagePart } from "../src/main/gmail/extract";
+import { emailKind, emailText, extractCode, extractLink, fromSender, htmlToText, messagesSearch, searchQuery, senderAddress, type EmailKind, type GmailMessage, type MessagePart } from "../src/main/gmail/extract";
 
 const b64url = (s: string) => Buffer.from(s, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
@@ -105,6 +105,15 @@ test("search: only the senders, only since a minute before the run's moment", ()
   const since = Date.UTC(2026, 0, 1, 12, 0, 0);
   assert.equal(searchQuery(["example.com"], since), `from:example.com after:${since / 1000 - 60}`);
   assert.equal(searchQuery(["example.com", "shopifyemail.com"], since), `(from:example.com OR from:shopifyemail.com) after:${since / 1000 - 60}`);
+});
+
+test("search: the message list takes Spam in too, with the same senders and time", () => {
+  const since = Date.UTC(2026, 0, 1, 12, 0, 0);
+  const url = new URL(messagesSearch(["example.com", "shopifyemail.com"], since, 10), "https://gmail.googleapis.com/gmail/v1/users/me");
+  assert.equal(url.pathname, "/messages");
+  assert.equal(url.searchParams.get("q"), searchQuery(["example.com", "shopifyemail.com"], since));
+  assert.equal(url.searchParams.get("maxResults"), "10");
+  assert.equal(url.searchParams.get("includeSpamTrash"), "true");
 });
 
 test("text: nested parts and base64url bodies are read; attachments aren't", () => {

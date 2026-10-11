@@ -8,7 +8,7 @@ import type { GmailStatus } from "../../shared/types";
 import { isAllowedUrl } from "../adapters";
 import type { Adapter, EmailReader } from "../adapters/types";
 import { profileDir, profileId, profileVault } from "../profiles";
-import { emailKind, emailText, extractCode, extractLink, fromSender, header, searchQuery, type EmailKind, type GmailMessage } from "./extract";
+import { emailKind, emailText, extractCode, extractLink, fromSender, header, messagesSearch, type EmailKind, type GmailMessage } from "./extract";
 
 /**
  * Gmail access for reading the codes and links sign-ups email (docs/gmail-codes.md): OAuth 2.0
@@ -314,13 +314,12 @@ export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; starte
       if (!(await gmailStatus()).connected) return { missing: "Gmail isn't connected, so your email wasn't read." };
       const signal = AbortSignal.any([run.signal, ...(stop ? [stop] : [])]);
       const since = Math.max(run.startedAt, Date.now() - LOOK_BACK_MS);
-      const query = encodeURIComponent(searchQuery(declared.from, since));
       const deadline = Date.now() + WAIT_MS;
       const unread = new Set<string>();
       run.log(`Waiting up to 3 minutes for the ${what} ${adapter.name} emails you to reach Gmail. You can enter it in the panel yourself instead.`);
       try {
         while (!signal.aborted && Date.now() < deadline) {
-          const list = await gmail<{ messages?: Array<{ id: string }> }>(`/messages?q=${query}&maxResults=10`, signal);
+          const list = await gmail<{ messages?: Array<{ id: string }> }>(messagesSearch(declared.from, since, 10), signal);
           const fresh: GmailMessage[] = [];
           for (const { id } of list.messages ?? []) {
             if (used.has(id) || unread.has(id)) continue;
@@ -359,8 +358,7 @@ export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; starte
  * labels are fetched, and nothing of the subject is kept.
  */
 export async function countMessagesFrom(senders: readonly string[], since: number): Promise<{ count: number; kinds: Record<EmailKind, number>; spam: number }> {
-  const query = encodeURIComponent(searchQuery(senders, since));
-  const list = await gmail<{ messages?: Array<{ id: string }> }>(`/messages?q=${query}&maxResults=50&includeSpamTrash=true`);
+  const list = await gmail<{ messages?: Array<{ id: string }> }>(messagesSearch(senders, since, 50));
   const kinds: Record<EmailKind, number> = { welcome: 0, code: 0, other: 0 };
   let spam = 0;
   for (const { id } of list.messages ?? []) {
