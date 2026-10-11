@@ -1,6 +1,7 @@
 import { check, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
+import { clickIfShown } from "../adapters/kit/popups";
 
 /**
  * Its required "* You consent to use your Name and Email address to add products to your
@@ -21,7 +22,20 @@ export default {
   allowedDomains: ["kittles.com"],
   async fill(ctx) {
     await ctx.cdp.waitFor('form#mainForm input#password', 30_000);
+    // A Magnific pop-up (an offer) can cover the Register button: closed by its own cross.
+    await clickIfShown(ctx.cdp, ".mfp-wrap .mfp-close", 8000);
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^register$/i, signUp: true, questions: QUESTIONS, form: 'form#mainForm', maxSteps: 2 });
+    return fillSteps(ctx, {
+      next: /(?!)/,
+      submit: /^register$/i,
+      signUp: true,
+      questions: QUESTIONS,
+      // The pop-up can come back while the page is filled.
+      beforePage: async ({ cdp }) => {
+        await clickIfShown(cdp, ".mfp-wrap .mfp-close", 1000);
+      },
+      form: "form#mainForm",
+      maxSteps: 2,
+    });
   },
 } satisfies SignupAdapter;

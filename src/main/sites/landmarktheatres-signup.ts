@@ -24,8 +24,11 @@ export default {
   allowedDomains: ["landmarktheatres.com"],
   async fill(ctx) {
     await ctx.cdp.waitFor('input#loyalty-zip-code', 30_000);
-    // Its Didomi cookie notice covers the newsletter box until answered.
-    await clickIfShown(ctx.cdp, "#didomi-notice-disagree-button", 8000);
+    // Its Didomi cookie notice covers the newsletter box until answered: refused through Didomi's own
+    // API, its notice having no refuse button of its own.
+    await ctx.cdp.waitUntil("window.Didomi && typeof window.Didomi.setUserDisagreeToAll === 'function'", 10_000).catch(() => {});
+    await ctx.cdp.evaluate("(() => { try { window.Didomi?.setUserDisagreeToAll(); } catch {} return true; })()");
+    await clickIfShown(ctx.cdp, "#didomi-notice-disagree-button", 1000);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, questions: QUESTIONS, form: 'form:has(input#loyalty-zip-code)', maxSteps: 2 });
   },
