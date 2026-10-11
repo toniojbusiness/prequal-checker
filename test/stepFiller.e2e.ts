@@ -1778,7 +1778,7 @@ app.whenReady().then(async () => {
    * A Magento store at www.mage.test, as Luma draws it: the create form posting to createpost, and
    * the footer's newsletter form. `known` emails are sent back to the form with Magento's message,
    * drawn a moment after the page loads as Hyvä draws it; `signedIn` sends the create page on to
-   * the account. What was posted is kept in `posted`.
+   * the account, whose page carries the create form hidden in a sign-in pop-up, as Bulk Reef Supply's does. What was posted is kept in `posted`.
    */
   const magentoStore = (opts: { known?: boolean; signedIn?: boolean; captcha?: boolean; amasty?: boolean; lumaTerms?: boolean } = {}) => {
     const posted: Record<string, string>[] = [];
@@ -1798,7 +1798,7 @@ app.whenReady().then(async () => {
         <button type="submit" class="action submit primary" title="Create an Account"><span>Create an Account</span></button>
       </form>
       <footer><form action="https://www.mage.test/newsletter/subscriber/new/" method="post"><label for="nl">Sign Up for Our Newsletter:</label><input id="nl" type="email" name="email"><button>Subscribe</button></form></footer>
-      ${opts.amasty ? `<span data-amcookie-js="footer-link"></span><div id="ambar" role="dialog" aria-modal="true" style="position:fixed;inset:0;background:#fff" hidden><p>We use cookies to improve your experience. By continuing, you agree to our use of cookies.</p>
+      ${opts.amasty ? `<script>document.querySelectorAll('[data-amcookie-js="footer-link"]');</script><div id="ambar" role="dialog" aria-modal="true" style="position:fixed;inset:0;background:#fff" hidden><p>We use cookies to improve your experience. By continuing, you agree to our use of cookies.</p>
         <button type="button" onclick="ambar.remove()">Accept</button><button type="button" onclick="amset.hidden = false">Cookie Settings</button>
         <button type="button" aria-label="Close Cookie Bar" onclick="ambar.remove()">x</button><div id="amset" hidden><label><input type="checkbox"> Marketing</label><button type="button">Done</button></div></div>
         <script>setTimeout(() => ambar.hidden = false, 3500);</script>` : ""}
@@ -1812,7 +1812,8 @@ app.whenReady().then(async () => {
         return Response.redirect(`https://www.mage.test/customer/account/${refused ? "create/" : ""}`, 302);
       }
       const page = url.pathname === "/customer/account/create/" ? create()
-        : url.pathname === "/customer/account/" ? `<h1>My Account</h1><p>Thank you for registering with Main Website Store.</p><a href="/customer/account/logout/">Sign Out</a>` : "";
+        : url.pathname === "/customer/account/" ? `<h1>My Account</h1><div class="messages"><div role="alert" class="message-success success message"><div>Thank you for registering with Main Website Store.</div></div></div><a href="/customer/account/logout/">Sign Out</a>
+          <div hidden><form action="https://www.mage.test/customer/account/createpost/" method="post"><label for="pe">Email</label><input id="pe" type="email" name="email"><label for="pp">Password</label><input id="pp" type="password" name="password"><button>Create an Account</button></form></div>` : "";
       return new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } });
     };
     return { posted, handle };

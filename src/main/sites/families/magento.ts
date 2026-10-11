@@ -11,8 +11,11 @@ import type { AdapterContext, SignupAdapter } from "../../adapters/types";
  */
 const FORM = 'form[action*="/account/createpost"]';
 
-/** Amasty's cookie scripts, which draw its cookie bar. */
-const AMASTY = '[data-amcookie-js], [x-data^="initAmCookie"]';
+/** Whether the create form shows: a store's other pages can carry it hidden, in a sign-in pop-up (Bulk Reef Supply's account page). */
+const FORM_SHOWN = `[...document.querySelectorAll(${JSON.stringify(FORM)})].some(f => f.getClientRects().length > 0)`;
+
+/** Whether the page runs Amasty's cookie scripts, which draw its cookie bar from a template a few seconds in. */
+const AMASTY = `!!document.querySelector('[x-data^="initAmCookie"]') || [...document.scripts].some(s => /initAmCookie|data-amcookie-js/.test(s.textContent))`;
 
 /** Fields Magento's validation (data-validate, required-entry) requires. */
 const REQUIRED = `${FORM} [data-validate*="required"], ${FORM} .required-entry`;
@@ -23,8 +26,8 @@ const EXISTS = /\bthere is already an account with this e-?mail address\b/i;
 /** Magento's word that the account waits for the link it emailed ("You must confirm your account."). */
 const CONFIRM = /\byou must confirm your account\b/i;
 
-/** The messages Magento shows over a page: Luma's .message-error and Hyvä's role=alert ones. */
-const ERRORS = `[...document.querySelectorAll('.message-error, .message.error, [data-ui-id^="message-error"], .messages [role="alert"]')]
+/** The error messages Magento shows over a page, Luma's and Hyvä's, not its success ones ("Thank you for registering"). */
+const ERRORS = `[...document.querySelectorAll('.message-error, .message.error, [data-ui-id^="message-error"]')]
   .filter(el => el.getClientRects().length > 0).map(el => el.innerText.trim().replace(/\\s+/g, " ")).filter(Boolean).join(" ")`;
 
 export interface MagentoStore {
@@ -36,6 +39,12 @@ export interface MagentoStore {
   submit?: RegExp;
   /** The store's own questions (StepRules.questions). */
   questions?: SiteQuestion[];
+  /**
+   * A required terms or consent box whose label is mostly links to the policies (Replay's, Peg
+   * Perego's): a click on the label opens a policy instead of ticking it, so its own box is ticked
+   * before the form is filled.
+   */
+  terms?: string;
   /**
    * The store emails a link that confirms the account (a store setting), from its own domain:
    * Gmail opens it once the account is sent (SignupAdapter.emailed).
@@ -76,9 +85,10 @@ export function magentoSignup(id: string, name: string, startUrl: string, store:
         return "existing-account";
       }
       await store.prepare?.(ctx);
+      if (store.terms) await cdp.evaluate(`(b => b && !b.checked && b.click())(document.querySelector(${JSON.stringify(store.terms)}))`);
       // Amasty's cookie bar (Hyvä's), drawn over the whole page a few seconds in, offers only Accept
       // and its settings: its close button leaves the optional cookies off, as no choice was made.
-      if (await cdp.evaluate<boolean>(`!!document.querySelector(${JSON.stringify(AMASTY)})`)) await clickIfShown(cdp, 'button[aria-label="Close Cookie Bar"]', 10_000);
+      if (await cdp.evaluate<boolean>(AMASTY)) await clickIfShown(cdp, 'button[aria-label="Close Cookie Bar"]', 10_000);
       await declineCookies(cdp, { timeoutMs: 4000, ...store.cookies });
       await cdp.waitFor(FORM, 15_000);
       // Luma keeps what it requires in its own validation rules rather than the required attribute.
@@ -92,7 +102,7 @@ export function magentoSignup(id: string, name: string, startUrl: string, store:
 }
 
 /** The store's own account pages, signed in: /customer/account/ (or its index), under any store path. */
-const ACCOUNT_PAGE = `/\\/account\\/(index\\/?)?$/.test(location.pathname) && !document.querySelector(${JSON.stringify(FORM)})`;
+const ACCOUNT_PAGE = `/\\/account\\/(index\\/?)?$/.test(location.pathname) && !(${FORM_SHOWN})`;
 
 /**
  * Where the create button left the store: its account page or sign-in page (created), or the
@@ -111,7 +121,7 @@ async function afterCreate(ctx: AdapterContext): Promise<FillOutcome> {
       await cdp.sleep(500);
     }
   };
-  if (!(await cdp.evaluate<boolean>(`!!document.querySelector(${JSON.stringify(FORM)})`))) {
+  if (!(await cdp.evaluate<boolean>(`/\\/account\\/create\\/?$/.test(location.pathname) && ${FORM_SHOWN}`))) {
     if (CONFIRM.test(await cdp.evaluate<string>("document.body?.innerText ?? \"\""))) ctx.log("The store says the account waits for the link it emailed");
     return "submitted";
   }
