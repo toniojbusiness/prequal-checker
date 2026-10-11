@@ -12,7 +12,7 @@ export default {
   startUrl: "https://www.universalcycles.com/users/signup.php",
   allowedDomains: ["universalcycles.com"],
   async fill(ctx) {
-    await ctx.cdp.waitFor('form#signupForm input#passwordConfirm', 30_000);
+    await ctx.cdp.waitFor('input#passwordConfirm', 60_000);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, form: 'form#signupForm', maxSteps: 2 });
   },
