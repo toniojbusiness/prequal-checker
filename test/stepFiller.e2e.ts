@@ -1780,7 +1780,7 @@ app.whenReady().then(async () => {
    * drawn a moment after the page loads as Hyvä draws it; `signedIn` sends the create page on to
    * the account. What was posted is kept in `posted`.
    */
-  const magentoStore = (opts: { known?: boolean; signedIn?: boolean; captcha?: boolean } = {}) => {
+  const magentoStore = (opts: { known?: boolean; signedIn?: boolean; captcha?: boolean; amasty?: boolean } = {}) => {
     const posted: Record<string, string>[] = [];
     let refused = false;
     const message = opts.captcha ? "Incorrect CAPTCHA" : "There is already an account with this email address. If you are sure that it is your email address, click here to get your password and access your account.";
@@ -1797,6 +1797,9 @@ app.whenReady().then(async () => {
         <button type="submit" class="action submit primary" title="Create an Account"><span>Create an Account</span></button>
       </form>
       <footer><form action="https://www.mage.test/newsletter/subscriber/new/" method="post"><label for="nl">Sign Up for Our Newsletter:</label><input id="nl" type="email" name="email"><button>Subscribe</button></form></footer>
+      ${opts.amasty ? `<div id="ambar" role="dialog" aria-modal="true" style="position:fixed;inset:0;background:#fff"><p>We use cookies to improve your experience. By continuing, you agree to our use of cookies.</p>
+        <button type="button" onclick="ambar.remove()">Accept</button><button type="button" onclick="amset.hidden = false">Cookie Settings</button>
+        <button type="button" aria-label="Close Cookie Bar" onclick="ambar.remove()">x</button><div id="amset" hidden><label><input type="checkbox"> Marketing</label><button type="button">Done</button></div></div>` : ""}
       ${refused ? `<script>setTimeout(() => { msgs.innerHTML = '<div role="alert" class="message-error error message"><div>${message}</div></div>'; }, 1500);</script>` : ""}`;
     const handle = async (request: Request) => {
       const url = new URL(request.url);
@@ -1844,6 +1847,23 @@ app.whenReady().then(async () => {
       const sent = store.posted[0]!;
       assert.deepEqual([sent.firstname, sent.email, sent.password, sent.password_confirmation, sent.is_subscribed, sent.assistance_allowed_checkbox],
         ["Zelinda", "test@example.com", "correct horse battery", "correct horse battery", undefined, undefined]);
+    });
+  });
+
+  await check("a Magento store's sign-up closes Amasty's cookie bar, whose settings have no button the common wording confirms (Magento family: 4 Wheel Parts)", async () => {
+    // Recorded live (Oct 2026): Hyvä's Amasty bar covers the page with "Accept", "Cookie
+    // Settings" and a close button; declineCookies alone opens the settings and finds no confirm.
+    const plain = magentoStore({ amasty: true });
+    await inStore("magento-amasty-plain-e2e", "mage.test", plain.handle, async (storeCdp) => {
+      await storeCdp.goto("https://www.mage.test/customer/account/create/");
+      await assert.rejects(declineCookies(storeCdp, { timeoutMs: 3000 }), /Couldn't find the/);
+    });
+    const store = magentoStore({ amasty: true });
+    await inStore("magento-amasty-e2e", "mage.test", store.handle, async (storeCdp, run, reasons) => {
+      const adapter = magentoSignup("mage-signup", "Example Magento", "https://www.mage.test/customer/account/create/");
+      await storeCdp.goto(adapter.startUrl);
+      assert.equal(await adapter.fill(run), "submitted");
+      assert.deepEqual([reasons, store.posted.length], [[], 1]);
     });
   });
 

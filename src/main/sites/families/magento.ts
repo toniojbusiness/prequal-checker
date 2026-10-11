@@ -1,4 +1,5 @@
-import { declineCookies } from "../../adapters/kit/cookieBanner";
+import { declineCookies, type CookieBanner } from "../../adapters/kit/cookieBanner";
+import { clickIfShown } from "../../adapters/kit/popups";
 import type { SiteQuestion } from "../../adapters/questions";
 import { fillSteps, waitForSettledPage, type FillOutcome } from "../../adapters/stepFiller";
 import type { AdapterContext, SignupAdapter } from "../../adapters/types";
@@ -21,6 +22,10 @@ const ERRORS = `[...document.querySelectorAll('.message-error, .message.error, [
   .filter(el => el.getClientRects().length > 0).map(el => el.innerText.trim().replace(/\\s+/g, " ")).filter(Boolean).join(" ")`;
 
 export interface MagentoStore {
+  /** The store's cookie banner, where declineCookies' common wording doesn't answer it (CookieBanner). */
+  cookies?: CookieBanner;
+  /** What the store puts over its form before it is filled (a country or offer pop-up), closed here. */
+  prepare?(ctx: AdapterContext): Promise<void>;
   /** The create button, where it doesn't read "Create an Account" or "Create Account". */
   submit?: RegExp;
   /** The store's own questions (StepRules.questions). */
@@ -45,7 +50,7 @@ export interface MagentoStore {
  * existing account, and any other goes to the user. A browser signed in to the store is sent on to
  * its account page, an account made before this run. Many stores carry an invisible reCAPTCHA,
  * which asks nothing unless it turns into a challenge, which goes to the user. A cookie banner is
- * declined.
+ * declined, and Amasty's cookie bar closed.
  */
 export function magentoSignup(id: string, name: string, startUrl: string, store: MagentoStore = {}): SignupAdapter {
   const host = new URL(startUrl).hostname;
@@ -64,7 +69,11 @@ export function magentoSignup(id: string, name: string, startUrl: string, store:
         ctx.log("The store opened its account page, signed in, so there is an account and nothing to create");
         return "existing-account";
       }
-      await declineCookies(cdp, { timeoutMs: 4000 });
+      // Amasty's cookie bar (Hyvä's), over the whole page, offers only Accept and its settings: its
+      // close button leaves the optional cookies off, as no choice was made.
+      await clickIfShown(cdp, 'button[aria-label="Close Cookie Bar"]', 3000);
+      await declineCookies(cdp, { timeoutMs: 4000, ...store.cookies });
+      await store.prepare?.(ctx);
       await cdp.waitFor(FORM, 15_000);
       const submit = store.submit ?? /^create (an )?account$/i;
       // One page, so there is never a button to advance with.
