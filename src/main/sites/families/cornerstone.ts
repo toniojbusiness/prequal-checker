@@ -7,17 +7,31 @@ import type { AdapterContext, SignupAdapter } from "../../adapters/types";
 /**
  * SecuredVisit's email sign-up lightbox, which the brands' tag manager opens over the page a few
  * seconds after it loads on some visits. Its close button is inside the frame, which is
- * cross-origin, so the run can't click it.
+ * cross-origin, so the run can't read it; the lightbox draws it in its top right corner (Garnet
+ * Hill's, seen live in October 2026: a 60 by 61 cross, 15 from the right edge and 17 from the top
+ * of the 800 by 500 frame), where the run clicks.
  */
 const LIGHTBOX = 'iframe[src*="securedvisit.com/lightbox"]';
-const lightboxShown = (cdp: Cdp) =>
-  cdp.evaluate<boolean>(`[...document.querySelectorAll(${JSON.stringify(LIGHTBOX)})].some(f => f.getBoundingClientRect().width > 50)`);
+const lightboxAt = (cdp: Cdp) =>
+  cdp.evaluate<{ right: number; top: number } | null>(`(() => {
+    const f = [...document.querySelectorAll(${JSON.stringify(LIGHTBOX)})].find(f => f.getBoundingClientRect().width > 50);
+    if (!f) return null;
+    const r = f.getBoundingClientRect();
+    return { right: r.right, top: r.top };
+  })()`);
+const lightboxShown = async (cdp: Cdp) => !!(await lightboxAt(cdp));
 
-/** Hands the lightbox to the user if it covers the page; does nothing otherwise. */
+/** Closes the lightbox by its corner's cross if it covers the page, else hands it to the user; does nothing without one. */
 async function closeLightbox(ctx: AdapterContext): Promise<void> {
-  if (await lightboxShown(ctx.cdp)) {
-    await ctx.handOff("A sign-up pop-up covers the form. Close it in the panel, then click Continue in the sidebar.");
+  const at = await lightboxAt(ctx.cdp);
+  if (!at) return;
+  await ctx.cdp.clickAt(at.right - 45, at.top + 47);
+  await ctx.cdp.sleep(1000);
+  if (!(await lightboxShown(ctx.cdp))) {
+    ctx.log("Closed a sign-up pop-up covering the form");
+    return;
   }
+  await ctx.handOff("A sign-up pop-up covers the form. Close it in the panel, then click Continue in the sidebar.");
 }
 
 /**
@@ -54,8 +68,8 @@ const PASSWORD_RULE = /^(?=.*\d)(?=.*[A-Z])(?=.*[a-z])(?=.*[^A-Za-z0-9]).{15,}$/
  *
  * Step 1 says "By proceeding, you agree to <brand>'s General Terms of Use": there is no terms
  * box. The footer's email sign-up has a box of its own, so the scan is kept to the form. An
- * email sign-up lightbox can cover the page (Garnet Hill's, on two of three visits); it goes to
- * the user.
+ * email sign-up lightbox can cover the page (Garnet Hill's, on two of three visits); it is closed
+ * (see LIGHTBOX).
  *
  * Frontgate's, Grandin Road's and Ballard Designs' step 1 states the password rule ("Your new
  * case-sensitive password must contain all of the following... at least 15 characters 1 digit 1

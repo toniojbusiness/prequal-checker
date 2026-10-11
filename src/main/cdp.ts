@@ -230,11 +230,20 @@ export class Cdp {
     }
     if (!point) throw new Error(`Nothing to click for ${selector}`);
     if (!point.hit) throw new Error(`Couldn't click ${selector}: it is off screen or covered by something else (${(point as { cover?: string }).cover || "in a frame"})`);
+    await this.clickAt(point.x, point.y);
+  }
+
+  /**
+   * A mouse click at a point of the page, in its coordinates: for a control inside a frame the
+   * run can't read, at the place its site always draws it (SecuredVisit's lightbox's close).
+   */
+  async clickAt(x: number, y: number): Promise<void> {
+    this.signal.throwIfAborted();
     for (const type of ["mouseMoved", "mousePressed", "mouseReleased"] as const) {
       await this.contents.debugger.sendCommand("Input.dispatchMouseEvent", {
         type,
-        x: point.x,
-        y: point.y,
+        x,
+        y,
         button: "left",
         buttons: type === "mousePressed" ? 1 : 0,
         clickCount: type === "mouseMoved" ? 0 : 1,

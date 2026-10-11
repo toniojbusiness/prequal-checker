@@ -27,6 +27,7 @@ import type { Profile } from "../src/shared/types";
 import { Cdp } from "../src/main/cdp";
 import { watchReplies } from "../src/main/siteReplies";
 import { shopifyAccountsSignup } from "../src/main/sites/families/shopify-accounts";
+import garnetHill from "../src/main/sites/garnethill-signup";
 import { testProfile } from "./profile";
 
 // Prequalifications since removed from the app (Regions, Truist and Mission Lane don't serve
@@ -2581,6 +2582,24 @@ app.whenReady().then(async () => {
       </script>`));
     await cdp.fill('input[name="email"]', "test@example.com");
     assert.equal(await cdp.evaluate(`document.querySelector('input[name="email"]').value`), "test@example.com");
+  });
+
+  await check("closes SecuredVisit's email lightbox over Garnet Hill's form by the cross in its corner, inside its frame", async () => {
+    // Garnet Hill (recorded live, Oct 2026): an 800 by 500 frame from api.securedvisit.com, its
+    // close a 60 by 61 cross 15 from the right and 17 from the top, over the registration form.
+    const cross = `<button style="position:absolute;left:725px;top:17px;width:60px;height:61px" aria-label="Close Dialog" onclick="parent.postMessage('closed', '*')">x</button>`;
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form class="t-registration" onsubmit="return false">
+        <label for="e">Email Address</label><input id="e" type="email"><label for="logonPassword">Password</label><input id="logonPassword" type="password">
+        <button type="button" onclick="this.form.innerHTML = '<h2>Account Information</h2><label for=f>First Name</label><input id=f><button type=button>Save</button>'">Continue</button></form>
+      <div class="fcopt-offer" style="position:fixed;left:20px;top:40px"><iframe src="about:blank#securedvisit.com/lightbox" style="width:800px;height:500px;border:0;display:block"></iframe></div>
+      <script>
+        document.querySelector("iframe").srcdoc = ${JSON.stringify(cross)};
+        addEventListener("message", (e) => { if (e.data === "closed") document.querySelector(".fcopt-offer").remove(); });
+      </script>`));
+    const reasons: string[] = [];
+    await garnetHill.fill({ ...ctx, profile: signupProfile, handOff: async (reason: string) => void reasons.push(reason) });
+    assert.equal(await cdp.evaluate("!!document.querySelector('.fcopt-offer')"), false);
+    assert.ok(!reasons.some((r) => /pop-up covers/.test(r)), reasons.join(" | "));
   });
 
   await check("types an emailed code into one-digit boxes that keep only keys 0 to 9 by their keyCode (Harris Teeter)", async () => {
