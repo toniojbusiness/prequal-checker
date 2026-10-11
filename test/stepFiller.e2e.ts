@@ -1780,7 +1780,7 @@ app.whenReady().then(async () => {
    * drawn a moment after the page loads as Hyvä draws it; `signedIn` sends the create page on to
    * the account. What was posted is kept in `posted`.
    */
-  const magentoStore = (opts: { known?: boolean; signedIn?: boolean; captcha?: boolean; amasty?: boolean } = {}) => {
+  const magentoStore = (opts: { known?: boolean; signedIn?: boolean; captcha?: boolean; amasty?: boolean; lumaTerms?: boolean } = {}) => {
     const posted: Record<string, string>[] = [];
     let refused = false;
     const message = opts.captcha ? "Incorrect CAPTCHA" : "There is already an account with this email address. If you are sure that it is your email address, click here to get your password and access your account.";
@@ -1793,13 +1793,15 @@ app.whenReady().then(async () => {
         <label for="email_address">Email</label><input type="email" id="email_address" name="email" required>
         <label for="password">Password</label><input type="password" id="password" name="password" required autocomplete="off">
         <label for="password-confirmation">Confirm Password</label><input type="password" id="password-confirmation" name="password_confirmation" required autocomplete="off">
+        ${opts.lumaTerms ? `<div class="field required"><input type="checkbox" id="age-check" name="age_check" value="1" data-validate="{required:true}"><label for="age-check">I am over the age of 13 and agree to the store's rules.</label></div>` : ""}
         ${refused && opts.captcha ? `<label for="captcha_user_create">Please type the letters and numbers below</label><input id="captcha_user_create" name="captcha[user_create]" required><img alt="captcha">` : ""}
         <button type="submit" class="action submit primary" title="Create an Account"><span>Create an Account</span></button>
       </form>
       <footer><form action="https://www.mage.test/newsletter/subscriber/new/" method="post"><label for="nl">Sign Up for Our Newsletter:</label><input id="nl" type="email" name="email"><button>Subscribe</button></form></footer>
-      ${opts.amasty ? `<div id="ambar" role="dialog" aria-modal="true" style="position:fixed;inset:0;background:#fff"><p>We use cookies to improve your experience. By continuing, you agree to our use of cookies.</p>
+      ${opts.amasty ? `<span data-amcookie-js="footer-link"></span><div id="ambar" role="dialog" aria-modal="true" style="position:fixed;inset:0;background:#fff" hidden><p>We use cookies to improve your experience. By continuing, you agree to our use of cookies.</p>
         <button type="button" onclick="ambar.remove()">Accept</button><button type="button" onclick="amset.hidden = false">Cookie Settings</button>
-        <button type="button" aria-label="Close Cookie Bar" onclick="ambar.remove()">x</button><div id="amset" hidden><label><input type="checkbox"> Marketing</label><button type="button">Done</button></div></div>` : ""}
+        <button type="button" aria-label="Close Cookie Bar" onclick="ambar.remove()">x</button><div id="amset" hidden><label><input type="checkbox"> Marketing</label><button type="button">Done</button></div></div>
+        <script>setTimeout(() => ambar.hidden = false, 3500);</script>` : ""}
       ${refused ? `<script>setTimeout(() => { msgs.innerHTML = '<div role="alert" class="message-error error message"><div>${message}</div></div>'; }, 1500);</script>` : ""}`;
     const handle = async (request: Request) => {
       const url = new URL(request.url);
@@ -1856,6 +1858,7 @@ app.whenReady().then(async () => {
     const plain = magentoStore({ amasty: true });
     await inStore("magento-amasty-plain-e2e", "mage.test", plain.handle, async (storeCdp) => {
       await storeCdp.goto("https://www.mage.test/customer/account/create/");
+      await storeCdp.sleep(4000);
       await assert.rejects(declineCookies(storeCdp, { timeoutMs: 3000 }), /Couldn't find the/);
     });
     const store = magentoStore({ amasty: true });
@@ -1864,6 +1867,22 @@ app.whenReady().then(async () => {
       await storeCdp.goto(adapter.startUrl);
       assert.equal(await adapter.fill(run), "submitted");
       assert.deepEqual([reasons, store.posted.length], [[], 1]);
+    });
+  });
+
+  await check("a Magento store's sign-up hands over a box Luma's validation requires but no question knows, rather than leaving it (Magento family: Minnetonka)", async () => {
+    // Luma marks the box required only in its data-validate rules, so fillSteps alone leaves it.
+    const plain = magentoStore({ lumaTerms: true });
+    await inStore("magento-luma-plain-e2e", "mage.test", plain.handle, async (storeCdp, run) => {
+      await storeCdp.goto("https://www.mage.test/customer/account/create/");
+      assert.equal(await fillSteps({ ...run, allowSubmit: false }, { next: /(?!)/, submit: /^create (an )?account$/i, signUp: true, form: 'form[action*="/account/createpost"]', maxSteps: 2 }), "final-step");
+    });
+    const store = magentoStore({ lumaTerms: true });
+    await inStore("magento-luma-e2e", "mage.test", store.handle, async (storeCdp, run, reasons) => {
+      const adapter = magentoSignup("mage-signup", "Example Magento", "https://www.mage.test/customer/account/create/");
+      await storeCdp.goto(adapter.startUrl);
+      await assert.rejects(adapter.fill({ ...run, allowSubmit: false }), /handed off/);
+      assert.match(reasons[0] ?? "", /^Please fill: I am over the age of 13 and agree to the store's rules\./);
     });
   });
 

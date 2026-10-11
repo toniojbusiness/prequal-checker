@@ -37,7 +37,7 @@ export const TICK_MARKETING_OPT_OUT: SiteQuestion = {
 export interface SfccStore {
   /** The store's cookie banner, where declineCookies' common wording doesn't answer it (CookieBanner). */
   cookies?: CookieBanner;
-  /** What the store puts over its form before it is filled (a country or offer pop-up), closed here. */
+  /** What the store puts over its form before it is filled (a country or offer pop-up), closed here, before the cookie banner. */
   prepare?(ctx: AdapterContext): Promise<void>;
   /** The create button, where it doesn't read as SUBMIT does. */
   submit?: RegExp;
@@ -78,8 +78,8 @@ export function sfccSignup(id: string, name: string, startUrl: string, store: Sf
     async fill(ctx) {
       const { cdp } = ctx;
       await waitForSettledPage(cdp, null, 10_000);
-      await declineCookies(cdp, { timeoutMs: 4000, ...store.cookies });
       await store.prepare?.(ctx);
+      await declineCookies(cdp, { timeoutMs: 4000, ...store.cookies });
       if (store.tab) {
         if ("button" in store.tab) await clickButton(cdp, store.tab.button);
         else await clickLink(cdp, store.tab.link);

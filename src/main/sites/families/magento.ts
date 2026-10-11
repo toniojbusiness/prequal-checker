@@ -11,6 +11,12 @@ import type { AdapterContext, SignupAdapter } from "../../adapters/types";
  */
 const FORM = 'form[action*="/account/createpost"]';
 
+/** Amasty's cookie scripts, which draw its cookie bar. */
+const AMASTY = '[data-amcookie-js], [x-data^="initAmCookie"]';
+
+/** Fields Magento's validation (data-validate, required-entry) requires. */
+const REQUIRED = `${FORM} [data-validate*="required"], ${FORM} .required-entry`;
+
 /** Magento's own words when the email has an account, shown over the create form it sends the browser back to. */
 const EXISTS = /\bthere is already an account with this e-?mail address\b/i;
 
@@ -24,7 +30,7 @@ const ERRORS = `[...document.querySelectorAll('.message-error, .message.error, [
 export interface MagentoStore {
   /** The store's cookie banner, where declineCookies' common wording doesn't answer it (CookieBanner). */
   cookies?: CookieBanner;
-  /** What the store puts over its form before it is filled (a country or offer pop-up), closed here. */
+  /** What the store puts over its form before it is filled (a country or offer pop-up), closed here, before the cookie banner. */
   prepare?(ctx: AdapterContext): Promise<void>;
   /** The create button, where it doesn't read "Create an Account" or "Create Account". */
   submit?: RegExp;
@@ -69,12 +75,14 @@ export function magentoSignup(id: string, name: string, startUrl: string, store:
         ctx.log("The store opened its account page, signed in, so there is an account and nothing to create");
         return "existing-account";
       }
-      // Amasty's cookie bar (Hyvä's), over the whole page, offers only Accept and its settings: its
-      // close button leaves the optional cookies off, as no choice was made.
-      await clickIfShown(cdp, 'button[aria-label="Close Cookie Bar"]', 3000);
-      await declineCookies(cdp, { timeoutMs: 4000, ...store.cookies });
       await store.prepare?.(ctx);
+      // Amasty's cookie bar (Hyvä's), drawn over the whole page a few seconds in, offers only Accept
+      // and its settings: its close button leaves the optional cookies off, as no choice was made.
+      if (await cdp.evaluate<boolean>(`!!document.querySelector(${JSON.stringify(AMASTY)})`)) await clickIfShown(cdp, 'button[aria-label="Close Cookie Bar"]', 10_000);
+      await declineCookies(cdp, { timeoutMs: 4000, ...store.cookies });
       await cdp.waitFor(FORM, 15_000);
+      // Luma keeps what it requires in its own validation rules rather than the required attribute.
+      await cdp.evaluate(`void document.querySelectorAll(${JSON.stringify(REQUIRED)}).forEach(el => el.setAttribute("aria-required", "true"))`);
       const submit = store.submit ?? /^create (an )?account$/i;
       // One page, so there is never a button to advance with.
       const outcome = await fillSteps(ctx, { next: /(?!)/, submit, signUp: true, form: FORM, questions: store.questions, existingAccount: EXISTS, maxSteps: 2 });
