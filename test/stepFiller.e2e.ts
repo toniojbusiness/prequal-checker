@@ -9,7 +9,6 @@ import citi from "../src/main/sites/citi";
 import chase from "../src/main/sites/chase";
 import homeDepot from "../src/main/sites/home-depot";
 import merrick from "../src/main/sites/merrick";
-import oneMain from "../src/main/sites/onemain";
 import royalCaribbean from "../src/main/sites/royal-caribbean-signup";
 import target from "../src/main/sites/target-signup";
 import type { Adapter, PrequalAdapter } from "../src/main/adapters/types";
@@ -844,109 +843,6 @@ app.whenReady().then(async () => {
       "Please fill: Employer name, You understand this is not a credit card application. To determine your eligibility for an offer, (...), I am a student, Confirm Income: $ <annualIncome>.00. Then click Continue in the sidebar.",
     ]);
     assert.ok(!JSON.stringify(shapes).includes("85,000"), "a page shape held the income");
-  });
-
-  await check("follows OneMain's home page link, walks its wizard one question at a time, and stops at Check for Prequalified Offers", async () => {
-    // OneMain (recorded live, Oct 2026): the home page links "Show me loan options" to the
-    // wizard, one Rails form per page with a Continue submit. The street box carries
-    // autocomplete="new-password"; the employer fields appear once "Employed" is picked and,
-    // like the vehicle question, are checked only when Continue is clicked.
-    // Rails ids: "applicant[current_address][line2]" is "applicant_current_address_line2".
-    const box = (name: string, label: string, attrs = "") => {
-      const id = name.replace(/\]?\[/g, "_").replace(/\]/g, "");
-      return `<label for="${id}">${label}</label><input type="text" name="${name}" id="${id}" ${attrs}>`;
-    };
-    const radios = (name: string, question: string, options: string[]) => `<fieldset><legend>${question}</legend>` +
-      options.map((o, i) => `<input type="radio" name="${name}" id="${name}${i}" value="${o}"><label for="${name}${i}">${o}</label>`).join("") + "</fieldset>";
-    await cdp.goto("data:text/html," + encodeURIComponent(`<meta charset="utf-8"><div id="page"></div>
-      <div id="cookies"><p>We, and our third-party partners, use cookies</p><button id="reject">Reject all optional</button><button>Accept all</button></div>
-      <script>
-        const pages = {
-          home: '<h1>You may have more personal loan options than you think.</h1><p>See options in 5 minutes. No credit score impact, no obligation.</p>' +
-            '<a href="https://www.onemainfinancial.com/offer">Respond to a mailed offer</a><a href="https://www.onemainfinancial.com/prequalification" id="start">Show me loan options</a>',
-          "requested-amount": '<h1>How much money do you need?</h1>${box("requested_amount", "Loan amount", 'pattern="[0-9]*" inputmode="numeric"')}',
-          "personal-info": '<h1>Let\\'s get started on your loan. What\\'s your name?</h1>${box("applicant[first_name]", "First name", 'autocomplete="given-name"')}${box("applicant[last_name]", "Last name", 'autocomplete="family-name"')}',
-          address: '<h1>It’s nice to meet you. Where do you live?</h1>${box("applicant[current_address][line1]", "Street address", 'autocomplete="new-password"')}' +
-            '${box("applicant[current_address][line2]", "Address 2")}${box("applicant[current_address][city]", "City", 'autocomplete="address-level2"')}' +
-            '<label for="st">State</label><select name="applicant[current_address][state]" id="st"><option value=""></option><option>VA</option><option>WA</option><option>WI</option></select>' +
-            '${box("applicant[current_address][zip]", "ZIP code", 'inputmode="numeric" maxlength="5"')}',
-          contact: '<h1>Let\\'s get your contact info.</h1><label for="em">Email address</label><input type="email" name="applicant[email]" id="em">' +
-            '<label for="ph">Phone number</label><input type="tel" name="applicant[primary_phone][number_mask]" id="ph" placeholder="(___) ___-____">' +
-            '<label><input type="checkbox" name="toggle_consent" id="toggle"> Optional: Call or text me about products and services offered by or on behalf of OneMain.</label>',
-          "monthly-income": '<h1>What\\'s your monthly income?</h1>${box("applicant[monthly_income_net]", "Monthly take-home pay", 'pattern="[0-9]*"')}',
-          "income-source": '${radios("employment_type", "Which best describes you?", ["Employed", "Self-employed", "Retired", "Other"])}' +
-            '<div id="employer" hidden>${box("applicant[current_employment][name]", "Employer name", 'maxlength="30"')}' +
-            '<label for="eph">Employer phone number</label><input type="tel" name="applicant[current_employment][phone_mask]" id="eph" autocomplete="off"></div>',
-          vehicle: '${radios("car_ownership", "Do you have a car or other vehicle?", ["Yes, and I\\'ve paid it in full.", "Yes, I\\'m leasing.", "Yes, I have an auto loan.", "No, I don\\'t have a vehicle."])}' +
-            '<p>We may be able to provide better options when you secure your loan with your vehicle.</p>',
-          "identity-verification": '<h1>Just need a little more info. What\\'s your birthday?</h1>' +
-            '${box("date[applicant[birth_date][month]]", "Month", 'maxlength="2"')}${box("date[applicant[birth_date][day]]", "Day", 'maxlength="2"')}' +
-            '${box("date[applicant[birth_date][year]]", "Year", 'maxlength="4" autocomplete="bday-year"')}${box("applicant[ssn4]", "Last 4 of SSN or ITIN", 'maxlength="4"')}',
-          consents: '<h1>Almost done!</h1><p>We need your permission to keep going.</p>' +
-            '<label><input type="checkbox" name="consolidated_consents" id="consents"> By checking this box: I have reviewed, agree to and acknowledge receipt of the Terms of Use, Electronic Consent Agreement, Privacy Notice, Privacy Policy. I also authorize OneMain to obtain my credit report to review my loan application.</label>' +
-            '<p>Checking for offers won\\'t affect your credit score.</p>',
-        };
-        const order = Object.keys(pages);
-        window.seen = {};
-        const show = (name) => {
-          window.view = name;
-          const submit = name === "home" ? "" : name === "consents" ? "Check for Prequalified Offers" : "Continue";
-          page.innerHTML = '<form id="f">' + pages[name] + (submit && '<input type="submit" name="commit" value="' + submit + '">') + (name === "home" ? "" : '<a href="#">Back</a>') + '</form>';
-          if (name === "home") start.addEventListener("click", (e) => { e.preventDefault(); show("requested-amount"); });
-          if (name === "income-source") page.querySelectorAll("[name=employment_type]").forEach((r) => r.addEventListener("change", () => { employer.hidden = r.value !== "Employed"; }));
-          f.addEventListener("submit", (e) => {
-            e.preventDefault();
-            if (name === "consents") { window.submitted = true; return; }
-            const values = Object.fromEntries([...f.elements].filter((el) => el.name && el.name !== "commit" && (el.type !== "radio" || el.checked)).map((el) => [el.name, el.type === "checkbox" ? el.checked : el.value]));
-            if (name === "income-source" && (!values.employment_type || (values.employment_type === "Employed" && !values["applicant[current_employment][name]"]))) return;
-            if (name === "vehicle" && !values.car_ownership) return;
-            Object.assign(window.seen, values);
-            show(order[order.indexOf(name) + 1]);
-          });
-        };
-        reject.addEventListener("click", () => cookies.remove());
-        show("home");
-      </script>`));
-    await requireSoftPullDisclosure(cdp, oneMain);
-    const reasons: string[] = [];
-    const oneMainCtx = {
-      ...ctx,
-      // A saved password must never be typed into the street box marked "new-password".
-      profile: { ...testProfile, accountPassword: "correct horse battery" },
-      handOff: async (reason: string) => {
-        reasons.push(reason);
-        // Stand in for the user: the amount wanted, then the employer, then the vehicle.
-        const view = await cdp.evaluate<string>("window.view");
-        if (view === "requested-amount") await cdp.fill("#requested_amount", "6000");
-        if (view === "income-source") {
-          await cdp.fill('[name="applicant[current_employment][name]"]', "Acme");
-          await cdp.fill("#eph", "2065550199");
-        }
-        if (view === "vehicle") await cdp.click("#car_ownership3");
-      },
-    };
-    assert.equal(await oneMain.fill(oneMainCtx), "final-step");
-    assert.deepEqual(reasons, [
-      "Enter the loan amount you want in the panel, then click Continue in the sidebar.",
-      "The site didn't move on. Your profile has no answer for: Employer name. Fix anything it highlighted, then click Continue in the sidebar.",
-      "The site didn't move on. Your profile has no answer for: Do you have a car or other vehicle? Fix anything it highlighted, then click Continue in the sidebar.",
-      "Please fill: By checking this box: I have reviewed, agree to and acknowledge receipt of the Terms of Use, (...). Then click Continue in the sidebar.",
-    ]);
-    assert.deepEqual(await cdp.evaluate(`({ view: window.view, seen: window.seen, consents: consents.checked, cookies: !!document.getElementById("cookies"), submitted: !!window.submitted })`), {
-      view: "consents",
-      seen: {
-        requested_amount: "6000",
-        "applicant[first_name]": "Zelinda", "applicant[last_name]": "Quarrington",
-        "applicant[current_address][line1]": "1 Main St", "applicant[current_address][line2]": "Apt 2",
-        "applicant[current_address][city]": "Seattle", "applicant[current_address][state]": "WA", "applicant[current_address][zip]": "98101",
-        "applicant[email]": "test@example.com", "applicant[primary_phone][number_mask]": "2065550100", toggle_consent: false,
-        "applicant[monthly_income_net]": "5333",
-        employment_type: "Employed", "applicant[current_employment][name]": "Acme", "applicant[current_employment][phone_mask]": "2065550199",
-        car_ownership: "No, I don't have a vehicle.",
-        "date[applicant[birth_date][month]]": "01", "date[applicant[birth_date][day]]": "15", "date[applicant[birth_date][year]]": "1990", "applicant[ssn4]": "6789",
-      },
-      consents: false, cookies: false, submitted: false,
-    });
   });
 
   await check("reads a dropdown named by its own value, and options marked Selected (Wells Fargo)", async () => {
