@@ -277,11 +277,8 @@ export class Cdp {
     }
   }
 
-  /**
-   * Replaces the field's value with `text`, as if typed. `keyByKey` sends a
-   * key press per character instead of inserting the text in one go, `keyDelayMs` apart.
-   */
-  async fill(selector: string, text: string, { blur = true, keyByKey = false, keyDelayMs = 0 } = {}): Promise<void> {
+  /** Clicks the box `selector` to give it the keyboard focus, and says whether it holds it, or what does. */
+  private async focusBox(selector: string): Promise<{ focused: boolean; holder: string }> {
     try {
       await this.click(selector);
     } catch (err) {
@@ -292,7 +289,7 @@ export class Cdp {
     // Keys go to whatever has the focus: a pop-up that takes it back as the box gets it (Attentive's
     // text-offers frame, over Bergdorf Goodman's form) would get what is typed, profile values
     // included. Only a box that holds the focus is typed into.
-    const focus = await this.evaluate<{ focused: boolean; holder: string }>(`(() => {
+    return this.evaluate<{ focused: boolean; holder: string }>(`(() => {
       ${DEEP}
       const el = deepAll(${JSON.stringify(selector)}).find(el => el.getClientRects().length > 0);
       const active = deepActive();
@@ -301,6 +298,20 @@ export class Cdp {
       const holder = active ? [active.tagName.toLowerCase(), active.id && "#" + active.id, typeof active.className === "string" && active.className && "." + active.className.trim().split(/\\s+/).slice(0, 2).join(".")].filter(Boolean).join("").slice(0, 80) : "nothing";
       return { focused: !!el && !!active && deepContains(el, active), holder };
     })()`);
+  }
+
+  /**
+   * Replaces the field's value with `text`, as if typed. `keyByKey` sends a
+   * key press per character instead of inserting the text in one go, `keyDelayMs` apart.
+   */
+  async fill(selector: string, text: string, { blur = true, keyByKey = false, keyDelayMs = 0 } = {}): Promise<void> {
+    let focus = await this.focusBox(selector);
+    // Nothing took the focus but the page itself, as a page still finishing its form does (Levi's
+    // sign-up, whose box loses the focus as it is clicked): the box is clicked once more, a moment later.
+    if (!focus.focused && /^(body|html|nothing)\b/.test(focus.holder)) {
+      await this.sleep(1000);
+      focus = await this.focusBox(selector);
+    }
     if (!focus.focused) throw new Error(`Couldn't type into ${selector}: something else on the page has the keyboard focus (${focus.holder})`);
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Backspace", windowsVirtualKeyCode: 8 });
     await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", windowsVirtualKeyCode: 8 });

@@ -2563,6 +2563,18 @@ app.whenReady().then(async () => {
     assert.ok(Date.now() - started < 20_000, `took ${Date.now() - started} ms`);
   });
 
+  await check("clicks a box once more when the page takes the focus back from it as it finishes drawing (Levi's)", async () => {
+    // Levi's sign-up (Auth0, Oct 2026): on a first visit its email box loses the focus to the
+    // page itself as the page finishes loading, just as it is clicked.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<label for="email">Email address</label><input id="email" name="email" type="email">
+      <script>
+        let first = true;
+        email.addEventListener("focus", () => { if (first) { first = false; email.blur(); } });
+      </script>`));
+    await cdp.fill('input[name="email"]', "test@example.com");
+    assert.equal(await cdp.evaluate(`document.querySelector('input[name="email"]').value`), "test@example.com");
+  });
+
   await check("types an emailed code into one-digit boxes that keep only keys 0 to 9 by their keyCode (Harris Teeter)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = [...document.querySelectorAll('input')].map((b) => b.value).join(''); document.body.innerHTML = '<p>Welcome</p>'">
       <p>We have sent a code to your email. Please enter it below.</p>
