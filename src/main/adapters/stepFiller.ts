@@ -1997,6 +1997,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       return "unrecognized-page";
     }
     if (!advance) {
+      // A dialog of the site's own, outside the form, can say the account exists and cover the
+      // form's button (Michaels' "We found an existing account", opened as its phone is typed).
+      if (rules.signUp && saysAccountExists((await scanPage(ctx.cdp)).text, EXISTING_ACCOUNT_REPLY)) {
+        ctx.log(`Page ${page}: the site already has an account for these details, so there is nothing to create`);
+        return "existing-account";
+      }
       if (rules.signUp && tickAgain("the page shows no button to go on")) continue;
       await handOff(rules.signUp
         ? "I can't find the button that continues or creates the account on this page. Move on yourself, then click Continue in the sidebar."

@@ -2612,6 +2612,24 @@ app.whenReady().then(async () => {
     assert.ok(!reasons.some((r) => /pop-up covers/.test(r)), reasons.join(" | "));
   });
 
+  await check("ends a sign-up as an existing account when the site's own dialog says so over the form's button (Michaels)", async () => {
+    // Michaels (recorded live, Oct 2026): typing a phone number it knows opens "Verify your
+    // account", outside the form and over it, and the form's Continue goes.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form id="f" onsubmit="return false"><label for="em">Email</label><input id="em" type="email" name="email">
+        <label for="ph">Phone Number</label><input id="ph" type="tel" name="phoneNumber"><button id="go">Continue</button></form>
+      <script>
+        ph.addEventListener("input", () => {
+          if (ph.value.replace(/\D/g, "").length < 10 || document.getElementById("dlg")) return;
+          go.remove();
+          document.body.insertAdjacentHTML("beforeend", '<div id="dlg" role="dialog" aria-modal="true" style="position:fixed;inset:0;background:#fff"><h2>Verify your account</h2><p>We found an existing account. Verify your account to sign in.</p><button>Send Verification Email</button></div>');
+        });
+      </script>`));
+    const reasons: string[] = [];
+    const run = { ...ctx, profile: signupProfile, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(run, { next: /(?!)/, submit: /^continue$/i, signUp: true, form: "#f", existingAccount: /\bwe found an existing account\b/i, maxSteps: 2 }), "existing-account");
+    assert.deepEqual(reasons, []);
+  });
+
   await check("types an emailed code into one-digit boxes that keep only keys 0 to 9 by their keyCode (Harris Teeter)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = [...document.querySelectorAll('input')].map((b) => b.value).join(''); document.body.innerHTML = '<p>Welcome</p>'">
       <p>We have sent a code to your email. Please enter it below.</p>

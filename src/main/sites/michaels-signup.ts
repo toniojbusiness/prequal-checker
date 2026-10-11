@@ -25,6 +25,15 @@ export default {
     const form = 'form:has(input[name="phoneNumber"])';
     await ctx.cdp.waitFor(form, 30_000);
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, form, maxSteps: 2 });
+    return fillSteps(ctx, {
+      next: /(?!)/,
+      submit: /^continue$/i,
+      signUp: true,
+      form,
+      // Its "Verify your account" dialog, opened as the form is filled once the phone number (or
+      // email) is one it knows: it offers to email a code to sign that account in.
+      existingAccount: /\bwe found an existing account\b/i,
+      maxSteps: 2,
+    });
   },
 } satisfies SignupAdapter;
