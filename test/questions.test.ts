@@ -171,6 +171,12 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["annualIncome", field("text", "Yearly salary")],
   ["annualIncome", field("text", "How much do you make per year?")],
   ["monthlyIncome", field("text", "Monthly income")],
+  ["monthlyIncome", field("text", "Gross monthly income")],
+  ["monthlyIncome", field("text", "Monthly household income")],
+  ["monthlyIncome", field("text", "Monthly pre-tax income")],
+  ["monthlyIncome", field("text", "Total income (monthly)")],
+  ["monthlyIncome", field("text", "What is your income per month?")],
+  ["annualIncome", field("text", "Annual household income")],
   ["otherIncome", field("text", "Other income (optional)")],
   // Upgrade (observed live): typing total income here would count it twice.
   ["otherIncome", field("text", "$ Additional Annual Income (Optional)")],
@@ -623,6 +629,47 @@ test("phone type, net income and benefit income answer from the profile, or wait
   const { answer } = plan(benefit, testProfile);
   assert.ok(answer?.kind === "choice" && answer.option.test("No") && !answer.option.test("Yes"));
   assert.equal(plan(benefit, { ...testProfile, benefitIncome: "" }).answer, null);
+});
+
+test("income is typed yearly where a site asks yearly, and divided by 12, to whole dollars, where it asks monthly", () => {
+  const typed = (label: string, annualIncome = testProfile.annualIncome) => plan(field("text", label), { ...testProfile, annualIncome }).answer;
+  for (const label of ["Total annual income", "Yearly salary", "Annual household income", "Income"]) {
+    assert.deepEqual(typed(label), { kind: "text", text: "85000", pick: undefined }, label);
+  }
+  for (const label of ["Monthly income", "Gross monthly income", "Monthly household income", "Total income (monthly)", "Income per month"]) {
+    assert.deepEqual(typed(label), { kind: "text", text: "7083", pick: undefined }, label);
+  }
+  assert.deepEqual(typed("Monthly income", 50000), { kind: "text", text: "4167", pick: undefined });
+  // The editor's period is how it was entered, not how sites are answered.
+  assert.deepEqual(plan(field("text", "Annual income"), { ...testProfile, incomePeriod: "monthly" }).answer, { kind: "text", text: "85000", pick: undefined });
+});
+
+test("a name suffix picks the site's own spelling of it, types it into a box, and leaves the box empty without one", () => {
+  const pick = (nameSuffix: typeof testProfile.nameSuffix, options: string[]) => {
+    const { question, answer } = plan(field("select", "Suffix (optional)"), { ...testProfile, nameSuffix });
+    assert.equal(question, "suffix");
+    return answer?.kind === "choice" ? options.filter((o) => answer.option.test(o)) : answer;
+  };
+  const roman = ["None", "I", "II", "III", "IV", "V", "VI"];
+  assert.deepEqual(pick("jr", ["", "JR", "SR", "II", "III"]), ["JR"]);
+  assert.deepEqual(pick("jr", ["Jr", "Sr"]), ["Jr"]);
+  assert.deepEqual(pick("jr", ["Jr.", "Sr."]), ["Jr."]);
+  assert.deepEqual(pick("jr", ["Junior", "Senior"]), ["Junior"]);
+  assert.deepEqual(pick("sr", ["Jr.", "Sr."]), ["Sr."]);
+  assert.deepEqual(pick("ii", roman), ["II"]);
+  assert.deepEqual(pick("iii", roman), ["III"]);
+  assert.deepEqual(pick("iv", roman), ["IV"]);
+  assert.deepEqual(pick("v", roman), ["V"]);
+  assert.deepEqual(pick("ii", ["1st", "2nd", "3rd"]), ["2nd"]);
+  assert.deepEqual(pick("", roman), { kind: "leave" });
+  const box = (nameSuffix: typeof testProfile.nameSuffix) => plan({ ...field("text", "Suffix"), haystack: "suffix | namesuffix" }, { ...testProfile, nameSuffix }).answer;
+  assert.deepEqual(box("jr"), { kind: "text", text: "Jr", pick: undefined });
+  assert.deepEqual(box("iii"), { kind: "text", text: "III", pick: undefined });
+  assert.deepEqual(box(""), { kind: "leave" });
+  // Never part of the first or last name.
+  const named = { ...testProfile, nameSuffix: "jr" as const };
+  assert.deepEqual(plan(field("text", "First name"), named).answer, { kind: "text", text: "Zelinda", pick: undefined });
+  assert.deepEqual(plan(field("text", "Last name"), named).answer, { kind: "text", text: "Quarrington", pick: undefined });
 });
 
 test("credit repair and consent to calls and texts are recognised but always left to the user", () => {

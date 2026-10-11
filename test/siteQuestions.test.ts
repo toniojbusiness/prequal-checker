@@ -101,3 +101,14 @@ test("questions known ahead of time are listed once per version, and one removed
   assert.equal(recorded.siteQuestions.filter((q) => q.site === "asics-signup").length, 1);
   assert.equal(recorded.siteQuestions[0]!.answer, "Men");
 });
+
+test("a profile saved before the name suffix and income periods loads with no suffix and yearly incomes", () => {
+  const { nameSuffix: _, incomePeriod: __, netIncomePeriod: ___, ...old } = testProfile;
+  const loaded = validateProfile(old);
+  assert.equal(loaded.nameSuffix, "");
+  assert.equal(loaded.incomePeriod, "annual");
+  assert.equal(loaded.netIncomePeriod, "annual");
+  assert.equal(validateProfile({ ...testProfile, nameSuffix: "iii", incomePeriod: "monthly" }).nameSuffix, "iii");
+  assert.throws(() => validateProfile({ ...testProfile, nameSuffix: "esq" as never }), /suffix is invalid/);
+  assert.throws(() => validateProfile({ ...testProfile, incomePeriod: "weekly" as never }), /income period is invalid/);
+});

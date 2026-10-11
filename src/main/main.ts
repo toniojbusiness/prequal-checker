@@ -3,7 +3,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, s
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { NEEDS, needOf, needsYou, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { adapters, findAdapter, isAllowedUrl } from "./adapters";
 import { followEmailedLink, LINK_OPENED } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
@@ -1075,6 +1075,11 @@ function registerIpc(): void {
     fromSidebar(event);
     return profileView(await saveProfile(input));
   });
+  ipcMain.handle("profile:reveal", async (event, field: Revealable) => {
+    fromSidebar(event);
+    if (!(REVEALABLE as readonly string[]).includes(field)) throw new Error("Not a value the editor can show");
+    return (await loadProfile())?.[field] ?? "";
+  });
   ipcMain.handle("sites:list", (event) => {
     fromSidebar(event);
     return adapters.map(({ id, name, kind, startUrl }): SiteInfo => ({ id, name, kind: kind ?? "prequal", domain: domainOf(startUrl) }));
@@ -1351,9 +1356,9 @@ async function snapshotUi(dir: string): Promise<void> {
 
 /** A made-up profile for the theme shots, saved only to the snapshot's own temp folder. */
 const SAMPLE_PROFILE = {
-  firstName: "Sam", middleName: "", lastName: "Sample", dateOfBirth: "1990-01-01", ssn: "000000000", email: "sam@example.com",
+  firstName: "Sam", middleName: "", lastName: "Sample", nameSuffix: "jr", dateOfBirth: "1990-01-01", ssn: "000000000", email: "sam@example.com",
   phone: "5555550100", phoneType: "mobile", addressLine1: "1 Example Street", addressLine2: "", city: "Springfield", state: "IL", zip: "00000",
-  annualIncome: 50000, netAnnualIncome: null, benefitIncome: "no", monthlyHousingPayment: 1000, housingStatus: "rent", employmentStatus: "employed",
+  annualIncome: 50000, netAnnualIncome: 38000, incomePeriod: "monthly", netIncomePeriod: "annual", benefitIncome: "no", monthlyHousingPayment: 1000, housingStatus: "rent", employmentStatus: "employed",
   occupation: "Teacher", bankAccounts: "checking", cashAdvance: "no", usCitizen: "yes", otherCitizenship: "no", preferredLanguage: "english",
   accountPassword: "", securityAnswer: "", savedAnswers: [], siteAnswers: [],
 } as unknown as ProfileInput;
@@ -1395,6 +1400,10 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await both("yolo-confirm");
   await js(`document.getElementById("yolo-cancel").click(); document.getElementById("profile-edit").click()`);
   await both("profile-form");
+  await js(`document.querySelector(".profile-form [name=nameSuffix]").scrollIntoView({ block: "center" })`);
+  await both("profile-form-name");
+  await js(`document.querySelector(".profile-form [name=annualIncome]").scrollIntoView({ block: "center" })`);
+  await both("profile-form-income");
   await js(`document.querySelector(".profile-form [name=bankAccounts][value=checking]").scrollIntoView({ block: "center" })`);
   await both("profile-form-choices");
   await js(`document.querySelector(".profile-form [name=accountPasswordLong]").scrollIntoView({ block: "center" })`);

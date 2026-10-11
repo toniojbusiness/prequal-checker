@@ -1,4 +1,4 @@
-import { JOB_CATEGORIES, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { initGmail } from "./gmail";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
 
@@ -54,6 +54,8 @@ type FieldSpec = {
   options?: Array<[string, string]>;
   /** Rendered as option buttons. */
   radios?: Array<[string, string]>;
+  /** A yearly income, entered monthly or yearly as this profile field says. */
+  period?: "incomePeriod" | "netIncomePeriod";
 };
 
 const YES_NO: Array<[string, string]> = [["yes", "Yes"], ["no", "No"]];
@@ -66,7 +68,12 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
     fields: [
       { key: "firstName", label: "First name", autocomplete: "given-name" },
       { key: "middleName", label: "Middle name (optional)", autocomplete: "additional-name" },
-      { key: "lastName", label: "Last name", wide: true, autocomplete: "family-name" },
+      { key: "lastName", label: "Last name", autocomplete: "family-name" },
+      {
+        key: "nameSuffix",
+        label: "Suffix (optional)",
+        options: [["", "None"], ["jr", "Jr."], ["sr", "Sr."], ["ii", "II"], ["iii", "III"], ["iv", "IV"], ["v", "V"]],
+      },
       { key: "dateOfBirth", label: "Date of birth", type: "date" },
       { key: "ssn", label: "SSN", type: "password", autocomplete: "off" },
       { key: "email", label: "Email", type: "email", wide: true, autocomplete: "email" },
@@ -131,8 +138,8 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
           ["graduate", "Advanced/Graduate degree"],
         ],
       },
-      { key: "annualIncome", label: "Income before tax ($)", type: "number" },
-      { key: "netAnnualIncome", label: "After tax ($, optional)", type: "number" },
+      { key: "annualIncome", label: "Income before tax ($)", wide: true, period: "incomePeriod" },
+      { key: "netAnnualIncome", label: "Income after tax ($, optional)", wide: true, period: "netIncomePeriod" },
       { key: "benefitIncome", label: "Income mainly from disability, retirement or Social Security?", wide: true, radios: YES_NO },
       {
         key: "bankAccounts",
@@ -212,7 +219,113 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
 
 const SECRET_KEYS = ["ssn", "accountPassword", "accountPasswordNoSpecial", "accountPasswordLong", "accountPasswordLongSpecial", "securityAnswer"] as const;
 
+const PERIODS: Array<[IncomePeriod, string]> = [["monthly", "Monthly"], ["annual", "Annual"]];
+const dollars = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
+/** A yearly amount as shown for a period: a month's to the cent, so saving it again keeps the year. */
+const shownFor = (annual: number, period: IncomePeriod) => String(period === "monthly" ? Math.round((annual / 12) * 100) / 100 : annual);
+
+/**
+ * A yearly income with a Monthly / Annual choice: the box takes the amount for the chosen period,
+ * with the other period's under it, and is saved yearly (incomeInput).
+ */
+function renderIncome(spec: FieldSpec & { period: NonNullable<FieldSpec["period"]> }): HTMLElement {
+  const annual = profile?.[spec.key as "annualIncome" | "netAnnualIncome"] ?? null;
+  let period: IncomePeriod = profile?.[spec.period] ?? "annual";
+  const input = h("input", { name: spec.key, type: "number", min: "0", step: "0.01", value: annual === null ? "" : shownFor(annual, period), autocomplete: "off" });
+  input.dataset.saved = annual === null ? "" : String(annual);
+  input.dataset.shown = input.value;
+  const hint = h("small", { className: "field-hint" });
+  const update = () => {
+    const value = Number(input.value);
+    hint.textContent = input.value === "" || !Number.isFinite(value) ? (period === "monthly" ? "A month's amount" : "A year's amount")
+      : period === "monthly" ? `= ${dollars(value * 12)} a year` : `= ${dollars(value / 12)} a month`;
+  };
+  const choices = PERIODS.map(([value, text]) => {
+    const radio = h("input", { type: "radio", name: spec.period, value, checked: value === period });
+    radio.addEventListener("change", () => {
+      // The same amount, shown for the other period.
+      const typed = Number(input.value);
+      if (input.value !== "" && Number.isFinite(typed)) {
+        const year = input.value === input.dataset.shown && input.dataset.saved ? Number(input.dataset.saved) : period === "monthly" ? typed * 12 : typed;
+        input.value = shownFor(Math.round(year), value);
+        input.dataset.saved = String(Math.round(year));
+        input.dataset.shown = input.value;
+      }
+      period = value;
+      update();
+    });
+    return h("label", { className: "choice-option" }, radio, h("span", { textContent: text }));
+  });
+  input.addEventListener("input", update);
+  update();
+  return h(
+    "div",
+    { className: "field wide income" },
+    h("label", { className: "income-label", textContent: spec.label, htmlFor: `income-${spec.key}` }),
+    h("div", { className: "income-row" }, Object.assign(input, { id: `income-${spec.key}` }), h("div", { className: "choices", role: "radiogroup", ariaLabel: `${spec.label}: period` }, ...choices)),
+    hint,
+  );
+}
+
+/** A yearly income from its box and period: the saved one where the box still shows it. */
+function incomeInput(form: HTMLFormElement, key: "annualIncome" | "netAnnualIncome", period: IncomePeriod): number | null {
+  const input = form.elements.namedItem(key) as HTMLInputElement;
+  if (input.value === "") return null;
+  if (input.value === input.dataset.shown && input.dataset.saved) return Number(input.dataset.saved);
+  return Math.round(period === "monthly" ? Number(input.value) * 12 : Number(input.value));
+}
+
+const EYE = "M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12Zm11 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z";
+const EYE_OFF = "M3 3l18 18M10.6 5.1A10.8 10.8 0 0 1 12 5c7 0 11 7 11 7a18 18 0 0 1-3.2 4M6.6 6.6C3.2 8.6 1 12 1 12s4 7 11 7c1.8 0 3.4-.5 4.8-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2";
+/** The Hide of every SSN or password box shown, run when the editor closes or saves and when the window loses focus. */
+const shownSecrets = new Set<() => void>();
+const hideSecrets = () => [...shownSecrets].forEach((hide) => hide());
+window.addEventListener("blur", hideSecrets);
+
+/**
+ * A Show / Hide button for an SSN or password box. Show reveals what is typed, or else the saved
+ * value, fetched then and dropped again on Hide; either way it hides again after 30 seconds.
+ */
+function withReveal(input: HTMLInputElement, key: Revealable, label: string): HTMLElement {
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("aria-hidden", "true");
+  icon.append(path);
+  const button = h("button", { type: "button", className: "reveal" }, icon);
+  const name = label.replace(/ \(.*$/, "").toLowerCase();
+  let fetched: string | null = null;
+  let timer: number | undefined;
+  const show = (shown: boolean) => {
+    input.type = shown ? "text" : "password";
+    path.setAttribute("d", shown ? EYE_OFF : EYE);
+    button.ariaLabel = button.title = `${shown ? "Hide" : "Show"} ${name === "ssn" ? "SSN" : name}`;
+    button.ariaPressed = String(shown);
+  };
+  const hide = () => {
+    window.clearTimeout(timer);
+    shownSecrets.delete(hide);
+    // The saved value goes again unless it was changed; an empty box keeps the saved one.
+    if (fetched !== null && input.value === fetched) input.value = "";
+    fetched = null;
+    show(false);
+  };
+  button.addEventListener("click", async () => {
+    if (input.type === "text") return hide();
+    if (!input.value) {
+      const saved = await api.revealSecret(key);
+      if (saved) input.value = fetched = saved;
+    }
+    show(true);
+    shownSecrets.add(hide);
+    timer = window.setTimeout(hide, 30_000);
+  });
+  show(false);
+  return h("div", { className: "secret-row" }, input, button);
+}
+
 function renderControl(spec: FieldSpec, current: string): HTMLElement {
+  if (spec.period) return renderIncome({ ...spec, period: spec.period });
   if (spec.radios) {
     return h(
       "fieldset",
@@ -234,7 +347,7 @@ function renderControl(spec: FieldSpec, current: string): HTMLElement {
         type: spec.type ?? "text",
         value: current,
         placeholder:
-          spec.key === "ssn" && profile?.ssnLast4 ? `Saved, ending ${profile.ssnLast4}`
+          spec.key === "ssn" && profile?.ssnLast4 ? `Saved, ends ${profile.ssnLast4}`
           : spec.key === "accountPassword" && profile?.hasAccountPassword ? "Saved"
           : spec.key === "accountPasswordNoSpecial" && profile?.hasAccountPasswordNoSpecial ? "Saved"
           : spec.key === "accountPasswordLong" && profile?.hasAccountPasswordLong ? "Saved"
@@ -244,7 +357,14 @@ function renderControl(spec: FieldSpec, current: string): HTMLElement {
         autocomplete: spec.autocomplete ?? "off",
       });
   const hint = spec.hint ? [h("small", { className: "field-hint", textContent: spec.hint })] : [];
-  return h("label", { className: spec.wide ? "field wide" : "field" }, h("span", { textContent: spec.label }), control, ...hint);
+  const revealable = (REVEALABLE as readonly string[]).includes(spec.key);
+  return h(
+    "label",
+    { className: spec.wide ? "field wide" : "field" },
+    h("span", { textContent: spec.label }),
+    revealable ? withReveal(control as HTMLInputElement, spec.key as Revealable, spec.label) : control,
+    ...hint,
+  );
 }
 
 let profile: ProfileView | null = null;
@@ -285,11 +405,14 @@ function openForm(scrollTo?: "site-questions"): void {
   form.replaceChildren(...controls, ...asked.nodes, ...saved.nodes, error, h("div", { className: "form-actions" }, cancel, save));
   form.onsubmit = async (event) => {
     event.preventDefault();
+    // Shown saved values go before reading the form: an empty box keeps the saved one.
+    hideSecrets();
     const data = Object.fromEntries(new FormData(form)) as Record<string, string>;
     const input = {
       ...data,
-      annualIncome: Number(data.annualIncome),
-      netAnnualIncome: data.netAnnualIncome ? Number(data.netAnnualIncome) : null,
+      // Saved yearly, however entered.
+      annualIncome: incomeInput(form, "annualIncome", data.incomePeriod as IncomePeriod) ?? NaN,
+      netAnnualIncome: incomeInput(form, "netAnnualIncome", data.netIncomePeriod as IncomePeriod),
       monthlyHousingPayment: Number(data.monthlyHousingPayment),
       loanAmount: data.loanAmount ? Number(data.loanAmount) : null,
       monthlyExpenses: data.monthlyExpenses ? Number(data.monthlyExpenses) : null,
@@ -389,6 +512,7 @@ function renderSavedAnswers(answers: SavedAnswer[]): { nodes: HTMLElement[]; cur
 }
 
 function closeForm(): void {
+  hideSecrets();
   ($("profile-form") as HTMLFormElement).hidden = true;
   switcher?.setEditing(false);
   $("profile-summary").hidden = false;

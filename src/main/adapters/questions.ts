@@ -1,7 +1,7 @@
 import {
   answerKey,
   type BankAccounts, type CardPreference, type Education, type EmploymentLength, type EmploymentStatus, type HousingStatus, type Language,
-  type Gender, type LoanPurpose, type NamePrefix, type PhoneType, type Profile, type Vehicle, type YesNo,
+  type Gender, type LoanPurpose, type NamePrefix, type NameSuffix, type PhoneType, type Profile, type Vehicle, type YesNo,
 } from "../../shared/types";
 
 export type Control = "text" | "select" | "radio" | "checkbox";
@@ -237,6 +237,19 @@ const NAME_PREFIX: Record<Exclude<NamePrefix, "">, RegExp> = {
   none: /^no(ne| title)|^n\/a$/i,
 };
 
+/** As typed into a suffix box. */
+const NAME_SUFFIX_TEXT: Record<Exclude<NameSuffix, "">, string> = { jr: "Jr", sr: "Sr", ii: "II", iii: "III", iv: "IV", v: "V" };
+
+/** A site's own spelling of each: "JR", "Jr", "Jr.", "Junior"; "II", "2nd". "III" is not "II". */
+const NAME_SUFFIX: Record<Exclude<NameSuffix, "">, RegExp> = {
+  jr: /^(jr\b|junior\b)/i,
+  sr: /^(sr\b|senior\b)/i,
+  ii: /^(ii|2nd|second)\b/i,
+  iii: /^(iii|3rd|third)\b/i,
+  iv: /^(iv|4th|fourth)\b/i,
+  v: /^(v|5th|fifth)\b/i,
+};
+
 const CARD_PREFERENCE: Record<Exclude<CardPreference, "">, RegExp> = {
   "cash-back": /cash ?back/i,
   travel: /^travel|travel rewards/i,
@@ -463,7 +476,13 @@ export const QUESTIONS: Question[] = [
     answer: (p) => (p.middleName ? text(p.middleName) : { kind: "leave" }),
   },
   // A name suffix, not a phone number's last box (Upgrade's id for "last 4 digits" says suffix).
-  { id: "suffix", ask: [/^(?!.*\bphone\b).*\bsuffix\b/], controls: TEXT_OR_CHOICE, answer: () => ({ kind: "leave" }) },
+  // Left empty without one: it is never part of the first or last name.
+  {
+    id: "suffix",
+    ask: [/^(?!.*\bphone\b).*\bsuffix\b/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p, f) => (!p.nameSuffix ? leave() : f.control === "text" ? text(NAME_SUFFIX_TEXT[p.nameSuffix]) : choice(NAME_SUFFIX[p.nameSuffix])),
+  },
   // Carnival, Anthropologie, Free People.
   {
     id: "gender",
@@ -773,7 +792,8 @@ export const QUESTIONS: Question[] = [
   },
   {
     id: "monthlyIncome",
-    ask: [/monthly (gross )?income/, /income (per|a|each) month/, /monthly (salary|earnings|pay)/],
+    // Also "Monthly household income", "Gross monthly pre-tax income", "Income (monthly)".
+    ask: [/\bmonthly\b[\w\s-]{0,25}\bincome\b/, /\bincome\b[^|]{0,25}\b(per|a|each|every) month\b/, /\bincome\b[^|]{0,25}\bmonthly\b/, /monthly (salary|earnings|pay)\b/],
     controls: TEXT,
     answer: (p) => text(String(Math.round(p.annualIncome / 12))),
   },

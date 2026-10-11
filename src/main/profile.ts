@@ -4,7 +4,7 @@ import path from "node:path";
 import {
   answerKey, JOB_CATEGORIES,
   type BankAccounts, type CardPreference, type Education, type EmploymentLength, type EmploymentStatus, type HousingStatus, type Language,
-  type Gender, type LoanPurpose, type NamePrefix, type PhoneType, type Profile, type ProfileInput, type ProfileView, type SavedAnswer, type Vehicle, type YesNo,
+  type Gender, type IncomePeriod, type LoanPurpose, type NamePrefix, type NameSuffix, type PhoneType, type Profile, type ProfileInput, type ProfileView, type SavedAnswer, type Vehicle, type YesNo,
 } from "../shared/types";
 import { addAsked, applySiteAnswers, cleanSiteQuestions, findSiteQuestion, type AskedQuestion } from "./adapters/siteAnswers";
 import { profileDir, profileVault } from "./profiles";
@@ -23,6 +23,8 @@ const LOAN_PURPOSES: LoanPurpose[] = ["", "debt-consolidation", "credit-card-ref
 const VEHICLES: Vehicle[] = ["", "paid-off", "loan", "leasing", "none"];
 const GENDERS: Gender[] = ["", "female", "male", "non-binary", "prefer-not"];
 const NAME_PREFIXES: NamePrefix[] = ["", "mr", "ms", "mrs", "miss", "mx", "dr", "none"];
+const NAME_SUFFIXES: NameSuffix[] = ["", "jr", "sr", "ii", "iii", "iv", "v"];
+const INCOME_PERIODS: IncomePeriod[] = ["annual", "monthly"];
 
 /** The profile in use's values (see profiles.ts), encrypted. */
 function profilePath(): string {
@@ -126,6 +128,8 @@ export function validateProfile(p: Partial<Profile>): Profile {
     firstName: str(p.firstName),
     middleName: str(p.middleName),
     lastName: str(p.lastName),
+    // Profiles saved before these were added have no suffix, and show income yearly.
+    nameSuffix: (p.nameSuffix ?? "") as NameSuffix,
     dateOfBirth: str(p.dateOfBirth),
     ssn: str(p.ssn),
     email: str(p.email),
@@ -139,6 +143,8 @@ export function validateProfile(p: Partial<Profile>): Profile {
     zip: str(p.zip),
     annualIncome: Math.round(Number(p.annualIncome)),
     netAnnualIncome: p.netAnnualIncome === null || p.netAnnualIncome === undefined || String(p.netAnnualIncome) === "" ? null : Math.round(Number(p.netAnnualIncome)),
+    incomePeriod: (p.incomePeriod ?? "annual") as IncomePeriod,
+    netIncomePeriod: (p.netIncomePeriod ?? "annual") as IncomePeriod,
     benefitIncome: (p.benefitIncome ?? "") as "" | YesNo,
     monthlyHousingPayment: Math.round(Number(p.monthlyHousingPayment)),
     housingStatus: p.housingStatus as HousingStatus,
@@ -231,6 +237,8 @@ export function validateProfile(p: Partial<Profile>): Profile {
   if (!LOAN_PURPOSES.includes(clean.loanPurpose)) errors.push("loan purpose is invalid");
   if (!VEHICLES.includes(clean.vehicle)) errors.push("vehicle answer is invalid");
   if (!NAME_PREFIXES.includes(clean.namePrefix)) errors.push("title is invalid");
+  if (!NAME_SUFFIXES.includes(clean.nameSuffix)) errors.push("suffix is invalid");
+  if (!INCOME_PERIODS.includes(clean.incomePeriod) || !INCOME_PERIODS.includes(clean.netIncomePeriod)) errors.push("income period is invalid");
   if (!GENDERS.includes(clean.gender)) errors.push("gender is invalid");
   if (clean.monthlyExpenses !== null && (!Number.isFinite(clean.monthlyExpenses) || clean.monthlyExpenses < 0)) errors.push("monthly expenses must be a positive number");
   if (errors.length) throw new Error(`Profile not saved: ${errors.join("; ")}`);

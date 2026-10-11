@@ -21,6 +21,10 @@ export type Vehicle = "" | "paid-off" | "loan" | "leasing" | "none";
 export type Gender = "" | "female" | "male" | "non-binary" | "prefer-not";
 /** A name's title; "none" picks a site's "No title" option. */
 export type NamePrefix = "" | "mr" | "ms" | "mrs" | "miss" | "mx" | "dr" | "none";
+/** A name's suffix; empty means none, and a site's suffix box is left empty. */
+export type NameSuffix = "" | "jr" | "sr" | "ii" | "iii" | "iv" | "v";
+/** The period an income is shown and entered in, in the profile editor. It is always stored yearly. */
+export type IncomePeriod = "annual" | "monthly";
 
 /** Job categories as sites list them (U.S. Bank's list); matched to a site's own wording. */
 export const JOB_CATEGORIES = [
@@ -87,6 +91,8 @@ export interface Profile {
   /** Optional; empty means "no middle name". */
   middleName: string;
   lastName: string;
+  /** Jr., Sr., II and so on, for a site's suffix question; never part of the first or last name. */
+  nameSuffix: NameSuffix;
   /** YYYY-MM-DD */
   dateOfBirth: string;
   /** 9 digits, no dashes */
@@ -107,9 +113,13 @@ export interface Profile {
   state: string;
   /** 5 digits */
   zip: string;
+  /** Before-tax yearly income. */
   annualIncome: number;
   /** After-tax yearly income; null means "not set". */
   netAnnualIncome: number | null;
+  /** The periods the editor shows the two incomes in, as last chosen. */
+  incomePeriod: IncomePeriod;
+  netIncomePeriod: IncomePeriod;
   /** "Does your income come from disability, retirement or Social Security?" Empty means not set. */
   benefitIncome: "" | YesNo;
   monthlyHousingPayment: number;
@@ -204,6 +214,10 @@ export const PASSWORD_FIELDS = {
   long: "accountPasswordLong",
   "long-special": "accountPasswordLongSpecial",
 } as const satisfies Record<PasswordVariant, keyof Profile>;
+
+/** The saved values the profile editor can show on request: the SSN and the four passwords. */
+export const REVEALABLE = ["ssn", "accountPassword", "accountPasswordNoSpecial", "accountPasswordLong", "accountPasswordLongSpecial"] as const;
+export type Revealable = (typeof REVEALABLE)[number];
 
 /** Each variant as the sidebar and the run's log name it: never its value. */
 export const PASSWORD_NAMES: Record<PasswordVariant, string> = {
@@ -404,6 +418,8 @@ export interface Api {
   /** The saved profile in use, or null before its values are saved. */
   getProfile(): Promise<ProfileView | null>;
   saveProfile(input: ProfileInput): Promise<ProfileView>;
+  /** A saved SSN or password of the profile in use, for the editor's Show; "" for none. Never logged. */
+  revealSecret(field: Revealable): Promise<string>;
   /** The saved profile as it changes outside the editor: a run added or turned down a site question. */
   onProfile(callback: (profile: ProfileView) => void): void;
   listSites(): Promise<SiteInfo[]>;

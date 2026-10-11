@@ -9,6 +9,7 @@ const api: Api = {
   deleteProfile: (id) => ipcRenderer.invoke("profiles:delete", id),
   getProfile: () => ipcRenderer.invoke("profile:get"),
   saveProfile: (input) => ipcRenderer.invoke("profile:save", input),
+  revealSecret: (field) => ipcRenderer.invoke("profile:reveal", field),
   onProfile: (callback) => {
     ipcRenderer.on("profile:update", (_event, profile: ProfileView) => callback(profile));
   },
