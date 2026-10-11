@@ -1032,6 +1032,24 @@ app.whenReady().then(async () => {
       { mo: String(Number(m)), dd: d, yy: y, invalid: false });
   });
 
+  await check("fills a month and day box that drop a leading zero as it is typed (Nike)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`
+      <h1>Create an account</h1>
+      <form id="f" action="javascript:void(0)">
+        <label for="em">Email address</label><input id="em" name="email" type="email" required>
+        <label for="mo">Birth month</label><input id="mo" name="month" inputmode="numeric" maxlength="2" required>
+        <label for="dd">Birth day</label><input id="dd" name="day" inputmode="numeric" maxlength="2" required>
+        <label for="yy">Birth year</label><input id="yy" name="year" inputmode="numeric" maxlength="4" required>
+        <button id="create">Create Account</button>
+      </form>
+      <script>for (const p of [mo, dd]) p.addEventListener("input", () => { p.value = p.value.replace(/^0+(?=\\d)/, ""); });</script>`));
+    const reasons: string[] = [];
+    const profile = { ...signupProfile, dateOfBirth: "1990-01-05" };
+    assert.equal(await fillSteps({ ...ctx, profile, handOff: async (reason: string) => void reasons.push(reason) }, SIGNUP_RULES), "final-step");
+    assert.deepEqual(reasons, []);
+    assert.deepEqual(await cdp.evaluate("({ mo: mo.value, dd: dd.value, yy: yy.value })"), { mo: "1", dd: "5", yy: "1990" });
+  });
+
   await check("a sign-up unticks optional marketing boxes the site ticks, and keeps required and other boxes", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`
       <h1>Create an account</h1>
