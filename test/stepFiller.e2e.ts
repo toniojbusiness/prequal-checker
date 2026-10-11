@@ -1032,7 +1032,7 @@ app.whenReady().then(async () => {
       { mo: String(Number(m)), dd: d, yy: y, invalid: false });
   });
 
-  await check("fills a month and day box that drop a leading zero as it is typed (Nike)", async () => {
+  await check("fills a month and day box that drop a leading zero as it is typed, the day flagged until the year is in (Nike)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`
       <h1>Create an account</h1>
       <form id="f" action="javascript:void(0)">
@@ -1042,7 +1042,10 @@ app.whenReady().then(async () => {
         <label for="yy">Birth year</label><input id="yy" name="year" inputmode="numeric" maxlength="4" required>
         <button id="create">Create Account</button>
       </form>
-      <script>for (const p of [mo, dd]) p.addEventListener("input", () => { p.value = p.value.replace(/^0+(?=\\d)/, ""); });</script>`));
+      <script>for (const p of [mo, dd]) p.addEventListener("input", () => { p.value = p.value.replace(/^0+(?=\\d)/, ""); });
+        // The day is flagged until the year is in.
+        dd.addEventListener("blur", () => dd.setAttribute("aria-invalid", String(!yy.value)));
+        yy.addEventListener("input", () => dd.setAttribute("aria-invalid", "false"));</script>`));
     const reasons: string[] = [];
     const profile = { ...signupProfile, dateOfBirth: "1990-01-05" };
     assert.equal(await fillSteps({ ...ctx, profile, handOff: async (reason: string) => void reasons.push(reason) }, SIGNUP_RULES), "final-step");

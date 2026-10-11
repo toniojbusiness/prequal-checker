@@ -818,8 +818,10 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
         if (flaggedEmpty && (password ? shown === answer.text : alreadyFilled(shown, answer.text))) return true;
       }
       // A two-place box can drop a month's or day's leading zero as it is typed (Nike's Month and
-      // Day show "5" for "05"): the same number, so filled, unless the site flags it.
-      if (/^0[1-9]$/.test(answer.text) && maxLength === 2 && shown === answer.text.slice(1) && !(await siteFlagsInvalid(cdp, field.pqId))) return true;
+      // Day show "5" for "05"): the same number, so filled, unless the site flags it. A day or
+      // month box can stay flagged until the whole date is in (Nike's Day, until its Year).
+      if (/^0[1-9]$/.test(answer.text) && maxLength === 2 && shown === answer.text.slice(1)
+        && (/\b(day|month)\b/i.test(field.label) || !(await siteFlagsInvalid(cdp, field.pqId)))) return true;
       const attrs = await cdp.evaluate<string>(`(el => ["type", "inputmode", "maxlength", "pattern", "placeholder"].map(a => el.getAttribute(a) && a + "=" + el.getAttribute(a)).filter(Boolean).join(" "))(${query(sel(field.pqId))})`);
       // Nothing at all about a password: even its shape gives away its length and symbols.
       if (field.inputType === "password" || password) {
