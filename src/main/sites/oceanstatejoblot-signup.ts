@@ -1,3 +1,4 @@
+import { withPasswordRule } from "../adapters/kit/password";
 import { check, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
@@ -22,6 +23,9 @@ export default {
   async fill(ctx) {
     await ctx.cdp.waitFor('form#mz-insider-signupform input#passwordSignup', 30_000);
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, questions: QUESTIONS, form: 'form#mz-insider-signupform', maxSteps: 2 });
+    // "At least 8 characters and include at least 1 number, 1 upper case letter and 1 lower case
+    // letter"; it turned a password with special characters down as "does not comply with the password policy".
+    const run = withPasswordRule(ctx, /^(?=.*\d)(?=.*[a-z])(?=.*[A-Z])[A-Za-z0-9]{8,}$/, "Ocean State Job Lot takes only passwords of 8 or more letters and digits, with a digit, a capital and a small letter");
+    return fillSteps(run, { next: /(?!)/, submit: /^create account$/i, signUp: true, questions: QUESTIONS, form: 'form#mz-insider-signupform', maxSteps: 2 });
   },
 } satisfies SignupAdapter;

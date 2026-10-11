@@ -1,9 +1,13 @@
-import { choice, stateName, type SiteQuestion } from "../adapters/questions";
+import { choice, stateName, text, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
-/** Its state list has no label, only "Select State" as its first option. */
+/**
+ * Its state list has no label, only "Select State" as its first option. Its "House Number & Street
+ * Name" box is typed as plain text: picking from the street suggestions left it empty.
+ */
 const QUESTIONS: SiteQuestion[] = [
+  { id: "addressLine1", ask: [/^house number & street name\b/], controls: ["text"], answer: (p) => text(p.addressLine1.split(",")[0]!.trim()) },
   { id: "state", ask: [/templates\[4\]\.value/], controls: ["select"], answer: (p) => choice(new RegExp(`^${stateName(p.state)}$`, "i")) },
 ];
 
