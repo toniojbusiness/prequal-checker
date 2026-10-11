@@ -56,8 +56,11 @@ export async function declineCookies(cdp: Cdp, banner: CookieBanner = {}): Promi
     // otherwise than CONFIRM (WeatherTech's, on a first visit), so it is answered through
     // OneTrust's own ids.
     if (!own && (await cdp.evaluate<boolean>(shown("#onetrust-banner-sdk")))) return declineOneTrust(cdp, Math.max(0, deadline - Date.now()));
-    // And an Osano one through Osano's class names (Holland America's now).
-    if (!own && (await cdp.evaluate<boolean>(shown(".osano-cm-dialog .osano-cm-manage")))) return declineOsano(cdp, Math.max(0, deadline - Date.now()));
+    // And an Osano one through Osano's class names (Holland America's now), from as soon as it is
+    // drawn: it fades in, still "hidden" to the eye while its buttons can already be found.
+    if (!own && (await cdp.evaluate<boolean>(`!!document.querySelector(".osano-cm-dialog:not(.osano-cm-dialog--hidden) .osano-cm-manage")`))) {
+      return declineOsano(cdp, Math.max(5000, deadline - Date.now()));
+    }
     const buttons = (await scanPage(cdp)).buttons.filter((b) => !b.disabled);
     // Holland America's page carries the banner twice, one copy under the other: each is
     // answered in turn, the one on top first.

@@ -1916,7 +1916,9 @@ app.whenReady().then(async () => {
   });
 
   await check("answers an Osano banner by its class names, whatever its buttons read (Holland America)", async () => {
-    await cdp.goto("data:text/html," + encodeURIComponent(`<div class="osano-cm-dialog">We use cookies <button class="osano-cm-accept-all">Accept All</button> <button class="osano-cm-manage" onclick="drawer.hidden = false">Manage Preferences</button></div>
+    // Its dialog fades in: "hidden" to the eye a moment while its buttons are already there.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<div class="osano-cm-dialog" style="visibility:hidden">We use cookies <button class="osano-cm-accept-all">Accept All</button> <button class="osano-cm-manage" onclick="drawer.hidden = false">Manage Preferences</button></div>
+      <script>setTimeout(() => { document.querySelector(".osano-cm-dialog").style.visibility = "visible"; }, 600);</script>
       <div id="drawer" hidden><input type="checkbox" class="osano-cm-toggle__input" id="mk" checked><label for="mk">Marketing</label>
       <button class="osano-cm-save" onclick="window.saved = mk.checked ? 'on' : 'off'">Save</button></div>`));
     await declineCookies(cdp);
