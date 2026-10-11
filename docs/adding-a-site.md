@@ -396,7 +396,10 @@ in the dump, so a field only they answer shows as going to the user.
    `npm run test:sites` take it too.
 
    The log's first line, `ISOLATED <dir>`, names the folder with that run's page shapes (labels
-   only, values redacted). `--isolated --dump-site <id>` saves the start page's fields.
+   only, values redacted). `--isolated --dump-site <id>` saves the start page's fields. The rest
+   of the folder (the profile copy, the browser storage) goes when the run ends, and the next
+   run's start removes any such folder a day old that no running app holds: copy out what you
+   want to keep.
    `npm run test:sites -- <ids>` runs several sites, four at a time, and writes a report to
    `test-results/sites-<time>.md`, with each site's whole log in `test-results/sites-<time>/`. A
    run that ended on a hand-off (a bot check, a field to fill) is reported as `needs-user`, with

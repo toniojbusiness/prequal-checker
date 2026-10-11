@@ -1,6 +1,6 @@
 import { started } from "./startup";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, session, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
@@ -16,7 +16,8 @@ import { copyGmailClient, countMessagesFrom, gmailReader, gmailSigningIn, gmailS
 import { isDone, SiteLedger } from "./ledger";
 import { pageAddress, watchReplies } from "./siteReplies";
 import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
-import { addProfile, COPIED, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesView, profileStore, renameProfile, switchProfile, type Vault } from "./profiles";
+import { endRunFolder, makeRunFolder, sweepRunFolders } from "./isolated";
+import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesView, profileStore, renameProfile, switchProfile, type Vault } from "./profiles";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { rememberBounds, savedBounds } from "./window";
 
@@ -130,23 +131,29 @@ function requireEncryption(): void {
   if (!safeStorage.isEncryptionAvailable()) throw new Error("OS encryption is unavailable, refusing to store or read profiles");
 }
 
+// The temp folders of runs that ended without emptying them (isolated.ts), a day old and held by
+// no process: parallel test runs once left thousands, which filled the disk.
+sweepRunFolders(app.getPath("temp"));
+
 // Snapshot mode must never see or overwrite the real profile.
 if (process.argv.includes("--snapshot")) {
-  app.setPath("userData", path.join(app.getPath("temp"), `prequal-snapshot-${process.pid}`));
+  const dir = makeRunFolder(app.getPath("temp"), "prequal-snapshot-");
+  app.setPath("userData", dir);
+  process.on("exit", () => endRunFolder(dir, true, true));
 }
 
 // `--isolated` (with --test-run or --dump-site): fresh browser storage and a copy of the saved
 // profiles (the active one, or --profile's, is used), so several test runs can go at once without
-// sharing cookies or sessions. The copy is removed on quit; page shapes stay in the printed folder.
+// sharing cookies or sessions. All of it goes when the run ends, but the page shapes, explore
+// dumps and site dumps in the printed folder (isolated.ts), which a later run's start removes
+// once they are a day old.
 if (process.argv.includes("--isolated")) {
   const real = app.getPath("userData");
-  const dir = mkdtempSync(path.join(app.getPath("temp"), "prequal-isolated-"));
+  const dir = makeRunFolder(app.getPath("temp"), "prequal-isolated-");
   copyProfiles(real, dir);
   app.setPath("userData", dir);
   // On every way out, app.exit() included, which skips will-quit.
-  process.on("exit", () => {
-    for (const name of COPIED) rmSync(path.join(dir, name), { recursive: true, force: true });
-  });
+  process.on("exit", () => endRunFolder(dir, false, true));
   console.log(`ISOLATED ${dir}`);
 }
 

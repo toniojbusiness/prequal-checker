@@ -327,6 +327,3 @@ export function copyProfiles(from: string, to: string): void {
     copyFileSync(profile, path.join(to, DIR, id, "profile.bin"));
   }
 }
-
-/** What copyProfiles, and the app's start in that userData, put there: for removing it again. */
-export const COPIED = ["profile.bin", INDEX, DIR, BACKUP];
