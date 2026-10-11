@@ -1,6 +1,6 @@
 import { declineCookies } from "../../adapters/kit/cookieBanner";
 import { clickLink } from "../../adapters/kit/links";
-import type { SiteQuestion } from "../../adapters/questions";
+import { check, type SiteQuestion } from "../../adapters/questions";
 import { clickButton, fillSteps, waitForSettledPage, type FillOutcome } from "../../adapters/stepFiller";
 import type { AdapterContext, SignupAdapter } from "../../adapters/types";
 
@@ -21,6 +21,18 @@ const EXISTS = /\b(already (in use|registered|exists?)|account (with (this|that)
 /** The messages a store shows on its form once sent: SFRA's invalid-feedback and alerts, SiteGenesis' error boxes. */
 const ERRORS = (form: string) => `[...document.querySelectorAll(${JSON.stringify(`${form} .invalid-feedback, ${form} .error-message, ${form} .alert-danger, ${form} [role="alert"], .error-form, .alert-danger`)})]
   .filter(el => el.getClientRects().length > 0).map(el => el.innerText.trim().replace(/\\s+/g, " ")).filter(Boolean).join(" ")`;
+
+/**
+ * A store's box that keeps the email off its marketing when ticked, worded as an opt-out (Chloé's
+ * and Montblanc's "I do not wish to receive marketing information about your products"): ticked, as
+ * a sign-up never opts in to marketing.
+ */
+export const TICK_MARKETING_OPT_OUT: SiteQuestion = {
+  id: "marketingOptOut",
+  ask: [/\bi do not wish to receive marketing\b/, /\bprefer not to receive mail from\b/],
+  controls: ["checkbox"],
+  answer: () => check(),
+};
 
 export interface SfccStore {
   /** The create button, where it doesn't read as SUBMIT does. */
