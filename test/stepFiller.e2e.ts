@@ -1915,6 +1915,14 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.saved"), "off");
   });
 
+  await check("answers an Osano banner by its class names, whatever its buttons read (Holland America)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<div class="osano-cm-dialog">We use cookies <button class="osano-cm-accept-all">Accept All</button> <button class="osano-cm-manage" onclick="drawer.hidden = false">Manage Preferences</button></div>
+      <div id="drawer" hidden><input type="checkbox" class="osano-cm-toggle__input" id="mk" checked><label for="mk">Marketing</label>
+      <button class="osano-cm-save" onclick="window.saved = mk.checked ? 'on' : 'off'">Save</button></div>`));
+    await declineCookies(cdp);
+    assert.equal(await cdp.evaluate("window.saved"), "off");
+  });
+
   await check("types a phone number's bare digits into a roomy box that refuses separators (JetBlue, Caesars)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<label for="ph">Phone Number</label><input id="ph" type="tel" maxlength="20" name="phone">
       <button>Submit</button>
