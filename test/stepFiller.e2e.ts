@@ -25,6 +25,8 @@ import type { Profile } from "../src/shared/types";
 import { Cdp } from "../src/main/cdp";
 import { watchReplies } from "../src/main/siteReplies";
 import { shopifyAccountsSignup } from "../src/main/sites/families/shopify-accounts";
+import { magentoSignup } from "../src/main/sites/families/magento";
+import { sfccSignup } from "../src/main/sites/families/sfcc";
 import garnetHill from "../src/main/sites/garnethill-signup";
 import { testProfile } from "./profile";
 
@@ -1770,6 +1772,183 @@ app.whenReady().then(async () => {
       shopWin.destroy();
       shopSession.protocol.unhandle("https");
     }
+  });
+
+  /**
+   * A Magento store at www.mage.test, as Luma draws it: the create form posting to createpost, and
+   * the footer's newsletter form. `known` emails are sent back to the form with Magento's message,
+   * drawn a moment after the page loads as Hyvä draws it; `signedIn` sends the create page on to
+   * the account. What was posted is kept in `posted`.
+   */
+  const magentoStore = (opts: { known?: boolean; signedIn?: boolean; captcha?: boolean } = {}) => {
+    const posted: Record<string, string>[] = [];
+    let refused = false;
+    const message = opts.captcha ? "Incorrect CAPTCHA" : "There is already an account with this email address. If you are sure that it is your email address, click here to get your password and access your account.";
+    const create = () => `<h1>Create New Customer Account</h1><div class="messages" id="msgs"></div>
+      <form class="form create account form-create-account" action="https://www.mage.test/customer/account/createpost/" method="post" id="form-validate">
+        <label for="firstname">First Name</label><input id="firstname" name="firstname" required>
+        <label for="lastname">Last Name</label><input id="lastname" name="lastname" required>
+        <label><input type="checkbox" name="is_subscribed" value="1" checked> Sign Up for Newsletter</label>
+        <label><input type="checkbox" name="assistance_allowed_checkbox" value="1"> Allow remote shopping assistance</label>
+        <label for="email_address">Email</label><input type="email" id="email_address" name="email" required>
+        <label for="password">Password</label><input type="password" id="password" name="password" required autocomplete="off">
+        <label for="password-confirmation">Confirm Password</label><input type="password" id="password-confirmation" name="password_confirmation" required autocomplete="off">
+        ${refused && opts.captcha ? `<label for="captcha_user_create">Please type the letters and numbers below</label><input id="captcha_user_create" name="captcha[user_create]" required><img alt="captcha">` : ""}
+        <button type="submit" class="action submit primary" title="Create an Account"><span>Create an Account</span></button>
+      </form>
+      <footer><form action="https://www.mage.test/newsletter/subscriber/new/" method="post"><label for="nl">Sign Up for Our Newsletter:</label><input id="nl" type="email" name="email"><button>Subscribe</button></form></footer>
+      ${refused ? `<script>setTimeout(() => { msgs.innerHTML = '<div role="alert" class="message-error error message"><div>${message}</div></div>'; }, 1500);</script>` : ""}`;
+    const handle = async (request: Request) => {
+      const url = new URL(request.url);
+      if (url.pathname === "/customer/account/create/" && opts.signedIn) return Response.redirect("https://www.mage.test/customer/account/", 302);
+      if (url.pathname === "/customer/account/createpost/") {
+        posted.push(Object.fromEntries(new URLSearchParams(await request.text())));
+        refused = !!(opts.known || opts.captcha);
+        return Response.redirect(`https://www.mage.test/customer/account/${refused ? "create/" : ""}`, 302);
+      }
+      const page = url.pathname === "/customer/account/create/" ? create()
+        : url.pathname === "/customer/account/" ? `<h1>My Account</h1><p>Thank you for registering with Main Website Store.</p><a href="/customer/account/logout/">Sign Out</a>` : "";
+      return new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } });
+    };
+    return { posted, handle };
+  };
+
+  /** Runs a family's adapter in a window of its own whose https requests `handle` answers, with Gmail and the user standing by. */
+  const inStore = async (partition: string, host: string, handle: (request: Request) => Promise<Response>, body: (cdp: Cdp, run: AdapterContext, reasons: string[]) => Promise<void>) => {
+    const storeSession = session.fromPartition(partition);
+    storeSession.protocol.handle("https", handle);
+    const storeWin = new BrowserWindow({ show: false, width: 1000, height: 900, webPreferences: { sandbox: true, contextIsolation: true, session: storeSession } });
+    try {
+      const storeCdp = new Cdp(storeWin.webContents, new AbortController().signal, (url) => new URL(url).hostname.endsWith(host));
+      storeCdp.attach();
+      const reasons: string[] = [];
+      const run: AdapterContext = { ...ctx, cdp: storeCdp, profile: signupProfile, allowSubmit: true, handOff: async (reason) => { reasons.push(reason); throw new Error(`handed off: ${reason}`); } };
+      await body(storeCdp, run, reasons);
+      storeCdp.detach();
+    } finally {
+      storeWin.destroy();
+      storeSession.protocol.unhandle("https");
+    }
+  };
+
+  await check("a Magento store's sign-up fills its create form, unticks its newsletter, and ends on the account page (Magento family)", async () => {
+    const store = magentoStore();
+    await inStore("magento-new-e2e", "mage.test", store.handle, async (storeCdp, run, reasons) => {
+      const adapter = magentoSignup("mage-signup", "Example Magento", "https://www.mage.test/customer/account/create/");
+      assert.deepEqual(adapter.allowedDomains, ["mage.test"]);
+      await storeCdp.goto(adapter.startUrl);
+      assert.equal(await adapter.fill(run), "submitted");
+      assert.deepEqual(reasons, []);
+      assert.equal(await storeCdp.evaluate("location.pathname"), "/customer/account/");
+      assert.equal(store.posted.length, 1);
+      const sent = store.posted[0]!;
+      assert.deepEqual([sent.firstname, sent.email, sent.password, sent.password_confirmation, sent.is_subscribed, sent.assistance_allowed_checkbox],
+        ["Zelinda", "test@example.com", "correct horse battery", "correct horse battery", undefined, undefined]);
+    });
+  });
+
+  await check("a Magento store's sign-up is an existing account when the store sends the form back saying the email has one (Magento family)", async () => {
+    const store = magentoStore({ known: true });
+    await inStore("magento-known-e2e", "mage.test", store.handle, async (storeCdp, run, reasons) => {
+      const adapter = magentoSignup("mage-signup", "Example Magento", "https://www.mage.test/customer/account/create/");
+      await storeCdp.goto(adapter.startUrl);
+      assert.equal(await adapter.fill(run), "existing-account");
+      assert.deepEqual(reasons, []);
+      assert.equal(store.posted.length, 1);
+    });
+  });
+
+  await check("a Magento store's sign-up hands the user a form the store sends back with its CAPTCHA box now drawn, not calling it created (Magento family)", async () => {
+    // Magento draws its own CAPTCHA box after failed tries: the page is no longer the one sent,
+    // so fillSteps alone takes the account as created.
+    const plain = magentoStore({ captcha: true });
+    await inStore("magento-captcha-plain-e2e", "mage.test", plain.handle, async (storeCdp, run) => {
+      await storeCdp.goto("https://www.mage.test/customer/account/create/");
+      assert.equal(await fillSteps(run, { next: /(?!)/, submit: /^create (an )?account$/i, signUp: true, form: 'form[action*="/account/createpost"]', maxSteps: 2 }), "submitted");
+    });
+    const store = magentoStore({ captcha: true });
+    await inStore("magento-captcha-e2e", "mage.test", store.handle, async (storeCdp, run, reasons) => {
+      const adapter = magentoSignup("mage-signup", "Example Magento", "https://www.mage.test/customer/account/create/");
+      await storeCdp.goto(adapter.startUrl);
+      await assert.rejects(adapter.fill(run), /handed off/);
+      assert.deepEqual(reasons, [`The site hasn't created the account yet. It says: "Incorrect CAPTCHA" Fix anything it highlighted and create the account in the panel yourself, then click Continue in the sidebar.`]);
+    });
+  });
+
+  await check("a Magento store's sign-up in a browser signed in to the store is an existing account, filling nothing (Magento family)", async () => {
+    const store = magentoStore({ signedIn: true });
+    await inStore("magento-signed-in-e2e", "mage.test", store.handle, async (storeCdp, run, reasons) => {
+      const adapter = magentoSignup("mage-signup", "Example Magento", "https://www.mage.test/customer/account/create/");
+      await storeCdp.goto(adapter.startUrl);
+      assert.equal(await adapter.fill(run), "existing-account");
+      assert.deepEqual([reasons, store.posted], [[], []]);
+    });
+  });
+
+  /**
+   * A Salesforce Commerce Cloud store at www.sfcc.test, as the Storefront Reference Architecture
+   * draws its login page: a sign-in form, and a "Create Account" tab showing the create form,
+   * which its script sends. `known` emails get SFRA's error under the email box, which leaves the
+   * form's page as it was; other emails go on to the account page. What was sent is kept in `sent`.
+   */
+  const sfccStore = (opts: { known?: boolean } = {}) => {
+    const sent: Record<string, string>[] = [];
+    const login = `<ul class="nav nav-tabs"><li><a class="nav-link login" href="#login">Login</a></li><li><a class="nav-link register" href="#register" onclick="event.preventDefault(); login.hidden = true; register.hidden = false">Create Account</a></li></ul>
+      <div id="login"><form class="login" name="login-form" onsubmit="return false"><label for="le">Email</label><input id="le" name="loginEmail" type="email" required>
+        <label for="lp">Password</label><input id="lp" name="loginPassword" type="password" autocomplete="current-password" required><button type="submit">Login</button></form></div>
+      <div id="register" hidden><form class="registration" name="dwfrm_profile" id="reg" novalidate>
+        <label for="fn">First Name</label><input id="fn" name="dwfrm_profile_customer_firstname" required>
+        <label for="ln">Last Name</label><input id="ln" name="dwfrm_profile_customer_lastname" required>
+        <label for="em">Email</label><input id="em" name="dwfrm_profile_customer_email" type="email" required aria-describedby="emErr"><div class="invalid-feedback" id="emErr"></div>
+        <label for="em2">Confirm Email</label><input id="em2" name="dwfrm_profile_customer_emailconfirm" type="email" required>
+        <label for="pw">Password</label><input id="pw" name="dwfrm_profile_login_password" type="password" required autocomplete="new-password">
+        <label for="pw2">Confirm Password</label><input id="pw2" name="dwfrm_profile_login_passwordconfirm" type="password" required autocomplete="new-password">
+        <label><input type="checkbox" name="dwfrm_profile_customer_addtoemaillist" checked> Add me to the email list</label>
+        <button type="submit">Create Account</button></form></div>
+      <script>reg.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const reply = await (await fetch("https://www.sfcc.test/Account-SubmitRegistration", { method: "POST", body: new URLSearchParams(new FormData(reg)) })).json();
+        if (reply.success) location.href = reply.redirectUrl;
+        else { emErr.textContent = reply.error; em.classList.add("is-invalid"); em.setAttribute("aria-invalid", "true"); }
+      });</script>`;
+    const handle = async (request: Request) => {
+      const url = new URL(request.url);
+      if (url.pathname === "/Account-SubmitRegistration") {
+        sent.push(Object.fromEntries(new URLSearchParams(await request.text())));
+        const reply = opts.known ? { success: false, error: "This email address is already in use." } : { success: true, redirectUrl: "https://www.sfcc.test/account" };
+        return new Response(JSON.stringify(reply), { headers: { "content-type": "application/json" } });
+      }
+      const page = url.pathname === "/login" ? login : url.pathname === "/account" ? `<h1>My Account</h1><a href="/logout">Logout</a>` : "";
+      return new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } });
+    };
+    return { sent, handle };
+  };
+
+  await check("an SFCC store's sign-up opens its register tab, fills the create form but not the sign-in one, and ends on the account page (SFCC family)", async () => {
+    const store = sfccStore();
+    await inStore("sfcc-new-e2e", "sfcc.test", store.handle, async (storeCdp, run, reasons) => {
+      const adapter = sfccSignup("sfcc-signup", "Example SFCC", "https://www.sfcc.test/login", { tab: { link: /^create account$/i } });
+      assert.deepEqual(adapter.allowedDomains, ["sfcc.test"]);
+      await storeCdp.goto(adapter.startUrl);
+      assert.equal(await adapter.fill(run), "submitted");
+      assert.deepEqual(reasons, []);
+      assert.equal(await storeCdp.evaluate("location.pathname"), "/account");
+      assert.equal(store.sent.length, 1);
+      const sent = store.sent[0]!;
+      assert.deepEqual([sent.dwfrm_profile_customer_firstname, sent.dwfrm_profile_customer_email, sent.dwfrm_profile_customer_emailconfirm, sent.dwfrm_profile_login_password, sent.dwfrm_profile_customer_addtoemaillist],
+        ["Zelinda", "test@example.com", "test@example.com", "correct horse battery", undefined]);
+    });
+  });
+
+  await check("an SFCC store's sign-up is an existing account when the store's reply says the email is in use (SFCC family)", async () => {
+    const store = sfccStore({ known: true });
+    await inStore("sfcc-known-e2e", "sfcc.test", store.handle, async (storeCdp, run, reasons) => {
+      const adapter = sfccSignup("sfcc-signup", "Example SFCC", "https://www.sfcc.test/login", { tab: { link: /^create account$/i } });
+      await storeCdp.goto(adapter.startUrl);
+      assert.equal(await adapter.fill(run), "existing-account");
+      assert.deepEqual(reasons, []);
+      assert.equal(store.sent.length, 1);
+    });
   });
 
   await check("answers a card-kind question with no preference, or Building credit where the site offers no such choice (Bank of America)", async () => {
