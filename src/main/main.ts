@@ -8,7 +8,8 @@ import { adapters, findAdapter, isAllowedUrl, sitePlatform } from "./adapters";
 import { followEmailedLink, LINK_OPENED } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
-import type { Adapter, AdapterContext, SubmitReport } from "./adapters/types";
+import type { Adapter, AdapterContext, EmailReader, SubmitReport } from "./adapters/types";
+import { CodeQuotas, quotaFile, type CodeResult, type QuotaState } from "./codeQuota";
 import { Cdp, DEEP } from "./cdp";
 import { explore, parseSteps, type ExplorePage } from "./explore";
 import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
@@ -141,6 +142,12 @@ if (process.argv.includes("--snapshot")) {
   app.setPath("userData", dir);
   process.on("exit", () => endRunFolder(dir, true, true));
 }
+
+/**
+ * The emailed codes runs asked each platform for, per address (codeQuota.ts). Kept in the real
+ * userData even for an --isolated run, whose sites ask the same platforms for codes.
+ */
+const quotas = new CodeQuotas(((userData) => () => quotaFile(userData))(app.getPath("userData")));
 
 // `--isolated` (with --test-run or --dump-site): fresh browser storage and a copy of the saved
 // profiles (the active one, or --profile's, is used), so several test runs can go at once without
@@ -334,7 +341,10 @@ function yoloGoing(): boolean {
 async function startRun(siteId: string): Promise<void> {
   if (activeRun || yoloGoing()) throw new Error("A site is already running");
   const adapter = findAdapter(siteId);
-  void runSite(adapter, await profileForRun(), "single");
+  const profile = await profileForRun();
+  // Run as asked, but said: its code may not come.
+  const quota = quotaFor(adapter, profile.email);
+  void runSite(adapter, profile, "single", quota.open ? undefined : `${quota.reason.replace(/, so its sites wait until [^.]*\.$/, ".")} Its code may not come.`);
 }
 
 /**
@@ -472,7 +482,7 @@ function notifyNeedsYou(adapter: Adapter, reason: string): void {
  * which parks it; in "pass" mode a prequalification also waits on its final step or results for
  * them to look at it, before the next site replaces it. Returns how the run leaves the site.
  */
-async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promise<Settled> {
+async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warning?: string): Promise<Settled> {
   const siteId = adapter.id;
   const park = mode === "park";
   const startedAt = new Date().toISOString();
@@ -492,6 +502,11 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
   let password: PasswordVariant | null = null;
   /** What a YOLO run did on a prequalification's final step (ctx.prequalSubmit). */
   let prequal: SubmitReport | undefined;
+  /** The emailed code the run asked the site for, when, and how it went (codeQuota.ts). */
+  let code: { at: number; result: CodeResult } | undefined;
+  const codeAsked = (result: CodeResult, replace = false) => {
+    if (!code || replace) code = { at: code?.at ?? Date.now(), result };
+  };
   const status = (state: RunState, message: string) => {
     result = { state, message };
     sendStatus(siteId, state, message);
@@ -529,11 +544,13 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
     },
     log: (message) => status("running", message),
     // Never in a test run or test YOLO run: a code typed there would create the account.
-    email: adapter.emailed && !trial ? gmailReader(adapter, { signal, startedAt: Date.now(), log: (message) => status("running", message) }) : undefined,
+    email: adapter.emailed && !trial ? watchedReader(gmailReader(adapter, { signal, startedAt: Date.now(), log: (message) => status("running", message) }), codeAsked) : undefined,
     handOff: async (reason) => {
       // A run stopped meanwhile would never resume.
       signal.throwIfAborted();
       if (needOf(reason) === "bot-check" && (!arrived || PAGE_WALL.test(reason))) wall = "showed a bot check";
+      // The site's code step: the code was asked for, whoever enters it.
+      if (needOf(reason) === "code") codeAsked("unknown");
       if (park) parkAt(reason);
       status("needs-user", reason);
       if (testRun) throw new Error(`Needs you: ${reason}`);
@@ -578,6 +595,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
     cdp.attach();
     replies = watchReplies(site.webContents);
     ctx.replies = (at) => replies!.since(at);
+    if (warning) status("running", warning);
     status("running", `Opening ${adapter.name}`);
     await cdp.goto(adapter.startUrl);
     await handOffIfBlocked(ctx);
@@ -630,8 +648,41 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode): Promi
     activeRun = null;
   }
   if (password) result.password = password;
+  if (code) recordCode(adapter, profile, code);
   const settled = recordOutcome(adapter, profile, result, mode, startedAt);
   return { ...settled, ...(wall && result.state !== "cancelled" ? { wall } : {}) };
+}
+
+/**
+ * The run's email reader, telling `asked` when it is asked for a code, then how that went: the
+ * code read from Gmail, Gmail read and no code come, or neither known (Gmail not connected, or
+ * the user typed the code in first).
+ */
+function watchedReader(reader: EmailReader | undefined, asked: (result: CodeResult, replace?: boolean) => void): EmailReader | undefined {
+  if (reader?.kind !== "code") return reader;
+  const read = reader.read.bind(reader);
+  reader.read = async (stop) => {
+    asked("unknown");
+    const got = await read(stop);
+    asked("found" in got ? "received" : /^No email from /.test(got.missing) ? "missing" : "unknown", true);
+    return got;
+  };
+  return reader;
+}
+
+/** Saves the code a run asked its site's platform for (codeQuota.ts), and says what limit it learned. */
+function recordCode(adapter: Adapter, profile: Profile, code: { at: number; result: CodeResult }): void {
+  const platform = sitePlatform(adapter);
+  const learned = quotas.record(platform, profile.email, { at: code.at, site: adapter.id, result: code.result });
+  if (!learned) return;
+  const message = `${platform.name} stopped sending codes after ${learned.codes} to this address, so runs now ask it for at most ${learned.codes} an hour per address.`;
+  sendStatus(adapter.id, "running", message);
+  if (cliYoloIds || trial) console.log(`QUOTA ${platform.id}: ${message}`);
+}
+
+/** Whether the site's platform will send `email` a code now (codeQuota.ts). */
+function quotaFor(adapter: Adapter, email: string): QuotaState {
+  return quotas.state(sitePlatform(adapter), email);
 }
 
 /** Shows the sidebar the saved profile as a run changed it: its site questions. */
@@ -841,8 +892,9 @@ async function yoloQueue(kind: SiteInfo["kind"], includeDone: boolean): Promise<
 }
 
 async function planYolo(kind: SiteInfo["kind"]): Promise<YoloPlan> {
-  const count = (await yoloQueue(kind, false)).length;
-  return { kind, count, done: yoloSites(kind).length - count, test: trial };
+  const queue = await yoloQueue(kind, false);
+  const waiting = codesWaiting(queue, await runEmail());
+  return { kind, count: queue.length, done: yoloSites(kind).length - queue.length, test: trial, ...(waiting.length ? { waiting } : {}) };
 }
 
 /** Validates up front, like startRun; the queue then runs on, reported as yolo:status events. */
@@ -878,6 +930,7 @@ async function resumeYolo(kind: SiteInfo["kind"], count: number): Promise<void> 
     Object.assign(entry, { state: "queued", reason: "" });
     delete entry.startedAt;
     delete entry.endedAt;
+    delete entry.deferred;
   }
   delete run.endedAt;
   delete run.interrupted;
@@ -964,15 +1017,77 @@ async function waitAfterWall(run: YoloRun, name: string, wall: string, walls: nu
   publishYolo(run);
 }
 
+/** The address a run fills in: the saved profile's, or --test-email's in a test run that has one. */
+async function runEmail(): Promise<string> {
+  return testEmail ?? (await loadProfile())?.email ?? "";
+}
+
+/**
+ * The run's next queued site, in order, whose platform will send the address a code now
+ * (codeQuota.ts); those it passes over are marked as waiting, with why. While every site left
+ * waits, the queue waits for the first platform to send codes again (waitForCodes), then looks
+ * again. Null once none is left, or Stop is clicked.
+ */
+async function nextYoloSite(run: YoloRun): Promise<YoloSite | null> {
+  for (;;) {
+    const queued = run.sites.filter((s) => s.state === "queued");
+    if (!queued.length || run.stopping) return null;
+    const email = await runEmail();
+    let soonest: { until: number; reason: string } | null = null;
+    let changed = false;
+    for (const entry of queued) {
+      const adapter = adapters.find((a) => a.id === entry.id);
+      const quota = adapter ? quotaFor(adapter, email) : ({ open: true } as const);
+      if (quota.open) {
+        if (changed) publishYolo(run);
+        return entry;
+      }
+      const clock = new Date(quota.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+      const deferred = { until: new Date(quota.until).toISOString(), reason: `Waits for ${sitePlatform(adapter!).name} to send this address codes again, about ${clock}.` };
+      if (entry.deferred?.until !== deferred.until) changed = true;
+      entry.deferred = deferred;
+      if (!soonest || quota.until < soonest.until) soonest = quota;
+    }
+    await waitForCodes(run, soonest!, queued.length);
+  }
+}
+
+/**
+ * Waits, as every site left in the run is on a platform that won't send the address another
+ * code yet, until the first of them will (`soonest`). Shown on the run as `waiting`; only Stop
+ * ends it early, as asking sooner would spend a code the platform refuses.
+ */
+async function waitForCodes(run: YoloRun, soonest: { until: number; reason: string }, left: number): Promise<void> {
+  const ms = Math.max(1000, soonest.until - Date.now());
+  run.waiting = {
+    until: new Date(soonest.until).toISOString(),
+    reason: `${left === 1 ? "The site left waits" : `The ${left} sites left wait`} for codes: ${soonest.reason}`,
+    limit: true,
+  };
+  if (cliYoloIds) console.log(`YOLO waiting ${Math.round(ms / 1000)} s: ${run.waiting.reason}`);
+  publishYolo(run);
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    endYoloWait = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+  });
+  endYoloWait = null;
+  delete run.waiting;
+  publishYolo(run);
+}
+
 /**
  * Runs the run's queued sites one at a time, in order, until they end or Stop is clicked. A
  * site that meets a bot wall (Settled.wall) makes the queue wait before the next (waitAfterWall).
+ * A site whose platform won't send the address another code yet waits, and the next one runs in
+ * its place (nextYoloSite).
  */
 async function runYolo(run: YoloRun): Promise<void> {
   let walls = 0;
-  for (const [index, entry] of run.sites.entries()) {
-    if (entry.state !== "queued") continue;
-    if (run.stopping) break;
+  for (let entry = await nextYoloSite(run); entry; entry = await nextYoloSite(run)) {
+    delete entry.deferred;
     entry.state = "running";
     entry.startedAt = new Date().toISOString();
     publishYolo(run);
@@ -992,7 +1107,7 @@ async function runYolo(run: YoloRun): Promise<void> {
     if (cliYoloIds) console.log(`YOLO ${entry.id} ${entry.state}: ${entry.reason}${settled.wall ? ` (bot wall: ${settled.wall})` : ""}`);
     publishYolo(run);
     walls = settled.wall ? walls + 1 : 0;
-    const more = run.sites.slice(index + 1).some((s) => s.state === "queued");
+    const more = run.sites.some((s) => s.state === "queued");
     if (settled.wall && more && !run.stopping) await waitAfterWall(run, entry.name, settled.wall, walls);
     // A command-line run loads its sites no faster than one every --gap seconds.
     if (cliYoloIds && more && !run.stopping) await new Promise((resolve) => setTimeout(resolve, cliGapMs));
@@ -1006,6 +1121,20 @@ function stopYolo(): void {
   yolo.stopping = true;
   publishYolo(yolo);
   endYoloWait?.();
+}
+
+/** Of these sites, those whose platform won't send `email` another code yet, by platform: for a YOLO run's confirmation. */
+function codesWaiting(sites: Adapter[], email: string): NonNullable<YoloPlan["waiting"]> {
+  const byPlatform = new Map<string, { platform: string; count: number; until: string }>();
+  for (const adapter of sites) {
+    const quota = quotaFor(adapter, email);
+    if (quota.open) continue;
+    const platform = sitePlatform(adapter);
+    const entry = byPlatform.get(platform.id) ?? { platform: platform.name, count: 0, until: new Date(quota.until).toISOString() };
+    entry.count++;
+    byPlatform.set(platform.id, entry);
+  }
+  return [...byPlatform.values()];
 }
 
 // Profiles
@@ -1457,6 +1586,27 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await both("badges");
   await js(`document.getElementById("yolo-card").scrollIntoView({ block: "start" })`);
   await both("yolo-badges");
+  // A sign-up YOLO run waiting for Shopify to send codes again, its Shopify stores left for later.
+  const signups = adapters.filter((a) => a.kind === "signup");
+  const shopify = signups.filter((a) => sitePlatform(a).id === "shopify").slice(0, 3);
+  const others = signups.filter((a) => !sitePlatform(a).shared).slice(0, 2);
+  const until = new Date(now + 47 * 60_000).toISOString();
+  const clock = new Date(until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const reason = `Shopify sends one address about 5 codes per 65 min, and this one has had 5, so its sites wait until ${clock}.`;
+  const waitingRun: YoloRun = {
+    kind: "signup", test: false, startedAt: at(30), stopping: false,
+    waiting: { until, reason: `The 3 sites left wait for codes: ${reason}`, limit: true },
+    sites: [
+      ...others.map((a, i) => ({ id: a.id, name: a.name, state: "done" as const, reason: "Sign-up sent.", startedAt: at(30 - i * 3), endedAt: at(28 - i * 3) })),
+      ...shopify.map((a) => ({ id: a.id, name: a.name, state: "queued" as const, reason: "", deferred: { until, reason: `Waits for Shopify to send this address codes again, about ${clock}.` } })),
+    ],
+  };
+  // The prequalification run ends first: the card shows the run going on.
+  ui.send("yolo:status", { ...run, endedAt: at(0) });
+  ui.send("yolo:status", waitingRun);
+  await js(`document.getElementById("tab-signup").click(); document.getElementById("yolo-details").open = true; document.getElementById("yolo-card").scrollIntoView({ block: "start" })`);
+  await both("yolo-waiting-codes");
+  await js(`document.getElementById("yolo-details").open = false; document.getElementById("tab-prequal").click()`);
   // A sign-up's account made with another of the saved passwords, as the ledger has it.
   const signup = adapters.find((a) => a.kind === "signup")!;
   ui.send("ledger:update", signup.id, { state: "submitted", done: true, reason: "Sample account created", at: at(5), account: "created", password: "long-special" } satisfies SiteRecord);

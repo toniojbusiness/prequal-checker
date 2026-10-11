@@ -1,0 +1,103 @@
+// Pacing each platform's emailed codes per address: Shopify's known limit, the pause after a code
+// that never came, and the limit learned from one.
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { CodeQuotas, KNOWN_LIMITS, learnLimit, quotaFile, quotaState, type CodeRequest } from "../src/main/codeQuota";
+import type { Platform } from "../src/main/platforms";
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const T0 = Date.parse("2026-10-11T09:00:00Z");
+const shopify: Platform = { id: "shopify", name: "Shopify", shared: true };
+const acme: Platform = { id: "acme", name: "Acme", shared: true };
+const shopifyLimit = { ...KNOWN_LIMITS.shopify!, source: "known" as const };
+const asked = (minutes: number, result: CodeRequest["result"] = "received", site = "store-signup"): CodeRequest => ({ at: T0 + minutes * MIN, site, result });
+
+test("Shopify sends an address 5 codes per 65 minutes: the 6th waits until the 1st leaves the window", () => {
+  const five = [0, 1, 2, 3, 4].map((m) => asked(m));
+  assert.deepEqual(quotaState(shopify, five.slice(0, 4), shopifyLimit, T0 + 5 * MIN), { open: true });
+  const state = quotaState(shopify, five, shopifyLimit, T0 + 5 * MIN);
+  assert.equal(state.open, false);
+  assert.equal(!state.open && state.until, T0 + 65 * MIN);
+  assert.match(!state.open ? state.reason : "", /^Shopify sends one address about 5 codes per 65 min, and this one has had 5, so its sites wait until /);
+  assert.deepEqual(quotaState(shopify, five, shopifyLimit, T0 + 65 * MIN), { open: true }, "open once the first code is 65 minutes old");
+});
+
+test("codes being asked for count against the limit before their results are in", () => {
+  const three = [0, 1, 2].map((m) => asked(m, "unknown"));
+  assert.equal(quotaState(shopify, three, shopifyLimit, T0 + 3 * MIN, 1).open, true);
+  assert.equal(quotaState(shopify, three, shopifyLimit, T0 + 3 * MIN, 2).open, false);
+});
+
+test("a code that never came closes the platform for its pause, doubling with each further refusal", () => {
+  const once = [asked(0), asked(1, "missing")];
+  const state = quotaState(shopify, once, shopifyLimit, T0 + 2 * MIN);
+  assert.equal(!state.open && state.until, T0 + 1 * MIN + 3 * HOUR);
+  assert.match(!state.open ? state.reason : "", /^Shopify stopped sending this address codes at .*, so its sites wait until /);
+  const twice = [...once, asked(1 + 3 * 60, "missing")];
+  const longer = quotaState(shopify, twice, shopifyLimit, T0 + 4 * HOUR);
+  assert.equal(!longer.open && longer.until, T0 + (1 + 3 * 60) * MIN + 6 * HOUR);
+  assert.match(!longer.open ? longer.reason : "", /\(2 times in a row\)/);
+  // A code that comes again ends the pause.
+  assert.equal(quotaState(shopify, [...twice, asked(1 + 4 * 60)], shopifyLimit, T0 + 5 * HOUR).open, true);
+});
+
+test("a platform with no known limit is open until a code goes missing, then paused for 3 hours", () => {
+  assert.deepEqual(quotaState(acme, [0, 1, 2, 3, 4, 5, 6].map((m) => asked(m)), undefined, T0 + 7 * MIN), { open: true });
+  const paused = quotaState(acme, [asked(0, "missing")], undefined, T0 + MIN);
+  assert.equal(!paused.open && paused.until, T0 + 3 * HOUR);
+});
+
+test("a limit is learned from the codes that came before one that didn't, and only ever lowered", () => {
+  const before = [asked(0), asked(2, "unknown"), asked(4)];
+  const learned = learnLimit(before, asked(5, "missing"), undefined);
+  assert.deepEqual(learned && { codes: learned.codes, windowMs: learned.windowMs, source: learned.source }, { codes: 3, windowMs: 65 * MIN, source: "learned" });
+  assert.equal(learnLimit(before, asked(5, "missing"), { ...learned!, codes: 2 })!.codes, 2, "never more than one already learned");
+  assert.equal(learnLimit([], asked(5, "missing"), undefined), undefined, "a first code missing teaches nothing");
+  // Only codes since the last refusal, within the lookback, count.
+  assert.equal(learnLimit([asked(0), asked(1, "missing"), asked(200)], asked(201, "missing"), undefined)!.codes, 1);
+  assert.equal(learnLimit([asked(0)], asked(7 * 60, "missing"), undefined), undefined);
+});
+
+test("the record keeps each address apart, hashed, and learns and applies a platform's limit", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pq-quota-"));
+  try {
+    const quotas = new CodeQuotas(() => quotaFile(dir));
+    for (const m of [0, 1]) quotas.record(acme, "a@example.com", asked(m));
+    assert.equal(quotas.limit(acme), undefined);
+    const learned = quotas.record(acme, "a@example.com", asked(2, "missing"));
+    assert.equal(learned?.codes, 2);
+    assert.equal(quotas.limit(acme)?.codes, 2);
+    assert.equal(quotas.state(acme, "a@example.com", T0 + 3 * MIN).open, false, "paused after the refusal");
+    // Another address on the same platform: the learned limit applies, its own codes count.
+    quotas.record(acme, "b@example.com", asked(10));
+    assert.equal(quotas.state(acme, "B@example.com ", T0 + 11 * MIN).open, true, "addresses match in any case and spacing");
+    quotas.record(acme, "b@example.com", asked(11));
+    assert.equal(quotas.state(acme, "b@example.com", T0 + 12 * MIN).open, false, "2 codes in the learned window");
+    assert.equal(quotas.state(acme, "b@example.com", T0 + 76 * MIN).open, true);
+    // Shopify's known limit is never replaced by a learned one.
+    for (const m of [0, 1, 2]) quotas.record(shopify, "a@example.com", asked(m));
+    assert.equal(quotas.record(shopify, "a@example.com", asked(3, "missing")), undefined);
+    assert.equal(quotas.limit(shopify)?.codes, 5);
+    const saved = readFileSync(quotaFile(dir), "utf8");
+    assert.doesNotMatch(saved, /example\.com/, "no address is saved, only its hash");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the record drops codes asked for more than a week ago", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pq-quota-"));
+  try {
+    const quotas = new CodeQuotas(() => quotaFile(dir));
+    quotas.record(acme, "a@example.com", asked(0, "missing"));
+    quotas.record(acme, "a@example.com", asked(8 * 24 * 60));
+    const data = JSON.parse(readFileSync(quotaFile(dir), "utf8"));
+    assert.equal(Object.values<CodeRequest[]>(data.platforms.acme.addresses)[0]!.length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

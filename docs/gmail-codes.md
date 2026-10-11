@@ -97,3 +97,26 @@ default pattern (4 to 8 digits near "code" or "verification"); `confirm` names t
 sends a typed code in where nothing else clicks it; `linkPattern` picks a link the default
 wording ("verify", "confirm", "activate") misses. Leave the declaration off when the sender isn't
 known: the step then goes to the user as before.
+
+## How many codes a platform sends
+
+A platform can stop emailing an address codes after a few: Shopify sends one address about five
+sign-in codes, across all its stores, then none for hours, and each code asked for meanwhile can
+keep it refusing longer. So every run that reaches a site's code step records it, by the site's
+platform (see "A platform" in [Adding a site](adding-a-site.md)) and the address filled in, in
+`code-quotas.json` in the app's userData folder: the address only as a salted hash, and whether
+the code reached Gmail, never came, or couldn't be told (a test run, Gmail not connected). An
+`--isolated` run records it there too.
+
+A YOLO run, or a pass over Needs you, then leaves a site whose platform won't send the address
+another code yet, shows it as waiting with why, and runs the next site on another platform in its
+place. Once only such sites are left, it waits until the first platform sends codes again (only
+Stop ends that wait early) and goes on; the confirmation says how many will wait. A single Run
+goes ahead, saying its code may not come.
+
+- **Known limits** (`KNOWN_LIMITS` in `src/main/codeQuota.ts`): Shopify, 5 codes per address per
+  65 minutes, and 3 hours after a code that never came.
+- **Learned limits**: on any other platform, a code Gmail was read for and never came pauses the
+  platform for that address for 3 hours, doubling with each further refusal to 24 hours, and the
+  codes that came in the hours before it become the platform's limit per 65 minutes, for every
+  address, only ever lowered.

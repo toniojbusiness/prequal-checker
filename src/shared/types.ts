@@ -344,6 +344,11 @@ export interface YoloSite {
   endedAt?: string;
   /** While it needs you: what for. */
   need?: Need;
+  /**
+   * Queued, but left for later: its platform won't send the address another code yet
+   * (src/main/codeQuota.ts). Until when, ISO, and why.
+   */
+  deferred?: { until: string; reason: string };
 }
 
 /**
@@ -370,8 +375,11 @@ export interface YoloRun {
    * as a single run does, instead of being set aside. Not saved: the ledger keeps its outcomes.
    */
   attended?: boolean;
-  /** The queue is waiting before its next site, as a site showed a bot wall: until when, and why. */
-  waiting?: { until: string; reason: string };
+  /**
+   * The queue is waiting before its next site, as a site showed a bot wall, or (`limit`) as every
+   * site left is on a platform that won't send the address another code yet: until when, and why.
+   */
+  waiting?: { until: string; reason: string; limit?: boolean };
   sites: YoloSite[];
 }
 
@@ -388,6 +396,11 @@ export interface YoloPlan {
   /** The sites it leaves out, as done or with an account, unless asked to include them. */
   done: number;
   test: boolean;
+  /**
+   * Of the sites it runs, those on a platform that won't send the address another code yet, by
+   * platform: they run once it does, the others first.
+   */
+  waiting?: Array<{ platform: string; count: number; until: string }>;
 }
 
 /** The Gmail connection that reads sign-up codes (docs/gmail-codes.md), as the sidebar sees it. */

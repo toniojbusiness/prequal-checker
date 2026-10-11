@@ -1013,6 +1013,12 @@ function renderConfirm(): void {
         : "Each is filled up to its final step and submitted if that page says checking won't affect your credit score and doesn't mention a hard inquiry. Any other waits for you to review and submit it.");
     }
     parts.push("A site that needs you is set aside under Needs you, with why, and the next one starts.");
+    // Sites whose platform won't send your address another code yet go last, once it does.
+    const waiting = resume ? [] : plan.waiting ?? [];
+    const allWait = waiting.reduce((n, w) => n + w.count, 0) === count;
+    for (const { platform, count: n, until } of waiting) {
+      parts.push(`${n === 1 ? `1 ${platform} site waits` : `${n} ${platform} sites wait`} for ${platform} to send your address codes again (about ${timeOf(until)})${allWait ? "." : ", and the others run first."}`);
+    }
   }
   const message = $("yolo-confirm-message");
   message.replaceChildren(parts.join(" "));
@@ -1089,14 +1095,21 @@ function clockOf(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/** The wait before a YOLO run's next site, counting down. */
+/** The wait before a YOLO run's next site, counting down; one for a platform's codes ends only with Stop. */
 function renderWait(): void {
   const waiting = goingYolo()?.waiting;
   $("yolo-wait").hidden = !waiting;
   if (!waiting) return;
   const left = Date.parse(waiting.until) - Date.now();
-  $("yolo-wait-time").textContent = left > 0 ? `Next site in ${clockOf(left)}.` : "Next site starting.";
+  $("yolo-wait-time").textContent = left <= 0 ? "Next site starting." : left > 60 * 60_000 ? `Next site at ${timeOf(waiting.until)}.` : `Next site in ${clockOf(left)}.`;
   $("yolo-wait-reason").textContent = waiting.reason;
+  // Going on sooner would ask a platform for a code it won't send.
+  $("yolo-wait-end").hidden = !!waiting.limit;
+}
+
+/** A queued site waiting for its platform to send codes again, while it still waits. */
+function deferredOf(entry: YoloSite): YoloSite["deferred"] {
+  return entry.state === "queued" && entry.deferred && Date.parse(entry.deferred.until) > Date.now() ? entry.deferred : undefined;
 }
 
 /** The YOLO run going on, or else the current section's last one, or else its pass over Needs you. */
@@ -1125,9 +1138,13 @@ function renderYolo(): void {
   const ended = going ? began
     : run.interrupted ? `${began}; the app closed before it ended`
     : `${count("queued") ? "Stopped" : "Finished"} ${timeOf(run.endedAt!)}`;
+  // Queued sites waiting for their platform's codes are counted as such, not as queued.
+  const deferred = run.sites.filter((s) => deferredOf(s)).length;
+  const counted = (state: YoloState) => count(state) - (state === "queued" ? deferred : 0);
   const tally = (["running", "done", "needs-user", "failed", "stopped", "queued"] as const)
-    .filter((state) => count(state))
-    .map((state) => `${count(state)} ${state === "needs-user" && count(state) > 1 ? "need you" : YOLO_LABELS[state].toLowerCase()}`);
+    .filter((state) => counted(state))
+    .map((state) => `${counted(state)} ${state === "needs-user" && counted(state) > 1 ? "need you" : YOLO_LABELS[state].toLowerCase()}`);
+  if (deferred) tally.push(`${deferred} waiting for codes`);
   if (run.skipped) tally.push(`${run.skipped} skipped as done`);
   $("yolo-summary").textContent = [`${ended}`, ...tally].join(" · ");
 
@@ -1135,12 +1152,14 @@ function renderYolo(): void {
     const time = [entry.startedAt && timeOf(entry.startedAt), durationOf(entry)].filter(Boolean).join(" · ");
     // A pass's site waiting on the user right now.
     const waiting = entry.state === "running" && states.get(entry.id) === "needs-user";
-    const label = waiting ? "Needs you" : entry.state === "needs-user" ? NEED_LABELS[entry.need ?? needOf(entry.reason)] : YOLO_LABELS[entry.state];
+    const deferred = deferredOf(entry);
+    const label = waiting ? "Needs you" : entry.state === "needs-user" ? NEED_LABELS[entry.need ?? needOf(entry.reason)] : deferred ? "Waiting" : YOLO_LABELS[entry.state];
     const children: Array<Node | string> = [
       h("span", { className: "site-name", textContent: entry.name, title: entry.name }),
       h("span", { className: `pill yolo-${waiting ? "needs-user" : entry.state}`, textContent: label }),
     ];
-    if (entry.reason || time) children.push(h("p", { className: "yolo-reason" }, ...(time ? [h("time", { textContent: time })] : []), entry.reason));
+    const reason = deferred?.reason ?? entry.reason;
+    if (reason || time) children.push(h("p", { className: "yolo-reason" }, ...(time ? [h("time", { textContent: time })] : []), reason));
     return h("li", { className: "yolo-site" }, ...children);
   };
   // Folded by default, as the site list shows each site's outcome too.
