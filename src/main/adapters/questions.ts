@@ -162,12 +162,30 @@ const STREET_WORDS: string[][] = [
 ];
 
 /**
- * Ranks address suggestions: first the exact street in our city, then the
- * street with extra words (e.g. a direction Google adds) in our city. Never
- * a city-only match, which could be a different street.
+ * A lookup's suggestion test (Answer `pick`) that can say, in words holding none of the profile's
+ * values, why a suggestion failed it (`explain`), or that it counts only where the page already
+ * shows the profile's ZIP in another box (`onlyWithZip`): a street-only list a ZIP asked for before
+ * scopes.
  */
-function addressSuggestionRanking(street: string, city: string, state: string, zip: string): Matcher[] {
-  const words = street.toLowerCase().replace(/[.,#]/g, " ").split(/\s+/).filter(Boolean);
+export interface LookupMatcher extends Matcher {
+  explain?(suggestion: string): string;
+  onlyWithZip?: boolean;
+}
+
+/** A unit after the street, as lookups write it their own way or leave it out: "Apt 2", "#2", "Suite 300". */
+const UNIT = String.raw`(?:(?:apt|apartment|unit|ste|suite|bldg|building|fl|floor|rm|room)\.?\s*#?|#)\s*[\w-]+`;
+
+/**
+ * Ranks address suggestions: first the exact street in our city, then the street with extra words
+ * (e.g. a direction Google adds) in our city, each naming our state or ZIP before naming none; a
+ * unit between the street and the city doesn't count against it. Then the street with our ZIP in
+ * another town's name (the post office's name for the town and the lookup's can differ). Last,
+ * where the page shows our ZIP already, the street alone. Never a city-only match, which could be a
+ * different street.
+ */
+function addressSuggestionRanking(street: string, city: string, state: string, zip: string): LookupMatcher[] {
+  const bare = street.replace(new RegExp(`(?:,\\s*|\\s+)${UNIT}$`, "i"), "");
+  const words = bare.toLowerCase().replace(/[.,#]/g, " ").split(/\s+/).filter(Boolean);
   const pattern = words
     .map((w) => {
       const spellings = STREET_WORDS.find((group) => group.includes(w));
@@ -176,16 +194,17 @@ function addressSuggestionRanking(street: string, city: string, state: string, z
     .join("\\s+");
   // Spacing in city names varies by site ("McLean" vs "Mc Lean").
   const town = [...city.replace(/\s+/g, "")].map(escape).join("\\s*");
-  const right = new RegExp(`^${pattern}[\\s,]+${town}\\b`, "i");
+  const right = new RegExp(`^${pattern}(?:[\\s,]+${UNIT})?[\\s,]+${town}\\b`, "i");
   const anywhere = new RegExp(`^${pattern}\\b.*?\\b${town}\\b`, "i");
+  const streetFirst = new RegExp(`^${pattern}\\b`, "i");
   const ourName = new RegExp(`\\b${escape(stateName(state))}\\b`, "gi");
   /**
-   * What a suggestion says after the city, when its street and city are ours. Lookups list the
-   * same street and town name in other states (Wells Fargo's), so a state or ZIP there that
-   * isn't ours rules it out. Codes count only in capitals: "Ct" can be a court.
+   * What a suggestion says after `upTo` (its street and city), when it starts so. Lookups list the
+   * same street and town name in other states (Wells Fargo's), so a state or ZIP there that isn't
+   * ours rules it out. Codes count only in capitals: "Ct" can be a court.
    */
-  const after = (s: string): { ours: boolean; other: boolean } | null => {
-    const m = right.exec(s) ?? anywhere.exec(s);
+  const said = (s: string, upTo: RegExp): { ours: boolean; other: boolean; zip: boolean } | null => {
+    const m = upTo.exec(s);
     if (!m) return null;
     const rest = s.slice(m.index + m[0].length);
     const codes: string[] = (rest.match(/\b[A-Z]{2}\b/g) ?? []).filter((c) => c in STATE_NAMES);
@@ -195,16 +214,35 @@ function addressSuggestionRanking(street: string, city: string, state: string, z
     return {
       ours: codes.includes(state) || zips.includes(zip) || withoutOurs !== rest,
       other: codes.some((c) => c !== state) || zips.some((z) => z !== zip) || otherName,
+      zip: zips.includes(zip),
     };
   };
-  const ranked = (re: RegExp, needOurs: boolean): Matcher => ({
+  const after = (s: string) => said(s, right) ?? said(s, anywhere);
+  const ranked = (re: RegExp, needOurs: boolean): LookupMatcher => ({
     test: (s) => {
-      const said = re.test(s) ? after(s) : null;
-      return !!said && !said.other && (said.ours || !needOurs);
+      const what = re.test(s) ? after(s) : null;
+      return !!what && !what.other && (what.ours || !needOurs);
     },
   });
-  // Best first: naming our state or ZIP, then naming none; the city right after the street first.
-  return [ranked(right, true), ranked(anywhere, true), ranked(right, false), ranked(anywhere, false)];
+  const anotherTown: LookupMatcher = {
+    test: (s) => {
+      const what = said(s, streetFirst);
+      return !!what && what.zip && !what.other;
+    },
+  };
+  // Nothing after the street but perhaps its unit: no town, state or ZIP to tell it by.
+  const streetAlone = new RegExp(`^${pattern}(?:[\\s,]+${UNIT})?[\\s,.]*$`, "i");
+  const alone: LookupMatcher = { test: (s) => streetAlone.test(s.trim()), onlyWithZip: true };
+  const best = ranked(right, true);
+  best.explain = (s) => {
+    if (!streetFirst.test(s)) return "another street";
+    const inTown = after(s);
+    if (inTown) return inTown.other ? "your street and town in another state or ZIP" : "your street and town";
+    if (streetAlone.test(s.trim())) return "your street with no town";
+    const what = said(s, streetFirst)!;
+    return what.other ? "your street in another town, state or ZIP" : "your street in another town";
+  };
+  return [best, ranked(anywhere, true), ranked(right, false), ranked(anywhere, false), anotherTown, alone];
 }
 
 /** The United States as a country list names it. Not "US Minor Outlying Islands" or "U.S. Virgin Islands". */

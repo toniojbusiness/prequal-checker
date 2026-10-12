@@ -3,7 +3,7 @@ import { DEEP, type Cdp } from "../cdp";
 import { closeOfferPopup } from "./kit/overlays";
 import { blockerShowing, handOffIfBlocked, isCaptcha, theBlocker, type SiteBlocker } from "./guards";
 import { nameOf, nextPassword, ruleFromMessage, savedPasswords, withPassword } from "./passwords";
-import { plan, planSignUp, questionText, type Answer, type Control, type FieldInfo, type Matcher, type SiteQuestion } from "./questions";
+import { plan, planSignUp, questionText, type Answer, type Control, type FieldInfo, type LookupMatcher, type Matcher, type SiteQuestion } from "./questions";
 import { HOLDS_VALUE, redactor } from "./redact";
 import { answerControl, answerOf, findSiteQuestion, type AskedQuestion } from "./siteAnswers";
 import { prequalResult, submitDecision } from "./softPull";
@@ -1127,9 +1127,15 @@ const OPTIONS_SHOWN = `(() => {
  * handing the field to the user, when no suggestion matches: never guesses.
  * Without `pick` there is nothing to choose, so what was typed stays.
  */
-async function pickSuggestion(ctx: AdapterContext, field: PageField, text: string, pick: Matcher[]): Promise<boolean> {
+async function pickSuggestion(ctx: AdapterContext, field: PageField, text: string, ranks: Matcher[]): Promise<boolean> {
   const { cdp } = ctx;
   const input = sel(field.pqId);
+  // A test that counts only where another box shows the profile's ZIP already (LookupMatcher), read before typing.
+  const zipShown = ranks.some((m) => (m as LookupMatcher).onlyWithZip)
+    && (await cdp.evaluate<string[]>(`(() => { ${DEEP} const input = deepOne(${JSON.stringify(input)}); return deepAll("input").filter(el => el !== input).map(el => el.value); })()`)).some((v) => v.trim().startsWith(ctx.profile.zip));
+  const pick = ranks.filter((m) => !(m as LookupMatcher).onlyWithZip || zipShown);
+  // A box the site flags before anything is typed says nothing by its flag (see applyAnswer's flaggedEmpty).
+  const flaggedBefore = await cdp.evaluate<boolean>(`(el => el?.getAttribute("aria-invalid") === "true")(${query(input)})`);
   await cdp.fill(input, text, { blur: false, keyByKey: true });
   // Suggestions repeat the start of what was typed, e.g. the house number and street name.
   const key = text.trim().split(/\s+/).slice(0, 2).join(" ");
@@ -1252,6 +1258,12 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
     if (took) {
       // Leave the field so a list left open (Carvana) can't swallow the next click.
       await leave();
+      // A box that takes only its own suggestions says so if it still flags the pick: not taken.
+      if (!flaggedBefore && (await siteFlagsInvalid(cdp, field.pqId))) {
+        ctx.log(`${field.label}: the site still flags it after suggestion ${position} of ${suggestions.length} was picked`);
+        failure = "ignored";
+        break;
+      }
       ctx.log(`${field.label}: picked suggestion ${position} of ${suggestions.length}`);
       return true;
     }
@@ -1273,7 +1285,14 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
   }
   if (failure === "changed") ctx.log(`${field.label}: the suggestion list kept changing, so it couldn't be picked`);
   else if (failure === "ignored") ctx.log(`${field.label}: the site didn't take the matching suggestion when it was picked`);
-  else ctx.log(`${field.label}: none of ${suggestions.length} suggestions matched your profile`);
+  else {
+    // Why, where the test can say so without the profile's values: "1 names your street in another town".
+    const explain = (pick[0] as LookupMatcher | undefined)?.explain;
+    const counts = new Map<string, number>();
+    for (const s of explain ? suggestions : []) counts.set(explain!(s.text), (counts.get(explain!(s.text)) ?? 0) + 1);
+    const why = [...counts].map(([what, n]) => `${n} ${n === 1 ? "names" : "name"} ${what}`).join(", ");
+    ctx.log(`${field.label}: none of ${suggestions.length} suggestions matched your profile${why ? ` (${why})` : ""}`);
+  }
   return false;
 }
 

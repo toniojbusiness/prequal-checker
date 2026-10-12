@@ -1,7 +1,8 @@
 // Controls the filler drives without any site code, inside Electron, over local pages built as the
 // libraries draw them: Base UI's select (Upstart, NerdWallet), MUI's and React Aria's date fields
-// (NFL, Landmark), range sliders (Achieve), a list wrapped in its label (BigCommerce's Stencil) and
-// a terms box the create button waits for (Unity by Hard Rock, Pet Food Express).
+// (NFL, Landmark), range sliders (Achieve), a list wrapped in its label (BigCommerce's Stencil), a
+// terms box the create button waits for (Unity by Hard Rock, Pet Food Express) and address boxes
+// that take only their own suggestions (Liberty Mutual).
 import { app, BrowserWindow } from "electron";
 import assert from "node:assert/strict";
 import { fillSteps, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
@@ -305,6 +306,75 @@ app.whenReady().then(async () => {
     assert.deepEqual(reasons, []);
     assert.equal(await cdp.evaluate("window.created"), 1);
     assert.ok(logs.some((l) => /"Create Account" was turned down with this terms box unticked, so it is ticked$/.test(l)), logs.join("\n"));
+  });
+
+  await check("picks the suggestion with the profile's street and ZIP from a box that takes only its own, where the lookup names the town its own way", async () => {
+    await open(`<form id="f" action="javascript:void(0)">
+      <label for="addr">Street address</label><input id="addr" name="street" class="pac-target-input" autocomplete="off" required>
+      <input type="hidden" id="place" name="placeId" value="">
+      <div class="pac-container" id="pac"></div>
+      <button type="submit">Continue</button>
+    </form>
+    <script>
+      // As Google's Places box: suggestions as typed, the street first; only a pick sets the place,
+      // and leaving the box without one empties it and flags it.
+      addr.addEventListener("input", () => {
+        place.value = "";
+        pac.innerHTML = "";
+        if (addr.value.length < 3) return;
+        for (const [main, rest, id] of [["10 Main St", "Seattle, WA 98101, USA", "x1"], ["1 Main St", "Mercer Island, WA 98101, USA", "ours"], ["1 Main St", "Seattle, OR 97001, USA", "x2"]]) {
+          const item = document.createElement("div");
+          item.className = "pac-item";
+          item.innerHTML = '<span class="pac-item-query">' + main + "</span><span>" + rest + "</span>";
+          item.addEventListener("mousedown", (e) => { e.preventDefault(); addr.value = main + ", " + rest; place.value = id; addr.removeAttribute("aria-invalid"); pac.innerHTML = ""; });
+          pac.append(item);
+        }
+      });
+      addr.addEventListener("blur", () => { if (!place.value) { addr.value = ""; addr.setAttribute("aria-invalid", "true"); } });
+      window.sent = null; f.addEventListener("submit", () => { if (!place.value) return; window.sent = place.value; document.body.innerHTML = "<p>Thanks</p>"; });
+    </script>`);
+    assert.equal(await fillSteps({ ...ctx, profile: { ...profile, addressLine2: "" } }, { ...PREQUAL, maxSteps: 2 }), "unrecognized-page", logs.join("\n"));
+    assert.equal(await cdp.evaluate("window.sent"), "ours", logs.join("\n"));
+    assert.deepEqual(reasons, []);
+    assert.ok(logs.includes("Street address: picked suggestion 1 of 2"), logs.join("\n"));
+  });
+
+  await check("picks a street-only suggestion where the page shows the profile's ZIP already, and says why none fit where none does (Liberty Mutual)", async () => {
+    const page = (streets: string[]) => `<form id="f" action="javascript:void(0)">
+      <label for="zip">ZIP code</label><input id="zip" name="postalCode" value="98101">
+      <label for="st">Street Address</label><input id="st" name="address" role="combobox" aria-autocomplete="list" aria-controls="lb" aria-expanded="false" required>
+      <ul id="lb" role="listbox"></ul>
+      <input type="hidden" id="verified" name="verified" value="">
+      <button type="submit">Next</button>
+    </form>
+    <script>
+      const STREETS = ${JSON.stringify(streets)};
+      st.addEventListener("input", () => {
+        verified.value = "";
+        lb.innerHTML = "";
+        if (st.value.length < 3) return;
+        for (const s of STREETS) {
+          const li = document.createElement("li");
+          li.setAttribute("role", "option");
+          li.textContent = s;
+          li.addEventListener("click", () => { st.value = s; verified.value = "yes"; lb.innerHTML = ""; st.removeAttribute("aria-invalid"); });
+          lb.append(li);
+        }
+      });
+      st.addEventListener("blur", () => setTimeout(() => { if (!verified.value) { st.value = ""; st.setAttribute("aria-invalid", "true"); } }, 50));
+      window.sent = null; f.addEventListener("submit", () => { if (!verified.value) return; window.sent = st.value; document.body.innerHTML = "<p>Thanks</p>"; });
+    </script>`;
+    const rules = { ...PREQUAL, next: /^next$/i, maxSteps: 2 };
+    await open(page(["1 Maine Ave", "1 Main St"]));
+    assert.equal(await fillSteps({ ...ctx, profile: { ...profile, addressLine2: "" } }, rules), "unrecognized-page", logs.join("\n"));
+    assert.equal(await cdp.evaluate("window.sent"), "1 Main St", logs.join("\n"));
+    assert.deepEqual(reasons, []);
+    // Without the ZIP on the page, a street alone could be anywhere: it goes to the user, and the log says why by kind only.
+    await open(page(["1 Main St", "1 Main St, Portland, OR 97201"]).replace(' value="98101"', ""));
+    const parked = await fillSteps({ ...ctx, profile: { ...profile, addressLine2: "", zip: "98101" }, handOff: async () => { throw new Error("parked"); } }, { ...rules, questions: [{ id: "zipLater", ask: [/zip/i], controls: ["text"], answer: () => ({ kind: "leave" }) }] }).catch((err: Error) => err.message);
+    assert.equal(parked, "parked", logs.join("\n"));
+    assert.ok(logs.some((l) => l === "Street Address: none of 2 suggestions matched your profile (1 names your street with no town, 1 names your street in another town, state or ZIP)"), logs.join("\n"));
+    assert.ok(!logs.join(" ").includes("Main"), logs.join("\n"));
   });
 
   win.destroy();
