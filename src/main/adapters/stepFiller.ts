@@ -146,10 +146,10 @@ const EXISTING_ACCOUNT = /\bsign in to your account\b|\bwelcome back\b|\bchoose 
  * associated with an existing account.", Universal's reply: "An account with that user id already exists",
  * Dell: "The email address you have entered is already registered with Dell.", Black Bear Diner: "The email has already been taken.",
  * Papa Murphy's: "There's already an account associated with this email address or phone number.", Furniture Row: "A user
- * already exists with the given Username and Email."). Never the "Already have an account?" link
+ * already exists with the given Username and Email.", Parking Access: "Email address already exists."). Never the "Already have an account?" link
  * of a create form, nor the "Sign in to your account" one some show beside it.
  */
-const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) (e-?mail( address)?|user ?id|username) )?already exists\b|\be-?mail( address)?( you( have)? entered)? (is )?already (registered|in use|taken)\b|\bthat e-?mail( address)? is already in use\b|\balready (been )?registered with (another|an) account\b|\bfound an online account with this e-?mail\b|\balready associated with (another|an) (online )?account\b|\bassociated with an existing account\b|\ba user with this (\w+ )?e-?mail( address)? already exists\b|\be-?mail( address)? has already been (taken|registered|used)\b|\balready an account associated with (this|that|your) e-?mail\b|\b(a )?user already exists with (this|that|the|the given) (username (and|or) )?e-?mail\b/i;
+const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) (e-?mail( address)?|user ?id|username) )?already exists\b|\be-?mail( address)?( you( have)? entered)? (is )?already (registered|in use|taken)\b|\bthat e-?mail( address)? is already in use\b|\balready (been )?registered with (another|an) account\b|\bfound an online account with this e-?mail\b|\balready associated with (another|an) (online )?account\b|\bassociated with an existing account\b|\ba user with this (\w+ )?e-?mail( address)? already exists\b|\be-?mail( address)? has already been (taken|registered|used)\b|\balready an account associated with (this|that|your) e-?mail\b|\b(a )?user already exists with (this|that|the|the given) (username (and|or) )?e-?mail\b|\be-?mail( address)? already exists\b/i;
 
 /**
  * Sign-ups only: a message the site newly shows once its create button is clicked that says the
