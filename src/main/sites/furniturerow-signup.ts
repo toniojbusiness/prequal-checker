@@ -29,7 +29,7 @@ export default {
       // A Digioh offer lightbox (an iframe over the page) can cover the email-list box: taken away,
       // as closing it from inside its frame would be.
       beforePage: async ({ cdp }) => {
-        await cdp.evaluate(`(() => { document.querySelectorAll('[id^="lightbox-"][class*="lightbox"], [id^="lightbox-parent"], iframe[id^="lightbox-iframe"]').forEach((e) => e.remove()); return true; })()`);
+        await cdp.evaluate(`(() => { document.querySelectorAll('[id*="lightbox-"], iframe[id*="lightbox"]').forEach((e) => e.remove()); return true; })()`);
       },
       form: "form:has(input#login)",
       maxSteps: 2,
