@@ -1,11 +1,14 @@
-import { choice } from "../adapters/questions";
+import { check, choice } from "../adapters/questions";
 import { bigcommerceSignup } from "./families/bigcommerce";
 
 /**
  * Pet Food Express runs a BigCommerce store (petfood.express). It adds a required "Delivery
  * Preference" (no signature, or a signature from anyone or the recipient), a harmless preference
- * answered with its first choice, "No signature required".
+ * answered with its first choice, "No signature required". Its box "By joining Pet Food Express
+ * Rewards, you agree to our Terms & Conditions..." joins its free rewards program and agrees to its
+ * terms: Create Account says "Please agree to all terms and conditions before continuing" without it.
  */
 export default bigcommerceSignup("petfoodexpress-signup", "Pet Food Express", "petfood.express", "https://www.petfood.express/login.php?action=create_account", [
+  { id: "termsAgreement", ask: [/^by joining pet food express rewards, you agree to our terms\b/], controls: ["checkbox"], answer: () => check() },
   { id: "deliveryPreference", ask: [/delivery preference/], controls: ["radio"], answer: () => choice(/^no signature required$/i) },
 ]);
