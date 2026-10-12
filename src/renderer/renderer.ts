@@ -1174,7 +1174,7 @@ function renderYolo(): void {
     return h("li", { className: "yolo-site" }, ...children);
   };
   // Folded by default, as the site list shows each site's outcome too.
-  $("yolo-details-summary").textContent = `Every site in it · ${run.sites.length}`;
+  $("yolo-details-summary").textContent = `All ${run.sites.length} sites`;
   // In queue order: the sites that need you are listed by what for under Needs you.
   $("yolo-sites").replaceChildren(h("ol", { className: "yolo-list" }, ...run.sites.map(row)));
 }
@@ -1309,10 +1309,13 @@ function overviewSection(section: SiteInfo["kind"], why: string): HTMLElement {
     const going = !run.endedAt && !run.interrupted;
     const done = run.sites.filter((s) => s.state === "done").length;
     const left = yoloLeft(run).length;
-    const when = going ? `going on, ${run.sites.filter((s) => s.state !== "queued").length} of ${run.sites.length} so far`
-      : run.interrupted ? `started ${timeOf(run.resumedAt ?? run.startedAt)}; the app closed before it ended`
-      : `${left ? "stopped" : "finished"} ${timeOf(run.endedAt!)}`;
-    children.push(h("p", { className: "ov-yolo" }, h("strong", { textContent: `Last YOLO${run.test ? " (test)" : ""}: ` }), `${when}. ${done} of ${run.sites.length} done${left && !going ? `, ${left} not run yet` : ""}.`));
+    const total = run.sites.length;
+    const tried = run.sites.filter((s) => s.state !== "queued").length;
+    // One plain sentence, led by where the run stands; a run with no sites says nothing.
+    const [lead, rest] = going ? ["Running", `${tried} of ${total} sites tried, ${done} done.`]
+      : run.interrupted ? [`Started ${timeOf(run.resumedAt ?? run.startedAt)}`, `${done} of ${total} done before the app closed.`]
+      : [`${left ? "Stopped" : "Finished"} ${timeOf(run.endedAt!)}`, `${done} of ${total} done${left ? `, ${left} not run yet` : ""}.`];
+    if (total) children.push(h("p", { className: "ov-yolo" }, h("strong", { textContent: `${lead}${run.test ? " (test)" : ""}: ` }), rest));
     if (left && !going) {
       actions.push(action("secondary", [`Continue the ${left} left`], "resume", () => {
         showSites(section);
