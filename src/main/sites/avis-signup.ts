@@ -14,8 +14,9 @@ const QUESTIONS: SiteQuestion[] = [
 /**
  * Avis Preferred's own enrollment (Avis Budget Group; Budget Fastbreak and Payless are separate
  * programs): names, email (the username), mobile, text and email-offer boxes (the offers box
- * unticked), a password and the address, drawn by script; "Submit" makes the free membership. The
- * header's "Sign in or Join" is never clicked.
+ * unticked), a password and the address, drawn by script; "Submit" makes the free membership, and
+ * its "Account Activation" page asks for the link it emails, which the run opens. The header's
+ * "Sign in or Join" is never clicked.
  */
 export default {
   kind: "signup",
@@ -23,6 +24,7 @@ export default {
   name: "Avis Preferred",
   startUrl: "https://www.avis.com/en/avis-preferred/enrollment",
   allowedDomains: ["avis.com"],
+  emailed: { from: ["avis.com"], link: "avis.com" },
   async fill(ctx) {
     await ctx.cdp.waitFor('input[type="password"]', 30_000);
     // One page, so there is never a button to advance with.
