@@ -1,5 +1,5 @@
 import { withPasswordRule } from "../adapters/kit/password";
-import { choice, type SiteQuestion } from "../adapters/questions";
+import { check, choice, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
@@ -8,9 +8,11 @@ const MONTHS = ["january", "february", "march", "april", "may", "june", "july", 
 /**
  * Its labels name boxes by ids the boxes don't have, so its date of birth lists are known only by
  * their names (SelectedMonth, SelectedDay, SelectedYear): "Join Unity" stays greyed out, with "You
- * must be 18 or older to join", until they are picked.
+ * must be 18 or older to join", until they are picked. Its terms box isn't marked required, but
+ * "Accept the terms to join Unity": Join Unity stays greyed out until it is ticked.
  */
 const QUESTIONS: SiteQuestion[] = [
+  { id: "termsAgreement", ask: [/\bconsentterms\b/], controls: ["checkbox"], answer: () => check() },
   { id: "birthMonth", ask: [/\bselectedmonth\b/], controls: ["select"], answer: (p) => choice(new RegExp(`^${MONTHS[Number(p.dateOfBirth.slice(5, 7)) - 1]}$`, "i")) },
   { id: "birthDay", ask: [/\bselectedday\b/], controls: ["select"], answer: (p) => choice(new RegExp(`^0?${Number(p.dateOfBirth.slice(8, 10))}$`)) },
   { id: "birthYear", ask: [/\bselectedyear\b/], controls: ["select"], answer: (p) => choice(new RegExp(`^${p.dateOfBirth.slice(0, 4)}$`)) },
