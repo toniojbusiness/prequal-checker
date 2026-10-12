@@ -1595,9 +1595,11 @@ async function snapshotUi(dir: string): Promise<void> {
   await shot("2a3-profile-form-more-2");
   await ui.executeJavaScript(`document.querySelector(".sidebar").scrollTop = 1e6`);
   await shot("2b-profile-form-bottom");
-  await ui.executeJavaScript(`document.querySelector("[name=bankAccounts][value=checking]").click(); document.querySelector("[name=preferredLanguage][value=english]").click()`);
+  await ui.executeJavaScript(`document.querySelector("[name=bankAccounts][value=checking]").click(); document.querySelector("[name=preferredLanguage][value=english]").click(); document.querySelector("[name=bankAccounts]").scrollIntoView({ block: "center" })`);
   await shot("2c-profile-form-selected");
   await ui.executeJavaScript(`document.querySelector(".profile-form button[type=submit]").click()`);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  await ui.executeJavaScript(`document.querySelector(".profile-form .form-error:not([hidden])")?.scrollIntoView({ block: "center" })`);
   await shot("3-profile-error");
   await ui.executeJavaScript(`document.querySelector(".profile-form .secondary").click()`);
   sendStatus("capital-one", "running", "Opening Capital One");
