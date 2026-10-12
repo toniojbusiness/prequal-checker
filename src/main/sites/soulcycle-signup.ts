@@ -19,8 +19,8 @@ const QUESTIONS: SiteQuestion[] = [
 /**
  * SoulCycle (indoor cycling), on its own site: a free rider account in two steps. Step 1 asks for
  * the email, the password twice, birthday, country and state ("Next"); step 2 the name, phone, an
- * emergency contact (see QUESTIONS) and other optional details, then "Agree & Finish" creates it.
- * Classes are paid for separately.
+ * emergency contact (see QUESTIONS) and other optional details, then "Agree & Finish" creates it,
+ * and a code it emails may follow, which Gmail types. Classes are paid for separately.
  */
 export default {
   kind: "signup",
@@ -29,6 +29,7 @@ export default {
   startUrl: "https://www.soul-cycle.com/signup/",
   allowedDomains: ["soul-cycle.com"],
   category: "fitness",
+  emailed: { from: ["soul-cycle.com"] },
   async fill(ctx) {
     await waitForBox(ctx, /e-?mail/i);
     return fillSteps(ctx, { next: /^next$/i, submit: /^agree & finish$/i, signUp: true, questions: QUESTIONS, maxSteps: 4 });
