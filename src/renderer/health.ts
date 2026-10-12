@@ -71,6 +71,7 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
     );
     ($("health-go") as HTMLButtonElement).textContent = `Check ${n}`;
     $("health-confirm").hidden = false;
+    renderResults();
     render();
     $("health-confirm").scrollIntoView({ block: "nearest" });
   }
@@ -84,6 +85,7 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
     if (!plan) return;
     const { count: n } = plan;
     closeConfirm();
+    renderResults();
     try {
       await api.startHealth(n);
     } catch (err) {
@@ -104,26 +106,56 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
     );
   }
 
-  function renderResults(check: HealthCheck): HTMLElement[] {
+  /** How many sites a group lists until Show all, and the groups shown whole. */
+  const SHOWN = 5;
+  const open = new Set<string>();
+
+  /** A group's heading and rows: its first few, and the rest on request. */
+  function group(key: string, title: string, list: HealthSite[]): HTMLElement[] {
+    const whole = open.has(key) || list.length <= SHOWN + 1;
+    const nodes: HTMLElement[] = [
+      h("h3", { className: "needs-group" }, h("span", { textContent: title }), h("span", { className: "tab-count", textContent: String(list.length) })),
+      h("ol", { className: "needs-list" }, ...(whole ? list : list.slice(0, SHOWN)).map(row)),
+    ];
+    if (list.length > SHOWN + 1) {
+      const more = h("button", { className: "link more", type: "button", textContent: whole ? "Show fewer" : `Show all ${list.length}` });
+      more.addEventListener("click", () => {
+        if (!open.delete(key)) open.add(key);
+        renderResults();
+      });
+      nodes.push(more);
+    }
+    return nodes;
+  }
+
+  function results(check: HealthCheck): HTMLElement[] {
     const groups = [...TO_FIX, "skipped" as const]
       .map((outcome): [HealthOutcome, HealthSite[]] => [outcome, check.sites.filter((s) => s.outcome === outcome)])
       .filter(([, list]) => list.length);
     const running = check.sites.filter((s) => s.state === "running");
     const nodes: HTMLElement[] = [];
-    if (running.length) nodes.push(h("h3", { className: "needs-group" }, h("span", { textContent: "Checking now" }), h("span", { className: "tab-count", textContent: String(running.length) })), h("ol", { className: "needs-list" }, ...running.map(row)));
-    for (const [outcome, list] of groups) {
-      nodes.push(
-        h("h3", { className: "needs-group" }, h("span", { textContent: OUTCOMES[outcome].group }), h("span", { className: "tab-count", textContent: String(list.length) })),
-        h("ol", { className: "needs-list" }, ...list.map(row)),
-      );
-    }
-    const details = h(
-      "details",
-      { className: "yolo-details" },
-      h("summary", { textContent: `All ${check.sites.length} sites` }),
-      h("ol", { className: "needs-list" }, ...check.sites.map(row)),
-    );
+    if (running.length) nodes.push(...group("running", "Checking now", running));
+    for (const [outcome, list] of groups) nodes.push(...group(outcome, OUTCOMES[outcome].group, list));
+    // Every site's outcome, made only while unfolded: a check of every site has a thousand and more.
+    const details = h("details", { className: "yolo-details", open: allOpen }, h("summary", { textContent: `All ${check.sites.length} sites` }));
+    if (allOpen) details.append(h("ol", { className: "needs-list" }, ...check.sites.map(row)));
+    details.addEventListener("toggle", () => {
+      allOpen = details.open;
+      renderResults();
+    });
     return [...nodes, details];
+  }
+
+  let allOpen = false;
+
+  /**
+   * The sites to look at, from the check as main last sent it: made when it changes or the
+   * confirmation opens or closes, never on a page render, which runs on every status update.
+   */
+  function renderResults(): void {
+    const check = view.check;
+    // Folded once Run check or its confirmation is open: the results are the last check's.
+    $("health-results").replaceChildren(...(check && $("health-confirm").hidden ? results(check) : []));
   }
 
   function render(): void {
@@ -171,12 +203,6 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
     const wait = $("health-wait");
     wait.hidden = !isGoing || !check?.waiting;
     if (check?.waiting) wait.replaceChildren(h("p", {}, h("strong", { textContent: `Next site at ${options.timeOf(check.waiting.until)}.` }), ` ${check.waiting.reason}`));
-    // Folded once Run check or its confirmation is open: the results are the last check's.
-    const results = $("health-results");
-    const open = results.querySelector("details")?.open ?? false;
-    results.replaceChildren(...(check && $("health-confirm").hidden ? renderResults(check) : []));
-    const details = results.querySelector("details");
-    if (details) details.open = open;
   }
 
   function show(next: HealthView): void {
@@ -187,6 +213,7 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
       options.log(`Health check ${next.check.sites.some((s) => s.state !== "checked") ? "stopped" : "done"}: ${toFix ? `${toFix} site${toFix === 1 ? "" : "s"} to look at` : "every site checked passed"}.`);
     }
     lastEnded = ended ?? "";
+    renderResults();
     render();
     options.changed();
   }
@@ -195,6 +222,7 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
   $("health-stop").addEventListener("click", () => api.stopHealth());
   $("health-cancel").addEventListener("click", () => {
     closeConfirm();
+    renderResults();
     render();
   });
   $("health-go").addEventListener("click", () => void start());

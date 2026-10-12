@@ -348,7 +348,7 @@ function renderControl(spec: FieldSpec, current: string): HTMLElement {
         type: spec.type ?? "text",
         value: current,
         placeholder:
-          spec.key === "ssn" && profile?.ssnLast4 ? `Saved, ends ${profile.ssnLast4}`
+          spec.key === "ssn" && profile?.ssnLast4 ? `Ends in ${profile.ssnLast4}`
           : spec.key === "accountPassword" && profile?.hasAccountPassword ? "Saved"
           : spec.key === "accountPasswordNoSpecial" && profile?.hasAccountPasswordNoSpecial ? "Saved"
           : spec.key === "accountPasswordLong" && profile?.hasAccountPasswordLong ? "Saved"
@@ -854,6 +854,10 @@ function needsGroups(): Array<[Need, SiteInfo[]]> {
   return NEEDS.map((need): [Need, SiteInfo[]] => [need, ofKind.filter((s) => needsYou(records.get(s.id)) === need)]).filter(([, list]) => list.length);
 }
 
+/** How many sites a Needs you group lists until Show all, and the groups shown whole. */
+const NEEDS_SHOWN = 5;
+const needsOpen = new Set<Need>();
+
 /** What the pass confirmation shows, until it's started or cancelled: its plan, and its group or null for all. */
 let passPlan: (YoloPlan & { need: Need | null }) | null = null;
 
@@ -886,7 +890,9 @@ function renderNeeds(): void {
         go.addEventListener("click", () => void confirmPass(need));
         head.append(go);
       }
-      const rows = list.map((site) => {
+      // The first few, and the rest on request: hundreds would bury the cards below.
+      const open = needsOpen.has(need) || list.length <= NEEDS_SHOWN + 1;
+      const rows = (open ? list : list.slice(0, NEEDS_SHOWN)).map((site) => {
         const reason = records.get(site.id)?.reason ?? "";
         const run = h("button", { className: "secondary", type: "button", textContent: "Run", disabled: !!why, title: why || "Runs it again, waiting for you where it needs you" });
         run.dataset.focus = `needs-run:${site.id}`;
@@ -899,9 +905,21 @@ function renderNeeds(): void {
           h("p", { className: "needs-reason", textContent: reason, title: reason }),
         );
       });
-      return [head, h("ol", { className: "needs-list" }, ...rows)];
+      const more = list.length > NEEDS_SHOWN + 1 ? [moreButton(open, list.length, `needs-more:${need}`, () => {
+        if (!needsOpen.delete(need)) needsOpen.add(need);
+        renderNeeds();
+      })] : [];
+      return [head, h("ol", { className: "needs-list" }, ...rows), ...more];
     }),
   );
+}
+
+/** A group's Show all and Show fewer, under its first few rows. */
+function moreButton(open: boolean, total: number, focus: string, toggle: () => void): HTMLButtonElement {
+  const button = h("button", { className: "link more", type: "button", textContent: open ? "Show fewer" : `Show all ${total}` });
+  button.dataset.focus = focus;
+  button.addEventListener("click", toggle);
+  return button;
 }
 
 async function confirmPass(need: Need | null): Promise<void> {
@@ -1189,13 +1207,15 @@ function renderYolo(): void {
       h("span", { className: `pill yolo-${waiting ? "needs-user" : entry.state}`, textContent: label }),
     ];
     const reason = deferred?.reason ?? entry.reason;
-    if (reason || time) children.push(h("p", { className: "yolo-reason" }, ...(time ? [h("time", { textContent: time })] : []), reason));
+    if (reason || time) children.push(h("p", { className: "yolo-reason" }, ...(time ? [h("time", { textContent: time })] : []), ...(time && reason ? [" · "] : []), reason));
     return h("li", { className: "yolo-site" }, ...children);
   };
   // Folded by default, as the site list shows each site's outcome too.
   $("yolo-details-summary").textContent = `All ${run.sites.length} sites`;
-  // In queue order: the sites that need you are listed by what for under Needs you.
-  $("yolo-sites").replaceChildren(h("ol", { className: "yolo-list" }, ...run.sites.map(row)));
+  // In queue order: the sites that need you are listed by what for under Needs you. Made only
+  // while unfolded: a run of every sign-up has a thousand and more.
+  const details = $("yolo-details") as HTMLDetailsElement;
+  $("yolo-sites").replaceChildren(...(details.open ? [h("ol", { className: "yolo-list" }, ...run.sites.map(row))] : []));
 }
 
 // The site panel: a header strip over it while it shows, and the overview in its place when not
@@ -1538,6 +1558,7 @@ async function init(): Promise<void> {
   });
   $("yolo-include-done").addEventListener("change", renderConfirm);
   $("yolo-parallel").addEventListener("change", renderConfirm);
+  $("yolo-details").addEventListener("toggle", renderYolo);
   for (const tab of ["prequal", "signup"] as const) $(`tab-${tab}`).addEventListener("click", () => showSites(tab));
   $("chips").append(
     ...CHIPS.map(([value, label]) => {

@@ -158,6 +158,10 @@ button {
 }
 
 .card-head h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -712,22 +716,24 @@ fieldset.field legend {
 /* Gmail: once connected, one row (folded) until Manage opens it */
 
 #gmail-card.folded .card-head {
-  margin-bottom: 0;
+  margin-bottom: 2px;
 }
 
+#gmail-state {
+  flex: none;
+  margin-left: auto;
+}
+
+/* The connected account, whole on its own line under the heading. */
 .gmail-account {
-  flex: 1;
-  min-width: 0;
-  margin: 0 8px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-align: right;
   color: var(--muted);
 }
 
-.gmail-account + .pill {
-  flex: none;
+#gmail-card:not(.folded) .gmail-account {
+  display: none;
 }
 
 .gmail-body {
@@ -1239,7 +1245,6 @@ kbd {
 }
 
 .yolo-reason time {
-  margin-right: 6px;
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
@@ -1308,6 +1313,12 @@ kbd {
 
 .needs-site + .needs-site {
   border-top: 1px solid var(--border);
+}
+
+/* A long group's Show all, under its first few rows. */
+.needs-list + .more {
+  margin: 2px 0 0;
+  font-size: 12px;
 }
 
 /* Two lines at most, the whole reason as the tooltip. */
