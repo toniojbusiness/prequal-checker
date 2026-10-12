@@ -1078,16 +1078,7 @@ kbd {
   min-width: 0;
 }
 
-/* Its domain or other brands, and each profile's mark at the end. */
-.site-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
 .site-sub {
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1103,7 +1094,8 @@ kbd {
   gap: 3px;
 }
 
-.site-marks:empty {
+.site-marks:empty,
+.site-marks:not(:empty) + .site-when {
   display: none;
 }
 

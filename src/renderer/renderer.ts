@@ -864,8 +864,9 @@ function rowOf(site: SiteInfo): SiteRow {
   const li = h(
     "li",
     { className: "site", id: `site-${site.id}`, tabIndex: -1 },
-    h("div", { className: "site-main" }, h("span", { className: "site-name", textContent: lead, title: site.name }), h("span", { className: "site-line" }, sub, marks)),
-    h("div", { className: "site-state" }, pill, when),
+    h("div", { className: "site-main" }, h("span", { className: "site-name", textContent: lead, title: site.name }), sub),
+    // With more than one profile, their marks take the last run's date's place under the pill (its tooltip keeps the date).
+    h("div", { className: "site-state" }, pill, marks, when),
     run,
     actions,
   );
@@ -911,7 +912,7 @@ function renderMarks(el: HTMLElement, site: SiteInfo): void {
     el.replaceChildren();
     return;
   }
-  const had = site.kind === "signup" ? "has an account" : "is done";
+  const had = site.kind === "signup" ? "have an account" : "are done";
   el.replaceChildren(...marks.map((p) => {
     const on = progressOn(p.id, site.id);
     const mark = h("span", { className: `mark${on ? " on" : ""}${p.active ? " active" : ""}`, textContent: on ? `✓${p.mark}` : p.mark });
