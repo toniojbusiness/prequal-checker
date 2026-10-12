@@ -503,6 +503,54 @@ export async function waitForSettledPage(cdp: Cdp, previous: string | null, time
   return last !== previous;
 }
 
+/** A click on a create or Next button, as waitForAnswer reads the site's answer to it. */
+interface Click {
+  /** When it was sent, in ms. */
+  at: number;
+  /** The alerts the page showed before it (alertsNow). */
+  alerts: readonly string[];
+}
+
+/**
+ * After a click on a create or Next button on the page `before`: waits as waitForSettledPage
+ * does, up to 15 s, for the page to move off it and settle, but ends as soon as the site has
+ * answered on the page itself, where a page that stays put once took the whole 15 s. That is: no
+ * request of the site's on its way (AdapterContext.sending), the page unchanged for three reads,
+ * and the site's say read (answeredInPlace). A page on its way to another document is never read
+ * as staying put: a read waits for the new document. Returns whether the page moved off `before`.
+ */
+async function waitForAnswer(ctx: AdapterContext, before: PageScan, click: Click, says: (text: string) => boolean, form?: string): Promise<boolean> {
+  const deadline = Date.now() + 15_000;
+  let last = before;
+  let stableFor = 0;
+  let quietFor = 0;
+  while (Date.now() < deadline) {
+    await ctx.cdp.sleep(250);
+    const scan = await scanPage(ctx.cdp, form);
+    stableFor = scan.signature === last.signature ? stableFor + 1 : 0;
+    quietFor = scan.signature === last.signature && scan.text === last.text ? quietFor + 1 : 0;
+    last = scan;
+    if (scan.signature !== before.signature) {
+      if (stableFor >= 3 && (scan.fields.length || scan.buttons.length)) return true;
+    } else if (quietFor >= 3 && !ctx.sending?.() && (await answeredInPlace(ctx, scan, click, says))) {
+      return false;
+    }
+  }
+  return last.signature !== before.signature;
+}
+
+/**
+ * Whether the site has answered a click (`click`) on the page `scan` itself: an alert it newly
+ * shows, a reply to a request it sent since then that reports a failure, or words that it has an
+ * account already (`says`). A reply that reports nothing wrong isn't one: its page can still move on.
+ */
+async function answeredInPlace(ctx: AdapterContext, scan: PageScan, click: Click, says: (text: string) => boolean): Promise<boolean> {
+  if (says(scan.text)) return true;
+  if ((await alertsNow(ctx)).some((alert) => !click.alerts.includes(alert))) return true;
+  const replies = ctx.replies ? await ctx.replies(click.at).catch(() => []) : [];
+  return replies.some((r) => !["GET", "HEAD", "OPTIONS"].includes(r.method) && (!!r.said || r.status >= 400));
+}
+
 /**
  * After a step moves to a new address, waits for the previous step's fields to leave the page.
  * U.S. Bank's app keeps its previous step on screen for a moment while the next one renders,
@@ -1939,7 +1987,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       const sentAt = Date.now();
       const alertsBefore = await alertsNow(ctx);
       await clickPastCover(ctx, sel(create.pqId));
-      await waitForSettledPage(ctx.cdp, scan.signature, undefined, form);
+      await waitForAnswer(ctx, scan, { at: sentAt, alerts: alertsBefore }, (text) => saysAccountExists(text, EXISTING_ACCOUNT_REPLY), form);
       // Sites often challenge the click itself (a CAPTCHA or a code), or refuse it with an error.
       await handOffIfBlocked(ctx, blockers);
       const after = await scanPage(ctx.cdp, form);
@@ -2073,7 +2121,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     const alertsBefore = await alertsNow(ctx);
     await clickPastCover(ctx, sel(advance.pqId));
     movedOn = true;
-    if (await waitForSettledPage(ctx.cdp, scan.signature, undefined, form)) {
+    if (await waitForAnswer(ctx, scan, { at: sentAt, alerts: alertsBefore }, (text) => !!rules.signUp && saysAccountExists(text, EXISTING_ACCOUNT_REPLY), form)) {
       await waitForPreviousStepGone(ctx.cdp, scan, undefined, form);
       page++;
     } else {

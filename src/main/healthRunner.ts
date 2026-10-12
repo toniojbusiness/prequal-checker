@@ -107,6 +107,7 @@ export async function checkSite(adapter: Adapter, deps: HealthDeps, stop: AbortS
     cdp.attach();
     replies = watchReplies(contents);
     ctx.replies = (at) => replies!.since(at);
+    ctx.sending = () => replies!.sending();
     await cdp.goto(adapter.startUrl);
     await handOffIfBlocked(ctx);
     if (adapter.kind !== "signup") await requireSoftPullDisclosure(cdp, adapter);

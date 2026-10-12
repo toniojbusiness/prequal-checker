@@ -654,6 +654,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
     cdp.attach();
     replies = watchReplies(contents);
     ctx.replies = (at) => replies!.since(at);
+    ctx.sending = () => replies!.sending();
     if (warning) status("running", warning);
     status("running", `Opening ${adapter.name}`);
     await cdp.goto(adapter.startUrl);

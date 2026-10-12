@@ -66,6 +66,8 @@ export interface AdapterContext {
    * (SiteReply): what a create or Next button got back when the page stayed put.
    */
   replies?(at: number): Promise<SiteReply[]>;
+  /** Whether a request of the site's that could answer a form is still on its way (see `replies`). */
+  sending?(): boolean;
 }
 
 /** What a run with AdapterContext.prequalSubmit did on the final step: submitted it, or left it for review and why. */

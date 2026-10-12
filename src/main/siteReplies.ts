@@ -127,16 +127,16 @@ interface Pending {
 /**
  * Starts keeping the replies the page `contents` gets (see SiteReply), until stop(). The page's
  * debugger must be attached already (Cdp.attach). `since(at)` gives those that finished at or
- * after `at` (ms), oldest first.
+ * after `at` (ms), oldest first. `sending()` says whether a request that could answer a form (one
+ * that would be kept) is still on its way: no reply yet, or its body still loading or being read.
  */
-export function watchReplies(contents: WebContents): { since(at: number): Promise<SiteReply[]>; stop(): void } {
+export function watchReplies(contents: WebContents): { since(at: number): Promise<SiteReply[]>; sending(): boolean; stop(): void } {
   const pending = new Map<string, Pending>();
   const replies: SiteReply[] = [];
   /** Bodies being read: since() waits for them, so a reply just in isn't missed. */
   const reading = new Set<Promise<void>>();
-  const kept = (p: Pending) =>
-    ["XHR", "Fetch", "Document"].includes(p.type) && !NOT_THE_SITE.test(new URL(p.url).hostname)
-    && (p.status >= 400 || !["GET", "HEAD", "OPTIONS"].includes(p.method));
+  const sends = (p: Pending) => ["XHR", "Fetch", "Document"].includes(p.type) && !NOT_THE_SITE.test(new URL(p.url).hostname);
+  const kept = (p: Pending) => sends(p) && (p.status >= 400 || !["GET", "HEAD", "OPTIONS"].includes(p.method));
   /** Replies kept as their headers came, by request: their bodies are read once they finish loading. */
   const answered = new Map<string, SiteReply>();
   const onMessage = (_event: unknown, method: string, params: Record<string, any>) => {
@@ -180,6 +180,9 @@ export function watchReplies(contents: WebContents): { since(at: number): Promis
     async since(at) {
       await Promise.all([...reading]);
       return replies.filter((r) => r.at >= at);
+    },
+    sending() {
+      return answered.size > 0 || reading.size > 0 || [...pending.values()].some((p) => sends(p) && !["GET", "HEAD", "OPTIONS"].includes(p.method));
     },
     stop() {
       contents.debugger.removeListener("message", onMessage);
