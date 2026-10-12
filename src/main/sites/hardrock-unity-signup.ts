@@ -29,7 +29,8 @@ export default {
   name: "Unity by Hard Rock",
   startUrl: "https://unity.hardrock.com/sign-up",
   allowedDomains: ["hardrock.com"],
-  emailed: { from: ["hardrock.com"], link: "hardrock.com" },
+  // Its verification email comes from unitybyhardrock.com (2026-10-12: one on each profile).
+  emailed: { from: ["hardrock.com", "unitybyhardrock.com"], link: "hardrock.com" },
   async fill(ctx) {
     await ctx.cdp.waitFor('form#CreateAccountForm input#confirmation', 30_000);
     // One page, so there is never a button to advance with.
