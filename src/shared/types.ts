@@ -156,6 +156,12 @@ export interface Profile {
   accountPasswordNoSpecial: string;
   accountPasswordLong: string;
   accountPasswordLongSpecial: string;
+  /**
+   * Account passwords saved for one site each, by site id: a site that takes none of the four
+   * above (Unity by Hard Rock's rule fits none of one profile's) gets its own, tried before them
+   * there and nowhere else. Never shown in the sidebar; a profile saved before this has none.
+   */
+  sitePasswords: Record<string, string>;
 
   // More answers some sites ask for. Empty (or null) means "not set": the question goes to the user.
   namePrefix: NamePrefix;
@@ -232,7 +238,7 @@ export interface Profile {
 }
 
 /** What the sidebar is allowed to see: the SSN never leaves the main process. */
-export type ProfileView = Omit<Profile, "ssn" | "accountPassword" | "accountPasswordNoSpecial" | "accountPasswordLong" | "accountPasswordLongSpecial" | "securityAnswer" | "driversLicenseNumber" | "siteQuestionsListed"> & {
+export type ProfileView = Omit<Profile, "ssn" | "accountPassword" | "accountPasswordNoSpecial" | "accountPasswordLong" | "accountPasswordLongSpecial" | "sitePasswords" | "securityAnswer" | "driversLicenseNumber" | "siteQuestionsListed"> & {
   ssnLast4: string | null;
   hasAccountPassword: boolean;
   hasAccountPasswordNoSpecial: boolean;
@@ -246,9 +252,10 @@ export type ProfileView = Omit<Profile, "ssn" | "accountPassword" | "accountPass
  * Which saved account password: the main one (Profile.accountPassword), the one without special
  * characters, the long one, or the long one with a special character. A sign-up types the first that fits the site's rule, in this order.
  */
-export type PasswordVariant = "main" | "no-special" | "long" | "long-special";
+export type PasswordVariant = "main" | "no-special" | "long" | "long-special" | "site";
 
-export const PASSWORD_VARIANTS: readonly PasswordVariant[] = ["main", "no-special", "long", "long-special"];
+/** The four passwords every site may take, in the order a sign-up tries them (not "site", the one saved for a single site). */
+export const PASSWORD_VARIANTS: readonly Exclude<PasswordVariant, "site">[] = ["main", "no-special", "long", "long-special"];
 
 /** Each variant's profile field. */
 export const PASSWORD_FIELDS = {
@@ -256,7 +263,7 @@ export const PASSWORD_FIELDS = {
   "no-special": "accountPasswordNoSpecial",
   long: "accountPasswordLong",
   "long-special": "accountPasswordLongSpecial",
-} as const satisfies Record<PasswordVariant, keyof Profile>;
+} as const satisfies Record<Exclude<PasswordVariant, "site">, keyof Profile>;
 
 /** The saved values the profile editor can show on request: the SSN and the four passwords. */
 export const REVEALABLE = ["ssn", "accountPassword", "accountPasswordNoSpecial", "accountPasswordLong", "accountPasswordLongSpecial"] as const;
@@ -268,13 +275,15 @@ export const PASSWORD_NAMES: Record<PasswordVariant, string> = {
   "no-special": "your password without special characters",
   long: "your long password",
   "long-special": "your long password with a special character",
+  site: "the password saved for this site",
 };
 
 /**
  * An empty `ssn`, `securityAnswer` or password (`accountPassword` and the other three) keeps the
  * stored one. Site questions are kept as stored, as runs add them while the editor is open: `siteAnswers` answers or removes them.
+ * Site passwords (`sitePasswords`) aren't edited there and are kept as stored.
  */
-export type ProfileInput = Omit<Profile, "ssn" | "siteQuestions" | "siteQuestionsListed"> & { ssn: string; siteAnswers: SiteAnswerInput[] };
+export type ProfileInput = Omit<Profile, "ssn" | "siteQuestions" | "siteQuestionsListed" | "sitePasswords"> & { ssn: string; siteAnswers: SiteAnswerInput[] };
 
 export interface SiteInfo {
   id: string;
@@ -326,6 +335,12 @@ export interface SiteRecord {
   need?: Need;
   /** A prequalification a YOLO run submitted: how it came out, in the site's own words. */
   prequal?: PrequalOutcome;
+  /**
+   * Left out for this profile, and why, in the user's words (American Freight for a profile its
+   * code never reaches): YOLO runs and Needs you pass it by, and the list shows it as skipped,
+   * neither done nor with an account. Kept across runs until it is taken back.
+   */
+  skipped?: string;
 }
 
 /** How a submitted prequalification came out: offers shown, approved, declined, or no decision yet. */
@@ -365,7 +380,7 @@ export function needOf(reason: string): Need {
 
 /** What the site needs the user for, from its record, or undefined while it needs nothing (or is done). */
 export function needsYou(record: SiteRecord | undefined): Need | undefined {
-  if (!record || record.done || record.account) return undefined;
+  if (!record || record.done || record.account || record.skipped !== undefined) return undefined;
   // Records from before Needs you had groups: a YOLO run set it aside.
   return record.need ?? (record.state === "parked" ? needOf(record.reason) : undefined);
 }
@@ -555,6 +570,8 @@ export interface ProfileProgress {
   name: string;
   accounts: string[];
   done: string[];
+  /** Left out for that profile (SiteRecord.skipped). */
+  skipped: string[];
 }
 
 /** The app's look: "system" follows the OS appearance as it changes. */

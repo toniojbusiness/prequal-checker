@@ -627,6 +627,8 @@ function siteState(id: string): { state: RunState; className: string; label: str
     const state = live ?? "idle";
     return { state, className: state, label: STATE_LABELS[state], title: "" };
   }
+  // Left out for this profile: so the row says, whatever its last run did.
+  if (record.skipped !== undefined && !record.account) return { state: record.state, className: "skipped", label: "Skipped", title: `Skipped for this profile: ${record.skipped}`, at: record.at };
   const hasAccount = record.account === "existing" && record.state === "stopped";
   // A form filled this session may still be in the panel; one from before is just done.
   const filled = record.state === "ready-to-submit" && record.done && live !== "ready-to-submit";
@@ -646,10 +648,10 @@ function siteState(id: string): { state: RunState; className: string; label: str
  * Where a site stands, for the filter chips and the overview. A site's run going on leaves it
  * where its last run did, so its row stays put; "other" is a run stopped part way.
  */
-type Standing = "not-run" | "needs" | "failed" | "done" | "other";
+type Standing = "not-run" | "needs" | "failed" | "done" | "skipped" | "other";
 type Chip = "all" | Exclude<Standing, "other">;
 
-const CHIPS: Array<[Chip, string]> = [["all", "All"], ["not-run", "Not run"], ["needs", "Needs you"], ["failed", "Failed"], ["done", "Done"]];
+const CHIPS: Array<[Chip, string]> = [["all", "All"], ["not-run", "Not run"], ["needs", "Needs you"], ["failed", "Failed"], ["done", "Done"], ["skipped", "Skipped"]];
 let chip: Chip = "all";
 
 const LIVE_STANDING: Partial<Record<RunState, Standing>> = { parked: "needs", failed: "failed", "ready-to-submit": "done", results: "done", submitted: "done" };
@@ -659,14 +661,16 @@ function standingOf(id: string): Standing {
   if (live === "needs-user") return "needs";
   const record = records.get(id);
   if (!record) return (live && LIVE_STANDING[live]) || (!live || live === "idle" || live === "running" ? "not-run" : "other");
-  if (record.done || record.account) return "done";
+  if (record.account) return "done";
+  if (record.skipped !== undefined) return "skipped";
+  if (record.done) return "done";
   if (needsYou(record)) return "needs";
   return record.state === "failed" ? "failed" : "other";
 }
 
 /** How many of these sites stand where. */
 function standings(list: SiteInfo[]): Record<Standing, number> {
-  const counts: Record<Standing, number> = { "not-run": 0, needs: 0, failed: 0, done: 0, other: 0 };
+  const counts: Record<Standing, number> = { "not-run": 0, needs: 0, failed: 0, done: 0, skipped: 0, other: 0 };
   for (const site of list) counts[standingOf(site.id)]++;
   return counts;
 }
@@ -724,11 +728,11 @@ function keepFocus(render: () => void): void {
 /** Every saved profile, as the switcher has them (init). */
 let profileList: ProfilesView = { active: "", profiles: [] };
 /** The other profiles' accounts and sites done, as last read from their ledgers. */
-let progress = new Map<string, { accounts: Set<string>; done: Set<string> }>();
+let progress = new Map<string, { accounts: Set<string>; done: Set<string>; skipped: Set<string> }>();
 
 async function loadProgress(): Promise<void> {
   const all = await api.profileProgress();
-  progress = new Map(all.map((p) => [p.id, { accounts: new Set(p.accounts), done: new Set(p.done) }]));
+  progress = new Map(all.map((p) => [p.id, { accounts: new Set(p.accounts), done: new Set(p.done), skipped: new Set(p.skipped) }]));
 }
 
 /**
@@ -741,14 +745,21 @@ function profileMarks(): Array<ProfileRef & { mark: string; active: boolean }> {
   return profileList.profiles.map((p, i) => ({ ...p, mark: unique ? initials[i]! : String(i + 1), active: p.id === profileList.active }));
 }
 
-/** Where a profile stands on a site: an account, done without one (a prequalification), or neither. */
-function progressOn(profileId: string, siteId: string): "account" | "done" | null {
+/** Where a profile stands on a site: an account, done without one (a prequalification), left out for it, or none of these. */
+function progressOn(profileId: string, siteId: string): "account" | "done" | "skipped" | null {
   if (profileId === profileList.active) {
     const record = records.get(siteId);
-    return record?.account ? "account" : standingOf(siteId) === "done" ? "done" : null;
+    const standing = standingOf(siteId);
+    return record?.account ? "account" : standing === "done" ? "done" : standing === "skipped" ? "skipped" : null;
   }
   const theirs = progress.get(profileId);
-  return theirs?.accounts.has(siteId) ? "account" : theirs?.done.has(siteId) ? "done" : null;
+  return theirs?.accounts.has(siteId) ? "account" : theirs?.done.has(siteId) ? "done" : theirs?.skipped.has(siteId) ? "skipped" : null;
+}
+
+/** Whether a profile has an account on a site, or is done with it: what the marks tick and the counts count (a site left out isn't). */
+function madeOn(profileId: string, siteId: string): boolean {
+  const on = progressOn(profileId, siteId);
+  return on === "account" || on === "done";
 }
 
 // The list's filters: the search box, the chips, the category and the profiles
@@ -775,7 +786,7 @@ function inCategory(category: Category, filter: CategoryFilter): boolean {
 function inAccounts(site: SiteInfo, filter: string): boolean {
   if (filter === "all") return true;
   const [which, id] = filter.split(":") as ["has" | "none", string];
-  return (progressOn(id, site.id) !== null) === (which === "has");
+  return madeOn(id, site.id) === (which === "has");
 }
 
 /**
@@ -797,6 +808,8 @@ function renderChips(list: SiteInfo[]): void {
     const button = document.querySelector<HTMLButtonElement>(`#chips [data-chip="${value}"]`)!;
     button.setAttribute("aria-pressed", String(value === chip));
     button.querySelector(".chip-count")!.textContent = String(value === "all" ? list.length : counts[value]);
+    // Only a profile that left some sites out has the chip.
+    if (value === "skipped") button.hidden = !counts.skipped && chip !== "skipped";
   }
 }
 
@@ -854,12 +867,15 @@ function renderAccountsMenu(list: SiteInfo[]): void {
 function renderLegend(marks: ReturnType<typeof profileMarks>): void {
   const legend = $("site-legend");
   legend.hidden = marks.length < 2;
-  const signature = JSON.stringify([kind, marks]);
+  // The struck-through mark is explained only where some profile left a site out.
+  const anySkipped = !legend.hidden && sites.some((s) => s.kind === kind && marks.some((p) => progressOn(p.id, s.id) === "skipped"));
+  const signature = JSON.stringify([kind, marks, anySkipped]);
   if (legend.hidden || legend.dataset.signature === signature) return;
   legend.dataset.signature = signature;
   legend.replaceChildren(
     ...marks.map((p) => h("span", {}, h("span", { className: "mark", textContent: p.mark }), `${p.name}${p.active ? " (in use)" : ""}`)),
     h("span", {}, h("span", { className: "mark on", textContent: "✓" }), kind === "signup" ? "has an account" : "done"),
+    ...(anySkipped ? [h("span", {}, h("span", { className: "mark skipped", textContent: marks[0]!.mark }), "skipped for that profile")] : []),
   );
 }
 
@@ -869,6 +885,7 @@ const EMPTY_CHIP: Record<Chip, string> = {
   needs: "No sites here need you.",
   failed: "No sites here failed.",
   done: "No sites here are done yet.",
+  skipped: "No sites here are skipped.",
 };
 
 // The list itself: a row per site, under a heading per category, made only while in view
@@ -898,7 +915,7 @@ interface SiteRow {
 }
 
 /** Which saved password a site's account was made with, short enough for its row. */
-const PASSWORD_LABELS: Record<PasswordVariant, string> = { main: "Main password", "no-special": "No-special password", long: "Long password", "long-special": "Long + special" };
+const PASSWORD_LABELS: Record<PasswordVariant, string> = { main: "Main password", "no-special": "No-special password", long: "Long password", "long-special": "Long + special", site: "Site password" };
 
 const rows = new Map<string, SiteRow>();
 const groupRows = new Map<Category, HTMLLIElement>();
@@ -973,8 +990,9 @@ function renderMarks(el: HTMLElement, site: SiteInfo): void {
   const had = site.kind === "signup" ? "have an account" : "are done";
   el.replaceChildren(...marks.map((p) => {
     const on = progressOn(p.id, site.id);
-    const mark = h("span", { className: `mark${on ? " on" : ""}${p.active ? " active" : ""}`, textContent: on ? `✓${p.mark}` : p.mark });
-    mark.title = `${p.name}${p.active ? " (in use)" : ""} ${on === "account" ? "has an account" : on === "done" ? "is done" : site.kind === "signup" ? "has no account yet" : "isn't done yet"}`;
+    const made = on === "account" || on === "done";
+    const mark = h("span", { className: `mark${made ? " on" : on === "skipped" ? " skipped" : ""}${p.active ? " active" : ""}`, textContent: made ? `✓${p.mark}` : p.mark });
+    mark.title = `${p.name}${p.active ? " (in use)" : ""} ${on === "account" ? "has an account" : on === "done" ? "is done" : on === "skipped" ? "skips this site" : site.kind === "signup" ? "has no account yet" : "isn't done yet"}`;
     mark.setAttribute("aria-label", mark.title);
     return mark;
   }));
@@ -1573,7 +1591,7 @@ function overviewSection(section: SiteInfo["kind"], why: string): HTMLElement {
   };
 
   // A part-to-whole bar, each part labelled in the legend under it, never by color alone.
-  const parts: Array<[Standing, string]> = [["done", "Done"], ["needs", "Needs you"], ["failed", "Failed"], ["other", "Stopped"], ["not-run", "Not run"]];
+  const parts: Array<[Standing, string]> = [["done", "Done"], ["needs", "Needs you"], ["failed", "Failed"], ["other", "Stopped"], ["skipped", "Skipped"], ["not-run", "Not run"]];
   const bar = h("div", { className: "ov-bar", role: "img" });
   bar.setAttribute("aria-label", parts.filter(([part]) => counts[part]).map(([part, name]) => `${counts[part]} ${name.toLowerCase()}`).join(", "));
   for (const [part, name] of parts) {
@@ -1591,7 +1609,7 @@ function overviewSection(section: SiteInfo["kind"], why: string): HTMLElement {
     "ul",
     { className: "ov-legend" },
     ...parts
-      .filter(([part]) => part !== "other" || counts.other)
+      .filter(([part]) => (part !== "other" && part !== "skipped") || counts[part])
       .map(([part, name]) => {
         const label = [h("span", { className: `ov-swatch ${part}` }), h("span", { className: "ov-label", textContent: name }), h("span", { className: "ov-count", textContent: String(counts[part]) })];
         // Stopped sites have no chip of their own: they show under All.
@@ -1612,7 +1630,7 @@ function overviewSection(section: SiteInfo["kind"], why: string): HTMLElement {
   if (marks.length > 1) {
     const what = section === "signup" ? "with an account" : "done";
     children.push(h("ul", { className: "ov-profiles", ariaLabel: `${title} by profile` }, ...marks.map((p) => {
-      const n = list.filter((s) => progressOn(p.id, s.id)).length;
+      const n = list.filter((s) => madeOn(p.id, s.id)).length;
       return h("li", { title: `${p.name}: ${n} of the ${list.length} ${title.toLowerCase()} ${what}` },
         h("span", { className: "ov-profile-name" }, p.name, ...(p.active ? [h("span", { className: "ov-in-use", textContent: "in use" })] : [])),
         meter(n, list.length),
@@ -1688,7 +1706,7 @@ function overviewCategories(): HTMLElement | null {
     const entry = tally.get(site.category) ?? { total: 0, prequal: 0, by: new Map<string, number>() };
     entry.total++;
     if (site.kind === "prequal") entry.prequal++;
-    for (const p of marks) if (progressOn(p.id, site.id)) entry.by.set(p.id, (entry.by.get(p.id) ?? 0) + 1);
+    for (const p of marks) if (madeOn(p.id, site.id)) entry.by.set(p.id, (entry.by.get(p.id) ?? 0) + 1);
     tally.set(site.category, entry);
   }
   const count = (category: Category, profileId?: string) => (profileId ? tally.get(category)?.by.get(profileId) ?? 0 : tally.get(category)?.total ?? 0);

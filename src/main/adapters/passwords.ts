@@ -11,11 +11,22 @@ export interface SavedPassword {
 export type PasswordRule = RegExp | ((password: string, profile: Profile) => boolean);
 
 /**
- * The profile's saved passwords, in the order a sign-up tries them: main, no special characters,
- * long, long with a special character.
+ * The profile's saved passwords, in the order a sign-up tries them: on `site`, the one saved for it
+ * (Profile.sitePasswords) first, then main, no special characters, long, long with a special
+ * character.
  */
-export function passwordsOf(profile: Profile): SavedPassword[] {
-  return PASSWORD_VARIANTS.map((variant) => ({ variant, password: profile[PASSWORD_FIELDS[variant]] })).filter((p) => p.password !== "");
+export function passwordsOf(profile: Profile, site?: string): SavedPassword[] {
+  const own = site ? sitePasswordOf(profile, site) : "";
+  return [
+    ...(own ? [{ variant: "site" as const, password: own }] : []),
+    ...PASSWORD_VARIANTS.map((variant) => ({ variant, password: profile[PASSWORD_FIELDS[variant]] })).filter((p) => p.password !== ""),
+  ];
+}
+
+/** The password saved for this one site, or "" where none is (a profile saved before there were any has none). */
+export function sitePasswordOf(profile: Profile, site: string): string {
+  const password = profile.sitePasswords?.[site];
+  return typeof password === "string" ? password : "";
 }
 
 /** The saved passwords the run picks from: the profile's own until a rule picked one of them. */
@@ -33,6 +44,17 @@ export function fits(rule: PasswordRule, password: string, profile: Profile): bo
  */
 export function withPassword(ctx: AdapterContext, saved: readonly SavedPassword[], chosen: SavedPassword | null): AdapterContext {
   return { ...ctx, savedPasswords: saved, passwordVariant: chosen?.variant, profile: { ...ctx.profile, accountPassword: chosen?.password ?? "" } };
+}
+
+/**
+ * The context a site's run fills with: on a site the profile saved a password for, that one is the
+ * account password, the four others still there for a site rule or a retry to pick from.
+ */
+export function withSitePassword(ctx: AdapterContext, site: string): AdapterContext {
+  const saved = passwordsOf(ctx.profile, site);
+  if (saved[0]?.variant !== "site") return ctx;
+  ctx.log(`Using ${nameOf("site")}`);
+  return withPassword(ctx, saved, saved[0]);
 }
 
 /** "your main password" and "your password without special characters", for the log. */

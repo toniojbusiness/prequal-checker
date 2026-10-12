@@ -1117,6 +1117,12 @@ kbd {
   color: var(--success-text);
 }
 
+/* A profile that left the site out. */
+.mark.skipped {
+  border-style: dashed;
+  text-decoration: line-through;
+}
+
 /* What each profile's mark in the rows stands for. */
 .site-legend {
   display: flex;
@@ -1286,6 +1292,11 @@ kbd {
 .pill.parked {
   background: var(--warn-soft);
   color: var(--warn-text);
+}
+
+.pill.skipped {
+  background: var(--neutral-soft);
+  color: var(--muted);
 }
 
 /* YOLO runs */
@@ -1710,6 +1721,10 @@ kbd {
 
 :is(.ov-part, .ov-swatch).other {
   --part: var(--muted);
+}
+
+:is(.ov-part, .ov-swatch).skipped {
+  --part: repeating-linear-gradient(135deg, var(--muted) 0 2px, transparent 2px 4px);
 }
 
 :is(.ov-part, .ov-swatch).not-run {

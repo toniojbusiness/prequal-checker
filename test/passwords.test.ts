@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { withPasswordRule } from "../src/main/adapters/kit/password";
-import { nextPassword, passwordsOf, ruleFromMessage, type SavedPassword } from "../src/main/adapters/passwords";
+import { nextPassword, passwordsOf, ruleFromMessage, withSitePassword, type SavedPassword } from "../src/main/adapters/passwords";
 import { redactor } from "../src/main/adapters/stepFiller";
 import type { AdapterContext } from "../src/main/adapters/types";
 import { toView, validateProfile } from "../src/main/profile";
@@ -165,4 +165,44 @@ test("the alternate passwords are checked, kept as typed, and never shown or rec
 
   const redact = redactor(ok);
   assert.equal(redact(`typed ${NO_SPECIAL} then ${LONG} then ${LONG_SPECIAL}`), "typed <accountPasswordNoSpecial> then <accountPasswordLong> then <accountPasswordLongSpecial>");
+});
+
+// Made up: a password saved for one site only, which fits Hard Rock's rule as none of the four does.
+const SITE_ONLY = "HorseBattery7%x";
+const HARD_ROCK = /^(?=.*[!@#$%*])(?=.*\d)(?=.*[a-z])(?=.*[A-Z])[A-Za-z0-9!@#$%*]{8,}$/;
+
+test("a password saved for one site goes first there, and nowhere else", () => {
+  const profile: Profile = { ...withPasswords, sitePasswords: { "hard-rock-signup": SITE_ONLY } };
+  assert.deepEqual(passwordsOf(profile, "hard-rock-signup").map((p) => p.variant), ["site", "main", "no-special", "long", "long-special"]);
+  assert.deepEqual(passwordsOf(profile, "other-signup").map((p) => p.variant), ["main", "no-special", "long", "long-special"]);
+  assert.deepEqual(passwordsOf(profile).map((p) => p.variant), ["main", "no-special", "long", "long-special"]);
+  // A profile saved before there were any has none.
+  const { sitePasswords: _, ...older } = profile;
+  assert.deepEqual(passwordsOf(older as Profile, "hard-rock-signup").map((p) => p.variant), ["main", "no-special", "long", "long-special"]);
+
+  // The run's context types it there, and says which one by name only.
+  const { ctx, logs } = contextFor(profile);
+  const run = withSitePassword(ctx, "hard-rock-signup");
+  assert.equal(run.profile.accountPassword, SITE_ONLY);
+  assert.equal(run.passwordVariant, "site");
+  assert.deepEqual(logs, ["Using the password saved for this site"]);
+  assert.equal(withSitePassword(ctx, "other-signup"), ctx);
+
+  // A site rule picks it where it fits, and else one of the four.
+  const ruled = withPasswordRule(run, HARD_ROCK, "Hard Rock takes only ...");
+  assert.equal(ruled.profile.accountPassword, SITE_ONLY);
+  assert.equal(ruled.passwordVariant, "site");
+  const longOnly = withPasswordRule(run, /^[a-z]{20,}$/, "Long ones of small letters only");
+  assert.equal(longOnly.passwordVariant, "long");
+  assert.equal(longOnly.profile.accountPassword, LONG);
+});
+
+test("site passwords are kept as typed, only with a site, never shown, and taken out of anything logged", () => {
+  const ok = validateProfile({ ...withPasswords, sitePasswords: { "hard-rock-signup": ` ${SITE_ONLY}`, "": "x", "empty-signup": "", "odd-signup": 5 as unknown as string } });
+  assert.deepEqual(ok.sitePasswords, { "hard-rock-signup": ` ${SITE_ONLY}` });
+  assert.deepEqual(validateProfile(withPasswords).sitePasswords, {});
+  const view = toView(ok);
+  assert.equal("sitePasswords" in view, false);
+  assert.ok(!JSON.stringify(view).includes(SITE_ONLY));
+  assert.equal(redactor(validateProfile({ ...withPasswords, sitePasswords: { "hard-rock-signup": SITE_ONLY } }))(`typed ${SITE_ONLY}`), "typed <accountPassword>");
 });

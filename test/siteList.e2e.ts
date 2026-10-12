@@ -9,6 +9,7 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { CATEGORIES } from "../src/shared/categories";
+import { needsYou } from "../src/shared/types";
 import { fixtureSites } from "../src/main/fixtureSites";
 import { keepInBackground } from "../src/main/background";
 
@@ -104,6 +105,19 @@ app.whenReady().then(async () => {
       assert.deepEqual(await marks(both.id), ["mark on active ✓SS", "mark on ✓SSJ"]);
       await type(neither.name);
       assert.deepEqual(await marks(neither.id), ["mark active SS", "mark SSJ"]);
+      await type("");
+    });
+
+    await check("a site left out for the profile in use shows as skipped, under its own chip, neither done nor needing it", async () => {
+      const left = signups.filter((s) => records[s.id]?.skipped !== undefined);
+      assert.ok(left.length > 0, "the fixture leaves some sites out");
+      assert.equal(await chip("skipped"), left.length);
+      assert.equal(await chip("done"), signups.filter((s) => records[s.id]?.account || (records[s.id]?.done && records[s.id]?.skipped === undefined)).length);
+      assert.equal(await chip("needs"), signups.filter((s) => needsYou(records[s.id])).length);
+      const one = left.find((s) => !other.accounts.includes(s.id))!;
+      await type(one.name);
+      assert.equal(await js(`document.querySelector("#site-${one.id} .pill").textContent`), "Skipped");
+      assert.deepEqual(await js<string[]>(`[...document.querySelectorAll("#site-${one.id} .mark")].map((m) => m.className + " " + m.textContent)`), ["mark skipped active SS", "mark SSJ"]);
       await type("");
     });
 

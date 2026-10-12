@@ -12,7 +12,7 @@ export interface SiteFixture {
   /** The profile in use's ledger. */
   records: Record<string, SiteRecord>;
   /** The other profile's progress. */
-  other: Pick<ProfileProgress, "accounts" | "done">;
+  other: Pick<ProfileProgress, "accounts" | "done" | "skipped">;
 }
 
 const BRANDS = ["North", "Harbor", "Maple", "Summit", "Cedar", "Bright", "Golden", "Silver", "Blue", "Stone", "River", "Prairie", "Union", "Pacific", "Liberty", "Crown"];
@@ -44,7 +44,7 @@ export function fixtureSites(count: number): SiteFixture {
   const next = random(count);
   const sites: SiteInfo[] = [];
   const records: Record<string, SiteRecord> = {};
-  const other: SiteFixture["other"] = { accounts: [], done: [] };
+  const other: SiteFixture["other"] = { accounts: [], done: [], skipped: [] };
   const now = Date.parse("2026-10-11T18:00:00Z");
   const prequals = Math.min(12, Math.round(count / 100));
   const signupCategories = CATEGORY_ORDER.filter((c) => c !== "finance");
@@ -62,6 +62,7 @@ export function fixtureSites(count: number): SiteFixture {
     else if (roll < 0.38) records[id] = { state: "parked", done: false, reason: "It needs the code the site emailed you.", at, need: "code" };
     else if (roll < 0.40) records[id] = { state: "parked", done: false, reason: "It needs Home park filled in.", at, need: "question" };
     else if (roll < 0.43) records[id] = { state: "failed", done: false, reason: "Couldn't find the Create account button.", at };
+    else if (roll < 0.44) records[id] = { state: "parked", done: false, reason: "It needs the code the site emailed you.", at, need: "code", skipped: "Its code never reaches this profile's email" };
     // The other profile has most of the first's, and some of its own.
     const theirs = (roll < 0.34 && next() < 0.8) || next() < 0.12;
     if (theirs) (prequal ? other.done : other.accounts).push(id);

@@ -65,29 +65,57 @@ export class SiteLedger {
 
   /**
    * Saves a site's outcome; an account once known stays known, and so does the saved password it
-   * was made with. Returns the saved record.
+   * was made with, and a site left out for the profile stays left out. Returns the saved record.
    */
   record(email: string, siteId: string, outcome: SiteRecord): SiteRecord {
-    const file = this.file();
-    const data = this.load();
-    const sites = (data.profiles[this.keyOf(email)] ??= {});
+    const sites = this.sitesOf(email);
     const account = outcome.account ?? sites[siteId]?.account;
     const password = outcome.password ?? sites[siteId]?.password;
-    const record: SiteRecord = { ...outcome, ...(account ? { account } : {}), ...(password ? { password } : {}) };
+    const skipped = outcome.skipped ?? sites[siteId]?.skipped;
+    const record: SiteRecord = { ...outcome, ...(account ? { account } : {}), ...(password ? { password } : {}), ...(skipped !== undefined ? { skipped } : {}) };
     sites[siteId] = record;
+    this.save();
+    return record;
+  }
+
+  /**
+   * Leaves a site out for this profile email, saying why in the user's words, or with null takes
+   * that back (SiteRecord.skipped). The site's last outcome is kept as it was. Returns the record.
+   */
+  skip(email: string, siteId: string, reason: string | null): SiteRecord {
+    const sites = this.sitesOf(email);
+    const { skipped: _, ...last } = sites[siteId] ?? { state: "idle" as const, done: false, reason: "", at: new Date().toISOString() };
+    const record: SiteRecord = reason === null ? last : { ...last, skipped: reason };
+    sites[siteId] = record;
+    this.save();
+    return record;
+  }
+
+  private sitesOf(email: string): Record<string, SiteRecord> {
+    const data = this.load();
+    return (data.profiles[this.keyOf(email)] ??= {});
+  }
+
+  private save(): void {
+    const file = this.file();
+    const data = this.load();
     try {
       writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 2), { mode: 0o600 });
       renameSync(`${file}.tmp`, file);
     } catch (err) {
       console.error("Could not save the site ledger", err);
     }
-    return record;
   }
 }
 
 /** Whether a YOLO run leaves the site out unless asked not to: it's done, or has an account. */
 export function isDone(record: SiteRecord | undefined): boolean {
   return !!record && (record.done || !!record.account);
+}
+
+/** Whether the site is left out for the profile (SiteRecord.skipped): no YOLO run takes it, done ones included. */
+export function isSkipped(record: SiteRecord | undefined): boolean {
+  return record?.skipped !== undefined;
 }
 
 /**

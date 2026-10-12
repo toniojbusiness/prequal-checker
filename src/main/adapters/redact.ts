@@ -65,6 +65,7 @@ const spacedDigits = (digits: string) => digits.split("").map(escapeRegExp).join
 export function redactor(profile: Profile): (s: string) => string {
   const pattern = (value: string) => (/^\d{4,}$/.test(value) ? value.replace(/\B(?=(\d{3})+$)/g, ",?") : escapeRegExp(value));
   const exact = PERSONAL_FIELDS.map((key) => [key, String(profile[key] ?? "")] as const)
+    .concat(Object.values(profile.sitePasswords ?? {}).map((value) => ["accountPassword", value] as const))
     .filter(([, value]) => value.length >= 3)
     .sort((a, b) => b[1].length - a[1].length)
     .map(([key, value]) => [key, new RegExp(pattern(value), "gi")] as const);

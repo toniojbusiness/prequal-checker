@@ -43,7 +43,7 @@ export async function loadProfile(file = profilePath()): Promise<Profile | null>
 }
 
 export function toView(profile: Profile): ProfileView {
-  const { ssn, accountPassword, accountPasswordNoSpecial, accountPasswordLong, accountPasswordLongSpecial, securityAnswer, driversLicenseNumber, siteQuestionsListed, ...rest } = profile;
+  const { ssn, accountPassword, accountPasswordNoSpecial, accountPasswordLong, accountPasswordLongSpecial, sitePasswords: _sitePasswords, securityAnswer, driversLicenseNumber, siteQuestionsListed, ...rest } = profile;
   return {
     ...rest,
     ssnLast4: ssn ? ssn.slice(-4) : null,
@@ -88,7 +88,7 @@ async function saveTo(file: string, input: ProfileInput): Promise<Profile> {
   // As stored, not as the editor opened them: a run can add some meanwhile.
   const siteQuestions = applySiteAnswers(existing?.siteQuestions ?? [], Array.isArray(input.siteAnswers) ? input.siteAnswers : []);
   const { siteAnswers: _, ...rest } = input;
-  const profile = validateProfile({ ...rest, ssn, accountPassword, accountPasswordNoSpecial, accountPasswordLong, accountPasswordLongSpecial, securityAnswer, driversLicenseNumber, siteQuestions, siteQuestionsListed: existing?.siteQuestionsListed ?? 0 });
+  const profile = validateProfile({ ...rest, ssn, accountPassword, accountPasswordNoSpecial, accountPasswordLong, accountPasswordLongSpecial, sitePasswords: existing?.sitePasswords ?? {}, securityAnswer, driversLicenseNumber, siteQuestions, siteQuestionsListed: existing?.siteQuestionsListed ?? 0 });
   await writeProfile(profile, file);
   return profile;
 }
@@ -195,6 +195,8 @@ export function validateProfile(p: Partial<Profile>): Profile {
     accountPasswordNoSpecial: typeof p.accountPasswordNoSpecial === "string" ? p.accountPasswordNoSpecial : "",
     accountPasswordLong: typeof p.accountPasswordLong === "string" ? p.accountPasswordLong : "",
     accountPasswordLongSpecial: typeof p.accountPasswordLongSpecial === "string" ? p.accountPasswordLongSpecial : "",
+    // Not trimmed either; only a site id with a password kept.
+    sitePasswords: Object.fromEntries(Object.entries(p.sitePasswords && typeof p.sitePasswords === "object" ? p.sitePasswords : {}).filter(([site, password]) => site !== "" && typeof password === "string" && password !== "")),
     namePrefix: (p.namePrefix ?? "") as NamePrefix,
     gender: (p.gender ?? "") as Gender,
     monthlyExpenses: p.monthlyExpenses === null || p.monthlyExpenses === undefined || String(p.monthlyExpenses) === "" ? null : Math.round(Number(p.monthlyExpenses)),

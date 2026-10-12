@@ -7,9 +7,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
-import type { ProfileInput } from "../src/shared/types";
+import { needsYou, type ProfileInput } from "../src/shared/types";
 import { copyGmailClient, gmailStatus, saveGmailClient } from "../src/main/gmail/gmail";
-import { SiteLedger } from "../src/main/ledger";
+import { isDone, isSkipped, SiteLedger } from "../src/main/ledger";
 import { loadProfile, recordSiteQuestions, rememberAnswer, saveProfile } from "../src/main/profile";
 import { addProfile, BACKUP, cleanName, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilesView, renameProfile, switchProfile, type Vault } from "../src/main/profiles";
 import { testProfile } from "./profile";
@@ -251,6 +251,52 @@ test("each profile has its own site ledger", () => {
   switchProfile(first);
   assert.deepEqual(Object.keys(ledger.records(testProfile.email)), ["x-signup"]);
   assert.equal(ledger.records(testProfile.email)["x-signup"]!.account, "created");
+});
+
+test("the profile editor's save keeps the passwords saved for single sites, which it never sends", async () => {
+  const root = newRoot();
+  openProfiles(root, vault);
+  await saveProfile(input({ firstName: "Ann" }));
+  const file = path.join(profileDir(), "profile.bin");
+  const saved = (await loadProfile())!;
+  writeFileSync(file, vault.encrypt(JSON.stringify({ ...saved, sitePasswords: { "hard-rock-signup": "HorseBattery7%x" } })));
+  await saveProfile(input({ firstName: "Bea" }));
+  const again = (await loadProfile())!;
+  assert.equal(again.firstName, "Bea");
+  assert.deepEqual(again.sitePasswords, { "hard-rock-signup": "HorseBattery7%x" });
+  // The editor can't set them: what it sends is ignored.
+  await saveProfile({ ...input({ firstName: "Cy" }), sitePasswords: { "hard-rock-signup": "Other1!xx" } } as ProfileInput);
+  assert.deepEqual((await loadProfile())!.sitePasswords, { "hard-rock-signup": "HorseBattery7%x" });
+});
+
+test("a site left out for one profile stays left out across runs until taken back, and is neither done nor needing it", () => {
+  const root = newRoot();
+  openProfiles(root, vault);
+  const ledger = new SiteLedger(false, profileDir);
+  const parked = { state: "parked" as const, done: false, reason: "It needs the code the site emailed you.", at: "2026-10-01T00:00:00.000Z", need: "code" as const };
+  ledger.record(testProfile.email, "x-signup", parked);
+  ledger.skip(testProfile.email, "x-signup", "The captain dropped it for this profile");
+  const skipped = ledger.records(testProfile.email)["x-signup"]!;
+  assert.equal(skipped.skipped, "The captain dropped it for this profile");
+  // Its last outcome is kept as it was, and it is neither done nor under Needs you.
+  assert.equal(skipped.reason, parked.reason);
+  assert.equal(isSkipped(skipped), true);
+  assert.equal(isDone(skipped), false);
+  assert.equal(needsYou(skipped), undefined);
+  // A later run's outcome keeps it left out.
+  ledger.record(testProfile.email, "x-signup", { ...parked, at: "2026-10-02T00:00:00.000Z" });
+  assert.equal(ledger.records(testProfile.email)["x-signup"]!.skipped, "The captain dropped it for this profile");
+  // Never-run sites can be left out too; another profile's same site is not.
+  ledger.skip(testProfile.email, "y-signup", "Not for this profile");
+  assert.equal(isSkipped(ledger.records(testProfile.email)["y-signup"]), true);
+  addProfile("Other", false);
+  assert.equal(isSkipped(ledger.records(testProfile.email)["x-signup"]), false);
+  switchProfile(profilesView().profiles[0]!.id);
+  // Taken back: runs take it again, and Needs you has it again.
+  ledger.skip(testProfile.email, "x-signup", null);
+  const back = ledger.records(testProfile.email)["x-signup"]!;
+  assert.equal(isSkipped(back), false);
+  assert.equal(needsYou(back), "code");
 });
 
 test("each profile has its own values and Site questions; a copy takes the values, not the ledger", async () => {

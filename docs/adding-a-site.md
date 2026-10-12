@@ -261,6 +261,10 @@ into every password box the site's form has, the main one unless something below
   must be 8 to 32 characters with numbers, letters, or !@#$%^&*"), gets the page filled once more
   with the next saved password that fits what it says (`nextPassword` in `passwords.ts`), and the
   create button clicked again. Once per run; when none fits, the box goes to the user as before.
+- A profile can also keep a password for one site only (`Profile.sitePasswords`, by site id, in
+  the encrypted profile and never shown), for a site that takes none of the four: a run of that
+  site types it first, and a site rule or a retry still picks among the four after it. A site file
+  needs nothing for it.
 - Which saved password the account was created with is kept in the site ledger by name only
   ("no-special", never the value), and the site's row shows it, so the user knows which one signs in.
 

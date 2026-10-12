@@ -64,7 +64,7 @@ const api: Api = {
   siteLedger: async () => records,
   onLedger: on("ledger"),
   profileProgress: async () => [
-    { id: "a", name: "Sam Sample", accounts: Object.keys(records).filter((id) => records[id]!.account), done: [] },
+    { id: "a", name: "Sam Sample", accounts: Object.keys(records).filter((id) => records[id]!.account), done: [], skipped: [] },
     { id: "b", name: "Sam Sample Jr", ...other },
   ],
   getGmail: async () => ({ clientId: "", connected: false, account: null, connecting: false }),

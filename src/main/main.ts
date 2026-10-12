@@ -15,11 +15,12 @@ import { checkOrder, HealthStore, healthFile, minutesFor } from "./healthCheck";
 import { runHealthCheck } from "./healthRunner";
 import { Cdp, DEEP, readPage } from "./cdp";
 import { explore, parseSteps, type ExplorePage } from "./explore";
+import { withSitePassword } from "./adapters/passwords";
 import { HOLDS_VALUE, redactor, siteSays } from "./adapters/redact";
 import { scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { copyGmailClient, countMessagesFrom, gmailReader, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
 import { hiddenLane, type Lane } from "./lanes";
-import { isDone, lastRecordsIn, SiteLedger } from "./ledger";
+import { isDone, isSkipped, lastRecordsIn, SiteLedger } from "./ledger";
 import { fixtureSites } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
 import { BLOCK_PAGE, NETWORK_BLOCKS } from "./walls";
@@ -679,7 +680,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
     await handOffIfBlocked(ctx);
     arrived = true;
     await requireSoftPullDisclosure(cdp, adapter);
-    const outcome = await fillOrSignedIn(adapter, ctx);
+    const outcome = await fillOrSignedIn(adapter, withSitePassword(ctx, siteId));
     signal.throwIfAborted();
     // The panel moves on to the next site, so the user sees a prequalification's end first.
     const review = mode === "pass" && (adapter.kind ?? "prequal") === "prequal" ? PASS_REVIEW[outcome] : undefined;
@@ -973,20 +974,20 @@ function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed, prequ
 
 /**
  * The section's sites a YOLO run takes, in list order: those the ledger doesn't have as done or
- * with an account for the saved profile's email, or with `includeDone` all of them.
+ * with an account for the saved profile's email, or with `includeDone` those done too; never one
+ * left out for the profile (SiteRecord.skipped).
  */
 async function yoloQueue(kind: SiteInfo["kind"], includeDone: boolean): Promise<Adapter[]> {
-  const sites = yoloSites(kind);
-  if (includeDone) return sites;
   const stored = await loadProfile();
   const records = stored ? ledger.records(testEmail ?? stored.email) : {};
-  return sites.filter((a) => !isDone(records[a.id]));
+  return yoloSites(kind).filter((a) => !isSkipped(records[a.id]) && (includeDone || !isDone(records[a.id])));
 }
 
 async function planYolo(kind: SiteInfo["kind"]): Promise<YoloPlan> {
   const queue = await yoloQueue(kind, false);
   const waiting = codesWaiting(queue, await runEmail());
-  return { kind, count: queue.length, done: yoloSites(kind).length - queue.length, test: trial, ...(waiting.length ? { waiting } : {}) };
+  const all = await yoloQueue(kind, true);
+  return { kind, count: queue.length, done: all.length - queue.length, test: trial, ...(waiting.length ? { waiting } : {}) };
 }
 
 /**
@@ -1418,7 +1419,7 @@ function registerIpc(): void {
     const mine = await activeRecords();
     // A fixture's other profile is the first one not in use.
     const other = profiles.find((p) => p.id !== active)?.id;
-    const theirs = (id: string) => (fixture ? (id === other ? fixture.other : { accounts: [], done: [] }) : progressOf(lastRecordsIn(profileStore(id).dir, trial)));
+    const theirs = (id: string) => (fixture ? (id === other ? fixture.other : { accounts: [], done: [], skipped: [] }) : progressOf(lastRecordsIn(profileStore(id).dir, trial)));
     return profiles.map(({ id, name }) => ({ id, name, ...(id === active ? progressOf(mine) : theirs(id)) }));
   });
   ipcMain.handle("panel:get", (event): PanelStatus => {
@@ -1498,10 +1499,14 @@ async function activeRecords(): Promise<Record<string, SiteRecord>> {
   return stored ? ledger.records(testEmail ?? stored.email) : {};
 }
 
-/** A profile's progress from its ledger: the sites it has an account on, and those done without one. */
-function progressOf(records: Record<string, SiteRecord>): Pick<ProfileProgress, "accounts" | "done"> {
+/** A profile's progress from its ledger: the sites it has an account on, those done without one, and those left out. */
+function progressOf(records: Record<string, SiteRecord>): Pick<ProfileProgress, "accounts" | "done" | "skipped"> {
   const entries = Object.entries(records);
-  return { accounts: entries.filter(([, r]) => r.account).map(([id]) => id), done: entries.filter(([, r]) => !r.account && r.done).map(([id]) => id) };
+  return {
+    accounts: entries.filter(([, r]) => r.account).map(([id]) => id),
+    done: entries.filter(([, r]) => !r.account && !isSkipped(r) && r.done).map(([id]) => id),
+    skipped: entries.filter(([, r]) => !r.account && isSkipped(r)).map(([id]) => id),
+  };
 }
 
 /** An address's registrable domain, near enough: "example.com" for www.example.com, "example.co.uk" for shop.example.co.uk. */
@@ -1589,6 +1594,20 @@ async function countEmails(since: string): Promise<void> {
     );
     console.log(`EMAILS ${adapter.id} ${counted}`);
   }
+}
+
+/**
+ * `--skip-site <id> --reason <words>`: leaves the site out for the profile in use (or `--profile`'s),
+ * saying why in the user's words, so YOLO runs and Needs you pass it by and the list shows it as
+ * skipped; `--unskip-site <id>` takes that back. Only the site ledger changes.
+ */
+async function skipSite(id: string, reason: string | null): Promise<void> {
+  const adapter = findAdapter(id);
+  const stored = await loadProfile();
+  if (!stored) throw new Error("No profile is saved yet");
+  if (reason !== null && !reason.trim()) throw new Error("--skip-site needs --reason, in the user's words");
+  ledger.skip(stored.email, adapter.id, reason === null ? null : reason.trim());
+  console.log(`SKIP ${adapter.id} ${reason === null ? "taken back: runs take it again" : "left out for this profile"}`);
 }
 
 /**
@@ -2065,7 +2084,7 @@ async function healthUi(): Promise<void> {
 }
 
 /** Started for a command-line run rather than to be used: what goes wrong is printed, not shown in a dialog. */
-const commandLine = cliYoloIds !== undefined || healthIds !== undefined || testRun || ["--snapshot", "--count-emails", "--explore", "--dump-site"].some((flag) => process.argv.includes(flag));
+const commandLine = cliYoloIds !== undefined || healthIds !== undefined || testRun || ["--snapshot", "--count-emails", "--explore", "--dump-site", "--skip-site", "--unskip-site"].some((flag) => process.argv.includes(flag));
 
 /** Opens the saved profiles (profiles.ts), migrating an older version's one, or ends the app saying why it can't. */
 function openSavedProfiles(): boolean {
@@ -2143,6 +2162,16 @@ app.whenReady().then(async () => {
   if (process.argv.includes("--count-emails")) {
     await countEmails(option("--count-emails") ?? "");
     app.quit();
+    return;
+  }
+  if (process.argv.includes("--skip-site") || process.argv.includes("--unskip-site")) {
+    try {
+      await skipSite(option("--skip-site") ?? option("--unskip-site") ?? "", process.argv.includes("--skip-site") ? option("--reason") ?? "" : null);
+      app.quit();
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : err);
+      app.exit(1);
+    }
     return;
   }
   if (process.argv.includes("--explore")) {
