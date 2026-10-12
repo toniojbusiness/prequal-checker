@@ -1,4 +1,5 @@
 import { fillSteps, type FillOutcome, type StepRules } from "../stepFiller";
+import { check, choice, uncheck, type SiteQuestion } from "../questions";
 import type { AdapterContext } from "../types";
 
 /**
@@ -32,3 +33,18 @@ export function fillQuote(ctx: AdapterContext, rules: Partial<StepRules> = {}): 
   }
   return fillSteps(ctx, { maxSteps: 25, resultsPage: QUOTE_SHOWN, ...rules, next, submit, signUp: true });
 }
+
+/**
+ * Which insurance a multi-product quote asks about: renters insurance for a profile that rents,
+ * homeowners for one that owns. Auto is never picked (the captain has no vehicle). For a
+ * product list, select or boxes, named "type of insurance", "insurance type" or the like.
+ */
+export const HOME_OR_RENTERS: SiteQuestion = {
+  id: "insuranceProduct",
+  ask: [/\b(type of|kind of) insurance\b/i, /\binsurance (type|product)\b/i, /\bselect (your |an )?insurance\b/i, /\bwhat (would you like|do you want|do you need) to (insure|quote)\b/i, /\bproduct\b/i],
+  controls: ["select", "radio", "checkbox"],
+  answer: (p, f) =>
+    f.control === "checkbox"
+      ? /\brent/i.test(f.label) ? (p.housingStatus === "rent" ? check() : uncheck()) : /\bhome/i.test(f.label) ? (p.housingStatus === "own" ? check() : uncheck()) : uncheck()
+      : choice(p.housingStatus === "own" ? /^home(owners)?\b/i : /^rent(ers)?\b/i),
+};

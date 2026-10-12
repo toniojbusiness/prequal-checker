@@ -403,7 +403,7 @@ export const QUESTIONS: Question[] = [
   },
   {
     id: "petSpecies",
-    ask: [/\bdog or (a )?cat\b/, /\bcat or (a )?dog\b/, /\b(pet )?species\b/, /\bwhat kind of pet\b/],
+    ask: [/\bdog or (a )?cat\b/, /\bcat or (a )?dog\b/, /\b(pet )?species\b/, /\bwhat kind of pet\b/, /\bpet'?s? type\b/, /\bmy pet is a\b/, /pettype\b/, /\btype of pet\b/],
     controls: CHOICE,
     answer: (p) => (p.petSpecies ? choice(p.petSpecies === "dog" ? /^dog/i : /^cat/i) : null),
   },
@@ -411,11 +411,12 @@ export const QUESTIONS: Question[] = [
     id: "petBreed",
     ask: [/\bbreed\b/],
     controls: TEXT_OR_CHOICE,
-    answer: (p, f) => (!p.petBreed ? null : f.control === "text" ? text(p.petBreed) : choice(new RegExp(`^${escape(p.petBreed)}`, "i"))),
+    // A list without the profile's exact wording ("Labrador Retriever mix") gets the breed it names.
+    answer: (p, f) => (!p.petBreed ? null : f.control === "text" ? text(p.petBreed) : choice(new RegExp(`^${escape(p.petBreed)}`, "i"), new RegExp(`^${escape(p.petBreed.replace(/\s+(mix|mixed)$/i, ""))}\\b`, "i"))),
   },
   {
     id: "petAge",
-    ask: [/\bpet'?s age\b/, /\bhow old is (your pet|he|she|it)\b/, /\bage of (your )?pet\b/],
+    ask: [/\bpet'?s? age\b/, /\bhow old is (your pet|he|she|it)\b/, /\bage of (your )?pet\b/, /\bpetage\b/],
     controls: TEXT_OR_CHOICE,
     answer: (p, f) => (p.petAge === null ? null : f.control === "text" ? text(String(p.petAge)) : choice(new RegExp(`^${p.petAge}\\b`))),
   },
