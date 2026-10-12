@@ -13,7 +13,7 @@ const FORM = 'form[action*="save_new_account"]';
  * via text message" questions (Yes or No) are marketing, answered No.
  */
 export const BIGCOMMERCE_QUESTIONS: SiteQuestion[] = [
-  { id: "country", ask: [/^country\b/], controls: ["select"], answer: () => choice(/^united states$/i) },
+  { id: "country", ask: [/^(choose an? )?country\b/], controls: ["select"], answer: () => choice(/^united states$/i) },
   { id: "state", ask: [/^state\/province\b/], controls: ["select"], answer: (p) => choice(new RegExp(`^(${p.state}|${stateName(p.state)})$`, "i")) },
   { id: "marketingChoice", ask: [/send me news and special offers via (e-?mail|text message)/], controls: ["radio"], answer: () => choice(/^no\b/i) },
 ];
