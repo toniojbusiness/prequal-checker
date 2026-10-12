@@ -4,7 +4,7 @@ import type { QuotaState } from "./codeQuota";
 import type { Platform } from "./platforms";
 
 /** The most sites a YOLO run takes at once. */
-export const MAX_PARALLEL = 4;
+export const MAX_PARALLEL = 6;
 
 /** The least time between two sites of a parallel YOLO run starting, so loads stay spaced. */
 export const START_SPACING_MS = 4000;
