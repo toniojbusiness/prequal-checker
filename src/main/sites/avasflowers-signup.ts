@@ -3,7 +3,7 @@ import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
 /**
- * Its required phone is three boxes (area code, exchange, line number) and an extension, named
+ * Its required phone is three boxes (area code, exchange, line number) and an extension (0, as it must be a number), named
  * b_phone_1 to b_phone_4, whose labels the global phone parts don't all read; its optional cell
  * phone is left empty, as it feeds the order texts.
  */
@@ -12,7 +12,8 @@ const QUESTIONS: SiteQuestion[] = [
   { id: "phoneAreaCode", ask: [/\bb_phone_1\b/], controls: ["text"], answer: (p) => text(digitsOf(p.phone).slice(0, 3)) },
   { id: "phonePrefix", ask: [/\bb_phone_2\b/], controls: ["text"], answer: (p) => text(digitsOf(p.phone).slice(3, 6)) },
   { id: "phoneLineNumber", ask: [/\bb_phone_3\b/], controls: ["text"], answer: (p) => text(digitsOf(p.phone).slice(6, 10)) },
-  { id: "phoneExtension", ask: [/\bb_phone_4\b/], controls: ["text"], answer: () => leave() },
+  // Its extension box must hold a number even for a phone without one ("Your contact phone extension has to be a valid number.").
+  { id: "phoneExtension", ask: [/\bb_phone_4\b/], controls: ["text"], answer: () => text("0") },
   { id: "cellPhone", ask: [/\bb_cellphone_\d\b/], controls: ["text"], answer: () => leave() },
 ];
 
