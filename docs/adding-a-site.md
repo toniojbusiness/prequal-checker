@@ -149,6 +149,22 @@ a question a site report finds ahead of time in `SITE_QUESTIONS_LISTED`
 (`src/main/siteQuestionsListed.ts`), with its exact wording, control and options, and bump its
 version, so the user can answer it before any run asks.
 
+### Controls the filler drives
+
+A site file needs no code of its own for these; the filler reads and fills them like any box:
+
+- Native boxes, lists, radios and checkboxes, and ARIA ones (a `role=combobox` button or box that
+  opens a listbox, `role=radio` and `role=checkbox` widgets), headless libraries' included: Base
+  UI's and MUI's selects keep their value in a hidden input (`aria-hidden="true"` with
+  `tabindex="-1"`), which is never a field of its own; it names the dropdown and says whether it is
+  required. A dropdown still showing its placeholder (`data-placeholder`) is unanswered.
+- A date drawn as spinbuttons for its month, day and year (MUI X's date fields, NFL's; React
+  Aria's): one field, typed part by part, known by its group's label.
+- A range slider, native (`input type=range`, MUI's) or ARIA (`role=slider`, Radix's): set to the
+  profile's figure, snapped to its step. A figure outside its range leaves it for the user.
+- A list wrapped in its label (BigCommerce's Stencil) is labelled by the label's own words, never
+  its options.
+
 ### Optional fields
 
 The run fills every optional field it recognises. Read the site's form script for anything an

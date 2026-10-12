@@ -1,0 +1,276 @@
+// Controls the filler drives without any site code, inside Electron, over local pages built as the
+// libraries draw them: Base UI's select (Upstart, NerdWallet), MUI's and React Aria's date fields
+// (NFL, Landmark), range sliders (Achieve) and a list wrapped in its label (BigCommerce's Stencil).
+import { app, BrowserWindow } from "electron";
+import assert from "node:assert/strict";
+import { fillSteps, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
+import type { AdapterContext } from "../src/main/adapters/types";
+import type { AskedQuestion } from "../src/main/adapters/siteAnswers";
+import { Cdp } from "../src/main/cdp";
+import { testProfile } from "./profile";
+
+const results: Array<[string, string | null]> = [];
+/** PQ_CHECK=<text>: runs only the checks whose name holds it. */
+const only = process.env.PQ_CHECK;
+async function check(name: string, body: () => Promise<void>): Promise<void> {
+  if (only && !name.includes(only)) return;
+  let error: string | null = null;
+  try {
+    await body();
+  } catch (err) {
+    error = err instanceof Error ? err.stack ?? err.message : String(err);
+  }
+  results.push([name, error]);
+  console.log(`${error ? "FAIL" : "PASS"} ${name}${error ? `\n  ${error}` : ""}`);
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const STATES: Array<[string, string]> = [["AL", "Alabama"], ["CA", "California"], ["NY", "New York"], ["OR", "Oregon"], ["TX", "Texas"], ["WA", "Washington"]];
+/** Base UI's hidden input, styled as it styles it: clipped to a pixel at the window's corner. */
+const HIDDEN = "clip-path:inset(50%);overflow:hidden;white-space:nowrap;border:0;padding:0;width:1px;height:1px;margin:0;position:fixed;top:0;left:0";
+
+/**
+ * A Base UI select, as base-ui.com draws it: a button (role=combobox, data-placeholder until a
+ * choice) labelled by a div, then its value in a hidden input that hands the focus to the button.
+ * Clicked, it lists its options (role=option) in a listbox at the end of the page, which its
+ * aria-controls names while open.
+ */
+function baseSelect(id: string, label: string, name: string, placeholder: string, options: Array<[string, string]>, required = false): string {
+  return `<div class="field"><div id="${id}-label">${label}</div>
+    <button type="button" data-placeholder="" tabindex="0" id="${id}" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-labelledby="${id}-label"
+      data-options='${JSON.stringify(options)}'><span data-placeholder="">${placeholder}</span><span aria-hidden="true">&#9662;</span></button>
+    <input id="${id}-hidden-input" name="${name}" ${required ? "required" : ""} style="${HIDDEN}" tabindex="-1" aria-hidden="true" value=""></div>`;
+}
+const BASE_SELECT_SCRIPT = `<script>
+  for (const trigger of document.querySelectorAll("button[role=combobox]")) {
+    const input = trigger.nextElementSibling;
+    const shown = trigger.querySelector("span");
+    input.addEventListener("focus", () => trigger.focus());
+    let popup = null;
+    const close = () => { popup?.remove(); popup = null; trigger.setAttribute("aria-expanded", "false"); trigger.removeAttribute("aria-controls"); };
+    trigger.addEventListener("click", () => {
+      if (popup) return close();
+      const r = trigger.getBoundingClientRect();
+      popup = document.createElement("div");
+      popup.setAttribute("role", "presentation");
+      popup.style.cssText = "position:absolute;background:#fff;border:1px solid #888;z-index:5;left:" + r.left + "px;top:" + (r.bottom + scrollY) + "px";
+      const list = document.createElement("div");
+      list.setAttribute("role", "listbox");
+      list.id = trigger.id + "-list";
+      for (const [value, text] of JSON.parse(trigger.dataset.options)) {
+        const option = document.createElement("div");
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", String(input.value === value));
+        option.tabIndex = -1;
+        option.innerHTML = "<div></div>";
+        option.firstChild.textContent = text;
+        option.addEventListener("click", () => {
+          input.value = value;
+          shown.textContent = text;
+          trigger.removeAttribute("data-placeholder");
+          shown.removeAttribute("data-placeholder");
+          close();
+        });
+        list.append(option);
+      }
+      popup.append(list);
+      document.body.append(popup);
+      trigger.setAttribute("aria-expanded", "true");
+      trigger.setAttribute("aria-controls", list.id);
+    });
+  }
+</script>`;
+
+/**
+ * A date drawn as spinbuttons for its parts, typed into as MUI's and React Aria's take keys: a
+ * part keeps the digits typed into it, shows them padded, and hands the focus to the next part
+ * once full (or once no further digit could fit: "5" in a month); nothing is ever inserted as
+ * text. The hidden input holds the date once every part has a number.
+ */
+const DATE_PARTS_SCRIPT = `<script>
+  for (const group of document.querySelectorAll("[data-date]")) {
+    const parts = [...group.querySelectorAll("[role=spinbutton]")].map(el => ({ el, len: Number(el.getAttribute("aria-valuemax")) > 31 ? 4 : 2, max: Number(el.getAttribute("aria-valuemax")), typed: "" }));
+    const input = group.parentElement.querySelector("input");
+    parts.forEach((p, i) => {
+      p.el.addEventListener("focus", () => { p.typed = ""; });
+      p.el.addEventListener("keydown", (e) => {
+        if (e.key === "Tab") return;
+        e.preventDefault();
+        if (!/^\\d$/.test(e.key)) return;
+        p.typed += e.key;
+        const n = Number(p.typed);
+        p.el.textContent = p.typed.padStart(p.len, "0");
+        p.el.setAttribute("aria-valuenow", String(n));
+        p.el.setAttribute("aria-valuetext", String(n));
+        p.el.removeAttribute("data-placeholder");
+        if (p.typed.length >= p.len || n * 10 > p.max) { p.typed = ""; parts[i + 1]?.el.focus(); }
+        if (input) input.value = parts.every(q => q.el.hasAttribute("aria-valuenow")) ? parts.map(q => q.el.textContent).join("/") : "";
+      });
+    });
+  }
+</script>`;
+
+/** MUI X's date field (v7's accessible DOM, as mui.com draws it): sections in a group, the value in a hidden input the label names. */
+const MUI_DATE_FIELD = `
+  <div class="MuiFormControl-root MuiPickersTextField-root">
+    <label class="MuiFormLabel-root MuiInputLabel-root" for="dob-input" id="dob-label">Date of birth</label>
+    <div aria-invalid="false" role="group" aria-labelledby="dob-label" class="MuiPickersInputBase-root" data-date>
+      <div contenteditable="false" tabindex="0" class="MuiPickersSectionList-root">
+        <span class="MuiPickersSectionList-section"><span aria-valuemin="1" aria-valuemax="12" aria-valuetext="Empty" aria-label="Month" tabindex="0" contenteditable="true" role="spinbutton" inputmode="numeric" id="dob-month" class="MuiPickersSectionList-sectionContent">MM</span><span>/</span></span>
+        <span class="MuiPickersSectionList-section"><span aria-valuemin="1" aria-valuemax="31" aria-valuetext="Empty" aria-label="Day" tabindex="-1" contenteditable="true" role="spinbutton" inputmode="numeric" class="MuiPickersSectionList-sectionContent">DD</span><span>/</span></span>
+        <span class="MuiPickersSectionList-section"><span aria-valuemin="0" aria-valuemax="9999" aria-valuetext="Empty" aria-label="Year" tabindex="-1" contenteditable="true" role="spinbutton" inputmode="numeric" class="MuiPickersSectionList-sectionContent">YYYY</span></span>
+      </div>
+      <input class="MuiPickersInputBase-input" id="dob-input" name="birthDate" aria-hidden="true" tabindex="-1" value="" style="${HIDDEN};position:absolute">
+    </div>
+  </div>`;
+
+/** React Aria's DateField (as react-spectrum.adobe.com draws it): typed segments in a group its label names, the value in a hidden input. */
+const REACT_ARIA_DATE_FIELD = `
+  <div class="react-aria-DateField">
+    <span class="react-aria-Label" id="bday-label">Birthday</span>
+    <div role="group" aria-labelledby="bday-label" class="react-aria-DateInput" data-date>
+      <span role="spinbutton" aria-valuetext="Empty" aria-valuemin="1" aria-valuemax="12" id="seg-m" aria-label="month, " aria-labelledby="seg-m bday-label" data-placeholder="true" contenteditable="true" inputmode="numeric" tabindex="0" data-type="month">mm</span><span aria-hidden="true" data-type="literal">/</span><span role="spinbutton" aria-valuetext="Empty" aria-valuemin="1" aria-valuemax="31" id="seg-d" aria-label="day, " aria-labelledby="seg-d bday-label" data-placeholder="true" contenteditable="true" inputmode="numeric" tabindex="0" data-type="day">dd</span><span aria-hidden="true" data-type="literal">/</span><span role="spinbutton" aria-valuetext="Empty" aria-valuemin="1" aria-valuemax="9999" id="seg-y" aria-label="year, " aria-labelledby="seg-y bday-label" data-placeholder="true" contenteditable="true" inputmode="numeric" tabindex="0" data-type="year">yyyy</span>
+    </div>
+    <input hidden name="birthday" value="">
+  </div>`;
+
+const SIGNUP: StepRules = { next: /(?!)/, submit: /^create account$/i, signUp: true };
+const PREQUAL: StepRules = { next: /^continue$/i, submit: /^check my rate$/i };
+const profile = { ...testProfile, accountPassword: "correct horse battery" };
+
+app.on("window-all-closed", () => {});
+
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ show: false, width: 1000, height: 900, webPreferences: { sandbox: true, contextIsolation: true } });
+  const cdp = new Cdp(win.webContents, new AbortController().signal);
+  cdp.attach();
+  const logs: string[] = [];
+  const reasons: string[] = [];
+  const shapes: PageShape[] = [];
+  const asked: AskedQuestion[] = [];
+  const ctx: AdapterContext = {
+    cdp,
+    profile,
+    log: (line) => void logs.push(line),
+    handOff: async (reason) => void reasons.push(reason),
+    recordPage: (shape) => void shapes.push(shape),
+    recordQuestions: async (questions) => void asked.push(...questions),
+  };
+  const open = async (body: string) => {
+    logs.length = 0;
+    reasons.length = 0;
+    shapes.length = 0;
+    asked.length = 0;
+    await cdp.goto("data:text/html," + encodeURIComponent(`<!doctype html><title>Site</title><body>${body}</body>`));
+  };
+
+  await check("picks Base UI selects by their options, never typing into their hidden inputs (Upstart)", async () => {
+    await open(`<form id="f" action="javascript:void(0)">
+      ${baseSelect("dob_month", "Month", "dobMonth", "Month", MONTHS.map((m, i) => [String(i + 1), m]), true)}
+      <label for="day">Day</label><input id="day" name="dobDay" type="tel" required>
+      <label for="year">Year</label><input id="year" name="dobYear" type="tel" required>
+      ${baseSelect("state", "State", "state", "Select a state", STATES, true)}
+      <button type="submit">Continue</button>
+    </form>${BASE_SELECT_SCRIPT}<script>window.sent = null; f.addEventListener("submit", () => { window.sent = Object.fromEntries(new FormData(f)); document.body.innerHTML = "<p>Thanks</p>"; });</script>`);
+    assert.equal(await fillSteps(ctx, { ...PREQUAL, maxSteps: 2 }), "unrecognized-page", logs.join("\n"));
+    assert.deepEqual(await cdp.evaluate("window.sent"), { dobMonth: "1", dobDay: "15", dobYear: "1990", state: "WA" });
+    assert.deepEqual(reasons, []);
+    assert.ok(!logs.some((l) => /keyboard focus|Couldn't answer/.test(l)), logs.join("\n"));
+    // One field each, by the trigger, named by its hidden input.
+    const fields = shapes[0]!.fields;
+    assert.deepEqual(fields.map((f) => [f.control, f.name, f.matched, f.required]), [
+      ["select", "dobMonth", "birthMonth", true], ["text", "dobDay", "birthDay", true], ["text", "dobYear", "birthYear", true], ["select", "state", "state", true],
+    ]);
+  });
+
+  await check("a Base UI select showing its placeholder is unanswered: a required one the profile can't answer goes to the user, its options listed", async () => {
+    await open(`<form id="f" action="javascript:void(0)">
+      ${baseSelect("color", "What's your favorite color?", "favoriteColor", "Select one", [["red", "Red"], ["green", "Green"], ["blue", "Blue"]], true)}
+      <button type="submit">Continue</button>
+    </form>${BASE_SELECT_SCRIPT}`);
+    assert.equal(await fillSteps({ ...ctx, handOff: async (reason) => { reasons.push(reason); throw new Error("parked"); } }, PREQUAL).catch((err: Error) => err.message), "parked");
+    assert.match(reasons[0] ?? "", /^It needs What's your favorite color\? filled in\./);
+    assert.deepEqual(asked, [{ question: "What's your favorite color?", control: "choice", options: ["Red", "Green", "Blue"] }]);
+  });
+
+  for (const [library, field, carrier] of [["MUI's (NFL)", MUI_DATE_FIELD, "birthDate"], ["React Aria's (Landmark)", REACT_ARIA_DATE_FIELD, "birthday"]] as const) {
+    await check(`types the date of birth into ${library} date field part by part`, async () => {
+      await open(`<h1>Create an account</h1><form id="f" action="javascript:void(0)">
+        <label for="em">Email address</label><input id="em" name="email" type="email" required>
+        <label for="pw">Create a password</label><input id="pw" name="password" type="password" required>
+        ${field}
+        <button id="create">Create Account</button>
+      </form>${DATE_PARTS_SCRIPT}`);
+      assert.equal(await fillSteps(ctx, SIGNUP), "final-step", logs.join("\n"));
+      assert.deepEqual(reasons, []);
+      assert.equal(await cdp.evaluate(`document.querySelector('[name="${carrier}"]').value`), "01/15/1990");
+      assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll("[role=spinbutton]")].map(s => s.getAttribute("aria-valuenow"))`), ["1", "15", "1990"]);
+      // One field, the group, known as the date of birth; its hidden input is no field of its own.
+      const dates = shapes[0]!.fields.filter((f) => f.matched === "dateOfBirth");
+      assert.equal(dates.length, 1, JSON.stringify(shapes[0]!.fields));
+      assert.ok(!shapes[0]!.fields.some((f) => f.name === carrier && f.matched !== "dateOfBirth"), JSON.stringify(shapes[0]!.fields));
+      assert.ok(!logs.some((l) => /1990|keyboard focus/.test(l)), logs.join("\n"));
+    });
+  }
+
+  await check("a date field already showing the date is left as it is", async () => {
+    await open(`<form id="f" action="javascript:void(0)">${MUI_DATE_FIELD}<button id="create">Create Account</button></form>${DATE_PARTS_SCRIPT}
+      <script>[["1","01"],["15","15"],["1990","1990"]].forEach(([n, t], i) => { const s = document.querySelectorAll("[role=spinbutton]")[i]; s.setAttribute("aria-valuenow", n); s.textContent = t; });
+      window.keys = 0; document.addEventListener("keydown", () => window.keys++, true);</script>`);
+    assert.equal(await fillSteps(ctx, SIGNUP), "final-step", logs.join("\n"));
+    assert.equal(await cdp.evaluate("window.keys"), 0);
+  });
+
+  await check("moves range sliders to the profile's figure, native and ARIA ones (Achieve)", async () => {
+    await open(`<form id="f" action="javascript:void(0)">
+      <label for="inc">Annual income</label><input type="range" id="inc" name="year_gross_income" min="0" max="250000" step="5000" value="50000">
+      <output id="incShown">50000</output>
+      <span id="rentLabel">Monthly rent or mortgage payment</span>
+      <span role="slider" id="rent" aria-labelledby="rentLabel" aria-valuemin="0" aria-valuemax="5000" aria-valuenow="1000" tabindex="0" style="display:inline-block;width:200px;height:20px">1000</span>
+      <button type="submit">Continue</button>
+    </form>
+    <script>
+      window.moved = 0;
+      inc.addEventListener("input", () => { incShown.textContent = inc.value; window.moved++; });
+      rent.addEventListener("keydown", (e) => {
+        const now = Number(rent.getAttribute("aria-valuenow"));
+        const next = e.key === "Home" ? 0 : e.key === "End" ? 5000 : e.key === "ArrowRight" ? Math.min(5000, now + 50) : e.key === "ArrowLeft" ? Math.max(0, now - 50) : now;
+        e.preventDefault();
+        rent.setAttribute("aria-valuenow", String(next));
+        rent.textContent = String(next);
+      });
+      window.sent = null; f.addEventListener("submit", () => { window.sent = { inc: inc.value, rent: rent.getAttribute("aria-valuenow") }; document.body.innerHTML = "<p>Thanks</p>"; });
+    </script>`);
+    assert.equal(await fillSteps(ctx, { ...PREQUAL, maxSteps: 2 }), "unrecognized-page", logs.join("\n"));
+    assert.deepEqual(await cdp.evaluate("window.sent"), { inc: "85000", rent: "1800" });
+    assert.ok(await cdp.evaluate<number>("window.moved") > 0);
+    assert.deepEqual(reasons, []);
+  });
+
+  await check("leaves a slider whose range doesn't hold the profile's figure, saying so without the figure", async () => {
+    await open(`<form id="f" action="javascript:void(0)">
+      <label for="inc">Annual income</label><input type="range" id="inc" name="income" min="0" max="50000" step="1000" value="20000">
+      <button id="create">Create Account</button>
+    </form>`);
+    assert.equal(await fillSteps(ctx, SIGNUP), "final-step");
+    assert.equal(await cdp.evaluate("inc.value"), "20000");
+    assert.ok(logs.some((l) => l === "Annual income: the slider runs from 0 to 50000, which leaves your answer out"), logs.join("\n"));
+    assert.ok(!logs.join(" ").includes("85000"));
+  });
+
+  await check("reads a list wrapped in its label by the label's own words, not its options (BigCommerce's Stencil)", async () => {
+    const countries = ["Afghanistan", "Holy See (Vatican City State)", "United Kingdom", "United States"].map((c) => `<option>${c}</option>`).join("");
+    const states = STATES.map(([code, name]) => `<option value="${code}">${name}</option>`).join("");
+    await open(`<form id="f" action="javascript:void(0)">
+      <label class="form-label">Country <small>REQUIRED</small> <select name="FormField[2][11]" required><option value="">Choose a Country</option>${countries}</select></label>
+      <label class="form-label">State/Province <small>REQUIRED</small> <select name="FormField[2][12]" required><option value="">Choose a State</option>${states}</select></label>
+      <button id="create">Create Account</button>
+    </form>`);
+    assert.equal(await fillSteps(ctx, SIGNUP), "final-step", logs.join("\n"));
+    assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll("select")].map(s => s.value)`), ["United States", "WA"]);
+    assert.deepEqual(shapes[0]!.fields.map((f) => [f.label, f.matched]), [["Country REQUIRED", "country"], ["State/Province REQUIRED", "state"]]);
+  });
+
+  win.destroy();
+  app.exit(results.some(([, error]) => error) ? 1 : 0);
+});

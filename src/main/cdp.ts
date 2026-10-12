@@ -544,7 +544,7 @@ export async function readPage<T>(contents: WebContents, script: string, ms: num
   }
 }
 
-const KEY_CODES = { Backspace: 8, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38 } as const;
+const KEY_CODES = { Backspace: 8, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35 } as const;
 
 /** A letter's or digit's key code and number, as a US keyboard sends them; none for other characters. */
 function keyCodes(char: string): { code?: string; windowsVirtualKeyCode?: number; nativeVirtualKeyCode?: number } {

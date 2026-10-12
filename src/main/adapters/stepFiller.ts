@@ -182,6 +182,11 @@ export interface PageField extends FieldInfo {
   checked: boolean;
   required: boolean;
   options: Array<{ value: string; text: string }>;
+  /**
+   * A date drawn as spinbuttons for its month, day and year (MUI's date fields, React Aria's), in
+   * the order the page shows them: each part is typed into its own. The field itself is their group.
+   */
+  segments?: Array<{ pqId: string; part: "month" | "day" | "year" }>;
 }
 
 export interface PageScan {
@@ -240,6 +245,35 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
     return (el.type === "radio" || el.type === "checkbox") && next?.tagName === "LABEL" && !next.htmlFor && !next.querySelector("input, select, textarea") ? next : null;
   };
   const labelEl = el => (el.id && el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]')) || el.closest("label") || forName(el) || nextLabel(el);
+  // A label's own words, without the control it wraps: BigCommerce's Stencil wraps each list in its
+  // label, whose text would otherwise run on through every option ("Country Afghanistan Albania ...").
+  const VALUES = ${JSON.stringify(HOLDS_VALUE)};
+  const labelText = (label, el) => {
+    if (!label || !label.contains(el)) return textOf(label);
+    const parts = [];
+    const walk = node => {
+      for (const c of node.childNodes) {
+        if (c.nodeType === 3) parts.push(c.textContent);
+        else if (c.nodeType === 1 && c !== el && !c.matches(VALUES)) {
+          if (c.contains(el)) walk(c);
+          else parts.push(c.innerText ?? "");
+        }
+      }
+    };
+    walk(label);
+    return parts.join(" ").replace(/[\\u200b-\\u200d\\u2060\\ufeff]/g, "").trim().replace(/\\s+/g, " ");
+  };
+  // A box a widget keeps its value in, out of everyone's reach (aria-hidden and tabindex -1):
+  // Base UI's and MUI's selects and date fields (Upstart, NFL), react-select's required box. The
+  // widget beside it is the control; typing into the box only hands the focus to the widget.
+  const isCarrier = el => el.tagName === "INPUT" && el.type !== "checkbox" && el.type !== "radio"
+    && el.getAttribute("aria-hidden") === "true" && el.getAttribute("tabindex") === "-1";
+  // A widget's carrier: just after it (Base UI's select, MUI's), or the one such box beside it.
+  const carrierOf = el => {
+    for (let s = el.nextElementSibling, i = 0; s && i < 3; s = s.nextElementSibling, i++) if (isCarrier(s)) return s;
+    const beside = el.parentElement ? [...el.parentElement.children].filter(isCarrier) : [];
+    return beside.length === 1 ? beside[0] : null;
+  };
   // A button that opens a listbox is a dropdown (the ARIA "select-only combobox", e.g. Chase's).
   // Truist's are <input type="button" role="combobox">, showing the choice as their value.
   // So is a text box with no role of its own that opens a list of options it names (Cunard's
@@ -268,8 +302,9 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
   };
   const labelOf = el => {
     // An ARIA radio/checkbox is labelled by its own text; a custom dropdown's text is its value.
-    const ownText = isNative(el) || isDropdown(el) ? "" : textOf(el);
-    const parts = [ownText, textOf(labelEl(el)), el.getAttribute("aria-label") || "", labelledBy(el)];
+    // Nor a slider's, which shows its figure (Radix's).
+    const ownText = isNative(el) || isDropdown(el) || el.getAttribute("role") === "slider" ? "" : textOf(el);
+    const parts = [ownText, labelText(labelEl(el), el), el.getAttribute("aria-label") || "", labelledBy(el)];
     // Truist's street box has no label element, only aria-placeholder="Street".
     const label = [...new Set(parts.filter(Boolean))].join(" ").trim() || (el.getAttribute("aria-placeholder") || "").trim();
     if (label) return label;
@@ -287,6 +322,7 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
   const controlOf = el => {
     const role = el.getAttribute("role");
     if (el.tagName === "SELECT" || isDropdown(el)) return "select";
+    if (role === "slider") return "text";
     if (el.type === "radio" || role === "radio" || (el.hasAttribute("aria-pressed") && el.closest("[role=radiogroup]"))) return "radio";
     if (el.type === "checkbox" || role === "checkbox" || role === "switch") return "checkbox";
     return "text";
@@ -338,9 +374,11 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
   const scope = scopeSel ? deepAll(scopeSel).find(shown) : null;
   const reachable = el => (!modal || deepContains(modal, el)) && (!scope || deepContains(scope, el));
   // Toggle buttons in a radiogroup (Carvana's "simple-select" tiles) behave as radios.
-  const all = deepAll("input, select, textarea, [role=radio], [role=checkbox], [role=switch], [role=combobox]:not(input), button[aria-haspopup=listbox], [role=radiogroup] [aria-pressed]")
+  // A slider drawn without a native range input (Radix's) is one by its role.
+  const all = deepAll("input, select, textarea, [role=radio], [role=checkbox], [role=switch], [role=combobox]:not(input), button[aria-haspopup=listbox], [role=radiogroup] [aria-pressed], [role=slider]:not(input)")
     // Only inputs: a <button> can be a dropdown or an ARIA radio, whatever its type.
     .filter(el => !(el.tagName === "INPUT" && skipTypes.includes(el.type) && !isDropdown(el)) && !el.disabled && el.getAttribute("aria-disabled") !== "true")
+    .filter(el => !isCarrier(el))
     // An ARIA widget wrapping a native input is the same control. A hidden input inside only
     // carries its value to the form (Wells Fargo's consent checkbox): the widget is the control.
     .filter(el => isNative(el) || !el.querySelector("input:not([type=hidden])"))
@@ -355,6 +393,7 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
     const top = deepFromPoint(x, y);
     return !!top && top !== el && top.matches("input, select, textarea") && !deepContains(el, top);
   };
+  const PLACEHOLDER = '[class*="placeholder" i], [data-placeholder]:not([data-placeholder="false"])';
   const fields = [];
   for (const el of all) {
     const control = controlOf(el);
@@ -365,26 +404,74 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
     const r = el.getBoundingClientRect();
     const clickEl = toggle && (r.width < 8 || r.height < 8 || !shown(el)) && shown(label) ? label : el;
     const groupEl = el.closest("[role=radiogroup]");
+    const slider = !isNative(el) && el.getAttribute("role") === "slider";
+    // A custom dropdown's carrier names it and says whether it is required (Upstart's "dobMonth").
+    const carrier = control === "select" && !isNative(el) ? carrierOf(el) : null;
     fields.push({
       el, pqId: tag(el), clickId: tag(clickEl), control, form: formOf(el),
-      inputType: (el.type || "").toLowerCase(),
+      inputType: slider ? "range" : (el.type || "").toLowerCase(),
       label: labelOf(el),
       group: control !== "radio" ? "" : (isNative(el) && el.name) ? "name:" + el.name : "grp:" + tag(groupEl || el.parentElement),
-      name: el.name || el.id || "",
+      name: el.name || carrier?.name || el.id || "",
       // Google's Places lookup (Truist's street) marks its box only with the class it adds.
       combobox: isNative(el) && !isDropdown(el) && (el.getAttribute("role") === "combobox" || el.hasAttribute("aria-autocomplete") || el.hasAttribute("list") || el.classList.contains("pac-target-input")),
       custom: control === "select" && el.tagName !== "SELECT",
       signIn: isSignInForm(el.closest("form")),
       // A custom dropdown shows its choice as text; a placeholder, prompt ("Choose One") or its own label means unanswered.
       // A box holding only a mask's symbols is empty (Continental Finance's amounts start as "$").
+      // Base UI marks a dropdown showing its placeholder with data-placeholder, React Aria's with "true".
       value: isNative(el) ? (toggle || !/[\\p{L}\\p{N}]/u.test(el.value) ? "" : el.value)
-        : control === "select" && !el.matches('[class*="placeholder" i]') && !el.querySelector('[class*="placeholder" i]') ? textOf(el).replace(labelOf(el), "").trim().replace(/^(choose|select|please select)( one| an? option)?\\W*$/i, "") : "",
+        : slider ? el.getAttribute("aria-valuenow") ?? ""
+        : control === "select" && !el.matches(PLACEHOLDER) && !el.querySelector(PLACEHOLDER) ? textOf(el).replace(labelOf(el), "").trim().replace(/^(choose|select|please select)( one| an? option)?\\W*$/i, "") : "",
       checked: el.checked === true || el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true",
       // Or marked with the asterisk alone (Fabletics' "How did you hear about us?*").
       required: el.required || el.hasAttribute("required") || el.getAttribute("aria-required") === "true" || !!el.closest("[aria-required=true]")
-        || (control !== "radio" && /\\*$/.test(labelOf(el))),
+        || !!carrier?.required || (control !== "radio" && /\\*$/.test(labelOf(el))),
       options: el.tagName === "SELECT" ? [...el.options].map(o => ({ value: o.value, text: o.text.trim() })) : [],
     });
+  }
+
+  // A date drawn as spinbuttons for its parts, not boxes (MUI's date fields, NFL's; React Aria's,
+  // Landmark's): one field, whose parts are typed one by one (PageField.segments). A part is told
+  // by its type, its name, its placeholder ("MM") or its range (1 to 12 is a month).
+  const partOf = el => {
+    const type = (el.dataset.type || "").toLowerCase();
+    if (/^(month|day|year)$/.test(type)) return type;
+    const named = /\\b(month|day|year)\\b/.exec(((el.getAttribute("aria-label") || "") + " " + el.id.replace(/[-_]/g, " ")).toLowerCase());
+    if (named) return named[1];
+    const hint = textOf(el).toLowerCase();
+    if (/^m{1,2}$/.test(hint)) return "month";
+    if (/^d{1,2}$/.test(hint)) return "day";
+    if (/^y{2,4}$/.test(hint)) return "year";
+    const max = Number(el.getAttribute("aria-valuemax"));
+    return max === 12 ? "month" : max === 31 ? "day" : max >= 100 ? "year" : "";
+  };
+  const dates = new Map();
+  for (const el of deepAll("[role=spinbutton]:not(input)").filter(el => shown(el) && reachable(el))) {
+    const part = partOf(el);
+    const box = el.closest("[role=group]") || el.parentElement?.parentElement;
+    if (part && box) dates.set(box, [...(dates.get(box) || []), { el, part }]);
+  }
+  for (const [box, parts] of dates) {
+    if (parts.length < 2 || new Set(parts.map(p => p.part)).size !== parts.length
+      || parts.some(p => p.el.getAttribute("aria-disabled") === "true" || p.el.getAttribute("aria-readonly") === "true")) continue;
+    const carrier = [...box.querySelectorAll("input"), ...(box.parentElement?.children ?? [])].find(isCarrier) || null;
+    const carrierLabel = carrier?.id ? textOf(box.getRootNode().querySelector('label[for="' + CSS.escape(carrier.id) + '"]')) : "";
+    const label = [...new Set([box.getAttribute("aria-label") || "", labelledBy(box), carrierLabel].filter(Boolean))].join(" ").trim();
+    const nows = parts.map(p => p.el.getAttribute("aria-valuenow"));
+    const field = {
+      el: box, pqId: tag(box), clickId: tag(parts[0].el), control: "text", form: formOf(box), inputType: "text", label, group: "",
+      name: carrier?.name || box.id || "", combobox: false, custom: false, signIn: false,
+      // Its parts in order, as a person reads them: "05/14/1990".
+      value: nows.every(n => /^\\d+$/.test(n || "")) ? nows.map((n, i) => n.padStart(parts[i].part === "year" ? 4 : 2, "0")).join("/") : "",
+      checked: false,
+      required: box.getAttribute("aria-required") === "true" || parts.some(p => p.el.getAttribute("aria-required") === "true") || !!carrier?.required || /\\*$/.test(label),
+      options: [],
+      segments: parts.map(p => ({ pqId: tag(p.el), part: p.part })),
+    };
+    // In its place among the page's fields, for those in the same document.
+    const at = fields.findIndex(f => f.el.getRootNode() === box.getRootNode() && (box.compareDocumentPosition(f.el) & Node.DOCUMENT_POSITION_FOLLOWING));
+    fields.splice(at === -1 ? fields.length : at, 0, field);
   }
 
   // A radio group's question: its legend or group label, else the nearest
@@ -799,6 +886,8 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       return (await isChecked(cdp, field.pqId)) === want;
     }
     case "text": {
+      if (field.segments?.length) return typeDateParts(ctx, field, answer.text);
+      if (field.inputType === "range") return slideTo(ctx, field, answer.text);
       if (field.custom) return pickCustomOption(ctx, field, (t) => t.toLowerCase() === answer.text.toLowerCase());
       if (field.control === "select") {
         const want = answer.text.toLowerCase();
@@ -916,6 +1005,91 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       return isChecked(cdp, target.pqId);
     }
   }
+}
+
+/** A date's parts from an answer's text: "1990-05-14" or "05/14/1990" (formatDob), or "05/14" without the year. */
+function dateParts(text: string): Partial<Record<"month" | "day" | "year", number>> | null {
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (iso) return { year: Number(iso[1]), month: Number(iso[2]), day: Number(iso[3]) };
+  const us = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/.exec(text);
+  return us ? { month: Number(us[1]), day: Number(us[2]), ...(us[3] ? { year: Number(us[3]) } : {}) } : null;
+}
+
+/**
+ * Types a date into a field drawn as spinbuttons for its parts (PageField.segments): each part
+ * clicked and its digits typed, as a person would, in the page's order (MUI moves on to the next
+ * part by itself; a part clicked anew takes its own digits all the same). Filled once every part
+ * reads the number typed (aria-valuenow, else its text). Nothing about the date goes to the log.
+ */
+async function typeDateParts(ctx: AdapterContext, field: PageField, text: string): Promise<boolean> {
+  const { cdp } = ctx;
+  const want = dateParts(text);
+  const segments = field.segments ?? [];
+  if (!want || segments.some((s) => want[s.part] === undefined)) return false;
+  const shows = (pqId: string) => cdp.evaluate<number>(`(el => { if (!el) return NaN; const n = el.getAttribute("aria-valuenow"); return /^\\d+$/.test(n || "") ? Number(n) : /^\\d+$/.test(el.textContent.trim()) ? Number(el.textContent.trim()) : NaN; })(${query(sel(pqId))})`);
+  const typed = async () => (await Promise.all(segments.map(async (s) => (await shows(s.pqId)) === want[s.part]))).every(Boolean);
+  if (await typed()) return true;
+  for (const segment of segments) {
+    const value = want[segment.part]!;
+    await cdp.click(sel(segment.pqId));
+    const focused = await cdp.evaluate<boolean>(`(() => { ${DEEP} const el = deepOne(${JSON.stringify(sel(segment.pqId))}); const a = deepActive(); return !!el && !!a && (deepContains(el, a) || deepContains(a, el)); })()`);
+    if (!focused) {
+      ctx.log(`${field.label}: its ${segment.part} part didn't take the keyboard focus`);
+      return false;
+    }
+    await cdp.typeKeys(String(value).padStart(segment.part === "year" ? 4 : 2, "0"), 50);
+    await cdp.sleep(100);
+  }
+  await cdp.evaluate(`(() => { ${DEEP} deepActive()?.blur?.(); })()`);
+  await cdp.sleep(200);
+  if (await typed()) return true;
+  ctx.log(`${field.label}: its parts didn't take the date typed (${segments.map((s) => s.part).join(", ")})`);
+  return false;
+}
+
+/**
+ * Moves a range slider to the profile's figure: a native range input set as a person dragging it
+ * would leave it (snapped to its step, the page told by input and change events), an ARIA slider
+ * (Radix's) moved with the keys: Home, then one step right at a time. A figure outside the
+ * slider's range isn't one it can show, so the slider is left for the user.
+ */
+async function slideTo(ctx: AdapterContext, field: PageField, text: string): Promise<boolean> {
+  const { cdp } = ctx;
+  const want = Number(text.replace(/[^\d.]/g, ""));
+  if (!text || !Number.isFinite(want)) return false;
+  const box = query(sel(field.pqId));
+  const range = await cdp.evaluate<{ native: boolean; min: number; max: number; step: number; now: number }>(`(el => {
+    const native = el.tagName === "INPUT";
+    const num = (v, d) => (v === null || v === "" || isNaN(Number(v)) ? d : Number(v));
+    return native
+      ? { native, min: num(el.min, 0), max: num(el.max, 100), step: el.step === "any" ? 0 : num(el.step, 1), now: Number(el.value) }
+      : { native, min: num(el.getAttribute("aria-valuemin"), 0), max: num(el.getAttribute("aria-valuemax"), 100), step: 0, now: num(el.getAttribute("aria-valuenow"), NaN) };
+  })(${box})`);
+  if (want < range.min || want > range.max) {
+    ctx.log(`${field.label}: the slider runs from ${range.min} to ${range.max}, which leaves your answer out`);
+    return false;
+  }
+  const close = (now: number, step: number) => Math.abs(now - want) <= Math.max(step / 2, 1e-9);
+  if (range.native) {
+    const now = await cdp.evaluate<number>(`(el => {
+      el.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, ${JSON.stringify(String(want))});
+      el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      el.blur();
+      return Number(el.value);
+    })(${box})`);
+    return close(now, range.step || 1);
+  }
+  const now = () => cdp.evaluate<number>(`(el => Number(el?.getAttribute("aria-valuenow")))(${box})`);
+  await cdp.evaluate(`${box}?.focus()`);
+  await cdp.press("Home");
+  const start = await now();
+  await cdp.press("ArrowRight");
+  const step = (await now()) - start;
+  if (!(step > 0)) return false;
+  for (let presses = 1; presses < 1000 && (await now()) < want - step / 2; presses++) await cdp.press("ArrowRight");
+  return close(await now(), step);
 }
 
 /**
@@ -1708,7 +1882,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
           passwordRefused.said ||= await siteMessage(ctx, field, redact);
           passwordRefused.keys.push(key);
           await emptyRefusedPassword(ctx, field, redact);
-        } else if (rules.signUp && !field.required && !ACCOUNT_ESSENTIALS.has(question) && field.control === "text" && !field.custom) await emptyOptional(ctx, field, redact);
+        } else if (rules.signUp && !field.required && !ACCOUNT_ESSENTIALS.has(question) && field.control === "text" && !field.custom && !field.segments && field.inputType !== "range") await emptyOptional(ctx, field, redact);
       }
     }
     if (redrawn) {
