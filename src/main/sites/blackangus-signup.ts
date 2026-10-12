@@ -1,4 +1,4 @@
-import { fillSteps } from "../adapters/stepFiller";
+import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
 /**
@@ -13,7 +13,8 @@ export default {
   allowedDomains: ["blackangus.com"],
   async fill(ctx) {
     // The form shows once its "Register" tab is picked.
-    await ctx.cdp.click("button.top-bar-btn.register", 30_000);
+    await ctx.cdp.waitFor("form#loginForm", 30_000);
+    await clickButton(ctx.cdp, /^register$/i);
     await ctx.cdp.waitFor('form#registerForm input#regPassword', 30_000);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^register$/i, signUp: true, form: 'form#registerForm', maxSteps: 2 });
