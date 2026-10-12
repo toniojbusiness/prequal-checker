@@ -1645,9 +1645,10 @@ kbd {
   margin-top: 20px;
 }
 
+/* A column whose actions sit at its foot, so side by side cards' buttons line up. */
 .ov-section {
-  display: grid;
-  align-content: start;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
   padding: 18px;
   border: 1px solid var(--border);
@@ -1779,6 +1780,10 @@ button.ov-row:focus-visible {
   color: var(--warn-text);
 }
 
+.ov-need {
+  white-space: nowrap;
+}
+
 .ov-yolo {
   color: var(--muted);
 }
@@ -1789,6 +1794,7 @@ button.ov-row:focus-visible {
 }
 
 .ov-actions {
+  margin-top: auto;
   display: flex;
   justify-content: flex-end;
   gap: 8px;
@@ -1917,8 +1923,8 @@ button.ov-row:focus-visible {
   font-weight: 650;
 }
 
-.ov-member th {
-  padding-left: 16px;
+.ov-table .ov-member th {
+  padding-left: 20px;
 }
 
 .ov-category {

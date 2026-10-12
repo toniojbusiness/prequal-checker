@@ -1563,7 +1563,9 @@ function overviewSection(section: SiteInfo["kind"], why: string): HTMLElement {
       h(
         "div",
         { className: "ov-needs" },
-        h("p", { className: "ov-needs-list" }, h("strong", { textContent: "Needs you: " }), needs.map(([need, n]) => `${NEED_LABELS[need].toLowerCase()} ${n}`).join(" · ")),
+        h("p", { className: "ov-needs-list" }, h("strong", { textContent: "Needs you: " }),
+          // Each "label number" kept on one line: the list wraps only between them.
+          ...needs.flatMap(([need, n], i) => [...(i ? [" · "] : []), h("span", { className: "ov-need", textContent: `${NEED_LABELS[need].toLowerCase()} ${n}` })])),
         action("secondary", [`Go through ${total}`], "pass", () => {
           showSites(section);
           void confirmPass(null);
