@@ -76,6 +76,10 @@ const CASES: Array<[string | null, FieldInfo]> = [
   // A username a sign-up asks you to choose.
   ["username", field("text", "Username")],
   ["username", field("text", "User name *")],
+  // A leading asterisk marks it required (Furniture Row's "*Username:", Universal Cycles' "* Username:").
+  ["username", { ...field("text", "*Username: Username:"), haystack: "*username: username: | login | login" }],
+  ["username", { ...field("text", "* Username:"), haystack: "* username: | username | username" }],
+  ["firstName", field("text", "*First Name")],
   ["username", field("text", "Create a username")],
   ["username", field("text", "Choose your user ID")],
   ["username", field("text", "Screen name")],

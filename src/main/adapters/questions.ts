@@ -926,10 +926,15 @@ export const QUESTIONS: Question[] = [
   },
 ];
 
-/** Finds the question a field is asking, if any: a site's own questions first, then the global ones. */
+/**
+ * Finds the question a field is asking, if any: a site's own questions first, then the global ones.
+ * The global ones also read a label marked required by a leading asterisk without it ("*Username:"
+ * at Furniture Row, "* Username:" at Universal Cycles), as their wording starts with the question.
+ */
 export function classify(field: FieldInfo, siteQuestions: readonly SiteQuestion[] = []): Question | null {
-  const asks = (q: Question) => q.controls.includes(field.control) && q.ask.some((re) => re.test(field.haystack));
-  return siteQuestions.find(asks) ?? QUESTIONS.find(asks) ?? null;
+  const asks = (haystack: string) => (q: Question) => q.controls.includes(field.control) && q.ask.some((re) => re.test(haystack));
+  const bare = field.haystack.replace(/^\*+\s*/, "");
+  return siteQuestions.find(asks(field.haystack)) ?? QUESTIONS.find(asks(field.haystack)) ?? (bare !== field.haystack ? QUESTIONS.find(asks(bare)) : undefined) ?? null;
 }
 
 /** The answer to give a field, plus what the field was recognised as. */

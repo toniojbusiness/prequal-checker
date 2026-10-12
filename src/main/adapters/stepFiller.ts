@@ -1493,16 +1493,30 @@ function isAnswered(field: PageField, all: PageField[]): boolean {
  * The profile's answer, by the site's own questions and then the global ones, except that a
  * sign-up agrees to the site's terms, as creating the account does, and unticks optional
  * marketing boxes (planSignUp). `keepTicked` marks one the site turned out to need ticked, which
- * is ticked again.
+ * is ticked: a marketing box ticked again, or a terms box the site doesn't mark required, or words
+ * so that nothing knows it, which its button waited for (termsWaitedFor).
  */
 function planFor(field: PageField, ctx: AdapterContext, rules: StepRules, keepTicked = false): ReturnType<typeof planSignUp> & { site?: SiteQuestionEntry } {
   const signUp = rules.signUp ? planSignUp(field, ctx.profile, rules.questions) : null;
-  const planned = signUp && keepTicked && signUp.answer?.kind === "uncheck" ? { question: signUp.question, answer: { kind: "check" } as Answer } : signUp ?? plan(field, ctx.profile, rules.questions);
+  const tick = signUp && keepTicked && field.control === "checkbox" && (signUp.answer?.kind === "uncheck" || !signUp.answer || signUp.answer.kind === "leave");
+  const planned = tick ? { question: signUp.question ?? "termsAgreement", answer: { kind: "check" } as Answer } : signUp ?? plan(field, ctx.profile, rules.questions);
   if (planned.answer || (planned.question && NOT_FROM_SITE.has(planned.question))) return planned;
   // A question the profile can't answer that the user has answered under Profile > Site questions.
   const site = siteQuestionFor(ctx, field);
   return site ? { question: planned.question ?? "siteQuestion", answer: answerOf(site), site } : planned;
 }
+
+/**
+ * Sign-ups only: a box that agrees to the site's terms by its wording or its name ("Terms,
+ * conditions, and privacy agreement" at Pet Food Express, Unity by Hard Rock's unlabelled
+ * "consentTerms"), for a button the site greys out, or a create the site turns down ("Please agree
+ * to all terms and conditions"), until it is ticked. Never one for texts or calls, which only the
+ * user agrees to.
+ */
+const TERMS_BOX = /terms|conditions|privacy (policy|agreement|notice)|user agreement/;
+const NOT_TERMS = /\b(texts?|sms|text messages|calls?|autodialed|mobile alerts)\b/;
+/** A site's say that the account needs its terms agreed to. */
+const AGREE_FIRST = /\b(agree|accept|consent)\b.{0,40}\b(terms|conditions|privacy)\b|\b(terms|conditions)\b.{0,40}\b(must|required|be accepted|be agreed)\b/i;
 
 /** Questions never answered from a site question: only the user has the code, and the rest are the profile's own. */
 const NOT_FROM_SITE = new Set(["oneTimeCode", "accountPassword", "ssn", "ssnLast4", "securityQuestion"]);
@@ -2073,6 +2087,20 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       }
       return again.length > 0;
     };
+    // A sign-up's terms box left unticked, as the site doesn't mark it required or words it so
+    // that no question knows it, can be what its button waits for (TERMS_BOX): ticked as the page
+    // is filled again, as creating the account agrees to the terms. True when there were any.
+    const termsWaitedFor = async (why: string) => {
+      if (!rules.signUp) return false;
+      const now = inActionForm(withoutSignIn(await scanPage(ctx.cdp, form, rules.newPassword)), [rules.next, rules.submit]);
+      const boxes = now.fields.filter((f) => f.control === "checkbox" && !f.checked && TERMS_BOX.test(f.haystack) && !NOT_TERMS.test(f.haystack)
+        && !keepTicked.has(fieldKey(f, now.fields)) && planFor(f, ctx, rules).answer?.kind !== "uncheck");
+      for (const field of boxes) {
+        keepTicked.add(fieldKey(field, now.fields));
+        ctx.log(`${redact(fieldName(field))}: ${why} with this terms box unticked, so it is ticked`);
+      }
+      return boxes.length > 0;
+    };
     // Answers can reveal more questions and buttons, so judge the page as it is now.
     scan = await scanNamed(ctx.cdp, form);
     const shape: PageShape = { page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) };
@@ -2146,6 +2174,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         // A code box or bot check can be what the button waits for (MSC's emailed code).
         if (await handOffIfBlocked(ctx, blockers)) continue;
         if (tickAgain(`"${create.text}" stays greyed out`)) continue;
+        if (await termsWaitedFor(`"${create.text}" stays greyed out`)) continue;
         await handOff(`"${create.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue in the sidebar.`);
         handedOff = scan.signature;
         continue;
@@ -2200,6 +2229,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
           ctx.log(`Page ${page}: the site made the account (${answer.made ? `its reply to "${create.text}", ${answer.made}, returns it` : `it says: "${alert}"`}), though its form still shows`);
           return "submitted";
         }
+        // A terms box it waited for, saying so only now ("Please agree to all terms and conditions").
+        if (AGREE_FIRST.test(`${alert} ${answer.said}`) && (await termsWaitedFor(`"${create.text}" was turned down`))) continue;
         // A username the site refuses only once it is sent (taken): what the site says about it.
         const refusals: string[] = [];
         for (const field of after.fields.filter((f) => planFor(f, ctx, rules).question === "username")) {
@@ -2295,6 +2326,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     }
     if (advance.disabled && !(await waitForEnabled(ctx.cdp, advance.pqId))) {
       if (rules.signUp && tickAgain(`"${advance.text}" stays greyed out`)) continue;
+      if (await termsWaitedFor(`"${advance.text}" stays greyed out`)) continue;
       await handOff(`"${advance.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue in the sidebar.`);
       handedOff = scan.signature;
       continue;

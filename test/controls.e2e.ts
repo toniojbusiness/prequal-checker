@@ -1,6 +1,7 @@
 // Controls the filler drives without any site code, inside Electron, over local pages built as the
 // libraries draw them: Base UI's select (Upstart, NerdWallet), MUI's and React Aria's date fields
-// (NFL, Landmark), range sliders (Achieve) and a list wrapped in its label (BigCommerce's Stencil).
+// (NFL, Landmark), range sliders (Achieve), a list wrapped in its label (BigCommerce's Stencil) and
+// a terms box the create button waits for (Unity by Hard Rock, Pet Food Express).
 import { app, BrowserWindow } from "electron";
 import assert from "node:assert/strict";
 import { fillSteps, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
@@ -269,6 +270,37 @@ app.whenReady().then(async () => {
     assert.equal(await fillSteps(ctx, SIGNUP), "final-step", logs.join("\n"));
     assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll("select")].map(s => s.value)`), ["United States", "WA"]);
     assert.deepEqual(shapes[0]!.fields.map((f) => [f.label, f.matched]), [["Country REQUIRED", "country"], ["State/Province REQUIRED", "state"]]);
+  });
+
+  await check("ticks a terms box the site doesn't mark required, once the create button stays greyed out without it (Unity by Hard Rock)", async () => {
+    await open(`<h1>Create an account</h1><form id="f" action="javascript:void(0)">
+      <label for="em">Email address</label><input id="em" name="email" type="email" required>
+      <label for="pw">Create a password</label><input id="pw" name="password" type="password" required>
+      <label for="ConsentTerms">I accept</label><input type="checkbox" id="consent-terms" name="ConsentTerms">
+      <label><input type="checkbox" id="sms" name="smsTerms"> Text me offers (msg rates apply, see terms)</label>
+      <button id="create" disabled>Join</button>
+    </form><script>document.getElementById("consent-terms").addEventListener("change", (e) => { create.disabled = !e.target.checked; });</script>`);
+    assert.equal(await fillSteps(ctx, { ...SIGNUP, submit: /^join$/i }), "final-step", logs.join("\n"));
+    assert.deepEqual(reasons, []);
+    assert.deepEqual(await cdp.evaluate(`({ terms: document.getElementById("consent-terms").checked, sms: sms.checked, disabled: create.disabled })`), { terms: true, sms: false, disabled: false });
+    assert.ok(logs.some((l) => /"Join" stays greyed out with this terms box unticked, so it is ticked$/.test(l)), logs.join("\n"));
+  });
+
+  await check("ticks a terms box the site asks for once the create button is turned down, then creates the account (Pet Food Express)", async () => {
+    await open(`<h1>Create an account</h1><form id="f" action="javascript:void(0)">
+      <label for="em">Email address</label><input id="em" name="email" type="email" required>
+      <label for="pw">Create a password</label><input id="pw" name="password" type="password" required>
+      <label><input type="checkbox" id="rewards" name="rewardsTerms"> Terms, conditions, and privacy agreement</label>
+      <div id="msg" role="alert"></div>
+      <button id="create">Create Account</button>
+    </form><script>window.created = 0; f.addEventListener("submit", () => {
+      if (!rewards.checked) { msg.textContent = "Please agree to all terms and conditions before continuing"; return; }
+      window.created++; document.body.innerHTML = "<p>Welcome! Your account is ready.</p>";
+    });</script>`);
+    assert.equal(await fillSteps({ ...ctx, allowSubmit: true }, SIGNUP), "submitted", logs.join("\n"));
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.created"), 1);
+    assert.ok(logs.some((l) => /"Create Account" was turned down with this terms box unticked, so it is ticked$/.test(l)), logs.join("\n"));
   });
 
   win.destroy();

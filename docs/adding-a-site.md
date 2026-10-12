@@ -163,7 +163,8 @@ A site file needs no code of its own for these; the filler reads and fills them 
 - A range slider, native (`input type=range`, MUI's) or ARIA (`role=slider`, Radix's): set to the
   profile's figure, snapped to its step. A figure outside its range leaves it for the user.
 - A list wrapped in its label (BigCommerce's Stencil) is labelled by the label's own words, never
-  its options.
+  its options. A label marked required by a leading `*` ("*Username:") is read without it by the
+  global questions.
 
 ### Optional fields
 
@@ -195,6 +196,12 @@ also agrees to marketing texts). If the create or Next button stays greyed out o
 or goes away, the run ticks it again and says so. A label whose `*` only points to fine print
 (DSW's "Sign up for emails & get 10% off today!*") reads as required: give it a site question
 answering `uncheck()`, and say in the doc comment that the form leaves it optional.
+
+A terms box the site doesn't mark required, or words so that no question knows it (Pet Food
+Express' "Terms, conditions, and privacy agreement", Unity by Hard Rock's unlabelled
+`consentTerms`), is ticked when the create or Next button stays greyed out without it, or when the
+site turns the create button down asking for its terms to be agreed to; the log says so. A box for
+texts or calls never is.
 
 ### A sign-in form beside the create form
 
