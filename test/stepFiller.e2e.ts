@@ -1874,7 +1874,7 @@ app.whenReady().then(async () => {
       const adapter = magentoSignup("mage-signup", "Example Magento", "https://www.mage.test/customer/account/create/");
       await storeCdp.goto(adapter.startUrl);
       await assert.rejects(adapter.fill({ ...run, allowSubmit: false }), /handed off/);
-      assert.match(reasons[0] ?? "", /^Please fill: I am over the age of 13 and agree to the store's rules\./);
+      assert.match(reasons[0] ?? "", /\bI am over the age of 13 and agree to the store's rules filled in\b/);
     });
   });
 
