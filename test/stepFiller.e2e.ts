@@ -29,6 +29,10 @@ import { magentoSignup } from "../src/main/sites/families/magento";
 import { sfccSignup } from "../src/main/sites/families/sfcc";
 import garnetHill from "../src/main/sites/garnethill-signup";
 import { testProfile } from "./profile";
+import { keepInBackground } from "../src/main/background";
+
+// Never in front of what the user is doing, nor in the Dock (background.ts).
+keepInBackground();
 
 // Prequalifications since removed from the app (Regions, Truist and Mission Lane don't serve
 // the profile's state), kept here as the shapes of form the engine still has to fill.

@@ -9,6 +9,10 @@ import type { AdapterContext } from "../src/main/adapters/types";
 import type { AskedQuestion } from "../src/main/adapters/siteAnswers";
 import { Cdp } from "../src/main/cdp";
 import { testProfile } from "./profile";
+import { keepInBackground } from "../src/main/background";
+
+// Never in front of what the user is doing, nor in the Dock (background.ts).
+keepInBackground();
 
 const results: Array<[string, string | null]> = [];
 /** PQ_CHECK=<text>: runs only the checks whose name holds it. */

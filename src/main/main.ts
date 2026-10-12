@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { background, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, sitePlatform } from "./adapters";
 import { followEmailedLink, LINK_OPENED } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
@@ -208,6 +209,9 @@ if (process.argv.includes("--isolated")) {
   console.log(`ISOLATED ${dir}`);
 }
 
+// A launch by a script (background.ts) never comes in front of what the user is doing.
+if (background) keepInBackground();
+
 // Present as the Chromium it is, without the Electron/app tokens some sites reject.
 app.userAgentFallback = app.userAgentFallback.replace(/ (Electron|prequal-checker)\/\S+/g, "");
 
@@ -248,16 +252,20 @@ function createWindow(): void {
     minHeight: 640,
     title: "Prequal Checker",
     backgroundColor: windowBackground(),
+    // In the background it shows only as showInBackground shows it, and never takes the keyboard.
+    ...(background ? { show: false, focusable: false } : {}),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      backgroundThrottling: !background,
     },
   });
   // Set once made: given in the options, macOS opened it elsewhere (x 140 came back as 221).
   if (saved) sidebar.setBounds(saved.bounds);
-  if (saved?.maximized) sidebar.maximize();
+  if (saved?.maximized && !background) sidebar.maximize();
+  if (background) showInBackground(sidebar);
   rememberBounds(sidebar);
   followTheme(sidebar);
   sidebar.loadFile(path.join(__dirname, "renderer", "index.html"));
@@ -274,6 +282,8 @@ function createSiteView(): void {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      // Timers and frames run in the background as in a window the user has in front.
+      backgroundThrottling: !background,
     },
   });
   site.setVisible(false);
@@ -521,6 +531,8 @@ const PASS_REVIEWED: Partial<Record<FillOutcome, string>> = {
  * its bounce and a notification that brings it there.
  */
 function notifyNeedsYou(adapter: Adapter, reason: string): void {
+  // In the background there is no Dock icon, and a script, not the user, is waiting.
+  if (background) return;
   app.dock?.setBadge("!");
   if (sidebar.isFocused()) return;
   app.dock?.bounce("informational");
@@ -2054,7 +2066,7 @@ function openSavedProfiles(): boolean {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`Prequal Checker couldn't open the saved profiles: ${message}`);
-    if (!commandLine) dialog.showErrorBox("Prequal Checker couldn't open your profiles", message);
+    if (!commandLine && !background) dialog.showErrorBox("Prequal Checker couldn't open your profiles", message);
     app.exit(1);
     return false;
   }

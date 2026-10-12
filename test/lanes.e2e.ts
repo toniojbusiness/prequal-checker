@@ -10,6 +10,10 @@ import { hiddenLane, type Lane } from "../src/main/lanes";
 import { runQueue } from "../src/main/yoloQueue";
 import type { YoloRun } from "../src/shared/types";
 import { testProfile } from "./profile";
+import { keepInBackground } from "../src/main/background";
+
+// Never in front of what the user is doing, nor in the Dock (background.ts).
+keepInBackground();
 
 const page = (title: string, body: string) => "data:text/html," + encodeURIComponent(`<!doctype html><title>${title}</title>${body}`);
 

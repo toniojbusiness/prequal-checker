@@ -10,6 +10,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { CATEGORIES } from "../src/shared/categories";
 import { fixtureSites } from "../src/main/fixtureSites";
+import { keepInBackground } from "../src/main/background";
+
+// Never in front of what the user is doing, nor in the Dock (background.ts).
+keepInBackground();
 
 const COUNT = 1500;
 const { sites, records, other } = fixtureSites(COUNT);
