@@ -1,6 +1,10 @@
+import { check, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import { clickLink } from "../adapters/kit/links";
+
+/** Its over-13 box, which Create asks for ("Please verify that you are over 13 years old."), by its name. */
+const QUESTIONS: SiteQuestion[] = [{ id: "ageAffirmation", ask: [/form_createover13/], controls: ["checkbox"], answer: () => check() }];
 
 /**
  * Disc Golf Center's own site: its sign-in page's "Create an account" link shows the create form
@@ -18,6 +22,6 @@ export default {
     await clickLink(ctx.cdp, /^create an account$/i);
     await ctx.cdp.waitFor('input#form_createPassword1', 30_000);
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^create$/i, signUp: true, form: 'form:has(input#form_createPassword1)', maxSteps: 2 });
+    return fillSteps(ctx, { next: /(?!)/, submit: /^create$/i, signUp: true, questions: QUESTIONS, form: 'form:has(input#form_createPassword1)', maxSteps: 2 });
   },
 } satisfies SignupAdapter;
