@@ -14,6 +14,6 @@ export default {
   async fill(ctx) {
     await ctx.cdp.waitFor('input[type="password"]', 30_000);
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, form: 'form:has(input[type="password"])', maxSteps: 2 });
+    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });
   },
 } satisfies SignupAdapter;
