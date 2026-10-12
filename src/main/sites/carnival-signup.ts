@@ -1,5 +1,5 @@
 import { QUESTIONS, type FieldInfo } from "../adapters/questions";
-import { clickButton, fillSteps, scanPage } from "../adapters/stepFiller";
+import { clickButton, fillSteps, needsFilling, scanPage } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import { declineCookies } from "../adapters/kit/cookieBanner";
 
@@ -75,7 +75,7 @@ export default {
       if (option) await cdp.select("select#accountSetupGender", option.value);
       if (!(await cdp.evaluate<string>(`document.querySelector("#accountSetupGender")?.value ?? ""`))) missing.push("Gender");
     }
-    if (missing.length) await ctx.handOff(`Please fill: ${missing.join(", ")}. Then click Continue.`);
+    if (missing.length) await ctx.handOff(`${needsFilling(missing)} Then click Continue.`);
     // One page, so there is never a button to advance with: its CONTINUE creates the account.
     return fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, maxSteps: 2 });
   },

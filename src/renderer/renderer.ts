@@ -1357,7 +1357,8 @@ function renderOverview(): void {
     h("header", { className: "ov-title" }, h("h1", { textContent: "Overview" }), h("p", { textContent: "Run a site from the list and its page opens here. You can type into it at any time." })),
     ...intro,
     h("div", { className: "ov-sections" }, overviewSection("prequal", why), overviewSection("signup", why)),
-    h("p", { className: "ov-keys" }, `${KEYS.mod}F finds a site · ↑ ↓ move through the list · ${KEYS.enter} runs the one selected · ${KEYS.mod}${KEYS.enter} continues a run waiting on you`),
+    // Each hint stays whole on its line: a narrow window wraps between hints, never inside one.
+    h("p", { className: "ov-keys" }, ...[`${KEYS.mod}F finds a site`, "↑ ↓ move through the list", `${KEYS.enter} runs the one selected`, `${KEYS.mod}${KEYS.enter} continues a run waiting on you`].flatMap((hint, i) => [...(i ? [" · "] : []), h("span", { textContent: hint })])),
   );
 }
 

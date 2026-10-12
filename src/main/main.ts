@@ -1613,7 +1613,7 @@ async function snapshotUi(dir: string): Promise<void> {
   await ui.executeJavaScript(`document.querySelector(".profile-form .secondary").click()`);
   sendStatus("capital-one", "running", "Opening Capital One");
   sendStatus("capital-one", "running", "Page 1: 0 fields filled");
-  sendStatus("capital-one", "needs-user", "Please fill: Mother's maiden name. Then click Continue in the sidebar.");
+  sendStatus("capital-one", "needs-user", "It needs Mother's maiden name filled in. Then click Continue in the sidebar.");
   await shot("4-needs-user");
   sendStatus("capital-one", "ready-to-submit", "Form filled. Review it in the panel, and submit it yourself if it looks right.");
   await shot("5-ready");
@@ -1708,6 +1708,13 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await both("badges");
   await js(`document.getElementById("yolo-card").scrollIntoView({ block: "start" })`);
   await both("yolo-badges");
+  // The overview's key hints at the narrowest window and a wide one.
+  const { width, height } = sidebar.getBounds();
+  for (const [name, w] of [["narrow", 1000], ["wide", 1600]] as const) {
+    sidebar.setSize(w, height);
+    await both(`overview-${name}`);
+  }
+  sidebar.setSize(width, height);
   // A sign-up YOLO run waiting for Shopify to send codes again, its Shopify stores left for later.
   const signups = adapters.filter((a) => a.kind === "signup");
   const shopify = signups.filter((a) => sitePlatform(a).id === "shopify").slice(0, 3);

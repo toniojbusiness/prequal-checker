@@ -314,7 +314,7 @@ export const NEEDS: readonly Need[] = ["bot-check", "code", "question", "review"
 export function needOf(reason: string): Need {
   if (/captcha|not a robot|verify you are human|check that you are human|bot check|bot protection|check of the browser|press (&|and) hold/i.test(reason)) return "bot-check";
   if (/\bcode\b|emailed|check your email|link in (that|the|your) email|passcode|one-time/i.test(reason)) return "code";
-  if (/please (fill|choose)|no answer for|enter the loan|wants something else on this page/i.test(reason)) return "question";
+  if (/please choose|needs .+ filled in|no answer for|enter the loan|wants something else on this page/i.test(reason)) return "question";
   return "review";
 }
 

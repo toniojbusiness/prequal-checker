@@ -8,8 +8,8 @@ const AGAIN = "Run it again to get back to this step.";
 /** [a hand-off as a site or the step filler words it, what the parked run says] */
 const REASONS: Array<[string, string]> = [
   ["The site is asking you to tick the CAPTCHA box. Tick it in the panel, then click Continue in the sidebar.", "The site is asking you to tick the CAPTCHA box. Tick it in the panel."],
-  ["Please fill: Birthday month, Gender. Then click Continue in the sidebar.", "Please fill: Birthday month, Gender."],
-  ["Please fill: Title. Then click Continue.", "Please fill: Title."],
+  ["It needs Birthday month and Gender filled in. Then click Continue in the sidebar.", "It needs Birthday month and Gender filled in."],
+  ["It needs Title filled in. Then click Continue.", "It needs Title filled in."],
   ["Levi's emailed you a verification code. Enter it in the panel and click its Continue, then click Continue here.", "Levi's emailed you a verification code. Enter it in the panel and click its Continue."],
   ["Gap's bot protection turned down the email lookup. Enter your email and click Continue in the panel, then click Continue in the sidebar.", "Gap's bot protection turned down the email lookup. Enter your email and click Continue in the panel."],
   ['Please tick the CAPTCHA box, then click Continue in the sidebar, and I\'ll click "Create account".', "Please tick the CAPTCHA box."],

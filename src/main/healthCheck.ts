@@ -102,10 +102,10 @@ const UNRECOGNIZED = "It stopped on a page with no questions it recognises.";
 
 /**
  * Wording as one sentence: capitalised, with its end stop; "Couldn't find ..." told of the site,
- * "It couldn't find ...", and "Please fill: Gender." as "It needs Gender filled in."
+ * "It couldn't find ...".
  */
 function sentence(text: string): string {
-  const t = text.trim().replace(/^Please fill: (.+?)\.?$/, "It needs $1 filled in.").replace(/^(couldn't|could not|can't|cannot|didn't|did not|stopped|failed)\b/i, (verb) => `It ${verb.toLowerCase()}`);
+  const t = text.trim().replace(/^(couldn't|could not|can't|cannot|didn't|did not|stopped|failed)\b/i, (verb) => `It ${verb.toLowerCase()}`);
   return t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".");
 }
 

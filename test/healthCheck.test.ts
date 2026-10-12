@@ -24,7 +24,7 @@ test("bot checks, blocks and texted codes are told apart from a step not reached
   assert.deepEqual(judge({ kind: "signup", error: "x", blocked: "blocked the connection (ERR_CONNECTION_RESET)" }), { outcome: "bot-check", reason: "The site blocked the connection (ERR_CONNECTION_RESET)." });
   assert.deepEqual(judge({ kind: "signup", handOff: "The site is asking for the code Etsy texted you. Complete it in the panel, then click Continue in the sidebar." }), { outcome: "sms", reason: "It asks for a code texted to a phone." });
   assert.equal(judge({ kind: "signup", handOff: "The site is asking for a verification code.", texted: true }).outcome, "sms");
-  assert.deepEqual(judge({ kind: "signup", handOff: "Please fill: Gender. Then click Continue in the sidebar." }), { outcome: "unreached", reason: "It needs Gender filled in." });
+  assert.deepEqual(judge({ kind: "signup", handOff: "It needs Gender filled in. Then click Continue in the sidebar." }), { outcome: "unreached", reason: "It needs Gender filled in." });
   assert.deepEqual(judge({ kind: "prequal", error: "The site didn't load in 90 s" }), { outcome: "unreached", reason: "The site didn't load in 90 s." });
 });
 

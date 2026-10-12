@@ -1167,6 +1167,12 @@ function listed(names: string[]): string {
   return /[?!]$/.test(text) ? text : `${text}.`;
 }
 
+/** A hand-off for fields only the user can fill, as one sentence: "It needs A, B and C filled in." */
+export function needsFilling(names: string[]): string {
+  const text = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
+  return `It needs ${text} filled in.`;
+}
+
 /** Profile fields that identify the person; the multiple-choice answers do not. */
 export const PERSONAL_FIELDS = [
   "firstName", "middleName", "lastName", "dateOfBirth", "ssn", "email", "username", "phone", "addressLine1", "addressLine2",
@@ -1834,7 +1840,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     // Whatever the user picks for questions the profile can't answer is saved for next time. A
     // site question also goes under Profile > Site questions, for the user to answer there once.
     const handOff = async (reason: string) => {
-      const listing = open.length > 0 && !!ctx.recordQuestions && reason.startsWith("Please fill:");
+      const listing = open.length > 0 && !!ctx.recordQuestions && reason.startsWith("It needs ");
       if (listing) await ctx.recordQuestions!(open);
       await ctx.handOff(listing ? withSiteQuestions(reason, open, open.length === unknown.length) : reason);
       await learnAnswers(ctx, asked, form);
@@ -1904,7 +1910,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // Teeter's, a moment after its step): it goes the code's way, from Gmail where it can.
       if (unknown.length && (await handOffIfBlocked(ctx, blockers))) continue;
       if (unknown.length) {
-        await handOff(`Please fill: ${listed(unknown)} Then click Continue in the sidebar.`);
+        await handOff(`${needsFilling(unknown)} Then click Continue in the sidebar.`);
         handedOff = scan.signature;
         continue; // rescan, then submit once nothing is left
       }
@@ -1989,7 +1995,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // A CAPTCHA left for the submit (ctx.captchaAtSubmit) is named with the rest.
       const captcha = ctx.captchaAtSubmit ? await blockerShowing(ctx.cdp, blockers) : "";
       if (isCaptcha(captcha)) toFill.push(theBlocker(captcha));
-      if (toFill.length) await handOff(`Please fill: ${listed(toFill)} Then click Continue in the sidebar.`);
+      if (toFill.length) await handOff(`${needsFilling(toFill)} Then click Continue in the sidebar.`);
       if (!ctx.prequalSubmit) return "final-step";
       // What the user filled is read again before anything is submitted (a YOLO run parks instead).
       if (toFill.length && handedOff !== scan.signature) {
@@ -2016,7 +2022,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     }
     if (unknown.length && (await handOffIfBlocked(ctx, blockers))) continue;
     if (unknown.length) {
-      await handOff(`Please fill: ${listed(unknown)} Then click Continue in the sidebar.`);
+      await handOff(`${needsFilling(unknown)} Then click Continue in the sidebar.`);
       handedOff = scan.signature;
       continue; // rescan: the user may also have moved to the next page
     }

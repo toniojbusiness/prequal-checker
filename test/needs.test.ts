@@ -18,7 +18,7 @@ const REASONS: Array<[string, Need]> = [
   ["The site didn't take the code from your email. The site is asking for a verification code. Complete it in the panel, then click Continue in the sidebar.", "code"],
   ["Sign-up sent, but this site emails a code to finish the account and Gmail isn't connected to read it, so it may not be finished. Check your email, and sign in on the site to finish it.", "code"],
   ["Sign-up sent, but it may not be finished. No email from the site reached Gmail. Open the link in that email yourself to finish the account.", "code"],
-  ["Please fill: Birthday month, Gender. Then click Continue in the sidebar.", "question"],
+  ["It needs Birthday month and Gender filled in. Then click Continue in the sidebar.", "question"],
   ["Please choose your Title (Dr., Miss, Mr., Mrs., Ms. or Mstr.) at the top of the form, then click Continue.", "question"],
   ['"Next" is still greyed out, so the site wants something else on this page. Your profile has no answer for: Gender Fill it in the panel, then click Continue in the sidebar.', "question"],
   ["Enter the loan amount you want in the panel, then click Continue in the sidebar.", "question"],
@@ -47,11 +47,11 @@ test("a pass's final step, parked by Skip, says to run it again", () => {
 
 test("a record needs you while it has a need and nothing is done", () => {
   const at = "2026-10-09T00:00:00.000Z";
-  assert.equal(needsYou({ state: "parked", done: false, reason: "Please fill: Gender.", at, need: "question" }), "question");
+  assert.equal(needsYou({ state: "parked", done: false, reason: "It needs Gender filled in.", at, need: "question" }), "question");
   // Saved before Needs you had groups.
   assert.equal(needsYou({ state: "parked", done: false, reason: "The site is asking for a CAPTCHA. Run it again to get back to this step.", at }), "bot-check");
   assert.equal(needsYou({ state: "stopped", done: false, reason: "Stopped", at }), undefined);
-  assert.equal(needsYou({ state: "parked", done: false, reason: "Please fill: Gender.", at, need: "question", account: "existing" }), undefined);
+  assert.equal(needsYou({ state: "parked", done: false, reason: "It needs Gender filled in.", at, need: "question", account: "existing" }), undefined);
   assert.equal(needsYou({ state: "ready-to-submit", done: true, reason: "Filled", at, need: "review" }), undefined);
   assert.equal(needsYou(undefined), undefined);
 });
