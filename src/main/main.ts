@@ -14,7 +14,8 @@ import { checkOrder, HealthStore, healthFile, minutesFor } from "./healthCheck";
 import { runHealthCheck } from "./healthRunner";
 import { Cdp, DEEP, readPage } from "./cdp";
 import { explore, parseSteps, type ExplorePage } from "./explore";
-import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
+import { HOLDS_VALUE, redactor, siteSays } from "./adapters/redact";
+import { scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { copyGmailClient, countMessagesFrom, gmailReader, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
 import { hiddenLane, type Lane } from "./lanes";
 import { isDone, lastRecordsIn, SiteLedger } from "./ledger";
@@ -457,8 +458,10 @@ const SITE_COMPLAINTS = `(() => {
   const textOf = el => (el.innerText || "").trim().replace(/\\s+/g, " ");
   const labelOf = el => (el.id && el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]')?.innerText) || el.getAttribute("aria-label") || el.name || el.id || "";
   const invalid = deepAll('[aria-invalid="true"]').filter(shown).map(el => labelOf(el).trim());
+  // Never a box or list itself, nor anything holding one: its text is what was typed or picked
+  // (a <select class="invalid"> reads as all its options, a date picker's parts as the date).
   const errors = deepAll('[role=alert], [aria-live], [class*="error" i], [class*="invalid" i], [class*="helper" i]')
-    .filter(el => shown(el) && !el.querySelector("input, select, textarea") && textOf(el).length > 3 && textOf(el).length < 200)
+    .filter(el => shown(el) && !el.matches(${JSON.stringify(HOLDS_VALUE)}) && !el.querySelector(${JSON.stringify(HOLDS_VALUE)}) && textOf(el).length > 3 && textOf(el).length < 200)
     .map(textOf);
   return { invalid: [...new Set(invalid)], errors: [...new Set(errors)].slice(0, 12) };
 })()`;
@@ -697,7 +700,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
   } finally {
     if (testRun) {
       const complaints = await cdp.evaluate(SITE_COMPLAINTS).catch((err) => `unavailable (${err})`);
-      console.log(`TEST ${siteId} SITE SAYS ${redactReason(profile, JSON.stringify(complaints))}`);
+      console.log(`TEST ${siteId} SITE SAYS ${siteSays(profile, complaints)}`);
     }
     if (cliYoloIds) await reportPage(siteId, profile, contents);
     // Only a queue backs off from a wall (runYolo), and only a site it got stuck on.
@@ -771,7 +774,8 @@ async function reportPage(siteId: string, profile: Profile, contents: WebContent
   say(`PAGE ${pageAddress(contents.getURL())} | ${contents.getTitle()}`);
   // Read from the page itself: a run parked or stopped has aborted its cdp.
   const complaints = await readPage<unknown>(contents, SITE_COMPLAINTS, 5000, "unavailable (no answer in 5 s)");
-  say(`SITE SAYS ${JSON.stringify(complaints)}`);
+  // Entry by entry: a list of an invalid form's values can name a date's parts alone.
+  console.log(`RUN ${siteId} SITE SAYS ${siteSays(profile, complaints)}`);
   const dir = option("--shots");
   if (!dir) return;
   try {
@@ -784,7 +788,7 @@ async function reportPage(siteId: string, profile: Profile, contents: WebContent
 
 /** A run's message as it is saved: profile values and email addresses redacted. */
 function redactReason(profile: Profile, message: string): string {
-  return redactor(profile)(message.trim()).replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "<email>");
+  return redactor(profile)(message.trim());
 }
 
 /**
@@ -2103,10 +2107,13 @@ app.whenReady().then(async () => {
     const ids = (process.argv[process.argv.indexOf("--test-run") + 1] ?? "").split(",").filter(Boolean);
     await new Promise<void>((resolve) => sidebar.webContents.once("did-finish-load", () => resolve()));
     for (const id of ids.length ? ids : adapters.map((a) => a.id)) {
+      let profile: Profile | null = null;
       try {
-        await runSite(findAdapter(id), await profileForRun(), "single");
+        profile = await profileForRun();
+        await runSite(findAdapter(id), profile, "single");
       } catch (err) {
-        console.log(`TEST ${id} failed: ${err instanceof Error ? err.message : err}`);
+        const message = err instanceof Error ? err.message : String(err);
+        console.log(`TEST ${id} failed: ${profile ? redactReason(profile, message) : message}`);
       }
     }
     app.quit();

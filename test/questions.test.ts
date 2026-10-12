@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ageOn, check, classify, plan, planSignUp, tenureRange, uncheck, type Control, type FieldInfo } from "../src/main/adapters/questions";
+import { siteSays } from "../src/main/adapters/redact";
 import { DEFAULT_RESULTS_PAGE, redactor } from "../src/main/adapters/stepFiller";
 import { testProfile } from "./profile";
 
@@ -742,6 +743,38 @@ test("page shapes and hand-offs never hold the income, even with thousands separ
   assert.equal(redact("Confirm Income: $ 85,000.00"), "Confirm Income: $ <annualIncome>.00");
   assert.equal(redact("Income 85000"), "Income <annualIncome>");
   assert.equal(redact("Payment $1,800"), "Payment $<monthlyHousingPayment>");
+});
+
+test("logs never hold the date of birth, SSN, phone or address as a site writes them back", () => {
+  const redact = redactor(testProfile);
+  // testProfile: born 1990-01-15, SSN 123456789, phone 2065550100, 1 Main St, test@example.com.
+  for (const said of ["Date of Birth (01-15-1990)", "01/15/1990", "1/15/90", "15.01.1990", "1990/01/15", "01151990", "January 15, 1990", "15th January 1990", "Jan. 15 1990"]) {
+    assert.equal(redact(said).includes("<dateOfBirth>"), true, said);
+    assert.doesNotMatch(redact(said), /1990|\b15\b|january/i, said);
+  }
+  assert.equal(redact("Born in January 1990"), "Born in <dateOfBirth>");
+  assert.equal(redact("Birthday Jan 15"), "Birthday <dateOfBirth>");
+  assert.equal(redact("Month 01, Year 1990"), "Month 01, Year <dateOfBirth>");
+  assert.equal(redact("SSN 123-45-6789"), "SSN <ssn>");
+  assert.equal(redact("SSN ending in 6789"), "SSN ending in <ssn>");
+  assert.equal(redact("Call (206) 555-0100 or +1 206.555.0100"), "Call <phone> or <phone>");
+  assert.equal(redact("1  MAIN STREET is not a valid address"), "<addressLine1> STREET is not a valid address");
+  assert.equal(redact("Sent to someone@else.com"), "Sent to <email>");
+  // What isn't the profile's stays: other dates, numbers and the site's own wording.
+  assert.equal(redact("Offer ends 03/31/2027. Step 2 of 5"), "Offer ends 03/31/2027. Step 2 of 5");
+});
+
+test("a site message holding profile values is logged redacted, a date's parts listed alone too (Credit One)", () => {
+  const line = siteSays(testProfile, {
+    invalid: ["Email Address (test@example.com)", "Month Field", "January", "15", "1990"],
+    errors: ["Date of Birth (01-15-1990)*", "Please provide a valid Mailing Street Address: 1 Main St", "Zelinda Quarrington, we couldn't verify 123-45-6789"],
+  });
+  assert.deepEqual(JSON.parse(line), {
+    invalid: ["Email Address (<email>)", "Month Field", "<dateOfBirth>", "<dateOfBirth>", "<dateOfBirth>"],
+    errors: ["Date of Birth (<dateOfBirth>)*", "Please provide a valid Mailing Street Address: <addressLine1>", "<firstName> <lastName>, we couldn't verify <ssn>"],
+  });
+  for (const value of ["test@example.com", "1990", "January", "Zelinda", "123-45-6789", "1 Main St"]) assert.ok(!line.includes(value), value);
+  assert.equal(siteSays(testProfile, "unavailable (no answer in 5 s)"), JSON.stringify("unavailable (no answer in 5 s)"));
 });
 
 test("a sign-up fills the boxes under a Mailing Address heading as its address, not a second one (Delta, Choice Hotels)", () => {

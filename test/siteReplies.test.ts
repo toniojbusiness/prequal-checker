@@ -82,3 +82,11 @@ const MADE: Array<[string, string, number, string, boolean]> = [
 for (const [what, body, status, url, made] of MADE) {
   test(`reply made: ${what}`, () => assert.equal(replyMade(body, status, url), made));
 }
+
+test("page address: a token in its path is taken out, words, slugs and short numbers stay (Stark Bro's)", () => {
+  assert.equal(pageAddress("https://www.starkbros.com/account/activate/token/9f8e7d6c5b4a39281706f5e4d3c2b1a0"), "https://www.starkbros.com/account/activate/token/<x>");
+  assert.equal(pageAddress("https://www.example.com/verify/Ab3kQ9zXw2LmT7"), "https://www.example.com/verify/<x>");
+  assert.equal(pageAddress("https://www.achieve.com/get-started/loans/602/eligibility"), "https://www.achieve.com/get-started/loans/602/eligibility");
+  assert.equal(pageAddress("https://www.example.com/p/garden-hose-12345"), "https://www.example.com/p/garden-hose-12345");
+  assert.equal(replyAddress("https://www.example.com/api/confirm/Ab3kQ9zXw2LmT7"), "www.example.com/api/confirm/<x>");
+});

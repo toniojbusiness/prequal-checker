@@ -1,9 +1,10 @@
-import type { PasswordVariant, PrequalOutcome, Profile, SiteQuestionEntry } from "../../shared/types";
+import type { PasswordVariant, PrequalOutcome, SiteQuestionEntry } from "../../shared/types";
 import { DEEP, type Cdp } from "../cdp";
 import { closeOfferPopup } from "./kit/overlays";
 import { blockerShowing, handOffIfBlocked, isCaptcha, theBlocker, type SiteBlocker } from "./guards";
 import { nameOf, nextPassword, ruleFromMessage, savedPasswords, withPassword } from "./passwords";
 import { plan, planSignUp, questionText, type Answer, type Control, type FieldInfo, type Matcher, type SiteQuestion } from "./questions";
+import { HOLDS_VALUE, redactor } from "./redact";
 import { answerControl, answerOf, findSiteQuestion, type AskedQuestion } from "./siteAnswers";
 import { prequalResult, submitDecision } from "./softPull";
 import { describeReplies, type SiteReply } from "../siteReplies";
@@ -689,7 +690,6 @@ async function clickPastCover(ctx: AdapterContext, selector: string): Promise<vo
 /** Page-side expression for the first element matching `selector`, inside shadow roots too. */
 const query = (selector: string) => `(() => { ${DEEP} return deepOne(${JSON.stringify(selector)}); })()`;
 const digits = (s: string) => s.replace(/\D/g, "");
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** True when the field already holds what we would type (sites reformat, so compare loosely). */
 function alreadyFilled(value: string, want: string): boolean {
@@ -1231,25 +1231,7 @@ export function needsFilling(names: string[]): string {
   return `It needs ${text} filled in.`;
 }
 
-/** Profile fields that identify the person; the multiple-choice answers do not. */
-export const PERSONAL_FIELDS = [
-  "firstName", "middleName", "lastName", "dateOfBirth", "ssn", "email", "username", "phone", "addressLine1", "addressLine2",
-  "city", "zip", "annualIncome", "monthlyHousingPayment", "occupation", "accountPassword", "accountPasswordNoSpecial", "accountPasswordLong", "accountPasswordLongSpecial",
-] as const satisfies ReadonlyArray<keyof Profile>;
-
-/**
- * Replaces the profile's personal values in recorded text, so page shapes never hold them.
- * Amounts also match with thousands separators: Regions labels a checkbox "Confirm Income:
- * $ 85,000.00" with the income just typed.
- */
-export function redactor(profile: Profile): (s: string) => string {
-  const pattern = (value: string) => (/^\d{4,}$/.test(value) ? value.replace(/\B(?=(\d{3})+$)/g, ",?") : escapeRegExp(value));
-  const secrets = PERSONAL_FIELDS.map((key) => [key, String(profile[key])] as const)
-    .filter(([, value]) => value.length >= 3)
-    .sort((a, b) => b[1].length - a[1].length)
-    .map(([key, value]) => [key, new RegExp(pattern(value), "gi")] as const);
-  return (s) => secrets.reduce((out, [key, re]) => out.replace(re, `<${key}>`), s);
-}
+export { PERSONAL_FIELDS, redactor } from "./redact";
 
 /** Saves the options the user picked, during a hand-off, for questions the profile had no answer for. */
 async function learnAnswers(ctx: AdapterContext, asked: PageField[], form?: string): Promise<void> {
@@ -1435,7 +1417,7 @@ const SITE_MESSAGE = (selector: string) => `(() => {
   const invalid = el.getAttribute("aria-invalid") === "true";
   let text = first(named("aria-errormessage")) || first(named("aria-describedby").filter(n => n.matches(ERROR)));
   for (let box = el.parentElement, i = 0; !text && box && i < 3; box = box.parentElement, i++) {
-    text = first([...box.querySelectorAll(ERROR)].filter(n => !deepContains(n, el)));
+    text = first([...box.querySelectorAll(ERROR)].filter(n => !deepContains(n, el) && !n.matches(${JSON.stringify(HOLDS_VALUE)}) && !n.querySelector(${JSON.stringify(HOLDS_VALUE)})));
   }
   return text || (invalid ? named("aria-describedby").map(said).filter(Boolean).join(" ") : "");
 })()`;
@@ -1460,7 +1442,7 @@ const ALERTS = `(() => {
   const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
   const textOf = el => (el.innerText || "").trim().replace(/\\s+/g, " ");
   const found = deepAll('[role=alert], [aria-live=assertive], [aria-live=polite], [class*="error-message" i], [class*="errormessage" i], [class*="alert-danger" i], [class*="form-error" i]')
-    .filter(el => shown(el) && !el.querySelector("input, select, textarea") && textOf(el).length >= 10 && textOf(el).length <= 300)
+    .filter(el => shown(el) && !el.matches(${JSON.stringify(HOLDS_VALUE)}) && !el.querySelector(${JSON.stringify(HOLDS_VALUE)}) && textOf(el).length >= 10 && textOf(el).length <= 300)
     .map(textOf);
   return [...new Set(found)];
 })()`;

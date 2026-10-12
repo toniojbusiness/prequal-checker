@@ -151,27 +151,37 @@ export function replyMade(body: string, status: number, url: string): boolean {
     (ACCOUNT_ID_KEY.test(k) && (typeof v === "string" ? v !== "" : typeof v === "number")));
 }
 
+/**
+ * A path with its tokens taken out: a segment that is long, hex, or a run of letters mixed with
+ * digits as a key is (Stark Bro's /account/activate/token/<x>, an activation link's). Words,
+ * slugs and short numbers stay.
+ */
+function maskedPath(path: string): string {
+  const token = (part: string) => part.length > 24 || /^[0-9a-f-]{16,}$/i.test(part) || (/^[\w-]{12,}$/.test(part) && /\d/.test(part) && /[a-z]/i.test(part) && !/^[a-z]+(-[a-z]+)*-\d+$/i.test(part));
+  return path.split("/").map((part) => (token(part) ? "<x>" : part)).join("/");
+}
+
 /** A request's address as it is kept: host and path, long tokens in the path taken out. */
 export function replyAddress(url: string): string {
   try {
     const u = new URL(url);
-    const path = u.pathname.split("/").map((part) => (part.length > 24 || /^[0-9a-f-]{16,}$/i.test(part) ? "<x>" : part)).join("/");
-    return `${u.host}${path}`.replace(/[\w.+-]+(@|%40)[\w-]+(\.[\w-]+)+/g, "<email>");
+    return `${u.host}${maskedPath(u.pathname)}`.replace(/[\w.+-]+(@|%40)[\w-]+(\.[\w-]+)+/g, "<email>");
   } catch {
     return "";
   }
 }
 
 /**
- * Where a run left the page, as the log keeps it: the address without its fragment, a query
- * value kept only when it is a plain word ("registration=true", "messageType=NewAccount"), any
- * other (a member number, a name, a token) taken out.
+ * Where a run left the page, as the log keeps it: the address without its fragment, tokens in
+ * its path taken out (maskedPath), a query value kept only when it is a plain word
+ * ("registration=true", "messageType=NewAccount"), any other (a member number, a name, a token)
+ * taken out.
  */
 export function pageAddress(url: string): string {
   try {
     const u = new URL(url);
     const query = [...u.searchParams].map(([k, v]) => `${k}=${/^[A-Za-z_-]{1,24}$/.test(v) ? v : "<x>"}`).join("&");
-    return `${u.origin}${u.pathname}${query ? `?${query}` : ""}`.replace(/[\w.+-]+(@|%40)[\w-]+(\.[\w-]+)+/g, "<email>");
+    return `${u.origin}${maskedPath(u.pathname)}${query ? `?${query}` : ""}`.replace(/[\w.+-]+(@|%40)[\w-]+(\.[\w-]+)+/g, "<email>");
   } catch {
     return "";
   }
