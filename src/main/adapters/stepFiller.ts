@@ -143,10 +143,19 @@ const EXISTING_ACCOUNT = /\bsign in to your account\b|\bwelcome back\b|\bchoose 
  * account!", Free People: "It looks like you already have an account with us!", PetSmart: "An
  * account already exists with this email address.", Costa: "This email address appears to be
  * associated with an existing account.", Universal's reply: "An account with that user id already exists",
- * Dell: "The email address you have entered is already registered with Dell."). Never the "Already have an account?" link
+ * Dell: "The email address you have entered is already registered with Dell.", Black Bear Diner: "The email has already been taken.",
+ * Papa Murphy's: "There's already an account associated with this email address or phone number."). Never the "Already have an account?" link
  * of a create form, nor the "Sign in to your account" one some show beside it.
  */
-const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) (e-?mail( address)?|user ?id|username) )?already exists\b|\be-?mail( address)?( you( have)? entered)? (is )?already (registered|in use|taken)\b|\bthat e-?mail( address)? is already in use\b|\balready (been )?registered with (another|an) account\b|\bfound an online account with this e-?mail\b|\balready associated with (another|an) (online )?account\b|\bassociated with an existing account\b|\ba user with this (\w+ )?e-?mail( address)? already exists\b/i;
+const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) (e-?mail( address)?|user ?id|username) )?already exists\b|\be-?mail( address)?( you( have)? entered)? (is )?already (registered|in use|taken)\b|\bthat e-?mail( address)? is already in use\b|\balready (been )?registered with (another|an) account\b|\bfound an online account with this e-?mail\b|\balready associated with (another|an) (online )?account\b|\bassociated with an existing account\b|\ba user with this (\w+ )?e-?mail( address)? already exists\b|\be-?mail( address)? has already been (taken|registered|used)\b|\balready an account associated with (this|that|your) e-?mail\b/i;
+
+/**
+ * Sign-ups only: a message the site newly shows once its create button is clicked that says the
+ * account was made, where its form stays showing (Bulk Reef Supply: "Thank you for registering
+ * with Bulk Reef Supply."). Read only in what the click added (newAlerts), never in the page's
+ * own copy.
+ */
+const SAYS_MADE = /\bthank you for (registering|signing up|creating an account|joining)\b|\b(your )?account (has been|was) (successfully )?created\b|\baccount created successfully\b|\bregistration (was )?(successful|complete)\b|\bsuccessfully (registered|created (your|an) account)\b/i;
 
 export interface PageField extends FieldInfo {
   pqId: string;
@@ -1499,8 +1508,8 @@ const BOT_REPLY = /\b(re)?captcha\b|\bhcaptcha\b|\bbot (detected|score)\b|\bnot 
  * page where it was: the line for the log (describeReplies), what the replies say (their `said`),
  * and the replies themselves. Profile values are taken out.
  */
-async function repliesSince(ctx: AdapterContext, at: number, redact: (s: string) => string): Promise<{ line: string; said: string; replies: SiteReply[]; blocked: string }> {
-  const none = { line: "", said: "", replies: [], blocked: "" };
+async function repliesSince(ctx: AdapterContext, at: number, redact: (s: string) => string): Promise<{ line: string; said: string; replies: SiteReply[]; blocked: string; made: string }> {
+  const none = { line: "", said: "", replies: [], blocked: "", made: "" };
   if (!ctx.replies) return none;
   try {
     const replies = await ctx.replies(at);
@@ -1510,7 +1519,9 @@ async function repliesSince(ctx: AdapterContext, at: number, redact: (s: string)
     // only that (Ashley's bare 403, Choice Hotels' "Access Denied").
     const refusal = replies.find((r) => (r.status === 403 || r.status === 429) && (!r.said || BLOCK_REPLY.test(r.said)));
     const blocked = BOT_REPLY.test(said) ? said : refusal ? (refusal.said ? email(refusal.said) : `a bare ${refusal.status}`) : "";
-    return { line: email(describeReplies(replies)), said, replies, blocked };
+    // A reply that shows the account made (replyMade), as the log tells it.
+    const made = replies.find((r) => r.made);
+    return { line: email(describeReplies(replies)), said, replies, blocked, made: made ? email(`${made.method} ${made.url} ${made.status}`) : "" };
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     return none;
@@ -2023,13 +2034,20 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
           handedOff = after.signature;
           continue;
         }
+        // A site can make the account and keep its form showing (Furniture Row, Ocean State Job
+        // Lot), or say so only in a message over it (Bulk Reef Supply's "Thank you for
+        // registering"): its reply returns the new account, or its message says it was made.
+        const alert = await newAlerts(ctx, alertsBefore, redact);
+        if (answer.made || SAYS_MADE.test(alert)) {
+          ctx.log(`Page ${page}: the site made the account (${answer.made ? `its reply to "${create.text}", ${answer.made}, returns it` : `it says: "${alert}"`}), though its form still shows`);
+          return "submitted";
+        }
         // A username the site refuses only once it is sent (taken): what the site says about it.
         const refusals: string[] = [];
         for (const field of after.fields.filter((f) => planFor(f, ctx, rules).question === "username")) {
           const said = await siteMessage(ctx, field, redact);
           if (said) refusals.push(` For "${redact(fieldName(field))}" it says: ${said}${/[.!?]$/.test(said) ? "" : "."}`);
         }
-        const alert = await newAlerts(ctx, alertsBefore, redact);
         const said = alert ? ` It says: "${alert}"` : answer.said ? ` It answered: "${answer.said}"${/[.!?]$/.test(answer.said) ? "" : "."}` : "";
         await handOff(`The site hasn't created the account yet.${said}${refusals.join("")} Fix anything it highlighted and click "${create.text}" in the panel yourself, then click Continue in the sidebar.`);
       }

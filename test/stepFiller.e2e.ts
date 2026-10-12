@@ -1192,6 +1192,20 @@ app.whenReady().then(async () => {
     assert.deepEqual(reasons, [`The site hasn't created the account yet. Fix anything it highlighted and click "Create Account" in the panel yourself, then click Continue in the sidebar.`]);
   });
 
+  await check("counts a sign-up made where the site says so over the form it keeps showing (Bulk Reef Supply)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
+      'f.addEventListener("submit", () => { window.created++;',
+      'f.addEventListener("submit", () => { window.created++; f.insertAdjacentHTML("afterbegin", "<p role=alert>Thank you for registering with Example.</p>"); return;',
+    )));
+    const reasons: string[] = [];
+    const logs: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, log: (line: string) => void logs.push(line), handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+    assert.equal(await cdp.evaluate("window.created"), 1);
+    assert.deepEqual(reasons, []);
+    assert.ok(logs.some((l) => /the site made the account \(it says: "Thank you for registering with Example\."\)/.test(l)), logs.join(" / "));
+  });
+
   await check("stops a sign-up whose create button the site answers with an existing account (Best Buy, Azamara, Costa, Dell)", async () => {
     for (const reply of ["An account with this email already exists. Please sign in or use a different email address.", "We found some errors. A user with this Primary email already exists", "This email address appears to be associated with an existing account. If the email address is indeed yours, request a new password.", "The email address you have entered is already registered with Dell. Please sign in with password or OTP."]) {
       await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
@@ -1223,6 +1237,12 @@ app.whenReady().then(async () => {
       ["a bot manager's Access Denied (Choice Hotels)", { status: 403, body: JSON.stringify({ errors: [{ message: "Access Denied" }] }) }, "parked", /down as a bot check \(it answered: "Access Denied"\)/],
       ["an existing account", { status: 409, body: JSON.stringify({ error: "An account with this email address already exists." }) }, "existing-account", null],
       ["an existing account by its user id (Universal Studios Hollywood)", { status: 409, body: JSON.stringify({ error: "Conflict", message: "An account with that user id already exists" }) }, "existing-account", null],
+      ["an existing account, in Laravel's words (Black Bear Diner)", { status: 422, body: JSON.stringify({ message: "The email has already been taken.", errors: { email: ["The email has already been taken."] } }) }, "existing-account", null],
+      ["an existing account by its email or phone (Papa Murphy's)", { status: 401, body: JSON.stringify({ code: "account.uniqueness_conflict", message: "There’s already an account associated with this email address or phone number." }) }, "existing-account", null],
+      ["a field it refuses by its name (World Market, on SFCC)", { status: 200, body: JSON.stringify({ action: "Account-SubmitRegistration", fields: { dwfrm_profile_customer_phone: "This phone number is already in use." }, aFieldErrors: [] }) }, "submitted", /^The site hasn't created the account yet\. It answered: "This phone number is already in use\." Fix anything/],
+      ["the new account in its reply, the form still showing (Furniture Row)", { status: 200, body: JSON.stringify({ customer: { id: 4021, login: "x", registrationDate: "2026-10-12" } }) }, "submitted", null],
+      ["201 Created with the new user's id (Ocean State Job Lot)", { status: 201, body: JSON.stringify({ customerAccount: { userId: 7 }, accessToken: "t", userId: 7 }) }, "submitted", null],
+      ["a reply that names nothing made", { status: 200, body: JSON.stringify({ data: {}, meta: { feedback: [] } }) }, "submitted", /^The site hasn't created the account yet\. Fix anything/],
     ];
     for (const [what, answer, outcome, said] of cases) {
       await check(`says what the site's reply to the create button said, when the page stays put: ${what}`, async () => {

@@ -20,6 +20,8 @@ export interface SiteReply {
   said: string;
   /** A JSON reply's own field names, without their values, for telling what it holds. */
   keys?: string[];
+  /** The reply shows the account made (replyMade). */
+  made?: true;
 }
 
 /** A JSON body's field names, two levels down at most, without values: "" for a body that isn't an object. */
@@ -51,6 +53,20 @@ const FAILURE_KEY = /^(errors?|errormessages?|errorcode|error_code|error_descrip
  * text. Nothing else in the body is kept.
  */
 export function replySaid(body: string, status: number): string {
+  const { failed, said } = readReply(body, status);
+  return failed ? said : "";
+}
+
+/**
+ * Keys holding a form's errors by field (Salesforce Commerce Cloud's `fields`, World Market's
+ * `{"fields": {"dwfrm_profile_customer_phone": "..."}}`): a text in them that reads as an error
+ * (FIELD_ERROR, never a value the form echoes back) is a failure's message.
+ */
+const FIELD_ERRORS_KEY = /^(fields|fielderrors|field_errors)$/i;
+const FIELD_ERROR = /\b(please|invalid|required|must|enter|valid|already|not|error|incorrect|use)\b/i;
+
+/** Whether a reply's body reports a failure (see replySaid), and what it says about it. */
+function readReply(body: string, status: number): { failed: boolean; said: string; json?: unknown } {
   const failedStatus = status >= 400;
   const cut = (s: string) => {
     const one = s.replace(/\s+/g, " ").trim();
@@ -60,13 +76,13 @@ export function replySaid(body: string, status: number): string {
   try {
     json = JSON.parse(body);
   } catch {
-    if (!failedStatus) return "";
+    if (!failedStatus) return { failed: false, said: "" };
     const title = /<title[^>]*>([^<]*)<\/title>/i.exec(body)?.[1];
-    if (title !== undefined) return cut(title);
+    if (title !== undefined) return { failed: true, said: cut(title) };
     const text = body.trim();
-    return text.length <= 160 && /[a-z]{3,} [a-z]/i.test(text) && !/[{}<>]/.test(text) ? cut(text) : "";
+    return { failed: true, said: text.length <= 160 && /[a-z]{3,} [a-z]/i.test(text) && !/[{}<>]/.test(text) ? cut(text) : "" };
   }
-  if (!json || typeof json !== "object") return failedStatus && typeof json === "string" ? cut(json) : "";
+  if (!json || typeof json !== "object") return { failed: failedStatus, said: failedStatus && typeof json === "string" ? cut(json) : "", json };
   let failed = failedStatus;
   const said: string[] = [];
   const walk = (value: unknown, key: string, depth: number): void => {
@@ -80,6 +96,14 @@ export function replySaid(body: string, status: number): string {
         if (FAILURE_KEY.test(k) && v !== null && v !== false && v !== "" && !(Array.isArray(v) && !v.length) && !(typeof v === "object" && !Array.isArray(v) && !Object.keys(v as object).length)) failed = true;
         if (/^(success|succeeded|ok|valid|isvalid|issuccess)$/i.test(k) && v === false) failed = true;
         if (/^(status|result|outcome|state)$/i.test(k) && typeof v === "string" && /^(error|errors|fail|failed|failure|invalid|denied|rejected)$/i.test(v)) failed = true;
+        if (FIELD_ERRORS_KEY.test(k) && v && typeof v === "object" && !Array.isArray(v)) {
+          for (const message of Object.values(v as Record<string, unknown>)) {
+            if (typeof message === "string" && FIELD_ERROR.test(message) && message.length < 400) {
+              said.push(message);
+              failed = true;
+            }
+          }
+        }
         walk(v, k, depth + 1);
       }
       return;
@@ -88,7 +112,43 @@ export function replySaid(body: string, status: number): string {
     else if (typeof value === "number" && /^(code|errorcode|error_code)$/i.test(key)) said.push(String(value));
   };
   walk(json, "", 0);
-  return failed ? cut([...new Set(said)].join("; ")) : "";
+  return { failed, said: cut([...new Set(said)].join("; ")), json };
+}
+
+/**
+ * A request to make an account: a part of its path names registering, signing up, creating or
+ * joining, or an account, customer, user, member or profile (Furniture Row's /v1/customer/create,
+ * Ocean State Job Lot's /user/create, Natura Bissé's Account-RegistrationForm). Bot sensors post to
+ * paths of random letters (Akamai's on Madewell, Dell and Papa John's, answered 201 {success}),
+ * which never match.
+ */
+const CREATE_PATH = /(^|[/_.-])(regist\w*|sign-?up\w*|create\w*|join\w*|enrol\w*|customers?|accounts?|users?|members?|profiles?)([/_.-]|$)/i;
+
+/** A request that only looks something up or checks it (Walgreens' register/common/PasswordCheck, Eventbrite's users/lookup), or logs. */
+const NOT_A_CREATE = /check|validat|lookup|exist|unique|availab|(^|[/_.-])(log|login|signin|session|track\w*|events?|collect|metrics|pixel)([/_.-]|$)/i;
+
+/** A reply's own field that returns the new account: the account itself, its id, or the session it signs in with. */
+const ACCOUNT_KEY = /^(customer|customeraccount|user|account|member|profile|registration)$/i;
+const ACCOUNT_ID_KEY = /^((customer|user|account|member|profile)_?id|(access|id|auth|refresh)_?token|jwt_?access_?token)$/i;
+
+/**
+ * Whether a reply shows the account made, where the page stays as it was (Furniture Row and Ocean
+ * State Job Lot keep their create form showing): a reply to a create request (CREATE_PATH, not
+ * NOT_A_CREATE, by its kept address `url`) that succeeded (2xx, a JSON object reporting no
+ * failure, see replySaid) and says so: status 201 Created, `success: true`, or the new account
+ * itself, its id or a session token in its own fields.
+ */
+export function replyMade(body: string, status: number, url: string): boolean {
+  if (status < 200 || status >= 300) return false;
+  const path = url.slice(url.indexOf("/") + 1);
+  if (!CREATE_PATH.test(path) || NOT_A_CREATE.test(path)) return false;
+  const { failed, json } = readReply(body, status);
+  if (failed || !json || typeof json !== "object" || Array.isArray(json)) return false;
+  if (status === 201) return true;
+  return Object.entries(json as Record<string, unknown>).some(([k, v]) =>
+    (/^(success|succeeded|issuccess)$/i.test(k) && v === true) ||
+    (ACCOUNT_KEY.test(k) && !!v && typeof v === "object" && Object.keys(v).length > 0) ||
+    (ACCOUNT_ID_KEY.test(k) && (typeof v === "string" ? v !== "" : typeof v === "number")));
 }
 
 /** A request's address as it is kept: host and path, long tokens in the path taken out. */
@@ -165,6 +225,7 @@ export function watchReplies(contents: WebContents): { since(at: number): Promis
           reply.said = replySaid(body, reply.status);
           const keys = replyKeys(body);
           if (keys.length) reply.keys = keys;
+          if (replyMade(body, reply.status, reply.url)) reply.made = true;
           reply.at = Date.now();
         });
       reading.add(read);

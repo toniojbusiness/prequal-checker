@@ -1,7 +1,7 @@
 // What a site's replies to its own requests say, from made-up replies.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describeReplies, pageAddress, replyAddress, replyKeys, replySaid } from "../src/main/siteReplies";
+import { describeReplies, pageAddress, replyAddress, replyKeys, replyMade, replySaid } from "../src/main/siteReplies";
 
 /** [what, body, status, what it says] */
 const SAID: Array<[string, string, number, string]> = [
@@ -16,6 +16,8 @@ const SAID: Array<[string, string, number, string]> = [
   ["a short plain-text error", "Too many requests, try again later", 429, "Too many requests, try again later"],
   ["a token-like plain body", "eyJhbGciOiJIUzI1NiJ9.e30.abc", 401, ""],
   ["a plain body that succeeded", "OK", 200, ""],
+  ["a form's errors by field (World Market, on SFCC)", JSON.stringify({ action: "Account-SubmitRegistration", fields: { dwfrm_profile_customer_phone: "This phone number is already in use." }, aFieldErrors: [] }), 200, "This phone number is already in use."],
+  ["a form's fields echoed back, no error among them", JSON.stringify({ success: true, fields: { dwfrm_profile_customer_firstname: "Zelinda" } }), 200, ""],
 ];
 
 for (const [what, body, status, said] of SAID) {
@@ -59,3 +61,24 @@ test("page address: plain-word query values kept, a member number, a name or a t
   assert.equal(pageAddress("https://www.example.com/a/z@example.com/b"), "https://www.example.com/a/<email>/b");
   assert.equal(pageAddress("not a url"), "");
 });
+
+/** [what, body, status, kept address, made] */
+const MADE: Array<[string, string, number, string, boolean]> = [
+  ["the new customer, on a 200 (Furniture Row)", JSON.stringify({ customer: { emailAddresses: ["x"], id: 1, login: "x", registrationDate: "2026-10-12" } }), 200, "www.furniturerow.com/v1/customer/create", true],
+  ["a 201 with the new user's id and tokens (Ocean State Job Lot)", JSON.stringify({ customerAccount: { userId: 7 }, accessToken: "t", userId: 7 }), 201, "www.oceanstatejoblot.com/user/create", true],
+  ["success: true from the store's registration (Natura Bissé, on SFCC)", JSON.stringify({ success: true, target: "/us/en/account" }), 200, "www.naturabisse.com/on/demandware.store/<x>/en_US/Account-RegistrationForm", true],
+  ["success: true with an empty error (Printique)", JSON.stringify({ verificationId: "v", success: true, errorCode: null, error: null }), 200, "www.printique.com/app/identity/api/register", true],
+  ["success: false", JSON.stringify({ success: false, fields: {} }), 200, "www.example.com/Account-RegistrationForm", false],
+  ["errors on its email (SeaWorld)", JSON.stringify({ success: true, errors: { email: "Please check your email address" } }), 200, "seaworld.com/api/sitecore/Account/DoSignUp", false],
+  ["an error status", JSON.stringify({ customer: { id: 1 } }), 400, "www.example.com/api/register", false],
+  ["a bot sensor's 201 {success} on a path of random letters (Akamai, Madewell)", JSON.stringify({ success: true }), 201, "www.madewell.com/hQgLrztv7h/VfHTReWeuK/1Xc9GSOkJ73VLVpabY/XiFNdAE/PjNfW/QVhQAAB", false],
+  ["a password check on the register path (Walgreens)", JSON.stringify({ success: true }), 200, "www.walgreens.com/register/common/PasswordCheck", false],
+  ["an email lookup (Eventbrite)", JSON.stringify({ exists: false, user: { id: 1 } }), 200, "www.eventbrite.com/api/v3/users/lookup/", false],
+  ["a tracker's success on the site (Great Lakes Skipper)", JSON.stringify({ success: true }), 200, "www.greatlakesskipper.com/optimizeJs/bundle/track/", false],
+  ["a create reply that names nothing made", JSON.stringify({ data: {}, meta: { feedback: [] } }), 200, "electra.trekbikes.com/us/en_US/register/", false],
+  ["a create reply that isn't JSON", "<html></html>", 200, "www.example.com/register", false],
+];
+
+for (const [what, body, status, url, made] of MADE) {
+  test(`reply made: ${what}`, () => assert.equal(replyMade(body, status, url), made));
+}
