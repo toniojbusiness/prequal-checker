@@ -1,3 +1,4 @@
+import { clickButtonIfShown } from "../adapters/kit/popups";
 import { waitForBox } from "../adapters/kit/signupSteps";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
@@ -16,6 +17,8 @@ export default {
   category: "entertainment",
   async fill(ctx) {
     await waitForBox(ctx, /e-?mail/i);
+    // Its Usercentrics consent dialog covers the form until it is answered.
+    await clickButtonIfShown(ctx.cdp, /^(deny|deny all|reject all|decline)$/i, 10_000);
     return fillSteps(ctx, { next: /(?!)/, submit: /^sign up$/i, signUp: true, maxSteps: 2 });
   },
 } satisfies SignupAdapter;
