@@ -230,6 +230,9 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["petAge", field("select", "Pet Age")],
   ["petSpecies", field("radio", "Dog", "My pet is a")],
   ["petSpecies", field("radio", "Dog", "Pet Type")],
+  // Trupanion's sex tiles, in a group named only by its name.
+  ["petSex", field("radio", "Boy Select Boy pet", "Your pet is: | quotepetgender")],
+  ["petSex", field("radio", "Boy", "Is your pet a boy or a girl?")],
   // Pets Best's vet search takes a city, but is no city box.
   [null, field("text", "Primary Veterinarian", "Search by vet name or city")],
   ["homeType", field("select", "Home type")],

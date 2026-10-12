@@ -526,9 +526,10 @@ export const QUESTIONS: Question[] = [
   },
   {
     id: "petSex",
-    ask: [/\bpet'?s (sex|gender)\b/, /\bis your pet (a )?(boy|girl|male|female)\b/],
+    // Trupanion names its group only "QuotePetGender", its tiles "Select Boy pet" and "Select Girl pet".
+    ask: [/\bpet'?s (sex|gender)\b/, /\bis your pet (a )?(boy|girl|male|female)\b/, /pet.?(sex|gender)\b/, /\bselect (boy|girl) pet\b/],
     controls: CHOICE,
-    answer: (p) => (p.petSex ? choice(p.petSex === "male" ? /^(male|boy)/i : /^(female|girl)/i) : null),
+    answer: (p) => (p.petSex ? choice(p.petSex === "male" ? /^(male|boy)\b/i : /^(female|girl)\b/i) : null),
   },
   {
     id: "petNeutered",

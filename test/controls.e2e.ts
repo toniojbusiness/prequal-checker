@@ -2,8 +2,9 @@
 // libraries draw them: Base UI's select (Upstart, NerdWallet), MUI's and React Aria's date fields
 // (NFL, Landmark), range sliders (Achieve), a list wrapped in its label (BigCommerce's Stencil), a
 // terms box the create button waits for (Unity by Hard Rock, Pet Food Express), address boxes that
-// take only their own suggestions (Liberty Mutual), a typed breed lookup (Pets Best)
-// and a react-select list that takes no typing (Figo).
+// take only their own suggestions (Liberty Mutual), a typed breed lookup (Pets Best), choices drawn
+// as tiles, cards, toggles or aria-labelled radios (Trupanion), a react-select list that takes no
+// typing (Figo), and a Continue drawn as a div or a link.
 import { app, BrowserWindow } from "electron";
 import assert from "node:assert/strict";
 import { fillSteps, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
@@ -426,6 +427,57 @@ app.whenReady().then(async () => {
     await open(breedLookup(["Golden Retriever", "Poodle (Standard)"]));
     assert.equal(await fillSteps({ ...ctx, profile: pet }, QUOTE), "final-step", logs.join("\n"));
     assert.equal(await cdp.evaluate("breedId.value"), "Mixed Breed (20 - 55 lbs)", logs.join("\n"));
+    assert.deepEqual(reasons, []);
+  });
+
+  await check("answers pet type and sex radios labelled only by aria-label, 'Select Dog as your pet type' (Trupanion)", async () => {
+    await open(`<form id="f" action="javascript:void(0)">
+      <style>.toggle input { position: absolute; opacity: 0; width: 1px; height: 1px } .toggle label { display: inline-block; width: 80px; height: 40px; border: 1px solid }</style>
+      <label for="pn">What's your pet's name?</label><input id="pn" name="QuotePetName" aria-label="Enter your pet's name" required>
+      <p>Are they a dog or cat?</p>
+      <div class="toggle"><input type="radio" id="pt1" name="QuotePetType" value="1" aria-label="Select Dog as your pet type" required><label for="pt1"><img alt=""></label>
+        <input type="radio" id="pt2" name="QuotePetType" value="2" aria-label="Select Cat as your pet type"><label for="pt2"><img alt=""></label></div>
+      <p>Your pet is:</p>
+      <div class="toggle"><input type="radio" id="g1" name="QuotePetGender" value="M" aria-label="Select Boy pet" required><label for="g1">Boy</label>
+        <input type="radio" id="g2" name="QuotePetGender" value="F" aria-label="Select Girl pet"><label for="g2">Girl</label></div>
+      <button type="submit">Continue</button>
+    </form><script>window.sent = null; f.addEventListener("submit", () => { window.sent = Object.fromEntries(new FormData(f)); document.body.innerHTML = "<p>Thanks</p>"; });</script>`);
+    assert.equal(await fillSteps({ ...ctx, profile: pet }, { ...QUOTE, maxSteps: 2 }), "unrecognized-page", logs.join("\n"));
+    assert.deepEqual(await cdp.evaluate("window.sent"), { QuotePetName: "Rex", QuotePetType: "1", QuotePetGender: "M" });
+    assert.deepEqual(reasons, []);
+  });
+
+  await check("answers toggle buttons, unmarked tiles and cards by their text, and goes on by a Continue drawn as a div", async () => {
+    await open(`<main>
+      <h2>What type of pet do you have?</h2>
+      <div class="choices"><button type="button" aria-pressed="false" class="choice">Dog</button><button type="button" aria-pressed="false" class="choice">Cat</button></div>
+      <h2>Is your pet a boy or a girl?</h2>
+      <div class="tiles"><div class="tile" style="cursor:pointer;padding:8px">Boy</div><div class="tile" style="cursor:pointer;padding:8px">Girl</div></div>
+      <h2>How old is your pet?</h2>
+      <div class="ages"><button type="button">Under 1 year</button><button type="button">1 year</button><button type="button">2 years</button><button type="button">3 years</button><button type="button">4+ years</button></div>
+      <div class="btn btn-primary" id="go" style="cursor:pointer;padding:8px;display:inline-block">Continue</div>
+    </main>
+    <script>
+      window.chosen = {};
+      document.querySelectorAll(".choice").forEach(b => b.addEventListener("click", () => { document.querySelectorAll(".choice").forEach(o => o.setAttribute("aria-pressed", String(o === b))); chosen.type = b.textContent; }));
+      document.querySelectorAll(".tile").forEach(t => t.addEventListener("click", () => { document.querySelectorAll(".tile").forEach(o => o.classList.toggle("selected", o === t)); chosen.sex = t.textContent; }));
+      document.querySelectorAll(".ages button").forEach(b => b.addEventListener("click", () => { chosen.age = b.textContent; }));
+      go.addEventListener("click", () => { if (chosen.type && chosen.sex && chosen.age) document.body.innerHTML = "<p>Thanks</p>"; });
+    </script>`);
+    assert.equal(await fillSteps({ ...ctx, profile: pet }, { ...QUOTE, maxSteps: 2 }), "unrecognized-page", logs.join("\n"));
+    assert.deepEqual(await cdp.evaluate("window.chosen"), { type: "Dog", sex: "Boy", age: "3 years" });
+    assert.deepEqual(reasons, []);
+    assert.deepEqual(shapes[0]!.fields.map((f) => f.matched), ["petSpecies", "petSex", "petAge"]);
+  });
+
+  await check("leaves a row of tiles no question fits, never hands it to the user, and goes on by a Next drawn as a link", async () => {
+    await open(`<main><h2>Pick a card design</h2>
+      <div class="designs"><button type="button" class="tile">Blue</button><button type="button" class="tile">Red</button></div>
+      <a href="#" class="next" id="go">Next</a></main>
+      <script>window.picked = []; document.querySelectorAll(".tile").forEach(t => t.addEventListener("click", () => picked.push(t.textContent)));
+      window.went = false; go.addEventListener("click", (e) => { e.preventDefault(); window.went = true; document.body.innerHTML = "<p>Done</p>"; });</script>`);
+    assert.equal(await fillSteps({ ...ctx, profile: pet }, { ...QUOTE, maxSteps: 2 }), "unrecognized-page", logs.join("\n"));
+    assert.deepEqual(await cdp.evaluate("({ picked: window.picked, went: window.went })"), { picked: [], went: true });
     assert.deepEqual(reasons, []);
   });
 

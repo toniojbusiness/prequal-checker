@@ -188,13 +188,29 @@ export interface PageField extends FieldInfo {
    * the order the page shows them: each part is typed into its own. The field itself is their group.
    */
   segments?: Array<{ pqId: string; part: "month" | "day" | "year" }>;
+  /**
+   * A radio's other wordings, for an answer its label doesn't match: what its tile shows, its
+   * aria-label, title, image text or value, and its label without a leading "Select" (Trupanion's
+   * "Select Dog as your pet type").
+   */
+  alt?: string[];
+  /**
+   * One of a row of plain buttons or tiles that answer the question above them (a pet type's "Dog"
+   * and "Cat", a coverage's cards), with no radio or ARIA markup: read as a radio group. Clicked only
+   * where a question and one of its options fit the profile; never handed to the user.
+   */
+  tile?: boolean;
 }
 
 export interface PageScan {
   url: string;
   fields: PageField[];
-  /** Visible buttons, including disabled ones (many forms disable Next until the step is filled). */
-  buttons: Array<{ pqId: string; text: string; disabled: boolean; form: string }>;
+  /**
+   * Visible buttons, including disabled ones (many forms disable Next until the step is filled).
+   * After them, `styled`: links and boxes drawn as buttons (a "Continue" that is a styled div or a
+   * link to nowhere), which count for a step's own buttons but never as an account wall.
+   */
+  buttons: Array<{ pqId: string; text: string; disabled: boolean; form: string; styled?: boolean }>;
   text: string;
   signature: string;
   /** A modal pop-up outside the form the scan is kept to (StepRules.form, scopeTo) hides all of it. */
@@ -328,11 +344,22 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
     }
     return "";
   };
+  // The box holding a row of like controls around el: the nearest one, up to three levels up,
+  // holding others that pass like(), and no more than nine. Null where el stands alone.
+  const rowOf = (el, like) => {
+    for (let box = el.parentElement, i = 0; box && i < 3; box = box.parentElement, i++) {
+      const peers = [...box.querySelectorAll("*")].filter(c => c !== el && like(c));
+      if (peers.length) return peers.length <= 8 ? box : null;
+    }
+    return null;
+  };
+  // Toggle buttons side by side (aria-pressed), outside any radiogroup: one choice among them.
+  const pressedRow = el => rowOf(el, c => c.hasAttribute("aria-pressed") && shown(c));
   const controlOf = el => {
     const role = el.getAttribute("role");
     if (el.tagName === "SELECT" || isDropdown(el)) return "select";
     if (role === "slider") return "text";
-    if (el.type === "radio" || role === "radio" || (el.hasAttribute("aria-pressed") && el.closest("[role=radiogroup]"))) return "radio";
+    if (el.type === "radio" || role === "radio" || (el.hasAttribute("aria-pressed") && (el.closest("[role=radiogroup]") || pressedRow(el)))) return "radio";
     if (el.type === "checkbox" || role === "checkbox" || role === "switch") return "checkbox";
     return "text";
   };
@@ -384,7 +411,9 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
   const reachable = el => (!modal || deepContains(modal, el)) && (!scope || deepContains(scope, el));
   // Toggle buttons in a radiogroup (Carvana's "simple-select" tiles) behave as radios.
   // A slider drawn without a native range input (Radix's) is one by its role.
-  const all = deepAll("input, select, textarea, [role=radio], [role=checkbox], [role=switch], [role=combobox]:not(input), button[aria-haspopup=listbox], [role=radiogroup] [aria-pressed], [role=slider]:not(input)")
+  const all = deepAll("input, select, textarea, [role=radio], [role=checkbox], [role=switch], [role=combobox]:not(input), button[aria-haspopup=listbox], [aria-pressed], [role=slider]:not(input)")
+    // A toggle button alone (a "show password" eye) is no field: only one of a row of them, or of a radiogroup.
+    .filter(el => !el.hasAttribute("aria-pressed") || el.matches("input, select, textarea, [role=radio], [role=checkbox], [role=switch]") || !!el.closest("[role=radiogroup]") || !!pressedRow(el))
     // Only inputs: a <button> can be a dropdown or an ARIA radio, whatever its type.
     .filter(el => !(el.tagName === "INPUT" && skipTypes.includes(el.type) && !isDropdown(el)) && !el.disabled && el.getAttribute("aria-disabled") !== "true")
     .filter(el => !isCarrier(el))
@@ -402,6 +431,16 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
     const top = deepFromPoint(x, y);
     return !!top && top !== el && top.matches("input, select, textarea") && !deepContains(el, top);
   };
+  // A radio's other wordings (PageField.alt): its tile's text, aria-label, title, image text and
+  // value, and its label without a leading "Select" or "Choose".
+  const VERB = /^(select|choose|pick)\\s+/i;
+  const altOf = (el, clickEl, label) => {
+    const images = [clickEl, labelEl(el)].filter(Boolean).flatMap(b => [...b.querySelectorAll("img[alt]")].map(i => i.alt));
+    const words = [label.replace(VERB, ""), clickEl !== el ? textOf(clickEl) : "", (el.getAttribute("aria-label") || "").replace(VERB, ""), el.getAttribute("title") || "", ...images,
+      isNative(el) && /[a-z]{2}/i.test(el.value) && el.value.length <= 30 ? el.value.replace(/[_-]+/g, " ") : ""];
+    const alt = [...new Set(words.map(w => w.trim()).filter(w => w && w !== label))];
+    return alt.length ? { alt } : {};
+  };
   const fields = [];
   for (const el of all) {
     const control = controlOf(el);
@@ -414,14 +453,16 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
     // to the left): the control around it is what a person clicks.
     const opener = () => { for (let b = el.parentElement, i = 0; b && i < 4; b = b.parentElement, i++) { const br = b.getBoundingClientRect(); if (br.width >= 20 && br.height >= 16) return b; } return el; };
     const clickEl = toggle && (r.width < 8 || r.height < 8 || !shown(el)) && shown(label) ? label : pickOnly(el) ? opener() : el;
-    const groupEl = el.closest("[role=radiogroup]");
+    const rowBox = el.hasAttribute("aria-pressed") && !el.closest("[role=radiogroup]") ? pressedRow(el) : null;
+    const groupEl = el.closest("[role=radiogroup]") || rowBox;
     const slider = !isNative(el) && el.getAttribute("role") === "slider";
+    const named = labelOf(el);
     // A custom dropdown's carrier names it and says whether it is required (Upstart's "dobMonth").
     const carrier = control === "select" && !isNative(el) ? carrierOf(el) : null;
     fields.push({
-      el, pqId: tag(el), clickId: tag(clickEl), control, form: formOf(el),
+      el, rowBox, pqId: tag(el), clickId: tag(clickEl), control, form: formOf(el),
       inputType: slider ? "range" : (el.type || "").toLowerCase(),
-      label: labelOf(el),
+      label: named,
       group: control !== "radio" ? "" : (isNative(el) && el.name) ? "name:" + el.name : "grp:" + tag(groupEl || el.parentElement),
       name: el.name || carrier?.name || el.id || "",
       // Google's Places lookup (Truist's street) marks its box only with the class it adds.
@@ -440,6 +481,7 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
       required: el.required || el.hasAttribute("required") || el.getAttribute("aria-required") === "true" || !!el.closest("[aria-required=true]")
         || !!carrier?.required || (control !== "radio" && /\\*$/.test(labelOf(el))),
       options: el.tagName === "SELECT" ? [...el.options].map(o => ({ value: o.value, text: o.text.trim() })) : [],
+      ...(control === "radio" ? altOf(el, clickEl, named) : {}),
     });
   }
 
@@ -533,19 +575,85 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
     }
     return "";
   };
+  // A row's question (a row of tiles or toggles): the nearest text before it, up to four levels up,
+  // stopping at another control or row, as a step with several questions lays each above its row.
+  const rowQuestion = box => {
+    for (let at = box, i = 0; at && i < 4; at = at.parentElement, i++) {
+      for (let sib = at.previousElementSibling; sib; sib = sib.previousElementSibling) {
+        if (sib.matches("input, select, textarea, button, [role=button]") || sib.querySelector("input:not([type=hidden]), select, textarea, button, [role=button], [aria-pressed]")) return "";
+        const t = textOf(sib);
+        if (t) return t.slice(0, 400);
+      }
+    }
+    return "";
+  };
+  // Links and boxes drawn as buttons (PageScan.buttons' styled ones): a link to nowhere ("#",
+  // javascript: or none), a box its site names a button, a call to action, a tile, card, option or
+  // choice that the pointer clicks, or a label tied to no control, holding no control of its own
+  // and few words. Not in a page's header, footer, navigation or menus, and only the outermost of a
+  // nest saying the same.
+  const NAV = "nav, header, footer, [role=navigation], [role=menu], [role=menubar], [role=tablist], [role=toolbar], [role=listbox], [role=option], [role=banner], [role=contentinfo]";
+  const styledEls = (() => {
+    const found = deepAll('a:not([href]), a[href^="#"], a[href^="javascript" i], [class*=btn i], [class*=button i], [class*=cta i], [class*=tile i], [class*=card i], [class*=option i], [class*=choice i], label')
+      .filter(el => !el.hasAttribute("role") && !el.matches("button, input, select, textarea, option") && !(el.tagName === "LABEL" && (el.control || el.htmlFor))
+        && !el.closest("button, [role=button], " + NAV)
+        && !el.querySelector("button, [role=button], input, select, textarea, a[href]:not([href^='#']):not([href^='javascript' i])")
+        && shown(el) && getComputedStyle(el).opacity !== "0" && reachable(el)
+        && (el.tagName === "A" || getComputedStyle(el).cursor === "pointer"))
+      .filter(el => { const t = textOf(el); return t.length > 0 && t.length <= 40; });
+    const set = new Set(found);
+    return found.filter(el => { for (let p = el.parentElement, i = 0; p && i < 3; p = p.parentElement, i++) if (set.has(p) && textOf(p) === textOf(el)) return false; return true; });
+  })();
+  // A row of plain buttons or tiles answering the question above them, with no radio or ARIA
+  // markup (PageField.tile): two to nine side by side, each a few words that name no action, in a
+  // box holding no other control, under a question. A button that submits its form is no tile.
+  const ACTION = /^(next|continue|back|previous|prev|submit|done|finish|complete|close|cancel|ok|okay|skip|save|edit|remove|delete|add|sign|log|register|create|join|get|see|view|show|hide|start|begin|learn|read|more|less|details|help|apply|enroll|buy|bind|purchase|checkout|check|pay|search|find|go|menu|share|print|chat|call|e-?mail|copy|clear|reset|change|update|accept|decline|reject|agree|allow|manage|open|toggle|expand|collapse|play|pause|send|resend|verify|confirm|retry|upload|download|install|subscribe|follow|use|let'?s|claim|compare|calculate|request|review|explore|shop|choose|select|pick|try|unlock|activate|redeem|book|reserve|order|schedule|contact|discover|watch|listen|access|proceed|return|exit|leave|(pre-?)?qualify|quote|privacy|terms|cookie)\\b/i;
+  const isTile = el => {
+    if (el.disabled || el.getAttribute("aria-disabled") === "true" || isDropdown(el) || el.hasAttribute("aria-pressed") || el.hasAttribute("aria-haspopup") || el.hasAttribute("aria-expanded")) return false;
+    if (el.tagName === "BUTTON" && (el.getAttribute("type") === "submit" || (!el.hasAttribute("type") && el.form))) return false;
+    if (el.closest(NAV + ", [role=radiogroup]") || el.querySelector("input, select, textarea, button, a[href]")) return false;
+    // A card's title is its first line: a few words ("Renters", "Under 1 year"), its fine print after.
+    const t = textOf(el);
+    const title = (el.innerText || "").trim().split(/\\n/)[0].trim();
+    return shown(el) && reachable(el) && t.length > 0 && t.length <= 80 && title.split(/\\s+/).length <= 4 && !ACTION.test(t);
+  };
+  const tileEls = new Set([...deepAll("button, [role=button]").filter(el => !el.matches("input")), ...styledEls].filter(isTile));
+  const tileRows = new Map();
+  for (const el of tileEls) {
+    const box = rowOf(el, c => tileEls.has(c));
+    if (!box || deepAll("input:not([type=hidden]), select, textarea", box).some(shown)) continue;
+    if (!tileRows.has(box)) tileRows.set(box, [...tileEls].filter(t => box.contains(t)));
+  }
+  const tileMarked = el => ["aria-checked", "aria-selected", "aria-current"].some(a => el.getAttribute(a) === "true")
+    || /(^|[\\s_-])(active|selected|checked|is-selected|is-active|is-checked)($|[\\s_-])/i.test(typeof el.className === "string" ? el.className : "");
+  for (const [box, members] of tileRows) {
+    const texts = members.map(textOf);
+    if (members.length < 2 || new Set(texts).size !== texts.length) continue;
+    const question = rowQuestion(box);
+    if (!question) continue;
+    for (const [i, el] of members.entries()) {
+      const field = {
+        el, pqId: tag(el), clickId: tag(el), control: "radio", form: formOf(el), inputType: "button", label: texts[i], group: "tile:" + tag(box),
+        name: "", combobox: false, custom: false, signIn: false, value: "", checked: tileMarked(el), required: false, options: [], tile: true, question,
+      };
+      const at = fields.findIndex(f => f.el.getRootNode() === el.getRootNode() && (el.compareDocumentPosition(f.el) & Node.DOCUMENT_POSITION_FOLLOWING));
+      fields.splice(at === -1 ? fields.length : at, 0, field);
+    }
+  }
+
   const groups = new Map();
   for (const f of fields) if (f.group) groups.set(f.group, [...(groups.get(f.group) || []), f]);
   for (const f of fields) {
     // A date part's own heading before the fieldset's: Zumiez's Month, Day and Year sit under
     // "Birthday (must be 13yr or older)" inside a "Personal Information" fieldset.
     const legend = textOf(legendOf(f.el));
-    f.question = f.group ? questionOf(groups.get(f.group)) : (DATE_PART.test(f.label) && sharedLabelOf(f.el)) || legend;
+    f.question = f.tile ? f.question : f.group ? (f.rowBox && rowQuestion(f.rowBox)) || questionOf(groups.get(f.group)) : (DATE_PART.test(f.label) && sharedLabelOf(f.el)) || legend;
     f.haystack = [f.label, f.question, f.name, f.el.id, f.el.getAttribute("autocomplete"), f.el.placeholder]
       .filter(Boolean).join(" | ").toLowerCase();
   }
   // Only after every group's question is known: questionOf reads members' elements.
   const fieldEls = fields.map(f => f.el);
-  for (const f of fields) delete f.el;
+  for (const f of fields) { delete f.el; delete f.rowBox; }
 
   const buttons = deepAll("button, [role=button], input[type=submit], input[type=button]")
     // A dropdown is a field, and its text is the answer chosen. Not a see-through one: Levi's and
@@ -558,7 +666,12 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
       text: (textOf(el) || el.value || el.getAttribute("aria-label") || "").trim().replace(/^(.+) \\1$/, "$1"),
       disabled: el.disabled || el.getAttribute("aria-disabled") === "true",
       form: formOf(el),
-    }));
+    }))
+    .concat(styledEls.map(el => ({
+      pqId: tag(el), text: textOf(el),
+      disabled: el.getAttribute("aria-disabled") === "true" || /(^|[\\s_-])(disabled|is-disabled)($|[\\s_-])/i.test(typeof el.className === "string" ? el.className : ""),
+      form: formOf(el), styled: true,
+    })));
   const signature = location.pathname + "#" + fields.map(f => f.control + ":" + f.haystack).join("||");
   // An open dialog is what the user sees: the page behind it (Carvana's Financing page, whose
   // copy says "you're pre-qualified!") doesn't tell where the form is. Not a non-modal one the
@@ -828,6 +941,31 @@ function isChecked(cdp: Cdp, pqId: string): Promise<boolean> {
   return cdp.evaluate<boolean>(`(el => el.checked === true || el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true")(${query(sel(pqId))})`);
 }
 
+/**
+ * Clicks a choice tile (PageField.tile) unless it shows chosen already. Chosen once it says so
+ * (aria-checked, aria-selected or aria-current, or a class such as "selected" or "active"), or it
+ * has left the page (a tile that moves the step on), or neither it nor any tile beside it ever says
+ * which is chosen, so its click is all there is to go by.
+ */
+async function chooseTile(ctx: AdapterContext, tile: PageField, row: readonly PageField[]): Promise<boolean> {
+  const { cdp } = ctx;
+  const peers = row.filter((f) => f.pqId !== tile.pqId).map((f) => sel(f.pqId));
+  const state = `(() => {
+    ${DEEP}
+    const el = deepOne(${JSON.stringify(sel(tile.pqId))});
+    if (!el || el.getClientRects().length === 0) return "gone";
+    const marked = n => ["aria-checked", "aria-selected", "aria-current", "aria-pressed"].some(a => n.getAttribute(a) === "true")
+      || /(^|[\\s_-])(active|selected|checked|is-selected|is-active|is-checked)($|[\\s_-])/i.test(typeof n.className === "string" ? n.className : "");
+    if (marked(el)) return "chosen";
+    return ${JSON.stringify(peers)}.map(s => deepOne(s)).filter(Boolean).some(marked) ? "other" : "unmarked";
+  })()`;
+  if (tile.checked && (await cdp.evaluate<string>(state)) === "chosen") return true;
+  await clickPastCovers(cdp, sel(tile.clickId));
+  await cdp.sleep(300);
+  const now = await cdp.evaluate<string>(state);
+  return now !== "other";
+}
+
 /** A box labelled only as one part of a date. */
 const DATE_PART_BOX = /^(day|month|year|dd|mm|yy|yyyy)$/i;
 
@@ -1016,8 +1154,11 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
         return true;
       }
       if (field.control !== "radio") return false;
-      const target = best(all.filter((f) => f.group === field.group), (f) => [f.label.trim()]);
+      // By its label first, then by its other wordings (its tile's text, aria-label, value: PageField.alt).
+      const members = all.filter((f) => f.group === field.group);
+      const target = best(members, (f) => [f.label.trim()]) ?? best(members, (f) => f.alt ?? []);
       if (!target) return false;
+      if (target.tile) return chooseTile(ctx, target, members);
       if (!target.checked) await cdp.click(sel(target.clickId));
       return isChecked(cdp, target.pqId);
     }
@@ -1618,6 +1759,12 @@ function withoutSignIn(scan: PageScan): PageScan {
   return { ...scan, fields: scan.fields.filter((f) => !f.signIn) };
 }
 
+/** Leaves out choice tiles (PageField.tile) that read as the step's own buttons: those are clicked only as such. */
+function withoutActionTiles(scan: PageScan, rules: StepRules): PageScan {
+  const action = (f: PageField) => [rules.next, rules.submit, rules.skip, rules.account].some((re) => re?.test(f.label));
+  return scan.fields.some((f) => f.tile && action(f)) ? { ...scan, fields: scan.fields.filter((f) => !f.tile || !action(f)) } : scan;
+}
+
 function inActionForm(scan: PageScan, actions: RegExp[]): PageScan {
   const form = scan.buttons.find((b) => b.form && actions.some((re) => re.test(b.text)))?.form;
   return form ? { ...scan, fields: scan.fields.filter((f) => !f.form || f.form === form) } : scan;
@@ -1830,7 +1977,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
   let recognised = 0;
   let filled = 0;
   const { form } = rules;
-  const rescan = async () => (rules.signUp ? inActionForm(withoutSignIn(await scanPage(ctx.cdp, form, rules.newPassword)), [rules.next, rules.submit]) : scanPage(ctx.cdp, form));
+  const rescan = async () => withoutActionTiles(rules.signUp ? inActionForm(withoutSignIn(await scanPage(ctx.cdp, form, rules.newPassword)), [rules.next, rules.submit]) : await scanPage(ctx.cdp, form), rules);
   let scan = await rescan();
   /** Times the site drew the step's boxes anew partway through a round (see below). */
   let redraws = 0;
@@ -1907,6 +2054,12 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
           });
         }
       }
+      if (!ok && field.tile) {
+        // A row of tiles is read as a question only by its looks: one whose choices don't fit stays as it is.
+        ctx.log(`${redact(fieldName(field))}: none of its choices fits your profile, so it is left`);
+        recognised--;
+        continue;
+      }
       if (ok) {
         filled++;
         if (answer.kind === "text" && isSavedPassword(ctx, answer.text)) ctx.passwordTyped?.(ctx.passwordVariant ?? "main");
@@ -1958,6 +2111,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
     const key = fieldKey(field, scan.fields);
     if (judged.has(key)) continue;
     judged.add(key);
+    // Never handed to the user: a row of tiles may be no question at all.
+    if (field.tile) continue;
     // Named as the page shows it now: Regions' "Confirm Income: $ ..." repeats the income typed.
     if (pending.has(key)) pending.set(key, redact(fieldName(field)));
     const answered = isAnswered(field, scan.fields);
@@ -2153,7 +2308,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     // that also shows the submit button (Upgrade creates the account on its final step) is
     // the final step instead: it is filled like any other and the user submits it.
     const passwordField = await ctx.cdp.evaluate<boolean>(`(() => { ${DEEP} return deepAll('input[type="password"]').some(el => el.getClientRects().length > 0 && !/ssn|social|tax/i.test(el.name + el.id + (el.labels?.[0]?.innerText ?? ""))); })()`);
-    if (!rules.signUp && !next && !submitShowing && handedOff !== scan.signature && (passwordField || scan.buttons.some((b) => ACCOUNT_WALL.test(b.text)))) {
+    if (!rules.signUp && !next && !submitShowing && handedOff !== scan.signature && (passwordField || scan.buttons.some((b) => !b.styled && ACCOUNT_WALL.test(b.text)))) {
       ctx.recordPage?.({ page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) });
       const proceed = rules.account && ctx.profile.accountPassword && !unknown.length ? scan.buttons.find((b) => rules.account!.test(b.text)) : undefined;
       if (proceed && (!proceed.disabled || (await waitForEnabled(ctx.cdp, proceed.pqId)))) {
