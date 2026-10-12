@@ -20,10 +20,16 @@ export const BIGCOMMERCE_QUESTIONS: SiteQuestion[] = [
 
 /**
  * A BigCommerce store's sign-up: one create form of email, password twice, name, phone and
- * address (with the store's own questions, if any); "Create Account" makes the account, with that
+ * address (with the store's own questions, if any, which `questions` answers); "Create Account" makes the account, with that
  * store alone. An Attentive text-offers pop-up, which some stores show, is closed first.
  */
-export function bigcommerceSignup(id: string, name: string, domain: string, startUrl = `https://www.${domain}/login.php?action=create_account`): SignupAdapter {
+export function bigcommerceSignup(
+  id: string,
+  name: string,
+  domain: string,
+  startUrl = `https://www.${domain}/login.php?action=create_account`,
+  questions: SiteQuestion[] = [],
+): SignupAdapter {
   return {
     kind: "signup",
     id,
@@ -34,7 +40,7 @@ export function bigcommerceSignup(id: string, name: string, domain: string, star
       await ctx.cdp.waitFor(`${FORM} input[type="password"]`, 30_000);
       await closeOfferPopup(ctx, 3000);
       // One page, so there is never a button to advance with.
-      return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, questions: BIGCOMMERCE_QUESTIONS, form: FORM, maxSteps: 2 });
+      return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, questions: [...questions, ...BIGCOMMERCE_QUESTIONS], form: FORM, maxSteps: 2 });
     },
   };
 }

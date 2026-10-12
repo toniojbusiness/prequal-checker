@@ -1,3 +1,4 @@
+import { withPasswordRule } from "../adapters/kit/password";
 import { choice, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
@@ -29,6 +30,8 @@ export default {
   async fill(ctx) {
     await ctx.cdp.waitFor('form#CreateAccountForm input#confirmation', 30_000);
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^join unity$/i, signUp: true, questions: QUESTIONS, form: 'form#CreateAccountForm', maxSteps: 2 });
+    // It asks for "1 special character (!@#$%*)" from that set alone.
+    const run = withPasswordRule(ctx, /^(?=.*[!@#$%*])(?=.*\d)(?=.*[a-z])(?=.*[A-Z])[A-Za-z0-9!@#$%*]{8,}$/, "Unity by Hard Rock takes only passwords of 8 or more characters with a digit, a capital, a small letter and one of !@#$%*");
+    return fillSteps(run, { next: /(?!)/, submit: /^join unity$/i, signUp: true, questions: QUESTIONS, form: 'form#CreateAccountForm', maxSteps: 2 });
   },
 } satisfies SignupAdapter;
