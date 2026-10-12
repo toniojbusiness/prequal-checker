@@ -11,6 +11,12 @@ const QUESTIONS: SiteQuestion[] = [{ id: "marketingChoice", ask: [/\b(yes|no)\b.
 export interface AspenwareStore {
   /** Its cookie dialog, where declineCookies' common wording doesn't answer it. */
   cookies?: CookieBanner;
+  /**
+   * The store signs in through Aspenware Identity rather than Auth0 (Telluride, Saddleback): its
+   * "Create an account" opens one form (email, name, birth date, an optional phone, ZIP, the
+   * password twice) whose "CREATE" creates the account.
+   */
+  identity?: boolean;
 }
 
 /**
@@ -30,6 +36,11 @@ export function aspenwareSignup(id: string, name: string, storeUrl: string, doma
     category: "travel",
     async fill(ctx) {
       await declineCookies(ctx.cdp, store.cookies);
+      if (store.identity) {
+        await clickLink(ctx.cdp, /^create an account$/i, 30_000);
+        await waitForBox(ctx, /e-?mail/i);
+        return fillSteps(ctx, { next: /(?!)/, submit: /^create$/i, signUp: true, maxSteps: 2 });
+      }
       await clickLink(ctx.cdp, /^create account$/i, 30_000);
       await waitForBox(ctx, /e-?mail/i);
       return fillSteps(ctx, { next: /^continue$/i, nextOnlyAt: /\/u\/signup\/identifier/, submit: /^continue$/i, signUp: true, questions: QUESTIONS, maxSteps: 4 });
