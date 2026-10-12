@@ -504,6 +504,18 @@ export interface ProfilesView {
   profiles: ProfileRef[];
 }
 
+/**
+ * Where a saved profile stands on the sites, for the site list's marks and the overview: the
+ * sites it has an account on, and those done without one (a prequalification submitted). The
+ * profile in use's comes from its ledger as it changes; the others' as last read from theirs.
+ */
+export interface ProfileProgress {
+  id: string;
+  name: string;
+  accounts: string[];
+  done: string[];
+}
+
 /** The app's look: "system" follows the OS appearance as it changes. */
 export type Theme = "system" | "light" | "dark";
 
@@ -566,6 +578,8 @@ export interface Api {
   /** Each site's last outcome for the saved profile's email, by site id. */
   siteLedger(): Promise<Record<string, SiteRecord>>;
   onLedger(callback: (siteId: string, record: SiteRecord) => void): void;
+  /** Every saved profile's progress on the sites, read from their ledgers now (ProfileProgress). */
+  profileProgress(): Promise<ProfileProgress[]>;
   getGmail(): Promise<GmailStatus>;
   saveGmailClient(clientId: string, clientSecret: string): Promise<GmailStatus>;
   /** Opens Google's sign-in in the browser and resolves once it is done, failed or cancelled. */

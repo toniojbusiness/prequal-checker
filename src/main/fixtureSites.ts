@@ -1,0 +1,70 @@
+import { CATEGORY_ORDER, type Category } from "../shared/categories";
+import type { ProfileProgress, SiteInfo, SiteRecord } from "../shared/types";
+
+/**
+ * Made-up sites for trying the sidebar at scale (`--snapshot --fixture-sites <n>`, and the site
+ * list's e2e test): `count` of them across every category, about a third with an account on the
+ * profile in use, a few needing it or failed, and the other profile ahead on some. Nothing in it
+ * is a real site, address or profile value, and the same count always makes the same fixture.
+ */
+export interface SiteFixture {
+  sites: SiteInfo[];
+  /** The profile in use's ledger. */
+  records: Record<string, SiteRecord>;
+  /** The other profile's progress. */
+  other: Pick<ProfileProgress, "accounts" | "done">;
+}
+
+const BRANDS = ["North", "Harbor", "Maple", "Summit", "Cedar", "Bright", "Golden", "Silver", "Blue", "Stone", "River", "Prairie", "Union", "Pacific", "Liberty", "Crown"];
+/** Words that make each category's names read as such ("Maple Dental"). */
+const WORDS: Partial<Record<Category, string[]>> = {
+  "retail-apparel": ["Outfitters", "Apparel", "Shoes", "Denim"],
+  "retail-beauty": ["Beauty", "Cosmetics"],
+  "retail-home": ["Home", "Furniture", "Linens"],
+  dining: ["Grill", "Pizza", "Cafe"],
+  travel: ["Air", "Hotels", "Cruises"],
+  dental: ["Dental", "Smiles", "Orthodontics"],
+  vision: ["Vision", "Eyecare", "Optical"],
+  health: ["Health", "Clinic", "Medical"],
+  pharmacy: ["Pharmacy"],
+  fitness: ["Fitness", "Yoga"],
+  pets: ["Pet Supply", "Vet"],
+};
+
+/** A small, seeded generator: the same fixture every time. */
+function random(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+export function fixtureSites(count: number): SiteFixture {
+  const next = random(count);
+  const sites: SiteInfo[] = [];
+  const records: Record<string, SiteRecord> = {};
+  const other: SiteFixture["other"] = { accounts: [], done: [] };
+  const now = Date.parse("2026-10-11T18:00:00Z");
+  const prequals = Math.min(12, Math.round(count / 100));
+  const signupCategories = CATEGORY_ORDER.filter((c) => c !== "finance");
+  for (let i = 0; i < count; i++) {
+    const prequal = i < prequals;
+    // Retail more often than the rest, as the real list has it.
+    const category: Category = prequal ? "finance" : next() < 0.55 ? signupCategories[Math.floor(next() * 12)]! : signupCategories[Math.floor(next() * signupCategories.length)]!;
+    const words = WORDS[category] ?? [category === "finance" ? "Bank" : "Store"];
+    const name = `${BRANDS[i % BRANDS.length]} ${words[Math.floor(next() * words.length)]} ${Math.floor(i / BRANDS.length) + 1}`;
+    const id = `fixture-${i + 1}${prequal ? "" : "-signup"}`;
+    sites.push({ id, name, kind: prequal ? "prequal" : "signup", domain: `${name.toLowerCase().replace(/[^a-z0-9]+/g, "")}.example`, category });
+    const at = new Date(now - Math.floor(next() * 14 * 24) * 3_600_000).toISOString();
+    const roll = next();
+    if (roll < 0.34) records[id] = prequal ? { state: "submitted", done: true, reason: "Submitted.", at, prequal: { result: "offers", said: "" } } : { state: "submitted", done: true, reason: "Sign-up sent.", at, account: "created", password: "main" };
+    else if (roll < 0.38) records[id] = { state: "parked", done: false, reason: "It needs the code the site emailed you.", at, need: "code" };
+    else if (roll < 0.40) records[id] = { state: "parked", done: false, reason: "It needs Home park filled in.", at, need: "question" };
+    else if (roll < 0.43) records[id] = { state: "failed", done: false, reason: "Couldn't find the Create account button.", at };
+    // The other profile has most of the first's, and some of its own.
+    const theirs = (roll < 0.34 && next() < 0.8) || next() < 0.12;
+    if (theirs) (prequal ? other.done : other.accounts).push(id);
+  }
+  return { sites, records, other };
+}

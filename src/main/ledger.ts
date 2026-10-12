@@ -89,3 +89,23 @@ export class SiteLedger {
 export function isDone(record: SiteRecord | undefined): boolean {
   return !!record && (record.done || !!record.account);
 }
+
+/**
+ * Another profile's records, read fresh from its folder `dir` (a command-line run may be adding to
+ * them): those of the email it last recorded a run for, as its own sidebar would show them unless
+ * its email changed since. Without its profile, whose values this process never reads, that email
+ * is known only by its key.
+ */
+export function lastRecordsIn(dir: string, test: boolean): Record<string, SiteRecord> {
+  const file = path.join(dir, test ? "site-ledger-test.json" : "site-ledger.json");
+  let data: LedgerFile;
+  try {
+    if (!existsSync(file)) return {};
+    data = JSON.parse(readFileSync(file, "utf8")) as LedgerFile;
+  } catch {
+    return {};
+  }
+  const latest = (records: Record<string, SiteRecord>) => Object.values(records).reduce((at, r) => (r.at > at ? r.at : at), "");
+  const all = Object.values(data?.profiles && typeof data.profiles === "object" ? data.profiles : {});
+  return { ...all.reduce<Record<string, SiteRecord> | undefined>((best, records) => (!best || latest(records) > latest(best) ? records : best), undefined) };
+}

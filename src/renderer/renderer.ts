@@ -1,7 +1,9 @@
-import { type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type Category, CATEGORIES, CATEGORY_ORDER } from "../shared/categories";
+import { type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { initGmail } from "./gmail";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
+import { initVirtualList } from "./virtualList";
 
 declare global {
   interface Window {
@@ -433,6 +435,9 @@ function openForm(scrollTo?: "site-questions"): void {
     }
   };
   form.hidden = false;
+  // The switcher hides while the editor is open: the heading says whose profile it is.
+  const editing = profileList.profiles.find((p) => p.id === profileList.active);
+  $("profile-title").textContent = profileList.profiles.length > 1 && editing ? `Profile · ${editing.name}` : "Profile";
   switcher?.setEditing(true);
   $("profile-summary").hidden = true;
   $("profile-edit").hidden = true;
@@ -515,6 +520,7 @@ function renderSavedAnswers(answers: SavedAnswer[]): { nodes: HTMLElement[]; cur
 function closeForm(): void {
   hideSecrets();
   ($("profile-form") as HTMLFormElement).hidden = true;
+  $("profile-title").textContent = "Profile";
   switcher?.setEditing(false);
   $("profile-summary").hidden = false;
   $("profile-edit").hidden = false;
@@ -571,7 +577,8 @@ function siteState(id: string): { state: RunState; className: string; label: str
   return {
     state: record.state,
     className: hasAccount || filled ? "submitted" : needed ? "parked" : record.state,
-    label: hasAccount ? "Has account" : filled ? "Done" : needed ? STATE_LABELS.parked : record.prequal ? PREQUAL_RESULTS[record.prequal.result] : STATE_LABELS[record.state],
+    label: hasAccount ? "Has account" : filled ? "Done" : needed ? STATE_LABELS.parked
+      : record.account === "created" ? "Account made" : record.prequal ? PREQUAL_RESULTS[record.prequal.result] : STATE_LABELS[record.state],
     title: `Last run ${timeOf(record.at)}: ${record.reason}`,
     at: record.at,
   };
@@ -654,11 +661,177 @@ function keepFocus(render: () => void): void {
   }
 }
 
-/** A site's row in the list, made once and updated in place, so a status update never rebuilds it. */
+// Profiles' progress: which saved profile has an account on which site
+
+/** Every saved profile, as the switcher has them (init). */
+let profileList: ProfilesView = { active: "", profiles: [] };
+/** The other profiles' accounts and sites done, as last read from their ledgers. */
+let progress = new Map<string, { accounts: Set<string>; done: Set<string> }>();
+
+async function loadProgress(): Promise<void> {
+  const all = await api.profileProgress();
+  progress = new Map(all.map((p) => [p.id, { accounts: new Set(p.accounts), done: new Set(p.done) }]));
+}
+
+/**
+ * Each profile's short mark for the rows: its initials ("SS", "SSJ" for "Sam Sample Jr"),
+ * or else its number in the list where two would read the same.
+ */
+function profileMarks(): Array<ProfileRef & { mark: string; active: boolean }> {
+  const initials = profileList.profiles.map((p) => p.name.split(/\s+/).map((w) => w[0] ?? "").join("").slice(0, 3).toUpperCase() || "?");
+  const unique = new Set(initials).size === initials.length;
+  return profileList.profiles.map((p, i) => ({ ...p, mark: unique ? initials[i]! : String(i + 1), active: p.id === profileList.active }));
+}
+
+/** Where a profile stands on a site: an account, done without one (a prequalification), or neither. */
+function progressOn(profileId: string, siteId: string): "account" | "done" | null {
+  if (profileId === profileList.active) {
+    const record = records.get(siteId);
+    return record?.account ? "account" : standingOf(siteId) === "done" ? "done" : null;
+  }
+  const theirs = progress.get(profileId);
+  return theirs?.accounts.has(siteId) ? "account" : theirs?.done.has(siteId) ? "done" : null;
+}
+
+// The list's filters: the search box, the chips, the category and the profiles
+
+/** All of them, a group of them ("group:Retail") or one ("dental"). */
+type CategoryFilter = "all" | `group:${string}` | Category;
+let categoryFilter: CategoryFilter = "all";
+/** Any, or the sites a profile has an account on (`has:<id>`) or hasn't (`none:<id>`): done, for prequalifications. */
+let accountFilter = "all";
+/** The categories folded in the list, by section. */
+const folded: Record<SiteInfo["kind"], Set<Category>> = { prequal: new Set(), signup: new Set() };
+
+/** Each site's searchable text: its name, domain and category, lower case. */
+const searchText = new Map<string, string>();
+
+function filterText(): string {
+  return ($("site-filter") as HTMLInputElement).value.trim().toLowerCase();
+}
+
+function inCategory(category: Category, filter: CategoryFilter): boolean {
+  return filter === "all" || category === filter || filter === `group:${CATEGORIES[category].group}`;
+}
+
+function inAccounts(site: SiteInfo, filter: string): boolean {
+  if (filter === "all") return true;
+  const [which, id] = filter.split(":") as ["has" | "none", string];
+  return (progressOn(id, site.id) !== null) === (which === "has");
+}
+
+/**
+ * The current section's sites each filter passes, leaving out `except`: the chips count what the
+ * others let through, and so do the category and profile menus.
+ */
+function passing(except?: "chip" | "category" | "accounts"): SiteInfo[] {
+  const text = filterText();
+  return sites.filter((s) =>
+    s.kind === kind && (!text || searchText.get(s.id)!.includes(text))
+    && (except === "chip" || chip === "all" || standingOf(s.id) === chip)
+    && (except === "category" || inCategory(s.category, categoryFilter))
+    && (except === "accounts" || inAccounts(s, accountFilter)));
+}
+
+function renderChips(list: SiteInfo[]): void {
+  const counts = standings(list);
+  for (const [value] of CHIPS) {
+    const button = document.querySelector<HTMLButtonElement>(`#chips [data-chip="${value}"]`)!;
+    button.setAttribute("aria-pressed", String(value === chip));
+    button.querySelector(".chip-count")!.textContent = String(value === "all" ? list.length : counts[value]);
+  }
+}
+
+/** A select's options, rebuilt only when they change, so a status update never closes it while open. */
+function setOptions(select: HTMLSelectElement, options: Array<HTMLOptionElement | HTMLOptGroupElement>, value: string): void {
+  const signature = options.map((o) => o.outerHTML).join("");
+  if (select.dataset.signature !== signature) {
+    select.replaceChildren(...options);
+    select.dataset.signature = signature;
+  }
+  select.value = value;
+}
+
+/** The category menu: every category the section has, by group, with how many sites each. */
+function renderCategoryMenu(list: SiteInfo[]): void {
+  const select = $("site-category") as HTMLSelectElement;
+  const all = sites.filter((s) => s.kind === kind);
+  const present = CATEGORY_ORDER.filter((c) => c === categoryFilter || all.some((s) => s.category === c));
+  // One category in the section (the prequalifications' finance): nothing to choose from.
+  select.hidden = present.length < 2;
+  if (!present.some((c) => inCategory(c, categoryFilter))) categoryFilter = "all";
+  const count = (filter: CategoryFilter) => list.filter((s) => inCategory(s.category, filter)).length;
+  const option = (value: CategoryFilter, text: string) => h("option", { value, textContent: `${text} (${count(value)})` });
+  const options: Array<HTMLOptionElement | HTMLOptGroupElement> = [option("all", "All categories")];
+  for (const group of [...new Set(present.map((c) => CATEGORIES[c].group))]) {
+    const members = present.filter((c) => CATEGORIES[c].group === group);
+    if (members.length === 1) options.push(option(members[0]!, CATEGORIES[members[0]!].name));
+    else options.push(h("optgroup", { label: group }, option(`group:${group}`, `All ${group.toLowerCase()}`), ...members.map((c) => option(c, CATEGORIES[c].name))));
+  }
+  setOptions(select, options, categoryFilter);
+  select.title = "Show the sites of one category";
+}
+
+/** The profiles menu, with more than one profile: the sites each has an account on, or hasn't. */
+function renderAccountsMenu(list: SiteInfo[]): void {
+  const select = $("site-accounts") as HTMLSelectElement;
+  const marks = profileMarks();
+  select.hidden = marks.length < 2;
+  renderLegend(marks);
+  if (select.hidden) return;
+  if (accountFilter !== "all" && !marks.some((p) => accountFilter.endsWith(`:${p.id}`))) accountFilter = "all";
+  const what = kind === "signup" ? ["has an account", "no account"] : ["done", "not done"];
+  const count = (filter: string) => list.filter((s) => inAccounts(s, filter)).length;
+  setOptions(select, [
+    h("option", { value: "all", textContent: "Every profile" }),
+    ...marks.map((p) => h("optgroup", { label: `${p.name}${p.active ? " (in use)" : ""}` },
+      // Each names its profile: closed, the menu shows only the option.
+      h("option", { value: `has:${p.id}`, textContent: `${p.name}: ${what[0]} (${count(`has:${p.id}`)})` }),
+      h("option", { value: `none:${p.id}`, textContent: `${p.name}: ${what[1]} (${count(`none:${p.id}`)})` }))),
+  ], accountFilter);
+  select.title = kind === "signup" ? "Show the sites a profile has an account on, or hasn't" : "Show the sites a profile is done with, or isn't";
+}
+
+/** What the rows' marks stand for: each profile's initials, and the tick of an account. */
+function renderLegend(marks: ReturnType<typeof profileMarks>): void {
+  const legend = $("site-legend");
+  legend.hidden = marks.length < 2;
+  const signature = JSON.stringify([kind, marks]);
+  if (legend.hidden || legend.dataset.signature === signature) return;
+  legend.dataset.signature = signature;
+  legend.replaceChildren(
+    ...marks.map((p) => h("span", {}, h("span", { className: "mark", textContent: p.mark }), `${p.name}${p.active ? " (in use)" : ""}`)),
+    h("span", {}, h("span", { className: "mark on", textContent: "✓" }), kind === "signup" ? "has an account" : "done"),
+  );
+}
+
+const EMPTY_CHIP: Record<Chip, string> = {
+  all: "No sites match.",
+  "not-run": "Every site here has been run.",
+  needs: "No sites here need you.",
+  failed: "No sites here failed.",
+  done: "No sites here are done yet.",
+};
+
+// The list itself: a row per site, under a heading per category, made only while in view
+
+/** A heading over a category's sites, which folds them, or a site's row. */
+type ListItem = { type: "group"; category: Category; count: number; done: number; open: boolean } | { type: "site"; site: SiteInfo };
+
+/** Heights in the list, in CSS pixels, as styles.css lays them out. */
+const ROW_HEIGHT = 52;
+/** A row whose run waits on the user, its Reload, Skip and Continue on a line of their own. */
+const WAITING_HEIGHT = 92;
+const GROUP_HEIGHT = 34;
+
+/** The rows' Run buttons' reason to be greyed out, as of the last render. */
+let rowWhy = "";
+
+/** A site's row in the list, made once and updated each time it is in view. */
 interface SiteRow {
   li: HTMLLIElement;
-  /** Which saved password the run made the site's account with. */
-  password: HTMLElement;
+  sub: HTMLElement;
+  marks: HTMLElement;
   pill: HTMLElement;
   when: HTMLTimeElement;
   run: HTMLButtonElement;
@@ -670,16 +843,16 @@ interface SiteRow {
 const PASSWORD_LABELS: Record<PasswordVariant, string> = { main: "Main password", "no-special": "No-special password", long: "Long password", "long-special": "Long + special" };
 
 const rows = new Map<string, SiteRow>();
-/** The row the list's Tab stop is on: the last one focused. */
-let currentRow: string | null = null;
+const groupRows = new Map<Category, HTMLLIElement>();
 
 function rowOf(site: SiteInfo): SiteRow {
   const made = rows.get(site.id);
   if (made) return made;
-  const [lead, more] = nameParts(site.name);
+  const [lead] = nameParts(site.name);
   const pill = h("span", { className: "pill" });
   const when = h("time", { className: "site-when" });
-  const password = h("span", { className: "site-password" });
+  const sub = h("span", { className: "site-sub" });
+  const marks = h("span", { className: "site-marks" });
   // Out of the Tab order: the row takes the keys (Enter runs it), and a click still works.
   const run = h("button", { className: "secondary run", type: "button", tabIndex: -1 });
   // The row keeps the keyboard: the button is greyed out while the site runs, which drops focus.
@@ -691,20 +864,14 @@ function rowOf(site: SiteInfo): SiteRow {
   const li = h(
     "li",
     { className: "site", id: `site-${site.id}`, tabIndex: -1 },
-    h(
-      "div",
-      { className: "site-main" },
-      h("span", { className: "site-name", textContent: lead, title: site.name }),
-      h("span", { className: "site-sub", textContent: more || site.domain, title: more || site.domain }),
-      password,
-    ),
+    h("div", { className: "site-main" }, h("span", { className: "site-name", textContent: lead, title: site.name }), h("span", { className: "site-line" }, sub, marks)),
     h("div", { className: "site-state" }, pill, when),
     run,
     actions,
   );
   li.dataset.id = site.id;
   li.setAttribute("aria-label", site.name);
-  const row = { li, password, pill, when, run, actions, skip };
+  const row = { li, sub, marks, pill, when, run, actions, skip };
   rows.set(site.id, row);
   return row;
 }
@@ -720,10 +887,13 @@ function updateRow(row: SiteRow, site: SiteInfo, why: string): void {
   row.when.textContent = at ? whenOf(at) : "";
   row.when.dateTime = at ?? "";
   row.when.title = at ? `Last run ${timeOf(at)}` : "";
+  // The saved password its account was made with, first so a narrow row keeps it; then its other brands or its domain.
   const record = records.get(site.id);
   const signIn = record?.account === "created" ? record.password : undefined;
-  row.password.textContent = signIn ? PASSWORD_LABELS[signIn] : "";
-  row.password.title = signIn ? `The account was created with ${PASSWORD_NAMES[signIn]}: sign in with that one` : "";
+  const about = nameParts(site.name)[1] || site.domain;
+  row.sub.textContent = [...(signIn ? [PASSWORD_LABELS[signIn]] : []), about].join(" · ");
+  row.sub.title = [...(signIn ? [`The account was created with ${PASSWORD_NAMES[signIn]}: sign in with that one`] : []), about].join("\n");
+  renderMarks(row.marks, site);
   row.run.hidden = waiting;
   // The pill says where it stands, so the button needs only the one word.
   row.run.textContent = "Run";
@@ -733,28 +903,99 @@ function updateRow(row: SiteRow, site: SiteInfo, why: string): void {
   row.skip.title = skipTitle();
 }
 
-/** The current section's sites the filter text matches, by name or domain. */
-function filtered(): SiteInfo[] {
-  const text = ($("site-filter") as HTMLInputElement).value.trim().toLowerCase();
-  return sites.filter((s) => s.kind === kind && (s.name.toLowerCase().includes(text) || s.domain.includes(text)));
-}
-
-function renderChips(list: SiteInfo[]): void {
-  const counts = standings(list);
-  for (const [value] of CHIPS) {
-    const button = document.querySelector<HTMLButtonElement>(`#chips [data-chip="${value}"]`)!;
-    button.setAttribute("aria-pressed", String(value === chip));
-    button.querySelector(".chip-count")!.textContent = String(value === "all" ? list.length : counts[value]);
+/** A row's marks with more than one profile: each profile's initials, ticked where it has an account (or is done). */
+function renderMarks(el: HTMLElement, site: SiteInfo): void {
+  const marks = profileMarks();
+  if (marks.length < 2) {
+    el.replaceChildren();
+    return;
   }
+  const had = site.kind === "signup" ? "has an account" : "is done";
+  el.replaceChildren(...marks.map((p) => {
+    const on = progressOn(p.id, site.id);
+    const mark = h("span", { className: `mark${on ? " on" : ""}${p.active ? " active" : ""}`, textContent: on ? `✓${p.mark}` : p.mark });
+    mark.title = `${p.name}${p.active ? " (in use)" : ""} ${on === "account" ? "has an account" : on === "done" ? "is done" : site.kind === "signup" ? "has no account yet" : "isn't done yet"}`;
+    mark.setAttribute("aria-label", mark.title);
+    return mark;
+  }));
+  el.title = `Which profiles ${had} here`;
 }
 
-const EMPTY_CHIP: Record<Chip, string> = {
-  all: "No sites match.",
-  "not-run": "Every site here has been run.",
-  needs: "No sites here need you.",
-  failed: "No sites here failed.",
-  done: "No sites here are done yet.",
-};
+function groupRow(item: Extract<ListItem, { type: "group" }>): HTMLLIElement {
+  let li = groupRows.get(item.category);
+  if (!li) {
+    li = h("li", { className: "site-group", tabIndex: -1 }, h("span", { className: "group-name" }), h("span", { className: "group-done" }));
+    li.setAttribute("role", "button");
+    const category = item.category;
+    li.addEventListener("click", () => toggleGroup(category));
+    groupRows.set(item.category, li);
+  }
+  const name = CATEGORIES[item.category].name;
+  li.querySelector(".group-name")!.replaceChildren(name, h("span", { className: "tab-count", textContent: String(item.count) }));
+  li.querySelector(".group-done")!.textContent = item.done ? `${item.done} done` : "";
+  li.setAttribute("aria-expanded", String(item.open));
+  li.setAttribute("aria-label", `${name}, ${item.count} site${item.count === 1 ? "" : "s"}, ${item.done} done`);
+  li.title = item.open ? `Fold the ${name.toLowerCase()} sites` : `Show the ${name.toLowerCase()} sites`;
+  return li;
+}
+
+function toggleGroup(category: Category, open?: boolean): void {
+  const set = folded[kind];
+  if (open ?? set.has(category)) set.delete(category);
+  else set.add(category);
+  renderSites();
+}
+
+/**
+ * The list's items: the sites, under a heading per category where they are of more than one
+ * (a search opens folded ones, so nothing it finds is hidden), each category alphabetical.
+ */
+function listItems(shown: SiteInfo[]): ListItem[] {
+  const byCategory = new Map<Category, SiteInfo[]>();
+  for (const site of shown) byCategory.set(site.category, [...(byCategory.get(site.category) ?? []), site]);
+  if (byCategory.size < 2) return shown.map((site) => ({ type: "site", site }));
+  const searching = !!filterText();
+  return CATEGORY_ORDER.filter((c) => byCategory.has(c)).flatMap((category): ListItem[] => {
+    const list = byCategory.get(category)!;
+    const open = searching || !folded[kind].has(category);
+    const done = list.filter((s) => standingOf(s.id) === "done").length;
+    return [{ type: "group", category, count: list.length, done, open }, ...(open ? list.map((site): ListItem => ({ type: "site", site })) : [])];
+  });
+}
+
+const siteList = initVirtualList<ListItem>({
+  scroller: $("sites-scroll"),
+  list: $("sites"),
+  key: (item) => (item.type === "group" ? `group:${item.category}` : `site:${item.site.id}`),
+  height: (item) => (item.type === "group" ? GROUP_HEIGHT : states.get(item.site.id) === "needs-user" ? WAITING_HEIGHT : ROW_HEIGHT),
+  render(item) {
+    if (item.type === "group") return groupRow(item);
+    const row = rowOf(item.site);
+    updateRow(row, item.site, rowWhy);
+    return row.li;
+  },
+  onKey(item, event) {
+    if (item.type === "site") {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      const run = rows.get(item.site.id)?.run;
+      if (run && !run.hidden && !run.disabled) run.click();
+    } else if (event.key === "Enter" || event.key === " " || event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      if (event.key === "ArrowLeft" && !item.open) return;
+      if (event.key === "ArrowRight" && item.open) return;
+      toggleGroup(item.category);
+    }
+  },
+  onExit: () => $("site-filter").focus(),
+});
+
+/** Scrolls a site's row into view, opening its category if folded. */
+function revealSite(id: string): void {
+  const site = sites.find((s) => s.id === id);
+  if (site && folded[site.kind].delete(site.category)) renderSites();
+  siteList.reveal(`site:${id}`);
+}
 
 function renderSites(): void {
   const busy = isBusy();
@@ -772,38 +1013,16 @@ function renderSites(): void {
   yolo.title = why || `Run all ${count} ${KIND_NAMES[kind]} one after another`;
   // Without a profile, the list says why every button is greyed out.
   $("sites-note").hidden = !!profile;
-  const matching = filtered();
-  renderChips(matching);
-  const shown = matching.filter((s) => chip === "all" || standingOf(s.id) === chip);
+  renderCategoryMenu(passing("category"));
+  renderAccountsMenu(passing("accounts"));
+  renderChips(passing("chip"));
+  const shown = passing();
   const empty = $("sites-empty");
   empty.hidden = !!shown.length;
-  empty.textContent = !sites.length ? "No sites yet." : ($("site-filter") as HTMLInputElement).value.trim() && !matching.length ? "No sites match." : EMPTY_CHIP[chip];
-
-  const list = $("sites");
-  const focused = document.activeElement?.closest<HTMLLIElement>("#sites .site") ?? null;
-  const focusedAt = focused ? [...list.children].indexOf(focused) : -1;
-  const wanted = shown.map((site) => {
-    const row = rowOf(site);
-    updateRow(row, site, why);
-    return row.li;
-  });
-  const keep = new Set<Element>(wanted);
-  for (const child of [...list.children]) if (!keep.has(child)) child.remove();
-  // Only rows out of place move, so the focused one stays in the page.
-  let before = list.firstElementChild;
-  for (const li of wanted) {
-    if (li === before) before = li.nextElementSibling;
-    else list.insertBefore(li, before);
-  }
-  // A focused row the chip no longer shows hands focus to the one now in its place.
-  if (focused && !focused.isConnected) {
-    const next = wanted[Math.min(focusedAt, wanted.length - 1)];
-    if (next) next.focus();
-    else $("site-filter").focus();
-  }
-  // One Tab stop in the list: the last row focused, or the first.
-  const stop = wanted.find((li) => li.dataset.id === currentRow) ?? wanted[0];
-  for (const li of wanted) li.tabIndex = li === stop ? 0 : -1;
+  empty.textContent = !sites.length ? "No sites yet." : chip === "all" || !passing("chip").length ? "No sites match." : EMPTY_CHIP[chip];
+  $("sites-scroll").hidden = !shown.length;
+  rowWhy = why;
+  siteList.setItems(listItems(shown));
 
   keepFocus(() => {
     renderNeeds();
@@ -1321,6 +1540,19 @@ function overviewSection(section: SiteInfo["kind"], why: string): HTMLElement {
     legend,
   ];
 
+  // With more than one profile, how far each is: the one in use's as above, the others' from their ledgers.
+  const marks = profileMarks();
+  if (marks.length > 1) {
+    const what = section === "signup" ? "with an account" : "done";
+    children.push(h("ul", { className: "ov-profiles", ariaLabel: `${title} by profile` }, ...marks.map((p) => {
+      const n = list.filter((s) => progressOn(p.id, s.id)).length;
+      return h("li", { title: `${p.name}: ${n} of the ${list.length} ${title.toLowerCase()} ${what}` },
+        h("span", { className: "ov-profile-name" }, p.name, ...(p.active ? [h("span", { className: "ov-in-use", textContent: "in use" })] : [])),
+        meter(n, list.length),
+        h("span", { className: "ov-count", textContent: `${n} ${what}` }));
+    })));
+  }
+
   // What the user is needed for, as Needs you groups it.
   const needs = NEEDS.map((need): [Need, number] => [need, list.filter((s) => needsYou(records.get(s.id)) === need).length]).filter(([, n]) => n);
   if (needs.length) {
@@ -1365,6 +1597,73 @@ function overviewSection(section: SiteInfo["kind"], why: string): HTMLElement {
   return h("section", { className: "ov-section" }, ...children);
 }
 
+/** A thin part-to-whole bar: `n` of `total`, its number beside it in words. */
+function meter(n: number, total: number): HTMLElement {
+  const fill = h("span", { className: "meter-fill" });
+  fill.style.width = `${total ? (n / total) * 100 : 0}%`;
+  return h("span", { className: "meter", ariaHidden: "true" }, fill);
+}
+
+/**
+ * Every category's sites, and how many each profile has an account on (or, for the
+ * prequalifications, is done with), retail's kinds under one heading: a row shows its sites in
+ * the list.
+ */
+function overviewCategories(): HTMLElement | null {
+  const present = CATEGORY_ORDER.filter((c) => sites.some((s) => s.category === c));
+  if (present.length < 2) return null;
+  const marks = profileMarks();
+  // Counted in one pass: each category's sites, its prequalifications, and each profile's.
+  const tally = new Map<Category, { total: number; prequal: number; by: Map<string, number> }>();
+  for (const site of sites) {
+    const entry = tally.get(site.category) ?? { total: 0, prequal: 0, by: new Map<string, number>() };
+    entry.total++;
+    if (site.kind === "prequal") entry.prequal++;
+    for (const p of marks) if (progressOn(p.id, site.id)) entry.by.set(p.id, (entry.by.get(p.id) ?? 0) + 1);
+    tally.set(site.category, entry);
+  }
+  const count = (category: Category, profileId?: string) => (profileId ? tally.get(category)?.by.get(profileId) ?? 0 : tally.get(category)?.total ?? 0);
+  const cells = (ofCategories: Category[]) => {
+    const total = ofCategories.reduce((n, c) => n + count(c), 0);
+    return [
+      h("td", { className: "ov-num", textContent: String(total) }),
+      ...marks.map((p) => {
+        const n = ofCategories.reduce((sum, c) => sum + count(c, p.id), 0);
+        return h("td", { className: "ov-progress", title: `${p.name}: ${n} of ${total}` }, meter(n, total), h("span", { className: "ov-count", textContent: String(n) }));
+      }),
+    ];
+  };
+  const row = (category: Category, indent: boolean) => {
+    const name = CATEGORIES[category].name;
+    // Shown in the section that has most of its sites: finance is the prequalifications.
+    const section: SiteInfo["kind"] = tally.get(category)!.prequal * 2 > count(category) ? "prequal" : "signup";
+    const show = h("button", { className: "ov-category", type: "button", textContent: name, title: `Show the ${name.toLowerCase()} sites in the list` });
+    show.dataset.focus = `overview:category:${category}`;
+    show.addEventListener("click", () => focusList(section, "all", category));
+    return h("tr", { className: indent ? "ov-member" : "" }, h("th", { scope: "row" }, show), ...cells([category]));
+  };
+  const body: HTMLElement[] = [];
+  for (const group of [...new Set(present.map((c) => CATEGORIES[c].group))]) {
+    const members = present.filter((c) => CATEGORIES[c].group === group);
+    if (members.length === 1) {
+      body.push(row(members[0]!, false));
+      continue;
+    }
+    body.push(h("tr", { className: "ov-group" }, h("th", { scope: "rowgroup", textContent: group }), ...cells(members)), ...members.map((c) => row(c, true)));
+  }
+  const what = marks.length > 1 ? "how many each profile has an account on (prequalifications: done)" : "how many have an account (prequalifications: done)";
+  return h(
+    "section",
+    { className: "ov-section ov-categories" },
+    h("header", { className: "ov-head" }, h("h2", { textContent: "By category" }), h("span", { className: "ov-total", textContent: `${present.length} categories` })),
+    h("p", { className: "ov-note", textContent: `Each category's sites, and ${what}. Click one to show its sites in the list.` }),
+    h("table", { className: "ov-table" },
+      h("thead", {}, h("tr", {}, h("th", { scope: "col", textContent: "Category" }), h("th", { scope: "col", className: "ov-num", textContent: "Sites" }),
+        ...marks.map((p) => h("th", { scope: "col", title: p.name }, p.name, ...(p.active && marks.length > 1 ? [h("span", { className: "ov-in-use", textContent: "in use" })] : []))))),
+      h("tbody", {}, ...body)),
+  );
+}
+
 /** The overview, in the panel's place while it is closed: where every section stands, and what to do next. */
 function renderOverview(): void {
   const overview = $("overview");
@@ -1398,26 +1697,26 @@ function renderOverview(): void {
     h("header", { className: "ov-title" }, h("h1", { textContent: "Overview" }), h("p", { textContent: "Run a site from the list and its page opens here. You can type into it at any time." })),
     ...intro,
     h("div", { className: "ov-sections" }, overviewSection("prequal", why), overviewSection("signup", why)),
+    ...[overviewCategories()].filter((el): el is HTMLElement => !!el),
     // Each hint stays whole on its line: a narrow window wraps between hints, never inside one.
     h("p", { className: "ov-keys" }, ...[`${KEYS.mod}F finds a site`, "↑ ↓ move through the list", `${KEYS.enter} runs the one selected`, `${KEYS.mod}${KEYS.enter} continues a run waiting on you`].flatMap((hint, i) => [...(i ? [" · "] : []), h("span", { textContent: hint })])),
   );
 }
 
 /** Shows those sites in the list, and puts the keyboard on its first one. */
-function focusList(section: SiteInfo["kind"], show: Chip): void {
+function focusList(section: SiteInfo["kind"], show: Chip, category: CategoryFilter = categoryFilter): void {
+  if (category !== categoryFilter) {
+    categoryFilter = category;
+    folded[section].clear();
+  }
   showSites(section, show);
-  const first = document.querySelector<HTMLElement>("#sites .site");
-  (first ?? $("site-filter")).focus();
+  if (!siteList.focusFirst()) $("site-filter").focus();
 }
 
 // Keyboard: Cmd+F finds a site, the arrows move through the list, Enter runs the selected one
 
 const MAC = navigator.userAgent.includes("Mac");
 const KEYS = { mod: MAC ? "⌘" : "Ctrl+", enter: "↵" };
-
-function siteRows(): HTMLLIElement[] {
-  return [...document.querySelectorAll<HTMLLIElement>("#sites .site")];
-}
 
 function initKeys(): void {
   $("keys").replaceChildren(
@@ -1448,25 +1747,7 @@ function initKeys(): void {
   filter.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowDown" && event.key !== "Enter") return;
     event.preventDefault();
-    siteRows()[0]?.focus();
-  });
-  $("sites").addEventListener("keydown", (event) => {
-    const row = (event.target as HTMLElement).closest<HTMLLIElement>(".site");
-    if (!row) return;
-    const list = siteRows();
-    const at = list.indexOf(row);
-    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: list.length - 1 }[event.key];
-    if (to !== undefined) {
-      event.preventDefault();
-      if (to < 0) filter.focus();
-      else list[Math.min(to, list.length - 1)]?.focus();
-    } else if (event.key === "Enter" && event.target === row) {
-      event.preventDefault();
-      const run = rows.get(row.dataset.id!)?.run;
-      if (run && !run.hidden && !run.disabled) run.click();
-    } else if (event.key === "Escape" && event.target === row) {
-      filter.focus();
-    }
+    siteList.focusFirst();
   });
   // The section tabs, as tabs go: the arrows move between them.
   document.querySelector(".tabs")!.addEventListener("keydown", (event) => {
@@ -1526,7 +1807,7 @@ function onStatus(status: RunStatus): void {
     closePass();
   }
   renderSites();
-  if (waiting) document.getElementById(`site-${status.siteId}`)?.scrollIntoView({ block: "nearest" });
+  if (waiting) revealSite(status.siteId);
 }
 
 async function init(): Promise<void> {
@@ -1569,13 +1850,17 @@ async function init(): Promise<void> {
     }),
   );
   $("site-filter").addEventListener("input", renderSites);
+  $("site-category").addEventListener("change", (event) => {
+    categoryFilter = (event.target as HTMLSelectElement).value as CategoryFilter;
+    renderSites();
+  });
+  $("site-accounts").addEventListener("change", (event) => {
+    accountFilter = (event.target as HTMLSelectElement).value;
+    renderSites();
+  });
   // Focus the user moves elsewhere is theirs: nothing is given back later.
   document.addEventListener("focusin", (event) => {
     if ((event.target as HTMLElement).dataset.focus !== pendingFocus) pendingFocus = null;
-  });
-  $("sites").addEventListener("focusin", (event) => {
-    const row = (event.target as HTMLElement).closest<HTMLLIElement>(".site");
-    if (row) currentRow = row.dataset.id ?? null;
   });
   initKeys();
   const theme = $("theme") as HTMLSelectElement;
@@ -1613,9 +1898,19 @@ async function init(): Promise<void> {
   let profiles: ProfilesView;
   [profiles, profile, sites, runs, ledger, theme.value, current, panel] = await Promise.all([api.getProfiles(), api.getProfile(), api.listSites(), api.lastYoloRuns(), api.siteLedger(), api.getTheme(), api.currentRun(), api.panel()]);
   records = new Map(Object.entries(ledger));
+  for (const site of sites) searchText.set(site.id, `${site.name} ${site.domain} ${CATEGORIES[site.category].name} ${CATEGORIES[site.category].group}`.toLowerCase());
+  profileList = profiles;
+  await loadProgress();
+  // A command-line run of another profile may have added to its ledger meanwhile.
+  window.addEventListener("focus", () => void loadProgress().then(renderSites));
   showRuns(runs);
   switcher = initProfiles(api, h, $("profile-card"), profiles, {
     cleanError: cleanIpcError,
+    changed: async (view) => {
+      profileList = view;
+      await loadProgress();
+      renderSites();
+    },
     why: () => (isBusy() ? "A site is running. Wait for it to end, or stop it, to change profiles." : ""),
     switched: async () => {
       // Nothing of the last profile stays: its runs' states and lines, its outcomes, YOLO runs and Gmail.

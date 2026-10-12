@@ -841,15 +841,11 @@ fieldset.field legend {
 
 /* Sites */
 
-/* The tabs, filter and chips stay at the top of the sidebar as the list scrolls under them. */
+/* The tabs, filter, chips and menus over the list, which scrolls on its own below them. */
 .sites-bar {
-  position: sticky;
-  top: -20px;
-  z-index: 1;
   margin: 0 -14px;
   padding: 0 14px 8px;
   border-bottom: 1px solid var(--border);
-  background: var(--surface);
 }
 
 .keys {
@@ -985,18 +981,61 @@ kbd {
   color: var(--text);
 }
 
-.filter:focus {
+.filter:focus,
+.facet:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 0;
   border-color: var(--accent);
 }
 
-/* One scroll for the whole sidebar: the list grows, with no box of its own to scroll. */
-.sites {
-  list-style: none;
+/* The category and profile menus, one over the other, each wide enough for its longest choice. */
+.facets {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.facets:not(:has(.facet:not([hidden]))) {
+  display: none;
+}
+
+.facet {
+  min-width: 0;
+  height: 30px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  font: inherit;
+  color: var(--text);
+}
+
+/*
+ * The list scrolls on its own, the card at most the window's height: scrolled to the top, it
+ * fills the sidebar, and the cards below stay a short scroll away however many sites there are.
+ * Only the rows in view are made (virtualList.ts), each placed at its offset.
+ */
+.sites-card {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 40px);
+}
+
+.sites-scroll {
+  flex: 1 1 auto;
+  min-height: 200px;
   margin: 0 -6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.sites {
+  position: relative;
+  list-style: none;
+  margin: 0;
   padding: 0;
-  scroll-margin-top: 140px;
 }
 
 .sites-empty {
@@ -1004,26 +1043,32 @@ kbd {
   color: var(--muted);
 }
 
-/* Columns line up from row to row: the name, then the state and when, then the button. */
+/*
+ * Columns line up from row to row: the name, then the state and when, then the button. Every
+ * row is one height (virtualList.ts places them by it), a waiting one taller by its controls.
+ */
 .site {
+  position: absolute;
+  left: 0;
+  right: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 104px 54px;
+  grid-template-rows: minmax(0, 1fr);
   align-items: center;
   column-gap: 8px;
   padding: 7px 6px;
-  /* Clear of the sticky bar above when focus moves to a row under it. */
-  scroll-margin-top: 150px;
 }
 
-.site + .site {
+:is(.site, .site-group):not(.first) {
   border-top: 1px solid var(--border);
 }
 
-.site:focus {
+.site:focus,
+.site-group:focus {
   outline: none;
 }
 
-.site:focus-visible {
+:is(.site, .site-group):focus-visible {
   background: var(--accent-soft);
   box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
@@ -1033,7 +1078,17 @@ kbd {
   min-width: 0;
 }
 
+/* Its domain or other brands, and each profile's mark at the end. */
+.site-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .site-sub {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1041,16 +1096,103 @@ kbd {
   color: var(--muted);
 }
 
-.site-password {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11.5px;
-  color: var(--muted);
+/* Each profile's initials, ticked and green where it has an account: never color alone. */
+.site-marks {
+  flex: none;
+  display: flex;
+  gap: 3px;
 }
 
-.site-password:empty {
+.site-marks:empty {
   display: none;
+}
+
+.mark {
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.mark.on {
+  border-color: transparent;
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+
+/* What each profile's mark in the rows stands for. */
+.site-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.site-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+/* A category's heading: its name and count, folding its sites when clicked. */
+.site-group {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  background: color-mix(in srgb, var(--bg) 60%, var(--surface));
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  user-select: none;
+}
+
+.site-group:hover {
+  background: var(--bg);
+}
+
+/* A chevron drawn from two borders: down while open, right while folded. */
+.site-group::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: 0 2px 2px 3px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(45deg);
+}
+
+.site-group[aria-expanded="false"]::before {
+  margin: 0 3px 0 1px;
+  transform: rotate(-45deg);
+}
+
+.group-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-done {
+  flex: none;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--success-text);
 }
 
 .site-state {
@@ -1085,9 +1227,9 @@ kbd {
   padding: 0;
 }
 
-/* A row whose run waits on the user: its controls on a line of their own below. */
+/* A row whose run waits on the user: its controls on a line of their own below, the pill in its column. */
 .site.waiting {
-  grid-template-columns: minmax(0, 1fr) 104px;
+  grid-template-rows: minmax(0, 1fr) 30px;
   row-gap: 8px;
   background: var(--banner-bg);
 }
@@ -1663,4 +1805,162 @@ button.ov-row:focus-visible {
 
 .ov-keys span {
   white-space: nowrap;
+}
+
+/* Each profile's progress in a section's tile: its name, a bar and its count. */
+.ov-profiles {
+  list-style: none;
+  margin: 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 6px;
+}
+
+.ov-profiles li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.ov-profile-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ov-profiles .ov-count {
+  min-width: 112px;
+  text-align: right;
+}
+
+.ov-in-use {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+
+.meter {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--neutral-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--scrollbar) 45%, transparent);
+  overflow: hidden;
+}
+
+.meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--success-text);
+}
+
+/* By category: a row per category, retail's kinds under its heading. */
+.ov-categories {
+  margin-top: 16px;
+}
+
+.ov-note {
+  margin-top: -6px;
+  color: var(--muted);
+}
+
+.ov-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-table th,
+.ov-table td {
+  height: 30px;
+  padding: 0 8px;
+  border-top: 1px solid var(--border);
+  text-align: left;
+  font-weight: 500;
+}
+
+.ov-table thead th {
+  height: 26px;
+  border-top: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.ov-table thead .ov-in-use {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.ov-table th:first-child {
+  width: 40%;
+  padding-left: 0;
+}
+
+.ov-table .ov-num {
+  width: 64px;
+  text-align: right;
+}
+
+.ov-group th,
+.ov-group td {
+  font-weight: 650;
+}
+
+.ov-member th {
+  padding-left: 16px;
+}
+
+.ov-category {
+  max-width: 100%;
+  padding: 2px 6px;
+  margin-left: -6px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--accent);
+  font-weight: 550;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ov-category:hover {
+  background: var(--accent-soft);
+}
+
+.ov-category:focus-visible {
+  outline: 2px solid var(--focus-ring);
+}
+
+.ov-progress {
+  min-width: 120px;
+}
+
+.ov-progress .meter {
+  display: inline-block;
+  width: calc(100% - 44px);
+  max-width: 120px;
+  vertical-align: middle;
+}
+
+.ov-progress .ov-count {
+  display: inline-block;
+  width: 36px;
+  margin-left: 8px;
+  text-align: right;
+  vertical-align: middle;
 }

@@ -38,6 +38,7 @@ const api: Api = {
   onLedger: (callback) => {
     ipcRenderer.on("ledger:update", (_event, siteId: string, record: SiteRecord) => callback(siteId, record));
   },
+  profileProgress: () => ipcRenderer.invoke("ledger:profiles"),
   getGmail: () => ipcRenderer.invoke("gmail:get"),
   saveGmailClient: (clientId, clientSecret) => ipcRenderer.invoke("gmail:save-client", clientId, clientSecret),
   connectGmail: () => ipcRenderer.invoke("gmail:connect"),

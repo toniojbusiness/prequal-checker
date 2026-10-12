@@ -3,7 +3,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, s
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { adapters, findAdapter, isAllowedUrl, sitePlatform } from "./adapters";
 import { followEmailedLink, LINK_OPENED } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
@@ -17,7 +17,8 @@ import { explore, parseSteps, type ExplorePage } from "./explore";
 import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { copyGmailClient, countMessagesFrom, gmailReader, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
 import { hiddenLane, type Lane } from "./lanes";
-import { isDone, SiteLedger } from "./ledger";
+import { isDone, lastRecordsIn, SiteLedger } from "./ledger";
+import { fixtureSites } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
 import { BLOCK_PAGE, NETWORK_BLOCKS } from "./walls";
 import { pageAddress, watchReplies } from "./siteReplies";
@@ -140,6 +141,19 @@ const profileName = (() => {
   const value = option("--profile");
   if (process.argv.includes("--profile") && (value === undefined || value.startsWith("--"))) throw new Error("--profile takes a profile's name");
   return value;
+})();
+
+/**
+ * `--fixture-sites <n>` (with --snapshot only): the sidebar lists n made-up sites (fixtureSites),
+ * with made-up outcomes for two profiles, in place of the real ones, to see it at scale.
+ */
+const fixture = (() => {
+  const value = option("--fixture-sites");
+  if (value === undefined) return null;
+  if (!process.argv.includes("--snapshot")) throw new Error("--fixture-sites is for --snapshot");
+  const count = Number(value);
+  if (!(Number.isInteger(count) && count > 0)) throw new Error(`--fixture-sites takes a number of sites, not "${value}"`);
+  return fixtureSites(count);
 })();
 
 /** Each site's last outcome, for the profile in use; test runs keep theirs apart. */
@@ -1298,6 +1312,7 @@ function registerIpc(): void {
   });
   ipcMain.handle("sites:list", (event) => {
     fromSidebar(event);
+    if (fixture) return fixture.sites;
     return adapters.map((a): SiteInfo => ({ id: a.id, name: a.name, kind: a.kind ?? "prequal", domain: domainOf(a.startUrl), category: siteCategory(a, domainOf(a.startUrl)) }));
   });
   ipcMain.handle("sites:run", async (event, siteId: string) => {
@@ -1372,9 +1387,16 @@ function registerIpc(): void {
   });
   ipcMain.handle("ledger:get", async (event) => {
     fromSidebar(event);
-    const stored = await loadProfile();
-    // A --test-email run's outcomes are kept for that address.
-    return stored ? ledger.records(testEmail ?? stored.email) : {};
+    return activeRecords();
+  });
+  ipcMain.handle("ledger:profiles", async (event): Promise<ProfileProgress[]> => {
+    fromSidebar(event);
+    const { active, profiles } = profilesView();
+    const mine = await activeRecords();
+    // A fixture's other profile is the first one not in use.
+    const other = profiles.find((p) => p.id !== active)?.id;
+    const theirs = (id: string) => (fixture ? (id === other ? fixture.other : { accounts: [], done: [] }) : progressOf(lastRecordsIn(profileStore(id).dir, trial)));
+    return profiles.map(({ id, name }) => ({ id, name, ...(id === active ? progressOf(mine) : theirs(id)) }));
   });
   ipcMain.handle("panel:get", (event): PanelStatus => {
     fromSidebar(event);
@@ -1444,6 +1466,19 @@ async function dumpSite(siteId: string): Promise<void> {
   console.log(`DUMP ${base}.json`);
   console.log(`DUMP ${base}.png`);
   cdp.detach();
+}
+
+/** The profile in use's ledger, as the sidebar shows it: a --test-email run's outcomes are kept for that address. */
+async function activeRecords(): Promise<Record<string, SiteRecord>> {
+  if (fixture) return fixture.records;
+  const stored = await loadProfile();
+  return stored ? ledger.records(testEmail ?? stored.email) : {};
+}
+
+/** A profile's progress from its ledger: the sites it has an account on, and those done without one. */
+function progressOf(records: Record<string, SiteRecord>): Pick<ProfileProgress, "accounts" | "done"> {
+  const entries = Object.entries(records);
+  return { accounts: entries.filter(([, r]) => r.account).map(([id]) => id), done: entries.filter(([, r]) => !r.account && r.done).map(([id]) => id) };
 }
 
 /** An address's registrable domain, near enough: "example.com" for www.example.com, "example.co.uk" for shop.example.co.uk. */
@@ -1694,8 +1729,150 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   // A sign-up's account made with another of the saved passwords, as the ledger has it.
   const signup = adapters.find((a) => a.kind === "signup")!;
   ui.send("ledger:update", signup.id, { state: "submitted", done: true, reason: "Sample account created", at: at(5), account: "created", password: "long-special" } satisfies SiteRecord);
-  await js(`document.getElementById("tab-signup").click(); document.querySelector(".sidebar").scrollTop = 0; document.getElementById("site-${signup.id}").scrollIntoView({ block: "center" })`);
+  await js(`(() => { document.getElementById("tab-signup").click(); const f = document.getElementById("site-filter"); f.value = ${JSON.stringify(signup.name)}; f.dispatchEvent(new Event("input")); document.getElementById("sites-card").scrollIntoView({ block: "start" }); })()`);
   await both("signup-password");
+  await js(`(() => { const f = document.getElementById("site-filter"); f.value = ""; f.dispatchEvent(new Event("input")); })()`);
+}
+
+/**
+ * `--snapshot <dir> --fixture-sites <n>`: the sidebar and overview with n made-up sites
+ * (fixtureSites) and two profiles, in every state the site list's scale changed, each in the
+ * Light and Dark themes at the narrowest window and a wide one; and how long the list takes to
+ * filter, switch and scroll, printed as TIMING and saved as timing.json. Nothing is run or saved
+ * outside the snapshot's own folder.
+ */
+async function snapshotScale(dir: string): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = <T = unknown>(code: string) => ui.executeJavaScript(code) as Promise<T>;
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
+  await mkdir(dir, { recursive: true });
+  // Two profiles whose initials read alike, as the captain's do; the first in use.
+  await saveProfile(SAMPLE_PROFILE);
+  const sample = profileId();
+  renameProfile(sample, "Sam Sample");
+  addProfile("Sam Sample Jr", false);
+  switchProfile(sample);
+  ui.reload();
+  await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
+  let firstRows = 0;
+  while (!(firstRows = await js<number>(`document.querySelector("#sites .site") ? performance.now() : 0`))) await sleep(10);
+  const { sites, records } = fixture!;
+  const signups = sites.filter((s) => s.kind === "signup");
+
+  const timing = await js<Record<string, unknown>>(`(async () => {
+    const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+    const timed = async (run) => { const t = performance.now(); run(); const ms = performance.now() - t; await frame(); return ms; };
+    const stats = (list) => { const sorted = [...list].sort((a, b) => a - b); return { average: +(list.reduce((a, b) => a + b, 0) / list.length).toFixed(2), p95: +sorted[Math.floor(sorted.length * 0.95)].toFixed(2), most: +sorted.at(-1).toFixed(2) }; };
+    const filter = document.getElementById("site-filter");
+    const type = (value) => timed(() => { filter.value = value; filter.dispatchEvent(new Event("input")); });
+    const tab = await timed(() => document.getElementById("tab-signup").click());
+    const keys = [];
+    for (const text of ["d", "de", "den", "dent", "denta", "dental", "denta", "dent", "den", "de", "d", ""]) keys.push(await type(text));
+    const select = document.getElementById("site-category");
+    const pick = (value) => timed(() => { select.value = value; select.dispatchEvent(new Event("change")); });
+    const category = [await pick("dental"), await pick("group:Retail"), await pick("all")];
+    const chips = [];
+    for (const chip of ["needs", "done", "not-run", "all"]) chips.push(await timed(() => document.querySelector('#chips [data-chip="' + chip + '"]').click()));
+    document.getElementById("sites-card").scrollIntoView({ block: "start" });
+    const scroller = document.getElementById("sites-scroll");
+    const frames = [];
+    let last = performance.now();
+    for (let i = 0; i < 150; i++) {
+      scroller.scrollTop = i < 75 ? i * 640 : (150 - i) * 640;
+      await frame();
+      const now = performance.now();
+      frames.push(now - last);
+      last = now;
+    }
+    scroller.scrollTop = 0;
+    await frame();
+    return { sites: document.querySelectorAll("#tab-signup .tab-count")[0].textContent, rowsMade: document.querySelectorAll("#sites > li").length, tabSwitchMs: +tab.toFixed(2), keystrokeMs: stats(keys), categoryMs: stats(category), chipMs: stats(chips), scrollFrameMs: stats(frames) };
+  })()`);
+  const report = { fixtureSites: sites.length, firstRowsAfterLoadMs: Math.round(firstRows), ...timing };
+  console.log(`TIMING ${JSON.stringify(report)}`);
+  await writeFile(path.join(dir, "timing.json"), `${JSON.stringify(report, null, 2)}\n`);
+
+  // What the other cards show at that scale: Gmail connected, a health check of every site, a YOLO run.
+  ui.send("gmail:status", { clientId: "123456789012-example.apps.googleusercontent.com", connected: true, account: "sam.sample@gmail.com", connecting: false });
+  const now = Date.now();
+  const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  const outcomes: Array<[HealthOutcome, string]> = [
+    ["changed", 'It filled up to its create button, and since the last check, "phone number" was added.'],
+    ["bot-check", "The site is asking for a CAPTCHA."],
+    ["unreached", "It couldn't find the Create account button."],
+    ["sms", "It asks for a code texted to a phone."],
+  ];
+  const checked = sites.map((s, i): HealthSite => {
+    const [outcome, reason] = i % 37 === 3 ? outcomes[i % 4]! : (["passed", "It reached its emailed-code step."] as const);
+    return { id: s.id, name: s.name, kind: s.kind, state: "checked", outcome, reason, startedAt: at(200 - i / 10), endedAt: at(199 - i / 10) };
+  });
+  ui.send("health:status", { check: { startedAt: at(240), endedAt: at(30), stopping: false, full: true, concurrency: 3, sites: checked }, lastFull: at(30), due: false } satisfies HealthView);
+  const yoloSites = signups.map((s, i): YoloSite => {
+    const state: YoloState = i < 400 ? (records[s.id]?.need ? "needs-user" : records[s.id]?.state === "failed" ? "failed" : "done") : i === 400 ? "running" : "queued";
+    return { id: s.id, name: s.name, state, reason: state === "done" ? "Sign-up sent." : records[s.id]?.reason ?? "", ...(i <= 400 ? { startedAt: at(400 - i) } : {}), ...(i < 400 ? { endedAt: at(399 - i) } : {}) };
+  });
+  ui.send("yolo:status", { kind: "signup", test: false, startedAt: at(420), stopping: false, sites: yoloSites } satisfies YoloRun);
+
+  const width = sidebar.getBounds().width;
+  const setFilter = (text: string) => js(`(() => { const f = document.getElementById("site-filter"); f.value = ${JSON.stringify(text)}; f.dispatchEvent(new Event("input")); })()`);
+  const choose = (id: string, value: string) => js(`(() => { const s = document.getElementById(${JSON.stringify(id)}); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event("change")); })()`);
+  const scrollTo = (selector: string) => js(`(() => { document.querySelector(".sidebar").scrollTop = 0; document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: "start" }); })()`);
+  /** The screen as `prepare` leaves it, Light and Dark, at 1000 and 1600 wide. */
+  const matrix = async (name: string, prepare: () => Promise<unknown>) => {
+    for (const theme of ["light", "dark"]) {
+      await js(`(() => { const t = document.getElementById("theme"); t.value = "${theme}"; t.dispatchEvent(new Event("change")); })()`);
+      for (const w of [1000, 1600]) {
+        sidebar.setSize(w, 900);
+        await sleep(150);
+        await prepare();
+        await sleep(400);
+        await writeFile(path.join(dir, `${name}-${theme}-${w}.png`), (await ui.capturePage()).toPNG());
+      }
+    }
+  };
+  const foldAll = (open: boolean, except = "") => js(`(() => {
+    for (let i = 0; i < 40; i++) {
+      const next = [...document.querySelectorAll('.site-group[aria-expanded="${open ? "false" : "true"}"]')].find((g) => !g.textContent.startsWith(${JSON.stringify(except)}) || !${JSON.stringify(except)});
+      if (!next) break;
+      next.click();
+    }
+  })()`);
+  const other = profilesView().profiles.find((p) => p.id !== sample)!.id;
+  await js(`document.getElementById("tab-signup").click()`);
+  await matrix("01-overview", () => js(`document.querySelector(".sidebar").scrollTop = 0; document.querySelector(".overview").scrollTop = 0`));
+  await matrix("02-overview-categories", () => js(`document.querySelector(".ov-categories").scrollIntoView({ block: "start" })`));
+  await matrix("03-signup-list", () => scrollTo("#sites-card"));
+  await choose("site-category", "dental");
+  await matrix("04-category-dental", () => scrollTo("#sites-card"));
+  await choose("site-category", "all");
+  await choose("site-accounts", `has:${other}`);
+  await js(`document.querySelector('#chips [data-chip="not-run"]').click()`);
+  await matrix("05-other-profile-has-account", () => scrollTo("#sites-card"));
+  await choose("site-accounts", "all");
+  await js(`document.querySelector('#chips [data-chip="all"]').click()`);
+  await setFilter("smile");
+  await matrix("06-search", () => scrollTo("#sites-card"));
+  await setFilter("");
+  await foldAll(false, "Dental");
+  await matrix("07-folded", () => scrollTo("#sites-card"));
+  await foldAll(true);
+  const waiting = signups[5]!;
+  ui.send("run:status", { siteId: waiting.id, state: "needs-user", message: "It needs the code the site emailed you, and Gmail isn't connected. Type it in the panel, then click Continue." } satisfies RunStatus);
+  setPanel({ siteId: waiting.id, open: true });
+  await matrix("08-run-waiting", () => scrollTo("#sites-card"));
+  ui.send("run:status", { siteId: waiting.id, state: "stopped", message: "Stopped." } satisfies RunStatus);
+  setPanel({ siteId: waiting.id, open: false });
+  await matrix("09-yolo-1500", () => js(`document.getElementById("yolo-details").open = true; document.querySelector(".sidebar").scrollTop = 0; document.getElementById("yolo-card").scrollIntoView({ block: "start" })`));
+  await js(`document.getElementById("yolo-details").open = false`);
+  await matrix("10-needs-you", () => scrollTo("#needs-card"));
+  await matrix("11-health-1500", () => scrollTo("#health-card"));
+  await js(`document.getElementById("profile-edit").click()`);
+  await matrix("12-profile-editor", () => js(`document.querySelector(".sidebar").scrollTop = 0`));
+  await js(`document.querySelector(".profile-form .secondary").click(); document.getElementById("tab-prequal").click()`);
+  await matrix("13-prequal-list", () => scrollTo("#sites-card"));
+  sidebar.setSize(width, 900);
+  console.log(`SNAPSHOTS ${dir}`);
 }
 
 /**
@@ -1894,7 +2071,8 @@ app.whenReady().then(async () => {
   createWindow();
   const snapshotIndex = process.argv.indexOf("--snapshot");
   if (snapshotIndex !== -1) {
-    await snapshotUi(process.argv[snapshotIndex + 1] ?? path.join(app.getPath("temp"), "prequal-snapshots"));
+    const dir = process.argv[snapshotIndex + 1] ?? path.join(app.getPath("temp"), "prequal-snapshots");
+    await (fixture ? snapshotScale(dir) : snapshotUi(dir));
     app.quit();
     return;
   }

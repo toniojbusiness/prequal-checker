@@ -14,6 +14,8 @@ interface Options {
   why(): string;
   /** The profile in use changed: everything shown of the last one is dropped and this one's loaded. */
   switched(view: ProfilesView): Promise<void>;
+  /** The profiles changed (one added, renamed or deleted, or another in use), after `switched`. */
+  changed(view: ProfilesView): Promise<void>;
   log(message: string, failed?: boolean): void;
 }
 
@@ -51,6 +53,7 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
       view = { active: next.active, profiles: next.profiles };
       asking = null;
       if (switched) await opts.switched(view);
+      await opts.changed(view);
       opts.log(done(before));
       if (next.notice) opts.log(next.notice, true);
       render();

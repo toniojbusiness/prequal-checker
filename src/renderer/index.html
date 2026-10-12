@@ -20,7 +20,7 @@
 
       <section class="card" id="profile-card">
         <div class="card-head">
-          <h2>Profile</h2>
+          <h2 id="profile-title">Profile</h2>
           <button class="pill parked questions-badge" id="profile-questions" type="button" hidden></button>
           <button class="link" id="profile-edit" type="button">Edit</button>
         </div>
@@ -74,7 +74,6 @@
           <h2>Sites</h2>
           <p class="keys" id="keys" aria-hidden="true"></p>
         </div>
-        <!-- Stays at the top of the sidebar as the list scrolls under it. -->
         <div class="sites-bar">
           <div class="tabs" role="tablist" aria-label="Kind of site">
             <button class="tab" id="tab-prequal" type="button" role="tab" aria-selected="true" aria-controls="sites">Prequalification</button>
@@ -85,6 +84,11 @@
             <button class="secondary yolo" id="yolo" type="button">YOLO</button>
           </div>
           <div class="chips" id="chips" role="group" aria-label="Show sites"></div>
+          <div class="facets">
+            <select class="facet" id="site-category" aria-label="Category"></select>
+            <select class="facet" id="site-accounts" aria-label="Profiles" hidden></select>
+          </div>
+          <p class="site-legend" id="site-legend" hidden></p>
         </div>
         <p class="sites-note" id="sites-note" hidden>Add your profile to run sites.</p>
         <div class="banner confirm" id="yolo-confirm" hidden>
@@ -107,7 +111,10 @@
             <button class="primary" id="yolo-go" type="button">Start</button>
           </div>
         </div>
-        <ul id="sites" class="sites" role="tabpanel" aria-label="Sites"></ul>
+        <!-- Its own scroll, so the cards below stay in reach however many sites there are (virtualList.ts). -->
+        <div class="sites-scroll" id="sites-scroll">
+          <ul id="sites" class="sites" role="tabpanel" aria-label="Sites"></ul>
+        </div>
         <p class="sites-empty" id="sites-empty" hidden></p>
       </section>
 

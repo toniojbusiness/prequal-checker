@@ -1,0 +1,90 @@
+// The preload of the site list's e2e test (siteList.e2e.ts): the sidebar's api, answered from
+// fixtureSites rather than the main process, for two profiles. `window.testHooks` lets the test
+// send what main would (a run's status) and see what the sidebar asked for (the sites it ran).
+import { contextBridge } from "electron";
+import { fixtureSites } from "../src/main/fixtureSites";
+import type { Api, ProfileView } from "../src/shared/types";
+
+const count = Number(process.argv.find((a) => a.startsWith("--fixture-sites="))?.split("=")[1] ?? 1500);
+const { sites, records, other } = fixtureSites(count);
+const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+const on = (channel: string) => (callback: (...args: never[]) => void) => {
+  listeners.set(channel, [...(listeners.get(channel) ?? []), callback as (...args: unknown[]) => void]);
+};
+const ran: string[] = [];
+
+const profile = {
+  firstName: "Sam", middleName: "", lastName: "Sample", nameSuffix: "", dateOfBirth: "1990-01-01", email: "sam@example.com", username: "",
+  phone: "5555550100", phoneType: "mobile", addressLine1: "1 Example Street", addressLine2: "", city: "Springfield", state: "IL", zip: "00000",
+  annualIncome: 50000, netAnnualIncome: null, incomePeriod: "annual", netIncomePeriod: "annual", benefitIncome: "no", monthlyHousingPayment: 1000,
+  housingStatus: "rent", employmentStatus: "employed", occupation: "Teacher", employmentLength: "", education: "", bankAccounts: "checking",
+  cashAdvance: "no", usCitizen: "yes", otherCitizenship: "no", preferredLanguage: "english", namePrefix: "", gender: "", monthlyExpenses: null,
+  jobCategory: "", employerName: "", employerPhone: "", student: "", creditRepair: "", cardPreference: "", balanceTransfer: "", loanAmount: null,
+  loanPurpose: "", vehicle: "", politicallyExposed: "", securityQuestion: "", agreeToTerms: "yes", contactConsent: "", savedAnswers: [], siteQuestions: [],
+  ssnLast4: "0000", hasAccountPassword: true, hasAccountPasswordNoSpecial: false, hasAccountPasswordLong: false, hasAccountPasswordLongSpecial: false, hasSecurityAnswer: false,
+} as unknown as ProfileView;
+
+const profiles = { active: "a", profiles: [{ id: "a", name: "Sam Sample" }, { id: "b", name: "Sam Sample Jr" }] };
+const none = () => {};
+
+const api: Api = {
+  getProfiles: async () => profiles,
+  switchProfile: async () => profiles,
+  addProfile: async () => profiles,
+  renameProfile: async () => profiles,
+  deleteProfile: async () => profiles,
+  getProfile: async () => profile,
+  saveProfile: async () => profile,
+  revealSecret: async () => "",
+  onProfile: on("profile"),
+  listSites: async () => sites,
+  runSite: async (id) => {
+    ran.push(id);
+  },
+  currentRun: async () => null,
+  resume: none,
+  skip: none,
+  reload: none,
+  cancel: none,
+  onStatus: on("status"),
+  planYolo: async (kind) => ({ kind, count: 0, done: 0, test: true }),
+  startYolo: async () => {},
+  resumeYolo: async () => {},
+  planPass: async (kind) => ({ kind, count: 0, done: 0, test: true }),
+  startPass: async () => {},
+  stopYolo: none,
+  endYoloWait: none,
+  lastYoloRuns: async () => [],
+  onYolo: on("yolo"),
+  siteLedger: async () => records,
+  onLedger: on("ledger"),
+  profileProgress: async () => [
+    { id: "a", name: "Sam Sample", accounts: Object.keys(records).filter((id) => records[id]!.account), done: [] },
+    { id: "b", name: "Sam Sample Jr", ...other },
+  ],
+  getGmail: async () => ({ clientId: "", connected: false, account: null, connecting: false }),
+  saveGmailClient: async () => ({ clientId: "", connected: false, account: null, connecting: false }),
+  connectGmail: async () => ({ clientId: "", connected: false, account: null, connecting: false }),
+  cancelGmailConnect: none,
+  disconnectGmail: async () => ({ clientId: "", connected: false, account: null, connecting: false }),
+  onGmail: on("gmail"),
+  panel: async () => ({ siteId: null, open: false }),
+  onPanel: on("panel"),
+  openPanel: none,
+  closePanel: none,
+  setPanelTop: none,
+  onFind: on("find"),
+  getHealth: async () => ({ check: null, lastFull: null, due: false }),
+  planHealth: async () => ({ count: 0, concurrency: 3, minutes: 0 }),
+  startHealth: async () => {},
+  stopHealth: none,
+  onHealth: on("health"),
+  getTheme: async () => "light",
+  setTheme: async () => {},
+};
+
+contextBridge.exposeInMainWorld("api", api);
+contextBridge.exposeInMainWorld("testHooks", {
+  emit: (channel: string, ...args: unknown[]) => listeners.get(channel)?.forEach((callback) => callback(...args)),
+  ran: () => [...ran],
+});
