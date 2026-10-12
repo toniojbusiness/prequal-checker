@@ -2100,6 +2100,10 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       return "unrecognized-page";
     }
     if (!advance) {
+      // A pop-up that opened as the page was filled hides the form's button (Star Furniture's
+      // "Register to win", seconds after a page used before its load event): closed, and the
+      // page read again.
+      if (await closeCover(ctx, form, [rules.next, rules.submit])) continue;
       // A dialog of the site's own, outside the form, can say the account exists and cover the
       // form's button (Michaels' "We found an existing account", opened as its phone is typed).
       if (rules.signUp && saysAccountExists((await scanPage(ctx.cdp)).text, EXISTING_ACCOUNT_REPLY)) {

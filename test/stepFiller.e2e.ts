@@ -1436,6 +1436,16 @@ app.whenReady().then(async () => {
     }
   }
 
+  await check("closes an email offer that opens as the form is filled, over its create button, then creates the account (Star Furniture)", async () => {
+    const offer = `<div class="modal-popup" role="dialog" aria-modal="true" style="position:fixed;inset:0;background:#fff"><button aria-label="Close" onclick="this.parentElement.remove()">X</button><p>Register to win a $1,000 gift certificate</p><input type="email" placeholder="Email"><button>Register to Win</button></div>`;
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace("</form>", `</form><script>terms.addEventListener("change", () => setTimeout(() => document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(offer)}), 50), { once: true });</script>`)));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.created"), 1);
+  });
+
   await check("hands a sign-up's required question to the user, then creates the account", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
       '<button id="create">',
