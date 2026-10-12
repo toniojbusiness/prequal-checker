@@ -24,6 +24,8 @@ test("every command-line run and every launch a script drives runs in the backgr
     ["--count-emails", "x"],
     ["--explore", "https://example.com"],
     ["--dump-site", "x"],
+    ["--skip-site", "x", "--reason", "y"],
+    ["--unskip-site", "x"],
     ["--test-mode", "--remote-debugging-port=9333"],
     ["--remote-debugging-port", "9333"],
   ]) assert.equal(inBackground([...app, ...args], {}), true, args.join(" "));
