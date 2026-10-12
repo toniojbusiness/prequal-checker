@@ -426,6 +426,24 @@ export const QUESTIONS: Question[] = [
     answer: (p) => (p.petSex ? choice(p.petSex === "male" ? /^(male|boy)/i : /^(female|girl)/i) : null),
   },
   {
+    id: "petNeutered",
+    ask: [/\b(spayed|neutered)\b/, /\bfixed\b.{0,20}\b(pet|dog|cat)\b/],
+    controls: CHOICE,
+    answer: (p) => (p.petNeutered ? yesNo(p.petNeutered) : null),
+  },
+  {
+    id: "petSize",
+    ask: [/\bpet'?s size\b/, /\bhow big is (your pet|he|she)\b/, /\b(dog|pet) size\b/],
+    controls: CHOICE,
+    answer: (p) => (p.petSize ? choice(new RegExp(`^${p.petSize}`, "i")) : null),
+  },
+  {
+    id: "petConditions",
+    ask: [/\b(pet|dog|cat)\b.{0,40}\bpre-?existing\b/, /\bpre-?existing\b.{0,40}\b(pet|dog|cat)\b/, /\b(health|medical) (issues|conditions)\b.{0,30}\b(pet|dog|cat)\b/],
+    controls: CHOICE,
+    answer: (p) => (p.petConditions ? yesNo(p.petConditions) : null),
+  },
+  {
     id: "homeType",
     ask: [/\b(home|property|dwelling) type\b/, /\btype of (home|property|dwelling)\b/],
     controls: CHOICE,
@@ -460,6 +478,12 @@ export const QUESTIONS: Question[] = [
     ask: [/\bweight\b/, /\bhow much do you weigh\b/],
     controls: TEXT,
     answer: (p) => (p.weightPounds === null ? null : text(String(p.weightPounds))),
+  },
+  {
+    id: "healthConditions",
+    ask: [/\b(do|have) you (have|had|been diagnosed with) (any )?(medical|health|pre-?existing) conditions?\b/, /\bany (medical|health) conditions?\b/],
+    controls: CHOICE,
+    answer: (p) => (p.healthConditions ? yesNo(p.healthConditions) : null),
   },
   {
     id: "tobaccoUse",

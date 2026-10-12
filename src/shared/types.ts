@@ -23,6 +23,7 @@ export type MaritalStatus = "" | "single" | "married" | "divorced" | "widowed" |
 export type VehicleUse = "" | "commute" | "pleasure" | "business";
 export type PetSpecies = "" | "dog" | "cat";
 export type PetSex = "" | "male" | "female";
+export type PetSize = "" | "small" | "medium" | "large";
 export type HomeType = "" | "house" | "townhouse" | "condo" | "apartment" | "mobile";
 /** Whether the user has a vehicle, and how it's paid for (OneMain secures loans with one). */
 export type Vehicle = "" | "paid-off" | "loan" | "leasing" | "none";
@@ -222,6 +223,11 @@ export interface Profile {
   /** In whole years. */
   petAge: number | null;
   petSex: PetSex;
+  /** Spayed or neutered. */
+  petNeutered: "" | YesNo;
+  petSize: PetSize;
+  /** "Any pre-existing conditions?" for the pet. */
+  petConditions: "" | YesNo;
   homeType: HomeType;
   homeYearBuilt: number | null;
   homeSquareFeet: number | null;
@@ -229,6 +235,8 @@ export interface Profile {
   heightInches: number | null;
   weightPounds: number | null;
   tobaccoUse: "" | YesNo;
+  /** "Any medical conditions?" on life and health quotes. */
+  healthConditions: "" | YesNo;
   /** Answers given on sites to questions with no field above, reused on later runs. */
   savedAnswers: SavedAnswer[];
   /** Questions sites asked that nothing above answers, with the user's answers (SiteQuestionEntry). */

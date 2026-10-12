@@ -25,6 +25,7 @@ const profile = {
   vehicleYear: null, vehicleMake: "", vehicleModel: "", vehicleVin: "", vehicleAnnualMiles: null, vehicleUse: "",
   petName: "", petSpecies: "", petBreed: "", petAge: null, petSex: "", homeType: "", homeYearBuilt: null, homeSquareFeet: null,
   heightFeet: null, heightInches: null, weightPounds: null, tobaccoUse: "",
+  petNeutered: "", petSize: "", petConditions: "", healthConditions: "",
   savedAnswers: [], siteQuestions: [],
   ssnLast4: "0000", hasAccountPassword: true, hasAccountPasswordNoSpecial: false, hasAccountPasswordLong: false, hasAccountPasswordLongSpecial: false, hasSecurityAnswer: false, hasDriversLicenseNumber: false,
 } as unknown as ProfileView;

@@ -4,7 +4,7 @@ import path from "node:path";
 import {
   answerKey, JOB_CATEGORIES,
   type BankAccounts, type CardPreference, type Education, type EmploymentLength, type EmploymentStatus, type HousingStatus, type Language,
-  type Gender, type HomeType, type IncomePeriod, type LoanPurpose, type MaritalStatus, type NamePrefix, type NameSuffix, type PetSex, type PetSpecies, type PhoneType, type Profile, type ProfileInput, type ProfileView, type SavedAnswer, type Vehicle, type VehicleUse, type YesNo,
+  type Gender, type HomeType, type IncomePeriod, type LoanPurpose, type MaritalStatus, type NamePrefix, type NameSuffix, type PetSex, type PetSize, type PetSpecies, type PhoneType, type Profile, type ProfileInput, type ProfileView, type SavedAnswer, type Vehicle, type VehicleUse, type YesNo,
 } from "../shared/types";
 import { addAsked, applySiteAnswers, cleanSiteQuestions, findSiteQuestion, type AskedQuestion } from "./adapters/siteAnswers";
 import { profileDir, profileVault } from "./profiles";
@@ -29,6 +29,7 @@ const MARITAL_STATUSES: MaritalStatus[] = ["", "single", "married", "divorced", 
 const VEHICLE_USES: VehicleUse[] = ["", "commute", "pleasure", "business"];
 const PET_SPECIES: PetSpecies[] = ["", "dog", "cat"];
 const PET_SEXES: PetSex[] = ["", "male", "female"];
+const PET_SIZES: PetSize[] = ["", "small", "medium", "large"];
 const HOME_TYPES: HomeType[] = ["", "house", "townhouse", "condo", "apartment", "mobile"];
 
 /** The profile in use's values (see profiles.ts), encrypted. */
@@ -233,6 +234,9 @@ export function validateProfile(p: Partial<Profile>): Profile {
     petBreed: str(p.petBreed),
     petAge: optNum(p.petAge),
     petSex: (p.petSex ?? "") as PetSex,
+    petNeutered: (p.petNeutered ?? "") as "" | YesNo,
+    petSize: (p.petSize ?? "") as PetSize,
+    petConditions: (p.petConditions ?? "") as "" | YesNo,
     homeType: (p.homeType ?? "") as HomeType,
     homeYearBuilt: optNum(p.homeYearBuilt),
     homeSquareFeet: optNum(p.homeSquareFeet),
@@ -240,6 +244,7 @@ export function validateProfile(p: Partial<Profile>): Profile {
     heightInches: optNum(p.heightInches),
     weightPounds: optNum(p.weightPounds),
     tobaccoUse: (p.tobaccoUse ?? "") as "" | YesNo,
+    healthConditions: (p.healthConditions ?? "") as "" | YesNo,
     savedAnswers: Array.isArray(p.savedAnswers)
       ? p.savedAnswers.filter((s): s is SavedAnswer => typeof s?.question === "string" && typeof s?.answer === "string" && s.question !== "" && s.answer !== "")
       : [],
@@ -315,6 +320,10 @@ export function validateProfile(p: Partial<Profile>): Profile {
   if (!HOME_TYPES.includes(clean.homeType)) errors.push("home type is invalid");
   if (clean.homeYearBuilt !== null && !(Number.isFinite(clean.homeYearBuilt) && clean.homeYearBuilt >= 1700 && clean.homeYearBuilt <= 2100)) errors.push("year built must be a 4-digit year");
   if (!["", ...YES_NO].includes(clean.tobaccoUse)) errors.push("answer about tobacco is invalid");
+  if (!PET_SIZES.includes(clean.petSize)) errors.push("pet size is invalid");
+  for (const [key, name] of [["petNeutered", "spayed or neutered"], ["petConditions", "the pet's conditions"], ["healthConditions", "medical conditions"]] as const) {
+    if (!["", ...YES_NO].includes(clean[key])) errors.push(`answer about ${name} is invalid`);
+  }
   for (const [key, name] of [["vehicleAnnualMiles", "yearly miles"], ["petAge", "pet's age"], ["homeSquareFeet", "square feet"], ["heightFeet", "height (feet)"], ["heightInches", "height (inches)"], ["weightPounds", "weight"]] as const) {
     const v = clean[key];
     if (v !== null && (!Number.isFinite(v) || v < 0)) errors.push(`${name} must be a positive number`);

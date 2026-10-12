@@ -60,6 +60,7 @@ export const testProfile: Profile = {
   vehicleYear: null, vehicleMake: "", vehicleModel: "", vehicleVin: "", vehicleAnnualMiles: null, vehicleUse: "",
   petName: "", petSpecies: "", petBreed: "", petAge: null, petSex: "", homeType: "", homeYearBuilt: null, homeSquareFeet: null,
   heightFeet: null, heightInches: null, weightPounds: null, tobaccoUse: "",
+  petNeutered: "", petSize: "", petConditions: "", healthConditions: "",
   savedAnswers: [],
   siteQuestions: [],
   siteQuestionsListed: 0,

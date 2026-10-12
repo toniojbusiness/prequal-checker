@@ -245,6 +245,9 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
       { key: "petBreed", label: "Breed", placeholder: "e.g. Labrador Retriever" },
       { key: "petAge", label: "Age (years)", type: "number" },
       { key: "petSex", label: "Sex", options: [["", "Not set"], ["male", "Male"], ["female", "Female"]] },
+      { key: "petNeutered", label: "Spayed or neutered?", options: MAYBE_YES_NO },
+      { key: "petSize", label: "Size", options: [["", "Not set"], ["small", "Small"], ["medium", "Medium"], ["large", "Large"]] },
+      { key: "petConditions", label: "Pre-existing conditions?", options: MAYBE_YES_NO },
     ],
   },
   {
@@ -266,6 +269,7 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
       { key: "heightInches", label: "Height (inches)", type: "number" },
       { key: "weightPounds", label: "Weight (pounds)", type: "number" },
       { key: "tobaccoUse", label: "Use tobacco or nicotine?", options: MAYBE_YES_NO },
+      { key: "healthConditions", label: "Any medical conditions?", options: MAYBE_YES_NO },
     ],
   },
   {
