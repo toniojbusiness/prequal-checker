@@ -9,6 +9,6 @@ import { bigcommerceSignup } from "./families/bigcommerce";
  * terms: Create Account says "Please agree to all terms and conditions before continuing" without it.
  */
 export default bigcommerceSignup("petfoodexpress-signup", "Pet Food Express", "petfood.express", "https://www.petfood.express/login.php?action=create_account", [
-  { id: "termsAgreement", ask: [/^by joining pet food express rewards, you agree to our terms\b/], controls: ["checkbox"], answer: () => check() },
+  { id: "termsAgreement", ask: [/by joining pet food express rewards\b/], controls: ["checkbox"], answer: () => check() },
   { id: "deliveryPreference", ask: [/delivery preference/], controls: ["radio"], answer: () => choice(/^no signature required$/i) },
 ]);

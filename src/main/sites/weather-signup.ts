@@ -3,12 +3,13 @@ import type { SignupAdapter } from "../adapters/types";
 
 /**
  * The Weather Channel's own site (weather.com): first name, email, password twice and email-list
- * boxes, unticked; "Sign up for free" makes it.
+ * boxes, unticked; "Sign up for free" makes the account. Weather Underground signs in with the
+ * same account (one LoginRadius site: its sign-up turns an email made here down as not unique).
  */
 export default {
   kind: "signup",
   id: "weather-signup",
-  name: "The Weather Channel",
+  name: "The Weather Channel and Weather Underground",
   startUrl: "https://weather.com/signup",
   allowedDomains: ["weather.com"],
   async fill(ctx) {
