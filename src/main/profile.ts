@@ -51,9 +51,26 @@ export function toView(profile: Profile): ProfileView {
   };
 }
 
-export async function saveProfile(input: ProfileInput): Promise<Profile> {
+/** The last of the profile's updates, which the next waits for. */
+let updating: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs the profile's updates (read, change, write) one at a time: runs going on at once (a YOLO
+ * run of several sites) can each save to it, and none may write over what another just saved.
+ */
+function oneAtATime<T>(update: () => Promise<T>): Promise<T> {
+  const next = updating.then(update, update);
+  updating = next.catch(() => undefined);
+  return next;
+}
+
+export function saveProfile(input: ProfileInput): Promise<Profile> {
   // Read and written in the same profile's folder, whatever happens meanwhile.
   const file = profilePath();
+  return oneAtATime(() => saveTo(file, input));
+}
+
+async function saveTo(file: string, input: ProfileInput): Promise<Profile> {
   const existing = await loadProfile(file);
   const ssn = input.ssn.replace(/\D/g, "") || existing?.ssn || "";
   const accountPassword = input.accountPassword || existing?.accountPassword || "";
@@ -76,46 +93,52 @@ async function writeProfile(profile: Profile, file: string): Promise<void> {
 }
 
 /** Remembers the user's answer to a site question the profile has no field for. */
-export async function rememberAnswer(question: string, answer: string): Promise<void> {
+export function rememberAnswer(question: string, answer: string): Promise<void> {
   const file = profilePath();
-  const stored = await loadProfile(file);
-  if (!stored) return;
-  const profile = validateProfile(stored);
-  const key = answerKey(question);
-  if (!key || !answer.trim()) return;
-  profile.savedAnswers = [...profile.savedAnswers.filter((s) => s.question !== key), { question: key, answer: answer.trim() }];
-  await writeProfile(profile, file);
+  return oneAtATime(async () => {
+    const stored = await loadProfile(file);
+    if (!stored) return;
+    const profile = validateProfile(stored);
+    const key = answerKey(question);
+    if (!key || !answer.trim()) return;
+    profile.savedAnswers = [...profile.savedAnswers.filter((s) => s.question !== key), { question: key, answer: answer.trim() }];
+    await writeProfile(profile, file);
+  });
 }
 
 /**
  * Adds questions a site asked that the profile couldn't answer, or saved answers it turned down,
  * to the profile's site questions. Returns the saved profile, or null without one.
  */
-export async function recordSiteQuestions(site: string, siteName: string, asked: AskedQuestion[]): Promise<Profile | null> {
+export function recordSiteQuestions(site: string, siteName: string, asked: AskedQuestion[]): Promise<Profile | null> {
   const file = profilePath();
-  const stored = await loadProfile(file);
-  if (!stored || !asked.length) return null;
-  const profile = validateProfile(stored);
-  profile.siteQuestions = addAsked(profile.siteQuestions, site, siteName, asked, new Date().toISOString());
-  await writeProfile(profile, file);
-  return profile;
+  return oneAtATime(async () => {
+    const stored = await loadProfile(file);
+    if (!stored || !asked.length) return null;
+    const profile = validateProfile(stored);
+    profile.siteQuestions = addAsked(profile.siteQuestions, site, siteName, asked, new Date().toISOString());
+    await writeProfile(profile, file);
+    return profile;
+  });
 }
 
 /**
  * Answers a site's question from the option the user picked on the site itself, during a
  * hand-off, where it is one of the site questions. Returns the saved profile, or null if unchanged.
  */
-export async function answerSiteQuestion(site: string, question: string, answer: string): Promise<Profile | null> {
+export function answerSiteQuestion(site: string, question: string, answer: string): Promise<Profile | null> {
   const file = profilePath();
-  const stored = await loadProfile(file);
-  if (!stored || !answer.trim()) return null;
-  const profile = validateProfile(stored);
-  const entry = findSiteQuestion(profile.siteQuestions.filter((e) => e.site === site), question, "choice");
-  if (!entry) return null;
-  entry.answer = answer.trim();
-  delete entry.rejected;
-  await writeProfile(profile, file);
-  return profile;
+  return oneAtATime(async () => {
+    const stored = await loadProfile(file);
+    if (!stored || !answer.trim()) return null;
+    const profile = validateProfile(stored);
+    const entry = findSiteQuestion(profile.siteQuestions.filter((e) => e.site === site), question, "choice");
+    if (!entry) return null;
+    entry.answer = answer.trim();
+    delete entry.rejected;
+    await writeProfile(profile, file);
+    return profile;
+  });
 }
 
 /**

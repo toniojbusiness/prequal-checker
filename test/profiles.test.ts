@@ -10,7 +10,7 @@ import { afterEach, test } from "node:test";
 import type { ProfileInput } from "../src/shared/types";
 import { copyGmailClient, gmailStatus, saveGmailClient } from "../src/main/gmail/gmail";
 import { SiteLedger } from "../src/main/ledger";
-import { loadProfile, recordSiteQuestions, saveProfile } from "../src/main/profile";
+import { loadProfile, recordSiteQuestions, rememberAnswer, saveProfile } from "../src/main/profile";
 import { addProfile, BACKUP, cleanName, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilesView, renameProfile, switchProfile, type Vault } from "../src/main/profiles";
 import { testProfile } from "./profile";
 
@@ -317,4 +317,19 @@ test("--isolated copies the profiles and their list, never their Gmail, ledgers 
   openProfiles(to, vault, testProfile.firstName);
   assert.equal(profilesView().profiles.length, 2);
   assert.ok(existsSync(path.join(profileDir(), "profile.bin")));
+});
+
+test("runs going on at once (a YOLO run of several sites) each save their site's questions and answers, none lost", async () => {
+  const root = newRoot();
+  openProfiles(root, vault);
+  await saveProfile(input({ firstName: "Ann" }));
+  const sites = ["a-signup", "b-signup", "c-signup", "d-signup"];
+  await Promise.all([
+    ...sites.map((site) => recordSiteQuestions(site, site, [{ question: "Select Home Park", control: "choice", options: ["Cedar Point"] }])),
+    rememberAnswer("Favorite color", "Teal"),
+  ]);
+  const saved = (await loadProfile())!;
+  assert.deepEqual(saved.siteQuestions.map((q) => q.site).filter((site) => sites.includes(site)).sort(), sites);
+  assert.deepEqual(saved.savedAnswers.map((a) => a.answer), ["Teal"]);
+  assert.equal(saved.firstName, "Ann");
 });
