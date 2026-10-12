@@ -8,8 +8,11 @@ const FORM = 'form:has(input[name="registerPasswordConfirmation"])';
 /** The create form's email box, which the page empties once the account is made. */
 const EMAIL_BOX_EMPTY = `(() => { const box = document.querySelector('${FORM} input[name="email"]'); return !!box && box.value === ""; })()`;
 
-/** The page's own wording for an email that already has an account. */
-const EXISTING_ACCOUNT = /\balready (exists|registered|in use)\b|\balready have an account\b/i;
+/**
+ * The page's own wording for an email that already has an account, including one still waiting
+ * for its activation link ("Hit the brakes! Your account hasn't been verified.").
+ */
+const EXISTING_ACCOUNT = /\balready (exists|registered|in use)\b|\balready have an account\b|\byour account hasn['’]t been verified\b/i;
 
 /**
  * Trek's SAP Commerce store (one Trek account for trekbikes.com and Electra): its login page holds
