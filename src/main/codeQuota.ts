@@ -41,9 +41,12 @@ const HOUR = 60 * MINUTE;
  * then none (2026-10-11: two addresses, 5 each within 8 minutes, then nothing for the next 6
  * stores); an address was sent codes again 1 h 50 min later, and 5 stores an address every 65
  * minutes then went through; an address asked again every few hours was never sent another.
+ * Paced at 4: on 2026-10-12, two batches of 5 stores for one address (each a code within two
+ * minutes) had the 5th code typed and answered with Shopify's "Page temporarily unavailable",
+ * its account not made, and both went through as the first of the next window.
  */
 export const KNOWN_LIMITS: Record<string, Omit<CodeLimit, "source">> = {
-  shopify: { codes: 5, windowMs: 65 * MINUTE, pauseMs: 3 * HOUR },
+  shopify: { codes: 4, windowMs: 65 * MINUTE, pauseMs: 3 * HOUR },
 };
 
 /** After a code that never came, where no limit is known: the platform is left this long. */

@@ -16,24 +16,24 @@ const acme: Platform = { id: "acme", name: "Acme", shared: true };
 const shopifyLimit = { ...KNOWN_LIMITS.shopify!, source: "known" as const };
 const asked = (minutes: number, result: CodeRequest["result"] = "received", site = "store-signup"): CodeRequest => ({ at: T0 + minutes * MIN, site, result });
 
-test("Shopify sends an address 5 codes per 65 minutes: the 6th waits until the 1st leaves the window", () => {
-  const five = [0, 1, 2, 3, 4].map((m) => asked(m));
-  assert.deepEqual(quotaState(shopify, five.slice(0, 4), shopifyLimit, T0 + 5 * MIN), { open: true });
-  const state = quotaState(shopify, five, shopifyLimit, T0 + 5 * MIN);
+test("Shopify is paced at 4 codes an address per 65 minutes: the 5th waits until the 1st leaves the window", () => {
+  const four = [0, 1, 2, 3].map((m) => asked(m));
+  assert.deepEqual(quotaState(shopify, four.slice(0, 3), shopifyLimit, T0 + 5 * MIN), { open: true });
+  const state = quotaState(shopify, four, shopifyLimit, T0 + 5 * MIN);
   assert.equal(state.open, false);
   assert.equal(!state.open && state.until, T0 + 65 * MIN);
-  assert.match(!state.open ? state.reason : "", /^Shopify sends one address about 5 codes per 65 min, and this one has had 5, so its sites wait until /);
-  assert.deepEqual(quotaState(shopify, five, shopifyLimit, T0 + 65 * MIN), { open: true }, "open once the first code is 65 minutes old");
+  assert.match(!state.open ? state.reason : "", /^Shopify sends one address about 4 codes per 65 min, and this one has had 4, so its sites wait until /);
+  assert.deepEqual(quotaState(shopify, four, shopifyLimit, T0 + 65 * MIN), { open: true }, "open once the first code is 65 minutes old");
 });
 
 test("codes being asked for count against the limit before their results are in", () => {
-  const three = [0, 1, 2].map((m) => asked(m, "unknown"));
-  assert.equal(quotaState(shopify, three, shopifyLimit, T0 + 3 * MIN, 1).open, true);
-  assert.equal(quotaState(shopify, three, shopifyLimit, T0 + 3 * MIN, 2).open, false);
+  const two = [0, 1].map((m) => asked(m, "unknown"));
+  assert.equal(quotaState(shopify, two, shopifyLimit, T0 + 3 * MIN, 1).open, true);
+  assert.equal(quotaState(shopify, two, shopifyLimit, T0 + 3 * MIN, 2).open, false);
 });
 
 test("a code that never came closes the platform for its pause, doubling with each further refusal", () => {
-  const once = [asked(-4), asked(-3), asked(-2), asked(-1), asked(0), asked(1, "missing")];
+  const once = [asked(-3), asked(-2), asked(-1), asked(0), asked(1, "missing")];
   const state = quotaState(shopify, once, shopifyLimit, T0 + 2 * MIN);
   assert.equal(!state.open && state.until, T0 + 1 * MIN + 3 * HOUR);
   assert.match(!state.open ? state.reason : "", /^Shopify stopped sending this address codes at .*, so its sites wait until /);
@@ -94,7 +94,7 @@ test("the record keeps each address apart, hashed, and learns and applies a plat
     // Shopify's known limit is never replaced by a learned one.
     for (const m of [0, 1, 2]) quotas.record(shopify, "a@example.com", asked(m));
     assert.equal(quotas.record(shopify, "a@example.com", asked(3, "missing")), undefined);
-    assert.equal(quotas.limit(shopify)?.codes, 5);
+    assert.equal(quotas.limit(shopify)?.codes, 4);
     const saved = readFileSync(quotaFile(dir), "utf8");
     assert.doesNotMatch(saved, /example\.com/, "no address is saved, only its hash");
   } finally {

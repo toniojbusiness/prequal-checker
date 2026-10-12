@@ -1714,7 +1714,7 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   const others = signups.filter((a) => !sitePlatform(a).shared).slice(0, 2);
   const until = new Date(now + 47 * 60_000).toISOString();
   const clock = new Date(until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  const reason = `Shopify sends one address about 5 codes per 65 min, and this one has had 5, so its sites wait until ${clock}.`;
+  const reason = `Shopify sends one address about 4 codes per 65 min, and this one has had 4, so its sites wait until ${clock}.`;
   const waitingRun: YoloRun = {
     kind: "signup", test: false, startedAt: at(30), stopping: false,
     waiting: { until, reason: `The 3 sites left wait for codes: ${reason}`, limit: true },

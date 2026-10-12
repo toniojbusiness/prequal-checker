@@ -115,8 +115,9 @@ place. Once only such sites are left, it waits until the first platform sends co
 Stop ends that wait early) and goes on; the confirmation says how many will wait. A single Run
 goes ahead, saying its code may not come.
 
-- **Known limits** (`KNOWN_LIMITS` in `src/main/codeQuota.ts`): Shopify, 5 codes per address per
-  65 minutes, and 3 hours after a code that never came.
+- **Known limits** (`KNOWN_LIMITS` in `src/main/codeQuota.ts`): Shopify, 4 codes per address per
+  65 minutes (it sends 5, but the 5th of a quick run of them was answered "Page temporarily
+  unavailable"), and 3 hours after a code that never came.
 - **Learned limits**: on any other platform, a code Gmail was read for and never came pauses the
   platform for that address for 3 hours, doubling with each further refusal to 24 hours, and the
   codes that came in the hours before it become the platform's limit per 65 minutes, for every
