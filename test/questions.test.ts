@@ -1,7 +1,7 @@
 // Every phrasing a site might use must land on the right question, and look-alikes must not.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ageOn, check, classify, plan, planSignUp, tenureRange, uncheck, type Control, type FieldInfo } from "../src/main/adapters/questions";
+import { ageOn, breedRanking, check, classify, plan, planSignUp, tenureRange, uncheck, type Control, type FieldInfo, type Matcher } from "../src/main/adapters/questions";
 import { siteSays } from "../src/main/adapters/redact";
 import { DEFAULT_RESULTS_PAGE, redactor } from "../src/main/adapters/stepFiller";
 import { testProfile } from "./profile";
@@ -230,6 +230,8 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["petAge", field("select", "Pet Age")],
   ["petSpecies", field("radio", "Dog", "My pet is a")],
   ["petSpecies", field("radio", "Dog", "Pet Type")],
+  // Pets Best's vet search takes a city, but is no city box.
+  [null, field("text", "Primary Veterinarian", "Search by vet name or city")],
   ["homeType", field("select", "Home type")],
   ["homeYearBuilt", field("text", "Year built")],
   ["homeSquareFeet", field("text", "Square footage")],
@@ -901,3 +903,28 @@ test("quote questions answer from the Driver, Vehicle, Pet, Home and Health fiel
   assert.equal(plan(field("select", "Make"), testProfile).answer, null);
 });
 
+test("a breed is picked from a list as the profile names it, then without its 'mix', then as a mixed breed of the pet's size; a purebred never as a mix", () => {
+  const best = (ranks: Matcher[], options: string[]) => ranks.map((r) => options.find((o) => r.test(o))).find(Boolean);
+  const mix = breedRanking("Labrador Retriever mix", "medium");
+  const sized = ["Mixed Breed (Less than 10 lbs)", "Mixed Breed (10 - 20 lbs)", "Mixed Breed (20 - 55 lbs)", "Mixed Breed (56 - 90 lbs)", "Mixed Breed (90 lbs +)"];
+  assert.equal(best(mix, ["Golden Retriever", "Labrador Retriever", "Labrador Retriever Mix", ...sized]), "Labrador Retriever Mix");
+  assert.equal(best(mix, ["Golden Retriever", "Labrador Retriever", ...sized]), "Labrador Retriever");
+  assert.equal(best(mix, ["Labrador Retriever (Yellow)", ...sized]), "Labrador Retriever (Yellow)");
+  assert.equal(best(mix, ["Labrador Mix", ...sized]), "Labrador Mix");
+  assert.equal(best(mix, ["Golden Retriever", ...sized]), "Mixed Breed (20 - 55 lbs)");
+  assert.equal(best(breedRanking("Labrador Retriever mix", "large"), ["Golden Retriever", ...sized]), "Mixed Breed (56 - 90 lbs)");
+  assert.equal(best(breedRanking("Labrador Retriever mix", "small"), ["Mixed Breed - Medium", "Mixed Breed - Small"]), "Mixed Breed - Small");
+  assert.equal(best(breedRanking("Labrador Retriever mix", ""), ["Golden Retriever", "Mixed Breed", "Other"]), "Mixed Breed");
+  assert.equal(best(mix, ["Golden Retriever", "Breed not listed"]), "Breed not listed");
+  const pure = breedRanking("Beagle", "medium");
+  assert.equal(best(pure, ["Beagle Mix", "Beagle", ...sized]), "Beagle");
+  assert.equal(best(pure, ["Beagle Mix", ...sized, "Other"]), "Other");
+  assert.equal(best(breedRanking("Mixed", "medium"), ["Golden Retriever", ...sized]), "Mixed Breed (20 - 55 lbs)");
+  // A breed list answers with its best option; a breed lookup is asked for the breed without its "mix" first.
+  const p = { ...testProfile, petBreed: "Labrador Retriever mix", petSize: "medium" as const };
+  const listed = plan(field("select", "Breed"), p).answer;
+  assert.ok(listed?.kind === "choice" && listed.then?.length);
+  const lookup = plan({ ...field("text", "Breed"), combobox: true }, p).answer;
+  assert.ok(lookup?.kind === "text" && lookup.text === "Labrador Retriever" && lookup.also?.[0] === "Labrador Retriever mix" && lookup.pick?.length);
+  assert.deepEqual(plan(field("text", "Breed"), p).answer, { kind: "text", text: "Labrador Retriever mix", pick: undefined });
+});

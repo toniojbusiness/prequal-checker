@@ -1,8 +1,9 @@
 // Controls the filler drives without any site code, inside Electron, over local pages built as the
 // libraries draw them: Base UI's select (Upstart, NerdWallet), MUI's and React Aria's date fields
 // (NFL, Landmark), range sliders (Achieve), a list wrapped in its label (BigCommerce's Stencil), a
-// terms box the create button waits for (Unity by Hard Rock, Pet Food Express) and address boxes
-// that take only their own suggestions (Liberty Mutual).
+// terms box the create button waits for (Unity by Hard Rock, Pet Food Express), address boxes that
+// take only their own suggestions (Liberty Mutual), a typed breed lookup (Pets Best)
+// and a react-select list that takes no typing (Figo).
 import { app, BrowserWindow } from "electron";
 import assert from "node:assert/strict";
 import { fillSteps, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
@@ -308,6 +309,9 @@ app.whenReady().then(async () => {
     assert.ok(logs.some((l) => /"Create Account" was turned down with this terms box unticked, so it is ticked$/.test(l)), logs.join("\n"));
   });
 
+  const pet = { ...profile, petName: "Rex", petSpecies: "dog" as const, petBreed: "Labrador Retriever mix", petAge: 3, petSex: "male" as const, petSize: "medium" as const };
+  const QUOTE: StepRules = { next: /^(continue|next|let's get started)$/i, submit: /^get (your|my) quote$/i };
+
   await check("picks the suggestion with the profile's street and ZIP from a box that takes only its own, where the lookup names the town its own way", async () => {
     await open(`<form id="f" action="javascript:void(0)">
       <label for="addr">Street address</label><input id="addr" name="street" class="pac-target-input" autocomplete="off" required>
@@ -375,6 +379,85 @@ app.whenReady().then(async () => {
     assert.equal(parked, "parked", logs.join("\n"));
     assert.ok(logs.some((l) => l === "Street Address: none of 2 suggestions matched your profile (1 names your street with no town, 1 names your street in another town, state or ZIP)"), logs.join("\n"));
     assert.ok(!logs.join(" ").includes("Main"), logs.join("\n"));
+  });
+
+  /** A breed lookup as Pets Best's typeahead draws it: breeds holding what is typed, then its mixed breeds whatever is typed. */
+  const breedLookup = (breeds: string[]) => `<form id="f" action="javascript:void(0)">
+      <label for="name">Pet Name</label><input id="name" name="PetData.PetName" required>
+      <span>Pet Type</span>
+      <div class="radio"><input type="radio" id="t1" name="PetData.PetType" value="C" required><label for="t1">Dog</label></div>
+      <div class="radio"><input type="radio" id="t2" name="PetData.PetType" value="F"><label for="t2">Cat</label></div>
+      <label for="breed">Breed</label>
+      <input id="breed" name="PetData.PrimaryBreed.Name" type="search" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" placeholder="Please select pet type above" required>
+      <input type="hidden" id="breedId" name="PetData.PrimaryBreed.BreedId" value="0">
+      <div class="tt-menu" id="menu"></div>
+      <button type="submit">GET YOUR QUOTE</button>
+    </form>
+    <script>
+      const BREEDS = ${JSON.stringify(breeds)};
+      const MIXED = ["Mixed Breed (Less than 10 lbs)", "Mixed Breed (10 - 20 lbs)", "Mixed Breed (20 - 55 lbs)", "Mixed Breed (56 - 90 lbs)", "Mixed Breed (90 lbs +)", "Designer / Hybrid"];
+      breed.addEventListener("input", () => {
+        breedId.value = "0";
+        menu.innerHTML = "";
+        if (!t1.checked && !t2.checked) return;
+        const q = breed.value.toLowerCase();
+        if (q.length < 2) return;
+        for (const b of [...BREEDS.filter(b => b.toLowerCase().includes(q)), ...MIXED]) {
+          const d = document.createElement("div");
+          d.className = "tt-suggestion";
+          d.setAttribute("role", "option");
+          d.textContent = b;
+          d.addEventListener("click", () => { breed.value = b; breedId.value = b; menu.innerHTML = ""; });
+          menu.append(d);
+        }
+      });
+      breed.addEventListener("blur", () => setTimeout(() => { if (breedId.value === "0") breed.value = ""; }, 50));
+      window.sent = null; f.addEventListener("submit", () => { window.sent = breedId.value; document.body.innerHTML = "<p>Thanks</p>"; });
+    </script>`;
+
+  await check("picks the profile's breed from a typed breed lookup, without its 'mix' (Pets Best)", async () => {
+    await open(breedLookup(["Labrador Retriever", "Golden Retriever", "Poodle (Standard)"]));
+    assert.equal(await fillSteps({ ...ctx, profile: pet }, QUOTE), "final-step", logs.join("\n"));
+    assert.equal(await cdp.evaluate("breedId.value"), "Labrador Retriever", logs.join("\n"));
+    assert.deepEqual(reasons, []);
+  });
+
+  await check("picks the mixed breed of the pet's size from a breed lookup that doesn't list its breed", async () => {
+    await open(breedLookup(["Golden Retriever", "Poodle (Standard)"]));
+    assert.equal(await fillSteps({ ...ctx, profile: pet }, QUOTE), "final-step", logs.join("\n"));
+    assert.equal(await cdp.evaluate("breedId.value"), "Mixed Breed (20 - 55 lbs)", logs.join("\n"));
+    assert.deepEqual(reasons, []);
+  });
+
+  await check("picks from a react-select list that takes no typing, and goes on (Figo)", async () => {
+    await open(`<form id="f" action="javascript:void(0)">
+      <label for="PetName">Enter Pet's Name</label><input id="PetName" name="PetName" type="text">
+      <label for="PetType">Enter Pet's Type</label>
+      <div class="css-container" id="PetType-box"><div class="select__control" id="control" style="display:flex;min-height:38px;border:1px solid #ccc"><div class="select__value-container" id="vc" style="display:grid;flex:1">
+        <div class="select__placeholder" id="ph">Your Pet's Type</div>
+        <input id="PetType" tabindex="0" inputmode="none" aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" role="combobox" aria-readonly="true" value=""
+          style="background:0;border:0;caret-color:transparent;font-size:inherit;outline:0;padding:0;width:1px;color:transparent;left:-100px;opacity:0;position:relative;transform:scale(.01)">
+      </div></div><input type="hidden" name="PetType" id="hiddenType" value=""></div>
+      <button type="submit">Let's Get Started</button>
+    </form>
+    <script>
+      const open = () => {
+        if (document.getElementById("menu")) return;
+        const menu = document.createElement("div");
+        menu.id = "menu"; menu.setAttribute("role", "listbox");
+        for (const t of ["Dog", "Cat"]) {
+          const o = document.createElement("div"); o.setAttribute("role", "option"); o.textContent = t;
+          o.addEventListener("click", () => { hiddenType.value = t; document.getElementById("ph")?.remove(); vc.querySelector(".select__single-value")?.remove(); const v = document.createElement("div"); v.className = "select__single-value"; v.textContent = t; vc.prepend(v); menu.remove(); });
+          menu.append(o);
+        }
+        document.getElementById("PetType-box").append(menu);
+      };
+      control.addEventListener("mousedown", (e) => { e.preventDefault(); open(); });
+      window.sent = null; f.addEventListener("submit", () => { if (!hiddenType.value) return; window.sent = Object.fromEntries(new FormData(f)); document.body.innerHTML = "<p>Thanks</p>"; });
+    </script>`);
+    assert.equal(await fillSteps({ ...ctx, profile: pet }, { ...QUOTE, maxSteps: 2 }), "unrecognized-page", logs.join("\n"));
+    assert.deepEqual(await cdp.evaluate("window.sent"), { PetName: "Rex", PetType: "Dog" });
+    assert.deepEqual(reasons, []);
   });
 
   win.destroy();

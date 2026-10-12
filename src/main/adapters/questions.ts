@@ -1,7 +1,7 @@
 import {
   answerKey,
   type BankAccounts, type CardPreference, type Education, type EmploymentLength, type EmploymentStatus, type HousingStatus, type Language,
-  type Gender, type HomeType, type LoanPurpose, type MaritalStatus, type NamePrefix, type NameSuffix, type PhoneType, type Profile, type Vehicle, type VehicleUse, type YesNo,
+  type Gender, type HomeType, type LoanPurpose, type MaritalStatus, type NamePrefix, type NameSuffix, type PetSize, type PhoneType, type Profile, type Vehicle, type VehicleUse, type YesNo,
 } from "../../shared/types";
 
 export type Control = "text" | "select" | "radio" | "checkbox";
@@ -19,6 +19,8 @@ export interface FieldInfo {
   haystack: string;
   /** Whether the site marks it required, where known. */
   required?: boolean;
+  /** A text box that offers its own suggestions to pick from (a lookup), where known. */
+  combobox?: boolean;
 }
 
 /** Decides whether an option's text is the answer: a RegExp, or a custom test. */
@@ -30,8 +32,11 @@ export type Answer =
    * spellings to type into a lookup that offers nothing for `text` (Costa lists "USA").
    */
   | { kind: "text"; text: string; pick?: Matcher[]; also?: string[] }
-  /** Choose the select option or radio whose text matches, else the one `otherwise` matches. */
-  | { kind: "choice"; option: Matcher; otherwise?: Matcher }
+  /**
+   * Choose the select option or radio whose text matches, else the one `otherwise` matches, else
+   * the first of `then` that one matches (a breed list: the breed, then a mixed breed of its size).
+   */
+  | { kind: "choice"; option: Matcher; otherwise?: Matcher; then?: readonly Matcher[] }
   /** Tick this checkbox. */
   | { kind: "check" }
   /** Untick this checkbox. */
@@ -67,8 +72,8 @@ export type SiteQuestion = Question;
 
 /** Type `t`; `pick` and `also` as in Answer, for a lookup. */
 export const text = (t: string, pick?: Matcher[], also?: string[]): Answer => ({ kind: "text", text: t, pick, ...(also ? { also } : {}) });
-/** Choose the option whose text matches, else, where none does, the one `otherwise` matches. */
-export const choice = (option: Matcher, otherwise?: Matcher): Answer => ({ kind: "choice", option, ...(otherwise ? { otherwise } : {}) });
+/** Choose the option whose text matches, else, where none does, the one `otherwise` matches, then each of `then` in turn. */
+export const choice = (option: Matcher, otherwise?: Matcher, ...then: Matcher[]): Answer => ({ kind: "choice", option, ...(otherwise ? { otherwise } : {}), ...(then.length ? { then } : {}) });
 /** Tick the checkbox. */
 export const check = (): Answer => ({ kind: "check" });
 /** Untick the checkbox. */
@@ -160,6 +165,58 @@ const STREET_WORDS: string[][] = [
   ["trl", "trail"], ["sq", "square"], ["n", "north"], ["s", "south"], ["e", "east"], ["w", "west"],
   ["ne", "northeast"], ["nw", "northwest"], ["se", "southeast"], ["sw", "southwest"],
 ];
+
+/** A breed's "mix" wording: "Labrador Retriever mix", "Labrador Retriever (Mixed)", "Poodle cross". */
+const MIX = /\s*\(?\b(mix|mixed|mixed breed|cross)\)?\s*$/i;
+const withoutMix = (breed: string) => ` ${breed}`.replace(MIX, "").trim();
+
+/** A typical weight in pounds for a pet of each size, to find a list's mixed breed for it. */
+const SIZE_POUNDS: Record<Exclude<PetSize, "">, number> = { small: 15, medium: 40, large: 70 };
+
+/**
+ * Whether an option is a mixed breed of the pet's size, by the weights it gives ("Mixed Breed (20 -
+ * 55 lbs)", "Mixed Breed (Less than 10 lbs)", "Mixed Breed (90 lbs +)") or by a size word ("Mixed
+ * Breed - Medium"). An option giving neither says nothing about size: false.
+ */
+function mixedOfSize(option: string, size: Exclude<PetSize, "">): boolean {
+  if (!/\bmix(ed)?\b/i.test(option)) return false;
+  const pounds = SIZE_POUNDS[size];
+  const range = /(\d+)\s*(?:-|–|to)\s*(\d+)\s*(lbs?|pounds)?/i.exec(option);
+  if (range) return pounds >= Number(range[1]) && pounds <= Number(range[2]);
+  const under = /\b(less than|under|up to)\s*(\d+)\s*(lbs?|pounds)/i.exec(option);
+  if (under) return pounds < Number(under[2]);
+  const over = /(\d+)\s*(lbs?|pounds)?\s*(\+|or more|and (up|over))|\b(over|more than)\s*(\d+)/i.exec(option);
+  if (over) return pounds >= Number(over[1] ?? over[6]);
+  const word = /\b(toy|mini|small)\b/i.test(option) ? "small" : /\bmedium\b/i.test(option) ? "medium" : /\b(large|giant|x-?large)\b/i.test(option) ? "large" : null;
+  return word === size;
+}
+
+/**
+ * Ranks a breed list's options, or a breed lookup's suggestions, for the profile's breed: the
+ * profile's own wording, then the breed without its "mix", then the same breed in more words
+ * ("Labrador Retriever (Yellow)"; a mix of it only for a mix). For a mix, then a mix named by the
+ * breed's first word ("Labrador Mix"), a mixed breed of the pet's size, and a mixed breed giving no
+ * size. Last, a "not listed" or "other breed" option. Never a mixed breed for a purebred.
+ */
+export function breedRanking(breed: string, size: PetSize): Matcher[] {
+  const isMix = MIX.test(` ${breed}`);
+  const base = escape(withoutMix(breed)).replace(/\s+/g, "[\\s-]+");
+  const mixWord = /\b(mix|mixed|cross)\b/i;
+  const ranks: Matcher[] = [];
+  // A breed that is only "Mixed" names no breed of its own.
+  if (base) {
+    if (isMix) ranks.push(new RegExp(`^${base}\\W*(mix|mixed|cross)(\\s*breed)?\\W*$`, "i"));
+    ranks.push(new RegExp(`^${base}$`, "i"));
+    ranks.push({ test: (o) => new RegExp(`^${base}\\b`, "i").test(o) && (isMix || !mixWord.test(o)) });
+    if (isMix) ranks.push(new RegExp(`^${escape(withoutMix(breed).split(/\s+/)[0]!)}\\b.*\\b(mix|mixed|cross)\\b`, "i"));
+  }
+  if (isMix || !base) {
+    if (size) ranks.push({ test: (o) => mixedOfSize(o.trim(), size) });
+    ranks.push({ test: (o) => /^(mixed( breed)?|mix|mutt|mixed\/other)\b/i.test(o.trim()) && !/\d|\b(toy|mini|small|medium|large|giant)\b/i.test(o) });
+  }
+  ranks.push(/^(other|other breed|breed not listed|not listed|my breed is not listed|unknown|i don'?t know)\b/i);
+  return ranks;
+}
 
 /**
  * A lookup's suggestion test (Answer `pick`) that can say, in words holding none of the profile's
@@ -449,8 +506,17 @@ export const QUESTIONS: Question[] = [
     id: "petBreed",
     ask: [/\bbreed\b/],
     controls: TEXT_OR_CHOICE,
-    // A list without the profile's exact wording ("Labrador Retriever mix") gets the breed it names.
-    answer: (p, f) => (!p.petBreed ? null : f.control === "text" ? text(p.petBreed) : choice(new RegExp(`^${escape(p.petBreed)}`, "i"), new RegExp(`^${escape(p.petBreed.replace(/\s+(mix|mixed)$/i, ""))}\\b`, "i"))),
+    // A plain box takes the profile's wording; a list or a lookup the option that fits it best
+    // (breedRanking). A lookup is asked for the breed itself, which lists name more often than a
+    // mix of it, then for the profile's wording, then for its mixed breeds.
+    answer: (p, f) => {
+      if (!p.petBreed) return null;
+      const ranked = breedRanking(p.petBreed, p.petSize);
+      const base = withoutMix(p.petBreed) || p.petBreed;
+      if (f.control !== "text") return choice(ranked[0]!, ranked[1], ...ranked.slice(2));
+      if (!f.combobox) return text(p.petBreed);
+      return text(base, ranked, base === p.petBreed ? [] : [p.petBreed, "Mixed"]);
+    },
   },
   {
     id: "petAge",
@@ -943,7 +1009,8 @@ export const QUESTIONS: Question[] = [
     controls: TEXT,
     answer: (p) => text(`${p.city}, ${p.state}`),
   },
-  { id: "city", ask: [/\bcity\b/, /\btown\b/, /address-level2/], controls: TEXT, answer: (p) => text(p.city) },
+  // Not a vet or clinic search that also takes a city (Pets Best's "Primary Veterinarian").
+  { id: "city", ask: [/^(?!.*(veterinar|\bvets?\b|hospital|clinic)).*\bcity\b/, /^(?!.*(veterinar|\bvets?\b|hospital|clinic)).*\btown\b/, /address-level2/], controls: TEXT, answer: (p) => text(p.city) },
   {
     id: "state",
     ask: [/\bstate\b/, /address-level1/],

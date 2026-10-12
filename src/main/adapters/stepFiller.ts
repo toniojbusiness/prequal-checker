@@ -281,7 +281,15 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
   // title: "Select title or start typing", aria-controls its listbox of Mr., Mrs. ...).
   const listboxInput = el => el.tagName === "INPUT" && el.type === "text" && !el.getAttribute("role") && el.getAttribute("aria-haspopup") === "listbox"
     && byId(el, el.getAttribute("aria-controls"))?.querySelector('[role="option"]');
-  const isDropdown = el => (el.getAttribute("role") === "combobox" && (!isNative(el) || el.type === "button")) || (el.tagName === "BUTTON" && el.getAttribute("aria-haspopup") === "listbox") || !!listboxInput(el);
+  // So is a combobox box that takes no typing (react-select's when it isn't searchable, Figo's pet
+  // type: readonly, inputmode none): clicked, it lists its options.
+  const pickOnly = el => el.tagName === "INPUT" && el.getAttribute("role") === "combobox"
+    && (el.readOnly || el.getAttribute("aria-readonly") === "true" || el.getAttribute("inputmode") === "none");
+  const isDropdown = el => (el.getAttribute("role") === "combobox" && (!isNative(el) || el.type === "button")) || (el.tagName === "BUTTON" && el.getAttribute("aria-haspopup") === "listbox") || !!listboxInput(el) || pickOnly(el);
+  // What such a box shows as its choice, beside it rather than in it (react-select's single value).
+  const PLACEHOLDER = '[class*="placeholder" i], [data-placeholder]:not([data-placeholder="false"])';
+  const shownBeside = el => [...(el.parentElement?.children ?? [])]
+    .filter(c => c !== el && !c.matches(PLACEHOLDER) && !c.querySelector("input, select, textarea") && shown(c)).map(textOf).filter(Boolean).join(" ");
   // A dropdown can list its own value display among the elements naming it (Wells Fargo's names
   // its label and the chosen state): inside the dropdown, only <label> elements label it.
   const labelledBy = el => {
@@ -394,7 +402,6 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
     const top = deepFromPoint(x, y);
     return !!top && top !== el && top.matches("input, select, textarea") && !deepContains(el, top);
   };
-  const PLACEHOLDER = '[class*="placeholder" i], [data-placeholder]:not([data-placeholder="false"])';
   const fields = [];
   for (const el of all) {
     const control = controlOf(el);
@@ -403,7 +410,10 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
     if (!shown(el) && !(toggle && shown(label))) continue;
     if (control === "text" && coveredByField(el)) continue;
     const r = el.getBoundingClientRect();
-    const clickEl = toggle && (r.width < 8 || r.height < 8 || !shown(el)) && shown(label) ? label : el;
+    // A box that takes no typing can be drawn out of sight (react-select's, a pixel wide, shifted off
+    // to the left): the control around it is what a person clicks.
+    const opener = () => { for (let b = el.parentElement, i = 0; b && i < 4; b = b.parentElement, i++) { const br = b.getBoundingClientRect(); if (br.width >= 20 && br.height >= 16) return b; } return el; };
+    const clickEl = toggle && (r.width < 8 || r.height < 8 || !shown(el)) && shown(label) ? label : pickOnly(el) ? opener() : el;
     const groupEl = el.closest("[role=radiogroup]");
     const slider = !isNative(el) && el.getAttribute("role") === "slider";
     // A custom dropdown's carrier names it and says whether it is required (Upstart's "dobMonth").
@@ -421,7 +431,8 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
       // A custom dropdown shows its choice as text; a placeholder, prompt ("Choose One") or its own label means unanswered.
       // A box holding only a mask's symbols is empty (Continental Finance's amounts start as "$").
       // Base UI marks a dropdown showing its placeholder with data-placeholder, React Aria's with "true".
-      value: isNative(el) ? (toggle || !/[\\p{L}\\p{N}]/u.test(el.value) ? "" : el.value)
+      value: pickOnly(el) ? shownBeside(el)
+        : isNative(el) ? (toggle || !/[\\p{L}\\p{N}]/u.test(el.value) ? "" : el.value)
         : slider ? el.getAttribute("aria-valuenow") ?? ""
         : control === "select" && !el.matches(PLACEHOLDER) && !el.querySelector(PLACEHOLDER) ? textOf(el).replace(labelOf(el), "").trim().replace(/^(choose|select|please select)( one| an? option)?\\W*$/i, "") : "",
       checked: el.checked === true || el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true",
@@ -983,14 +994,19 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
     }
     case "choice": {
       // Where no option fits, the answer's second choice (a card preference of "no preference"
-      // takes "Building credit").
-      if (answer.otherwise) {
-        if (await applyAnswer(ctx, field, all, { kind: "choice", option: answer.option })) return true;
-        return applyAnswer(ctx, field, all, { kind: "choice", option: answer.otherwise });
-      }
-      if (field.custom) return pickCustomOption(ctx, field, (t) => answer.option.test(t));
+      // takes "Building credit"), then its others in turn (a breed list's mixed breed of its size):
+      // the best-ranked option the list has.
+      const ranks = [answer.option, ...(answer.otherwise ? [answer.otherwise] : []), ...(answer.then ?? [])];
+      const best = <T>(items: T[], texts: (item: T) => string[]): T | undefined => {
+        for (const rank of ranks) {
+          const found = items.find((item) => texts(item).some((t) => rank.test(t)));
+          if (found) return found;
+        }
+        return undefined;
+      };
+      if (field.custom) return pickCustomOption(ctx, field, ranks.map((rank) => (t: string) => rank.test(t)));
       if (field.control === "select") {
-        const option = (await selectOptions(cdp, field)).find((o) => o.value !== "" && (answer.option.test(o.text) || answer.option.test(o.value)));
+        const option = best((await selectOptions(cdp, field)).filter((o) => o.value !== ""), (o) => [o.text, o.value]);
         if (!option) {
           // Counts only: which option was wanted could say something about the person.
           ctx.log(`${field.label}: no option fits your profile (${field.options.length} options, ${field.options.filter((o) => o.value !== "").length} with values)`);
@@ -1000,7 +1016,7 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
         return true;
       }
       if (field.control !== "radio") return false;
-      const target = all.find((f) => f.group === field.group && answer.option.test(f.label.trim()));
+      const target = best(all.filter((f) => f.group === field.group), (f) => [f.label.trim()]);
       if (!target) return false;
       if (!target.checked) await cdp.click(sel(target.clickId));
       return isChecked(cdp, target.pqId);
@@ -1098,17 +1114,19 @@ async function slideTo(ctx: AdapterContext, field: PageField, text: string): Pro
  * role="option" when the site marks them up, else common list-item markup,
  * keeping the innermost match so each suggestion appears once.
  */
-const SUGGESTIONS = (key: string, inputSel: string) => `(() => {
+const SUGGESTIONS = (key: string, inputSel: string, anyOption = false) => `(() => {
   ${DEEP}
   const key = ${JSON.stringify(key.toLowerCase())};
   const input = deepOne(${JSON.stringify(inputSel)});
   const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
-  const matches = el => el !== input && !deepContains(el, input) && shown(el) && el.innerText.toLowerCase().includes(key) && el.innerText.length < 250;
-  const pickFrom = selector => {
-    const found = deepAll(selector).filter(matches);
-    return found.filter(el => !found.some(other => other !== el && el.contains(other)));
-  };
+  const listed = el => el !== input && !deepContains(el, input) && shown(el) && el.innerText.length < 250;
+  const matches = el => listed(el) && el.innerText.toLowerCase().includes(key);
+  const innermost = found => found.filter(el => !found.some(other => other !== el && el.contains(other)));
+  const pickFrom = selector => innermost(deepAll(selector).filter(matches));
   let items = pickFrom('[role="option"]');
+  // With anyOption, the lookup's other ARIA options too, after those repeating what was typed: a
+  // breed lookup lists its mixed breeds whatever is typed (Pets Best's "Mixed Breed (20 - 55 lbs)").
+  if (${anyOption}) items = [...items, ...innermost(deepAll('[role="option"]').filter(listed)).filter(el => !items.includes(el))];
   if (!items.length) items = pickFrom('[role="listbox"] > *, li, .pac-item, [class*="suggestion" i], [class*="option" i], [data-testid*="suggestion" i], [data-testid*="option" i]');
   // Join child parts with spaces: "<b>1 Main St</b><span>Seattle, WA</span>" reads "1 Main StSeattle" otherwise.
   const textOf = el => (el.children.length ? [...el.children].map(c => c.innerText) : [el.innerText]).join(" ").trim().replace(/\\s+/g, " ");
@@ -1155,7 +1173,7 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
     let still = 0;
     while (Date.now() < deadline) {
       await cdp.sleep(250);
-      found = await cdp.evaluate<Suggestion[]>(SUGGESTIONS(key, input));
+      found = await cdp.evaluate<Suggestion[]>(SUGGESTIONS(key, input, pick.length > 0));
       shown = await cdp.evaluate<string>(OPTIONS_SHOWN);
       const now = `${found.map((s) => s.text).join("\n")}\n\n${shown}`;
       still = now === last ? still + 1 : 0;
@@ -1247,7 +1265,7 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
         await cdp.sleep(300);
       }
       if (took) break;
-      const again = (await cdp.evaluate<Suggestion[]>(SUGGESTIONS(key, input))).find((s) => re.test(s.text));
+      const again = (await cdp.evaluate<Suggestion[]>(SUGGESTIONS(key, input, pick.length > 0))).find((s) => re.test(s.text));
       if (!again) {
         vanished = true;
         break;
@@ -1306,10 +1324,12 @@ const OPTION_TEXT = `const optionText = el => el.innerText.trim().replace(/\\s+/
  * dropdowns (Carvana's) only take a choice from the keyboard, so it then moves
  * the highlight with the arrow keys and presses Enter. Never guesses.
  */
-async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: (text: string) => boolean, quiet = false): Promise<boolean> {
+async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: ((text: string) => boolean) | Array<(text: string) => boolean>, quiet = false): Promise<boolean> {
   const { cdp } = ctx;
   const box = sel(field.pqId);
-  if (field.value && matches(field.value)) return true;
+  // Best first: the first test any option passes picks it.
+  const ranks = Array.isArray(matches) ? matches : [matches];
+  if (field.value && ranks.some((m) => m(field.value))) return true;
   const listOptions = `(() => {
     ${DEEP}
     ${OPTION_TEXT}
@@ -1323,9 +1343,11 @@ async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: 
       .map(el => ({ pqId: (el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10)), text: optionText(el) }));
   })()`;
   let options: Array<{ pqId: string; text: string }> = [];
+  // What opens it: the dropdown itself, or the control around a box drawn out of sight (PageField.clickId).
+  const opener = sel(field.clickId);
   // A first click can be spent closing some other open list, so try opening twice.
   for (let attempt = 0; attempt < 2 && !options.length; attempt++) {
-    await cdp.click(box);
+    await cdp.click(opener);
     const deadline = Date.now() + 2500;
     while (Date.now() < deadline && !options.length) {
       await cdp.sleep(200);
@@ -1339,21 +1361,22 @@ async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: 
    */
   const close = async () => {
     try {
-      await cdp.click(box);
+      await cdp.click(opener);
     } catch (err) {
       if (!(err instanceof Error && /off screen or covered/.test(err.message))) throw err;
       const closed = await cdp.evaluate<boolean>(`(el => { el?.click(); return !!el; })(${query(".cdk-overlay-backdrop-showing")})`);
       if (!closed) throw err;
     }
   };
-  const option = options.find((o) => matches(o.text));
+  const option = ranks.map((m) => options.find((o) => m(o.text))).find(Boolean);
   if (!option) {
     if (!quiet) ctx.log(`${field.label}: no option fits your profile (options: ${options.map((o) => `"${o.text}"`).join(", ") || "none appeared"})`);
     await close();
     return false;
   }
-  // An <input type="button"> dropdown (Truist's) shows its choice as its value.
-  const shows = async () => (await cdp.evaluate<string>(`(el => el ? (el.tagName === "INPUT" ? el.value : el.innerText) : "")(${query(box)})`)).includes(option.text);
+  // An <input type="button"> dropdown (Truist's) shows its choice as its value; a box that takes no
+  // typing (react-select's, Figo's), beside it.
+  const shows = async () => (await cdp.evaluate<string>(`(el => el ? (el.tagName === "INPUT" ? el.value || (el.type !== "button" ? el.parentElement?.innerText ?? "" : "") : el.innerText) : "")(${query(box)})`)).includes(option.text);
   await cdp.click(sel(option.pqId));
   await cdp.sleep(300);
   if (await shows()) return true;
@@ -1370,7 +1393,7 @@ async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: 
   for (let step = 0; step <= options.length + 1; step++) {
     await cdp.sleep(60);
     const current = await cdp.evaluate<string | null>(highlighted);
-    if (current !== null && matches(current)) {
+    if (current !== null && current === option.text) {
       await cdp.pressEnterSafely();
       await cdp.sleep(300);
       return shows();
