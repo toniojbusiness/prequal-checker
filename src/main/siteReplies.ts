@@ -1,4 +1,5 @@
 import type { WebContents } from "electron";
+import { NETWORK_ENABLE } from "./cdp";
 
 /**
  * What a site's own requests got back while a run worked on it, for telling why a create or Next
@@ -174,7 +175,7 @@ export function watchReplies(contents: WebContents): { since(at: number): Promis
     }
   };
   contents.debugger.on("message", onMessage);
-  void contents.debugger.sendCommand("Network.enable", { maxTotalBufferSize: 10_000_000 }).catch(() => {});
+  void contents.debugger.sendCommand("Network.enable", NETWORK_ENABLE).catch(() => {});
   return {
     async since(at) {
       await Promise.all([...reading]);

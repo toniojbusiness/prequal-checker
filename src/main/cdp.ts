@@ -2,6 +2,16 @@ import type { WebContents, WebFrameMain } from "electron";
 
 const POLL_MS = 250;
 
+/**
+ * A script the page has been fetching this long is taken as one that won't come: a fraud check's
+ * or a tracker's tag that never answers (what held the page load for a minute on 14% of sign-ups)
+ * doesn't hold the page back.
+ */
+const STUCK_SCRIPT_MS = 5000;
+
+/** How the network events the run reads are turned on (Network.enable), the same for every reader. */
+export const NETWORK_ENABLE = { maxTotalBufferSize: 10_000_000 };
+
 
 /**
  * Drives a WebContents through the in-process DevTools protocol, so no
@@ -42,52 +52,64 @@ export class Cdp {
     if (this.contents.debugger.isAttached()) this.contents.debugger.detach();
   }
 
+  /**
+   * Opens `url`, and returns once its page is ready to use (PAGE_READY, twice in a row, its own
+   * scripts all in): not at its load event, which one sub-resource that never answers holds back
+   * for a minute or more. A page that draws nothing to use is waited on to its load event, or to
+   * Cdp.loadMs (see loadWithin).
+   */
   async goto(url: string, retry = true): Promise<void> {
     this.signal.throwIfAborted();
+    const page = this.watchLoad();
     try {
-      await this.loadWithin(url);
+      await this.loadWithin(url, page);
     } catch (err) {
       const code = (err as { code?: string }).code;
       // A connection the site drops gets one more try, as a reload would (Gap's start page,
       // now and then, behind its bot management).
       if (!this.signal.aborted && retry && (code === "ERR_CONNECTION_RESET" || code === "ERR_CONNECTION_CLOSED")) {
+        page.stop();
         await this.sleep(2000);
         return this.goto(url, false);
       }
       // A sign-in redirect the page replaces with its own navigation aborts the first load
       // (Target's account page, now and then, as it hops through gsp.target.com). The page
-      // that took over is the one to use, once it has loaded.
+      // that took over is the one to use, once it has loaded or is ready.
       // Electron can give the abort as its number alone: "(-3) loading ..." (Grailed's, Hyatt's).
       const aborted = code === "ERR_ABORTED" || (err as { errno?: number }).errno === -3 || /^\(-3\) loading/.test(String((err as Error).message));
       if (this.signal.aborted || !aborted) throw err;
       const deadline = Date.now() + 15_000;
-      while (this.contents.isLoading() && Date.now() < deadline) await this.sleep(POLL_MS);
+      while (this.contents.isLoading() && !(await page.check()) && Date.now() < deadline) await this.sleep(POLL_MS);
       // Unless what took over is the page before, outside this site: the last site's bot check
       // reloading itself aborted this load (Timberland's, as Tire Rack's opened), and it is still
       // showing. One more try; a second gives up rather than read that page as this site's.
       const shown = this.contents.getURL();
       if (!this.allowed(shown)) {
+        page.stop();
         if (retry) return this.goto(url, false);
         throw new Error(`The site didn't open: the panel still shows ${new URL(shown).hostname}`);
       }
+    } finally {
+      page.stop();
     }
   }
 
   /**
-   * Loads `url`, giving up after Cdp.loadMs: a site that never answers (Oceania's, once, its page
-   * still the last site's after nine minutes) is stopped, and the run told so, rather than
-   * waited on until its time limit.
+   * Loads `url`, until its page is ready (`page`) or loaded, giving up after Cdp.loadMs: a site
+   * that never answers (Oceania's, once, its page still the last site's after nine minutes) is
+   * stopped, and the run told so, rather than waited on until its time limit.
    */
-  private async loadWithin(url: string): Promise<void> {
+  private async loadWithin(url: string, page: LoadWatch): Promise<void> {
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(Object.assign(new Error(`The site didn't load in ${Cdp.loadMs / 1000} s`), { code: "LOAD_TIMEOUT" })), Cdp.loadMs);
     });
     try {
       const load = this.contents.loadURL(url);
-      // Stopped once it is late, the load rejects too, with no one waiting on it.
+      // Stopped once it is late, or left to finish once the page is ready, the load can reject
+      // too, with no one waiting on it.
       load.catch(() => {});
-      await Promise.race([load, late]);
+      await Promise.race([load, page.ready(), late]);
     } catch (err) {
       if ((err as { code?: string }).code !== "LOAD_TIMEOUT") throw err;
       this.contents.stop();
@@ -97,20 +119,66 @@ export class Cdp {
       throw err;
     } finally {
       clearTimeout(timer);
+      page.stop();
     }
   }
 
-  /** Whether the page shows a document of its own, read and drawn, with words on it. */
-  private async drawn(): Promise<boolean> {
+  /**
+   * Starts watching a load about to begin: which scripts the page is still fetching. `check`
+   * reads the page once and says whether it has been ready (PAGE_READY, no script on its way but
+   * stuck ones) for two reads in a row; `ready` resolves once it is. Until the new page shows, a
+   * read waits for it: the page before is never read for it.
+   */
+  private watchLoad(): LoadWatch {
+    const contents = this.contents;
+    /** The scripts on their way, by request, with when each was asked for. */
+    const scripts = new Map<string, number>();
+    let stopped = false;
+    let readyReads = 0;
+    const onMessage = (_event: unknown, method: string, params: Record<string, any>) => {
+      if (method === "Network.requestWillBeSent" && params.type === "Script") scripts.set(params.requestId, Date.now());
+      else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") scripts.delete(params.requestId);
+    };
+    contents.debugger.on("message", onMessage);
+    // Not waited on: a window that has shown no page yet answers only once the load gives it one.
+    void contents.debugger.sendCommand("Network.enable", NETWORK_ENABLE).catch(() => {});
+    const check = async (): Promise<boolean> => {
+      const now = Date.now();
+      const ready = [...scripts.values()].every((at) => now - at >= STUCK_SCRIPT_MS) && (await this.pageSays(PAGE_READY));
+      readyReads = ready ? readyReads + 1 : 0;
+      return readyReads >= 2;
+    };
+    return {
+      check,
+      ready: async () => {
+        while (!stopped) {
+          if (await check()) return;
+          await this.sleep(POLL_MS);
+        }
+        // Stopped: what ends the wait is whatever else it raced.
+        await new Promise<never>(() => {});
+      },
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        contents.debugger.removeListener("message", onMessage);
+      },
+    };
+  }
+
+  /** Whether the page-side expression `expression` is true in the page's own document, false if it can't be read. */
+  private async pageSays(expression: string): Promise<boolean> {
     try {
-      const result = await this.contents.debugger.sendCommand("Runtime.evaluate", {
-        expression: `document.readyState !== "loading" && (document.body?.innerText ?? "").trim().length > 100`,
-        returnByValue: true,
-      });
+      const result = await this.contents.debugger.sendCommand("Runtime.evaluate", { expression, returnByValue: true });
       return result.result?.value === true;
     } catch {
       return false;
     }
+  }
+
+  /** Whether the page shows a document of its own, read and drawn, with words on it. */
+  private drawn(): Promise<boolean> {
+    return this.pageSays(`document.readyState !== "loading" && (document.body?.innerText ?? "").trim().length > 100`);
   }
 
   async evaluate<T>(expression: string): Promise<T> {
@@ -437,6 +505,13 @@ export class Cdp {
   }
 }
 
+/** A load Cdp.goto watches (see watchLoad). */
+interface LoadWatch {
+  check(): Promise<boolean>;
+  ready(): Promise<void>;
+  stop(): void;
+}
+
 const KEY_CODES = { Backspace: 8, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38 } as const;
 
 /** A letter's or digit's key code and number, as a US keyboard sends them; none for other characters. */
@@ -488,6 +563,17 @@ export const DEEP = `
   };
   const deepActive = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; };
 `;
+
+/**
+ * Page-side: whether the page is ready to use, though it may still be loading: its document read
+ * and its scripts run (DOMContentLoaded over), and a field or button drawn on it.
+ */
+const PAGE_READY = `(() => {
+  ${DEEP}
+  const nav = performance.getEntriesByType("navigation")[0];
+  if (nav ? !(nav.domContentLoadedEventEnd > 0) : document.readyState !== "complete") return false;
+  return deepAll("input:not([type=hidden]), select, textarea, button").some(el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden");
+})()`;
 
 /**
  * A point inside a frame, as far up into the enclosing documents' coordinates as the page side
