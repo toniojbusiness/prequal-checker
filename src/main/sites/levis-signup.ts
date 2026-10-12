@@ -26,8 +26,14 @@ export default {
   emailed: { from: ["levi.com"], confirm: /^continue$/i },
   async fill(ctx) {
     const { cdp } = ctx;
+    // A browser signed in to Levi's is sent from the login page to the shop (its welcome-bonus
+    // page): the account was made before.
+    await cdp.waitUntil(`!!document.querySelector('a[href*="/u/signup"]') || (location.host === "www.levi.com" && /\\/(welcome-bonus|account)\\b/.test(location.pathname))`, 30_000, "Levi's login page");
+    if (!(await cdp.evaluate<boolean>(`!!document.querySelector('a[href*="/u/signup"]')`))) {
+      ctx.log("Levi's opened its shop, signed in, so there is nothing to create");
+      return "existing-account";
+    }
     // The link carries the sign-in's state; following it is what a click on it does.
-    await cdp.waitFor('a[href*="/u/signup"]', 30_000);
     await cdp.goto(await cdp.evaluate<string>(`document.querySelector('a[href*="/u/signup"]').href`));
     await cdp.waitFor('input[name="email"]', 30_000);
     await cdp.fill('input[name="email"]', ctx.profile.email);

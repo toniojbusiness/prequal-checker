@@ -46,8 +46,8 @@ export default {
       await cdp.waitUntil(EMAIL_BOX_EMPTY, 30_000, "the form to empty");
       return "submitted";
     } catch {
-      // The site's message shows in a callout above the form.
-      const text = await cdp.evaluate<string>(`[...document.querySelectorAll('[class*="callout"]')].map((el) => el.innerText).join(" ")`);
+      // The site's message shows above the form, in a callout or an alert.
+      const text = await cdp.evaluate<string>(`document.body.innerText`);
       if (EXISTING_ACCOUNT.test(text)) {
         ctx.log("Page 1: the site already has an account for this email, so there is nothing to create");
         return "existing-account";

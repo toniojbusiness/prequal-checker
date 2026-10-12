@@ -19,6 +19,8 @@ export default {
   async fill(ctx) {
     await ctx.cdp.waitFor('input[name="contactEmail"]', 30_000);
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });
+    // "This email is not available. Please provide another email for your account.", under the
+    // email box once CREATE ACCOUNT is clicked, for an email that has an account.
+    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, existingAccount: /\bthis email is not available\b/i, maxSteps: 2 });
   },
 } satisfies SignupAdapter;
