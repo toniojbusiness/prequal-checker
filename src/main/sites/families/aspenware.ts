@@ -1,5 +1,6 @@
 import { declineCookies, type CookieBanner } from "../../adapters/kit/cookieBanner";
 import { clickLink } from "../../adapters/kit/links";
+import { withPasswordRule } from "../../adapters/kit/password";
 import { choice, type SiteQuestion } from "../../adapters/questions";
 import { waitForBox } from "../../adapters/kit/signupSteps";
 import { fillSteps } from "../../adapters/stepFiller";
@@ -39,7 +40,10 @@ export function aspenwareSignup(id: string, name: string, storeUrl: string, doma
       if (store.identity) {
         await clickLink(ctx.cdp, /^create an account$/i, 30_000);
         await waitForBox(ctx, /e-?mail/i);
-        return fillSteps(ctx, { next: /(?!)/, submit: /^create$/i, signUp: true, maxSteps: 2 });
+        // "Password must contain at least 8 characters, a lower case character, an upper case
+        // character, at least one digit, and a non-alphanumeric character."
+        const run = withPasswordRule(ctx, (pw) => pw.length >= 8 && /[a-z]/.test(pw) && /[A-Z]/.test(pw) && /\d/.test(pw) && /[^A-Za-z0-9]/.test(pw), `${name} takes only passwords of 8 or more characters with upper and lower case letters, a digit and a symbol`);
+        return fillSteps(run, { next: /(?!)/, submit: /^create$/i, signUp: true, maxSteps: 2 });
       }
       await clickLink(ctx.cdp, /^create account$/i, 30_000);
       await waitForBox(ctx, /e-?mail/i);
