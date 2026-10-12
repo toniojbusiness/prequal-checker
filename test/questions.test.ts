@@ -931,3 +931,11 @@ test("a breed is picked from a list as the profile names it, then without its 'm
   assert.ok(lookup?.kind === "text" && lookup.text === "Labrador Retriever" && lookup.also?.[0] === "Labrador Retriever mix" && lookup.pick?.length);
   assert.deepEqual(plan(field("text", "Breed"), p).answer, { kind: "text", text: "Labrador Retriever mix", pick: undefined });
 });
+
+test("a question asked of the pet by its name reads as asked of the pet (ASPCA's \"How old is Max?\"), and logs never hold the name", () => {
+  const p = { ...testProfile, petName: "Max", petAge: 3, petSpecies: "dog" as const, petSex: "male" as const };
+  assert.equal(plan(field("select", "How old is Max? *", "Basic Pet Info"), p).question, "petAge");
+  assert.equal(plan(field("radio", "Dog", "Basic Pet Info | petspecies"), p).question, "petSpecies");
+  assert.equal(plan(field("radio", "Male", "Gender Male Female | petdata.sex"), p).question, "petSex");
+  assert.equal(redactor(p)("What breed is Max? Maximum 3 words, MAX's toy"), "What breed is <petName>? Maximum 3 words, <petName>'s toy");
+});

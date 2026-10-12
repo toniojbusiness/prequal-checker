@@ -4,6 +4,8 @@ import type { Profile } from "../../shared/types";
 export const PERSONAL_FIELDS = [
   "firstName", "middleName", "lastName", "dateOfBirth", "ssn", "email", "username", "phone", "addressLine1", "addressLine2",
   "city", "zip", "annualIncome", "monthlyHousingPayment", "occupation", "accountPassword", "accountPasswordNoSpecial", "accountPasswordLong", "accountPasswordLongSpecial",
+  // Quote sites ask by it once it is typed ("How old is Max?"), and carry it in their addresses.
+  "petName",
 ] as const satisfies ReadonlyArray<keyof Profile>;
 
 /**
@@ -68,7 +70,8 @@ export function redactor(profile: Profile): (s: string) => string {
     .concat(Object.values(profile.sitePasswords ?? {}).map((value) => ["accountPassword", value] as const))
     .filter(([, value]) => value.length >= 3)
     .sort((a, b) => b[1].length - a[1].length)
-    .map(([key, value]) => [key, new RegExp(pattern(value), "gi")] as const);
+    // A pet's name is often a word too ("Max"): only as a whole word, never inside "maximum".
+    .map(([key, value]) => [key, new RegExp(key === "petName" ? `\\b${pattern(value)}\\b` : pattern(value), "gi")] as const);
   const phone = (profile.phone ?? "").replace(/\D/g, "");
   const ssn = (profile.ssn ?? "").replace(/\D/g, "");
   const street = /^\s*(\d+[a-z]?)\s+([a-z]{3,})\b/i.exec(profile.addressLine1 ?? "");

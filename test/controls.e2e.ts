@@ -430,16 +430,15 @@ app.whenReady().then(async () => {
     assert.deepEqual(reasons, []);
   });
 
-  await check("answers pet type and sex radios labelled only by aria-label, 'Select Dog as your pet type' (Trupanion)", async () => {
+  await check("answers pet type and sex radios whose labels hold the question and 'Select Dog as your pet type' (Trupanion)", async () => {
     await open(`<form id="f" action="javascript:void(0)">
-      <style>.toggle input { position: absolute; opacity: 0; width: 1px; height: 1px } .toggle label { display: inline-block; width: 80px; height: 40px; border: 1px solid }</style>
+      <style>.toggle input { position: absolute; opacity: 0; width: 1px; height: 1px } .toggle label { display: inline-block; min-width: 80px; height: 40px; border: 1px solid } .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0) }</style>
       <label for="pn">What's your pet's name?</label><input id="pn" name="QuotePetName" aria-label="Enter your pet's name" required>
-      <p>Are they a dog or cat?</p>
-      <div class="toggle"><input type="radio" id="pt1" name="QuotePetType" value="1" aria-label="Select Dog as your pet type" required><label for="pt1"><img alt=""></label>
-        <input type="radio" id="pt2" name="QuotePetType" value="2" aria-label="Select Cat as your pet type"><label for="pt2"><img alt=""></label></div>
-      <p>Your pet is:</p>
-      <div class="toggle"><input type="radio" id="g1" name="QuotePetGender" value="M" aria-label="Select Boy pet" required><label for="g1">Boy</label>
-        <input type="radio" id="g2" name="QuotePetGender" value="F" aria-label="Select Girl pet"><label for="g2">Girl</label></div>
+      <div class="toggle"><input type="radio" id="pt1" name="QuotePetType" value="1" required><label for="pt1">Are they a dog or cat? <span class="sr">Select Dog as your pet type</span><img alt=""></label>
+        <input type="radio" id="pt2" name="QuotePetType" value="2"><label for="pt2">Cat <span class="sr">Select Cat as your pet type</span></label></div>
+      <span>and</span>
+      <div class="toggle"><input type="radio" id="g1" name="QuotePetGender" value="M" required><label for="g1">Your pet is: <span class="sr">Select Boy pet</span></label>
+        <input type="radio" id="g2" name="QuotePetGender" value="F"><label for="g2">Girl <span class="sr">Select Girl pet</span></label></div>
       <button type="submit">Continue</button>
     </form><script>window.sent = null; f.addEventListener("submit", () => { window.sent = Object.fromEntries(new FormData(f)); document.body.innerHTML = "<p>Thanks</p>"; });</script>`);
     assert.equal(await fillSteps({ ...ctx, profile: pet }, { ...QUOTE, maxSteps: 2 }), "unrecognized-page", logs.join("\n"));
@@ -493,14 +492,17 @@ app.whenReady().then(async () => {
       <button type="submit">Let's Get Started</button>
     </form>
     <script>
+      // As react-select draws it: its options carry no role, only ids and classes.
       const open = () => {
         if (document.getElementById("menu")) return;
         const menu = document.createElement("div");
-        menu.id = "menu"; menu.setAttribute("role", "listbox");
-        for (const t of ["Dog", "Cat"]) {
-          const o = document.createElement("div"); o.setAttribute("role", "option"); o.textContent = t;
-          o.addEventListener("click", () => { hiddenType.value = t; document.getElementById("ph")?.remove(); vc.querySelector(".select__single-value")?.remove(); const v = document.createElement("div"); v.className = "select__single-value"; v.textContent = t; vc.prepend(v); menu.remove(); });
-          menu.append(o);
+        menu.id = "menu"; menu.className = "select__menu";
+        menu.innerHTML = '<div class="select__menu-list" role="listbox" id="react-select-PetType-listbox"></div>';
+        PetType.setAttribute("aria-controls", "react-select-PetType-listbox");
+        for (const [i, t] of ["Cat", "Dog"].entries()) {
+          const o = document.createElement("div"); o.className = "select__option"; o.id = "react-select-PetType-option-" + i; o.textContent = t;
+          o.addEventListener("click", () => { hiddenType.value = t; document.getElementById("ph")?.remove(); vc.querySelector(".select__single-value")?.remove(); const v = document.createElement("div"); v.className = "select__single-value"; v.textContent = t; vc.prepend(v); menu.remove(); PetType.removeAttribute("aria-controls"); });
+          menu.firstChild.append(o);
         }
         document.getElementById("PetType-box").append(menu);
       };

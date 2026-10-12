@@ -498,7 +498,7 @@ export const QUESTIONS: Question[] = [
   },
   {
     id: "petSpecies",
-    ask: [/\bdog or (a )?cat\b/, /\bcat or (a )?dog\b/, /\b(pet )?species\b/, /\bwhat kind of pet\b/, /\bpet'?s? type\b/, /\bmy pet is a\b/, /pettype\b/, /\btype of pet\b/],
+    ask: [/\bdog or (a )?cat\b/, /\bcat or (a )?dog\b/, /\b(pet )?species\b/, /\bpet.?species\b/, /\bwhat kind of pet\b/, /\bpet'?s? type\b/, /\bmy pet is a\b/, /pettype\b/, /\btype of pet\b/],
     controls: CHOICE,
     answer: (p) => (p.petSpecies ? choice(p.petSpecies === "dog" ? /^dog/i : /^cat/i) : null),
   },
@@ -526,8 +526,9 @@ export const QUESTIONS: Question[] = [
   },
   {
     id: "petSex",
-    // Trupanion names its group only "QuotePetGender", its tiles "Select Boy pet" and "Select Girl pet".
-    ask: [/\bpet'?s (sex|gender)\b/, /\bis your pet (a )?(boy|girl|male|female)\b/, /pet.?(sex|gender)\b/, /\bselect (boy|girl) pet\b/],
+    // Trupanion names its group only "QuotePetGender", its tiles "Select Boy pet" and "Select Girl
+    // pet"; Pets Best its "Gender" "PetData.Sex", under the pet's other questions.
+    ask: [/\bpet'?s (sex|gender)\b/, /\bis your pet (a )?(boy|girl|male|female)\b/, /pet\w*[._ -]?(sex|gender)\b/, /\bselect (boy|girl) pet\b/],
     controls: CHOICE,
     answer: (p) => (p.petSex ? choice(p.petSex === "male" ? /^(male|boy)\b/i : /^(female|girl)\b/i) : null),
   },
@@ -1237,8 +1238,22 @@ export function classify(field: FieldInfo, siteQuestions: readonly SiteQuestion[
   return siteQuestions.find(asks(field.haystack)) ?? QUESTIONS.find(asks(field.haystack)) ?? (bare !== field.haystack ? QUESTIONS.find(asks(bare)) : undefined) ?? null;
 }
 
+/**
+ * A field as asked of the pet itself once its name is typed ("How old is Max?", "What breed is
+ * Max?" on ASPCA's second step): read as asking of "your pet", which the pet questions know.
+ */
+function byPetName(field: FieldInfo, profile: Profile): FieldInfo {
+  const name = profile.petName.trim();
+  if (name.length < 2) return field;
+  const re = new RegExp(`\\b${escape(name)}\\b`, "gi");
+  if (!re.test(field.haystack)) return field;
+  const said = (s: string) => s.replace(re, "your pet");
+  return { ...field, label: said(field.label), question: said(field.question), haystack: said(field.haystack) };
+}
+
 /** The answer to give a field, plus what the field was recognised as. */
-export function plan(field: FieldInfo, profile: Profile, siteQuestions: readonly SiteQuestion[] = []): { question: string | null; answer: Answer | null; bundled?: true } {
+export function plan(asked: FieldInfo, profile: Profile, siteQuestions: readonly SiteQuestion[] = []): { question: string | null; answer: Answer | null; bundled?: true } {
+  const field = byPetName(asked, profile);
   const question = classify(field, siteQuestions);
   // A box the site requires that agrees to its terms or privacy policy and also signs up for
   // marketing (First Progress': "... and agree to the First Progress Digital Privacy Policy I agree

@@ -432,11 +432,12 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
     return !!top && top !== el && top.matches("input, select, textarea") && !deepContains(el, top);
   };
   // A radio's other wordings (PageField.alt): its tile's text, aria-label, title, image text and
-  // value, and its label without a leading "Select" or "Choose".
-  const VERB = /^(select|choose|pick)\\s+/i;
+  // value, and its label from its last "Select" or "Choose" on (Trupanion's "Are they a dog or
+  // cat? Select Dog as your pet type" reads "Dog as your pet type").
+  const fromVerb = t => /.*\\b(?:select|choose|pick)\\s+(\\S.*)$/i.exec(t)?.[1] ?? t;
   const altOf = (el, clickEl, label) => {
     const images = [clickEl, labelEl(el)].filter(Boolean).flatMap(b => [...b.querySelectorAll("img[alt]")].map(i => i.alt));
-    const words = [label.replace(VERB, ""), clickEl !== el ? textOf(clickEl) : "", (el.getAttribute("aria-label") || "").replace(VERB, ""), el.getAttribute("title") || "", ...images,
+    const words = [fromVerb(label), clickEl !== el ? textOf(clickEl) : "", fromVerb(el.getAttribute("aria-label") || ""), el.getAttribute("title") || "", ...images,
       isNative(el) && /[a-z]{2}/i.test(el.value) && el.value.length <= 30 ? el.value.replace(/[_-]+/g, " ") : ""];
     const alt = [...new Set(words.map(w => w.trim()).filter(w => w && w !== label))];
     return alt.length ? { alt } : {};
@@ -1479,9 +1480,15 @@ async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: 
     // A dropdown inside a web component (Chase's) lists its options in that component, so
     // another open list on the page (an address lookup's) can't be mistaken for its options.
     const scope = popup || box?.getRootNode().host || document;
-    return deepAll('[role="option"]', scope)
-      .filter(el => el.getClientRects().length > 0)
-      .map(el => ({ pqId: (el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10)), text: optionText(el) }));
+    let found = deepAll('[role="option"]', scope).filter(el => el.getClientRects().length > 0);
+    // Options without the role (react-select's, Figo's: "react-select-PetType-option-0"), in the
+    // list the box names or beside the box: by their ids or classes, the innermost of each.
+    if (!found.length && box) {
+      const near = popup || [box.parentElement, box.parentElement?.parentElement, box.parentElement?.parentElement?.parentElement, box.parentElement?.parentElement?.parentElement?.parentElement].filter(Boolean).at(-1);
+      const like = near ? [...near.querySelectorAll('[id*="-option-"], [class*="option" i]')].filter(el => el.getClientRects().length > 0 && !el.querySelector("input, select, textarea") && optionText(el)) : [];
+      found = like.filter(el => !like.some(other => other !== el && el.contains(other)));
+    }
+    return found.map(el => ({ pqId: (el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10)), text: optionText(el) }));
   })()`;
   let options: Array<{ pqId: string; text: string }> = [];
   // What opens it: the dropdown itself, or the control around a box drawn out of sight (PageField.clickId).
