@@ -43,7 +43,8 @@ export interface MagentoStore {
   terms?: string;
   /**
    * The store emails a link that confirms the account (a store setting), from its own domain:
-   * Gmail opens it once the account is sent (SignupAdapter.emailed).
+   * Gmail opens it once the account is sent (SignupAdapter.emailed). An account made before that
+   * still waits for its link gets a new one sent (sendLinkAgain).
    */
   confirmLink?: boolean;
 }
@@ -89,9 +90,31 @@ export function magentoSignup(id: string, name: string, startUrl: string, store:
       const submit = store.submit ?? /^create (an )?account$/i;
       // One page, so there is never a button to advance with.
       const outcome = await fillSteps(ctx, { next: /(?!)/, submit, signUp: true, form: FORM, questions: store.questions, existingAccount: EXISTS, maxSteps: 2 });
-      return outcome === "submitted" ? afterCreate(ctx) : outcome;
+      const made = outcome === "submitted" ? await afterCreate(ctx) : outcome;
+      return made === "existing-account" && store.confirmLink && ctx.allowSubmit ? sendLinkAgain(ctx, startUrl) : made;
     },
   };
+}
+
+/**
+ * For a store that confirms accounts by an emailed link, where the email has an account already:
+ * Magento's page beside the create page that emails a new link ("Send confirmation link"). An
+ * account still waiting for its link gets a new one, which Gmail then opens ("Please check your
+ * email for confirmation key."); a confirmed one is an existing account ("This email does not
+ * require confirmation.").
+ */
+async function sendLinkAgain(ctx: AdapterContext, startUrl: string): Promise<FillOutcome> {
+  const { cdp } = ctx;
+  const confirmed = /\bthis e-?mail does not require confirmation\b/i;
+  await cdp.goto(startUrl.replace(/customer\/account\/create\/?$/, "customer/account/confirmation/"));
+  const form = 'form[action*="/account/confirmation"], form:has(button.action.send)';
+  await cdp.waitFor(form, 20_000);
+  const outcome = await fillSteps(ctx, { next: /(?!)/, submit: /^send confirmation link$/i, signUp: true, form, existingAccount: confirmed, maxSteps: 2 });
+  if (outcome !== "submitted") return outcome;
+  await waitForSettledPage(cdp, null, 10_000);
+  if (confirmed.test(await cdp.evaluate<string>("document.body?.innerText ?? \"\""))) return "existing-account";
+  ctx.log("The account waits for the link the store emails, so the store sent it again");
+  return "submitted";
 }
 
 /** The store's own account pages, signed in: /customer/account/ (or its index), under any store path. */

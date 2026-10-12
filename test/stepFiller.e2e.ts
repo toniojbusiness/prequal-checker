@@ -1780,8 +1780,10 @@ app.whenReady().then(async () => {
    * drawn a moment after the page loads as Hyvä draws it; `signedIn` sends the create page on to
    * the account, whose page carries the create form hidden in a sign-in pop-up, as Bulk Reef Supply's does. What was posted is kept in `posted`.
    */
-  const magentoStore = (opts: { known?: boolean; signedIn?: boolean; captcha?: boolean; lumaTerms?: boolean } = {}) => {
+  const magentoStore = (opts: { known?: boolean; signedIn?: boolean; captcha?: boolean; lumaTerms?: boolean; unconfirmed?: boolean } = {}) => {
     const posted: Record<string, string>[] = [];
+    const resent: Record<string, string>[] = [];
+    let notConfirmed = false;
     let refused = false;
     const message = opts.captcha ? "Incorrect CAPTCHA" : "There is already an account with this email address. If you are sure that it is your email address, click here to get your password and access your account.";
     const create = () => `<h1>Create New Customer Account</h1><div class="messages" id="msgs"></div>
@@ -1802,6 +1804,17 @@ app.whenReady().then(async () => {
     const handle = async (request: Request) => {
       const url = new URL(request.url);
       if (url.pathname === "/customer/account/create/" && opts.signedIn) return Response.redirect("https://www.mage.test/customer/account/", 302);
+      if (url.pathname === "/customer/account/confirmation/" && request.method === "POST") {
+        resent.push(Object.fromEntries(new URLSearchParams(await request.text())));
+        notConfirmed = !opts.unconfirmed;
+        return Response.redirect(`https://www.mage.test/customer/account/${opts.unconfirmed ? "login/" : "confirmation/"}`, 302);
+      }
+      if (url.pathname === "/customer/account/confirmation/") {
+        return new Response(`<h1>Send confirmation link</h1>${notConfirmed ? '<div class="message error"><div>This email does not require confirmation.</div></div>' : ""}
+          <form action="https://www.mage.test/customer/account/confirmation/" method="post"><p>Please enter your email below and we will send you the confirmation link.</p>
+          <label for="email_address">Email</label><input type="email" id="email_address" name="email" required><button type="submit" class="action send primary"><span>Send confirmation link</span></button></form>`, { headers: { "content-type": "text/html; charset=utf-8" } });
+      }
+      if (url.pathname === "/customer/account/login/") return new Response(`<h1>Customer Login</h1><div class="message success"><div>Please check your email for confirmation key.</div></div>`, { headers: { "content-type": "text/html; charset=utf-8" } });
       if (url.pathname === "/customer/account/createpost/") {
         posted.push(Object.fromEntries(new URLSearchParams(await request.text())));
         refused = !!(opts.known || opts.captcha);
@@ -1812,7 +1825,7 @@ app.whenReady().then(async () => {
           <div hidden><form action="https://www.mage.test/customer/account/createpost/" method="post"><label for="pe">Email</label><input id="pe" type="email" name="email"><label for="pp">Password</label><input id="pp" type="password" name="password"><button>Create an Account</button></form></div>` : "";
       return new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } });
     };
-    return { posted, handle };
+    return { posted, resent, handle };
   };
 
   /** Runs a family's adapter in a window of its own whose https requests `handle` answers, with Gmail and the user standing by. */
@@ -1874,6 +1887,19 @@ app.whenReady().then(async () => {
       assert.deepEqual(reasons, []);
       assert.equal(store.posted.length, 1);
     });
+  });
+
+  await check("a Magento store that confirms accounts by link sends a new link for an account still waiting for one, and calls a confirmed one existing (Magento family: arena)", async () => {
+    for (const unconfirmed of [true, false]) {
+      const store = magentoStore({ known: true, unconfirmed });
+      await inStore(`magento-confirm-${unconfirmed}-e2e`, "mage.test", store.handle, async (storeCdp, run, reasons) => {
+        const adapter = magentoSignup("mage-signup", "Example Magento", "https://www.mage.test/customer/account/create/", { confirmLink: true });
+        assert.deepEqual(adapter.emailed, { from: ["mage.test"], link: "mage.test" });
+        await storeCdp.goto(adapter.startUrl);
+        assert.equal(await adapter.fill(run), unconfirmed ? "submitted" : "existing-account");
+        assert.deepEqual([reasons, store.posted.length, store.resent.map((r) => r.email)], [[], 1, ["test@example.com"]]);
+      });
+    }
   });
 
   await check("a Magento store's sign-up hands the user a form the store sends back with its CAPTCHA box now drawn, not calling it created (Magento family)", async () => {
