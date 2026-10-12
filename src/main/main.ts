@@ -279,18 +279,26 @@ function layout(): void {
   site.setBounds({ x: SIDEBAR_WIDTH, y: panelTop, width: width - SIDEBAR_WIDTH, height: Math.max(0, height - panelTop) });
 }
 
+/**
+ * Tells the sidebar, while it is there: a run still settling as the app quits (SIGTERM, see
+ * before-quit) outlives its window, whose contents are destroyed by then.
+ */
+function toSidebar(channel: string, ...args: unknown[]): void {
+  if (sidebar && !sidebar.isDestroyed() && !sidebar.webContents.isDestroyed()) sidebar.webContents.send(channel, ...args);
+}
+
 /** Shows or hides the panel, holding this site's page, and tells the sidebar. */
 function setPanel(next: PanelStatus): void {
   panel = next;
-  site.setVisible(next.open);
-  sidebar.webContents.send("panel:status", panel);
+  if (site.webContents && !site.webContents.isDestroyed()) site.setVisible(next.open);
+  toSidebar("panel:status", panel);
 }
 
 function sendStatus(siteId: string, state: RunState, message: string): void {
   const status: RunStatus = { siteId, state, message };
   // Kept for a sidebar that loads again mid-run (run:current).
   if (activeRun) activeRun.status = status;
-  sidebar.webContents.send("run:status", status);
+  toSidebar("run:status", status);
 }
 
 /**
@@ -701,7 +709,7 @@ function quotaFor(adapter: Adapter, email: string): QuotaState {
 
 /** Shows the sidebar the saved profile as a run changed it: its site questions. */
 function showProfile(profile: Profile | null): void {
-  if (profile) sidebar.webContents.send("profile:update", profileView(profile));
+  if (profile) toSidebar("profile:update", profileView(profile));
 }
 
 /**
@@ -719,6 +727,8 @@ function profileView(profile: Profile): ProfileView {
  */
 async function reportPage(siteId: string, profile: Profile): Promise<void> {
   const say = (line: string) => console.log(`RUN ${siteId} ${redactReason(profile, line)}`);
+  // Gone once the app quits mid-run (see before-quit).
+  if (!site.webContents || site.webContents.isDestroyed()) return;
   say(`PAGE ${pageAddress(site.webContents.getURL())} | ${site.webContents.getTitle()}`);
   // Read from the page itself: a run parked or stopped has aborted its cdp.
   const read = (site.webContents.executeJavaScript(SITE_COMPLAINTS) as Promise<unknown>).catch((err) => `unavailable (${err})`);
@@ -764,7 +774,7 @@ function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mo
   // A run stopped part way leaves a site under Needs you there, with what for.
   const before = ledger.records(profile.email)[adapter.id];
   const kept = result.state === "cancelled" && needsYou(before) ? before! : ledger.record(profile.email, adapter.id, record);
-  sidebar.webContents.send("ledger:update", adapter.id, kept);
+  toSidebar("ledger:update", adapter.id, kept);
   const settled: Settled = { state, reason, ...(need ? { need } : {}) };
   // A run stopped part way leaves the site as it was.
   if (attended && result.state !== "cancelled") settleYoloEntry(adapter, { ...settled, startedAt, endedAt: at });
@@ -822,7 +832,7 @@ function publishYolo(run: YoloRun): void {
       console.error("Could not save the YOLO run's summary", err);
     }
   }
-  sidebar.webContents.send("yolo:status", run);
+  toSidebar("yolo:status", run);
 }
 
 /** A section's last YOLO run, not a pass over Needs you: the one going on, or the last saved. */
@@ -1171,7 +1181,7 @@ function healthSites(): Adapter[] {
 }
 
 function sendHealth(): void {
-  sidebar.webContents.send("health:status", healthStore.view(health?.check ?? null));
+  toSidebar("health:status", healthStore.view(health?.check ?? null));
 }
 
 function planHealth(): HealthPlan {
@@ -2001,3 +2011,25 @@ app.whenReady().then(async () => {
 });
 
 app.on("window-all-closed", () => app.quit());
+
+/**
+ * Quitting while a run goes on (SIGTERM or SIGINT, as a supervisor sends to end a run that has
+ * stopped moving, or the app's own Quit): the run is stopped first, as the sidebar's Stop stops it,
+ * so its site ends as stopped, a YOLO run's summary is saved and a command-line run prints it, and
+ * the app then quits. A run that doesn't settle within 15 s is left as it is.
+ */
+let quitWhenSettled = false;
+app.on("before-quit", (event) => {
+  if (quitWhenSettled || (!yoloGoing() && !activeRun)) return;
+  event.preventDefault();
+  quitWhenSettled = true;
+  console.log("Quitting: stopping the run going on first");
+  stopYolo();
+  activeRun?.controller.abort(new Error("Stopped: the app is quitting"));
+  if (site.webContents && !site.webContents.isDestroyed()) site.webContents.stop();
+  const settled = (yoloDone ?? Promise.resolve()).catch(() => undefined);
+  // A second on, so a command-line run, which polls, prints its summary first.
+  void Promise.race([settled, new Promise((resolve) => setTimeout(resolve, 15_000))]).then(() => setTimeout(() => app.quit(), 1000));
+});
+// Node's own handling of these ends the process at once; they quit the app instead, as above.
+for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => app.quit());
