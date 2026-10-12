@@ -12,8 +12,9 @@ export default {
   startUrl: "https://www.wunderground.com/signup",
   allowedDomains: ["wunderground.com"],
   async fill(ctx) {
-    await ctx.cdp.waitFor('input[name="confirmpassword"], input[name="form-confirm-password"], input#form-confirm-password', 60_000);
+    // Its two versions name their boxes apart, so the form is known by its two password boxes.
+    await ctx.cdp.waitUntil(`[...document.querySelectorAll('form input[type="password"]')].filter((e) => e.offsetParent).length >= 2`, 60_000, "the sign-up form");
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^sign up$/i, signUp: true, form: 'form:has(input[name="confirmpassword"], input[name="form-confirm-password"], input#form-confirm-password)', maxSteps: 2 });
+    return fillSteps(ctx, { next: /(?!)/, submit: /^sign up$/i, signUp: true, form: 'form:has(input[type="password"])', maxSteps: 2 });
   },
 } satisfies SignupAdapter;
