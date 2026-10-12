@@ -1192,6 +1192,17 @@ app.whenReady().then(async () => {
     assert.deepEqual(reasons, [`The site hasn't created the account yet. Fix anything it highlighted and click "Create Account" in the panel yourself, then click Continue in the sidebar.`]);
   });
 
+  await check("stops a sign-up as an existing account when the site says so beside the form it keeps showing (Furniture Row)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<div id="msg"></div>` + SIGNUP_FORM.replace(
+      'f.addEventListener("submit", () => { window.created++;',
+      'f.addEventListener("submit", () => { window.created++; msg.innerHTML = "<p role=alert>A user already exists with the given Username and Email. Forgot your Username/Password?</p>"; return;',
+    )));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, { ...SIGNUP_RULES, form: "form" }), "existing-account");
+    assert.deepEqual(reasons, []);
+  });
+
   await check("counts a sign-up made where the site says so over the form it keeps showing (Bulk Reef Supply)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
       'f.addEventListener("submit", () => { window.created++;',
@@ -1239,6 +1250,7 @@ app.whenReady().then(async () => {
       ["an existing account by its user id (Universal Studios Hollywood)", { status: 409, body: JSON.stringify({ error: "Conflict", message: "An account with that user id already exists" }) }, "existing-account", null],
       ["an existing account, in Laravel's words (Black Bear Diner)", { status: 422, body: JSON.stringify({ message: "The email has already been taken.", errors: { email: ["The email has already been taken."] } }) }, "existing-account", null],
       ["an existing account by its email or phone (Papa Murphy's)", { status: 401, body: JSON.stringify({ code: "account.uniqueness_conflict", message: "There’s already an account associated with this email address or phone number." }) }, "existing-account", null],
+      ["an existing account by its username and email (Furniture Row)", { status: 409, body: JSON.stringify({ code: "COR-007", message: "A user already exists with the given Username and Email." }) }, "existing-account", null],
       ["a field it refuses by its name (World Market, on SFCC)", { status: 200, body: JSON.stringify({ action: "Account-SubmitRegistration", fields: { dwfrm_profile_customer_phone: "This phone number is already in use." }, aFieldErrors: [] }) }, "submitted", /^The site hasn't created the account yet\. It answered: "This phone number is already in use\." Fix anything/],
       ["the new account in its reply, the form still showing (Furniture Row)", { status: 200, body: JSON.stringify({ customer: { id: 4021, login: "x", registrationDate: "2026-10-12" } }) }, "submitted", null],
       ["201 Created with the new user's id (Ocean State Job Lot)", { status: 201, body: JSON.stringify({ customerAccount: { userId: 7 }, accessToken: "t", userId: 7 }) }, "submitted", null],

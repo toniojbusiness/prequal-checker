@@ -144,10 +144,11 @@ const EXISTING_ACCOUNT = /\bsign in to your account\b|\bwelcome back\b|\bchoose 
  * account already exists with this email address.", Costa: "This email address appears to be
  * associated with an existing account.", Universal's reply: "An account with that user id already exists",
  * Dell: "The email address you have entered is already registered with Dell.", Black Bear Diner: "The email has already been taken.",
- * Papa Murphy's: "There's already an account associated with this email address or phone number."). Never the "Already have an account?" link
+ * Papa Murphy's: "There's already an account associated with this email address or phone number.", Furniture Row: "A user
+ * already exists with the given Username and Email."). Never the "Already have an account?" link
  * of a create form, nor the "Sign in to your account" one some show beside it.
  */
-const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) (e-?mail( address)?|user ?id|username) )?already exists\b|\be-?mail( address)?( you( have)? entered)? (is )?already (registered|in use|taken)\b|\bthat e-?mail( address)? is already in use\b|\balready (been )?registered with (another|an) account\b|\bfound an online account with this e-?mail\b|\balready associated with (another|an) (online )?account\b|\bassociated with an existing account\b|\ba user with this (\w+ )?e-?mail( address)? already exists\b|\be-?mail( address)? has already been (taken|registered|used)\b|\balready an account associated with (this|that|your) e-?mail\b/i;
+const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) (e-?mail( address)?|user ?id|username) )?already exists\b|\be-?mail( address)?( you( have)? entered)? (is )?already (registered|in use|taken)\b|\bthat e-?mail( address)? is already in use\b|\balready (been )?registered with (another|an) account\b|\bfound an online account with this e-?mail\b|\balready associated with (another|an) (online )?account\b|\bassociated with an existing account\b|\ba user with this (\w+ )?e-?mail( address)? already exists\b|\be-?mail( address)? has already been (taken|registered|used)\b|\balready an account associated with (this|that|your) e-?mail\b|\b(a )?user already exists with (this|that|the|the given) (username (and|or) )?e-?mail\b/i;
 
 /**
  * Sign-ups only: a message the site newly shows once its create button is clicked that says the
@@ -2023,8 +2024,10 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         const answer = await repliesSince(ctx, sentAt, redact);
         if (answer.line) ctx.log(`Page ${page}: the site answered "${create.text}" with ${answer.line}`);
         // A site can look the email up only once the form is sent (Best Buy's "An account with this
-        // email already exists." over its form), and say so on the page or in its reply.
-        if (saysAccountExists(after.text, EXISTING_ACCOUNT_REPLY) || saysAccountExists(answer.said, EXISTING_ACCOUNT_REPLY)) {
+        // email already exists." over its form), and say so on the page, in a message beside the
+        // form (Furniture Row's) or in its reply.
+        const alert = await newAlerts(ctx, alertsBefore, redact);
+        if ([after.text, alert, answer.said].some((text) => saysAccountExists(text, EXISTING_ACCOUNT_REPLY))) {
           ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
           return "existing-account";
         }
@@ -2037,7 +2040,6 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         // A site can make the account and keep its form showing (Furniture Row, Ocean State Job
         // Lot), or say so only in a message over it (Bulk Reef Supply's "Thank you for
         // registering"): its reply returns the new account, or its message says it was made.
-        const alert = await newAlerts(ctx, alertsBefore, redact);
         if (answer.made || SAYS_MADE.test(alert)) {
           ctx.log(`Page ${page}: the site made the account (${answer.made ? `its reply to "${create.text}", ${answer.made}, returns it` : `it says: "${alert}"`}), though its form still shows`);
           return "submitted";
