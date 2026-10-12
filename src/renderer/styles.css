@@ -1527,9 +1527,11 @@ kbd {
   overflow: hidden;
 }
 
+/* The site, then its actions: on one row where they fit, the actions on a row of their own where
+   they would squeeze the site's name (the narrowest window, with a YOLO run's Stop after). */
 .panel-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   column-gap: 16px;
   row-gap: 6px;
@@ -1539,6 +1541,7 @@ kbd {
 }
 
 .panel-site {
+  flex: 1 1 220px;
   min-width: 0;
 }
 
@@ -1571,9 +1574,11 @@ kbd {
 }
 
 .panel-actions {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-left: auto;
 }
 
 .panel-actions .link {
@@ -1587,7 +1592,8 @@ kbd {
 
 /* The run's latest line; while it waits on the user, all of what it asks. */
 .panel-message {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

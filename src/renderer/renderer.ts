@@ -887,11 +887,12 @@ function updateRow(row: SiteRow, site: SiteInfo, why: string): void {
   row.when.textContent = at ? whenOf(at) : "";
   row.when.dateTime = at ?? "";
   row.when.title = at ? `Last run ${timeOf(at)}` : "";
-  // The saved password its account was made with, first so a narrow row keeps it; then its other brands or its domain.
+  // Another saved password than the main one, where its account was made with it, first so a
+  // narrow row keeps it; then its other brands or its domain. The tooltip names any.
   const record = records.get(site.id);
   const signIn = record?.account === "created" ? record.password : undefined;
   const about = nameParts(site.name)[1] || site.domain;
-  row.sub.textContent = [...(signIn ? [PASSWORD_LABELS[signIn]] : []), about].join(" · ");
+  row.sub.textContent = [...(signIn && signIn !== "main" ? [PASSWORD_LABELS[signIn]] : []), about].join(" · ");
   row.sub.title = [...(signIn ? [`The account was created with ${PASSWORD_NAMES[signIn]}: sign in with that one`] : []), about].join("\n");
   renderMarks(row.marks, site);
   row.run.hidden = waiting;
