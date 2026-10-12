@@ -11,6 +11,7 @@ export default {
   name: "Star City Games",
   startUrl: "https://login.starcitygames.com/register",
   allowedDomains: ["starcitygames.com"],
+  emailed: { from: ["starcitygames.com"], link: "starcitygames.com" },
   async fill(ctx) {
     await ctx.cdp.waitFor('form#login-form input[name="password_confirmation"]', 30_000);
     // One page, so there is never a button to advance with.
