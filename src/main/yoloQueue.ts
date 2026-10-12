@@ -1,0 +1,269 @@
+import type { Need, YoloRun, YoloSite, YoloState } from "../shared/types";
+import type { Adapter } from "./adapters/types";
+import type { QuotaState } from "./codeQuota";
+import type { Platform } from "./platforms";
+
+/** The most sites a YOLO run takes at once. */
+export const MAX_PARALLEL = 4;
+
+/** The least time between two sites of a parallel YOLO run starting, so loads stay spaced. */
+export const START_SPACING_MS = 4000;
+
+/** Where a run leaves its site in a YOLO run, and why; what for, if it needs the user; and the bot wall it met, if any. */
+export interface Settled {
+  state: YoloState;
+  reason: string;
+  need?: Need;
+  /** What the site did, after its name: "showed a bot check", "blocked the connection (ERR_CONNECTION_RESET)". */
+  wall?: string;
+}
+
+/** What a YOLO run's queue runs with, so a test can stand in for the sites and the clock's waits. */
+export interface QueueDeps<L> {
+  /** The site of a queue entry: throws for one no longer in the app. */
+  adapter(id: string): Adapter;
+  platformOf(adapter: Adapter): Platform;
+  /** Whether the site's platform will send the run's address a code now, `pending` codes being asked for meanwhile. */
+  quota(adapter: Adapter, pending: number): Promise<QuotaState> | QuotaState;
+  /** Runs one site, in one of the lanes, and says how it left it. */
+  runSite(adapter: Adapter, lane: L): Promise<Settled>;
+  /** Where sites run, one at a time each: as many as the run takes at once. The first is the site panel. */
+  lanes: L[];
+  /** The least time between a site's run ending and the next starting. */
+  gapMs: number;
+  /** The least time between two sites starting. */
+  spacingMs: number;
+  /** Saves and shows the run, after every change. */
+  publish(run: YoloRun): void;
+  /** A command-line run's lines. */
+  log?(line: string): void;
+  /** Given what ends the wait going on early (Go on now), or null once there is none. */
+  onWait?(end: (() => void) | null): void;
+  /** How long the queue waits after `walls` sites in a row met a bot wall (wallWaitMs). */
+  wallWaitMs?(walls: number): number;
+}
+
+/**
+ * How long a YOLO run waits before its next site after the n-th site in a row with a bot wall:
+ * a minute, doubling with each, to 16 minutes.
+ */
+export function wallWaitMs(walls: number): number {
+  return 60_000 * 2 ** Math.min(walls - 1, 4);
+}
+
+/** The senders a site's emailed code or link comes from, lower-cased: none for a site that emails none. */
+export function sendersOf(adapter: Adapter): string[] {
+  return adapter.emailed ? adapter.emailed.from.map((s) => s.trim().toLowerCase()) : [];
+}
+
+/** The domain of a sender: an address's, or the domain itself. */
+function senderDomain(sender: string): string {
+  return sender.includes("@") ? sender.slice(sender.lastIndexOf("@") + 1) : sender;
+}
+
+/**
+ * Whether an email from one of `a`'s senders could be one of `b`'s: the same address or domain,
+ * or one's domain at or under the other's ("mail.shop.com" under "shop.com"). Two sites that can
+ * get the same email never wait for one at once, so each code or link goes to the site that asked.
+ */
+export function sendersOverlap(a: readonly string[], b: readonly string[]): boolean {
+  const under = (x: string, y: string) => x === y || x.endsWith(`.${y}`);
+  return a.some((x) => b.some((y) => {
+    if (x.includes("@") && y.includes("@")) return x === y;
+    const dx = senderDomain(x), dy = senderDomain(y);
+    return under(dx, dy) || under(dy, dx);
+  }));
+}
+
+/** What the queue does next: start an entry, wait for a running site to end, or wait for codes. */
+export type NextStep =
+  | { start: YoloSite; adapter: Adapter | null }
+  | { wait: "running" }
+  | { wait: "codes"; until: number; reason: string }
+  | { wait: "none" };
+
+/**
+ * The queue's next step, its entries in order: the first that may start beside those running
+ * (`running`): not the same site, no sender one of them may also get an email from, and its
+ * platform able to send the address one more code than those running on it may be asking for.
+ * An entry whose platform won't send the address a code even with none asked for is marked as
+ * waiting for codes (`deferred`), with why; one held back only by a running site isn't.
+ */
+export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], deps: Pick<QueueDeps<L>, "adapter" | "platformOf" | "quota">): Promise<NextStep> {
+  const queued = run.sites.filter((s) => s.state === "queued");
+  if (!queued.length) return { wait: "none" };
+  let soonest: { until: number; reason: string } | null = null;
+  let held = false;
+  for (const entry of queued) {
+    let adapter: Adapter;
+    try {
+      adapter = deps.adapter(entry.id);
+    } catch {
+      // Gone from the app: its run fails, saying so.
+      return { start: entry, adapter: null };
+    }
+    if (running.some((a) => a.id === adapter.id) || running.some((a) => sendersOverlap(sendersOf(a), sendersOf(adapter)))) {
+      held = true;
+      continue;
+    }
+    const platform = deps.platformOf(adapter);
+    const alone = await deps.quota(adapter, 0);
+    if (!alone.open) {
+      const clock = new Date(alone.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+      entry.deferred = { until: new Date(alone.until).toISOString(), reason: `Waits for ${platform.name} to send this address codes again, about ${clock}.` };
+      if (!soonest || alone.until < soonest.until) soonest = alone;
+      continue;
+    }
+    const pending = running.filter((a) => deps.platformOf(a).id === platform.id).length;
+    if (pending && !(await deps.quota(adapter, pending)).open) {
+      held = true;
+      continue;
+    }
+    return { start: entry, adapter };
+  }
+  if (held || !soonest) return { wait: "running" };
+  return { wait: "codes", ...soonest };
+}
+
+/**
+ * Runs a YOLO run's queued sites in order, as many at once as it has lanes, until they end or
+ * Stop is clicked (run.stopping), then marks the run ended. Each site starts no sooner than
+ * `spacingMs` after the last started and `gapMs` after the last ended. A site that meets a bot
+ * wall (Settled.wall) makes the queue wait before starting another, longer with each wall in a
+ * row. A site whose platform won't send the address another code yet waits, and the next one
+ * runs in its place (nextStep); while every site left waits so, the queue waits for the first
+ * platform to send codes again.
+ */
+export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<void> {
+  const free = [...deps.lanes];
+  const running = new Map<YoloSite, Adapter | null>();
+  /** How many sites' runs have ended, and what wakes the queue waiting for the next to. */
+  let ends = 0;
+  let wake: () => void = () => {};
+  /** Resolves once a site's run has ended since the queue saw `ends` at `seen`. */
+  const ended = (seen: number) => new Promise<void>((resolve) => {
+    if (ends !== seen) resolve();
+    else wake = resolve;
+  });
+  let walls = 0;
+  let wallUntil = 0;
+  let lastStart = -Infinity;
+  let lastEnd = -Infinity;
+  const wallMs = deps.wallWaitMs ?? wallWaitMs;
+
+  /** Waits `ms`; with `endable`, or until Stop or the user's Go on now; with `seen`, or until a site's run ends since then. */
+  const pause = async (ms: number, endable: boolean, seen?: number): Promise<void> => {
+    let timer: NodeJS.Timeout | undefined;
+    const waits: Array<Promise<void>> = [new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))];
+    if (endable) waits.push(new Promise<void>((resolve) => deps.onWait?.(resolve)));
+    if (seen !== undefined) waits.push(ended(seen));
+    await Promise.race(waits);
+    clearTimeout(timer);
+    if (endable) deps.onWait?.(null);
+  };
+
+  const start = (entry: YoloSite, adapter: Adapter | null) => {
+    const lane = free.shift()!;
+    delete entry.deferred;
+    entry.state = "running";
+    entry.startedAt = new Date().toISOString();
+    lastStart = Date.now();
+    deps.publish(run);
+    // Set first: a run that fails at once ends before the line after this one.
+    running.set(entry, adapter);
+    void (async () => {
+      let settled: Settled;
+      try {
+        settled = await deps.runSite(deps.adapter(entry.id), lane);
+      } catch (err) {
+        settled = { state: "failed", reason: err instanceof Error ? err.message : String(err) };
+      }
+      entry.state = settled.state;
+      entry.reason = settled.reason;
+      if (settled.need) entry.need = settled.need;
+      else delete entry.need;
+      entry.endedAt = new Date().toISOString();
+      lastEnd = Date.now();
+      deps.log?.(`YOLO ${entry.id} ${entry.state}: ${entry.reason}${settled.wall ? ` (bot wall: ${settled.wall})` : ""}`);
+      walls = settled.wall ? walls + 1 : 0;
+      if (settled.wall) {
+        const ms = wallMs(walls);
+        wallUntil = Math.max(wallUntil, Date.now() + ms);
+        run.waiting = {
+          until: new Date(wallUntil).toISOString(),
+          reason: walls === 1
+            ? `${entry.name} ${settled.wall}, so the next site waits a while, in case sites are flagging this network.`
+            : `${walls} sites in a row met a bot wall (${entry.name} ${settled.wall}), so the next site waits longer.`,
+        };
+      }
+      running.delete(entry);
+      free.push(lane);
+      ends++;
+      deps.publish(run);
+      wake();
+    })();
+  };
+
+  for (;;) {
+    const seen = ends;
+    const more = run.sites.some((s) => s.state === "queued");
+    if (run.stopping || !more) {
+      if (!running.size) break;
+      await ended(seen);
+      continue;
+    }
+    if (!free.length) {
+      await ended(seen);
+      continue;
+    }
+    // After a bot wall: no site starts until the wait is over, though those running go on.
+    if (wallUntil > Date.now()) {
+      if (run.waiting) deps.log?.(`YOLO waiting ${Math.round((wallUntil - Date.now()) / 1000)} s: ${run.waiting.reason}`);
+      deps.publish(run);
+      await pause(wallUntil - Date.now(), true);
+      wallUntil = 0;
+      if (!run.waiting?.limit) delete run.waiting;
+      deps.publish(run);
+      continue;
+    }
+    const spaced = Math.max(lastStart + deps.spacingMs, lastEnd + deps.gapMs) - Date.now();
+    if (spaced > 0) {
+      await pause(spaced, false);
+      continue;
+    }
+    const step = await nextStep(run, [...running.values()].filter((a) => a !== null), deps);
+    if ("start" in step) {
+      start(step.start, step.adapter);
+      continue;
+    }
+    if (step.wait === "none") continue;
+    // Marked as waiting for codes on the way: shown at once.
+    deps.publish(run);
+    if (step.wait === "running") {
+      await ended(seen);
+      continue;
+    }
+    if (running.size) {
+      // Codes may free up before a running site ends.
+      await pause(Math.max(1000, step.until - Date.now()), false, seen);
+      continue;
+    }
+    // Every site left waits for its platform: only Stop ends this early, as asking sooner would
+    // spend a code the platform refuses.
+    const left = run.sites.filter((s) => s.state === "queued").length;
+    run.waiting = {
+      until: new Date(step.until).toISOString(),
+      reason: `${left === 1 ? "The site left waits" : `The ${left} sites left wait`} for codes: ${step.reason}`,
+      limit: true,
+    };
+    const ms = Math.max(1000, step.until - Date.now());
+    deps.log?.(`YOLO waiting ${Math.round(ms / 1000)} s: ${run.waiting.reason}`);
+    deps.publish(run);
+    await pause(ms, true);
+    delete run.waiting;
+    deps.publish(run);
+  }
+  delete run.waiting;
+  run.endedAt = new Date().toISOString();
+  deps.publish(run);
+}

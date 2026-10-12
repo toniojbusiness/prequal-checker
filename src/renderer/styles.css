@@ -1171,6 +1171,14 @@ kbd {
   accent-color: var(--accent);
 }
 
+.parallel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-weight: 550;
+}
+
 .test-note {
   display: block;
   margin-top: 6px;

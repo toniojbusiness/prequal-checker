@@ -370,6 +370,8 @@ export interface YoloRun {
   resumedAt?: string;
   /** How many of the section's sites it left out as done or with an account. */
   skipped?: number;
+  /** How many of its sites it takes at once, when more than one: the first in the site panel, the others beside it, unseen. */
+  parallel?: number;
   /**
    * A pass over the section's Needs you sites: each run waits for the user where it needs them,
    * as a single run does, instead of being set aside. Not saved: the ledger keeps its outcomes.
@@ -536,10 +538,13 @@ export interface Api {
   cancel(): void;
   onStatus(callback: (status: RunStatus) => void): void;
   planYolo(kind: SiteInfo["kind"]): Promise<YoloPlan>;
-  /** Starts the confirmed plan, with its done sites if `includeDone`; `count` must still match it. */
-  startYolo(kind: SiteInfo["kind"], count: number, includeDone: boolean): Promise<void>;
-  /** Continues the section's last YOLO run with the `count` sites it didn't get to. */
-  resumeYolo(kind: SiteInfo["kind"], count: number): Promise<void>;
+  /**
+   * Starts the confirmed plan, with its done sites if `includeDone`, `parallel` sites at once (1
+   * unless given); `count` must still match it.
+   */
+  startYolo(kind: SiteInfo["kind"], count: number, includeDone: boolean, parallel?: number): Promise<void>;
+  /** Continues the section's last YOLO run with the `count` sites it didn't get to, `parallel` at once. */
+  resumeYolo(kind: SiteInfo["kind"], count: number, parallel?: number): Promise<void>;
   /** What a pass over the section's Needs you sites (those of `need`, or all with null) would do, for its confirmation. */
   planPass(kind: SiteInfo["kind"], need: Need | null): Promise<YoloPlan>;
   /**

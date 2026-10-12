@@ -1,5 +1,5 @@
 import { started } from "./startup";
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, session, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, session, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from "electron";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -16,6 +16,7 @@ import { Cdp, DEEP } from "./cdp";
 import { explore, parseSteps, type ExplorePage } from "./explore";
 import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { copyGmailClient, countMessagesFrom, gmailReader, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
+import { hiddenLane, type Lane } from "./lanes";
 import { isDone, SiteLedger } from "./ledger";
 import { BLOCK_PAGE, NETWORK_BLOCKS } from "./walls";
 import { pageAddress, watchReplies } from "./siteReplies";
@@ -24,6 +25,7 @@ import { endRunFolder, makeRunFolder, sweepRunFolders } from "./isolated";
 import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesView, profileStore, renameProfile, switchProfile, type Vault } from "./profiles";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { rememberBounds, savedBounds } from "./window";
+import { MAX_PARALLEL, runQueue, START_SPACING_MS, type Settled } from "./yoloQueue";
 
 /** The value given after `flag` on the command line, if the flag is there. */
 function option(flag: string): string | undefined {
@@ -117,6 +119,18 @@ const cliGapMs = (() => {
 })();
 
 /**
+ * `--parallel <n>` (1 by default, up to MAX_PARALLEL) for --yolo and --test-yolo: how many of its
+ * sites the run takes at once, as the YOLO confirmation's "Sites at once" picks it.
+ */
+const cliParallel = (() => {
+  const value = option("--parallel");
+  if (!cliYoloIds || value === undefined) return 1;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_PARALLEL) throw new Error(`--parallel takes a whole number from 1 to ${MAX_PARALLEL} for a YOLO run, not "${value}"`);
+  return n;
+})();
+
+/**
  * `--profile <name>`: the saved profile this run uses, by its name in the profile card's list (any
  * case), in place of the active one, which stays as it was. For --yolo, --test-run, --test-yolo
  * and the rest; the app opened with it starts on that profile.
@@ -187,7 +201,11 @@ let site: WebContentsView;
 let currentAdapter: Pick<Adapter, "allowedDomains"> | null = null;
 /** The user's answer to a run waiting on them: go on, or set the site aside under Needs you. */
 type Answer = "continue" | "skip";
-let activeRun: { controller: AbortController; resume: ((answer: Answer) => void) | null; status: RunStatus | null } | null = null;
+type ActiveRun = { controller: AbortController; resume: ((answer: Answer) => void) | null; status: RunStatus | null };
+/** The run in the site panel, if any. */
+let activeRun: ActiveRun | null = null;
+/** The runs of a YOLO run of several sites at once that go on in hidden windows beside the panel (lanes.ts). */
+const sideRuns = new Set<ActiveRun>();
 /** The health check going on, if any, and what stops it. */
 let health: { check: HealthCheck; stop: AbortController; done: Promise<void> } | null = null;
 /** The saved health checks, global to the profiles: they are about the sites. */
@@ -196,7 +214,7 @@ const healthStore = new HealthStore(() => healthFile(app.getPath("userData")));
 let yolo: YoloRun | null = null;
 /** Ends once that YOLO run has. */
 let yoloDone: Promise<void> | null = null;
-/** Ends that YOLO run's wait before its next site, while it waits (see waitAfterWall). */
+/** Ends that YOLO run's wait before its next site, while it waits (see runQueue). */
 let endYoloWait: (() => void) | null = null;
 /** The notification that a run needs the user, kept so its click still works (one collected loses it). */
 let notice: Notification | null = null;
@@ -294,11 +312,22 @@ function setPanel(next: PanelStatus): void {
   toSidebar("panel:status", panel);
 }
 
-function sendStatus(siteId: string, state: RunState, message: string): void {
+function sendStatus(siteId: string, state: RunState, message: string, run = activeRun): void {
   const status: RunStatus = { siteId, state, message };
   // Kept for a sidebar that loads again mid-run (run:current).
-  if (activeRun) activeRun.status = status;
+  if (run) run.status = status;
   toSidebar("run:status", status);
+}
+
+/** The site panel, as a run's lane. */
+function panelLane(): Lane {
+  return {
+    contents: site.webContents,
+    panel: true,
+    open: (adapter) => {
+      currentAdapter = adapter;
+    },
+  };
 }
 
 /**
@@ -365,7 +394,7 @@ function yoloGoing(): boolean {
 
 /** Throws why no run may start: a site is running, or a health check is. */
 function canRun(): void {
-  if (activeRun || yoloGoing()) throw new Error("A site is already running");
+  if (activeRun || sideRuns.size || yoloGoing()) throw new Error("A site is already running");
   if (health) throw new Error("A health check is running. Wait for it to end, or stop it.");
 }
 
@@ -385,13 +414,13 @@ async function startRun(siteId: string): Promise<void> {
  * returns) ends the app with exit code 1, unless `quitIfStuck` is false. Call `stop` when the
  * run ends.
  */
-function startTimeLimit(controller: AbortController, quitIfStuck = true): { stop(): void; passed(): boolean } {
+function startTimeLimit(controller: AbortController, quitIfStuck = true, contents: WebContents = site.webContents): { stop(): void; passed(): boolean } {
   let passed = false;
   let backstop: NodeJS.Timeout | undefined;
   const timer = setTimeout(() => {
     passed = true;
     controller.abort(new DOMException(`Stopped at the ${timeLimitMs / 1000} s time limit (--time-limit)`, "AbortError"));
-    site.webContents.stop();
+    if (!contents.isDestroyed()) contents.stop();
     if (quitIfStuck) backstop = setTimeout(() => {
       console.error(`The run didn't stop at its ${timeLimitMs / 1000} s time limit; quitting`);
       app.exit(1);
@@ -446,24 +475,16 @@ class Parked extends Error {}
  */
 type RunMode = "single" | "park" | "pass";
 
-/** Where a run leaves its site in a YOLO run, and why; what for, if it needs the user; and the bot wall it met, if any. */
-interface Settled {
-  state: YoloState;
-  reason: string;
-  need?: Need;
-  /** What the site did, after its name: "showed a bot check", "blocked the connection (ERR_CONNECTION_RESET)". */
-  wall?: string;
-}
-
 /**
  * Hand-offs to bot checks that replace the site's page, a sign the network may be flagged
  * wherever they show. A CAPTCHA on a form counts only on the site's first page (see runSite).
  */
 const PAGE_WALL = /check of the browser|check that you are human|bot check|bot protection|press (&|and) hold/i;
 
-/** Whether the panel shows a block page (BLOCK_PAGE): read for 2 s at most, as a page may never answer. */
-async function blockPageShowing(): Promise<boolean> {
-  const probe = (site.webContents.executeJavaScript(BLOCK_PAGE) as Promise<boolean>).catch(() => false);
+/** Whether the lane's page is a block page (BLOCK_PAGE): read for 2 s at most, as a page may never answer. */
+async function blockPageShowing(contents: WebContents): Promise<boolean> {
+  if (contents.isDestroyed()) return false;
+  const probe = (contents.executeJavaScript(BLOCK_PAGE) as Promise<boolean>).catch(() => false);
   return Promise.race([probe, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000))]);
 }
 
@@ -502,23 +523,26 @@ function notifyNeedsYou(adapter: Adapter, reason: string): void {
  * ends the run as "parked" instead of waiting for the user, and the run stops at its time limit,
  * so neither holds up the queue. Otherwise a hand-off waits for the user's Continue, or Skip,
  * which parks it; in "pass" mode a prequalification also waits on its final step or results for
- * them to look at it, before the next site replaces it. Returns how the run leaves the site.
+ * them to look at it, before the next site replaces it. The run goes on in the site panel, or in
+ * a YOLO run of several sites at once, in its `lane`. Returns how the run leaves the site.
  */
-async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warning?: string): Promise<Settled> {
+async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warning?: string, lane: Lane = panelLane()): Promise<Settled> {
   const siteId = adapter.id;
   const park = mode === "park";
   const startedAt = new Date().toISOString();
   const run: NonNullable<typeof activeRun> = { controller: new AbortController(), resume: null, status: null };
   const { signal } = run.controller;
-  const limit = trial || park ? startTimeLimit(run.controller, trial) : null;
+  const contents = lane.contents;
+  const limit = trial || park ? startTimeLimit(run.controller, trial, contents) : null;
   /** Past the site's first page, where any bot check is a wall. */
   let arrived = false;
   /** The bot wall the run is held at, while it is. */
   let wall: string | undefined;
-  activeRun = run;
-  currentAdapter = adapter;
-  setPanel({ siteId, open: true });
-  const cdp = new Cdp(site.webContents, signal, (url) => isAllowedUrl(adapter, url));
+  if (lane.panel) activeRun = run;
+  else sideRuns.add(run);
+  lane.open(adapter);
+  if (lane.panel) setPanel({ siteId, open: true });
+  const cdp = new Cdp(contents, signal, (url) => isAllowedUrl(adapter, url));
   let result: RunResult = { state: "failed", message: "The run ended without a status" };
   /** The saved password last typed into a password box; null once the box keeps one the user typed. */
   let password: PasswordVariant | null = null;
@@ -531,7 +555,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
   };
   const status = (state: RunState, message: string) => {
     result = { state, message };
-    sendStatus(siteId, state, message);
+    sendStatus(siteId, state, message, run);
     if (trial) console.log(`TEST ${siteId} ${state}: ${redactReason(profile, message)}`);
     if (realYoloIds) console.log(`RUN ${siteId} ${state}: ${redactReason(profile, message)}`);
   };
@@ -615,7 +639,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
   let replies: ReturnType<typeof watchReplies> | null = null;
   try {
     cdp.attach();
-    replies = watchReplies(site.webContents);
+    replies = watchReplies(contents);
     ctx.replies = (at) => replies!.since(at);
     if (warning) status("running", warning);
     status("running", `Opening ${adapter.name}`);
@@ -661,13 +685,14 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
       const complaints = await cdp.evaluate(SITE_COMPLAINTS).catch((err) => `unavailable (${err})`);
       console.log(`TEST ${siteId} SITE SAYS ${redactReason(profile, JSON.stringify(complaints))}`);
     }
-    if (cliYoloIds) await reportPage(siteId, profile);
+    if (cliYoloIds) await reportPage(siteId, profile, contents);
     // Only a queue backs off from a wall (runYolo), and only a site it got stuck on.
-    if (mode !== "single" && !wall && ["failed", "stopped", "parked"].includes(result.state) && (await blockPageShowing())) wall = "showed an Access Denied page";
+    if (mode !== "single" && !wall && ["failed", "stopped", "parked"].includes(result.state) && (await blockPageShowing(contents))) wall = "showed an Access Denied page";
     replies?.stop();
-    cdp.detach();
+    if (!contents.isDestroyed()) cdp.detach();
     limit?.stop();
-    activeRun = null;
+    if (lane.panel) activeRun = null;
+    else sideRuns.delete(run);
   }
   if (password) result.password = password;
   if (code) recordCode(adapter, profile, code);
@@ -725,20 +750,20 @@ function profileView(profile: Profile): ProfileView {
  * For a command-line YOLO run (--yolo or --test-yolo): where the site's run left the panel, and what the site
  * says there, redacted, and with `--shots <dir>` a screenshot of it, as evidence of how it ended.
  */
-async function reportPage(siteId: string, profile: Profile): Promise<void> {
+async function reportPage(siteId: string, profile: Profile, contents: WebContents): Promise<void> {
   const say = (line: string) => console.log(`RUN ${siteId} ${redactReason(profile, line)}`);
   // Gone once the app quits mid-run (see before-quit).
-  if (!site.webContents || site.webContents.isDestroyed()) return;
-  say(`PAGE ${pageAddress(site.webContents.getURL())} | ${site.webContents.getTitle()}`);
+  if (!contents || contents.isDestroyed()) return;
+  say(`PAGE ${pageAddress(contents.getURL())} | ${contents.getTitle()}`);
   // Read from the page itself: a run parked or stopped has aborted its cdp.
-  const read = (site.webContents.executeJavaScript(SITE_COMPLAINTS) as Promise<unknown>).catch((err) => `unavailable (${err})`);
+  const read = (contents.executeJavaScript(SITE_COMPLAINTS) as Promise<unknown>).catch((err) => `unavailable (${err})`);
   const complaints = await Promise.race([read, new Promise((resolve) => setTimeout(() => resolve("unavailable (no answer in 5 s)"), 5000))]);
   say(`SITE SAYS ${JSON.stringify(complaints)}`);
   const dir = option("--shots");
   if (!dir) return;
   try {
     await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, `${siteId}-${Date.now()}.png`), (await site.webContents.capturePage()).toPNG());
+    await writeFile(path.join(dir, `${siteId}-${Date.now()}.png`), (await contents.capturePage()).toPNG());
   } catch (err) {
     console.error(`Could not save ${siteId}'s screenshot`, err);
   }
@@ -798,6 +823,11 @@ function settleYoloEntry(adapter: Adapter, update: Omit<YoloSite, "id" | "name">
 
 function isKind(kind: unknown): kind is SiteInfo["kind"] {
   return kind === "prequal" || kind === "signup";
+}
+
+/** How many sites a YOLO run takes at once: 1 to MAX_PARALLEL. */
+function isParallel(n: unknown): n is number {
+  return Number.isInteger(n) && (n as number) >= 1 && (n as number) <= MAX_PARALLEL;
 }
 
 /** A Needs you group, or null for all of them. */
@@ -921,8 +951,11 @@ async function planYolo(kind: SiteInfo["kind"]): Promise<YoloPlan> {
   return { kind, count: queue.length, done: yoloSites(kind).length - queue.length, test: trial, ...(waiting.length ? { waiting } : {}) };
 }
 
-/** Validates up front, like startRun; the queue then runs on, reported as yolo:status events. */
-async function startYolo(kind: SiteInfo["kind"], count: number, includeDone: boolean): Promise<void> {
+/**
+ * Validates up front, like startRun; the queue then runs on, reported as yolo:status events, with
+ * `parallel` of its sites at once.
+ */
+async function startYolo(kind: SiteInfo["kind"], count: number, includeDone: boolean, parallel = 1): Promise<void> {
   canRun();
   await profileForRun();
   const queue = await yoloQueue(kind, includeDone);
@@ -934,6 +967,7 @@ async function startYolo(kind: SiteInfo["kind"], count: number, includeDone: boo
     startedAt: new Date().toISOString(),
     stopping: false,
     skipped: yoloSites(kind).length - queue.length,
+    ...(parallel > 1 ? { parallel } : {}),
     sites: queue.map(({ id, name }) => ({ id, name, state: "queued", reason: "" })),
   };
   yolo = run;
@@ -941,8 +975,11 @@ async function startYolo(kind: SiteInfo["kind"], count: number, includeDone: boo
   yoloDone = runYolo(run);
 }
 
-/** Continues the section's last YOLO run, stopped or cut short, with the `count` sites it didn't get to. */
-async function resumeYolo(kind: SiteInfo["kind"], count: number): Promise<void> {
+/**
+ * Continues the section's last YOLO run, stopped or cut short, with the `count` sites it didn't
+ * get to, `parallel` of them at once.
+ */
+async function resumeYolo(kind: SiteInfo["kind"], count: number, parallel = 1): Promise<void> {
   canRun();
   const run = lastYoloRun(kind);
   const left = run ? yoloLeft(run) : [];
@@ -959,6 +996,8 @@ async function resumeYolo(kind: SiteInfo["kind"], count: number): Promise<void> 
   delete run.endedAt;
   delete run.interrupted;
   delete run.waiting;
+  if (parallel > 1) run.parallel = parallel;
+  else delete run.parallel;
   run.stopping = false;
   run.resumedAt = new Date().toISOString();
   yolo = run;
@@ -1006,138 +1045,40 @@ async function startPass(kind: SiteInfo["kind"], need: Need | null, count: numbe
   yoloDone = runYolo(run);
 }
 
-/**
- * How long a YOLO run waits before its next site after the n-th site in a row with a bot wall:
- * a minute, doubling with each, to 16 minutes.
- */
-function wallWaitMs(walls: number): number {
-  return 60_000 * 2 ** Math.min(walls - 1, 4);
-}
-
-/**
- * Waits before the run's next site, after `walls` sites in a row met a bot wall, the last `name`
- * (it `wall`), so the queue doesn't keep loading sites from a network that may be flagged. Shown
- * on the run as `waiting`; Stop, or the user's Go on now (endYoloWait), ends it early.
- */
-async function waitAfterWall(run: YoloRun, name: string, wall: string, walls: number): Promise<void> {
-  const ms = wallWaitMs(walls);
-  run.waiting = {
-    until: new Date(Date.now() + ms).toISOString(),
-    reason: walls === 1
-      ? `${name} ${wall}, so the next site waits a while, in case sites are flagging this network.`
-      : `${walls} sites in a row met a bot wall (${name} ${wall}), so the next site waits longer.`,
-  };
-  if (cliYoloIds) console.log(`YOLO waiting ${ms / 1000} s: ${run.waiting.reason}`);
-  publishYolo(run);
-  await new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    endYoloWait = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-  });
-  endYoloWait = null;
-  delete run.waiting;
-  publishYolo(run);
-}
-
 /** The address a run fills in: the saved profile's, or --test-email's in a test run that has one. */
 async function runEmail(): Promise<string> {
   return testEmail ?? (await loadProfile())?.email ?? "";
 }
 
 /**
- * The run's next queued site, in order, whose platform will send the address a code now
- * (codeQuota.ts); those it passes over are marked as waiting, with why. While every site left
- * waits, the queue waits for the first platform to send codes again (waitForCodes), then looks
- * again. Null once none is left, or Stop is clicked.
- */
-async function nextYoloSite(run: YoloRun): Promise<YoloSite | null> {
-  for (;;) {
-    const queued = run.sites.filter((s) => s.state === "queued");
-    if (!queued.length || run.stopping) return null;
-    const email = await runEmail();
-    let soonest: { until: number; reason: string } | null = null;
-    let changed = false;
-    for (const entry of queued) {
-      const adapter = adapters.find((a) => a.id === entry.id);
-      const quota = adapter ? quotaFor(adapter, email) : ({ open: true } as const);
-      if (quota.open) {
-        if (changed) publishYolo(run);
-        return entry;
-      }
-      const clock = new Date(quota.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-      const deferred = { until: new Date(quota.until).toISOString(), reason: `Waits for ${sitePlatform(adapter!).name} to send this address codes again, about ${clock}.` };
-      if (entry.deferred?.until !== deferred.until) changed = true;
-      entry.deferred = deferred;
-      if (!soonest || quota.until < soonest.until) soonest = quota;
-    }
-    await waitForCodes(run, soonest!, queued.length);
-  }
-}
-
-/**
- * Waits, as every site left in the run is on a platform that won't send the address another
- * code yet, until the first of them will (`soonest`). Shown on the run as `waiting`; only Stop
- * ends it early, as asking sooner would spend a code the platform refuses.
- */
-async function waitForCodes(run: YoloRun, soonest: { until: number; reason: string }, left: number): Promise<void> {
-  const ms = Math.max(1000, soonest.until - Date.now());
-  run.waiting = {
-    until: new Date(soonest.until).toISOString(),
-    reason: `${left === 1 ? "The site left waits" : `The ${left} sites left wait`} for codes: ${soonest.reason}`,
-    limit: true,
-  };
-  if (cliYoloIds) console.log(`YOLO waiting ${Math.round(ms / 1000)} s: ${run.waiting.reason}`);
-  publishYolo(run);
-  await new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    endYoloWait = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-  });
-  endYoloWait = null;
-  delete run.waiting;
-  publishYolo(run);
-}
-
-/**
- * Runs the run's queued sites one at a time, in order, until they end or Stop is clicked. A
- * site that meets a bot wall (Settled.wall) makes the queue wait before the next (waitAfterWall).
- * A site whose platform won't send the address another code yet waits, and the next one runs in
- * its place (nextYoloSite).
+ * Runs the run's queued sites in order (runQueue), as many at once as it takes (YoloRun.parallel):
+ * the first in the site panel, the others each in a hidden window beside it, in the profile's
+ * browser storage. A pass over Needs you takes one at a time, in the panel, as it waits for the user.
  */
 async function runYolo(run: YoloRun): Promise<void> {
-  let walls = 0;
-  for (let entry = await nextYoloSite(run); entry; entry = await nextYoloSite(run)) {
-    delete entry.deferred;
-    entry.state = "running";
-    entry.startedAt = new Date().toISOString();
-    publishYolo(run);
-    let settled: Settled;
-    try {
-      const adapter = findAdapter(entry.id);
+  const parallel = run.attended ? 1 : Math.min(Math.max(1, run.parallel ?? 1), MAX_PARALLEL);
+  const [width, height] = site.getBounds().width > 0 ? [site.getBounds().width, site.getBounds().height] : [1280, 900];
+  const hidden = Array.from({ length: parallel - 1 }, () => hiddenLane({ partition: profilePartition(), parent: sidebar, width, height, allowed: isAllowedUrl }));
+  try {
+    await runQueue<Lane>(run, {
+      adapter: findAdapter,
+      platformOf: sitePlatform,
+      quota: async (adapter, pending) => quotas.state(sitePlatform(adapter), await runEmail(), Date.now(), pending),
       // Read for each site, as the profile can change while the queue runs.
-      settled = await runSite(adapter, await profileForRun(), run.attended ? "pass" : "park");
-    } catch (err) {
-      settled = { state: "failed", reason: err instanceof Error ? err.message : String(err) };
-    }
-    entry.state = settled.state;
-    entry.reason = settled.reason;
-    if (settled.need) entry.need = settled.need;
-    else delete entry.need;
-    entry.endedAt = new Date().toISOString();
-    if (cliYoloIds) console.log(`YOLO ${entry.id} ${entry.state}: ${entry.reason}${settled.wall ? ` (bot wall: ${settled.wall})` : ""}`);
-    publishYolo(run);
-    walls = settled.wall ? walls + 1 : 0;
-    const more = run.sites.some((s) => s.state === "queued");
-    if (settled.wall && more && !run.stopping) await waitAfterWall(run, entry.name, settled.wall, walls);
-    // A command-line run loads its sites no faster than one every --gap seconds.
-    if (cliYoloIds && more && !run.stopping) await new Promise((resolve) => setTimeout(resolve, cliGapMs));
+      runSite: async (adapter, lane) => runSite(adapter, await profileForRun(), run.attended ? "pass" : "park", undefined, lane),
+      lanes: [panelLane(), ...hidden],
+      // A command-line run loads its sites no faster than one every --gap seconds.
+      gapMs: cliYoloIds ? cliGapMs : 0,
+      spacingMs: parallel > 1 ? Math.max(START_SPACING_MS, cliYoloIds ? cliGapMs : 0) : 0,
+      publish: publishYolo,
+      ...(cliYoloIds ? { log: (line: string) => console.log(line) } : {}),
+      onWait: (end) => {
+        endYoloWait = end;
+      },
+    });
+  } finally {
+    for (const lane of hidden) lane.close();
   }
-  run.endedAt = new Date().toISOString();
-  publishYolo(run);
 }
 
 function stopYolo(): void {
@@ -1166,7 +1107,8 @@ function codesWaiting(sites: Adapter[], email: string): NonNullable<YoloPlan["wa
 /** How many sites a health check runs at once: test-mode loads stay few. `--parallel <n>` (1 to 3) for a command-line one. */
 const HEALTH_CONCURRENCY = (() => {
   const value = option("--parallel");
-  if (value === undefined) return 3;
+  // A YOLO run's --parallel is its own (cliParallel).
+  if (value === undefined || !healthIds) return 3;
   const n = Number(value);
   if (!Number.isInteger(n) || n < 1 || n > 3) throw new Error(`--parallel takes 1, 2 or 3, not "${value}"`);
   return n;
@@ -1255,7 +1197,7 @@ function stopHealth(): void {
 
 /** Throws why the profile in use can't change now: a site is running, or Gmail is signing in. */
 function canChangeProfile(): void {
-  if (activeRun || yoloGoing()) throw new Error("A site is running. Wait for it to end, or stop it, to change profiles.");
+  if (activeRun || sideRuns.size || yoloGoing()) throw new Error("A site is running. Wait for it to end, or stop it, to change profiles.");
   if (health) throw new Error("A health check is running. Wait for it to end, or stop it, to change profiles.");
   if (gmailSigningIn()) throw new Error("Finish or cancel the Gmail sign-in first, to change profiles.");
 }
@@ -1381,8 +1323,9 @@ function registerIpc(): void {
   });
   ipcMain.on("run:cancel", (event) => {
     fromSidebar(event);
-    // Stopping a YOLO run's site stops the queue too.
+    // Stopping a YOLO run's site stops the queue too, and the sites it runs beside it.
     stopYolo();
+    for (const run of sideRuns) run.controller.abort(new Error("Cancelled"));
     if (!activeRun) return;
     activeRun.controller.abort(new Error("Cancelled"));
     site.webContents.stop();
@@ -1392,15 +1335,15 @@ function registerIpc(): void {
     if (!isKind(kind)) throw new Error(`Unknown kind of site "${kind}"`);
     return planYolo(kind);
   });
-  ipcMain.handle("yolo:start", async (event, kind: unknown, count: unknown, includeDone: unknown) => {
+  ipcMain.handle("yolo:start", async (event, kind: unknown, count: unknown, includeDone: unknown, parallel: unknown = 1) => {
     fromSidebar(event);
-    if (!isKind(kind) || typeof count !== "number" || typeof includeDone !== "boolean") throw new Error("Bad YOLO request");
-    await startYolo(kind, count, includeDone);
+    if (!isKind(kind) || typeof count !== "number" || typeof includeDone !== "boolean" || !isParallel(parallel)) throw new Error("Bad YOLO request");
+    await startYolo(kind, count, includeDone, parallel);
   });
-  ipcMain.handle("yolo:resume", async (event, kind: unknown, count: unknown) => {
+  ipcMain.handle("yolo:resume", async (event, kind: unknown, count: unknown, parallel: unknown = 1) => {
     fromSidebar(event);
-    if (!isKind(kind) || typeof count !== "number") throw new Error("Bad YOLO request");
-    await resumeYolo(kind, count);
+    if (!isKind(kind) || typeof count !== "number" || !isParallel(parallel)) throw new Error("Bad YOLO request");
+    await resumeYolo(kind, count, parallel);
   });
   ipcMain.handle("yolo:plan-pass", async (event, kind: unknown, need: unknown) => {
     fromSidebar(event);
@@ -1850,6 +1793,8 @@ async function yoloUi(ids: string[]): Promise<void> {
   while (!(await js(`!document.getElementById("yolo-confirm").hidden`))) await sleep(100);
   // `--include-done`: ticks the confirmation's box that runs the done sites again too.
   if (process.argv.includes("--include-done")) await js(`(() => { const box = document.getElementById("yolo-include-done"); if (!box.closest("[hidden]")) { box.checked = true; box.dispatchEvent(new Event("change")); } })()`);
+  // `--parallel <n>`: picks how many sites at once in the confirmation's Sites at once.
+  if (cliParallel > 1) await js(`(() => { const pick = document.getElementById("yolo-parallel"); pick.value = "${cliParallel}"; pick.dispatchEvent(new Event("change")); })()`);
   console.log(`YOLO CONFIRM ${await js(`document.getElementById("yolo-confirm-message").innerText`)}`);
   await shot("2-confirm");
   await click("#yolo-go");
@@ -1859,13 +1804,14 @@ async function yoloUi(ids: string[]): Promise<void> {
   }
   let shotRunning = false;
   while (yoloGoing()) {
-    const running = yolo!.sites.findIndex((s) => s.state === "running");
-    // Not while the queue waits after a bot wall, when no site runs (-1), nor without --stop-after (0).
-    if (stopAfter > 0 && running + 1 === stopAfter && !yolo!.stopping) {
+    // Where several run at once, any of them; none while the queue waits after a bot wall.
+    const running = (n: number) => yolo!.sites[n - 1]?.state === "running";
+    // Not without --stop-after (0).
+    if (stopAfter > 0 && running(stopAfter) && !yolo!.stopping) {
       await click("#yolo-stop");
       await shot("3-stopping", "#yolo-card");
     }
-    if (running === 1 && !shotRunning) {
+    if (running(2) && !shotRunning) {
       shotRunning = true;
       await shot("3-running", "#yolo-card");
     }
@@ -2020,12 +1966,12 @@ app.on("window-all-closed", () => app.quit());
  */
 let quitWhenSettled = false;
 app.on("before-quit", (event) => {
-  if (quitWhenSettled || (!yoloGoing() && !activeRun)) return;
+  if (quitWhenSettled || (!yoloGoing() && !activeRun && !sideRuns.size)) return;
   event.preventDefault();
   quitWhenSettled = true;
   console.log("Quitting: stopping the run going on first");
   stopYolo();
-  activeRun?.controller.abort(new Error("Stopped: the app is quitting"));
+  for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) run.controller.abort(new Error("Stopped: the app is quitting"));
   if (site.webContents && !site.webContents.isDestroyed()) site.webContents.stop();
   const settled = (yoloDone ?? Promise.resolve()).catch(() => undefined);
   // A second on, so a command-line run, which polls, prints its summary first.

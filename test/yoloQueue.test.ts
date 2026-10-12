@@ -1,0 +1,255 @@
+// A YOLO run's queue (src/main/yoloQueue.ts) with stand-in sites: how many run at once, never the
+// same site twice, never two that may get the same email, a code-limited platform's codes counted
+// across the sites running on it, the spacing between starts, bot walls and Stop.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { YoloRun } from "../src/shared/types";
+import type { Adapter } from "../src/main/adapters/types";
+import type { QuotaState } from "../src/main/codeQuota";
+import type { Platform } from "../src/main/platforms";
+import { nextStep, runQueue, sendersOverlap, type QueueDeps, type Settled } from "../src/main/yoloQueue";
+
+const site = (id: string, from?: string[], platform?: string): Adapter => ({
+  kind: "signup", id, name: id, startUrl: `https://${id}.example/`, allowedDomains: [`${id}.example`],
+  ...(from ? { emailed: { from } } : {}), ...(platform ? { platform } : {}),
+  fill: async () => "submitted",
+});
+
+const platformOf = (a: Adapter): Platform => (a.platform ? { id: a.platform, name: a.platform, shared: true } : { id: `own:${a.id}`, name: a.name, shared: false });
+
+function newRun(sites: Adapter[]): YoloRun {
+  return { kind: "signup", test: true, startedAt: new Date().toISOString(), stopping: false, sites: sites.map((a) => ({ id: a.id, name: a.name, state: "queued", reason: "" })) };
+}
+
+/** Each site's run, as the queue saw it: when it started and ended, ms after the queue did, and its lane. */
+interface Ran { id: string; start: number; end: number; lane: number }
+
+/** Deps whose sites take `ms` each (or as `outcome` says), with `lanes` lanes; `ran` records each run. */
+function deps(sites: Adapter[], over: Partial<QueueDeps<number>> & { ms?: number; outcome?: (a: Adapter) => Settled | Promise<Settled> } = {}) {
+  const t0 = Date.now();
+  const ran: Ran[] = [];
+  let now = 0;
+  let most = 0;
+  const made: QueueDeps<number> & { ran: Ran[]; most(): number } = {
+    adapter: (id) => {
+      const a = sites.find((s) => s.id === id);
+      if (!a) throw new Error(`No site "${id}"`);
+      return a;
+    },
+    platformOf,
+    quota: () => ({ open: true }),
+    runSite: async (adapter, lane) => {
+      const entry: Ran = { id: adapter.id, start: Date.now() - t0, end: -1, lane };
+      ran.push(entry);
+      most = Math.max(most, ++now);
+      try {
+        if (over.outcome) return await over.outcome(adapter);
+        await new Promise((resolve) => setTimeout(resolve, over.ms ?? 60));
+        return { state: "done", reason: "Sign-up sent." };
+      } finally {
+        now--;
+        entry.end = Date.now() - t0;
+      }
+    },
+    lanes: [0, 1, 2, 3],
+    gapMs: 0,
+    spacingMs: 0,
+    publish: () => {},
+    ran,
+    most: () => most,
+    ...over,
+  };
+  return made;
+}
+
+/** Whether two runs went on at the same time. */
+const overlap = (a: Ran, b: Ran) => a.start < b.end && b.start < a.end;
+
+test("takes as many sites at once as it has lanes, each lane one site at a time, and every site once", async () => {
+  const sites = ["a", "b", "c", "d", "e", "f", "g", "h"].map((id) => site(id));
+  const run = newRun(sites);
+  const d = deps(sites, { lanes: [0, 1, 2] });
+  await runQueue(run, d);
+  assert.equal(d.most(), 3);
+  assert.deepEqual(d.ran.map((r) => r.id).sort(), sites.map((s) => s.id));
+  for (const a of d.ran) for (const b of d.ran) if (a !== b && a.lane === b.lane) assert.ok(!overlap(a, b), `${a.id} and ${b.id} shared lane ${a.lane} at once`);
+  assert.ok(run.sites.every((s) => s.state === "done" && s.startedAt && s.endedAt));
+  assert.ok(run.endedAt);
+});
+
+test("with one lane, runs one site at a time, the next no sooner than the gap after the last ended", async () => {
+  const sites = ["a", "b", "c"].map((id) => site(id));
+  const d = deps(sites, { lanes: [0], gapMs: 100, ms: 30 });
+  await runQueue(newRun(sites), d);
+  assert.equal(d.most(), 1);
+  for (let i = 1; i < d.ran.length; i++) assert.ok(d.ran[i]!.start - d.ran[i - 1]!.end >= 95, `site ${i + 1} started ${d.ran[i]!.start - d.ran[i - 1]!.end} ms after the last ended`);
+});
+
+test("never runs the same site twice at once, though the queue holds it twice", async () => {
+  const sites = [site("a"), site("b")];
+  const run = newRun(sites);
+  run.sites.push({ id: "a", name: "a", state: "queued", reason: "" });
+  const d = deps(sites, { ms: 80 });
+  await runQueue(run, d);
+  const as = d.ran.filter((r) => r.id === "a");
+  assert.equal(as.length, 2);
+  assert.ok(!overlap(as[0]!, as[1]!), "site a ran twice at once");
+  assert.ok(overlap(d.ran.find((r) => r.id === "b")!, as[0]!), "b ran beside the first a");
+});
+
+test("never runs two sites at once that may get the same email, so each code goes to the site that asked", async () => {
+  const sites = [
+    site("store-a", ["store-a.com", "shopifyemail.com"], "shopify"),
+    site("store-b", ["store-b.com", "shopifyemail.com"], "shopify"),
+    site("mail-a", ["news@brand.com"]),
+    site("mail-b", ["mail.brand.com"]),
+    site("other", ["other.com"]),
+    site("quiet"),
+  ];
+  const d = deps(sites, { ms: 80 });
+  await runQueue(newRun(sites), d);
+  const at = (id: string) => d.ran.find((r) => r.id === id)!;
+  assert.ok(!overlap(at("store-a"), at("store-b")), "two Shopify stores waited for codes at once");
+  assert.ok(!overlap(at("mail-a"), at("mail-b")), "a sender under the other's domain waited at once");
+  assert.ok(overlap(at("store-a"), at("mail-a")) && overlap(at("store-a"), at("other")), "sites with other senders ran beside each other");
+  assert.equal(d.ran.length, 6);
+});
+
+test("senders overlap on a shared domain or address, or one under the other's domain, and not otherwise", () => {
+  assert.ok(sendersOverlap(["a.com", "shopifyemail.com"], ["b.com", "shopifyemail.com"]));
+  assert.ok(sendersOverlap(["news@brand.com"], ["brand.com"]));
+  assert.ok(sendersOverlap(["mail.brand.com"], ["brand.com"]));
+  assert.ok(sendersOverlap(["news@mail.brand.com"], ["brand.com"]));
+  assert.ok(!sendersOverlap(["news@brand.com"], ["help@brand.com"]), "two addresses only when the same");
+  assert.ok(!sendersOverlap(["brand.com"], ["otherbrand.com"]));
+  assert.ok(!sendersOverlap([], ["brand.com"]));
+});
+
+test("counts the sites running on a code-limited platform as codes asked for, so it never asks more at once than it sends", async () => {
+  // The platform sends the address one more code now, not two.
+  const sent = 4;
+  const limit = 5;
+  const sites = [site("s1", ["s1.com"], "kroger"), site("s2", ["s2.com"], "kroger"), site("s3", ["s3.com"], "kroger"), site("x")];
+  const quota = (a: Adapter, pending: number): QuotaState => (a.platform === "kroger" && sent + pending >= limit ? { open: false, until: Date.now() + 200, reason: "Kroger has sent this address its codes" } : { open: true });
+  const d = deps(sites, { quota, ms: 60 });
+  await runQueue(newRun(sites), d);
+  const krogers = d.ran.filter((r) => r.id.startsWith("s"));
+  assert.equal(krogers.length, 3);
+  for (const a of krogers) for (const b of krogers) if (a !== b) assert.ok(!overlap(a, b), `${a.id} and ${b.id} asked Kroger for codes at once`);
+  assert.ok(overlap(d.ran.find((r) => r.id === "x")!, krogers[0]!), "a site on another platform ran beside them");
+});
+
+test("marks the sites whose platform sends no codes now as waiting, runs the others first, then waits for the platform", async () => {
+  let openAt = Date.now() + 300;
+  const sites = [site("shop", ["shop.com"], "shopify"), site("a"), site("b")];
+  const run = newRun(sites);
+  const waits: string[] = [];
+  const d = deps(sites, {
+    ms: 30,
+    quota: (a) => (a.platform === "shopify" && Date.now() < openAt ? { open: false, until: openAt, reason: "Shopify sends one address about 5 codes per 65 min" } : { open: true }),
+    publish: (r) => {
+      if (r.waiting?.limit) waits.push(r.waiting.reason);
+    },
+  });
+  const seen: Array<string | undefined> = [];
+  const runSite = d.runSite;
+  d.runSite = async (a, lane) => {
+    seen.push(run.sites[0]!.deferred?.reason);
+    return runSite(a, lane);
+  };
+  await runQueue(run, d);
+  assert.deepEqual(d.ran.map((r) => r.id), ["a", "b", "shop"]);
+  assert.match(seen[0] ?? "", /^Waits for shopify to send this address codes again, about /);
+  assert.ok(d.ran[2]!.start >= 280, "shop waited for its platform");
+  assert.equal(run.sites[0]!.deferred, undefined, "no longer marked waiting once it ran");
+  assert.ok(waits.some((w) => /^The site left waits for codes: Shopify sends/.test(w)));
+  openAt = 0;
+});
+
+test("spaces the starts of sites running at once", async () => {
+  const sites = ["a", "b", "c", "d"].map((id) => site(id));
+  const d = deps(sites, { spacingMs: 100, ms: 500 });
+  await runQueue(newRun(sites), d);
+  assert.equal(d.most(), 4);
+  const starts = d.ran.map((r) => r.start).sort((x, y) => x - y);
+  for (let i = 1; i < starts.length; i++) assert.ok(starts[i]! - starts[i - 1]! >= 95, `starts ${starts[i]! - starts[i - 1]!} ms apart`);
+});
+
+test("after a bot wall, starts no site until the wait is over, while those running go on", async () => {
+  const sites = ["wall", "slow", "next"].map((id) => site(id));
+  const run = newRun(sites);
+  const reasons: string[] = [];
+  const d = deps(sites, {
+    lanes: [0, 1],
+    wallWaitMs: () => 400,
+    outcome: async (a) => {
+      await new Promise((resolve) => setTimeout(resolve, a.id === "wall" ? 20 : a.id === "slow" ? 200 : 20));
+      return a.id === "wall" ? { state: "failed", reason: "Bot check", wall: "showed a bot check" } : { state: "done", reason: "Sign-up sent." };
+    },
+    publish: (r) => {
+      if (r.waiting && !reasons.includes(r.waiting.reason)) reasons.push(r.waiting.reason);
+    },
+  });
+  await runQueue(run, d);
+  const at = (id: string) => d.ran.find((r) => r.id === id)!;
+  assert.ok(at("next").start - at("wall").end >= 390, `next started ${at("next").start - at("wall").end} ms after the wall`);
+  assert.ok(at("slow").end < at("next").start && at("slow").end - at("wall").end < 300, "the site running beside it went on");
+  assert.deepEqual(reasons, ["wall showed a bot check, so the next site waits a while, in case sites are flagging this network."]);
+  assert.equal(run.waiting, undefined);
+});
+
+test("Go on now ends a bot wall's wait early", async () => {
+  const sites = ["wall", "next"].map((id) => site(id));
+  let end: (() => void) | null = null;
+  const d = deps(sites, {
+    lanes: [0],
+    wallWaitMs: () => 60_000,
+    outcome: async (a) => (a.id === "wall" ? { state: "failed", reason: "Bot check", wall: "showed a bot check" } : { state: "done", reason: "Sign-up sent." }),
+    onWait: (e) => {
+      end = e;
+      if (e) setTimeout(e, 50);
+    },
+  });
+  const started = Date.now();
+  await runQueue(newRun(sites), d);
+  assert.ok(Date.now() - started < 2000);
+  assert.equal(end, null, "no wait is left to end");
+});
+
+test("Stop starts no more sites, lets those running finish, and ends the run with the rest queued", async () => {
+  const sites = ["a", "b", "c", "d", "e"].map((id) => site(id));
+  const run = newRun(sites);
+  const d = deps(sites, { lanes: [0, 1], ms: 150 });
+  setTimeout(() => (run.stopping = true), 50);
+  await runQueue(run, d);
+  assert.deepEqual(run.sites.map((s) => s.state), ["done", "done", "queued", "queued", "queued"]);
+  assert.ok(run.endedAt);
+});
+
+test("a site gone from the app, or whose run throws, fails with why and the queue goes on", async () => {
+  const sites = [site("a"), site("boom")];
+  const run = newRun(sites);
+  run.sites.unshift({ id: "gone", name: "Gone", state: "queued", reason: "" });
+  const d = deps(sites, {
+    outcome: async (a) => {
+      if (a.id === "boom") throw new Error("The page crashed");
+      return { state: "done", reason: "Sign-up sent." };
+    },
+  });
+  await runQueue(run, d);
+  assert.deepEqual(run.sites.map((s) => [s.id, s.state, s.reason]), [["gone", "failed", 'No site "gone"'], ["a", "done", "Sign-up sent."], ["boom", "failed", "The page crashed"]]);
+});
+
+test("the next step holds back a site only for those running, and marks one its platform won't send codes as waiting", async () => {
+  const shop = site("shop", ["shop.com"], "shopify");
+  const other = site("other", ["brand.com"]);
+  const running = site("running", ["news@brand.com"]);
+  const run = newRun([other, shop]);
+  const quota = (a: Adapter): QuotaState => (a.platform === "shopify" ? { open: false, until: Date.now() + 60_000, reason: "Shopify is out" } : { open: true });
+  const d = { adapter: (id: string) => [shop, other, running].find((s) => s.id === id)!, platformOf, quota };
+  assert.deepEqual(await nextStep(run, [running], d), { wait: "running" });
+  assert.equal(run.sites[0]!.deferred, undefined, "held back by the site running, not waiting for codes");
+  assert.match(run.sites[1]!.deferred?.reason ?? "", /^Waits for shopify /);
+  const step = await nextStep(newRun([shop]), [], d);
+  assert.ok("wait" in step && step.wait === "codes" && step.reason === "Shopify is out");
+});

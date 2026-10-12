@@ -983,6 +983,8 @@ async function confirmYolo(): Promise<void> {
     return;
   }
   ($("yolo-include-done") as HTMLInputElement).checked = false;
+  // One at a time unless picked otherwise, each time.
+  ($("yolo-parallel") as HTMLSelectElement).value = "1";
   closePass();
   renderConfirm();
 }
@@ -990,7 +992,13 @@ async function confirmYolo(): Promise<void> {
 function confirmResume(run: YoloRun): void {
   closePass();
   plan = { kind: run.kind, count: yoloLeft(run).length, done: 0, test: run.test, resume: true };
+  ($("yolo-parallel") as HTMLSelectElement).value = String(run.parallel ?? 1);
   renderConfirm();
+}
+
+/** How many sites at once the confirmation has picked. */
+function pickedParallel(): number {
+  return Number(($("yolo-parallel") as HTMLSelectElement).value) || 1;
 }
 
 /** The sites the confirmed run would take: the plan's, and its done ones if they're included. */
@@ -1004,13 +1012,15 @@ function renderConfirm(): void {
   const { kind: planned, done, test, resume } = plan;
   const count = plannedCount();
   const total = plan.count + done;
+  const parallel = Math.min(pickedParallel(), Math.max(count, 1));
+  const order = parallel > 1 ? `up to ${parallel} at a time` : "one after another";
   const sites = (n: number) => `${n} ${n === 1 ? KIND_NAMES[planned].slice(0, -1) : KIND_NAMES[planned]}`;
   const doneWhat = planned === "signup" ? "done or already have an account" : "already done";
   const parts = [
     resume ? `Continue this YOLO run with the ${sites(count)} it didn't get to?`
     : !count ? `All ${sites(total)} are ${doneWhat}. Include them to run them again.`
-    : count < total ? `Run ${count} of the ${sites(total)} one after another? ${done === 1 ? `1 that is ${doneWhat.replace("have", "has")} is` : `${done} that are ${doneWhat} are`} left out.`
-    : `Run all ${sites(count)} one after another?`,
+    : count < total ? `Run ${count} of the ${sites(total)} ${order}? ${done === 1 ? `1 that is ${doneWhat.replace("have", "has")} is` : `${done} that are ${doneWhat} are`} left out.`
+    : `Run all ${sites(count)} ${order}?`,
   ];
   if (count) {
     if (planned === "signup") {
@@ -1024,6 +1034,7 @@ function renderConfirm(): void {
         : "Each is filled up to its final step and submitted if that page says checking won't affect your credit score and doesn't mention a hard inquiry. Any other waits for you to review and submit it.");
     }
     parts.push("A site that needs you is set aside under Needs you, with why, and the next one starts.");
+    if (parallel > 1) parts.push("The first shows in the panel; the others run beside it, unseen, and never the same site twice at once.");
     // Sites whose platform won't send your address another code yet go last, once it does.
     const waiting = resume ? [] : plan.waiting ?? [];
     const allWait = waiting.reduce((n, w) => n + w.count, 0) === count;
@@ -1035,6 +1046,7 @@ function renderConfirm(): void {
   message.replaceChildren(parts.join(" "));
   if (test) message.append(h("strong", { className: "test-note", textContent: "Test mode: every run stops before its final button, so nothing is created." }));
   $("yolo-include").hidden = resume || !done;
+  $("yolo-parallel-row").hidden = count < 2;
   $("yolo-include-label").textContent = `Include the ${done} ${planned === "signup" ? "done or with an account" : "already done"}`;
   const go = $("yolo-go") as HTMLButtonElement;
   go.textContent = resume ? `Continue ${count}` : count === total ? `Run all ${count}` : `Run ${count}`;
@@ -1056,11 +1068,19 @@ async function startYolo(): Promise<void> {
   const includeDone = count > plan.count;
   closeConfirm();
   try {
-    if (resume) await api.resumeYolo(planned, count);
-    else await api.startYolo(planned, count, includeDone);
+    const parallel = Math.min(pickedParallel(), count);
+    if (resume) await api.resumeYolo(planned, count, parallel);
+    else await api.startYolo(planned, count, includeDone, parallel);
   } catch (err) {
     addLog(cleanIpcError(err), true);
   }
+}
+
+/** A YOLO run's Stop after button's words and title: for its site, or the sites it runs at once. */
+function stopWords(run: YoloRun | undefined): [string, string] {
+  const several = (run?.parallel ?? 1) > 1;
+  if (run?.stopping) return [`Stopping after ${several ? "these sites" : "this site"}`, `The YOLO run ends once ${several ? "these sites' runs do" : "this site's run does"}`];
+  return [`Stop after ${several ? "these sites" : "this site"}`, `Lets ${several ? "the sites running" : "this site's run"} finish, then ends the YOLO run`];
 }
 
 /** The profile's latest YOLO runs, from main, in place of any shown. */
@@ -1135,8 +1155,7 @@ function renderYolo(): void {
   const stop = $("yolo-stop") as HTMLButtonElement;
   stop.hidden = !going;
   stop.disabled = run.stopping;
-  stop.textContent = run.stopping ? "Stopping after this site" : "Stop after this site";
-  stop.title = run.stopping ? "The YOLO run ends once this site's run does" : "Lets this site's run finish, then ends the YOLO run";
+  [stop.textContent, stop.title] = stopWords(run);
   const why = whyNotRun(isBusy());
   const left = yoloLeft(run).length;
   const resume = $("yolo-resume") as HTMLButtonElement;
@@ -1220,8 +1239,7 @@ function renderPanel(): void {
   const stopAfter = $("panel-yolo-stop") as HTMLButtonElement;
   stopAfter.hidden = !yolo;
   stopAfter.disabled = !!yolo?.stopping;
-  stopAfter.textContent = yolo?.stopping ? "Stopping after this site" : "Stop after this site";
-  stopAfter.title = yolo?.stopping ? "The YOLO run ends once this site's run does" : "Lets this site's run finish, then ends the YOLO run";
+  [stopAfter.textContent, stopAfter.title] = stopWords(yolo);
   const stop = $("stop");
   stop.hidden = !running;
   stop.title = yolo ? "Stops this site at once, and ends the YOLO run" : "Stops this site at once";
@@ -1519,6 +1537,7 @@ async function init(): Promise<void> {
     if (run) confirmResume(run);
   });
   $("yolo-include-done").addEventListener("change", renderConfirm);
+  $("yolo-parallel").addEventListener("change", renderConfirm);
   for (const tab of ["prequal", "signup"] as const) $(`tab-${tab}`).addEventListener("click", () => showSites(tab));
   $("chips").append(
     ...CHIPS.map(([value, label]) => {

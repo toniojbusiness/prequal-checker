@@ -24,8 +24,8 @@ const api: Api = {
     ipcRenderer.on("run:status", (_event, status: RunStatus) => callback(status));
   },
   planYolo: (kind) => ipcRenderer.invoke("yolo:plan", kind),
-  startYolo: (kind, count, includeDone) => ipcRenderer.invoke("yolo:start", kind, count, includeDone),
-  resumeYolo: (kind, count) => ipcRenderer.invoke("yolo:resume", kind, count),
+  startYolo: (kind, count, includeDone, parallel = 1) => ipcRenderer.invoke("yolo:start", kind, count, includeDone, parallel),
+  resumeYolo: (kind, count, parallel = 1) => ipcRenderer.invoke("yolo:resume", kind, count, parallel),
   planPass: (kind, need) => ipcRenderer.invoke("yolo:plan-pass", kind, need),
   startPass: (kind, need, count) => ipcRenderer.invoke("yolo:pass", kind, need, count),
   stopYolo: () => ipcRenderer.send("yolo:stop"),

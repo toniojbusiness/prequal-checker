@@ -393,7 +393,10 @@ in the dump, so a field only they answer shows as going to the user.
 
    `--profile <name>` runs it with another saved profile, by its name in the profile card's list
    (any case), and leaves the active one as it is; `--test-yolo`, `--yolo` and
-   `npm run test:sites` take it too.
+   `npm run test:sites` take it too. `--test-yolo` and `--yolo` also take `--parallel <n>` (1 to
+   4): that many of their sites at once, in one app, as the YOLO confirmation's "Sites at once"
+   picks it. Never the same site twice at once, nor two whose emails could be taken for each
+   other's, nor more sites of a code-limited platform than it will send the address codes.
 
    The log's first line, `ISOLATED <dir>`, names the folder with that run's page shapes (labels
    only, values redacted). `--isolated --dump-site <id>` saves the start page's fields. The rest
