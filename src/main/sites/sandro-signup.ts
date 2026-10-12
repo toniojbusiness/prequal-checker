@@ -13,11 +13,11 @@ const COOKIES = { reject: /^necessary cookies only$/i };
  * required privacy box, ticked; "Create my account" creates the account. Its cookie banner is
  * answered "Necessary cookies only", and its "Unlock 15% Off" pop-up "Decline Offer".
  */
-export default sfccSignup("sandro-signup", "Sandro", "https://us.sandro-paris.com/on/demandware.store/Sites-Sandro-US-Site/en_US/Login-Show?action=register", {
+export default { ...sfccSignup("sandro-signup", "Sandro", "https://us.sandro-paris.com/on/demandware.store/Sites-Sandro-US-Site/en_US/Login-Show?action=register", {
   cookies: COOKIES,
   async prepare(ctx) {
     await declineCookies(ctx.cdp, COOKIES);
     await clickButtonIfShown(ctx.cdp, /^decline offer$/i, 5000);
     await submitEmailStep(ctx, /\blogin-?email\b|^email\b/i, /^continue$/i);
   },
-});
+}), category: "retail-apparel" };

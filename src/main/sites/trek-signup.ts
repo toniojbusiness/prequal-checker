@@ -31,6 +31,7 @@ export default {
   name: "Trek / Electra",
   startUrl: "https://electra.trekbikes.com/us/en_US/login",
   allowedDomains: ["trekbikes.com"],
+  category: "retail-sports",
   async fill(ctx) {
     const { cdp } = ctx;
     await cdp.waitFor(FORM, 30_000);

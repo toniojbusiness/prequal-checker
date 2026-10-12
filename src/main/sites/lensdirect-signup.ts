@@ -13,6 +13,7 @@ export default {
   name: "LensDirect",
   startUrl: "https://www.lensdirect.com/user/register",
   allowedDomains: ["lensdirect.com"],
+  category: "vision",
   async fill(ctx) {
     await ctx.cdp.waitFor('input[type="password"]', 30_000);
     await closeOfferPopup(ctx);

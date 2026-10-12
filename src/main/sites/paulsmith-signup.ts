@@ -22,6 +22,7 @@ export default {
   name: "Paul Smith",
   startUrl: "https://www.paulsmith.com/customer/register",
   allowedDomains: ["paulsmith.com"],
+  category: "retail-apparel",
   async fill(ctx) {
     const form = 'form:has(input[autocomplete="new-password"])';
     await ctx.cdp.waitFor(form, 30_000);

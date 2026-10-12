@@ -14,6 +14,7 @@ export default {
   name: "Papa John's",
   startUrl: "https://www.papajohns.com/order/create-account",
   allowedDomains: ["papajohns.com"],
+  category: "dining",
   async fill(ctx) {
     const form = 'form:has(input[name="password"])';
     await ctx.cdp.waitFor(form, 30_000);

@@ -14,6 +14,7 @@ export default {
   name: "ReserveBar",
   startUrl: "https://www.reservebar.com/signup",
   allowedDomains: ["reservebar.com"],
+  category: "retail-food",
   async fill(ctx) {
     const form = 'form:has(input[name="confirmPassword"])';
     await ctx.cdp.waitFor(form, 30_000);

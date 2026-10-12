@@ -17,6 +17,7 @@ export default {
   name: "Card Kingdom",
   startUrl: "https://www.cardkingdom.com/auth/register",
   allowedDomains: ["cardkingdom.com"],
+  category: "retail-hobbies",
   emailed: { from: ["cardkingdom.com"], link: "cardkingdom.com" },
   async fill(ctx) {
     const form = 'form:has(input[name="password_confirmation"])';

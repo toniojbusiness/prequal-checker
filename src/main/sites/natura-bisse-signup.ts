@@ -25,6 +25,7 @@ export default {
   name: "Natura Bissé",
   startUrl: "https://www.naturabisse.com/us/en/account-login?action=register",
   allowedDomains: ["naturabisse.com"],
+  category: "retail-beauty",
   platform: "sfcc",
   async fill(ctx) {
     const { cdp } = ctx;

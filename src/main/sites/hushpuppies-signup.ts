@@ -23,6 +23,7 @@ export default {
   name: "Hush Puppies",
   startUrl: "https://www.hushpuppies.com/create-account",
   allowedDomains: ["hushpuppies.com"],
+  category: "retail-apparel",
   async fill(ctx) {
     const form = 'form:has(input[name="zipcode"])';
     await ctx.cdp.waitFor(form, 30_000);
