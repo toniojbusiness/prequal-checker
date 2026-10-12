@@ -28,14 +28,5 @@ export const SITE_QUESTIONS_LISTED: { version: number; questions: SiteQuestionEn
       answer: "",
       note: "Used only where your profile's title is not set, or is Miss or Dr.",
     },
-    {
-      site: "replay-signup",
-      siteName: "Replay Jeans",
-      question: "Purchase preferences Male Female Not Specified",
-      control: "choice",
-      options: ["Male", "Female", "Not Specified"],
-      answer: "Not Specified",
-      note: "Which collection you shop, not your gender. Answered with no preference, by the standing rule for product interests.",
-    },
   ],
 };
