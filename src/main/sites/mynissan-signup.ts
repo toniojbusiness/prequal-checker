@@ -1,4 +1,5 @@
 import { choice, type SiteQuestion } from "../adapters/questions";
+import { withPasswordRule } from "../adapters/kit/password";
 import { waitForBox } from "../adapters/kit/signupSteps";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
@@ -20,6 +21,9 @@ export default {
   category: "services",
   async fill(ctx) {
     await waitForBox(ctx, /e-?mail/i);
-    return fillSteps(ctx, { next: /(?!)/, submit: /^register$/i, signUp: true, questions: QUESTIONS, maxSteps: 2 });
+    // It answered the main password "does not meet the password policy requirements" without saying
+    // the policy; its sign-in (Gigya) takes 8 to 32 letters and digits with upper and lower case and a digit.
+    const run = withPasswordRule(ctx, /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[A-Za-z\d]{8,32}$/, "MyNISSAN takes only passwords of 8 to 32 letters and digits, with upper and lower case and a digit");
+    return fillSteps(run, { next: /(?!)/, submit: /^register$/i, signUp: true, questions: QUESTIONS, maxSteps: 2 });
   },
 } satisfies SignupAdapter;
