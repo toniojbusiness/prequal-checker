@@ -3,7 +3,7 @@ import type { HealthCheck, HealthSite, Profile } from "../shared/types";
 import { fillOrSignedIn, handOffIfBlocked, requireSoftPullDisclosure } from "./adapters/guards";
 import type { PageShape } from "./adapters/stepFiller";
 import type { Adapter, AdapterContext } from "./adapters/types";
-import { Cdp } from "./cdp";
+import { Cdp, readPage } from "./cdp";
 import type { QuotaState } from "./codeQuota";
 import { asksForText, fingerprintOf, formChange, judge, keepsFingerprint, type CheckEnd, type Fingerprint } from "./healthCheck";
 import type { Platform } from "./platforms";
@@ -45,11 +45,6 @@ const TEXTED_PAGE = `(() => /\\b(we('ve| have)? (sent|texted)|enter the (\\d-dig
 
 /** The hand-off that ends a site's check: a test run stops at the first. */
 class HandedOff extends Error {}
-
-/** A page script's answer, given up on after `ms`: a stuck page never holds the check. */
-function within<T>(probe: Promise<T>, ms: number, otherwise: T): Promise<T> {
-  return Promise.race([probe.catch(() => otherwise), new Promise<T>((resolve) => setTimeout(() => resolve(otherwise), ms))]);
-}
 
 let made = 0;
 
@@ -127,7 +122,7 @@ export async function checkSite(adapter: Adapter, deps: HealthDeps, stop: AbortS
     stop.removeEventListener("abort", onStop);
     if (!contents.isDestroyed()) {
       // Read from the page itself: the run's cdp has stopped with it.
-      const page = (script: string) => within(contents.executeJavaScript(script) as Promise<boolean>, 2000, false);
+      const page = (script: string) => readPage(contents, script, 2000, false);
       const stuck = !end.outcome || end.outcome === "unrecognized-page";
       if (stuck && !end.blocked && (await page(BLOCK_PAGE))) end.blocked = "showed an Access Denied page";
       if ((end.handOff || stuck) && (await page(TEXTED_PAGE))) end.texted = true;

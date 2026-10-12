@@ -1,8 +1,8 @@
 // The run's waits on a site, inside Electron, over local pages: a page is used once it is ready,
-// not at a load event one sub-resource holds back.
+// not at a load event one sub-resource holds back; and a page still loading is read at once.
 import { app, BrowserWindow, session } from "electron";
 import assert from "node:assert/strict";
-import { Cdp } from "../src/main/cdp";
+import { Cdp, readPage } from "../src/main/cdp";
 
 const results: Array<[string, string | null]> = [];
 /** PQ_CHECK=<text>: runs only the checks whose name holds it. */
@@ -127,6 +127,14 @@ app.whenReady().then(async () => {
     };
     await cdp.goto("https://www.site.test/join");
     await assert.rejects(cdp.goto("https://www.site.test/down", false));
+  });
+
+  await check("reads a page still loading at once, where executeJavaScript waits for its load", async () => {
+    routes = { "/join": () => page(`${FORM}<img src="/hang.png">`) };
+    await cdp.goto("https://www.site.test/join");
+    const took = await timed(readPage(contents, "document.title", 5000, "unanswered"));
+    assert.equal(await readPage(contents, "document.title", 5000, "unanswered"), "Site");
+    assert.ok(took < 1000, `read took ${took} ms`);
   });
 
   cdp.detach();

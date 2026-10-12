@@ -12,7 +12,7 @@ import type { Adapter, AdapterContext, EmailReader, SubmitReport } from "./adapt
 import { CodeQuotas, quotaFile, type CodeResult, type QuotaState } from "./codeQuota";
 import { checkOrder, HealthStore, healthFile, minutesFor } from "./healthCheck";
 import { runHealthCheck } from "./healthRunner";
-import { Cdp, DEEP } from "./cdp";
+import { Cdp, DEEP, readPage } from "./cdp";
 import { explore, parseSteps, type ExplorePage } from "./explore";
 import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { copyGmailClient, countMessagesFrom, gmailReader, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
@@ -497,10 +497,8 @@ type RunMode = "single" | "park" | "pass";
 const PAGE_WALL = /check of the browser|check that you are human|bot check|bot protection|press (&|and) hold/i;
 
 /** Whether the lane's page is a block page (BLOCK_PAGE): read for 2 s at most, as a page may never answer. */
-async function blockPageShowing(contents: WebContents): Promise<boolean> {
-  if (contents.isDestroyed()) return false;
-  const probe = (contents.executeJavaScript(BLOCK_PAGE) as Promise<boolean>).catch(() => false);
-  return Promise.race([probe, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000))]);
+function blockPageShowing(contents: WebContents): Promise<boolean> {
+  return readPage(contents, BLOCK_PAGE, 2000, false);
 }
 
 /** What a pass over Needs you shows a prequalification's user before its next site: the form, or the results. */
@@ -771,8 +769,7 @@ async function reportPage(siteId: string, profile: Profile, contents: WebContent
   if (!contents || contents.isDestroyed()) return;
   say(`PAGE ${pageAddress(contents.getURL())} | ${contents.getTitle()}`);
   // Read from the page itself: a run parked or stopped has aborted its cdp.
-  const read = (contents.executeJavaScript(SITE_COMPLAINTS) as Promise<unknown>).catch((err) => `unavailable (${err})`);
-  const complaints = await Promise.race([read, new Promise((resolve) => setTimeout(() => resolve("unavailable (no answer in 5 s)"), 5000))]);
+  const complaints = await readPage<unknown>(contents, SITE_COMPLAINTS, 5000, "unavailable (no answer in 5 s)");
   say(`SITE SAYS ${JSON.stringify(complaints)}`);
   const dir = option("--shots");
   if (!dir) return;

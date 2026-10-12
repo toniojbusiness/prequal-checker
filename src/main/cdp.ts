@@ -512,6 +512,25 @@ interface LoadWatch {
   stop(): void;
 }
 
+/**
+ * Runs the page-side expression `script` in the page's own document at once, even while the page
+ * is still loading, for a read made without the run's Cdp (a run parked or stopped has aborted
+ * it): `otherwise` if it fails, or hasn't answered in `ms`. WebContents.executeJavaScript would
+ * wait for the page's load to finish, which a page held back by one sub-resource never does.
+ */
+export async function readPage<T>(contents: WebContents, script: string, ms: number, otherwise: T): Promise<T> {
+  if (contents.isDestroyed()) return otherwise;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const read = contents.mainFrame.executeJavaScript(script) as Promise<T>;
+    return await Promise.race([read, new Promise<T>((resolve) => (timer = setTimeout(() => resolve(otherwise), ms)))]);
+  } catch {
+    return otherwise;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const KEY_CODES = { Backspace: 8, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38 } as const;
 
 /** A letter's or digit's key code and number, as a US keyboard sends them; none for other characters. */
