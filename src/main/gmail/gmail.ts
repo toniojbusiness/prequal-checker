@@ -9,6 +9,7 @@ import { isAllowedUrl } from "../adapters";
 import type { Adapter, EmailReader } from "../adapters/types";
 import { profileDir, profileId, profileVault } from "../profiles";
 import { emailKind, emailText, extractCode, extractLink, fromSender, header, messagesSearch, type EmailKind, type GmailMessage } from "./extract";
+import { busyReply, pollUntil } from "./poll";
 
 /**
  * Gmail access for reading the codes and links sign-ups email (docs/gmail-codes.md): OAuth 2.0
@@ -28,9 +29,8 @@ const API = "https://gmail.googleapis.com/gmail/v1/users/me";
 
 /** How long a sign-in in the browser may take. */
 const SIGN_IN_MS = 5 * 60_000;
-/** How long a run waits for a site's email, and how often it looks. */
+/** How long a run waits for a site's email (how often it looks: poll.ts). */
 const WAIT_MS = 3 * 60_000;
-const POLL_MS = 5000;
 /** How far back a run's search reaches: the site sent the email moments before its code step. */
 const LOOK_BACK_MS = 3 * 60_000;
 
@@ -278,14 +278,17 @@ async function token(signal?: AbortSignal): Promise<string> {
   }
 }
 
-/** A GET from the Gmail API for the signed-in user, with one retry on an expired token. */
+/**
+ * A GET from the Gmail API for the signed-in user, with one retry on an expired token. Gmail
+ * saying it is asked too often throws a GmailBusy (poll.ts).
+ */
 async function gmail<T>(pathAndQuery: string, signal?: AbortSignal, retried = false): Promise<T> {
   const res = await fetch(`${API}${pathAndQuery}`, { headers: { Authorization: `Bearer ${await token(signal)}` }, signal });
   if (res.status === 401 && !retried) {
     accessToken = null;
     return gmail(pathAndQuery, signal, true);
   }
-  if (!res.ok) throw new Error(`Gmail answered ${res.status}`);
+  if (!res.ok) throw busyReply(res.status, await res.text().catch(() => ""), res.headers.get("retry-after")) ?? new Error(`Gmail answered ${res.status}`);
   return (await res.json()) as T;
 }
 
@@ -318,7 +321,7 @@ export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; starte
       const unread = new Set<string>();
       run.log(`Waiting up to 3 minutes for the ${what} ${adapter.name} emails you to reach Gmail. You can enter it in the panel yourself instead.`);
       try {
-        while (!signal.aborted && Date.now() < deadline) {
+        const found = await pollUntil(async () => {
           const list = await gmail<{ messages?: Array<{ id: string }> }>(messagesSearch(declared.from, since, 10), signal);
           const fresh: GmailMessage[] = [];
           for (const { id } of list.messages ?? []) {
@@ -333,10 +336,11 @@ export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; starte
             const found = "link" in declared ? extractLink(email, declared.link, declared.linkPattern) : extractCode(email, declared.code);
             // Read once: a message without what is wanted is not read again.
             used.add(message.id);
-            if (found && ("link" in declared ? isAllowedUrl(adapter, found) : true)) return { found };
+            if (found && ("link" in declared ? isAllowedUrl(adapter, found) : true)) return found;
           }
-          await sleep(POLL_MS, signal);
-        }
+          return undefined;
+        }, deadline, signal, sleep);
+        if (found !== undefined) return { found };
       } catch (err) {
         if (run.signal.aborted) throw run.signal.reason;
         if (signal.aborted) return { missing: "" };
