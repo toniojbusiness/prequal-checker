@@ -1,5 +1,19 @@
+import { choice, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
+
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+/**
+ * Its labels name boxes by ids the boxes don't have, so its date of birth lists are known only by
+ * their names (SelectedMonth, SelectedDay, SelectedYear): "Join Unity" stays greyed out, with "You
+ * must be 18 or older to join", until they are picked.
+ */
+const QUESTIONS: SiteQuestion[] = [
+  { id: "birthMonth", ask: [/\bselectedmonth\b/], controls: ["select"], answer: (p) => choice(new RegExp(`^${MONTHS[Number(p.dateOfBirth.slice(5, 7)) - 1]}$`, "i")) },
+  { id: "birthDay", ask: [/\bselectedday\b/], controls: ["select"], answer: (p) => choice(new RegExp(`^0?${Number(p.dateOfBirth.slice(8, 10))}$`)) },
+  { id: "birthYear", ask: [/\bselectedyear\b/], controls: ["select"], answer: (p) => choice(new RegExp(`^${p.dateOfBirth.slice(0, 4)}$`)) },
+];
 
 /**
  * Unity by Hard Rock's own site (its loyalty program for casinos, hotels and cafes): names,
@@ -15,6 +29,6 @@ export default {
   async fill(ctx) {
     await ctx.cdp.waitFor('form#CreateAccountForm input#confirmation', 30_000);
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^join unity$/i, signUp: true, form: 'form#CreateAccountForm', maxSteps: 2 });
+    return fillSteps(ctx, { next: /(?!)/, submit: /^join unity$/i, signUp: true, questions: QUESTIONS, form: 'form#CreateAccountForm', maxSteps: 2 });
   },
 } satisfies SignupAdapter;
