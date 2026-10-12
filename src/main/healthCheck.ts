@@ -25,14 +25,18 @@ export function fingerprintOf(shapes: readonly PageShape[]): Fingerprint {
 /** A field as a reason names it: its wording, quoted. */
 const quoted = (key: string) => `"${key.slice(key.indexOf(": ") + 2)}"`;
 
-/** Up to four fields, and how many more. */
-function some(keys: string[]): string {
-  return keys.slice(0, 4).map(quoted).join(", ") + (keys.length > 4 ? ` and ${keys.length - 4} more` : "");
+/** Up to four fields, and how many more, and whether that is one field or more. */
+function some(keys: string[]): [string, boolean] {
+  const named = keys.slice(0, 4).map(quoted);
+  if (keys.length > 4) named.push(`${keys.length - 4} more`);
+  const list = named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : named[0]!;
+  return [list, keys.length > 1];
 }
 
 /**
- * How a site's form differs from the last check's, over the pages both reached: the fields new
- * and gone, in words, or null for none (or nothing to compare with).
+ * How a site's form differs from the last check's, over the pages both reached: the fields
+ * added and removed, as a clause ('"phone number" was added'), or null for none (or nothing to
+ * compare with).
  */
 export function formChange(before: Fingerprint | undefined, after: Fingerprint): string | null {
   if (!before?.length || !after.length) return null;
@@ -42,7 +46,11 @@ export function formChange(before: Fingerprint | undefined, after: Fingerprint):
   const added = [...now].filter((k) => !was.has(k));
   const gone = [...was].filter((k) => !now.has(k));
   if (!added.length && !gone.length) return null;
-  return [added.length ? `new ${some(added)}` : "", gone.length ? `gone ${some(gone)}` : ""].filter(Boolean).join("; ");
+  const clause = (keys: string[], verb: string) => {
+    const [list, many] = some(keys);
+    return `${list} ${many ? "were" : "was"} ${verb}`;
+  };
+  return [added.length ? clause(added, "added") : "", gone.length ? clause(gone, "removed") : ""].filter(Boolean).join(" and ");
 }
 
 /** Page or hand-off wording that asks for a code texted to a phone. */
@@ -83,37 +91,48 @@ export function plainReason(reason: string): string {
 
 /** What a site reached, for its reason, by how its fill ended. */
 const REACHED: Partial<Record<FillOutcome, string>> = {
-  "results-page": "Reached its results page.",
+  "results-page": "It reached its results page.",
   "existing-account": "The test address already has an account here, and the site said so.",
-  submitted: "Reached the site's account pages.",
-  "review-before-submit": "Filled up to its final step.",
+  submitted: "It reached the site's account pages.",
+  "review-before-submit": "It filled up to its final step.",
 };
 
-/** A site's outcome and reason in a health check, from how its test run ended. */
+/** The reason of a site that stopped on a page it didn't recognise. */
+const UNRECOGNIZED = "It stopped on a page with no questions it recognises.";
+
+/**
+ * Wording as one sentence: capitalised, with its end stop; "Couldn't find ..." told of the site,
+ * "It couldn't find ...", and "Please fill: Gender." as "It needs Gender filled in."
+ */
+function sentence(text: string): string {
+  const t = text.trim().replace(/^Please fill: (.+?)\.?$/, "It needs $1 filled in.").replace(/^(couldn't|could not|can't|cannot|didn't|did not|stopped|failed)\b/i, (verb) => `It ${verb.toLowerCase()}`);
+  return t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".");
+}
+
+/**
+ * A site's outcome and reason in a health check, from how its test run ended. The reason is one
+ * sentence that doesn't repeat what the card's group heading and pill already say.
+ */
 export function judge(end: CheckEnd): { outcome: HealthOutcome; reason: string } {
   const handOff = end.handOff && plainReason(end.handOff);
-  if (end.texted || (end.handOff && asksForText(end.handOff))) {
-    return { outcome: "sms", reason: `Asked for a code texted to a phone${handOff ? `: ${handOff}` : "."}` };
-  }
+  if (end.texted || (end.handOff && asksForText(end.handOff))) return { outcome: "sms", reason: "It asks for a code texted to a phone." };
   if (end.blocked) return { outcome: "bot-check", reason: `The site ${end.blocked}.` };
   if (end.handOff && needOf(end.handOff) === "bot-check") return { outcome: "bot-check", reason: handOff! };
+  // A changed form, said after what the run did: "..., and since the last check, "phone" was added."
+  const withChange = (reason: string) => (end.change ? `${reason.replace(/[.!?]$/, "")}, and since the last check, ${end.change}.` : reason);
   let reached: string | undefined;
-  if (end.handOff && needOf(end.handOff) === "code") reached = "Reached its emailed-code step.";
-  else if (end.outcome === "final-step") reached = end.kind === "signup" ? "Filled up to its create button." : "Filled up to its final step.";
+  if (end.handOff && needOf(end.handOff) === "code") reached = "It reached its emailed-code step.";
+  else if (end.outcome === "final-step") reached = end.kind === "signup" ? "It filled up to its create button." : "It filled up to its final step.";
   else if (end.outcome && REACHED[end.outcome]) reached = REACHED[end.outcome];
-  const changed = end.change ? `Its form changed since the last check: ${end.change}.` : "";
-  if (reached) return changed ? { outcome: "changed", reason: `${reached} ${changed}` } : { outcome: "passed", reason: reached };
-  if (end.outcome === "unrecognized-page") {
-    return { outcome: "changed", reason: ["Stopped on a page with no questions it recognises: its form may have changed.", changed].filter(Boolean).join(" ") };
-  }
-  const why = handOff ?? end.error ?? "The run ended without saying why.";
-  const unreached = `Didn't reach its code page or ${end.kind === "signup" ? "create button" : "final step"}: ${why}`;
-  return changed ? { outcome: "changed", reason: `${changed} ${unreached}` } : { outcome: "unreached", reason: unreached };
+  if (reached) return { outcome: end.change ? "changed" : "passed", reason: withChange(reached) };
+  if (end.outcome === "unrecognized-page") return { outcome: "changed", reason: withChange(UNRECOGNIZED) };
+  const why = sentence(handOff ?? end.error ?? "The run ended without saying why.");
+  return { outcome: end.change ? "changed" : "unreached", reason: withChange(why) };
 }
 
 /** Whether the check's run of a site saw its whole form, so its fingerprint is the next check's to compare with. */
 export function keepsFingerprint(outcome: HealthOutcome, reason: string): boolean {
-  return outcome === "passed" || (outcome === "changed" && !reason.startsWith("Stopped on a page"));
+  return outcome === "passed" || (outcome === "changed" && !reason.startsWith(UNRECOGNIZED.slice(0, -1)));
 }
 
 /** The order a check takes the sites in: those the last check didn't get to first, then the longest unchecked. */

@@ -132,12 +132,12 @@ app.whenReady().then(async () => {
       "broken-signup": ["checked", "unreached"],
       "shop-signup": ["checked", "skipped"],
     });
-    assert.equal(sites["create-signup"]!.reason, "Filled up to its create button.");
-    assert.equal(sites["code-signup"]!.reason, "Reached its emailed-code step.");
+    assert.equal(sites["create-signup"]!.reason, "It filled up to its create button.");
+    assert.equal(sites["code-signup"]!.reason, "It reached its emailed-code step.");
     assert.match(sites["captcha-signup"]!.reason, /CAPTCHA/);
     assert.equal(sites["denied-signup"]!.reason, "The site showed an Access Denied page.");
-    assert.equal(sites["broken-signup"]!.reason, "Didn't reach its code page or create button: Couldn't find the Create account button");
-    assert.match(sites["shop-signup"]!.reason, /^Not checked this time: Shopify sends one address about 5 codes per 65 min, and this one has had 5\. The next check takes it first\.$/);
+    assert.equal(sites["broken-signup"]!.reason, "It couldn't find the Create account button.");
+    assert.match(sites["shop-signup"]!.reason, /^Shopify won't send the test address another code for now, so it goes first next time\.$/);
     // Each emailed-code page reached is a code asked of its platform, for the test address; a texted one isn't.
     assert.deepEqual(d.codes, ["code-signup"]);
     assert.ok(!loaded.includes("shop-signup"), "a platform out of codes never loads its site");
@@ -156,7 +156,7 @@ app.whenReady().then(async () => {
     const got = byId(run);
     assert.equal(got["create-signup"]!.outcome, "passed");
     assert.equal(got["changed-signup"]!.outcome, "changed");
-    assert.equal(got["changed-signup"]!.reason, `Filled up to its create button. Its form changed since the last check: new "phone number".`);
+    assert.equal(got["changed-signup"]!.reason, `It filled up to its create button, and since the last check, "phone number" was added.`);
   });
 
   await check("stops a site at its time limit and goes on with the next", async () => {
@@ -165,7 +165,7 @@ app.whenReady().then(async () => {
     const run = newCheck(sites);
     await runHealthCheck(run, deps(sites, { timeLimitMs: 8000 }), new AbortController().signal);
     const got = byId(run);
-    assert.deepEqual([got["hang-signup"]!.outcome, got["hang-signup"]!.reason], ["unreached", "Didn't reach its code page or create button: Stopped at its 8 s time limit"]);
+    assert.deepEqual([got["hang-signup"]!.outcome, got["hang-signup"]!.reason], ["unreached", "It stopped at its 8 s time limit."]);
     assert.equal(got["create-signup"]!.outcome, "passed");
   });
 

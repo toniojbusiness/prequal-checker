@@ -1761,15 +1761,15 @@ async function snapshotHealth(both: (name: string) => Promise<void>): Promise<vo
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
   const sample = adapters.slice(0, 12);
   const outcomes: Array<[HealthOutcome, string]> = [
-    ["passed", "Reached its emailed-code step."],
-    ["changed", 'Filled up to its create button. Its form changed since the last check: new "phone number".'],
+    ["passed", "It reached its emailed-code step."],
+    ["changed", 'It filled up to its create button, and since the last check, "phone number" was added.'],
     ["bot-check", "The site is asking for a CAPTCHA."],
-    ["unreached", "Didn't reach its code page or create button: Couldn't find the Create account button"],
-    ["sms", "Asked for a code texted to a phone: The site is asking for the code it texted you."],
-    ["skipped", "Not checked this time: Shopify sends one address about 5 codes per 65 min, and this one has had 5. The next check takes it first."],
+    ["unreached", "It couldn't find the Create account button."],
+    ["sms", "It asks for a code texted to a phone."],
+    ["skipped", "Shopify won't send the test address another code for now, so it goes first next time."],
   ];
   const sites = sample.map((a, i): HealthCheck["sites"][number] => {
-    const [outcome, reason] = i < 6 ? outcomes[i]! : (["passed", "Filled up to its create button."] as const);
+    const [outcome, reason] = i < 6 ? outcomes[i]! : (["passed", "It filled up to its create button."] as const);
     return { id: a.id, name: a.name, kind: a.kind ?? "prequal", state: "checked", outcome, reason, startedAt: at(60 - i * 2), endedAt: at(59 - i * 2) };
   });
   const going: HealthCheck = {
@@ -1786,6 +1786,15 @@ async function snapshotHealth(both: (name: string) => Promise<void>): Promise<vo
   ui.send("health:status", { check: { ...going, waiting: undefined, endedAt: at(9 * 24 * 60), startedAt: at(9 * 24 * 60 + 60), sites }, lastFull: at(9 * 24 * 60), due: true } satisfies HealthView);
   await top();
   await both("health-overdue");
+  // At the narrowest the window goes: the card is the sidebar's width, the overview's reminder narrower.
+  const bounds = sidebar.getBounds();
+  sidebar.setBounds({ ...bounds, width: sidebar.getMinimumSize()[0]! });
+  await top();
+  await both("health-narrow-overdue");
+  ui.send("health:status", { check: null, lastFull: null, due: true } satisfies HealthView);
+  await top();
+  await both("health-narrow-due");
+  sidebar.setBounds(bounds);
 }
 
 /**

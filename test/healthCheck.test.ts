@@ -13,38 +13,39 @@ const field = (label: string, control = "text"): PageShape["fields"][number] => 
 const shape = (...labels: string[]): PageShape => ({ page: 1, url: "https://example.com/", fields: labels.map((l) => field(l)), buttons: [] });
 
 test("a site that reached its code page, create button or final step passed", () => {
-  assert.deepEqual(judge({ kind: "signup", handOff: "The site is asking for a verification code. Complete it in the panel, then click Continue in the sidebar." }), { outcome: "passed", reason: "Reached its emailed-code step." });
-  assert.deepEqual(judge({ kind: "signup", outcome: "final-step" }), { outcome: "passed", reason: "Filled up to its create button." });
-  assert.deepEqual(judge({ kind: "prequal", outcome: "final-step" }), { outcome: "passed", reason: "Filled up to its final step." });
+  assert.deepEqual(judge({ kind: "signup", handOff: "The site is asking for a verification code. Complete it in the panel, then click Continue in the sidebar." }), { outcome: "passed", reason: "It reached its emailed-code step." });
+  assert.deepEqual(judge({ kind: "signup", outcome: "final-step" }), { outcome: "passed", reason: "It filled up to its create button." });
+  assert.deepEqual(judge({ kind: "prequal", outcome: "final-step" }), { outcome: "passed", reason: "It filled up to its final step." });
   assert.equal(judge({ kind: "signup", outcome: "existing-account" }).outcome, "passed");
 });
 
 test("bot checks, blocks and texted codes are told apart from a step not reached", () => {
   assert.deepEqual(judge({ kind: "signup", handOff: "The site is asking for a CAPTCHA. Complete it in the panel, then click Continue in the sidebar." }), { outcome: "bot-check", reason: "The site is asking for a CAPTCHA." });
   assert.deepEqual(judge({ kind: "signup", error: "x", blocked: "blocked the connection (ERR_CONNECTION_RESET)" }), { outcome: "bot-check", reason: "The site blocked the connection (ERR_CONNECTION_RESET)." });
-  assert.equal(judge({ kind: "signup", handOff: "The site is asking for the code Etsy texted you. Complete it in the panel, then click Continue in the sidebar." }).outcome, "sms");
+  assert.deepEqual(judge({ kind: "signup", handOff: "The site is asking for the code Etsy texted you. Complete it in the panel, then click Continue in the sidebar." }), { outcome: "sms", reason: "It asks for a code texted to a phone." });
   assert.equal(judge({ kind: "signup", handOff: "The site is asking for a verification code.", texted: true }).outcome, "sms");
-  assert.deepEqual(judge({ kind: "signup", handOff: "Please fill: Gender. Then click Continue in the sidebar." }), { outcome: "unreached", reason: "Didn't reach its code page or create button: Please fill: Gender." });
-  assert.deepEqual(judge({ kind: "prequal", error: "The site didn't load in 90 s" }), { outcome: "unreached", reason: "Didn't reach its code page or final step: The site didn't load in 90 s" });
+  assert.deepEqual(judge({ kind: "signup", handOff: "Please fill: Gender. Then click Continue in the sidebar." }), { outcome: "unreached", reason: "It needs Gender filled in." });
+  assert.deepEqual(judge({ kind: "prequal", error: "The site didn't load in 90 s" }), { outcome: "unreached", reason: "The site didn't load in 90 s." });
 });
 
 test("a form that changed, or a page it doesn't recognise, is a changed form", () => {
-  assert.deepEqual(judge({ kind: "signup", outcome: "final-step", change: 'new "phone"' }), { outcome: "changed", reason: 'Filled up to its create button. Its form changed since the last check: new "phone".' });
-  assert.equal(judge({ kind: "signup", outcome: "unrecognized-page" }).outcome, "changed");
-  assert.equal(judge({ kind: "signup", error: "Couldn't find the Join button", change: 'gone "email"' }).outcome, "changed");
-  assert.equal(keepsFingerprint("passed", "Filled up to its create button."), true);
-  assert.equal(keepsFingerprint("changed", "Stopped on a page with no questions it recognises: its form may have changed."), false);
+  assert.deepEqual(judge({ kind: "signup", outcome: "final-step", change: '"phone" was added' }), { outcome: "changed", reason: 'It filled up to its create button, and since the last check, "phone" was added.' });
+  assert.deepEqual(judge({ kind: "signup", error: "Couldn't find the Join button" }), { outcome: "unreached", reason: "It couldn't find the Join button." });
+  assert.deepEqual(judge({ kind: "signup", outcome: "unrecognized-page" }), { outcome: "changed", reason: "It stopped on a page with no questions it recognises." });
+  assert.deepEqual(judge({ kind: "signup", error: "Couldn't find the Join button", change: '"email" was removed' }), { outcome: "changed", reason: 'It couldn\'t find the Join button, and since the last check, "email" was removed.' });
+  assert.equal(keepsFingerprint("passed", "It filled up to its create button."), true);
+  assert.equal(keepsFingerprint("changed", judge({ kind: "signup", outcome: "unrecognized-page", change: '"email" was removed' }).reason), false);
   assert.equal(keepsFingerprint("unreached", "x"), false);
 });
 
 test("forms are compared by their fields' wordings over the pages both checks reached", () => {
   const before = fingerprintOf([shape("Email *", "Password"), shape("First name")]);
   assert.equal(formChange(before, fingerprintOf([shape("email", "Password (optional)"), shape("First name")])), null, "case, * and (optional) don't count");
-  assert.equal(formChange(before, fingerprintOf([shape("Email", "Password", "Phone number")])), 'new "phone number"', "a page not reached this time isn't compared");
-  assert.equal(formChange(before, fingerprintOf([shape("Email address"), shape("First name")])), 'new "email address"; gone "email", "password"');
+  assert.equal(formChange(before, fingerprintOf([shape("Email", "Password", "Phone number")])), '"phone number" was added', "a page not reached this time isn't compared");
+  assert.equal(formChange(before, fingerprintOf([shape("Email address"), shape("First name")])), '"email address" was added and "email" and "password" were removed');
   assert.equal(formChange(undefined, before), null, "nothing to compare with the first time");
   const many = fingerprintOf([shape("a", "b", "c", "d", "e", "f")]);
-  assert.equal(formChange(fingerprintOf([shape("z")]), many), 'new "a", "b", "c", "d" and 2 more; gone "z"');
+  assert.equal(formChange(fingerprintOf([shape("z")]), many), '"a", "b", "c", "d" and 2 more were added and "z" was removed');
 });
 
 test("a check takes first the sites the last one didn't get to, then the longest unchecked", () => {

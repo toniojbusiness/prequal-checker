@@ -180,9 +180,9 @@ export async function runHealthCheck(check: HealthCheck, deps: HealthDeps, stop:
       if (quota.open) return entry;
       Object.assign(entry, {
         state: "checked", outcome: "skipped", endedAt: new Date().toISOString(),
-        reason: `Not checked this time: ${quota.reason.replace(/, so its sites wait until [^.]*\.$/, ".")} The next check takes it first.`,
+        reason: `${platform.name} won't send the test address another code for now, so it goes first next time.`,
       } satisfies Partial<HealthSite>);
-      deps.log?.(`HEALTH ${entry.id} skipped: ${entry.reason}`);
+      deps.log?.(`HEALTH ${entry.id} skipped: ${entry.reason} ${quota.reason}`);
       deps.publish(check);
     }
     return null;

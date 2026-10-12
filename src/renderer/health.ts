@@ -51,9 +51,9 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
 
   function reminder(): string | null {
     if (going() || !view.due) return null;
-    if (!view.lastFull) return "No health check has been run yet. One finds the sites whose forms changed or that started showing bot checks, so they are fixed before your next run.";
+    if (!view.lastFull) return "None has run yet. One finds the sites whose forms changed or that show bot checks, so they are fixed before your next run.";
     const days = daysSince(view.lastFull);
-    return `The last full health check was ${days} days ago (${options.timeOf(view.lastFull)}). Run one to find the sites whose forms changed or that started showing bot checks, before your next run.`;
+    return `The last full one was ${days} days ago (${options.timeOf(view.lastFull)}). Run one to find the sites whose forms changed or that show bot checks.`;
   }
 
   async function confirm(): Promise<void> {
@@ -110,7 +110,7 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
       .filter(([, list]) => list.length);
     const running = check.sites.filter((s) => s.state === "running");
     const nodes: HTMLElement[] = [];
-    if (running.length) nodes.push(h("h3", { className: "needs-group" }, h("span", { textContent: "Checking now" })), h("ol", { className: "needs-list" }, ...running.map(row)));
+    if (running.length) nodes.push(h("h3", { className: "needs-group" }, h("span", { textContent: "Checking now" }), h("span", { className: "tab-count", textContent: String(running.length) })), h("ol", { className: "needs-list" }, ...running.map(row)));
     for (const [outcome, list] of groups) {
       nodes.push(
         h("h3", { className: "needs-group" }, h("span", { textContent: OUTCOMES[outcome].group }), h("span", { className: "tab-count", textContent: String(list.length) })),
@@ -120,7 +120,7 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
     const details = h(
       "details",
       { className: "yolo-details" },
-      h("summary", { textContent: `Every site in it · ${check.sites.length}` }),
+      h("summary", { textContent: `All ${check.sites.length} sites` }),
       h("ol", { className: "needs-list" }, ...check.sites.map(row)),
     );
     return [...nodes, details];
@@ -161,11 +161,13 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
       pill.hidden = !view.due;
       pill.className = "pill health-state needs-user";
       pill.textContent = "Due";
-      summary.textContent = `None run yet. Every site once in test mode, to find those whose forms changed or that show bot checks, every ${HEALTH_DUE_DAYS} days.`;
+      summary.textContent = `No check has run yet. Run one every ${HEALTH_DUE_DAYS} days: it tries every site once in test mode, to find forms that changed or show bot checks.`;
     }
-    // Due: said in words too, never by the pill's color alone; the overview has the reminder in full.
-    summary.classList.toggle("due", !!reminder());
-    if (check && reminder()) summary.textContent += view.lastFull ? ` · Due: the last full check was ${daysSince(view.lastFull)} days ago.` : " · Due: no check of every site has run yet.";
+    // Due: said in words too, never by the pill's color alone, and only those words in its color;
+    // the overview has the reminder in full.
+    if (check && reminder()) {
+      summary.append(" · ", h("span", { className: "due", textContent: view.lastFull ? `The last full check was ${daysSince(view.lastFull)} days ago.` : "No check of every site has run yet." }));
+    }
     const wait = $("health-wait");
     wait.hidden = !isGoing || !check?.waiting;
     if (check?.waiting) wait.replaceChildren(h("p", {}, h("strong", { textContent: `Next site at ${options.timeOf(check.waiting.until)}.` }), ` ${check.waiting.reason}`));

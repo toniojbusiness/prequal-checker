@@ -791,7 +791,7 @@ fieldset.field legend {
   display: none;
 }
 
-.health-summary.due {
+.health-summary .due {
   color: var(--warn-text);
 }
 
