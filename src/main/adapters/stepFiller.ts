@@ -154,10 +154,11 @@ const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\bacc
 /**
  * Sign-ups only: a message the site newly shows once its create button is clicked that says the
  * account was made, where its form stays showing (Bulk Reef Supply: "Thank you for registering
- * with Bulk Reef Supply."). Read only in what the click added (newAlerts), never in the page's
+ * with Bulk Reef Supply.", AccuRadio: "Success! Sign up complete. Welcome!", Parking Access:
+ * "Success! Your account has been created."). Read only in what the click added (newAlerts), never in the page's
  * own copy.
  */
-const SAYS_MADE = /\bthank you for (registering|signing up|creating an account|joining)\b|\b(your )?account (has been|was) (successfully )?created\b|\baccount created successfully\b|\bregistration (was )?(successful|complete)\b|\bsuccessfully (registered|created (your|an) account)\b/i;
+const SAYS_MADE = /\bthank you for (registering|signing up|creating an account|joining)\b|\b(your )?account (has been|was) (successfully )?created\b|\baccount created successfully\b|\b(registration|sign[- ]?up) (was |is )?(successful|complete)\b|\bsuccessfully (registered|created (your|an) account)\b/i;
 
 export interface PageField extends FieldInfo {
   pqId: string;

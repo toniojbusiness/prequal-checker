@@ -1203,18 +1203,20 @@ app.whenReady().then(async () => {
     assert.deepEqual(reasons, []);
   });
 
-  await check("counts a sign-up made where the site says so over the form it keeps showing (Bulk Reef Supply)", async () => {
-    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
-      'f.addEventListener("submit", () => { window.created++;',
-      'f.addEventListener("submit", () => { window.created++; f.insertAdjacentHTML("afterbegin", "<p role=alert>Thank you for registering with Example.</p>"); return;',
-    )));
-    const reasons: string[] = [];
-    const logs: string[] = [];
-    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, log: (line: string) => void logs.push(line), handOff: async (reason: string) => void reasons.push(reason) };
-    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
-    assert.equal(await cdp.evaluate("window.created"), 1);
-    assert.deepEqual(reasons, []);
-    assert.ok(logs.some((l) => /the site made the account \(it says: "Thank you for registering with Example\."\)/.test(l)), logs.join(" / "));
+  await check("counts a sign-up made where the site says so over the form it keeps showing (Bulk Reef Supply, AccuRadio, Parking Access)", async () => {
+    for (const message of ["Thank you for registering with Example.", "Success! Sign up complete. Welcome!", "Success! Your account has been created."]) {
+      await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
+        'f.addEventListener("submit", () => { window.created++;',
+        `f.addEventListener("submit", () => { window.created++; f.insertAdjacentHTML("afterbegin", "<p role=alert>${message}</p>"); return;`,
+      )));
+      const reasons: string[] = [];
+      const logs: string[] = [];
+      const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, log: (line: string) => void logs.push(line), handOff: async (reason: string) => void reasons.push(reason) };
+      assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted", message);
+      assert.equal(await cdp.evaluate("window.created"), 1);
+      assert.deepEqual(reasons, [], message);
+      assert.ok(logs.some((l) => l.includes(`the site made the account (it says: "${message}")`)), logs.join(" / "));
+    }
   });
 
   await check("stops a sign-up whose create button the site answers with an existing account (Best Buy, Azamara, Costa, Dell)", async () => {
