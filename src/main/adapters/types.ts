@@ -16,8 +16,9 @@ export interface AdapterContext {
   /** Saves a page's structure (never its values) for building test fixtures. */
   recordPage?(shape: PageShape): void;
   /**
-   * Sign-up sites only: whether the run may click the button that creates the account. Off in
-   * test runs, which stop on that button instead. Prequalifications have prequalSubmit.
+   * Sign-ups and quotes only: whether the run may click the button that creates the account or
+   * shows the quote. Off in test runs, which stop on that button instead. Prequalifications have
+   * prequalSubmit.
    */
   allowSubmit?: boolean;
   /**
@@ -191,4 +192,22 @@ export interface SignupAdapter extends BaseAdapter {
   fill(ctx: AdapterContext): Promise<FillOutcome>;
 }
 
-export type Adapter = PrequalAdapter | SignupAdapter;
+/**
+ * An insurance or plan quote (auto, home, pet, life, dental, travel): filled from the profile, its
+ * Driver, Vehicle, Pet, Home and Health fields among them, up to the button that shows the price,
+ * which a real run clicks and a test run stops on. Never a button that buys, binds, enrolls or
+ * applies: `submit` matches only the one that shows the quote. Counted apart from sign-ups, as done
+ * once the price shows, unless asking for it also makes an account (`account`).
+ */
+export interface QuoteAdapter extends BaseAdapter {
+  kind: "quote";
+  /** Asking for the quote also makes an account on the site (Lemonade's): counted as one then. */
+  account?: boolean;
+  /** As SignupAdapter.captchaAtSubmit, for a CAPTCHA beside the quote button. */
+  captchaAtSubmit?: boolean;
+  /** A code or link the site emails to show or save the quote, for Gmail to read. */
+  emailed?: EmailedCode | EmailedLink;
+  fill(ctx: AdapterContext): Promise<FillOutcome>;
+}
+
+export type Adapter = PrequalAdapter | SignupAdapter | QuoteAdapter;

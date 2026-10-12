@@ -17,6 +17,15 @@ Prequal Checker fills two kinds of site from the user's saved, encrypted profile
   profile's answer is emptied again and left, never handed to the user; only what the site
   requires is, and the email, password and names, which every account needs, and a username
   where the form asks for one.
+- **Quotes** (`QuoteAdapter`, `kind: "quote"`, ids ending in `-quote`): insurance and plan quotes
+  (auto, home, renters, pet, life, dental, vision, travel). The run fills each step from the
+  profile, its Driver, Vehicle, Pet, Home and Health fields among them, and in a real run clicks
+  the button that shows the price; a test run stops on it. `submit` matches only that button,
+  never one that buys, binds, enrolls, applies or checks out. A question the profile leaves unset
+  goes to the user (Needs you), as on any site. A quote is listed under its own Quotes tab and
+  counted as done once the price shows, not as an account, unless asking for it also makes one
+  (`account: true`, Lemonade's). Its category is its own (`"services"` for insurance, `"dental"`,
+  `"vision"`, `"pets"` or `"travel"` where that fits better).
 
 Each site is one file. Adding a site means adding that file and editing nothing else, so many
 workers can add sites in parallel without merge conflicts.

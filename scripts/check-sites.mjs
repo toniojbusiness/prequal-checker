@@ -59,6 +59,7 @@ export async function checkSites() {
     if (byId.has(id)) problems.push(`${where}: id "${id}" is already used by ${SITES_DIR}/${byId.get(id)}`);
     else byId.set(id, file);
     if (kind === "signup" && !id.endsWith("-signup")) problems.push(`${where}: a sign-up's id must end in "-signup", not "${id}"`);
+    if (kind === "quote" && !id.endsWith("-quote")) problems.push(`${where}: a quote's id must end in "-quote", not "${id}"`);
     let url = null;
     try {
       url = new URL(startUrl);

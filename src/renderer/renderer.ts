@@ -759,7 +759,7 @@ let categoryFilter: CategoryFilter = "all";
 /** Any, or the sites a profile has an account on (`has:<id>`) or hasn't (`none:<id>`): done, for prequalifications. */
 let accountFilter = "all";
 /** The categories folded in the list, by section. */
-const folded: Record<SiteInfo["kind"], Set<Category>> = { prequal: new Set(), signup: new Set() };
+const folded: Record<SiteInfo["kind"], Set<Category>> = { prequal: new Set(), signup: new Set(), quote: new Set() };
 
 /** Each site's searchable text: its name, domain and category, lower case. */
 const searchText = new Map<string, string>();
@@ -1060,12 +1060,14 @@ function revealSite(id: string): void {
 function renderSites(): void {
   const busy = isBusy();
   const why = whyNotRun(busy);
-  for (const tab of ["prequal", "signup"] as const) {
+  for (const tab of KINDS) {
     const count = sites.filter((s) => s.kind === tab).length;
     const button = $(`tab-${tab}`);
     button.setAttribute("aria-selected", String(tab === kind));
     button.tabIndex = tab === kind ? 0 : -1;
-    button.replaceChildren(tab === "prequal" ? "Prequalification" : "Sign-ups", h("span", { className: "tab-count", textContent: String(count) }));
+    // A section with no sites yet (Quotes, until its first site) shows no tab.
+    button.hidden = !count && tab === "quote";
+    button.replaceChildren(KIND_TITLES[tab], h("span", { className: "tab-count", textContent: String(count) }));
   }
   const yolo = $("yolo") as HTMLButtonElement;
   const count = sites.filter((s) => s.kind === kind).length;
@@ -1216,6 +1218,8 @@ async function confirmPass(need: Need | null): Promise<void> {
     "Each runs again and waits for you where it needs you: do what it asks in the panel and click Continue, or Skip to set it aside again.",
     kind === "signup"
       ? test ? "Each stops on its create button once it is past that." : "Each creates a real account once it is past that."
+      : kind === "quote"
+      ? test ? "Each stops on the button that shows its quote." : "Each asks for its quote once it is past that, and never buys anything."
       : "Each waits on its final step for you to review and submit it, then the next one starts.",
   ];
   const message = $("pass-confirm-message");
@@ -1247,7 +1251,10 @@ async function startPass(): Promise<void> {
 
 // YOLO runs: every site in a section, one after another
 
-const KIND_NAMES: Record<SiteInfo["kind"], string> = { prequal: "prequalifications", signup: "sign-ups" };
+const KIND_NAMES: Record<SiteInfo["kind"], string> = { prequal: "prequalifications", signup: "sign-ups", quote: "quotes" };
+/** Each section's tab, card and overview title. */
+const KIND_TITLES: Record<SiteInfo["kind"], string> = { prequal: "Prequalification", signup: "Sign-ups", quote: "Quotes" };
+const KINDS = ["prequal", "signup", "quote"] as const;
 
 const YOLO_LABELS: Record<YoloState, string> = {
   queued: "Queued",
@@ -1447,7 +1454,7 @@ function renderYolo(): void {
   if (!run) return;
   const going = !run.endedAt && !run.interrupted;
   const count = (state: YoloState) => run.sites.filter((s) => s.state === state).length;
-  $("yolo-title").textContent = `${run.attended ? "Needs you pass" : "YOLO"} · ${run.kind === "prequal" ? "Prequalification" : "Sign-ups"}${run.test ? " · test" : ""}`;
+  $("yolo-title").textContent = `${run.attended ? "Needs you pass" : "YOLO"} · ${KIND_TITLES[run.kind]}${run.test ? " · test" : ""}`;
   renderWait();
   const stop = $("yolo-stop") as HTMLButtonElement;
   stop.hidden = !going;
@@ -1556,7 +1563,7 @@ function renderPanel(): void {
 function overviewSection(section: SiteInfo["kind"], why: string): HTMLElement {
   const list = sites.filter((s) => s.kind === section);
   const counts = standings(list);
-  const title = section === "prequal" ? "Prequalification" : "Sign-ups";
+  const title = KIND_TITLES[section];
   const focusKey = (name: string) => `overview:${section}:${name}`;
   const action = (className: string, content: Array<Node | string>, name: string, onClick: () => void, title = "", disabled = false) => {
     const button = h("button", { className, type: "button", title, disabled }, ...content);
@@ -1758,7 +1765,7 @@ function renderOverview(): void {
   overview.replaceChildren(
     h("header", { className: "ov-title" }, h("h1", { textContent: "Overview" }), h("p", { textContent: "Run a site from the list and its page opens here. You can type into it at any time." })),
     ...intro,
-    h("div", { className: "ov-sections" }, overviewSection("prequal", why), overviewSection("signup", why)),
+    h("div", { className: "ov-sections" }, ...KINDS.filter((k) => k !== "quote" || sites.some((s) => s.kind === k)).map((k) => overviewSection(k, why))),
     ...[overviewCategories()].filter((el): el is HTMLElement => !!el),
     // Each hint stays whole on its line: a narrow window wraps between hints, never inside one.
     h("p", { className: "ov-keys" }, ...[`${KEYS.mod}F finds a site`, "↑ ↓ move through the list", `${KEYS.enter} runs the one selected`, `${KEYS.mod}${KEYS.enter} continues a run waiting on you`].flatMap((hint, i) => [...(i ? [" · "] : []), h("span", { textContent: hint })])),
@@ -1816,7 +1823,9 @@ function initKeys(): void {
     const key = (event as KeyboardEvent).key;
     if (key !== "ArrowLeft" && key !== "ArrowRight") return;
     event.preventDefault();
-    showSites(kind === "prequal" ? "signup" : "prequal");
+    const shown = KINDS.filter((k) => !$(`tab-${k}`).hidden);
+    const at = shown.indexOf(kind as (typeof KINDS)[number]);
+    showSites(shown[(at + (key === "ArrowRight" ? 1 : shown.length - 1)) % shown.length]!);
     $(`tab-${kind}`).focus();
   });
 }
@@ -1902,7 +1911,7 @@ async function init(): Promise<void> {
   $("yolo-include-done").addEventListener("change", renderConfirm);
   $("yolo-parallel").addEventListener("change", renderConfirm);
   $("yolo-details").addEventListener("toggle", renderYolo);
-  for (const tab of ["prequal", "signup"] as const) $(`tab-${tab}`).addEventListener("click", () => showSites(tab));
+  for (const tab of KINDS) $(`tab-${tab}`).addEventListener("click", () => showSites(tab));
   $("chips").append(
     ...CHIPS.map(([value, label]) => {
       const button = h("button", { className: "chip", type: "button" }, h("span", { className: "chip-count" }), h("span", { className: "chip-label", textContent: label }));

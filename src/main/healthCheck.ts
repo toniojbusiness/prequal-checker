@@ -122,7 +122,7 @@ export function judge(end: CheckEnd): { outcome: HealthOutcome; reason: string }
   const withChange = (reason: string) => (end.change ? `${reason.replace(/[.!?]$/, "")}, and since the last check, ${end.change}.` : reason);
   let reached: string | undefined;
   if (end.handOff && needOf(end.handOff) === "code") reached = "It reached its emailed-code step.";
-  else if (end.outcome === "final-step") reached = end.kind === "signup" ? "It filled up to its create button." : "It filled up to its final step.";
+  else if (end.outcome === "final-step") reached = end.kind === "signup" ? "It filled up to its create button." : end.kind === "quote" ? "It filled up to its quote button." : "It filled up to its final step.";
   else if (end.outcome && REACHED[end.outcome]) reached = REACHED[end.outcome];
   if (reached) return { outcome: end.change ? "changed" : "passed", reason: withChange(reached) };
   if (end.outcome === "unrecognized-page") return { outcome: "changed", reason: withChange(UNRECOGNIZED) };

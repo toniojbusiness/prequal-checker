@@ -279,8 +279,8 @@ export type ProfileInput = Omit<Profile, "ssn" | "siteQuestions" | "siteQuestion
 export interface SiteInfo {
   id: string;
   name: string;
-  /** A soft-pull prequalification, or a site account sign-up. */
-  kind: "prequal" | "signup";
+  /** A soft-pull prequalification, a site account sign-up, or an insurance or plan quote. */
+  kind: "prequal" | "signup" | "quote";
   /** Its start page's domain, "capitalone.com". */
   domain: string;
   /** What kind of business it is: its file's own, or derived (src/main/siteCategories.ts). */

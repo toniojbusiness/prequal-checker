@@ -394,6 +394,9 @@ const OUTCOME_MESSAGE: Record<FillOutcome, string> = {
  * A prequalification's final step, submitted or not, is worded from what the run found there
  * (RunResult.prequal), so it isn't here (see yoloOutcome).
  */
+/** A quote asked for: its price shows in the panel; nothing was bought. */
+const QUOTE_ASKED = "Quote asked for. Its price shows in the panel; nothing was bought or applied for.";
+
 const YOLO_MESSAGE: Record<Exclude<FillOutcome, "final-step" | "review-before-submit">, string> = {
   "results-page": "Your results were shown in the panel. Run it again to see them.",
   "unrecognized-page": "Stopped on a page with no questions I recognise. Run it again to look at it in the panel.",
@@ -591,11 +594,11 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
   const ctx: AdapterContext = {
     cdp,
     profile,
-    // A test run stops on a sign-up's create button rather than making the account.
-    allowSubmit: adapter.kind === "signup" && !trial,
+    // A test run stops on a sign-up's create button, or a quote's, rather than clicking it.
+    allowSubmit: (adapter.kind === "signup" || adapter.kind === "quote") && !trial,
     // Only a YOLO run submits a prequalification, and only where its final page says it is a soft
     // pull; a single run, a pass over Needs you and any test leave it to the user.
-    prequalSubmit: adapter.kind !== "signup" && park && !trial
+    prequalSubmit: adapter.kind !== "signup" && adapter.kind !== "quote" && park && !trial
       ? { phrases: adapter.softPullPhrases, report: (report) => (prequal = report) }
       : undefined,
     saveAnswer: async (question, answer) => {
@@ -679,7 +682,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
     const outcome = await fillOrSignedIn(adapter, ctx);
     signal.throwIfAborted();
     // The panel moves on to the next site, so the user sees a prequalification's end first.
-    const review = mode === "pass" && adapter.kind !== "signup" ? PASS_REVIEW[outcome] : undefined;
+    const review = mode === "pass" && (adapter.kind ?? "prequal") === "prequal" ? PASS_REVIEW[outcome] : undefined;
     if (review) {
       status("needs-user", review);
       // Skipping results leaves nothing to do; skipping the final step leaves it to submit.
@@ -690,12 +693,15 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
     // A sign-up reaches its final step only in a test run, which stops on the create button.
     const message = adapter.kind === "signup" && outcome === "final-step"
       ? "Sign-up form filled; this test run stopped on the create button. A real run creates the account."
+      : adapter.kind === "quote" && outcome === "final-step"
+      ? "Quote form filled; this test run stopped on the button that shows the quote. A real run asks for the quote, and never buys anything."
+      : adapter.kind === "quote" && outcome === "submitted" ? QUOTE_ASKED
       : prequal ? (prequal.sent ? submittedMessage(prequal.wording, prequal.outcome) : reviewMessage(prequal.decision))
       : review ? PASS_REVIEWED[outcome]! : linked ?? OUTCOME_MESSAGE[outcome];
     status(OUTCOME_STATE[outcome], message);
     result.outcome = outcome;
     if (prequal) result.prequal = prequal;
-    if (outcome === "submitted" && adapter.kind === "signup" && adapter.emailed && !trial) {
+    if (outcome === "submitted" && (adapter.kind === "signup" || adapter.kind === "quote") && adapter.emailed && !trial) {
       // A link not opened, or a code Gmail couldn't read, leaves the account for the user to finish.
       if ("link" in adapter.emailed) result.emailed = linked === LINK_OPENED ? "link opened" : "link unread";
       else if (!(await gmailStatus().catch(() => null))?.connected) result.emailed = "code unread";
@@ -815,7 +821,9 @@ function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mo
   const reason = redactReason(profile, message);
   const at = new Date().toISOString();
   // A sign-up sent but maybe not finished (its emailed code or link unread) isn't counted yet.
-  const account = result.outcome === "existing-account" ? "existing" : result.outcome === "submitted" && adapter.kind === "signup" && state === "done" ? "created" : undefined;
+  // A quote counts as an account only where asking for it makes one (QuoteAdapter.account).
+  const makesAccounts = adapter.kind === "signup" || (adapter.kind === "quote" && !!adapter.account);
+  const account = !makesAccounts ? undefined : result.outcome === "existing-account" ? "existing" : result.outcome === "submitted" && state === "done" ? "created" : undefined;
   // Whatever the page's wording quoted in it says, a prequalification left unsubmitted is to review.
   const need = state === "needs-user" ? (result.outcome === "review-before-submit" ? "review" : needOf(reason)) : undefined;
   const prequal = result.prequal?.sent ? { ...result.prequal.outcome, said: redactReason(profile, result.prequal.outcome.said) } : undefined;
@@ -851,7 +859,7 @@ function settleYoloEntry(adapter: Adapter, update: Omit<YoloSite, "id" | "name">
 // YOLO runs
 
 function isKind(kind: unknown): kind is SiteInfo["kind"] {
-  return kind === "prequal" || kind === "signup";
+  return kind === "prequal" || kind === "signup" || kind === "quote";
 }
 
 /** How many sites a YOLO run takes at once: 1 to MAX_PARALLEL. */
@@ -939,6 +947,7 @@ function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed, prequ
       if (emailed === "code unread") {
         return ["needs-user", "Sign-up sent, but this site emails a code to finish the account and Gmail isn't connected to read it, so it may not be finished. Check your email, and sign in on the site to finish it."];
       }
+      if (adapter.kind === "quote") return ["done", "Quote asked for; nothing was bought or applied for."];
       return ["done", emailed === "link opened" ? "Sign-up sent, and the link it emailed you was opened." : YOLO_MESSAGE.submitted];
     case "results":
       return ["done", YOLO_MESSAGE["results-page"]];
@@ -946,7 +955,7 @@ function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed, prequ
       // Left for review, with why: its final page didn't say the check is a soft pull.
       if (outcome === "review-before-submit") return ["needs-user", message];
       // A sign-up stops on its create button only in a test run; a prequalification always does.
-      return adapter.kind === "signup" || attended
+      return adapter.kind === "signup" || adapter.kind === "quote" || attended
         ? ["done", message]
         : ["needs-user", "Filled up to its final step, which you submit yourself. Run it again to review it in the panel."];
     case "stopped":
@@ -1573,7 +1582,7 @@ async function countEmails(since: string): Promise<void> {
   const ids = option("--sites")?.split(",").filter(Boolean);
   for (const adapter of adapters.filter((a) => (ids ? ids.includes(a.id) : a.kind === "signup"))) {
     // `--from <domain,...>`: these senders instead, for finding who sends a site's emails.
-    const senders = option("--from")?.split(",").filter(Boolean) ?? [...new Set([...adapter.allowedDomains, ...(adapter.kind === "signup" && adapter.emailed ? adapter.emailed.from : [])])];
+    const senders = option("--from")?.split(",").filter(Boolean) ?? [...new Set([...adapter.allowedDomains, ...((adapter.kind === "signup" || adapter.kind === "quote") && adapter.emailed ? adapter.emailed.from : [])])];
     const counted = await countMessagesFrom(senders, at).then(
       ({ count, kinds, spam }) => `${count} welcome=${kinds.welcome} code=${kinds.code} other=${kinds.other} spam=${spam}`,
       (err) => `failed (${err instanceof Error ? err.message : err})`,
