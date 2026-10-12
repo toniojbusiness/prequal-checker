@@ -18,6 +18,12 @@ export type CardPreference = "" | "cash-back" | "travel" | "airline" | "cruise" 
 export type LoanPurpose =
   | "" | "debt-consolidation" | "credit-card-refinancing" | "home-improvement" | "major-purchase" | "car" | "medical"
   | "business" | "moving" | "vacation" | "wedding" | "other";
+/** Insurance quotes' answers (Profile's Driver, Vehicle, Pets, Home and Health fields). */
+export type MaritalStatus = "" | "single" | "married" | "divorced" | "widowed" | "domestic-partner";
+export type VehicleUse = "" | "commute" | "pleasure" | "business";
+export type PetSpecies = "" | "dog" | "cat";
+export type PetSex = "" | "male" | "female";
+export type HomeType = "" | "house" | "townhouse" | "condo" | "apartment" | "mobile";
 /** Whether the user has a vehicle, and how it's paid for (OneMain secures loans with one). */
 export type Vehicle = "" | "paid-off" | "loan" | "leasing" | "none";
 export type Gender = "" | "female" | "male" | "non-binary" | "prefer-not";
@@ -183,6 +189,40 @@ export interface Profile {
   agreeToTerms: "" | YesNo;
   /** Agree to be contacted by phone and text where a form asks. */
   contactConsent: "" | YesNo;
+
+  // For insurance quotes, grouped in the editor as Driver, Vehicle, Pets, Home and Health. Empty
+  // (or null) means "not set": a quote site that asks hands the question to the user.
+  /** The driver's license number. Like the SSN, never shown in the sidebar. */
+  driversLicenseNumber: string;
+  /** The state that issued it, a 2-letter USPS code. */
+  driversLicenseState: string;
+  /** YYYY-MM-DD */
+  driversLicenseIssued: string;
+  /** YYYY-MM-DD */
+  driversLicenseExpires: string;
+  maritalStatus: MaritalStatus;
+  /** "Do you currently have auto insurance?" */
+  currentlyInsured: "" | YesNo;
+  vehicleYear: number | null;
+  vehicleMake: string;
+  vehicleModel: string;
+  /** 17 characters. */
+  vehicleVin: string;
+  vehicleAnnualMiles: number | null;
+  vehicleUse: VehicleUse;
+  petName: string;
+  petSpecies: PetSpecies;
+  petBreed: string;
+  /** In whole years. */
+  petAge: number | null;
+  petSex: PetSex;
+  homeType: HomeType;
+  homeYearBuilt: number | null;
+  homeSquareFeet: number | null;
+  heightFeet: number | null;
+  heightInches: number | null;
+  weightPounds: number | null;
+  tobaccoUse: "" | YesNo;
   /** Answers given on sites to questions with no field above, reused on later runs. */
   savedAnswers: SavedAnswer[];
   /** Questions sites asked that nothing above answers, with the user's answers (SiteQuestionEntry). */
@@ -192,13 +232,14 @@ export interface Profile {
 }
 
 /** What the sidebar is allowed to see: the SSN never leaves the main process. */
-export type ProfileView = Omit<Profile, "ssn" | "accountPassword" | "accountPasswordNoSpecial" | "accountPasswordLong" | "accountPasswordLongSpecial" | "securityAnswer" | "siteQuestionsListed"> & {
+export type ProfileView = Omit<Profile, "ssn" | "accountPassword" | "accountPasswordNoSpecial" | "accountPasswordLong" | "accountPasswordLongSpecial" | "securityAnswer" | "driversLicenseNumber" | "siteQuestionsListed"> & {
   ssnLast4: string | null;
   hasAccountPassword: boolean;
   hasAccountPasswordNoSpecial: boolean;
   hasAccountPasswordLong: boolean;
   hasAccountPasswordLongSpecial: boolean;
   hasSecurityAnswer: boolean;
+  hasDriversLicenseNumber: boolean;
 };
 
 /**

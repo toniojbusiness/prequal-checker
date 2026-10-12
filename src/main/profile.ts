@@ -4,7 +4,7 @@ import path from "node:path";
 import {
   answerKey, JOB_CATEGORIES,
   type BankAccounts, type CardPreference, type Education, type EmploymentLength, type EmploymentStatus, type HousingStatus, type Language,
-  type Gender, type IncomePeriod, type LoanPurpose, type NamePrefix, type NameSuffix, type PhoneType, type Profile, type ProfileInput, type ProfileView, type SavedAnswer, type Vehicle, type YesNo,
+  type Gender, type HomeType, type IncomePeriod, type LoanPurpose, type MaritalStatus, type NamePrefix, type NameSuffix, type PetSex, type PetSpecies, type PhoneType, type Profile, type ProfileInput, type ProfileView, type SavedAnswer, type Vehicle, type VehicleUse, type YesNo,
 } from "../shared/types";
 import { addAsked, applySiteAnswers, cleanSiteQuestions, findSiteQuestion, type AskedQuestion } from "./adapters/siteAnswers";
 import { profileDir, profileVault } from "./profiles";
@@ -25,6 +25,11 @@ const GENDERS: Gender[] = ["", "female", "male", "non-binary", "prefer-not"];
 const NAME_PREFIXES: NamePrefix[] = ["", "mr", "ms", "mrs", "miss", "mx", "dr", "none"];
 const NAME_SUFFIXES: NameSuffix[] = ["", "jr", "sr", "ii", "iii", "iv", "v"];
 const INCOME_PERIODS: IncomePeriod[] = ["annual", "monthly"];
+const MARITAL_STATUSES: MaritalStatus[] = ["", "single", "married", "divorced", "widowed", "domestic-partner"];
+const VEHICLE_USES: VehicleUse[] = ["", "commute", "pleasure", "business"];
+const PET_SPECIES: PetSpecies[] = ["", "dog", "cat"];
+const PET_SEXES: PetSex[] = ["", "male", "female"];
+const HOME_TYPES: HomeType[] = ["", "house", "townhouse", "condo", "apartment", "mobile"];
 
 /** The profile in use's values (see profiles.ts), encrypted. */
 function profilePath(): string {
@@ -38,7 +43,7 @@ export async function loadProfile(file = profilePath()): Promise<Profile | null>
 }
 
 export function toView(profile: Profile): ProfileView {
-  const { ssn, accountPassword, accountPasswordNoSpecial, accountPasswordLong, accountPasswordLongSpecial, securityAnswer, siteQuestionsListed, ...rest } = profile;
+  const { ssn, accountPassword, accountPasswordNoSpecial, accountPasswordLong, accountPasswordLongSpecial, securityAnswer, driversLicenseNumber, siteQuestionsListed, ...rest } = profile;
   return {
     ...rest,
     ssnLast4: ssn ? ssn.slice(-4) : null,
@@ -48,6 +53,7 @@ export function toView(profile: Profile): ProfileView {
     hasAccountPasswordLong: !!accountPasswordLong,
     hasAccountPasswordLongSpecial: !!accountPasswordLongSpecial,
     hasSecurityAnswer: !!securityAnswer,
+    hasDriversLicenseNumber: !!driversLicenseNumber,
   };
 }
 
@@ -78,10 +84,11 @@ async function saveTo(file: string, input: ProfileInput): Promise<Profile> {
   const accountPasswordLong = input.accountPasswordLong || existing?.accountPasswordLong || "";
   const accountPasswordLongSpecial = input.accountPasswordLongSpecial || existing?.accountPasswordLongSpecial || "";
   const securityAnswer = input.securityAnswer || existing?.securityAnswer || "";
+  const driversLicenseNumber = input.driversLicenseNumber || existing?.driversLicenseNumber || "";
   // As stored, not as the editor opened them: a run can add some meanwhile.
   const siteQuestions = applySiteAnswers(existing?.siteQuestions ?? [], Array.isArray(input.siteAnswers) ? input.siteAnswers : []);
   const { siteAnswers: _, ...rest } = input;
-  const profile = validateProfile({ ...rest, ssn, accountPassword, accountPasswordNoSpecial, accountPasswordLong, accountPasswordLongSpecial, securityAnswer, siteQuestions, siteQuestionsListed: existing?.siteQuestionsListed ?? 0 });
+  const profile = validateProfile({ ...rest, ssn, accountPassword, accountPasswordNoSpecial, accountPasswordLong, accountPasswordLongSpecial, securityAnswer, driversLicenseNumber, siteQuestions, siteQuestionsListed: existing?.siteQuestionsListed ?? 0 });
   await writeProfile(profile, file);
   return profile;
 }
@@ -147,6 +154,8 @@ export function answerSiteQuestion(site: string, question: string, answer: strin
  */
 export function validateProfile(p: Partial<Profile>): Profile {
   const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  // An optional whole number: empty, null or missing is "not set".
+  const optNum = (v: unknown) => (v === null || v === undefined || String(v).trim() === "" ? null : Math.round(Number(v)));
   const clean: Profile = {
     firstName: str(p.firstName),
     middleName: str(p.middleName),
@@ -204,6 +213,31 @@ export function validateProfile(p: Partial<Profile>): Profile {
     securityAnswer: str(p.securityAnswer),
     agreeToTerms: (p.agreeToTerms ?? "") as "" | YesNo,
     contactConsent: (p.contactConsent ?? "") as "" | YesNo,
+    // Profiles saved before the quote fields have none of them.
+    driversLicenseNumber: str(p.driversLicenseNumber).replace(/\s+/g, "").toUpperCase(),
+    driversLicenseState: str(p.driversLicenseState).toUpperCase(),
+    driversLicenseIssued: str(p.driversLicenseIssued),
+    driversLicenseExpires: str(p.driversLicenseExpires),
+    maritalStatus: (p.maritalStatus ?? "") as MaritalStatus,
+    currentlyInsured: (p.currentlyInsured ?? "") as "" | YesNo,
+    vehicleYear: optNum(p.vehicleYear),
+    vehicleMake: str(p.vehicleMake),
+    vehicleModel: str(p.vehicleModel),
+    vehicleVin: str(p.vehicleVin).toUpperCase(),
+    vehicleAnnualMiles: optNum(p.vehicleAnnualMiles),
+    vehicleUse: (p.vehicleUse ?? "") as VehicleUse,
+    petName: str(p.petName),
+    petSpecies: (p.petSpecies ?? "") as PetSpecies,
+    petBreed: str(p.petBreed),
+    petAge: optNum(p.petAge),
+    petSex: (p.petSex ?? "") as PetSex,
+    homeType: (p.homeType ?? "") as HomeType,
+    homeYearBuilt: optNum(p.homeYearBuilt),
+    homeSquareFeet: optNum(p.homeSquareFeet),
+    heightFeet: optNum(p.heightFeet),
+    heightInches: optNum(p.heightInches),
+    weightPounds: optNum(p.weightPounds),
+    tobaccoUse: (p.tobaccoUse ?? "") as "" | YesNo,
     savedAnswers: Array.isArray(p.savedAnswers)
       ? p.savedAnswers.filter((s): s is SavedAnswer => typeof s?.question === "string" && typeof s?.answer === "string" && s.question !== "" && s.answer !== "")
       : [],
@@ -264,6 +298,25 @@ export function validateProfile(p: Partial<Profile>): Profile {
   if (!INCOME_PERIODS.includes(clean.incomePeriod) || !INCOME_PERIODS.includes(clean.netIncomePeriod)) errors.push("income period is invalid");
   if (!GENDERS.includes(clean.gender)) errors.push("gender is invalid");
   if (clean.monthlyExpenses !== null && (!Number.isFinite(clean.monthlyExpenses) || clean.monthlyExpenses < 0)) errors.push("monthly expenses must be a positive number");
+  const isDate = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
+  if (clean.driversLicenseNumber && !/^[A-Z0-9-]{4,20}$/.test(clean.driversLicenseNumber)) errors.push("driver's license number must be 4 to 20 letters and digits");
+  if (clean.driversLicenseState && !/^[A-Z]{2}$/.test(clean.driversLicenseState)) errors.push("license state must be a 2-letter code");
+  if (clean.driversLicenseIssued && !isDate(clean.driversLicenseIssued)) errors.push("license issue date must be YYYY-MM-DD");
+  if (clean.driversLicenseExpires && !isDate(clean.driversLicenseExpires)) errors.push("license expiration date must be YYYY-MM-DD");
+  if (!MARITAL_STATUSES.includes(clean.maritalStatus)) errors.push("marital status is invalid");
+  if (!["", ...YES_NO].includes(clean.currentlyInsured)) errors.push("answer about current insurance is invalid");
+  if (clean.vehicleYear !== null && !(Number.isFinite(clean.vehicleYear) && clean.vehicleYear >= 1900 && clean.vehicleYear <= 2100)) errors.push("vehicle year must be a 4-digit year");
+  if (clean.vehicleVin && !/^[A-HJ-NPR-Z0-9]{17}$/.test(clean.vehicleVin)) errors.push("VIN must be 17 letters and digits");
+  if (!VEHICLE_USES.includes(clean.vehicleUse)) errors.push("vehicle use is invalid");
+  if (!PET_SPECIES.includes(clean.petSpecies)) errors.push("pet species is invalid");
+  if (!PET_SEXES.includes(clean.petSex)) errors.push("pet sex is invalid");
+  if (!HOME_TYPES.includes(clean.homeType)) errors.push("home type is invalid");
+  if (clean.homeYearBuilt !== null && !(Number.isFinite(clean.homeYearBuilt) && clean.homeYearBuilt >= 1700 && clean.homeYearBuilt <= 2100)) errors.push("year built must be a 4-digit year");
+  if (!["", ...YES_NO].includes(clean.tobaccoUse)) errors.push("answer about tobacco is invalid");
+  for (const [key, name] of [["vehicleAnnualMiles", "yearly miles"], ["petAge", "pet's age"], ["homeSquareFeet", "square feet"], ["heightFeet", "height (feet)"], ["heightInches", "height (inches)"], ["weightPounds", "weight"]] as const) {
+    const v = clean[key];
+    if (v !== null && (!Number.isFinite(v) || v < 0)) errors.push(`${name} must be a positive number`);
+  }
   if (errors.length) throw new Error(`Profile not saved: ${errors.join("; ")}`);
   return clean;
 }

@@ -20,8 +20,13 @@ const profile = {
   housingStatus: "rent", employmentStatus: "employed", occupation: "Teacher", employmentLength: "", education: "", bankAccounts: "checking",
   cashAdvance: "no", usCitizen: "yes", otherCitizenship: "no", preferredLanguage: "english", namePrefix: "", gender: "", monthlyExpenses: null,
   jobCategory: "", employerName: "", employerPhone: "", student: "", creditRepair: "", cardPreference: "", balanceTransfer: "", loanAmount: null,
-  loanPurpose: "", vehicle: "", politicallyExposed: "", securityQuestion: "", agreeToTerms: "yes", contactConsent: "", savedAnswers: [], siteQuestions: [],
-  ssnLast4: "0000", hasAccountPassword: true, hasAccountPasswordNoSpecial: false, hasAccountPasswordLong: false, hasAccountPasswordLongSpecial: false, hasSecurityAnswer: false,
+  loanPurpose: "", vehicle: "", politicallyExposed: "", securityQuestion: "", agreeToTerms: "yes", contactConsent: "",
+  driversLicenseState: "", driversLicenseIssued: "", driversLicenseExpires: "", maritalStatus: "", currentlyInsured: "",
+  vehicleYear: null, vehicleMake: "", vehicleModel: "", vehicleVin: "", vehicleAnnualMiles: null, vehicleUse: "",
+  petName: "", petSpecies: "", petBreed: "", petAge: null, petSex: "", homeType: "", homeYearBuilt: null, homeSquareFeet: null,
+  heightFeet: null, heightInches: null, weightPounds: null, tobaccoUse: "",
+  savedAnswers: [], siteQuestions: [],
+  ssnLast4: "0000", hasAccountPassword: true, hasAccountPasswordNoSpecial: false, hasAccountPasswordLong: false, hasAccountPasswordLongSpecial: false, hasSecurityAnswer: false, hasDriversLicenseNumber: false,
 } as unknown as ProfileView;
 
 const profiles = { active: "a", profiles: [{ id: "a", name: "Sam Sample" }, { id: "b", name: "Sam Sample Jr" }] };

@@ -1,7 +1,7 @@
 import {
   answerKey,
   type BankAccounts, type CardPreference, type Education, type EmploymentLength, type EmploymentStatus, type HousingStatus, type Language,
-  type Gender, type LoanPurpose, type NamePrefix, type NameSuffix, type PhoneType, type Profile, type Vehicle, type YesNo,
+  type Gender, type HomeType, type LoanPurpose, type MaritalStatus, type NamePrefix, type NameSuffix, type PhoneType, type Profile, type Vehicle, type VehicleUse, type YesNo,
 } from "../../shared/types";
 
 export type Control = "text" | "select" | "radio" | "checkbox";
@@ -225,6 +225,26 @@ function formatDob(iso: string): string {
   return `${month}/${day}/${year}`;
 }
 
+const MARITAL: Record<Exclude<MaritalStatus, "">, RegExp> = {
+  single: /^(single|never married)/i,
+  married: /^married/i,
+  divorced: /^divorced/i,
+  widowed: /^widow/i,
+  "domestic-partner": /domestic partner|civil union/i,
+};
+const VEHICLE_USE: Record<Exclude<VehicleUse, "">, RegExp> = {
+  commute: /commut|work|school/i,
+  pleasure: /pleasure|personal/i,
+  business: /business/i,
+};
+const HOME_TYPE: Record<Exclude<HomeType, "">, RegExp> = {
+  house: /^(single.?family|house|home)/i,
+  townhouse: /town ?(house|home)|row ?house/i,
+  condo: /condo/i,
+  apartment: /apartment/i,
+  mobile: /mobile|manufactured/i,
+};
+
 const GENDER: Record<Exclude<Gender, "">, RegExp> = {
   female: /^(f|female|woman|women('s)?)\b/i,
   male: /^(m|male|man|men('s)?)\b/i,
@@ -297,6 +317,155 @@ export const QUESTIONS: Question[] = [
     ask: [/consent to be contacted/, /(agree|consent) to (be contacted|receive (calls|texts|text messages))/],
     controls: CHECKBOX,
     answer: (p) => (p.contactConsent === "yes" ? { kind: "check" } : p.contactConsent === "no" ? { kind: "leave" } : null),
+  },
+  // Insurance quotes (Profile's Driver, Vehicle, Pet, Home and Health fields), before the name,
+  // date, state and gender questions their wording would otherwise meet: "License state" is the
+  // license's, not the address's; "Pet's name" a pet's, not the user's. Unset, a required one
+  // goes to the user.
+  {
+    id: "driversLicenseNumber",
+    ask: [/\b(driver'?s? )?licen[cs]e (number|no\.?|#)/, /\bdl (number|no\.?|#)/, /\bdriverslicense(number)?\b/],
+    controls: TEXT,
+    answer: (p) => (p.driversLicenseNumber ? text(p.driversLicenseNumber) : null),
+  },
+  {
+    id: "driversLicenseState",
+    ask: [/\blicen[cs]e (issuing )?state\b/, /\bstate (of|that issued (your|the)) (driver'?s? )?licen[cs]e\b/, /\b(licen[cs]e|dl) (issued )?state\b/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p, f) =>
+      !p.driversLicenseState ? null : f.control === "text" ? text(p.driversLicenseState) : choice(new RegExp(`^(${p.driversLicenseState}|${escape(stateName(p.driversLicenseState))})$`, "i")),
+  },
+  {
+    id: "driversLicenseIssued",
+    ask: [/\blicen[cs]e (issue|issued) date\b/, /\bdate (your |the )?licen[cs]e was issued\b/, /\blicen[cs]e.{0,20}\bissued\b/],
+    controls: TEXT,
+    answer: (p, f) => (!p.driversLicenseIssued ? null : text(f.inputType === "date" ? p.driversLicenseIssued : formatDob(p.driversLicenseIssued))),
+  },
+  {
+    id: "driversLicenseExpires",
+    ask: [/\blicen[cs]e.{0,20}\bexpir/, /\bexpir\w*.{0,20}\blicen[cs]e\b/],
+    controls: TEXT,
+    answer: (p, f) => (!p.driversLicenseExpires ? null : text(f.inputType === "date" ? p.driversLicenseExpires : formatDob(p.driversLicenseExpires))),
+  },
+  {
+    id: "maritalStatus",
+    ask: [/\bmarital status\b/, /\bare you (currently )?married\b/],
+    controls: CHOICE,
+    answer: (p) => (p.maritalStatus ? choice(MARITAL[p.maritalStatus]) : null),
+  },
+  {
+    id: "currentlyInsured",
+    ask: [/\b(currently|now) (have|carry) (auto |car )?insurance\b/, /\bcurrently insured\b/, /\bdo you have (auto|car) insurance\b/],
+    controls: CHOICE,
+    answer: (p) => (p.currentlyInsured ? yesNo(p.currentlyInsured) : null),
+  },
+  {
+    id: "vehicleYear",
+    ask: [/\b(vehicle|car|auto) year\b/, /\byear of (your |the )?(vehicle|car)\b/, /\bmodel year\b/, /\bvehicleyear\b/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p, f) => (p.vehicleYear === null ? null : f.control === "text" ? text(String(p.vehicleYear)) : choice(new RegExp(`^${p.vehicleYear}$`))),
+  },
+  {
+    id: "vehicleMake",
+    ask: [/\b(vehicle|car|auto) make\b/, /^\s*make\s*\*?\s*$/, /\bvehiclemake\b/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p, f) => (!p.vehicleMake ? null : f.control === "text" ? text(p.vehicleMake) : choice(new RegExp(`^${escape(p.vehicleMake)}$`, "i"))),
+  },
+  {
+    id: "vehicleModel",
+    ask: [/\b(vehicle|car|auto) model\b/, /^\s*model\s*\*?\s*$/, /\bvehiclemodel\b/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p, f) => (!p.vehicleModel ? null : f.control === "text" ? text(p.vehicleModel) : choice(new RegExp(`^${escape(p.vehicleModel)}\\b`, "i"))),
+  },
+  {
+    id: "vehicleVin",
+    ask: [/\bvin\b/, /vehicle identification number/],
+    controls: TEXT,
+    answer: (p) => (p.vehicleVin ? text(p.vehicleVin) : null),
+  },
+  {
+    id: "vehicleAnnualMiles",
+    ask: [/\bannual (mileage|miles)\b/, /\bmiles (driven )?(per|a|each) year\b/, /\bhow many miles\b/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p) => (p.vehicleAnnualMiles === null ? null : text(String(p.vehicleAnnualMiles))),
+  },
+  {
+    id: "vehicleUse",
+    ask: [/\b(primary|main) use\b/, /\bhow (is|do you use) (the|this|your) (vehicle|car)\b/, /\bvehicle (is )?(primarily |mostly )?used for\b/],
+    controls: CHOICE,
+    answer: (p) => (p.vehicleUse ? choice(VEHICLE_USE[p.vehicleUse]) : null),
+  },
+  {
+    id: "petName",
+    ask: [/\bpet'?s name\b/, /\bname of (your )?pet\b/, /\byour pet'?s name\b/, /\bpetname\b/],
+    controls: TEXT,
+    answer: (p) => (p.petName ? text(p.petName) : null),
+  },
+  {
+    id: "petSpecies",
+    ask: [/\bdog or (a )?cat\b/, /\bcat or (a )?dog\b/, /\b(pet )?species\b/, /\bwhat kind of pet\b/],
+    controls: CHOICE,
+    answer: (p) => (p.petSpecies ? choice(p.petSpecies === "dog" ? /^dog/i : /^cat/i) : null),
+  },
+  {
+    id: "petBreed",
+    ask: [/\bbreed\b/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p, f) => (!p.petBreed ? null : f.control === "text" ? text(p.petBreed) : choice(new RegExp(`^${escape(p.petBreed)}`, "i"))),
+  },
+  {
+    id: "petAge",
+    ask: [/\bpet'?s age\b/, /\bhow old is (your pet|he|she|it)\b/, /\bage of (your )?pet\b/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p, f) => (p.petAge === null ? null : f.control === "text" ? text(String(p.petAge)) : choice(new RegExp(`^${p.petAge}\\b`))),
+  },
+  {
+    id: "petSex",
+    ask: [/\bpet'?s (sex|gender)\b/, /\bis your pet (a )?(boy|girl|male|female)\b/],
+    controls: CHOICE,
+    answer: (p) => (p.petSex ? choice(p.petSex === "male" ? /^(male|boy)/i : /^(female|girl)/i) : null),
+  },
+  {
+    id: "homeType",
+    ask: [/\b(home|property|dwelling) type\b/, /\btype of (home|property|dwelling)\b/],
+    controls: CHOICE,
+    answer: (p) => (p.homeType ? choice(HOME_TYPE[p.homeType]) : null),
+  },
+  {
+    id: "homeYearBuilt",
+    ask: [/\byear (built|constructed)\b/, /\bwhen was (your |the )?(home|house|property) built\b/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p) => (p.homeYearBuilt === null ? null : text(String(p.homeYearBuilt))),
+  },
+  {
+    id: "homeSquareFeet",
+    ask: [/\bsquare (feet|footage)\b/, /\bsq\.? ?ft\b/],
+    controls: TEXT,
+    answer: (p) => (p.homeSquareFeet === null ? null : text(String(p.homeSquareFeet))),
+  },
+  {
+    id: "heightFeet",
+    ask: [/\bheight\b.{0,15}\b(feet|ft)\b/, /^\s*(feet|ft\.?)\s*$/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p, f) => (p.heightFeet === null ? null : f.control === "text" ? text(String(p.heightFeet)) : choice(new RegExp(`^${p.heightFeet}\\b`))),
+  },
+  {
+    id: "heightInches",
+    ask: [/\bheight\b.{0,15}\b(inches|in)\b/, /^\s*(inches|in\.?)\s*$/],
+    controls: TEXT_OR_CHOICE,
+    answer: (p, f) => (p.heightInches === null ? null : f.control === "text" ? text(String(p.heightInches)) : choice(new RegExp(`^${p.heightInches}\\b`))),
+  },
+  {
+    id: "weightPounds",
+    ask: [/\bweight\b/, /\bhow much do you weigh\b/],
+    controls: TEXT,
+    answer: (p) => (p.weightPounds === null ? null : text(String(p.weightPounds))),
+  },
+  {
+    id: "tobaccoUse",
+    ask: [/\btobacco\b/, /\bnicotine\b/, /\bdo you smoke\b/, /\bsmoker\b/],
+    controls: CHOICE,
+    answer: (p) => (p.tobaccoUse ? yesNo(p.tobaccoUse) : null),
   },
   // Signing up for marketing texts or emails is optional and left as it is, even when its fine
   // print agrees to terms too (Journeys' text alerts box: "... I agree to the Terms of Use"). A

@@ -212,6 +212,63 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
     ],
   },
   {
+    title: "Quotes: Driver (optional: insurance quote sites ask these)",
+    fields: [
+      { key: "driversLicenseNumber", label: "Driver's license number", type: "password", wide: true, autocomplete: "off" },
+      { key: "driversLicenseState", label: "License state", placeholder: "e.g. NV" },
+      { key: "driversLicenseIssued", label: "License issued", type: "date" },
+      { key: "driversLicenseExpires", label: "License expires", type: "date" },
+      {
+        key: "maritalStatus",
+        label: "Marital status",
+        options: [["", "Not set"], ["single", "Single"], ["married", "Married"], ["divorced", "Divorced"], ["widowed", "Widowed"], ["domestic-partner", "Domestic partner"]],
+      },
+      { key: "currentlyInsured", label: "Have auto insurance now?", options: MAYBE_YES_NO },
+    ],
+  },
+  {
+    title: "Quotes: Vehicle",
+    fields: [
+      { key: "vehicleYear", label: "Year", type: "number" },
+      { key: "vehicleMake", label: "Make", placeholder: "e.g. Toyota" },
+      { key: "vehicleModel", label: "Model", placeholder: "e.g. Camry" },
+      { key: "vehicleVin", label: "VIN (optional)" },
+      { key: "vehicleAnnualMiles", label: "Miles a year", type: "number" },
+      { key: "vehicleUse", label: "Mostly used for", options: [["", "Not set"], ["commute", "Commuting"], ["pleasure", "Pleasure"], ["business", "Business"]] },
+    ],
+  },
+  {
+    title: "Quotes: Pet",
+    fields: [
+      { key: "petName", label: "Pet's name" },
+      { key: "petSpecies", label: "Dog or cat", options: [["", "Not set"], ["dog", "Dog"], ["cat", "Cat"]] },
+      { key: "petBreed", label: "Breed", placeholder: "e.g. Labrador Retriever" },
+      { key: "petAge", label: "Age (years)", type: "number" },
+      { key: "petSex", label: "Sex", options: [["", "Not set"], ["male", "Male"], ["female", "Female"]] },
+    ],
+  },
+  {
+    title: "Quotes: Home",
+    fields: [
+      {
+        key: "homeType",
+        label: "Home type",
+        options: [["", "Not set"], ["house", "House"], ["townhouse", "Townhouse"], ["condo", "Condo"], ["apartment", "Apartment"], ["mobile", "Mobile home"]],
+      },
+      { key: "homeYearBuilt", label: "Year built", type: "number" },
+      { key: "homeSquareFeet", label: "Square feet", type: "number" },
+    ],
+  },
+  {
+    title: "Quotes: Health",
+    fields: [
+      { key: "heightFeet", label: "Height (feet)", type: "number" },
+      { key: "heightInches", label: "Height (inches)", type: "number" },
+      { key: "weightPounds", label: "Weight (pounds)", type: "number" },
+      { key: "tobaccoUse", label: "Use tobacco or nicotine?", options: MAYBE_YES_NO },
+    ],
+  },
+  {
     title: "Permissions",
     fields: [
       { key: "agreeToTerms", label: "Tick required terms and soft-pull credit check authorizations for me", wide: true, options: MAYBE_YES_NO },
@@ -220,7 +277,7 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
   },
 ];
 
-const SECRET_KEYS = ["ssn", "accountPassword", "accountPasswordNoSpecial", "accountPasswordLong", "accountPasswordLongSpecial", "securityAnswer"] as const;
+const SECRET_KEYS = ["ssn", "accountPassword", "accountPasswordNoSpecial", "accountPasswordLong", "accountPasswordLongSpecial", "securityAnswer", "driversLicenseNumber"] as const;
 
 const PERIODS: Array<[IncomePeriod, string]> = [["monthly", "Monthly"], ["annual", "Annual"]];
 const dollars = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
@@ -356,6 +413,7 @@ function renderControl(spec: FieldSpec, current: string): HTMLElement {
           : spec.key === "accountPasswordLong" && profile?.hasAccountPasswordLong ? "Saved"
           : spec.key === "accountPasswordLongSpecial" && profile?.hasAccountPasswordLongSpecial ? "Saved"
           : spec.key === "securityAnswer" && profile?.hasSecurityAnswer ? "Saved"
+          : spec.key === "driversLicenseNumber" && profile?.hasDriversLicenseNumber ? "Saved"
           : spec.placeholder ?? "",
         autocomplete: spec.autocomplete ?? "off",
       });

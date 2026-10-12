@@ -209,6 +209,29 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["housingStatus", field("select", "Housing")],
   ["housingStatus", field("radio", "Own", "Housing type")],
   ["employmentStatus", field("select", "Employment status")],
+  // Insurance quotes: before the name, date, state and gender questions their wording meets.
+  ["driversLicenseNumber", field("text", "Driver's license number")],
+  ["driversLicenseNumber", field("text", "License #")],
+  ["driversLicenseState", field("select", "License state")],
+  ["driversLicenseState", field("select", "State that issued your driver's license")],
+  ["driversLicenseExpires", field("text", "License expiration date")],
+  ["driversLicenseIssued", field("text", "License issue date")],
+  ["maritalStatus", field("select", "Marital status")],
+  ["currentlyInsured", field("radio", "Yes", "Do you currently have auto insurance?")],
+  ["vehicleYear", field("select", "Vehicle year")],
+  ["vehicleMake", field("select", "Make")],
+  ["vehicleModel", field("select", "Model")],
+  ["vehicleVin", field("text", "VIN (optional)")],
+  ["vehicleAnnualMiles", field("text", "Annual mileage")],
+  ["petName", field("text", "Pet's name")],
+  ["petSpecies", field("radio", "Dog", "Dog or cat?")],
+  ["petBreed", field("select", "Breed")],
+  ["petAge", field("select", "Pet's age")],
+  ["homeType", field("select", "Home type")],
+  ["homeYearBuilt", field("text", "Year built")],
+  ["homeSquareFeet", field("text", "Square footage")],
+  ["weightPounds", field("text", "Weight (lbs)")],
+  ["tobaccoUse", field("radio", "No", "Have you used tobacco or nicotine in the last 12 months?")],
   ["employmentStatus", field("radio", "Employed", "What's your employment status?")],
   ["employmentStatus", field("select", "Primary source of income")],
   ["benefitIncome", field("radio", "No", "Does your income come from sources such as disability, retirement or Social Security?")],
@@ -857,3 +880,18 @@ test("the US by the names country lists give it: \"United States of America (the
   const code = plan(field("select", "Country code"), testProfile).answer;
   assert.ok(code?.kind === "choice" && code.option.test("United States") && code.option.test("+1") && !code.option.test("Canada") && !code.option.test("United Kingdom"));
 });
+
+test("quote questions answer from the Driver, Vehicle, Pet, Home and Health fields, and wait for the user while unset", () => {
+  const unset = plan(field("text", "Driver's license number"), testProfile);
+  assert.equal(unset.question, "driversLicenseNumber");
+  assert.equal(unset.answer, null);
+  const p = { ...testProfile, driversLicenseNumber: "X1234567", driversLicenseState: "NV", driversLicenseExpires: "2030-05-06", vehicleYear: 2019, vehicleMake: "Toyota", petSpecies: "cat" as const };
+  assert.deepEqual(plan(field("text", "Driver's license number"), p).answer, { kind: "text", text: "X1234567", pick: undefined });
+  assert.equal(plan(field("select", "License state"), p).question, "driversLicenseState");
+  assert.equal(plan(field("select", "State"), p).question, "state");
+  assert.deepEqual(plan(field("text", "License expiration date"), p).answer, { kind: "text", text: "05/06/2030", pick: undefined });
+  assert.deepEqual(plan(field("text", "Vehicle year"), p).answer, { kind: "text", text: "2019", pick: undefined });
+  assert.equal(plan(field("radio", "Cat", "Dog or cat?"), p).answer?.kind, "choice");
+  assert.equal(plan(field("select", "Make"), testProfile).answer, null);
+});
+
