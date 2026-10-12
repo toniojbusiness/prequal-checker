@@ -1935,7 +1935,7 @@ app.whenReady().then(async () => {
    * which its script sends. `known` emails get SFRA's error under the email box, which leaves the
    * form's page as it was; other emails go on to the account page. What was sent is kept in `sent`.
    */
-  const sfccStore = (opts: { known?: boolean } = {}) => {
+  const sfccStore = (opts: { known?: boolean; recaptchaFail?: boolean } = {}) => {
     const sent: Record<string, string>[] = [];
     const login = `<ul class="nav nav-tabs"><li><a class="nav-link login" href="#login">Login</a></li><li><a class="nav-link register" href="#register" onclick="event.preventDefault(); login.hidden = true; register.hidden = false">Create Account</a></li></ul>
       <div id="login"><form class="login" name="login-form" onsubmit="return false"><label for="le">Email</label><input id="le" name="loginEmail" type="email" required>
@@ -1959,10 +1959,12 @@ app.whenReady().then(async () => {
       const url = new URL(request.url);
       if (url.pathname === "/Account-SubmitRegistration") {
         sent.push(Object.fromEntries(new URLSearchParams(await request.text())));
-        const reply = opts.known ? { success: false, error: "This email address is already in use." } : { success: true, redirectUrl: "https://www.sfcc.test/account" };
+        const reply = opts.known ? { success: false, error: "This email address is already in use." }
+          : { success: true, redirectUrl: `https://www.sfcc.test/${opts.recaptchaFail ? "on/demandware.store/Sites-Test-Site/en_US/Recaptcha-Fail" : "account"}` };
         return new Response(JSON.stringify(reply), { headers: { "content-type": "application/json" } });
       }
-      const page = url.pathname === "/login" ? login : url.pathname === "/account" ? `<h1>My Account</h1><a href="/logout">Logout</a>` : "";
+      const page = url.pathname === "/login" ? login : url.pathname === "/account" ? `<h1>My Account</h1><a href="/logout">Logout</a>`
+        : url.pathname.endsWith("/Recaptcha-Fail") ? `<h1>Invalid form submission</h1><a href="/">CONTINUE SHOPPING</a>` : "";
       return new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } });
     };
     return { sent, handle };
@@ -1981,6 +1983,24 @@ app.whenReady().then(async () => {
       const sent = store.sent[0]!;
       assert.deepEqual([sent.dwfrm_profile_customer_firstname, sent.dwfrm_profile_customer_email, sent.dwfrm_profile_customer_emailconfirm, sent.dwfrm_profile_login_password, sent.dwfrm_profile_customer_addtoemaillist],
         ["Zelinda", "test@example.com", "test@example.com", "correct horse battery", undefined]);
+    });
+  });
+
+  await check("an SFCC store's sign-up that its reCAPTCHA sends to Recaptcha-Fail goes to the user, not counted as made (SFCC family: Ben Bridge, Deseret Book, Mechanix, Christy Sports)", async () => {
+    // Recorded live (Oct 2026): the create button's reply sends the browser to .../Recaptcha-Fail,
+    // "Invalid form submission", which fillSteps alone takes for the account page.
+    const plain = sfccStore({ recaptchaFail: true });
+    await inStore("sfcc-recaptcha-plain-e2e", "sfcc.test", plain.handle, async (storeCdp, run) => {
+      await storeCdp.goto("https://www.sfcc.test/login");
+      await storeCdp.evaluate("login.hidden = true; register.hidden = false");
+      assert.equal(await fillSteps(run, { next: /(?!)/, submit: /^create account$/i, signUp: true, form: 'form[name="dwfrm_profile"]', maxSteps: 2 }), "submitted");
+    });
+    const store = sfccStore({ recaptchaFail: true });
+    await inStore("sfcc-recaptcha-e2e", "sfcc.test", store.handle, async (storeCdp, run, reasons) => {
+      const adapter = sfccSignup("sfcc-signup", "Example SFCC", "https://www.sfcc.test/login", { tab: { link: /^create account$/i } });
+      await storeCdp.goto(adapter.startUrl);
+      await assert.rejects(adapter.fill(run), /handed off/);
+      assert.match(reasons[0] ?? "", /^The site turned the form down as a bot check/);
     });
   });
 

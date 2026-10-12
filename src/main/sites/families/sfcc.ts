@@ -58,7 +58,8 @@ export interface SfccStore {
  * form is one page: first and last name, email (twice on some), the password (twice on most),
  * and whatever the store adds (a phone, a ZIP code, a birthday, its own terms box, which is
  * ticked). Email-list and text boxes are unticked where the store ticks them. Its button ("Create
- * Account" on most) creates the account and opens the signed-in account page. A form the store
+ * Account" on most) creates the account and opens the signed-in account page; a store whose
+ * reCAPTCHA turns the form down opens its Recaptcha-Fail page instead, which goes to the user. A form the store
  * refuses stays, with its message: an email that has an account is an existing account, and
  * anything else goes to the user. A browser signed in to the store is sent on from its login page
  * to its account, an account made before this run. A cookie banner is declined.
@@ -101,6 +102,12 @@ async function afterCreate(ctx: AdapterContext, form: string, existingAccount: R
   const { cdp } = ctx;
   const gone = `!document.querySelector(${JSON.stringify(form)}) || [...document.querySelectorAll(${JSON.stringify(form)})].every(f => f.getClientRects().length === 0)`;
   const left = await cdp.waitUntil(gone, 20_000, "the account page").then(() => true, () => false);
+  // A store whose reCAPTCHA turns the form down sends the browser to its Recaptcha-Fail page
+  // ("Invalid form submission"), away from the form, with no account made.
+  if (left && (await cdp.evaluate<boolean>(`/\\/Recaptcha-Fail\\b/i.test(location.pathname) || /\\binvalid form submission\\b/i.test(document.body?.innerText ?? "")`))) {
+    await ctx.handOff(`The site turned the form down as a bot check (its reCAPTCHA sent it to "Invalid form submission"), so the account wasn't created. Try again later in the panel, then click Continue in the sidebar.`);
+    return "submitted";
+  }
   if (left) return "submitted";
   const said = await cdp.evaluate<string>(ERRORS(form));
   if (existingAccount.test(said)) {
