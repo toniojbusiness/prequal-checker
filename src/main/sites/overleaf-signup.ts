@@ -4,8 +4,8 @@ import type { SignupAdapter } from "../adapters/types";
 
 /**
  * Overleaf (LaTeX editor), on its own site: the free plan from the email and a password, under
- * reCAPTCHA v3 (no box). "Create account" creates it; it emails a confirmation link, which Gmail
- * opens.
+ * reCAPTCHA v3 (no box). "Create account" creates it; it emails a confirmation code, which Gmail
+ * types.
  */
 export default {
   kind: "signup",
@@ -14,7 +14,7 @@ export default {
   startUrl: "https://www.overleaf.com/register",
   allowedDomains: ["overleaf.com"],
   category: "education",
-  emailed: { from: ["overleaf.com"], link: "overleaf.com" },
+  emailed: { from: ["overleaf.com"] },
   async fill(ctx) {
     await waitForBox(ctx, /e-?mail/i);
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });

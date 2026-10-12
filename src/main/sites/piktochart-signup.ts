@@ -16,6 +16,7 @@ export default {
   startUrl: "https://create.piktochart.com/users/sign_up/",
   allowedDomains: ["piktochart.com"],
   category: "services",
+  emailed: { from: ["piktochart.com"] },
   async fill(ctx) {
     // "Sign Up with Email" opens the email form.
     if (!(await clickButtonIfShown(ctx.cdp, /^sign up with email$/i, 15_000))) await clickLink(ctx.cdp, /^sign up with email$/i);
