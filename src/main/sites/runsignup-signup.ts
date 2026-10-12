@@ -17,6 +17,19 @@ export default {
   category: "fitness",
   async fill(ctx) {
     await waitForBox(ctx, /e-?mail/i);
-    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });
+    return fillSteps(ctx, {
+      next: /(?!)/,
+      submit: /^create account$/i,
+      signUp: true,
+      // A bar pinned to the bottom of the window (its small print) covers the create button.
+      beforePage: async ({ cdp }) => {
+        await cdp.evaluate(`document.querySelectorAll("p.fs-xs-2.margin-0").forEach(p => {
+          for (let el = p; el && el !== document.body; el = el.parentElement) {
+            if (["fixed", "sticky"].includes(getComputedStyle(el).position)) { el.style.display = "none"; break; }
+          }
+        })`);
+      },
+      maxSteps: 2,
+    });
   },
 } satisfies SignupAdapter;
