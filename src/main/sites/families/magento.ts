@@ -112,7 +112,12 @@ async function sendLinkAgain(ctx: AdapterContext, startUrl: string): Promise<Fil
   const outcome = await fillSteps(ctx, { next: /(?!)/, submit: /^send confirmation link$/i, signUp: true, form, existingAccount: confirmed, maxSteps: 2 });
   if (outcome !== "submitted") return outcome;
   await waitForSettledPage(cdp, null, 10_000);
-  if (confirmed.test(await cdp.evaluate<string>("document.body?.innerText ?? \"\""))) return "existing-account";
+  const page = await cdp.evaluate<string>("document.body?.innerText ?? \"\"");
+  if (confirmed.test(page)) return "existing-account";
+  if (!/\bplease check your e-?mail for (the )?confirmation\b/i.test(page)) {
+    await ctx.handOff(`The store didn't say it sent a new confirmation link (its page: "${await cdp.evaluate<string>("document.title")}"). Send it from the panel, then click Continue in the sidebar.`);
+    return "submitted";
+  }
   ctx.log("The account waits for the link the store emails, so the store sent it again");
   return "submitted";
 }
