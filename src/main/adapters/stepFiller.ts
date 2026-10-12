@@ -2081,8 +2081,10 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     if (!advance && recognised === 0 && handedOff !== scan.signature) {
       // No field, and no button to go on with: the page may still be loading (Gap's email
       // lookup, after its Continue, shows only "Back" and a spinner for a few seconds), so it
-      // gets a while longer, once.
-      if (!scan.fields.length && waitedOnEmpty !== page) {
+      // gets a while longer, once. So does a page with only fields we don't know (a header's
+      // search box) that is still loading: it was used before its load event (Cdp.goto), and
+      // may draw its form yet.
+      if ((!scan.fields.length || ctx.cdp.loading()) && waitedOnEmpty !== page) {
         waitedOnEmpty = page;
         ctx.log(`Page ${page}: nothing to fill yet, waiting for it to load`);
         await waitForSettledPage(ctx.cdp, scan.signature, 10_000, form);

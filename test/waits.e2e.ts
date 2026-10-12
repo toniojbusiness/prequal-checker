@@ -44,6 +44,8 @@ const FORM = `
 /** FORM, with what its create button does once the form is sent. */
 const formSending = (onSubmit: string) => `${FORM}<script>window.created = 0; f.addEventListener("submit", () => { window.created++; ${onSubmit} });</script>`;
 const RULES: StepRules = { next: /(?!)/, submit: /^create account$/i, signUp: true };
+/** A store's header, with its search box, which shows before the page's form does. */
+const HEADER = `<header><input type="search" aria-label="Search" placeholder="Search"><button>Search</button></header>`;
 
 app.on("window-all-closed", () => {});
 
@@ -64,10 +66,16 @@ app.whenReady().then(async () => {
   };
 
   await check("uses a page once its form is drawn, not at a load event a sub-resource never lets come", async () => {
-    routes = { "/join": () => page(`${FORM}<img src="/hang.png"><script async src="https://tags.tracker.test/fp.js"></script>`) };
+    routes = { "/join": () => page(`${FORM}<img src="/hang.png"><iframe src="https://tags.tracker.test/frame.html"></iframe>`) };
     const took = await timed(cdp.goto("https://www.site.test/join"));
     assert.ok(took < 3000, `goto took ${took} ms`);
     assert.equal(await cdp.exists("#create"), true);
+  });
+
+  await check("takes a script that never answers as stuck after 5 s", async () => {
+    routes = { "/join": () => page(`${FORM}<img src="/hang.png"><script async src="https://tags.tracker.test/fp.js"></script>`) };
+    const took = await timed(cdp.goto("https://www.site.test/join"));
+    assert.ok(took >= 4500 && took < 7000, `goto took ${took} ms`);
   });
 
   await check("waits for the site's own script still on its way before using its page", async () => {
@@ -83,11 +91,53 @@ app.whenReady().then(async () => {
     assert.ok(took < 5000, `goto took ${took} ms`);
   });
 
+  await check("waits for the site's own script on a window's first page too", async () => {
+    routes = {
+      "/join": () => page(`${FORM}<img src="/hang.png"><script async src="/app.js"></script>`),
+      "/app.js": async () => {
+        await delay(2000);
+        return new Response("window.siteReady = true;", { headers: { "content-type": "text/javascript" } });
+      },
+    };
+    const fresh = new BrowserWindow({ show: false, width: 1000, height: 900, webPreferences: { sandbox: true, contextIsolation: true, session: partition } });
+    const first = new Cdp(fresh.webContents, new AbortController().signal);
+    first.attach();
+    try {
+      await first.goto("https://www.site.test/join");
+      assert.equal(await first.evaluate("window.siteReady === true"), true, "goto returned before the site's script ran");
+    } finally {
+      first.detach();
+      fresh.destroy();
+    }
+  });
+
   await check("waits for a form the page draws late, though its load event never comes", async () => {
     routes = { "/join": () => page(`<main id="root">Loading...</main><img src="/hang.png"><script>setTimeout(() => { root.innerHTML = ${JSON.stringify(FORM)}; }, 1500);</script>`) };
     const took = await timed(cdp.goto("https://www.site.test/join"));
     assert.equal(await cdp.exists("#create"), true, `goto returned after ${took} ms, before the form showed`);
     assert.ok(took < 5000, `goto took ${took} ms`);
+  });
+
+  await check("waits for the data a page draws its form from, past its header shown meanwhile", async () => {
+    routes = {
+      "/join": () => page(`${HEADER}<main id="root">Loading...</main><img src="/hang.png">
+        <script>fetch("/api/form").then(r => r.text()).then(() => { root.innerHTML = ${JSON.stringify(FORM)}; });</script>`),
+      "/api/form": async () => {
+        await delay(1500);
+        return json(200, { fields: 3 });
+      },
+    };
+    const took = await timed(cdp.goto("https://www.site.test/join"));
+    assert.equal(await cdp.exists("#create"), true, `goto returned after ${took} ms, before the form showed`);
+  });
+
+  await check("fills a form a page still loading draws after it was opened, past its header shown first", async () => {
+    routes = { "/join": () => page(`${HEADER}<main id="root">Loading...</main><img src="/hang.png"><script>setTimeout(() => { root.innerHTML = ${JSON.stringify(FORM)}; }, 2500);</script>`) };
+    await cdp.goto("https://www.site.test/join");
+    const reasons: string[] = [];
+    const ctx: AdapterContext = { cdp, profile: { ...testProfile, accountPassword: "correct horse battery" }, log: () => {}, handOff: async (reason) => void reasons.push(reason) };
+    assert.equal(await fillSteps(ctx, RULES), "final-step");
+    assert.deepEqual(reasons, []);
   });
 
   await check("uses a page with nothing to fill at its load event, as before", async () => {

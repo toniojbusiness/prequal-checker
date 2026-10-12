@@ -3,11 +3,17 @@ import type { WebContents, WebFrameMain } from "electron";
 const POLL_MS = 250;
 
 /**
- * A script the page has been fetching this long is taken as one that won't come: a fraud check's
- * or a tracker's tag that never answers (what held the page load for a minute on 14% of sign-ups)
- * doesn't hold the page back.
+ * What a page fetches that it may need before its form is drawn and works: its scripts, and its
+ * own requests for data (a form drawn from what an API answers). Not its images, fonts or frames.
  */
-const STUCK_SCRIPT_MS = 5000;
+const NEEDED = new Set(["Script", "XHR", "Fetch"]);
+
+/**
+ * A script or request (NEEDED) the page has been fetching this long is taken as one that won't
+ * come: a fraud check's or a tracker's tag that never answers (what held the page load for a
+ * minute on 14% of sign-ups) doesn't hold the page back.
+ */
+const STUCK_MS = 5000;
 
 /** How the network events the run reads are turned on (Network.enable), the same for every reader. */
 export const NETWORK_ENABLE = { maxTotalBufferSize: 10_000_000 };
@@ -53,14 +59,14 @@ export class Cdp {
   }
 
   /**
-   * Opens `url`, and returns once its page is ready to use (PAGE_READY, twice in a row, its own
-   * scripts all in): not at its load event, which one sub-resource that never answers holds back
-   * for a minute or more. A page that draws nothing to use is waited on to its load event, or to
-   * Cdp.loadMs (see loadWithin).
+   * Opens `url`, and returns once its page is ready to use (PAGE_READY, twice in a row, its
+   * scripts and data in): not at its load event, which one sub-resource that never answers holds
+   * back for a minute or more. A page that draws nothing to use is waited on to its load event, or
+   * to Cdp.loadMs (see loadWithin).
    */
   async goto(url: string, retry = true): Promise<void> {
     this.signal.throwIfAborted();
-    const page = this.watchLoad();
+    const page = await this.watchLoad();
     try {
       await this.loadWithin(url, page);
     } catch (err) {
@@ -124,27 +130,29 @@ export class Cdp {
   }
 
   /**
-   * Starts watching a load about to begin: which scripts the page is still fetching. `check`
-   * reads the page once and says whether it has been ready (PAGE_READY, no script on its way but
-   * stuck ones) for two reads in a row; `ready` resolves once it is. Until the new page shows, a
-   * read waits for it: the page before is never read for it.
+   * Starts watching a load about to begin: which scripts and requests (NEEDED) the page is still
+   * fetching. `check` reads the page once and says whether it has been ready (PAGE_READY, nothing
+   * NEEDED on its way but stuck ones) for two reads in a row; `ready` resolves once it is. Until
+   * the new page shows, a read waits for it: the page before is never read for it.
    */
-  private watchLoad(): LoadWatch {
+  private async watchLoad(): Promise<LoadWatch> {
     const contents = this.contents;
-    /** The scripts on their way, by request, with when each was asked for. */
-    const scripts = new Map<string, number>();
+    /** What the page fetches that is NEEDED and on its way, by request, with when each was asked for. */
+    const fetching = new Map<string, number>();
     let stopped = false;
     let readyReads = 0;
     const onMessage = (_event: unknown, method: string, params: Record<string, any>) => {
-      if (method === "Network.requestWillBeSent" && params.type === "Script") scripts.set(params.requestId, Date.now());
-      else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") scripts.delete(params.requestId);
+      if (method === "Network.requestWillBeSent" && NEEDED.has(params.type)) fetching.set(params.requestId, Date.now());
+      else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") fetching.delete(params.requestId);
     };
     contents.debugger.on("message", onMessage);
-    // Not waited on: a window that has shown no page yet answers only once the load gives it one.
-    void contents.debugger.sendCommand("Network.enable", NETWORK_ENABLE).catch(() => {});
+    // A window that has shown no page yet tells nothing of its network until it has one: an
+    // empty page first, so its first site's scripts are counted too (a hidden lane's first).
+    if (!contents.getURL()) await contents.loadURL("about:blank").catch(() => {});
+    await Promise.race([contents.debugger.sendCommand("Network.enable", NETWORK_ENABLE).catch(() => {}), this.sleep(2000)]);
     const check = async (): Promise<boolean> => {
       const now = Date.now();
-      const ready = [...scripts.values()].every((at) => now - at >= STUCK_SCRIPT_MS) && (await this.pageSays(PAGE_READY));
+      const ready = [...fetching.values()].every((at) => now - at >= STUCK_MS) && (await this.pageSays(PAGE_READY));
       readyReads = ready ? readyReads + 1 : 0;
       return readyReads >= 2;
     };
@@ -491,6 +499,11 @@ export class Cdp {
 
   url(): string {
     return this.contents.getURL();
+  }
+
+  /** Whether the page is still loading: its load event hasn't come, or it is on its way to another. */
+  loading(): boolean {
+    return this.contents.isLoading();
   }
 
   async screenshot(): Promise<Buffer> {
