@@ -15,8 +15,8 @@ const FORM = 'form:has(input[type="password"]:is([name^="dwfrm_profile"], [name^
 /** The create button, on most stores. */
 const SUBMIT = /^(create (an |my )?account|register|sign up|submit|complete registration)$/i;
 
-/** What a store says over its form when the email has an account. */
-const EXISTS = /\b(already (in use|registered|exists?)|account (with (this|that) e-?mail( address)? )?already exists)\b/i;
+/** What a store says over its form when the email has an account (Colony Brands' and FullBeauty's "Email Address already taken."). */
+const EXISTS = /\b(already (in use|registered|exists?|taken)|account (with (this|that) e-?mail( address)? )?already exists)\b/i;
 
 /** The messages a store shows on its form once sent: SFRA's invalid-feedback and alerts, SiteGenesis' error boxes. */
 const ERRORS = (form: string) => `[...document.querySelectorAll(${JSON.stringify(`${form} .invalid-feedback, ${form} .error-message, ${form} .alert-danger, ${form} [role="alert"], .error-form, .alert-danger`)})]

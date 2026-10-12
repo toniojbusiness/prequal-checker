@@ -2064,6 +2064,32 @@ app.whenReady().then(async () => {
     });
   });
 
+  await check("an SFCC store's sign-up is an existing account when the page it reloads says the email is already taken (SFCC family: Colony Brands, FullBeauty Brands)", async () => {
+    // Recorded live (Oct 2026): SiteGenesis stores post the form and draw the page again with the
+    // message over it: Country Door's "Email Address already taken. Does not match password",
+    // FullBeauty's "Email Already Taken.".
+    for (const said of ["Email Address already taken. Does not match password", "Email Already Taken."]) {
+      const form = (error: string) => `<form name="dwfrm_profile" id="RegistrationForm" method="post" action="/co/create-account/">
+        ${error ? `<div class="error-form">${error}</div>` : ""}
+        <label for="fn">First Name</label><input id="fn" name="dwfrm_profile_customer_firstname" required>
+        <label for="ln">Last Name</label><input id="ln" name="dwfrm_profile_customer_lastname" required>
+        <label for="em">Email</label><input id="em" name="dwfrm_profile_customer_email" type="email" required>
+        <label for="pw">Password</label><input id="pw" name="dwfrm_profile_login_password" type="password" required autocomplete="new-password">
+        <label for="pw2">Confirm Password</label><input id="pw2" name="dwfrm_profile_login_passwordconfirm" type="password" required autocomplete="new-password">
+        <button type="submit">Create Account</button></form>`;
+      const handle = async (request: Request) => {
+        const posted = request.method === "POST";
+        return new Response(form(posted ? said : ""), { headers: { "content-type": "text/html; charset=utf-8" } });
+      };
+      await inStore("sfcc-taken-e2e", "sfcc.test", handle, async (storeCdp, run, reasons) => {
+        const adapter = sfccSignup("sfcc-signup", "Example SFCC", "https://www.sfcc.test/a/create-my-account/");
+        await storeCdp.goto(adapter.startUrl);
+        assert.equal(await adapter.fill(run), "existing-account", said);
+        assert.deepEqual(reasons, []);
+      });
+    }
+  });
+
   await check("answers a card-kind question with no preference, or Building credit where the site offers no such choice (Bank of America)", async () => {
     for (const [options, want] of [[["Cash back", "Travel", "No preference"], "No preference"], [["Cash back", "Travel", "Building credit"], "Building credit"]] as const) {
       await cdp.goto("data:text/html," + encodeURIComponent(`
