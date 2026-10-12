@@ -33,7 +33,7 @@ test("codes being asked for count against the limit before their results are in"
 });
 
 test("a code that never came closes the platform for its pause, doubling with each further refusal", () => {
-  const once = [asked(0), asked(1, "missing")];
+  const once = [asked(-4), asked(-3), asked(-2), asked(-1), asked(0), asked(1, "missing")];
   const state = quotaState(shopify, once, shopifyLimit, T0 + 2 * MIN);
   assert.equal(!state.open && state.until, T0 + 1 * MIN + 3 * HOUR);
   assert.match(!state.open ? state.reason : "", /^Shopify stopped sending this address codes at .*, so its sites wait until /);
@@ -43,6 +43,19 @@ test("a code that never came closes the platform for its pause, doubling with ea
   assert.match(!longer.open ? longer.reason : "", /\(2 times in a row\)/);
   // A code that comes again ends the pause.
   assert.equal(quotaState(shopify, [...twice, asked(1 + 4 * 60)], shopifyLimit, T0 + 5 * HOUR).open, true);
+});
+
+test("one code that never came, below a known limit, is the site's: the platform stays open; a second in a row closes it", () => {
+  // American Freight's code never came, minutes after Allbirds' did, on Shopify (2026-10-12).
+  const one = [asked(0, "received", "allbirds-signup"), asked(1, "missing", "americanfreight-signup")];
+  assert.deepEqual(quotaState(shopify, one, shopifyLimit, T0 + 2 * MIN), { open: true });
+  // It still counts as a code asked for, against the window.
+  assert.equal(quotaState(shopify, [...one, asked(2), asked(3)], shopifyLimit, T0 + 4 * MIN, 1).open, false);
+  const two = [...one, asked(5, "missing", "parachute-signup")];
+  const state = quotaState(shopify, two, shopifyLimit, T0 + 6 * MIN);
+  assert.equal(!state.open && state.until, T0 + 5 * MIN + 6 * HOUR);
+  // Where no limit is known, any code that never came pauses the platform.
+  assert.equal(quotaState(acme, [asked(0), asked(1, "missing")], undefined, T0 + 2 * MIN).open, false);
 });
 
 test("a platform with no known limit is open until a code goes missing, then paused for 3 hours", () => {

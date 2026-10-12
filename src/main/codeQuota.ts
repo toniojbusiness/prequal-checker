@@ -70,13 +70,14 @@ function clock(ms: number): string {
 /**
  * Whether the platform will send this address a code now, from the codes asked of it before
  * (`requests`, oldest first), its limit if one is known or learned, and `pending`: codes asked
- * for right now, whose result isn't in yet. Closed after a code that never came, for the pause,
- * and while the window already holds the limit's codes, until the oldest of them leaves it.
+ * for right now, whose result isn't in yet. Closed after a code that never came, for the pause
+ * (unless the site, not the platform, missed it: siteMissed), and while the window already holds
+ * the limit's codes, until the oldest of them leaves it.
  */
 export function quotaState(platform: Platform, requests: readonly CodeRequest[], limit: CodeLimit | undefined, now: number, pending = 0): QuotaState {
   let misses = 0;
   for (let i = requests.length - 1; i >= 0 && requests[i]!.result === "missing"; i--) misses++;
-  if (misses) {
+  if (misses && !siteMissed(requests, limit)) {
     const pause = Math.min((limit?.pauseMs ?? PAUSE_MS) * 2 ** (misses - 1), MAX_PAUSE_MS);
     const until = requests.at(-1)!.at + pause;
     if (now < until) {
@@ -98,6 +99,19 @@ export function quotaState(platform: Platform, requests: readonly CodeRequest[],
     until: Math.max(until, now + MINUTE),
     reason: `${platform.name} sends one address about ${limit.codes} code${limit.codes === 1 ? "" : "s"} per ${per}${limit.source === "learned" ? " (learned when it stopped sending them)" : ""}, and this one has had ${recent.length + pending}, so its sites wait until ${clock(Math.max(until, now + MINUTE))}.`,
   };
+}
+
+/**
+ * Whether the one code in a row that never came (the last of `requests`) is the site's own
+ * failure rather than the platform stopping: where the platform's limit is known and the window
+ * before it held fewer codes than that, as when American Freight's code never came minutes after
+ * Allbirds' did, on Shopify, which sends an address 5. A second code in a row that never comes is
+ * the platform's, whatever the count.
+ */
+function siteMissed(requests: readonly CodeRequest[], limit: CodeLimit | undefined): boolean {
+  const miss = requests.at(-1);
+  if (limit?.source !== "known" || !miss || miss.result !== "missing" || requests.at(-2)?.result === "missing") return false;
+  return requests.filter((r) => r !== miss && r.at > miss.at - limit.windowMs && r.at <= miss.at).length < limit.codes;
 }
 
 /**
