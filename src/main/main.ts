@@ -18,6 +18,7 @@ import { redactor, scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { copyGmailClient, countMessagesFrom, gmailReader, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
 import { hiddenLane, type Lane } from "./lanes";
 import { isDone, SiteLedger } from "./ledger";
+import { siteCategory } from "./siteCategories";
 import { BLOCK_PAGE, NETWORK_BLOCKS } from "./walls";
 import { pageAddress, watchReplies } from "./siteReplies";
 import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
@@ -1297,7 +1298,7 @@ function registerIpc(): void {
   });
   ipcMain.handle("sites:list", (event) => {
     fromSidebar(event);
-    return adapters.map(({ id, name, kind, startUrl }): SiteInfo => ({ id, name, kind: kind ?? "prequal", domain: domainOf(startUrl) }));
+    return adapters.map((a): SiteInfo => ({ id: a.id, name: a.name, kind: a.kind ?? "prequal", domain: domainOf(a.startUrl), category: siteCategory(a, domainOf(a.startUrl)) }));
   });
   ipcMain.handle("sites:run", async (event, siteId: string) => {
     fromSidebar(event);

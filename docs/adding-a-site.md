@@ -273,6 +273,18 @@ than 20% of the sign-ups: the build fails, naming the platform and its count, on
 one platform's limit can't again take hundreds of sites at once. Add sign-ups on other platforms
 first.
 
+### A category
+
+The site list groups and filters sites by category (`src/shared/categories.ts`): retail by what
+it sells, dining, travel, health care, dental, vision, pharmacy, fitness, pets, entertainment,
+education, services, and finance for every prequalification. A new site needs no edit for it:
+its name and start page's domain give it ("Grove Dental" and grovedental.com are dental,
+"Planet Fitness" fitness), and a sign-up whose name says nothing of what it sells lands under
+"Stores and marketplaces". Where that's wrong, set `category` on the adapter (`"retail-beauty"`
+for a cosmetics brand); a site made by a family's factory sets it on what the factory returns:
+`export default { ...shopifyAccountsSignup(...), category: "retail-beauty" }`. The sites listed
+before categories have theirs in `src/main/siteCategories.ts`.
+
 ### A form inside a frame
 
 A site that hosts its form in an iframe fills it through `ctx.cdp.inFrame(url)`, the first frame

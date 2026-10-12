@@ -1,3 +1,5 @@
+import type { Category } from "./categories";
+
 export const SIDEBAR_WIDTH = 360;
 
 export type HousingStatus = "rent" | "own" | "other";
@@ -240,6 +242,8 @@ export interface SiteInfo {
   kind: "prequal" | "signup";
   /** Its start page's domain, "capitalone.com". */
   domain: string;
+  /** What kind of business it is: its file's own, or derived (src/main/siteCategories.ts). */
+  category: Category;
 }
 
 /**

@@ -1,3 +1,4 @@
+import type { Category } from "../../shared/categories";
 import type { PasswordVariant, PrequalOutcome, Profile, SiteQuestionEntry } from "../../shared/types";
 import type { Cdp } from "../cdp";
 import type { SiteReply } from "../siteReplies";
@@ -136,6 +137,11 @@ interface BaseAdapter {
    * site that imports a family file is on that family's platform, and any other is its own.
    */
   platform?: string;
+  /**
+   * What kind of business the site is (src/shared/categories.ts), where its name and domain don't
+   * say: "retail-beauty" for "Glossier". Unset, it is derived (src/main/siteCategories.ts).
+   */
+  category?: Category;
 }
 
 /**
