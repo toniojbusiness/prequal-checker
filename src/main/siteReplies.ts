@@ -40,10 +40,10 @@ export function replyKeys(body: string): string[] {
 const NOT_THE_SITE = /(^|\.)(google-analytics|googletagmanager|googleadservices|doubleclick|google|gstatic|facebook|fbcdn|segment|amplitude|mixpanel|hotjar|newrelic|nr-data|datadoghq|browser-intake-datadoghq|bugsnag|sentry|optimizely|adobedc|omtrdc|demdex|everesttech|tiktok|pinterest|bing|clarity|fullstory|bounceexchange|attn|attentivemobile|klaviyo|braze|criteo|quantummetric|contentsquare|glassbox|dynatrace|akstat|go-mpulse|cookielaw|onetrust|trustarc|evidon|branch|appsflyer|yottaa|medallia|kampyle|qualtrics|liveperson|zendesk|intercom|salesforceliveagent|cquotient|rlcdn|adnxs|taboola|outbrain|snapchat|twitter|linkedin|reddit|yahoo|impactradius|pepperjam|rakuten|cj|awin|tealiumiq|tiqcdn|ensighten|monetate|dynamicyield|bluecore|listrak|cordial|iterable|sailthru|emarsys|curalate|fullcontact|yotpo|bazaarvoice|powerreviews|riskified|forter|signifyd|siftscience|sift|px-cloud|perimeterx|px-cdn|kasada|akamaihd)\.[a-z.]+$/i;
 
 /** Keys whose values say what went wrong, in the JSON a site answers with. */
-const MESSAGE_KEY = /^(message|msg|messages|error|errors|errormessage|errormessages|error_message|error_description|errordescription|description|detail|details|reason|title|localizedmessage|usermessage|displaymessage|text|code|errorcode|error_code|faultstring|fault)$/i;
+const MESSAGE_KEY = /^(message|msg|messages|error|errors|errormessage|errormessages|error_message|error_description|errordescription|description|detail|details|reason|title|localizedmessage|usermessage|displaymessage|clienterrormessage|text|code|errorcode|error_code|faultstring|fault)$/i;
 
 /** Keys that say the request failed, whatever the status. */
-const FAILURE_KEY = /^(errors?|errormessages?|errorcode|error_code|error_description|fault|faultstring|exception)$/i;
+const FAILURE_KEY = /^(errors?|errormessages?|errorcode|error_code|error_description|clienterrormessage|fault|faultstring|exception)$/i;
 
 /**
  * What a reply's body says about a failure, cut to 200 characters, or "" when it reports none. A
