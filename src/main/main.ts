@@ -6,7 +6,7 @@ import path from "node:path";
 import { HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, sitePlatform } from "./adapters";
-import { followEmailedLink, LINK_OPENED } from "./adapters/emailed";
+import { followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
 import type { Adapter, AdapterContext, EmailReader, SubmitReport } from "./adapters/types";
@@ -690,7 +690,8 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
       if ((await waitForUser(review)) === "skip" && outcome === "final-step") parkAt(review);
     }
     // A site that emails a link to finish the account gets it opened from Gmail.
-    const linked = outcome === "submitted" ? await followEmailedLink(ctx) : null;
+    const setPassword = adapter.kind === "signup" && adapter.emailed && "link" in adapter.emailed ? adapter.emailed.setPassword : undefined;
+    const linked = outcome === "submitted" ? await followEmailedLink(withSitePassword(ctx, siteId), setPassword) : null;
     // A sign-up reaches its final step only in a test run, which stops on the create button.
     const message = adapter.kind === "signup" && outcome === "final-step"
       ? "Sign-up form filled; this test run stopped on the create button. A real run creates the account."
@@ -704,7 +705,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
     if (prequal) result.prequal = prequal;
     if (outcome === "submitted" && (adapter.kind === "signup" || adapter.kind === "quote") && adapter.emailed && !trial) {
       // A link not opened, or a code Gmail couldn't read, leaves the account for the user to finish.
-      if ("link" in adapter.emailed) result.emailed = linked === LINK_OPENED ? "link opened" : "link unread";
+      if ("link" in adapter.emailed) result.emailed = linked === LINK_OPENED || linked === PASSWORD_SET ? "link opened" : "link unread";
       else if (!(await gmailStatus().catch(() => null))?.connected) result.emailed = "code unread";
     }
   } catch (err) {

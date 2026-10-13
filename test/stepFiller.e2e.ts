@@ -19,6 +19,7 @@ import { clickButton, fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules
 import { clickLink } from "../src/main/adapters/kit/links";
 import { closeOfferPopup } from "../src/main/adapters/kit/overlays";
 import { declineCookies } from "../src/main/adapters/kit/cookieBanner";
+import { followEmailedLink, PASSWORD_SET } from "../src/main/adapters/emailed";
 import { enterEmail } from "../src/main/adapters/kit/emailFirst";
 import type { AdapterContext, SubmitReport } from "../src/main/adapters/types";
 import type { Profile } from "../src/shared/types";
@@ -1235,6 +1236,20 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.created"), 1);
     assert.deepEqual(reasons, []);
     assert.ok(logs.some((l) => l.includes(`the site made the account (it says: "Nice to meet you!")`)), logs.join(" / "));
+  });
+
+  await check("opens the link a sign-up emails and sets the password on the page it opens (TASCAM)", async () => {
+    const page = "data:text/html," + encodeURIComponent(`<h1>Set Password</h1>
+      <form id="f" action="javascript:void(0)">
+        <label for="p1">New password</label><input id="p1" type="password" required>
+        <label for="p2">Confirm password</label><input id="p2" type="password" required>
+        <button type="submit">Set Password</button>
+      </form>
+      <script>window.set = 0; f.addEventListener("submit", () => { if (p1.value && p1.value === p2.value) { window.set++; document.body.innerHTML = "<h1>Your password is set</h1>"; } });</script>`);
+    const email = { kind: "link" as const, read: async () => ({ found: page }) };
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, email, handOff: async () => {} };
+    assert.equal(await followEmailedLink(signupCtx, /^set password$/i), PASSWORD_SET);
+    assert.equal(await cdp.evaluate("window.set"), 1);
   });
 
   await check("stops a sign-up whose create button the site answers with an existing account (Best Buy, Azamara, Costa, Dell)", async () => {

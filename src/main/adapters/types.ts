@@ -121,6 +121,12 @@ export interface EmailedLink {
   link: string;
   /** The link's address, where the default (words like "verify", "confirm", "activate") doesn't find it. */
   linkPattern?: RegExp;
+  /**
+   * The page the link opens asks for the account's password (TASCAM's "Set Password", a
+   * WooCommerce store's "Enter a new password"): it is filled with the saved password and sent with
+   * this button.
+   */
+  setPassword?: RegExp;
 }
 
 interface BaseAdapter {

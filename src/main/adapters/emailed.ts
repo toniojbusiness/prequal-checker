@@ -1,6 +1,6 @@
 import { DEEP } from "../cdp";
 import { blockerShowing, type SiteBlocker } from "./guards";
-import { clickButton } from "./stepFiller";
+import { clickButton, fillSteps } from "./stepFiller";
 import type { AdapterContext } from "./types";
 
 /** A code box that shows again this soon after a code from the email was typed: the site turned it down. */
@@ -238,17 +238,24 @@ export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly S
 /** followEmailedLink's message once it has opened the link. */
 export const LINK_OPENED = "Sign-up sent, and the link it emailed you is open in the panel. Finish anything it asks there.";
 
+/** followEmailedLink's message once the page its link opened took the password (EmailedLink.setPassword). */
+export const PASSWORD_SET = "Sign-up sent, the link it emailed you was opened, and the password set.";
+
 /**
  * Once a sign-up whose site emails a link (EmailedLink) has been sent: waits for the email in
  * Gmail and opens its link in the panel, only on the declared domain and within the site's
- * allowed domains (the reader checks both, the panel's guard again). Returns what the run's
- * final message should say, or null to keep the usual one.
+ * allowed domains (the reader checks both, the panel's guard again). Where the page it opens asks
+ * for the password (`setPassword`, its button), fills it with the saved one and sends it. Returns
+ * what the run's final message should say, or null to keep the usual one.
  */
-export async function followEmailedLink(ctx: AdapterContext): Promise<string | null> {
+export async function followEmailedLink(ctx: AdapterContext, setPassword?: RegExp): Promise<string | null> {
   if (ctx.email?.kind !== "link") return null;
   const read = await ctx.email.read();
   if (!("found" in read)) return read.missing ? `Sign-up sent. ${read.missing} Open the link in that email yourself to finish the account.` : null;
   ctx.log("Opening the link from your email");
   await ctx.cdp.goto(read.found);
-  return LINK_OPENED;
+  if (!setPassword) return LINK_OPENED;
+  await ctx.cdp.waitFor('input[type="password"]', 30_000);
+  const outcome = await fillSteps(ctx, { next: /(?!)/, submit: setPassword, signUp: true, form: 'form:has(input[type="password"])', maxSteps: 2 });
+  return outcome === "submitted" ? PASSWORD_SET : LINK_OPENED;
 }
