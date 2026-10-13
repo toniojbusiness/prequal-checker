@@ -1,4 +1,4 @@
-import { BrowserWindow } from "electron";
+import { BrowserWindow, type WebContents } from "electron";
 import type { HealthCheck, HealthSite, Profile } from "../shared/types";
 import { fillOrSignedIn, handOffIfBlocked, requireSoftPullDisclosure } from "./adapters/guards";
 import type { PageShape } from "./adapters/stepFiller";
@@ -20,6 +20,8 @@ export interface HealthDeps {
   /** The window the check's hidden windows belong to, so they close with it. */
   parent?: BrowserWindow;
   allowed(adapter: Adapter, url: string): boolean;
+  /** Told each site's hidden window as it opens, before it loads anything. */
+  opened?(contents: WebContents, adapter: Adapter): void;
   platformOf(adapter: Adapter): Platform;
   /** Whether a site's platform will send the address another code, `pending` being asked for now; and saving one asked for. */
   quota(platform: Platform, pending: number): QuotaState;
@@ -65,6 +67,7 @@ export async function checkSite(adapter: Adapter, deps: HealthDeps, stop: AbortS
   const storage = contents.session;
   storage.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  deps.opened?.(contents, adapter);
   const guard = (event: { preventDefault(): void }, url: string) => {
     if (!deps.allowed(adapter, url)) event.preventDefault();
   };

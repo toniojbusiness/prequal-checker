@@ -1,0 +1,175 @@
+import type { Session, WebContents } from "electron";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import type { Adapter } from "./adapters/types";
+
+/**
+ * Hosts no run ever contacts, in every session: the ones the work computer's security software
+ * flagged as a risk (ad, tracking and parked-domain hosts pages load in the background). A host
+ * here is blocked with all its subdomains.
+ */
+export type BlockedHosts = readonly string[];
+
+/**
+ * What a first-party-only load (--first-party-only) still lets a site's page load from beside its
+ * own domains: the CDNs pages draw their forms with, and the identity providers sign-ups use. A
+ * host here is allowed with all its subdomains; any ad, analytics or tracking host is not.
+ */
+export const INFRASTRUCTURE = [
+  // CDNs
+  "cloudflare.com",
+  "cdnjs.com",
+  "akamai.net",
+  "akamaihd.net",
+  "akamaized.net",
+  "edgekey.net",
+  "edgesuite.net",
+  "fastly.net",
+  "fastly.com",
+  "jsdelivr.net",
+  "unpkg.com",
+  "cloudfront.net",
+  "azureedge.net",
+  "gstatic.com",
+  "fonts.googleapis.com",
+  "maps.googleapis.com",
+  "ajax.googleapis.com",
+  "use.typekit.net",
+  "p.typekit.net",
+  // Identity providers
+  "auth0.com",
+  "okta.com",
+  "oktacdn.com",
+  "salesforce.com",
+  "force.com",
+  "login.microsoftonline.com",
+  "b2clogin.com",
+  "gigya.com",
+  "janrain.com",
+  "janraincapture.com",
+  "amazoncognito.com",
+];
+
+/** An address's host, lowercased, or null for one that isn't http(s) or ws(s) (data:, blob:, file:, devtools:). */
+export function hostOf(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    return /^(https?|wss?):$/.test(parsed.protocol) ? parsed.hostname.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A host's registrable domain, near enough: "example.com" for www.example.com, "example.co.uk" for shop.example.co.uk. */
+export function registrableDomain(host: string): string {
+  const labels = host.toLowerCase().split(".");
+  const countryCode = labels.length > 2 && labels.at(-1)!.length === 2 && /^(co|com|net|org|gov|ac|edu)$/.test(labels.at(-2)!);
+  return labels.slice(countryCode ? -3 : -2).join(".");
+}
+
+/** Whether `host` is `domain` or one of its subdomains. */
+export function within(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
+/**
+ * The hosts of a blocked-domains file: one a line, `#` starting a comment, a leading `*.` or
+ * scheme and any path dropped. A file that isn't there blocks nothing.
+ */
+export function readBlockedHosts(file: string): string[] {
+  if (!existsSync(file)) return [];
+  const hosts = readFileSync(file, "utf8")
+    .split("\n")
+    .map((line) => line.replace(/#.*/, "").trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/[/:].*$/, "").replace(/^\*?\./, ""))
+    .filter((host) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host));
+  return [...new Set(hosts)];
+}
+
+/** Why a request was blocked. */
+export type BlockReason = "blocked-domains" | "third-party" | "redirect" | "popup";
+
+/**
+ * Whether a first-party-only load of `site` may request `host`: the site's registrable domains
+ * (of each of its allowedDomains) and their subdomains, the site's own CDN domains (one whose
+ * name starts with a site domain's, of 4 letters or more: targetimg1.com for target.com), and
+ * INFRASTRUCTURE's.
+ */
+export function firstParty(site: Pick<Adapter, "allowedDomains">, host: string): boolean {
+  const domains = site.allowedDomains.map(registrableDomain);
+  if (domains.some((domain) => within(host, domain)) || INFRASTRUCTURE.some((domain) => within(host, domain))) return true;
+  const name = registrableDomain(host).split(".")[0]!;
+  return domains.some((domain) => domain.split(".")[0]!.length >= 4 && name.startsWith(domain.split(".")[0]!));
+}
+
+/**
+ * The run's request filter: in every session it blocks the blocked-domains hosts, and for a
+ * first-party-only run, every request a site's page makes off its own domains (firstParty), a
+ * redirect or navigation off them, and every popup. Each host it blocks is printed once and
+ * written, names only, to `logFile`.
+ */
+export class RequestFilter {
+  /** The site each page is open on, by its webContents id. */
+  private readonly sites = new Map<number, Pick<Adapter, "allowedDomains">>();
+  /** Each host blocked, with why: the first reason it was. */
+  readonly blocked = new Map<string, BlockReason>();
+
+  constructor(
+    private readonly options: {
+      blockedHosts: BlockedHosts;
+      firstPartyOnly: boolean;
+      /** Where the hosts blocked are written; none, not written. */
+      logFile?: string;
+      log?(line: string): void;
+    },
+  ) {}
+
+  /** Where the hosts blocked are written, if anywhere. */
+  get logFile(): string | undefined {
+    return this.options.logFile;
+  }
+
+  /** Filters every request of `session`. */
+  watch(session: Session): void {
+    session.webRequest.onBeforeRequest((details, callback) => {
+      const reason = this.verdict(details.url, details.resourceType, details.webContentsId);
+      if (reason) this.record(hostOf(details.url)!, reason);
+      callback({ cancel: !!reason });
+    });
+  }
+
+  /** From now on, `contents` is open on `site`: for a first-party-only run, it loads from its domains only. */
+  open(contents: WebContents, site: Pick<Adapter, "allowedDomains">): void {
+    this.sites.set(contents.id, site);
+    if (!this.options.firstPartyOnly) return;
+    contents.setWindowOpenHandler(({ url }) => {
+      this.record(hostOf(url) ?? "(no host)", "popup");
+      return { action: "deny" };
+    });
+  }
+
+  /** Why a request of `url` is blocked, if it is. `contentsId` is the page's, where it has one (a service worker's has not). */
+  verdict(url: string, resourceType: string, contentsId?: number): BlockReason | null {
+    const host = hostOf(url);
+    if (!host) return null;
+    if (this.options.blockedHosts.some((domain) => within(host, domain))) return "blocked-domains";
+    if (!this.options.firstPartyOnly) return null;
+    const site = contentsId === undefined ? undefined : this.sites.get(contentsId);
+    // A page open on no site (the sidebar, Gmail's sign-in) loads as usual.
+    if (!site || firstParty(site, host)) return null;
+    return resourceType === "mainFrame" ? "redirect" : "third-party";
+  }
+
+  private record(host: string, reason: BlockReason): void {
+    if (this.blocked.has(host)) return;
+    this.blocked.set(host, reason);
+    this.options.log?.(`BLOCKED ${reason} ${host}`);
+    const { logFile } = this.options;
+    if (!logFile) return;
+    try {
+      mkdirSync(path.dirname(logFile), { recursive: true });
+      writeFileSync(logFile, [...this.blocked].map(([h, r]) => `${h}\t${r}\n`).join(""));
+    } catch (err) {
+      console.error(`Could not write the blocked hosts to ${logFile}`, err);
+    }
+  }
+}

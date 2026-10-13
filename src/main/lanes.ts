@@ -18,7 +18,7 @@ export interface Lane {
  * A hidden window for a parallel YOLO run's sites, in browser storage `partition` (the profile's,
  * the panel's own), at the panel's size so pages lay out as they do there. As guarded as the
  * panel: no permissions, no pop-ups, no "Leave site?", and no page outside the site it is open
- * on (`allowed`). Closed with its `parent`, or by `close`.
+ * on (`allowed`); `opened` is told each site it opens. Closed with its `parent`, or by `close`.
  */
 export function hiddenLane(options: {
   partition: string;
@@ -26,6 +26,7 @@ export function hiddenLane(options: {
   width: number;
   height: number;
   allowed(adapter: Pick<Adapter, "allowedDomains">, url: string): boolean;
+  opened?(contents: WebContents, adapter: Pick<Adapter, "allowedDomains">): void;
 }): Lane & { close(): void } {
   const win = new BrowserWindow({
     show: false,
@@ -53,6 +54,7 @@ export function hiddenLane(options: {
     panel: false,
     open: (adapter) => {
       site = adapter;
+      options.opened?.(contents, adapter);
     },
     close: () => {
       if (!win.isDestroyed()) win.destroy();

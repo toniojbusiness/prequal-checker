@@ -10,7 +10,7 @@ import path from "node:path";
 export const RUN_FOLDERS = /^prequal-(isolated|snapshot)-/;
 
 /** What an isolated run leaves in its folder when it ends: what its log points to, a few small files. */
-export const KEPT = ["page-shapes", "explore", "dumps"];
+export const KEPT = ["page-shapes", "explore", "dumps", "blocked-hosts"];
 
 /** The file naming the process that holds a run folder. */
 const HOLDER = "run.pid";

@@ -27,6 +27,7 @@ import { fixtureSites } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
 import { BLOCK_PAGE, NETWORK_BLOCKS } from "./walls";
 import { pageAddress, watchReplies } from "./siteReplies";
+import { readBlockedHosts, registrableDomain, RequestFilter } from "./requestFilter";
 import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 import { endRunFolder, makeRunFolder, sweepRunFolders } from "./isolated";
 import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesView, profileStore, renameProfile, switchProfile, withProfile, type Vault } from "./profiles";
@@ -229,6 +230,26 @@ function requireEncryption(): void {
 // no process: parallel test runs once left thousands, which filled the disk.
 sweepRunFolders(app.getPath("temp"));
 
+/**
+ * `--blocked-domains <file>` (PQ_BLOCKED_DOMAINS, or blocked-domains.txt in the real userData, by
+ * default): hosts no run ever contacts (requestFilter.ts), one a line, read as the app starts.
+ */
+const blockedHosts = readBlockedHosts(option("--blocked-domains") ?? process.env.PQ_BLOCKED_DOMAINS ?? path.join(app.getPath("userData"), "blocked-domains.txt"));
+
+/**
+ * `--first-party-only` (with --explore, --dump-site, --test-run, --test-yolo or --health-check):
+ * a site's pages load from its own domains only, and the CDNs and identity providers forms need
+ * (requestFilter.ts): no ad, analytics or tracking host, no redirect off the site, no popup. The
+ * hosts blocked go to `--blocked-log <file>`, or blocked-hosts/ in userData.
+ */
+const firstPartyOnly = (() => {
+  if (!process.argv.includes("--first-party-only")) return false;
+  if (!["--explore", "--dump-site", "--test-run", "--test-yolo", "--health-check"].some((flag) => process.argv.includes(flag))) {
+    throw new Error("--first-party-only is for --explore, --dump-site, --test-run, --test-yolo and --health-check");
+  }
+  return true;
+})();
+
 // Snapshot mode must never see or overwrite the real profile.
 if (process.argv.includes("--snapshot")) {
   const dir = makeRunFolder(app.getPath("temp"), "prequal-snapshot-");
@@ -256,6 +277,16 @@ if (process.argv.includes("--isolated")) {
   process.on("exit", () => endRunFolder(dir, false, true));
   console.log(`ISOLATED ${dir}`);
 }
+
+/** Every session's requests go through it (requestFilter.ts); pages say which site they are open on. */
+const requests = new RequestFilter({
+  blockedHosts,
+  firstPartyOnly,
+  ...(firstPartyOnly ? { logFile: option("--blocked-log") ?? path.join(app.getPath("userData"), "blocked-hosts", `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}.txt`) } : {}),
+  log: (line) => console.log(line),
+});
+app.on("session-created", (created) => requests.watch(created));
+if (firstPartyOnly) console.log(`FIRST-PARTY-ONLY blocked hosts go to ${requests.logFile}`);
 
 // A launch by a script (background.ts) never comes in front of what the user is doing.
 if (background) keepInBackground();
@@ -400,6 +431,7 @@ function panelLane(): Lane {
     panel: true,
     open: (adapter) => {
       currentAdapter = adapter;
+      requests.open(site.webContents, adapter);
     },
   };
 }
@@ -1163,7 +1195,7 @@ async function runEmail(): Promise<string> {
 async function runYolo(run: YoloRun): Promise<void> {
   const parallel = run.attended ? 1 : Math.min(Math.max(1, run.parallel ?? 1), MAX_PARALLEL);
   const [width, height] = site.getBounds().width > 0 ? [site.getBounds().width, site.getBounds().height] : [1280, 900];
-  const hidden = Array.from({ length: parallel - 1 }, () => hiddenLane({ partition: profilePartition(), parent: sidebar, width, height, allowed: isAllowedUrl }));
+  const hidden = Array.from({ length: parallel - 1 }, () => hiddenLane({ partition: profilePartition(), parent: sidebar, width, height, allowed: isAllowedUrl, opened: (contents, adapter) => requests.open(contents, adapter) }));
   try {
     await runQueue<Lane>(run, {
       adapter: findAdapter,
@@ -1265,6 +1297,7 @@ async function startHealth(count: number): Promise<void> {
       profile,
       parent: sidebar,
       allowed: (adapter, url) => isAllowedUrl(adapter, url),
+      opened: (contents, adapter) => requests.open(contents, adapter),
       platformOf: sitePlatform,
       quota: (platform, pending) => quotas.state(platform, HEALTH_EMAIL, Date.now(), pending),
       recordCode: (platform, site, at) => void quotas.record(platform, HEALTH_EMAIL, { at, site, result: "unknown" }),
@@ -1542,6 +1575,7 @@ function registerIpc(): void {
 async function dumpSite(siteId: string): Promise<void> {
   const adapter = findAdapter(siteId);
   currentAdapter = adapter;
+  requests.open(site.webContents, adapter);
   site.setVisible(true);
   const cdp = new Cdp(site.webContents, new AbortController().signal, (url) => isAllowedUrl(adapter, url));
   cdp.attach();
@@ -1577,9 +1611,7 @@ function progressOf(records: Record<string, SiteRecord>): Pick<ProfileProgress, 
 
 /** An address's registrable domain, near enough: "example.com" for www.example.com, "example.co.uk" for shop.example.co.uk. */
 function domainOf(url: string): string {
-  const labels = new URL(url).hostname.split(".");
-  const countryCode = labels.length > 2 && labels.at(-1)!.length === 2 && /^(co|com|net|org|gov|ac|edu)$/.test(labels.at(-2)!);
-  return labels.slice(countryCode ? -3 : -2).join(".");
+  return registrableDomain(new URL(url).hostname);
 }
 
 /**
@@ -1604,6 +1636,7 @@ async function exploreSite(target: string): Promise<boolean> {
   const redact = (s: string) => redactProfile(s).replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "<email>");
 
   currentAdapter = { allowedDomains };
+  requests.open(site.webContents, currentAdapter);
   site.setVisible(true);
   const controller = new AbortController();
   const limit = startTimeLimit(controller);

@@ -394,6 +394,26 @@ node scripts/plan-fields.mjs /tmp/<id>-explore.json [--signup]
 A sign-up site's dump (or `--signup`) is planned as a sign-up. The site's own `questions` aren't
 in the dump, so a field only they answer shows as going to the user.
 
+### First-party-only loads
+
+`--first-party-only`, with `--explore`, `--dump-site`, `--test-run`, `--test-yolo` or
+`--health-check`, loads a site's pages from its own domains only (`src/main/requestFilter.ts`):
+the registrable domain of each of its `allowedDomains` and their subdomains, plus a short list of
+CDNs and identity providers forms need (`INFRASTRUCTURE`). Every other request (ads, analytics,
+trackers) is blocked, a redirect off the site is stopped, and no popup opens. Each host blocked is
+printed once, `BLOCKED <third-party|redirect|popup|blocked-domains> <host>`, and written, names
+only, to the file on the `FIRST-PARTY-ONLY` line (`blocked-hosts/` in the run's storage folder,
+or `--blocked-log <file>`).
+
+```
+npx electron . --isolated --first-party-only --test-run <id> > /tmp/<id>-run.log 2>&1
+```
+
+Every run, real ones included, also never contacts a host listed in the blocked-domains file
+(one host a line, `#` comments; a host blocks its subdomains too), read as the app starts:
+`--blocked-domains <file>`, else `PQ_BLOCKED_DOMAINS`, else `blocked-domains.txt` in the app's
+userData folder.
+
 ## How to add a site
 
 1. Find the site's real start page: the create-account page (sign-up) or the soft-pull start
