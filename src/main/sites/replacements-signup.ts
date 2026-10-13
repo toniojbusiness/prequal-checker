@@ -5,7 +5,8 @@ import type { SignupAdapter } from "../adapters/types";
 /**
  * Replacements, Ltd. (china, crystal and silver), on its own Okta sign-in (signin.replacements.com):
  * "Sign up" opens the register form (email, password twice, name); "Create Account" creates the
- * account.
+ * account and opens "register-complete"; Replacements then emails a link to activate it, which the
+ * run opens from Gmail.
  */
 export default {
   kind: "signup",
@@ -13,6 +14,7 @@ export default {
   name: "Replacements, Ltd.",
   startUrl: "https://signin.replacements.com/",
   allowedDomains: ["replacements.com"],
+  emailed: { from: ["replacements.com"], link: "replacements.com" },
   category: "retail-home",
   async fill(ctx) {
     await clickLink(ctx.cdp, /^sign up$/i);
