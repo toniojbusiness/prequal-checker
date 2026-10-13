@@ -2,14 +2,14 @@ import { declineCookies } from "../adapters/kit/cookieBanner";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
-/** Artfinder (original art and prints), on its own site: "Log in or create an account" asks the email first; "Continue with email" leads a new one to its account step. Its Cookiebot banner is declined. */
+/** Artfinder (original art and prints), on its own site: "Log in or create an account" asks the email first; "Continue with email" leads a new one to its account step, whose create button makes the account and emails a link to verify it ("Please check your email to verify your account"), opened from Gmail. Its Cookiebot banner is declined. */
 export default {
   kind: "signup",
   id: "artfinder-signup",
   name: "Artfinder",
   startUrl: "https://www.artfinder.com/account/login/",
   allowedDomains: ["artfinder.com"],
-  emailed: { from: ["artfinder.com"] },
+  emailed: { from: ["artfinder.com"], link: "artfinder.com" },
   category: "retail-home",
   async fill(ctx) {
     await declineCookies(ctx.cdp);
