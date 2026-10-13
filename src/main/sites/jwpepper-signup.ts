@@ -5,8 +5,7 @@ import type { SignupAdapter } from "../adapters/types";
 /**
  * J.W. Pepper (sheet music), on its own Azure AD B2C sign-in (login.jwpepper.com): the sign-in
  * page's "Sign up now" opens "User details" (email, password twice, name); "Create" creates the
- * account. An email that has an account
- * gets "User already exists.".
+ * account. An email that has an account gets "User already exists.".
  */
 export default {
   kind: "signup",
