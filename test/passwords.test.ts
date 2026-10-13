@@ -102,6 +102,10 @@ test("a site's refusal is read as a rule only when it is about characters, symbo
   assert.equal(ruleFromMessage("Passwords don't match"), null);
   assert.equal(ruleFromMessage("Username is taken."), null);
   assert.equal(ruleFromMessage("Your password has too many characters"), null);
+  // Another box's rule said beside the password box (edX's username), unless it names the password too.
+  assert.equal(ruleFromMessage("Username must be between 2 and 30 characters."), null);
+  assert.equal(ruleFromMessage("Email must be at least 6 characters"), null);
+  assert.ok(ruleFromMessage("Your password must not contain your username and must be at least 16 characters"));
 });
 
 test("after a refusal the next untried saved password that fits what the site says is tried", () => {

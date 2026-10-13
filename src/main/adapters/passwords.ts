@@ -71,6 +71,9 @@ export function nameOf(variant: PasswordVariant): string {
 export function ruleFromMessage(said: string): ((password: string) => boolean) | null {
   const text = said.toLowerCase().replace(/\s+/g, " ");
   if (!/\b(characters?|symbols?|special|length|long|short|alphanumeric|letters)\b/.test(text)) return null;
+  // Another box's rule, said beside the password box (edX's "Username must be between 2 and 30
+  // characters"): no rule for the password.
+  if (!/\bpass(word|phrase|code)\b/.test(text) && /\b(user ?name|user id|e-?mail|first name|last name|full name|display name|nickname|screen name|phone|zip|postal code)\b/.test(text)) return null;
   const checks: Array<(password: string) => boolean> = [];
   const range = /\b(?:between )?(\d{1,3}) ?(?:to|-|–|and) ?(\d{1,3}) characters\b/.exec(text);
   const min = range?.[1] ?? /\b(?:at least|minimum(?: of)?|min\.?) (\d{1,3})\b/.exec(text)?.[1] ?? /\b(\d{1,3}) ?(?:\+|or more) characters\b/.exec(text)?.[1];
