@@ -502,6 +502,14 @@ export const QUESTIONS: Question[] = [
     controls: TEXT,
     answer: (p) => (p.petName ? text(p.petName) : null),
   },
+  // Whether there is a pet at home, as a yes or no (Liberty Mutual's "We're curious, do you have a
+  // cat or dog at home?"): yes where the profile has one. Before "petSpecies", whose wording it meets.
+  {
+    id: "hasPet",
+    ask: [/\bdo you (have|own) (a |any )?(cats?|dogs?|pets?)( or (a )?(cats?|dogs?))?\b/, /\bany pets\b/],
+    controls: CHOICE,
+    answer: (p) => (p.petSpecies ? yesNo("yes") : null),
+  },
   {
     id: "petSpecies",
     ask: [/\bdog or (a )?cat\b/, /\bcat or (a )?dog\b/, /\b(pet )?species\b/, /\bpet.?species\b/, /\bwhat kind of pet\b/, /\bpet'?s? type\b/, /\bmy pet is a\b/, /pettype\b/, /\btype of pet\b/],

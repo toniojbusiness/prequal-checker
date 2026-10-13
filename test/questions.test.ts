@@ -230,6 +230,7 @@ const CASES: Array<[string | null, FieldInfo]> = [
   ["petAge", field("select", "Pet Age")],
   ["petSpecies", field("radio", "Dog", "My pet is a")],
   ["petSpecies", field("radio", "Dog", "Pet Type")],
+  ["hasPet", field("radio", "Yes", "We’re curious, do you have a cat or dog at home? Yes No Did you know we also offer coverage for your furry friends? Learn more")],
   // Trupanion's sex tiles, in a group named only by its name.
   ["petSex", field("radio", "Boy Select Boy pet", "Your pet is: | quotepetgender")],
   ["petSex", field("radio", "Boy", "Is your pet a boy or a girl?")],
@@ -937,6 +938,8 @@ test("a question asked of the pet by its name reads as asked of the pet (ASPCA's
   assert.equal(plan(field("select", "How old is Max? *", "Basic Pet Info"), p).question, "petAge");
   assert.equal(plan(field("radio", "Dog", "Basic Pet Info | petspecies"), p).question, "petSpecies");
   assert.equal(plan(field("radio", "Male", "Gender Male Female | petdata.sex"), p).question, "petSex");
+  assert.equal(plan(field("radio", "Yes", "Do you have a cat or dog at home?"), p).answer?.kind, "choice");
+  assert.equal(plan(field("radio", "Yes", "Do you have a cat or dog at home?"), testProfile).answer, null);
   assert.equal(redactor(p)("What breed is Max? Maximum 3 words, MAX's toy"), "What breed is <petName>? Maximum 3 words, <petName>'s toy");
 });
 

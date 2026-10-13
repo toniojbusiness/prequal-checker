@@ -525,6 +525,42 @@ app.whenReady().then(async () => {
     assert.deepEqual(reasons, []);
   });
 
+  await check("chooses a state from the keyboard where the page's framework drops a choice set from outside (Credit One)", async () => {
+    const states = STATES.map(([code, name]) => `<option value="${code}">${name}</option>`).join("");
+    await open(`<form id="f" action="javascript:void(0)">
+      <label for="city">City*</label><input id="city" name="city" required>
+      <label for="st">State*</label><select id="st" name="state" required><option value="">Select a State</option>${states}</select>
+      <label for="zip">ZIP Code*</label><input id="zip" name="zipCode" required>
+      <label for="cty">County</label><select id="cty" name="county"><option value="">Select</option>${states}</select>
+      <button type="submit">Continue</button>
+    </form><script>
+      // The framework's own copy of the state: only a person's pick (a trusted event) changes it, and
+      // the list is redrawn from it a moment after any change.
+      let model = "";
+      st.addEventListener("change", (e) => { if (e.isTrusted) model = st.value; setTimeout(() => { st.value = model; }, 100); });
+      window.sent = null; f.addEventListener("submit", () => { if (!model) return; window.sent = { state: model }; document.body.innerHTML = "<p>Thanks</p>"; });
+    </script>`);
+    assert.equal(await fillSteps(ctx, { ...PREQUAL, maxSteps: 2 }), "unrecognized-page", logs.join("\n"));
+    assert.deepEqual(await cdp.evaluate("window.sent"), { state: "WA" });
+    assert.deepEqual(reasons, []);
+  });
+
+  await check("answers again a list the site empties as a later box is typed", async () => {
+    const states = STATES.map(([code, name]) => `<option value="${code}">${name}</option>`).join("");
+    await open(`<form id="f" action="javascript:void(0)">
+      <label for="st">State*</label><select id="st" name="state" required><option value="">Select a State</option>${states}</select>
+      <label for="zip">ZIP Code*</label><input id="zip" name="zipCode" required>
+      <button type="submit">Continue</button>
+    </form><script>
+      let cleared = false;
+      zip.addEventListener("change", () => { if (!cleared) { cleared = true; st.value = ""; } });
+      window.sent = null; f.addEventListener("submit", () => { window.sent = { state: st.value, zip: zip.value }; document.body.innerHTML = "<p>Thanks</p>"; });
+    </script>`);
+    assert.equal(await fillSteps(ctx, { ...PREQUAL, maxSteps: 2 }), "unrecognized-page", logs.join("\n"));
+    assert.deepEqual(await cdp.evaluate("window.sent"), { state: "WA", zip: "98101" });
+    assert.ok(logs.includes("State: the site emptied it again, so it is answered again"), logs.join("\n"));
+  });
+
   const parking = { ...ctx, allowSubmit: true, handOff: async (reason: string) => { reasons.push(reason); throw new Error("parked"); } };
 
   await check("a create click that stays on its form with an error drawn into a label is no send: the site's words go to the user (MOD Pizza)", async () => {

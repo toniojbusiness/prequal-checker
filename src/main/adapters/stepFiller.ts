@@ -1056,8 +1056,7 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
         const want = answer.text.toLowerCase();
         const option = (await selectOptions(cdp, field)).find((o) => o.value.toLowerCase() === want || o.text.toLowerCase() === want);
         if (!option) return false;
-        if (field.value !== option.value) await cdp.select(sel(field.pqId), option.value);
-        return true;
+        return field.value === option.value || chooseNative(ctx, field, option);
       }
       if (field.control !== "text") return false;
       // The saved password goes in exactly as saved or not at all: never as the site reshapes it
@@ -1163,8 +1162,7 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
           ctx.log(`${field.label}: no option fits your profile (${field.options.length} options, ${field.options.filter((o) => o.value !== "").length} with values)`);
           return false;
         }
-        if (field.value !== option.value) await cdp.select(sel(field.pqId), option.value);
-        return true;
+        return field.value === option.value || chooseNative(ctx, field, option);
       }
       if (field.control !== "radio") return false;
       // By its label first, then by its other wordings (its tile's text, aria-label, value: PageField.alt).
@@ -1176,6 +1174,25 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       return isChecked(cdp, target.pqId);
     }
   }
+}
+
+/**
+ * Chooses `option` in a native list. A list a page's framework keeps its own copy of can drop a
+ * choice set from outside (Credit One's State, left empty a moment later): then it is chosen from
+ * the keyboard, as a person picking by typing does, whose keys the page trusts. True once the list
+ * holds it.
+ */
+async function chooseNative(ctx: AdapterContext, field: PageField, option: PageField["options"][number]): Promise<boolean> {
+  const { cdp } = ctx;
+  const holds = async () => (await readValue(cdp, field.pqId)) === option.value;
+  await cdp.select(sel(field.pqId), option.value);
+  await cdp.sleep(300);
+  if (await holds()) return true;
+  await cdp.evaluate(`${query(sel(field.pqId))}?.focus()`);
+  await cdp.typeKeys(option.text, 30);
+  await cdp.evaluate(`${query(sel(field.pqId))}?.blur()`);
+  await cdp.sleep(300);
+  return holds();
 }
 
 /** A date's parts from an answer's text: "1990-05-14" or "05/14/1990" (formatDob), or "05/14" without the year. */
@@ -2050,6 +2067,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
   const siteRefused = new Map<string, { why: string; said: boolean }>();
   /** Questions answered once more on a later scan (see worthAnotherTry). */
   const retried = new Set<string>();
+  /** Questions answered, by field key: one the site empties again gets one more answer. */
+  const filledKeys = new Set<string>();
   /** Questions we recognise but have no profile answer for, by field key. */
   const pending = new Map<string, string>();
   const fields: PageShape["fields"] = [];
@@ -2146,6 +2165,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       }
       if (ok) {
         filled++;
+        filledKeys.add(key);
         if (answer.kind === "text" && isSavedPassword(ctx, answer.text)) ctx.passwordTyped?.(ctx.passwordVariant ?? "main");
         if (fromSite) ctx.log(`${redact(fieldName(field))}: filled from your answer under Profile > Site questions`);
         if (bundled) ctx.log(`${redact(fieldName(field))}: a box the site requires that agrees to its terms and also signs up for marketing, so it is ticked`);
@@ -2192,6 +2212,19 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
     } else if (!acted) break;
     await waitForSettledPage(ctx.cdp, null, 4000, form);
     scan = await rescan();
+    // A list the run filled that the site emptied again since (Credit One's State, as later boxes
+    // are typed) is answered once more.
+    for (const field of scan.fields) {
+      const key = fieldKey(field, scan.fields);
+      if (field.control === "select" && !field.custom && filledKeys.has(key) && !retried.has(key) && !isAnswered(field, scan.fields)) {
+        ctx.log(`${redact(fieldName(field))}: the site emptied it again, so it is answered again`);
+        retried.add(key);
+        seen.delete(key);
+        filledKeys.delete(key);
+        recognised--;
+        filled--;
+      }
+    }
   }
 
   const unknown: string[] = [];
