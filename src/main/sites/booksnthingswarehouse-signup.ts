@@ -1,3 +1,4 @@
+import { clickButtonIfShown } from "../adapters/kit/popups";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
@@ -15,6 +16,8 @@ export default {
   category: "retail-hobbies",
   async fill(ctx) {
     const form = "form.woocommerce-form-register";
+    // Its register form is folded under a "Register" button until that is clicked.
+    await clickButtonIfShown(ctx.cdp, /^register$/i, 5000);
     await ctx.cdp.waitFor(`${form} input#reg_password`, 30_000);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^register$/i, signUp: true, form, maxSteps: 2 });
