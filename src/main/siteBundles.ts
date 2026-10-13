@@ -26,7 +26,9 @@ export function siteFrom(checkout: string, id: string): Adapter {
   const file = realpathSync(path.join(checkout, "dist", "sites.js"));
   const home = realpathSync(homedir());
   if (!file.startsWith(`${home}${path.sep}`)) throw new Error(`${file} is outside the home folder`);
-  for (const at of [file, path.dirname(file)]) {
+  // Windows has no owner or mode bits in a stat (uid 0, mode 0o666): there the user's own profile
+  // folder, which other users can't write to by default, is the check.
+  for (const at of process.platform === "win32" ? [] : [file, path.dirname(file)]) {
     const stat = statSync(at);
     if (stat.uid !== process.getuid?.()) throw new Error(`${at} isn't this user's`);
     if (stat.mode & 0o022) throw new Error(`${at} can be written by other users`);

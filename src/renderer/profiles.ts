@@ -193,7 +193,7 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
       });
     });
     confirm.replaceChildren(
-      h("p", {}, "Delete the profile ", h("strong", { textContent: current.name }), "? Its details, passwords, Site questions, Gmail connection, site outcomes and YOLO history are removed from this Mac, and its Gmail access is revoked. Accounts it made on sites stay."),
+      h("p", {}, "Delete the profile ", h("strong", { textContent: current.name }), `? Its details, passwords, Site questions, Gmail connection, site outcomes and YOLO history are removed from this ${navigator.userAgent.includes("Mac") ? "Mac" : "computer"}, and its Gmail access is revoked. Accounts it made on sites stay.`),
       h("div", { className: "banner-actions" }, back, go),
     );
   }

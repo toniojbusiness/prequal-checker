@@ -3,10 +3,10 @@
 // writing over each other's changes. Every test works in its own temp folder.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, test } from "node:test";
+import { afterEach, mock, test } from "node:test";
 import { type ProfileInput } from "../src/shared/types";
 import { CodeQuotas, quotaFile } from "../src/main/codeQuota";
 import { updateShared, whyNotSaved, withLock, writeAtomic } from "../src/main/files";
@@ -70,6 +70,26 @@ test("a write is whole or not at all, and leaves no temp file behind", () => {
     assert.equal(readFileSync(file, "utf8"), "second");
     assert.deepEqual(readdirSync(root), ["record.json"]);
   }
+});
+
+test("a rename Windows refuses for a moment (a virus scanner holding the file) is tried again", () => {
+  const root = newRoot();
+  const file = path.join(root, "record.json");
+  writeAtomic(file, "first");
+  const rename = fs.renameSync;
+  let refused = 0;
+  const held = mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+    if (refused++ < 3) throw Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" });
+    rename(from, to);
+  });
+  try {
+    writeAtomic(file, "second");
+  } finally {
+    held.mock.restore();
+  }
+  assert.equal(refused, 4);
+  assert.equal(readFileSync(file, "utf8"), "second");
+  assert.deepEqual(readdirSync(root), ["record.json"]);
 });
 
 test("a failed save is told in words: a full disk, a folder the app can't write to", () => {

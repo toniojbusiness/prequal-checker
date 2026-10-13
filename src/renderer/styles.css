@@ -375,10 +375,17 @@ button:disabled {
   color: var(--text);
 }
 
-.form-section:first-child {
+.form-section:first-child,
+.form-jump + .form-section {
   margin-top: 0;
   padding-top: 0;
   border-top: 0;
+}
+
+/* The menu over the editor that goes straight to one of its sections. */
+.form-jump {
+  grid-column: 1 / -1;
+  margin-bottom: 4px;
 }
 
 fieldset.field {
@@ -939,9 +946,9 @@ kbd {
   outline-offset: 1px;
 }
 
+/* As many equal tabs as show (two, or three once there are quote sites), each on one line, never narrower than its words. */
 .tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
   gap: 2px;
   padding: 2px;
   border-radius: 8px;
@@ -950,7 +957,11 @@ kbd {
 }
 
 .tab {
+  flex: 1 1 0;
+  min-width: max-content;
   height: 26px;
+  padding: 0 6px;
+  white-space: nowrap;
   border: 0;
   border-radius: 6px;
   background: none;

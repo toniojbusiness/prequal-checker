@@ -379,3 +379,36 @@ test("runs going on at once (a YOLO run of several sites) each save their site's
   assert.deepEqual(saved.savedAnswers.map((a) => a.answer), ["Teal"]);
   assert.equal(saved.firstName, "Ann");
 });
+
+test("a profile list that can't be read is made again from the profiles saved, keeping each one's storage, and says so", async () => {
+  const root = newRoot();
+  openProfiles(root, vault);
+  await saveProfile(input({ firstName: "Ann" }));
+  const ann = profileId();
+  addProfile("Ann Junior", false);
+  await saveProfile(input({ firstName: "Ann" }));
+  const junior = profileId();
+  // The second profile's browser storage, as Chromium leaves it.
+  mkdirSync(path.join(root, "Partitions", `profile-${junior}`), { recursive: true });
+  writeFileSync(path.join(root, "profiles.bin"), "damaged");
+  const notice = openProfiles(root, vault);
+  assert.match(notice!, /couldn't be read, so it was made again from the 2 profiles saved/);
+  assert.deepEqual(profilesView().profiles.map((p) => [p.id, p.name]), [[ann, "Ann"], [junior, "Ann 2"]]);
+  assert.equal(profileId(), ann);
+  assert.equal((await loadProfile())!.firstName, "Ann");
+  assert.ok(existsSync(path.join(root, "profiles.bin.unreadable")));
+  // Opened again, it reads as usual.
+  assert.equal(openProfiles(root, vault), undefined);
+});
+
+test("a profile list gone missing is made again from the profiles saved, even after a migration", async () => {
+  const root = newRoot();
+  writeFileSync(path.join(root, "profile.bin"), vault.encrypt(JSON.stringify({ firstName: "Old" })));
+  openProfiles(root, vault);
+  assert.ok(existsSync(path.join(root, BACKUP)));
+  const id = profileId();
+  rmSync(path.join(root, "profiles.bin"));
+  const notice = openProfiles(root, vault);
+  assert.match(notice!, /was missing, so it was made again from the profile saved/);
+  assert.deepEqual(profilesView().profiles.map((p) => p.id), [id]);
+});

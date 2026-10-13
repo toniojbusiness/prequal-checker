@@ -2473,7 +2473,8 @@ const commandLine = cliYoloIds !== undefined || healthIds !== undefined || testR
 /** Opens the saved profiles (profiles.ts), migrating an older version's one, or ends the app saying why it can't. */
 function openSavedProfiles(): boolean {
   try {
-    openProfiles(app.getPath("userData"), vault, profileName);
+    const notice = openProfiles(app.getPath("userData"), vault, profileName);
+    if (notice) warnUser(notice);
     return true;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

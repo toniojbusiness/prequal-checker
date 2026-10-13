@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ProfileRef, ProfilesView } from "../shared/types";
 import { withLock, writeAtomic } from "./files";
@@ -157,14 +157,34 @@ function locked<T>(work: () => T): T {
  * first profile, "Profile 1", in a new install. This process then uses the profile named `pick`
  * (--profile, any case), or else the active one; `pick` leaves the active one as it was.
  */
-export function openProfiles(userData: string, store: Vault, pick?: string): void {
+export function openProfiles(userData: string, store: Vault, pick?: string): string | undefined {
   root = userData;
   vault = store;
   current = null;
   mkdirSync(root, { recursive: true });
+  let notice: string | undefined;
   const index = locked(() => {
+    // Gone, with profiles still saved (and no migration to do or part done): the list is made
+    // again from them, never a new empty one.
+    if (!existsSync(indexPath()) && !existsSync(path.join(root, DIR, MIGRATING)) && !OLD_FILES.some((f) => existsSync(path.join(root, f)))) {
+      const rebuilt = rebuildIndex(null);
+      if (rebuilt) {
+        notice = `The list of profiles was missing, so it was made again from the ${rebuilt.profiles.length === 1 ? "profile" : `${rebuilt.profiles.length} profiles`} saved, each named by its first name. Rename them in the profile menu if they were named otherwise.`;
+        return rebuilt;
+      }
+    }
     migrate();
-    if (existsSync(indexPath())) return readIndex();
+    if (existsSync(indexPath())) {
+      try {
+        return readIndex();
+      } catch (err) {
+        if ((err as { code?: unknown }).code === VAULT_UNAVAILABLE) throw err;
+        const rebuilt = rebuildIndex(err);
+        if (!rebuilt) throw err;
+        notice = `The list of profiles couldn't be read, so it was made again from the ${rebuilt.profiles.length === 1 ? "profile" : `${rebuilt.profiles.length} profiles`} saved, each named by its first name; nothing in them was lost. Rename them in the profile menu if they were named otherwise. The old list is kept as ${INDEX}.unreadable.`;
+        return rebuilt;
+      }
+    }
     const id = newId();
     const made: Index = { version: 1, active: id, profiles: [{ id, name: "Profile 1", partition: DEFAULT_PARTITION }] };
     writeIndex(made);
@@ -176,6 +196,46 @@ export function openProfiles(userData: string, store: Vault, pick?: string): voi
   // Not named: the name given may be a profile value.
   if (!chosen) throw new Error(`--profile names none of the ${index.profiles.length} saved profiles; their names are in the profile card's list`);
   use(chosen);
+  return notice;
+}
+
+/**
+ * The list of profiles made again from the profile folders in profiles/ (each with its profile),
+ * for a profiles.bin that is gone or that `damaged` says can't be read, which is kept aside: each
+ * named by its first name, oldest first and active, in the browser storage it had (its own
+ * Partitions/ folder, or else the first profile's default one). Null with no profile folders.
+ */
+function rebuildIndex(damaged: unknown): Index | null {
+  const dir = path.join(root, DIR);
+  const born = (id: string) => {
+    try {
+      return statSync(path.join(dir, id)).birthtimeMs;
+    } catch {
+      return 0;
+    }
+  };
+  const ids = (existsSync(dir) ? readdirSync(dir) : [])
+    .filter((id) => /^[0-9a-z-]+$/.test(id) && existsSync(path.join(dir, id, "profile.bin")))
+    .sort((a, b) => born(a) - born(b) || a.localeCompare(b));
+  if (!ids.length) return null;
+  if (damaged) {
+    console.error(`Could not read ${INDEX}; making it again from the profile folders`, damaged);
+    renameSync(indexPath(), `${indexPath()}.unreadable`);
+  }
+  const profiles: Entry[] = [];
+  let defaultTaken = false;
+  for (const id of ids) {
+    const own = existsSync(path.join(root, "Partitions", `profile-${id}`));
+    const partition = own || defaultTaken ? `persist:profile-${id}` : DEFAULT_PARTITION;
+    if (partition === DEFAULT_PARTITION) defaultTaken = true;
+    const first = nameFrom(path.join(dir, id, "profile.bin"));
+    let name = first;
+    for (let n = 2; profiles.some((p) => p.name.toLowerCase() === name.toLowerCase()); n++) name = `${first} ${n}`;
+    profiles.push({ id, name, partition });
+  }
+  const index: Index = { version: 1, active: profiles[0]!.id, profiles };
+  writeIndex(index);
+  return index;
 }
 
 /**

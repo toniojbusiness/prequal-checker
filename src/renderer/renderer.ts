@@ -224,7 +224,7 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
         label: "Marital status",
         options: [["", "Not set"], ["single", "Single"], ["married", "Married"], ["divorced", "Divorced"], ["widowed", "Widowed"], ["domestic-partner", "Domestic partner"]],
       },
-      { key: "currentlyInsured", label: "Have auto insurance now?", options: MAYBE_YES_NO },
+      { key: "currentlyInsured", label: "Auto insurance now?", options: MAYBE_YES_NO },
     ],
   },
   {
@@ -243,7 +243,7 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
     fields: [
       { key: "petName", label: "Pet's name" },
       { key: "petSpecies", label: "Dog or cat", options: [["", "Not set"], ["dog", "Dog"], ["cat", "Cat"]] },
-      { key: "petBreed", label: "Breed", placeholder: "e.g. Labrador Retriever" },
+      { key: "petBreed", label: "Breed", placeholder: "e.g. Beagle" },
       { key: "petAge", label: "Age (years)", type: "number" },
       { key: "petSex", label: "Sex", options: [["", "Not set"], ["male", "Male"], ["female", "Female"]] },
       { key: "petNeutered", label: "Spayed or neutered?", options: MAYBE_YES_NO },
@@ -269,7 +269,7 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
       { key: "heightFeet", label: "Height (feet)", type: "number" },
       { key: "heightInches", label: "Height (inches)", type: "number" },
       { key: "weightPounds", label: "Weight (pounds)", type: "number" },
-      { key: "tobaccoUse", label: "Use tobacco or nicotine?", options: MAYBE_YES_NO },
+      { key: "tobaccoUse", label: "Tobacco or nicotine?", options: MAYBE_YES_NO },
       { key: "healthConditions", label: "Any medical conditions?", options: MAYBE_YES_NO },
     ],
   },
@@ -462,8 +462,18 @@ function renderSummary(): void {
 
 function openForm(scrollTo?: "site-questions"): void {
   const form = $("profile-form") as HTMLFormElement;
-  const controls = SECTIONS.flatMap(({ title, fields }) => [
-    h("h3", { className: "form-section", textContent: title }),
+  // The editor runs to a dozen sections: a menu goes straight to one.
+  const sectionId = (i: number) => `form-section-${i}`;
+  const jump = h("select", { className: "facet form-jump", ariaLabel: "Go to a section" },
+    h("option", { value: "", textContent: "Go to a section" }),
+    ...SECTIONS.map(({ title }, i) => h("option", { value: sectionId(i), textContent: title.replace(/ \(.*\)$/, "") })),
+    h("option", { value: "site-questions", textContent: "Site questions" }));
+  jump.addEventListener("change", () => {
+    document.getElementById(jump.value)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    jump.value = "";
+  });
+  const controls = SECTIONS.flatMap(({ title, fields }, i) => [
+    h("h3", { className: "form-section", id: sectionId(i), textContent: title }),
     ...fields.map((spec) => renderControl(spec, (SECRET_KEYS as readonly string[]).includes(spec.key) || !profile ? "" : String(profile[spec.key as keyof ProfileView] ?? ""))),
   ]);
   const saved = renderSavedAnswers(profile?.savedAnswers ?? []);
@@ -472,7 +482,7 @@ function openForm(scrollTo?: "site-questions"): void {
   const cancel = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
   const save = h("button", { className: "primary", type: "submit", textContent: "Save" });
   cancel.addEventListener("click", closeForm);
-  form.replaceChildren(...controls, ...asked.nodes, ...saved.nodes, error, h("div", { className: "form-actions" }, cancel, save));
+  form.replaceChildren(jump, ...controls, ...asked.nodes, ...saved.nodes, error, h("div", { className: "form-actions" }, cancel, save));
   form.onsubmit = async (event) => {
     event.preventDefault();
     // Shown saved values go before reading the form: an empty box keeps the saved one.
@@ -1088,6 +1098,8 @@ function revealSite(id: string): void {
 function renderSites(): void {
   const busy = isBusy();
   const why = whyNotRun(busy);
+  // Three tabs share the row once there are quote sites: the first then goes by its short name.
+  const three = sites.some((s) => s.kind === "quote");
   for (const tab of KINDS) {
     const count = sites.filter((s) => s.kind === tab).length;
     const button = $(`tab-${tab}`);
@@ -1095,7 +1107,8 @@ function renderSites(): void {
     button.tabIndex = tab === kind ? 0 : -1;
     // A section with no sites yet (Quotes, until its first site) shows no tab.
     button.hidden = !count && tab === "quote";
-    button.replaceChildren(KIND_TITLES[tab], h("span", { className: "tab-count", textContent: String(count) }));
+    button.replaceChildren(three && tab === "prequal" ? "Prequal" : KIND_TITLES[tab], h("span", { className: "tab-count", textContent: String(count) }));
+    button.title = `${KIND_TITLES[tab]}: ${count} site${count === 1 ? "" : "s"}`;
   }
   const yolo = $("yolo") as HTMLButtonElement;
   const count = sites.filter((s) => s.kind === kind).length;
