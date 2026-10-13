@@ -1,9 +1,15 @@
-import { choice, type SiteQuestion } from "../adapters/questions";
+import { choice, QUESTIONS as GLOBAL_QUESTIONS, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
-/** Its "Newsletter" question is a Yes or No pair, answered No. */
-const QUESTIONS: SiteQuestion[] = [{ id: "marketingChoice", ask: [/\bnewsletter\b/, /^subscribe\b/], controls: ["radio"], answer: () => choice(/^no$/i) }];
+/**
+ * Its "Newsletter" question is a Yes or No pair, answered No. Its privacy box (`agree`, the form's
+ * only checkbox) has no label of its own, only the words before it, so it is told by its name.
+ */
+const QUESTIONS: SiteQuestion[] = [
+  { id: "marketingChoice", ask: [/\bnewsletter\b/, /^subscribe\b/], controls: ["radio"], answer: () => choice(/^no$/i) },
+  { ...GLOBAL_QUESTIONS.find((q) => q.id === "termsAgreement")!, ask: [/\bagree\b/, /\bprivacy policy\b/], controls: ["checkbox"] },
+];
 
 /**
  * Micro-Trains Line (N and Z scale model trains), on OpenCart: first and last name, email,
