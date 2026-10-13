@@ -34,6 +34,12 @@ const TAG_POPUP_CLOSE = `(() => {
   return false;
 })()`;
 
+/**
+ * Sets aside the page's own dimming layer (a div with an "overlay-" class, drawn on top while a
+ * banner or drawer opens) where it covers the account button, so the button can be clicked.
+ */
+const CLEAR_OVERLAY = `document.querySelectorAll('div[class*="overlay-"]').forEach(el => { if (getComputedStyle(el).position === "fixed" && el.getClientRects().length && !el.querySelector("form")) el.style.pointerEvents = "none"; })`;
+
 /** Closes the email sign-up pop-up, which can open over the page a few seconds in. */
 async function closeSignupPopup(ctx: AdapterContext, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -78,6 +84,7 @@ export default {
       } catch (err) {
         if (attempt === 3) throw err;
         await closeSignupPopup(ctx, 5000);
+        await cdp.evaluate(CLEAR_OVERLAY);
       }
     }
     await clickButton(cdp, /^create an account$/i);
