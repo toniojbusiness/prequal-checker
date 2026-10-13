@@ -1,13 +1,17 @@
 import { withPasswordRule } from "../adapters/kit/password";
-import { choice, leave, type SiteQuestion } from "../adapters/questions";
+import { choice, leave, QUESTIONS as GLOBAL_QUESTIONS, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
 /** Its password box holds 16 characters. */
 const PASSWORD_RULE = /^.{1,16}$/;
 
-/** Its mailing-list Subscribe or Unsubscribe is answered Unsubscribe; its optional company, tax ID and comment are left empty. */
+/**
+ * Its mailing-list Subscribe or Unsubscribe is answered Unsubscribe; its optional company, tax ID and
+ * comment are left empty. Its street box's label is a script, so it is told by its name.
+ */
 const QUESTIONS: SiteQuestion[] = [
+  { ...GLOBAL_QUESTIONS.find((q) => q.id === "addressLine1")!, ask: [/\bshipping_address\b(?!2)/] },
   { id: "marketingChoice", ask: [/\bsubscribe\b/], controls: ["radio"], answer: () => choice(/^unsubscribe$/i) },
   { id: "company", ask: [/\bcompany\b/], controls: ["text"], answer: () => leave() },
   { id: "taxId", ask: [/\btax id\b/, /\btax_id\b/], controls: ["text"], answer: () => leave() },
