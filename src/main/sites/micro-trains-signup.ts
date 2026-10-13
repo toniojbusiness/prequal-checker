@@ -1,0 +1,25 @@
+import { choice, type SiteQuestion } from "../adapters/questions";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+
+/** Its "Newsletter" question is a Yes or No pair, answered No. */
+const QUESTIONS: SiteQuestion[] = [{ id: "marketingChoice", ask: [/\bnewsletter\b/, /^subscribe\b/], controls: ["radio"], answer: () => choice(/^no$/i) }];
+
+/**
+ * Micro-Trains Line (N and Z scale model trains), on OpenCart: first and last name, email,
+ * telephone, the password twice, a newsletter Yes or No, and "I have read and agree to the
+ * Privacy Policy", ticked; "Continue" makes the account.
+ */
+export default {
+  kind: "signup",
+  id: "micro-trains-signup",
+  name: "Micro-Trains Line",
+  startUrl: "https://micro-trains.com/index.php?route=account/register",
+  allowedDomains: ["micro-trains.com"],
+  category: "retail-hobbies",
+  async fill(ctx) {
+    await ctx.cdp.waitFor("input#input-confirm", 30_000);
+    // One page: its only button, "Continue", makes the account.
+    return fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, questions: QUESTIONS, form: "form:has(input#input-confirm)", maxSteps: 2 });
+  },
+} satisfies SignupAdapter;
