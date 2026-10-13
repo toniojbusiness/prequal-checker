@@ -1,3 +1,4 @@
+import { clickLink } from "../adapters/kit/links";
 import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
@@ -15,7 +16,8 @@ export default {
   platform: "sfcc",
   category: "retail-jewelry",
   async fill(ctx) {
-    await clickButton(ctx.cdp, /^create (an )?account$/i);
+    // Its "Create Account" is a link on some loads and a button on others.
+    await clickButton(ctx.cdp, /^create (an )?account$/i, 5000).catch(() => clickLink(ctx.cdp, /^create (an )?account$/i));
     const form = 'form:has(input[name="dwfrm_profile_login_passwordconfirm"])';
     await ctx.cdp.waitFor(`${form} input[name="dwfrm_profile_login_passwordconfirm"]`, 30_000);
     // One step, so there is never a button to advance with.
