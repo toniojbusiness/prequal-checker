@@ -3,8 +3,9 @@ import type { SignupAdapter } from "../adapters/types";
 
 /**
  * Casey's Rewards, its own site: its sign-in page's "Create an account" opens the create form
- * (name, email, mobile number, birthday, ZIP, password); "Create account" creates the account. Its
- * email and text opt-ins are left unticked and its friend-invite code empty.
+ * (name, email, mobile number, birthday, ZIP, password); "Create account" sends it to "Verify
+ * Your Identity", whose code Casey's emails and the run reads from Gmail. Its email and text
+ * opt-ins are left unticked and its friend-invite code empty.
  */
 export default {
   kind: "signup",
@@ -12,6 +13,8 @@ export default {
   name: "Casey's",
   startUrl: "https://www.caseys.com/login",
   allowedDomains: ["caseys.com"],
+  // Its "Verify Your Identity" step's code comes by email.
+  emailed: { from: ["caseys.com"] },
   category: "retail-food",
   async fill(ctx) {
     await ctx.cdp.waitFor('input[type="password"]', 30_000);
