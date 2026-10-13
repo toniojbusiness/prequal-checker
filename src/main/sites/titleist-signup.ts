@@ -11,5 +11,5 @@ const BIRTH_DATE: SiteQuestion[] = [
   { id: "birthYear", ask: [/customer_birthdayyear\b/], controls: ["select"], answer: (p) => choice(new RegExp(`^${p.dateOfBirth.slice(0, 4)}$`)) },
 ];
 
-/** Titleist, on Salesforce Commerce Cloud: its register form also asks a birth date, a country and a gender; its golf questions are left at "Select..." and its email box unticked. */
-export default { ...sfccSignup("titleist-signup", "Titleist", "https://www.titleist.com/register", { questions: BIRTH_DATE }), category: "retail-sports" };
+/** Titleist, on Salesforce Commerce Cloud, whose account FootJoy (Acushnet's other store) shares: its register form also asks a birth date, a country and a gender; its golf questions are left at "Select..." and its email box unticked. */
+export default { ...sfccSignup("titleist-signup", "Titleist (and FootJoy)", "https://www.titleist.com/register", { questions: BIRTH_DATE }), category: "retail-sports" };
