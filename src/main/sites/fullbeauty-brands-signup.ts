@@ -2,13 +2,13 @@ import { waitForSettledPage } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import { sfccSignup } from "./families/sfcc";
 
-const STORE = sfccSignup("fullbeauty-brands-signup", "FullBeauty Brands (Avenue, Catherines, FullBeauty, Jessica London, KingSize, OneStopPlus, Roaman's, Swimsuits For All, Woman Within, BrylaneHome)", "https://www.avenue.com/register", {
+const STORE = sfccSignup("fullbeauty-brands-signup", "FullBeauty Brands (Avenue, Catherines, ELOQUII, FullBeauty, Jessica London, KingSize, OneStopPlus, Roaman's, Swimsuits For All, Woman Within, BrylaneHome)", "https://www.avenue.com/register", {
   cookies: { reject: /^reject unnecessary cookies$/i },
   tab: { button: /^create account$/i },
 });
 
 /**
- * FullBeauty Brands' stores, one account across them all (a second store's create form answers
+ * FullBeauty Brands' stores (ELOQUII among them), one account across them all (a second store's create form answers
  * "Email Already Taken."), on Salesforce Commerce Cloud: Avenue's register page's "CREATE ACCOUNT"
  * shows the create form beside the sign-in one. A browser signed in is sent on to its My Account
  * page, which shows no sign-out the global check reads: an account made before. Its cookie banner
