@@ -1,4 +1,4 @@
-import { closeKlaviyoPopup } from "../adapters/kit/popups";
+import { clickIfShown, closeKlaviyoPopup } from "../adapters/kit/popups";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
@@ -17,6 +17,7 @@ export default {
   async fill(ctx) {
     const form = "form#new_spree_user";
     await ctx.cdp.waitFor(`${form} input#spree_user_password_confirmation`, 30_000);
+    await clickIfShown(ctx.cdp, "#CybotCookiebotDialogBodyButtonDecline", 3000);
     await closeKlaviyoPopup(ctx, 3000);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create$/i, signUp: true, form, maxSteps: 2 });
