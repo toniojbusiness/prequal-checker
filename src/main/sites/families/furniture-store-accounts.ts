@@ -12,8 +12,9 @@ const QUESTIONS: SiteQuestion[] = [
 /**
  * Furniture stores on one storefront platform, each with its own accounts (Conlin's, Beds 'n'
  * Stuff): /account/Register asks an email and a password, beside two unlabelled bot-trap boxes
- * (xexyz) left empty; "Register" creates the account and opens the store's My Account page. Its
- * email-list box is left unticked.
+ * (xexyz) left empty; "Register" creates the account (its reply {status: 1, message: "success"}) and opens
+ * the store's My Account page, or on Beds 'n' Stuff leaves the form showing; a browser signed in is
+ * sent on to My Account (/account/Home). Its email-list box is left unticked.
  */
 export function furnitureStoreSignup(id: string, name: string, startUrl: string, category: Category): SignupAdapter {
   return {
@@ -25,7 +26,7 @@ export function furnitureStoreSignup(id: string, name: string, startUrl: string,
     category,
     async fill(ctx) {
       await ctx.cdp.waitFor('input[name="Password"]', 30_000);
-      return fillSteps(ctx, { next: /(?!)/, submit: /^register$/i, signUp: true, questions: QUESTIONS, maxSteps: 2 });
+      return fillSteps(ctx, { next: /(?!)/, submit: /^register$/i, signUp: true, questions: QUESTIONS, signedInAt: /\/account\/home\b/i, maxSteps: 2 });
     },
   };
 }
