@@ -4,8 +4,9 @@ import type { SignupAdapter } from "../adapters/types";
 
 /**
  * DMC (embroidery floss and needlework), on its US Spree store: email, the password twice and a
- * mailing-list box, unticked if the site ticks it; "Create" makes the account. Its newsletter
- * offer pop-up is closed first.
+ * mailing-list box, unticked if the site ticks it; "Create" makes the account. Its Cookiebot
+ * banner, which covers the button, is answered "Deny", and its newsletter offer pop-up is closed
+ * first.
  */
 export default {
   kind: "signup",
