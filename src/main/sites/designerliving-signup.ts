@@ -3,7 +3,8 @@ import type { SignupAdapter } from "../adapters/types";
 
 /**
  * DesignerLiving (designer bedding and home), on its own site: email, the password twice and a
- * deals box the site ticks, unticked; "Create Account" makes the account.
+ * deals box the site ticks, unticked; "Create Account" makes the account and sends an activation
+ * link ("Activate Link Sent"), which the run opens from Gmail.
  */
 export default {
   kind: "signup",
@@ -11,6 +12,7 @@ export default {
   name: "DesignerLiving",
   startUrl: "https://www.designerliving.com/account/register",
   allowedDomains: ["designerliving.com"],
+  emailed: { from: ["designerliving.com"], link: "designerliving.com" },
   category: "retail-home",
   async fill(ctx) {
     const form = "form#register";
