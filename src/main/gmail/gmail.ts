@@ -1,13 +1,14 @@
 import { ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync, renameSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
 import type { GmailStatus } from "../../shared/types";
 import { isAllowedUrl } from "../adapters";
 import type { Adapter, EmailReader } from "../adapters/types";
-import { profileDir, profileId, profileVault } from "../profiles";
+import { writeAtomic } from "../files";
+import { profileDir, profileId, profileVault, VAULT_UNAVAILABLE } from "../profiles";
 import { emailKind, emailText, extractCode, extractLink, fromSender, header, messagesSearch, unsubscribeLink, type EmailKind, type GmailMessage, type UnsubscribeLink } from "./extract";
 import { busyReply, pollUntil } from "./poll";
 
@@ -46,9 +47,18 @@ function storePath(dir = profileDir()): string {
   return path.join(dir, "gmail.bin");
 }
 
+/** The saved connection; a damaged one is set aside as not connected, for Connect to make again. */
 async function load(file = storePath()): Promise<Stored | null> {
   if (!existsSync(file)) return null;
-  return JSON.parse(profileVault().decrypt(await readFile(file))) as Stored;
+  const data = await readFile(file);
+  try {
+    return JSON.parse(profileVault().decrypt(data)) as Stored;
+  } catch (err) {
+    if ((err as { code?: unknown }).code === VAULT_UNAVAILABLE) throw err;
+    console.error("Could not read the Gmail connection; setting it aside", err);
+    renameSync(file, `${file}.unreadable-${Date.now()}`);
+    return null;
+  }
 }
 
 /** The client alone, without the account it was connected to. */
@@ -58,8 +68,7 @@ function clientOf({ clientId, clientSecret }: Stored): Stored {
 
 /** Written whole or not at all. */
 async function save(stored: Stored, file = storePath()): Promise<void> {
-  await writeFile(`${file}.tmp`, profileVault().encrypt(JSON.stringify(stored)), { mode: 0o600 });
-  await rename(`${file}.tmp`, file);
+  writeAtomic(file, profileVault().encrypt(JSON.stringify(stored)));
 }
 
 /** For a profile added while another is in use (profiles.ts addProfile): the same client, without its account. */
@@ -67,9 +76,7 @@ export function copyGmailClient(fromDir: string, toDir: string): void {
   const from = storePath(fromDir);
   if (!existsSync(from)) return;
   const stored = JSON.parse(profileVault().decrypt(readFileSync(from))) as Stored;
-  const to = storePath(toDir);
-  writeFileSync(`${to}.tmp`, profileVault().encrypt(JSON.stringify(clientOf(stored))), { mode: 0o600 });
-  renameSync(`${to}.tmp`, to);
+  writeAtomic(storePath(toDir), profileVault().encrypt(JSON.stringify(clientOf(stored))));
 }
 
 /**

@@ -1,6 +1,7 @@
 import { app, screen, type BrowserWindow, type Rectangle } from "electron";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { writeAtomic } from "./files";
 
 /** The window's size and place when it was last closed, kept across restarts. */
 interface SavedBounds {
@@ -36,7 +37,7 @@ export function rememberBounds(window: BrowserWindow): void {
   window.on("close", () => {
     try {
       const saved: SavedBounds = { bounds: window.getNormalBounds(), maximized: window.isMaximized() };
-      writeFileSync(boundsPath(), JSON.stringify(saved));
+      writeAtomic(boundsPath(), JSON.stringify(saved), 0o644);
     } catch (err) {
       console.warn("Couldn't save the window size:", err);
     }

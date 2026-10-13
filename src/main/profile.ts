@@ -1,5 +1,4 @@
-import { existsSync } from "node:fs";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import {
   answerKey, JOB_CATEGORIES,
@@ -7,7 +6,8 @@ import {
   type Gender, type HomeType, type IncomePeriod, type LoanPurpose, type MaritalStatus, type NamePrefix, type NameSuffix, type PetSex, type PetSize, type PetSpecies, type PhoneType, type Profile, type ProfileInput, type ProfileView, type SavedAnswer, type Vehicle, type VehicleUse, type YesNo,
 } from "../shared/types";
 import { addAsked, applySiteAnswers, cleanSiteQuestions, findSiteQuestion, type AskedQuestion } from "./adapters/siteAnswers";
-import { profileDir, profileVault } from "./profiles";
+import { updateShared, writeAtomic } from "./files";
+import { profileDir, profileVault, VAULT_UNAVAILABLE } from "./profiles";
 import { SITE_QUESTIONS_LISTED } from "./siteQuestionsListed";
 
 const HOUSING: HousingStatus[] = ["rent", "own", "other"];
@@ -37,10 +37,34 @@ function profilePath(): string {
   return path.join(profileDir(), "profile.bin");
 }
 
+/**
+ * A saved profile that can't be read: its file is damaged, or was encrypted on another computer or
+ * by another user. It is left as it is; saving the profile again keeps it beside the new one.
+ */
+export class UnreadableProfile extends Error {
+  constructor(cause: unknown) {
+    super("Your saved profile couldn't be read: its file is damaged, or was saved on another computer. Nothing was changed. Click Edit and save your details to start it again; the old file is then kept beside it.", { cause });
+  }
+}
+
+/** The profile as saved in `file`, or null before it is; throws UnreadableProfile for one that can't be read. */
+function readStored(file: string): Profile | null {
+  if (!existsSync(file)) return null;
+  const data = readFileSync(file);
+  try {
+    const profile = JSON.parse(profileVault().decrypt(data)) as Profile;
+    if (!profile || typeof profile !== "object") throw new Error("not a profile");
+    return profile;
+  } catch (err) {
+    // Encryption unavailable (the keychain refused) is not the file's fault: that error says so.
+    if ((err as { code?: unknown }).code === VAULT_UNAVAILABLE) throw err;
+    throw new UnreadableProfile(err);
+  }
+}
+
 /** The profile in use's values as saved, or null before they are; `file` is profilePath() unless given. */
 export async function loadProfile(file = profilePath()): Promise<Profile | null> {
-  if (!existsSync(file)) return null;
-  return JSON.parse(profileVault().decrypt(await readFile(file))) as Profile;
+  return readStored(file);
 }
 
 export function toView(profile: Profile): ProfileView {
@@ -63,10 +87,12 @@ let updating: Promise<unknown> = Promise.resolve();
 
 /**
  * Runs the profile's updates (read, change, write) one at a time: runs going on at once (a YOLO
- * run of several sites) can each save to it, and none may write over what another just saved.
+ * run of several sites) can each save to it, and none may write over what another just saved,
+ * nor over what another process (a spool runner) did, as each holds the file's lock.
  */
-function oneAtATime<T>(update: () => Promise<T>): Promise<T> {
-  const next = updating.then(update, update);
+function oneAtATime<T>(file: string, update: () => T): Promise<T> {
+  const locked = () => updateShared(file, update);
+  const next = updating.then(locked, locked);
   updating = next.catch(() => undefined);
   return next;
 }
@@ -74,11 +100,19 @@ function oneAtATime<T>(update: () => Promise<T>): Promise<T> {
 export function saveProfile(input: ProfileInput): Promise<Profile> {
   // Read and written in the same profile's folder, whatever happens meanwhile.
   const file = profilePath();
-  return oneAtATime(() => saveTo(file, input));
+  return oneAtATime(file, () => saveTo(file, input));
 }
 
-async function saveTo(file: string, input: ProfileInput): Promise<Profile> {
-  const existing = await loadProfile(file);
+function saveTo(file: string, input: ProfileInput): Profile {
+  // One that can't be read is saved afresh from the editor, and kept beside it.
+  let unreadable = false;
+  let existing: Profile | null = null;
+  try {
+    existing = readStored(file);
+  } catch (err) {
+    if (!(err instanceof UnreadableProfile)) throw err;
+    unreadable = true;
+  }
   const ssn = input.ssn.replace(/\D/g, "") || existing?.ssn || "";
   const accountPassword = input.accountPassword || existing?.accountPassword || "";
   const accountPasswordNoSpecial = input.accountPasswordNoSpecial || existing?.accountPasswordNoSpecial || "";
@@ -90,27 +124,27 @@ async function saveTo(file: string, input: ProfileInput): Promise<Profile> {
   const siteQuestions = applySiteAnswers(existing?.siteQuestions ?? [], Array.isArray(input.siteAnswers) ? input.siteAnswers : []);
   const { siteAnswers: _, ...rest } = input;
   const profile = validateProfile({ ...rest, ssn, accountPassword, accountPasswordNoSpecial, accountPasswordLong, accountPasswordLongSpecial, sitePasswords: existing?.sitePasswords ?? {}, securityAnswer, driversLicenseNumber, siteQuestions, siteQuestionsListed: existing?.siteQuestionsListed ?? 0 });
-  await writeProfile(profile, file);
+  if (unreadable) renameSync(file, `${file}.unreadable-${Date.now()}`);
+  writeProfile(profile, file);
   return profile;
 }
 
 /** Written whole or not at all. */
-async function writeProfile(profile: Profile, file: string): Promise<void> {
-  await writeFile(`${file}.tmp`, profileVault().encrypt(JSON.stringify(profile)), { mode: 0o600 });
-  await rename(`${file}.tmp`, file);
+function writeProfile(profile: Profile, file: string): void {
+  writeAtomic(file, profileVault().encrypt(JSON.stringify(profile)));
 }
 
 /** Remembers the user's answer to a site question the profile has no field for. */
 export function rememberAnswer(question: string, answer: string): Promise<void> {
   const file = profilePath();
-  return oneAtATime(async () => {
-    const stored = await loadProfile(file);
+  return oneAtATime(file, () => {
+    const stored = readStored(file);
     if (!stored) return;
     const profile = validateProfile(stored);
     const key = answerKey(question);
     if (!key || !answer.trim()) return;
     profile.savedAnswers = [...profile.savedAnswers.filter((s) => s.question !== key), { question: key, answer: answer.trim() }];
-    await writeProfile(profile, file);
+    writeProfile(profile, file);
   });
 }
 
@@ -120,12 +154,12 @@ export function rememberAnswer(question: string, answer: string): Promise<void> 
  */
 export function recordSiteQuestions(site: string, siteName: string, asked: AskedQuestion[]): Promise<Profile | null> {
   const file = profilePath();
-  return oneAtATime(async () => {
-    const stored = await loadProfile(file);
+  return oneAtATime(file, () => {
+    const stored = readStored(file);
     if (!stored || !asked.length) return null;
     const profile = validateProfile(stored);
     profile.siteQuestions = addAsked(profile.siteQuestions, site, siteName, asked, new Date().toISOString());
-    await writeProfile(profile, file);
+    writeProfile(profile, file);
     return profile;
   });
 }
@@ -136,15 +170,15 @@ export function recordSiteQuestions(site: string, siteName: string, asked: Asked
  */
 export function answerSiteQuestion(site: string, question: string, answer: string): Promise<Profile | null> {
   const file = profilePath();
-  return oneAtATime(async () => {
-    const stored = await loadProfile(file);
+  return oneAtATime(file, () => {
+    const stored = readStored(file);
     if (!stored || !answer.trim()) return null;
     const profile = validateProfile(stored);
     const entry = findSiteQuestion(profile.siteQuestions.filter((e) => e.site === site), question, "choice");
     if (!entry) return null;
     entry.answer = answer.trim();
     delete entry.rejected;
-    await writeProfile(profile, file);
+    writeProfile(profile, file);
     return profile;
   });
 }

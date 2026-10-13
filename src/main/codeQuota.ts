@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
+import { updateShared, whyNotSaved, writeAtomic } from "./files";
 import type { Platform } from "./platforms";
 
 /**
@@ -141,11 +142,12 @@ interface QuotaFile {
  * The emailed codes runs asked each platform for, per email address, kept across restarts and
  * across profiles in one file (the address only as a salted hash), so a run can leave a platform
  * whose sites would ask for more codes than it sends one address (quotaState), and come back to
- * them once it sends codes again. Read again on every call, as runs in other processes (a
- * command-line sweep) write it too.
+ * them once it sends codes again. Read again on every call, and changed with its lock held, as
+ * runs in other processes (a spool runner, a command-line sweep) write it too. `warn` hears what
+ * couldn't be read or saved, in words for the user.
  */
 export class CodeQuotas {
-  constructor(private readonly file: () => string) {}
+  constructor(private readonly file: () => string, private readonly warn: (message: string) => void = () => undefined) {}
 
   private read(): QuotaFile {
     const file = this.file();
@@ -157,8 +159,10 @@ export class CodeQuotas {
       }
     } catch (err) {
       console.error("Could not read the code quota record; starting a new one", err);
+      const aside = `${file}.unreadable-${Date.now()}`;
       try {
-        renameSync(file, `${file}.unreadable-${Date.now()}`);
+        renameSync(file, aside);
+        this.warn(`The record of the codes runs asked each platform for couldn't be read, so a new one was started (the old one is kept as ${path.basename(aside)}). Until it has learned again, a platform may be asked for more codes than it sends.`);
       } catch (renameErr) {
         console.error("Could not set the unreadable code quota record aside", renameErr);
       }
@@ -169,10 +173,10 @@ export class CodeQuotas {
   private write(data: QuotaFile): void {
     const file = this.file();
     try {
-      writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 2), { mode: 0o600 });
-      renameSync(`${file}.tmp`, file);
+      writeAtomic(file, JSON.stringify(data, null, 2));
     } catch (err) {
       console.error("Could not save the code quota record", err);
+      this.warn(`The code a run asked for couldn't be saved to the record of each platform's codes: ${whyNotSaved(err)}.`);
     }
   }
 
@@ -200,6 +204,10 @@ export class CodeQuotas {
    * platform's limit where none is known (learnLimit); returns the limit learned, if it changed.
    */
   record(platform: Platform, email: string, request: CodeRequest): CodeLimit | undefined {
+    return updateShared(this.file(), () => this.add(platform, email, request));
+  }
+
+  private add(platform: Platform, email: string, request: CodeRequest): CodeLimit | undefined {
     const data = this.read();
     const entry = (data.platforms[platform.id] ??= { addresses: {} });
     const key = this.keyOf(data, email);

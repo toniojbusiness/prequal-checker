@@ -105,6 +105,14 @@ button {
   border-right: 1px solid var(--border);
 }
 
+/*
+ * Where scrollbars are drawn over the page (macOS) the gutter takes no room: as much space on the
+ * right as the left, so the bar never covers the cards' edges or the theme menu's.
+ */
+.overlay-scrollbars .sidebar {
+  padding-right: 16px;
+}
+
 /* The title and theme on one row, the subtitle below across both, so the select never squeezes it. */
 .brand {
   display: grid;
@@ -1649,6 +1657,13 @@ kbd {
   background: var(--banner-bg);
 }
 
+/* The saved profile can't be read: said in the danger colors, as the profile card says it. */
+.ov-callout-error {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 .ov-sections {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
@@ -1880,6 +1895,27 @@ button.ov-row:focus-visible {
   height: 100%;
   border-radius: 3px;
   background: var(--success-text);
+}
+
+/* The background runner: what it does now, and its last day's jobs, a row each. */
+.ov-runner {
+  margin-top: 20px;
+}
+
+.ov-runner .ov-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ov-runner-now {
+  margin-top: -4px;
+}
+
+.ov-runner-recent .yolo-reason {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* By category: a row per category, retail's kinds under its heading. */

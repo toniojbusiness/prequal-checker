@@ -1,8 +1,9 @@
 import { type Category, CATEGORIES, CATEGORY_ORDER } from "../shared/categories";
-import { type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { initGmail } from "./gmail";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
+import { tally as joinTally } from "./text";
 import { initVirtualList } from "./virtualList";
 
 declare global {
@@ -433,6 +434,8 @@ function renderControl(spec: FieldSpec, current: string): HTMLElement {
 }
 
 let profile: ProfileView | null = null;
+/** Why the saved profile couldn't be read, while it can't (its file is damaged): the card says so in place of the summary. */
+let profileError = "";
 /** The switcher over the summary; made once the profiles are known (init). */
 let switcher: ProfileSwitcher | null = null;
 
@@ -444,8 +447,10 @@ function renderSummary(): void {
   badge.textContent = `${open} site question${open === 1 ? "" : "s"}`;
   badge.title = `${open === 1 ? "A question" : `${open} questions`} sites asked that your profile can't answer. Answer ${open === 1 ? "it" : "them"} once and later runs fill ${open === 1 ? "it" : "them"} in.`;
   if (!profile) {
-    summary.replaceChildren(h("p", { className: "empty-profile", textContent: "Nothing saved in this profile yet. Add your details to start." }));
-    $("profile-edit").textContent = "Add";
+    summary.replaceChildren(profileError
+      ? h("p", { className: "form-error profile-error", role: "alert", textContent: profileError })
+      : h("p", { className: "empty-profile", textContent: "Nothing saved in this profile yet. Add your details to start." }));
+    $("profile-edit").textContent = profileError ? "Edit" : "Add";
     return;
   }
   summary.replaceChildren(
@@ -487,6 +492,7 @@ function openForm(scrollTo?: "site-questions"): void {
     save.disabled = true;
     try {
       profile = await api.saveProfile(input);
+      profileError = "";
       closeForm();
       // A changed email has its own ledger.
       void loadLedger();
@@ -701,7 +707,7 @@ function isBusy(): boolean {
 
 /** Why the Run and YOLO buttons are greyed out, or "" while they aren't. */
 function whyNotRun(busy: boolean): string {
-  if (!profile) return "Add your profile to run sites.";
+  if (!profile) return profileError ? "Your saved profile can't be read: click Edit and save it to run sites." : "Add your profile to run sites.";
   if (healthCard?.going()) return "A health check is running. Wait for it to end, or stop it.";
   return busy ? "A site is running. Wait for it to end, or stop it." : "";
 }
@@ -1097,6 +1103,7 @@ function renderSites(): void {
   yolo.title = why || `Run all ${count} ${KIND_NAMES[kind]} one after another`;
   // Without a profile, the list says why every button is greyed out.
   $("sites-note").hidden = !!profile;
+  $("sites-note").textContent = whyNotRun(false);
   renderCategoryMenu(passing("category"));
   renderAccountsMenu(passing("accounts"));
   renderChips(passing("chip"));
@@ -1502,7 +1509,7 @@ function renderYolo(): void {
     .map((state) => `${counted(state)} ${state === "needs-user" && counted(state) > 1 ? "need you" : YOLO_LABELS[state].toLowerCase()}`);
   if (deferred) tally.push(`${deferred} waiting for codes`);
   if (run.skipped) tally.push(`${run.skipped} skipped as done`);
-  $("yolo-summary").textContent = [`${ended}`, ...tally].join(" · ");
+  $("yolo-summary").textContent = joinTally([ended, ...tally]);
 
   const row = (entry: YoloSite) => {
     const time = [entry.startedAt && timeOf(entry.startedAt), durationOf(entry)].filter(Boolean).join(" · ");
@@ -1763,13 +1770,13 @@ function renderOverview(): void {
   const last = sites.find((s) => s.id === panel.siteId);
   const intro: HTMLElement[] = [];
   if (!profile) {
-    const add = h("button", { className: "primary", type: "button", textContent: "Add your profile" });
+    const add = h("button", { className: "primary", type: "button", textContent: profileError ? "Edit your profile" : "Add your profile" });
     add.dataset.focus = "overview:profile";
     add.addEventListener("click", () => {
       openForm();
       document.querySelector<HTMLElement>("#profile-form input")?.focus();
     });
-    intro.push(h("div", { className: "ov-callout" }, h("p", { textContent: "Add your profile first. Every site is filled from it, and it stays encrypted on this Mac." }), add));
+    intro.push(h("div", { className: profileError ? "ov-callout ov-callout-error" : "ov-callout" }, h("p", { textContent: profileError || `Add your profile first. Every site is filled from it, and it stays encrypted on this ${MAC ? "Mac" : "computer"}.` }), add));
   } else if (last) {
     const show = h("button", { className: "secondary", type: "button", textContent: "Show page" });
     show.dataset.focus = "overview:show";
@@ -1784,14 +1791,77 @@ function renderOverview(): void {
     check.addEventListener("click", () => void healthCard?.confirm());
     intro.push(h("div", { className: "ov-callout health-callout" }, h("p", {}, h("strong", { textContent: "Health check due. " }), remind), check));
   }
+  const runner = overviewRunner();
   overview.replaceChildren(
     h("header", { className: "ov-title" }, h("h1", { textContent: "Overview" }), h("p", { textContent: "Run a site from the list and its page opens here. You can type into it at any time." })),
     ...intro,
+    ...(runner ? [runner] : []),
     h("div", { className: "ov-sections" }, ...KINDS.filter((k) => k !== "quote" || sites.some((s) => s.kind === k)).map((k) => overviewSection(k, why))),
     ...[overviewCategories()].filter((el): el is HTMLElement => !!el),
     // Each hint stays whole on its line: a narrow window wraps between hints, never inside one.
     h("p", { className: "ov-keys" }, ...[`${KEYS.mod}F finds a site`, "↑ ↓ move through the list", `${KEYS.enter} runs the one selected`, `${KEYS.mod}${KEYS.enter} continues a run waiting on you`].flatMap((hint, i) => [...(i ? [" · "] : []), h("span", { textContent: hint })])),
   );
+}
+
+// The background runner: a spool runner sharing this app's storage, which firstmate's builders feed
+
+/** What the background runner was doing when last asked, or null while none runs. */
+let runner: BackgroundView | null = null;
+/** When its newest ended job ended, to tell when it has recorded more. */
+let runnerLatest = "";
+
+/** Asks main what the background runner is doing; once it has ended jobs since, the list's outcomes are read again. */
+async function loadRunner(): Promise<void> {
+  const next = await api.background().catch(() => null);
+  const latest = next?.recent[0]?.endedAt ?? "";
+  const ended = !!latest && latest !== runnerLatest && !!runnerLatest;
+  runnerLatest = latest || runnerLatest;
+  const changed = JSON.stringify(next) !== JSON.stringify(runner);
+  runner = next;
+  if (ended) await Promise.all([loadLedger(), loadProgress()]);
+  if (changed) renderSites();
+}
+
+const RUNNER_STATES: Partial<Record<YoloState, string>> = { done: "done", "needs-user": "need you", failed: "failed", stopped: "stopped" };
+
+/** A site's name for the runner's lines, which name sites by id. */
+function siteName(id: string): string {
+  return sites.find((s) => s.id === id)?.name ?? id;
+}
+
+/** The background runner's card on the overview: what it does now, and how its last day's jobs ended. */
+function overviewRunner(): HTMLElement | null {
+  if (!runner) return null;
+  const { paused, draining, running, queued, waiting, recent, today, mode } = runner;
+  // The guard pauses it while this app is open, as both use the same browser storage.
+  const byThisApp = !!paused && /says to wait/.test(paused);
+  const [label, className] = draining ? ["Stopping", "yolo-stopped"] : paused ? ["Paused", "yolo-needs-user"] : running.length ? ["Running", "yolo-running"] : queued ? ["Waiting", "yolo-queued"] : ["Idle", "yolo-queued"];
+  const names = (list: typeof running) => list.map((r) => `${siteName(r.site)}${profileList.profiles.length > 1 && r.profile ? ` (${r.profile})` : ""}`).join(", ");
+  const now = [
+    draining ? "Stopping: the sites running end, and no new one starts."
+    : paused ? (byThisApp ? "Paused while this app is open, as both use the same browser storage: no new site starts until you quit the app." : `Paused: ${paused}.`)
+    : running.length ? `Running ${running.length === 1 ? "1 site" : `${running.length} sites`}: ${names(running)}.`
+    : queued ? "" : "Nothing to run: it starts sites as builders send them.",
+    ...(running.length && (paused || draining) ? [`${running.length === 1 ? "1 site is" : `${running.length} sites are`} finishing: ${names(running)}.`] : []),
+    ...(queued ? [`${queued} ${queued === 1 ? "job waits" : "jobs wait"}${waiting && !paused ? ` (${waiting})` : ""}.`] : []),
+  ].filter(Boolean).join(" ");
+  const tally = (Object.keys(RUNNER_STATES) as YoloState[]).filter((state) => today[state]).map((state) => `${today[state]} ${RUNNER_STATES[state]}`);
+  const children: Array<Node | string> = [
+    h("header", { className: "ov-head" },
+      h("h2", {}, "Background runner", h("span", { className: `pill ${className}`, textContent: label })),
+      h("span", { className: "ov-total", textContent: mode === "test" ? "Test runs" : "Creates accounts" })),
+    h("p", { className: "ov-runner-now", textContent: now }),
+  ];
+  if (recent.length) {
+    children.push(
+      h("p", { className: "ov-yolo" }, h("strong", { textContent: "Last day: " }), joinTally(tally) || "nothing ended"),
+      h("ol", { className: "yolo-list ov-runner-recent" }, ...recent.map((r) => h("li", { className: "yolo-site" },
+        h("span", { className: "site-name", textContent: siteName(r.site), title: siteName(r.site) }),
+        h("span", { className: `pill yolo-${r.state}`, textContent: YOLO_LABELS[r.state] }),
+        h("p", { className: "yolo-reason", title: r.reason }, h("time", { textContent: r.endedAt ? timeOf(r.endedAt) : "" }), ...(profileList.profiles.length > 1 && r.profile ? [` · ${r.profile}`] : []), ...(r.reason ? [` · ${r.reason}`] : []))))),
+    );
+  }
+  return h("section", { className: "ov-section ov-runner" }, ...children);
 }
 
 /** Shows those sites in the list, and puts the keyboard on its first one. */
@@ -1884,10 +1954,7 @@ function onStatus(status: RunStatus): void {
   states.set(status.siteId, status.state);
   // A run can save answers to the profile; show them once it's done.
   if (status.state !== "running" && status.state !== "needs-user" && ($("profile-form") as HTMLFormElement).hidden) {
-    void api.getProfile().then((p) => {
-      profile = p;
-      renderSummary();
-    });
+    void readProfile().then(renderSummary);
   }
   messages.set(status.siteId, status.message);
   const site = sites.find((s) => s.id === status.siteId);
@@ -1903,7 +1970,45 @@ function onStatus(status: RunStatus): void {
   if (waiting) revealSite(status.siteId);
 }
 
+/** The saved profile, read again; one that can't be read leaves the card saying why (profileError). */
+async function readProfile(): Promise<void> {
+  try {
+    profile = await api.getProfile();
+    profileError = "";
+  } catch (err) {
+    profile = null;
+    profileError = cleanIpcError(err);
+  }
+}
+
+/**
+ * A call the sidebar can start without: what went wrong goes to Activity and `fallback` stands in,
+ * so one record that can't be read never leaves the whole sidebar blank.
+ */
+async function orElse<T>(call: Promise<T>, fallback: T, what: string): Promise<T> {
+  try {
+    return await call;
+  } catch (err) {
+    addLog(`${what} couldn't be loaded: ${cleanIpcError(err)}`, true);
+    return fallback;
+  }
+}
+
+// What goes wrong in the sidebar itself is said in Activity, not lost in the console.
+window.addEventListener("error", (event) => addLog(`Something went wrong in the sidebar: ${event.message}`, true));
+window.addEventListener("unhandledrejection", (event) => addLog(`Something went wrong in the sidebar: ${cleanIpcError(event.reason)}`, true));
+
+/** Whether scrollbars are drawn over the page, taking no room (macOS), for the sidebar's padding (styles.css). */
+function markOverlayScrollbars(): void {
+  const probe = h("div", {});
+  probe.style.cssText = "position:absolute;top:-200px;width:100px;height:100px;overflow:scroll";
+  document.body.append(probe);
+  document.body.classList.toggle("overlay-scrollbars", probe.offsetWidth === probe.clientWidth);
+  probe.remove();
+}
+
 async function init(): Promise<void> {
+  markOverlayScrollbars();
   $("profile-edit").addEventListener("click", () => openForm());
   $("profile-questions").addEventListener("click", () => openForm("site-questions"));
   // A run added a site question, or the site turned a saved answer down.
@@ -1985,17 +2090,28 @@ async function init(): Promise<void> {
     log: addLog,
     changed: () => renderSites(),
   });
+  // A save that failed or a record that couldn't be read, before the sidebar loaded and as it goes.
+  api.onWarning((message) => addLog(message, true));
+  for (const message of await orElse(api.warnings(), [], "The app's warnings")) addLog(message, true);
   let current: RunStatus | null;
   let ledger: Record<string, SiteRecord>;
   let runs: YoloRun[];
   let profiles: ProfilesView;
-  [profiles, profile, sites, runs, ledger, theme.value, current, panel] = await Promise.all([api.getProfiles(), api.getProfile(), api.listSites(), api.lastYoloRuns(), api.siteLedger(), api.getTheme(), api.currentRun(), api.panel()]);
+  [profiles, , sites, runs, ledger, theme.value, current, panel] = await Promise.all([
+    api.getProfiles(), readProfile(), orElse(api.listSites(), [], "The sites"), orElse(api.lastYoloRuns(), [], "The last YOLO runs"),
+    orElse(api.siteLedger(), {}, "The sites' outcomes"), orElse(api.getTheme(), "system", "The theme"), orElse(api.currentRun(), null, "The run going on"), orElse(api.panel(), panel, "The panel"),
+  ]);
   records = new Map(Object.entries(ledger));
   for (const site of sites) searchText.set(site.id, `${site.name} ${site.domain} ${CATEGORIES[site.category].name} ${CATEGORIES[site.category].group}`.toLowerCase());
   profileList = profiles;
-  await loadProgress();
-  // A command-line run of another profile may have added to its ledger meanwhile.
-  window.addEventListener("focus", () => void loadProgress().then(renderSites));
+  await orElse(loadProgress(), undefined, "The other profiles' progress");
+  // A command-line run or the background runner may have recorded outcomes meanwhile, of this
+  // profile or another: read again as the window comes to the front, and while the runner works.
+  window.addEventListener("focus", () => void Promise.all([loadLedger(), loadProgress()]).then(renderSites).catch(() => undefined));
+  await loadRunner();
+  setInterval(() => {
+    if (document.visibilityState === "visible") void loadRunner();
+  }, 10_000);
   showRuns(runs);
   switcher = initProfiles(api, h, $("profile-card"), profiles, {
     cleanError: cleanIpcError,
@@ -2014,7 +2130,7 @@ async function init(): Promise<void> {
       clearLog();
       let ledger: Record<string, SiteRecord>;
       let runs: YoloRun[];
-      [profile, ledger, runs, panel] = await Promise.all([api.getProfile(), api.siteLedger(), api.lastYoloRuns(), api.panel(), gmail.refresh()]);
+      [, ledger, runs, panel] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, "The sites' outcomes"), orElse(api.lastYoloRuns(), [], "The last YOLO runs"), api.panel(), gmail.refresh()]);
       records = new Map(Object.entries(ledger));
       showRuns(runs);
       renderSummary();

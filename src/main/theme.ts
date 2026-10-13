@@ -1,8 +1,8 @@
 import { app, nativeTheme, type BrowserWindow } from "electron";
 import { existsSync, readFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Theme } from "../shared/types";
+import { writeAtomic } from "./files";
 
 const THEMES: Theme[] = ["system", "light", "dark"];
 
@@ -34,7 +34,7 @@ export function loadTheme(): void {
 
 export async function saveTheme(theme: Theme): Promise<void> {
   nativeTheme.themeSource = theme;
-  await writeFile(themePath(), JSON.stringify({ theme }));
+  writeAtomic(themePath(), JSON.stringify({ theme }), 0o644);
 }
 
 export function windowBackground(): string {

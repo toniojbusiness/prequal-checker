@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import type { SiteRecord } from "../shared/types";
+import { stamp, updateShared, whyNotSaved, writeAtomic } from "./files";
 
 /**
  * The saved site ledger. Records are kept per profile email, so a changed email starts fresh;
@@ -15,23 +16,28 @@ interface LedgerFile {
 /**
  * Each site's last run outcome, kept across restarts in the folder of the profile in use (`dir`),
  * so each profile has its own. Test runs (--test-run, --test-yolo, --test-mode) keep their own
- * file, so a test never makes a real YOLO run skip a site that has no account.
+ * file, so a test never makes a real YOLO run skip a site that has no account. Other processes (a
+ * spool runner, a command-line run) record to the same file: it is read again once one has, and
+ * each record is read, changed and written with the file's lock held, so none is written over.
+ * `warn` hears what couldn't be read or saved, in words for the user.
  */
 export class SiteLedger {
-  /** The ledger last read, and its file: another profile's is read from its own. */
-  private cache: { file: string; data: LedgerFile } | null = null;
+  /** The ledger last read, its file, and the file's stamp then: another profile's is read from its own. */
+  private cache: { file: string; data: LedgerFile; stamp: string } | null = null;
 
-  constructor(private readonly test: boolean, private readonly dir: () => string) {}
+  constructor(private readonly test: boolean, private readonly dir: () => string, private readonly warn: (message: string) => void = () => undefined) {}
 
   private file(): string {
     return path.join(this.dir(), this.test ? "site-ledger-test.json" : "site-ledger.json");
   }
 
+  /** The ledger as saved, read again once another process has changed it. */
   private load(): LedgerFile {
     const file = this.file();
-    if (this.cache?.file === file) return this.cache.data;
+    const now = stamp(file);
+    if (this.cache?.file === file && this.cache.stamp === now) return this.cache.data;
     const data = this.read(file);
-    this.cache = { file, data };
+    this.cache = { file, data, stamp: stamp(file) };
     return data;
   }
 
@@ -45,8 +51,10 @@ export class SiteLedger {
     } catch (err) {
       // Kept aside rather than overwritten by the next run's record.
       console.error("Could not read the site ledger; starting a new one", err);
+      const aside = `${file}.unreadable-${Date.now()}`;
       try {
-        renameSync(file, `${file}.unreadable-${Date.now()}`);
+        renameSync(file, aside);
+        this.warn(`The site list's saved outcomes couldn't be read, so a new record was started. The old one is kept as ${path.basename(aside)} in the profile's folder.`);
       } catch (renameErr) {
         console.error("Could not set the unreadable site ledger aside", renameErr);
       }
@@ -68,14 +76,15 @@ export class SiteLedger {
    * was made with, and a site left out for the profile stays left out. Returns the saved record.
    */
   record(email: string, siteId: string, outcome: SiteRecord): SiteRecord {
-    const sites = this.sitesOf(email);
-    const account = outcome.account ?? sites[siteId]?.account;
-    const password = outcome.password ?? sites[siteId]?.password;
-    const skipped = outcome.skipped ?? sites[siteId]?.skipped;
-    const record: SiteRecord = { ...outcome, ...(account ? { account } : {}), ...(password ? { password } : {}), ...(skipped !== undefined ? { skipped } : {}) };
-    sites[siteId] = record;
-    this.save();
-    return record;
+    return this.update(siteId, () => {
+      const sites = this.sitesOf(email);
+      const account = outcome.account ?? sites[siteId]?.account;
+      const password = outcome.password ?? sites[siteId]?.password;
+      const skipped = outcome.skipped ?? sites[siteId]?.skipped;
+      const record: SiteRecord = { ...outcome, ...(account ? { account } : {}), ...(password ? { password } : {}), ...(skipped !== undefined ? { skipped } : {}) };
+      sites[siteId] = record;
+      return record;
+    });
   }
 
   /**
@@ -83,12 +92,23 @@ export class SiteLedger {
    * that back (SiteRecord.skipped). The site's last outcome is kept as it was. Returns the record.
    */
   skip(email: string, siteId: string, reason: string | null): SiteRecord {
-    const sites = this.sitesOf(email);
-    const { skipped: _, ...last } = sites[siteId] ?? { state: "idle" as const, done: false, reason: "", at: new Date().toISOString() };
-    const record: SiteRecord = reason === null ? last : { ...last, skipped: reason };
-    sites[siteId] = record;
-    this.save();
-    return record;
+    return this.update(siteId, () => {
+      const sites = this.sitesOf(email);
+      const { skipped: _, ...last } = sites[siteId] ?? { state: "idle" as const, done: false, reason: "", at: new Date().toISOString() };
+      const record: SiteRecord = reason === null ? last : { ...last, skipped: reason };
+      sites[siteId] = record;
+      return record;
+    });
+  }
+
+  /** Changes the ledger as saved, with its lock held, and saves it. */
+  private update(siteId: string, change: () => SiteRecord): SiteRecord {
+    const file = this.file();
+    return updateShared(file, () => {
+      const record = change();
+      this.save(siteId);
+      return record;
+    });
   }
 
   private sitesOf(email: string): Record<string, SiteRecord> {
@@ -96,14 +116,19 @@ export class SiteLedger {
     return (data.profiles[this.keyOf(email)] ??= {});
   }
 
-  private save(): void {
+  /**
+   * Writes the ledger. One that can't be (a full disk) keeps the change in memory, for this
+   * process to show and the next save to write, and says so.
+   */
+  private save(siteId: string): void {
     const file = this.file();
     const data = this.load();
     try {
-      writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 2), { mode: 0o600 });
-      renameSync(`${file}.tmp`, file);
+      writeAtomic(file, JSON.stringify(data, null, 2));
+      this.cache = { file, data, stamp: stamp(file) };
     } catch (err) {
       console.error("Could not save the site ledger", err);
+      this.warn(`${siteId}'s outcome couldn't be saved: ${whyNotSaved(err)}. It shows until the app closes, and is saved with the next outcome that can be.`);
     }
   }
 }

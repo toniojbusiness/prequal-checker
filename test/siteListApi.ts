@@ -87,6 +87,9 @@ const api: Api = {
   onHealth: on("health"),
   getTheme: async () => "light",
   setTheme: async () => {},
+  warnings: async () => [],
+  onWarning: on("warning"),
+  background: async () => null,
 };
 
 contextBridge.exposeInMainWorld("api", api);

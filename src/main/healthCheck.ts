@@ -1,8 +1,9 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import { HEALTH_DUE_DAYS, needOf, type HealthCheck, type HealthOutcome, type HealthSite, type HealthView } from "../shared/types";
 import { parkedReason } from "./adapters/guards";
 import type { FillOutcome, PageShape } from "./adapters/stepFiller";
+import { whyNotSaved, writeAtomic } from "./files";
 
 /**
  * The weekly health check's rules (the run itself is healthRunner.ts): how a site's test run is
@@ -163,7 +164,8 @@ interface HealthFile {
 
 /** The health check's file in a userData folder, global to every profile: it is about the sites. */
 export class HealthStore {
-  constructor(private readonly file: () => string) {}
+  /** `warn` hears what couldn't be read or saved, in words for the user. */
+  constructor(private readonly file: () => string, private readonly warn: (message: string) => void = () => undefined) {}
 
   load(): HealthFile {
     const file = this.file();
@@ -175,8 +177,10 @@ export class HealthStore {
       }
     } catch (err) {
       console.error("Could not read the health check record; starting a new one", err);
+      const aside = `${file}.unreadable-${Date.now()}`;
       try {
-        renameSync(file, `${file}.unreadable-${Date.now()}`);
+        renameSync(file, aside);
+        this.warn(`The saved health check couldn't be read, so a new record was started (the old one is kept as ${path.basename(aside)}).`);
       } catch (renameErr) {
         console.error("Could not set the unreadable health check record aside", renameErr);
       }
@@ -187,10 +191,10 @@ export class HealthStore {
   save(data: HealthFile): void {
     const file = this.file();
     try {
-      writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 2), { mode: 0o600 });
-      renameSync(`${file}.tmp`, file);
+      writeAtomic(file, JSON.stringify(data, null, 2));
     } catch (err) {
       console.error("Could not save the health check", err);
+      this.warn(`The health check couldn't be saved: ${whyNotSaved(err)}.`);
     }
   }
 

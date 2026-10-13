@@ -270,6 +270,14 @@ export class Spool {
     return this.draining;
   }
 
+  /**
+   * A site runs, or no new one may start (the captain's app is open, sharing the browser storage),
+   * or that hasn't been asked yet.
+   */
+  get busy(): boolean {
+    return this.running.size > 0 || !!this.pausedFor || this.pauseCheckedAt === -Infinity;
+  }
+
   /** Runs the spool until drained. Jobs left running by a runner that ended are reported as stopped first. */
   async loop(): Promise<void> {
     this.recover();

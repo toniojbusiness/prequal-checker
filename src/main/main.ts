@@ -2,7 +2,7 @@ import { started } from "./startup";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, session, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from "electron";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
@@ -17,6 +17,7 @@ import { checkOrder, HealthStore, healthFile, minutesFor } from "./healthCheck";
 import { runHealthCheck } from "./healthRunner";
 import { Cdp, DEEP, readPage } from "./cdp";
 import { explore, parseSteps, type ExplorePage } from "./explore";
+import { whyNotSaved, writeAtomic } from "./files";
 import { withSitePassword } from "./adapters/passwords";
 import { HOLDS_VALUE, redactor, siteSays } from "./adapters/redact";
 import { scanPage, waitForSettledPage, type FillOutcome } from "./adapters/stepFiller";
@@ -31,7 +32,9 @@ import { pageAddress, watchReplies } from "./siteReplies";
 import { firstPartyOnlyRefusal, readBlockedHosts, registrableDomain, RequestFilter } from "./requestFilter";
 import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 import { endRunFolder, makeRunFolder, sweepRunFolders } from "./isolated";
-import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesView, profileStore, renameProfile, switchProfile, withProfile, type Vault } from "./profiles";
+import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesView, profileStore, renameProfile, switchProfile, VAULT_UNAVAILABLE, withProfile, type Vault } from "./profiles";
+import { KEEP, pruneUserData, sizeOfAsync } from "./retention";
+import { announceRunner, liveRunner, runnerView } from "./runnerPresence";
 import { siteFrom } from "./siteBundles";
 import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from "./spool";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
@@ -208,8 +211,48 @@ const fixture = (() => {
   return fixtureSites(count);
 })();
 
+/** What went wrong this session, for the sidebar's Activity: a save that failed, a record that couldn't be read. */
+const warnings: string[] = [];
+
+/**
+ * Tells the user something went wrong that they should know of, without stopping what goes on:
+ * the sidebar's Activity shows it (the same message once in a row), a command-line run prints it,
+ * and it goes to the error log.
+ */
+function warnUser(message: string): void {
+  logError(`WARNING ${message}`);
+  if (warnings.at(-1) === message) return;
+  warnings.push(message);
+  if (warnings.length > 50) warnings.shift();
+  toSidebar("app:warning", message);
+  if (commandLine) console.error(`WARNING ${message}`);
+}
+
+/**
+ * Appends a line to logs/errors.log in userData, for finding out later what went wrong: an error
+ * the app caught, or one nothing did. It is cut back to its last half once past ERROR_LOG_BYTES.
+ * Never a profile value: the lines are the app's own messages and stacks.
+ */
+function logError(line: string): void {
+  try {
+    const dir = path.join(app.getPath("userData"), "logs");
+    const file = path.join(dir, "errors.log");
+    mkdirSync(dir, { recursive: true });
+    if (existsSync(file) && statSync(file).size > ERROR_LOG_BYTES) {
+      const kept = readFileSync(file, "utf8").slice(-ERROR_LOG_BYTES / 2);
+      writeAtomic(file, kept.slice(kept.indexOf("\n") + 1));
+    }
+    appendFileSync(file, `${new Date().toISOString()} ${line.replace(/\n/g, "\n    ")}\n`, { mode: 0o600 });
+  } catch (err) {
+    console.error("Could not write the error log", err);
+  }
+}
+
+/** How big logs/errors.log may grow. */
+const ERROR_LOG_BYTES = 1_000_000;
+
 /** Each site's last outcome, for the profile in use; test runs keep theirs apart. */
-const ledger = new SiteLedger(trial, profileDir);
+const ledger = new SiteLedger(trial, profileDir, warnUser);
 
 /** What encrypts every profile's files. Never plaintext: on macOS a Keychain-held key backs it. */
 const vault: Vault = {
@@ -224,7 +267,7 @@ const vault: Vault = {
 };
 
 function requireEncryption(): void {
-  if (!safeStorage.isEncryptionAvailable()) throw new Error("OS encryption is unavailable, refusing to store or read profiles");
+  if (!safeStorage.isEncryptionAvailable()) throw Object.assign(new Error("OS encryption is unavailable, refusing to store or read profiles"), { code: VAULT_UNAVAILABLE });
 }
 
 // The temp folders of runs that ended without emptying them (isolated.ts), a day old and held by
@@ -261,7 +304,7 @@ if (process.argv.includes("--snapshot")) {
  * The emailed codes runs asked each platform for, per address (codeQuota.ts). Kept in the real
  * userData even for an --isolated run, whose sites ask the same platforms for codes.
  */
-const quotas = new CodeQuotas(((userData) => () => quotaFile(userData))(app.getPath("userData")));
+const quotas = new CodeQuotas(((userData) => () => quotaFile(userData))(app.getPath("userData")), warnUser);
 
 // `--isolated` (with --test-run or --dump-site): fresh browser storage and a copy of the saved
 // profiles (the active one, or --profile's, is used), so several test runs can go at once without
@@ -288,8 +331,15 @@ const requests = new RequestFilter({
 app.on("session-created", (created) => requests.watch(created));
 if (firstPartyOnly) console.log(`FIRST-PARTY-ONLY blocked hosts go to ${requests.logFile}`);
 
+// Windows shows an app's notifications only under its app id; unpackaged, the Electron binary's.
+if (process.platform === "win32") app.setAppUserModelId(process.execPath);
+
 // A launch by a script (background.ts) never comes in front of what the user is doing.
 if (background) keepInBackground();
+
+// Each browser storage's HTTP cache is kept to this; Chromium's own limit let each profile's pass a
+// gigabyte, as hundreds of sites each fill it.
+app.commandLine.appendSwitch("disk-cache-size", String(256 * 1024 * 1024));
 
 // Present as the Chromium it is, without the Electron/app tokens some sites reject.
 app.userAgentFallback = app.userAgentFallback.replace(/ (Electron|prequal-checker)\/\S+/g, "");
@@ -308,7 +358,7 @@ const sideRuns = new Set<ActiveRun>();
 /** The health check going on, if any, and what stops it. */
 let health: { check: HealthCheck; stop: AbortController; done: Promise<void> } | null = null;
 /** The saved health checks, global to the profiles: they are about the sites. */
-const healthStore = new HealthStore(() => healthFile(app.getPath("userData")));
+const healthStore = new HealthStore(() => healthFile(app.getPath("userData")), warnUser);
 /** The YOLO run going on, if any. */
 let yolo: YoloRun | null = null;
 /** Ends once that YOLO run has. */
@@ -619,6 +669,11 @@ function notifyNeedsYou(adapter: Adapter, reason: string): void {
   app.dock?.setBadge("!");
   if (sidebar.isFocused()) return;
   app.dock?.bounce("informational");
+  // Windows and Linux have no Dock: the taskbar button flashes until the window is in front.
+  if (process.platform !== "darwin") {
+    sidebar.flashFrame(true);
+    sidebar.once("focus", () => sidebar.flashFrame(false));
+  }
   if (!Notification.isSupported()) return;
   notice?.close();
   notice = new Notification({ title: `${adapter.name} needs you`, body: reason.length > 160 ? `${reason.slice(0, 157)}...` : reason });
@@ -993,9 +1048,10 @@ function publishYolo(run: YoloRun): void {
   if (!run.attended) {
     try {
       mkdirSync(path.dirname(yoloFile(run)), { recursive: true });
-      writeFileSync(yoloFile(run), JSON.stringify(run, null, 2));
+      writeAtomic(yoloFile(run), JSON.stringify(run, null, 2));
     } catch (err) {
       console.error("Could not save the YOLO run's summary", err);
+      warnUser(`The YOLO run's summary couldn't be saved: ${whyNotSaved(err)}. Each site's outcome is still saved in the site list.`);
     }
   }
   toSidebar("yolo:status", run);
@@ -1010,11 +1066,14 @@ function lastYoloRun(kind: SiteInfo["kind"]): YoloRun | undefined {
 function savedYoloRuns(): Partial<Record<SiteInfo["kind"], YoloRun>> {
   const dir = yoloDir();
   const latest: Partial<Record<SiteInfo["kind"], YoloRun>> = {};
-  const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")).sort() : [];
+  // Newest first, by the start time each is named by: only each section's newest that can be read is.
+  const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")).sort().reverse() : [];
   for (const file of files) {
+    const named = /-([a-z]+)\.json$/.exec(file)?.[1];
+    if (isKind(named) && latest[named]) continue;
     try {
       const run = JSON.parse(readFileSync(path.join(dir, file), "utf8")) as YoloRun;
-      if (isKind(run.kind) && Array.isArray(run.sites)) latest[run.kind] = run;
+      if (isKind(run.kind) && Array.isArray(run.sites)) latest[run.kind] ??= run;
     } catch (err) {
       console.error(`Could not read the YOLO summary ${file}`, err);
     }
@@ -1557,6 +1616,14 @@ function registerIpc(): void {
     fromSidebar(event);
     stopHealth();
   });
+  ipcMain.handle("background:get", (event) => {
+    fromSidebar(event);
+    return runnerView(app.getPath("userData"));
+  });
+  ipcMain.handle("app:warnings", (event) => {
+    fromSidebar(event);
+    return warnings;
+  });
   ipcMain.handle("theme:get", (event) => {
     fromSidebar(event);
     return nativeTheme.themeSource;
@@ -1949,6 +2016,10 @@ async function snapshotScale(dir: string): Promise<void> {
   const js = <T = unknown>(code: string) => ui.executeJavaScript(code) as Promise<T>;
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
+  // From the process's start: what the user waits for, the window's page loaded and listing sites.
+  const launchToLoadMs = Math.round(process.uptime() * 1000);
+  while (!(await js<boolean>(`!!document.querySelector("#sites .site")`))) await sleep(10);
+  const launchToRowsMs = Math.round(process.uptime() * 1000);
   await mkdir(dir, { recursive: true });
   // Two profiles whose initials read alike, as the captain's do; the first in use.
   await saveProfile(SAMPLE_PROFILE);
@@ -1992,7 +2063,9 @@ async function snapshotScale(dir: string): Promise<void> {
     await frame();
     return { sites: document.querySelectorAll("#tab-signup .tab-count")[0].textContent, rowsMade: document.querySelectorAll("#sites > li").length, tabSwitchMs: +tab.toFixed(2), keystrokeMs: stats(keys), categoryMs: stats(category), chipMs: stats(chips), scrollFrameMs: stats(frames) };
   })()`);
-  const report = { fixtureSites: sites.length, firstRowsAfterLoadMs: Math.round(firstRows), ...timing };
+  // Every process the app has (main, the sidebar's, the GPU's, the network's), as the OS counts them.
+  const memoryMB = Math.round(app.getAppMetrics().reduce((sum, m) => sum + m.memory.workingSetSize, 0) / 1024);
+  const report = { fixtureSites: sites.length, launchToLoadMs, launchToRowsMs, firstRowsAfterLoadMs: Math.round(firstRows), memoryMB, ...timing };
   console.log(`TIMING ${JSON.stringify(report)}`);
   await writeFile(path.join(dir, "timing.json"), `${JSON.stringify(report, null, 2)}\n`);
 
@@ -2074,8 +2147,51 @@ async function snapshotScale(dir: string): Promise<void> {
   await matrix("12-profile-editor", () => js(`document.querySelector(".sidebar").scrollTop = 0`));
   await js(`document.querySelector(".profile-form .secondary").click(); document.getElementById("tab-prequal").click()`);
   await matrix("13-prequal-list", () => scrollTo("#sites-card"));
+  await js(`document.getElementById("tab-signup").click(); document.querySelector("#health-card .health-fix").open = true`);
+  await matrix("11b-health-open", () => scrollTo("#health-card"));
+  await js(`document.querySelector("#health-card .health-fix").open = false`);
+  await snapshotRunner(matrix, signups.map((s) => s.id));
+  // Something that went wrong, as Activity says it: a save on a full disk.
+  ui.send("app:warning", `${signups[3]!.id}'s outcome couldn't be saved: the disk is full. It shows until the app closes, and is saved with the next outcome that can be.`);
+  await matrix("16-activity-warning", () => scrollTo(".log-card"));
+  // A saved profile that can't be read: the card and the overview say so, and nothing is lost.
+  writeFileSync(path.join(profileDir(), "profile.bin"), "damaged");
+  ui.reload();
+  await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
+  while (!(await js<boolean>(`!!document.querySelector("#sites .site")`))) await sleep(10);
+  await matrix("17-profile-unreadable", () => js(`document.querySelector(".sidebar").scrollTop = 0`));
   sidebar.setSize(width, 900);
   console.log(`SNAPSHOTS ${dir}`);
+}
+
+/**
+ * The overview's Background runner card, as a spool runner sharing userData would have it: paused
+ * while this app is open with two sites finishing, then running three with a day's results.
+ * Written to the snapshot's own folder only; the "runner" is this process's parent, which is alive.
+ */
+async function snapshotRunner(matrix: (name: string, prepare: () => Promise<unknown>) => Promise<void>, ids: string[]): Promise<void> {
+  const userData = app.getPath("userData");
+  const spoolDir = path.join(userData, "snapshot-spool");
+  mkdirSync(path.join(spoolDir, "results"), { recursive: true });
+  writeFileSync(path.join(userData, "background-runner.json"), JSON.stringify({ pid: process.ppid, dir: spoolDir, mode: "create-accounts", startedAt: new Date(Date.now() - 3 * 3_600_000).toISOString() }));
+  const now = Date.now();
+  const states = ["done", "done", "needs-user", "done", "failed", "done", "done", "needs-user"] as const;
+  const reasons: Record<string, string> = { done: "Sign-up sent, and the link it emailed you was opened.", "needs-user": "It needs the code the site emailed you, and none came.", failed: "The site didn't answer in time." };
+  states.forEach((state, i) => writeFileSync(path.join(spoolDir, "results", `job-${i}.json`), JSON.stringify({ id: `job-${i}`, site: ids[20 + i], profile: i % 2 ? "Sam Sample Jr" : "Sam Sample", state, reason: reasons[state], endedAt: new Date(now - (i + 1) * 7 * 60_000).toISOString() })));
+  const state = (over: object) => writeFileSync(path.join(spoolDir, "state.json"), JSON.stringify({ paused: null, draining: false, running: [], queued: 0, waiting: "", updatedAt: new Date().toISOString(), ...over }));
+  const show = () => sidebar.webContents.executeJavaScript(`document.querySelector(".sidebar").scrollTop = 0; document.querySelector(".overview").scrollTop = 0`);
+  state({ paused: "captain-app-open.sh says to wait (4242)", running: [{ site: ids[40], profile: "Sam Sample", startedAt: new Date(now - 60_000).toISOString() }, { site: ids[41], profile: "Sam Sample Jr", startedAt: new Date(now - 30_000).toISOString() }], queued: 12, waiting: "paused" });
+  // The overview asks every 10 s; a reload asks at once.
+  const reload = async () => {
+    sidebar.webContents.reload();
+    await new Promise<void>((resolve) => sidebar.webContents.once("did-finish-load", () => resolve()));
+    while (!(await sidebar.webContents.executeJavaScript(`!!document.querySelector(".ov-runner")`))) await new Promise((resolve) => setTimeout(resolve, 50));
+  };
+  await reload();
+  await matrix("14-runner-paused", show);
+  state({ running: [{ site: ids[42], profile: "Sam Sample", startedAt: new Date(now - 90_000).toISOString() }, { site: ids[43], profile: "Sam Sample Jr", startedAt: new Date(now - 40_000).toISOString() }, { site: ids[44], profile: "Sam Sample", startedAt: new Date(now - 5_000).toISOString() }], queued: 3, waiting: "a Shopify site started moments ago" });
+  await reload();
+  await matrix("15-runner-running", show);
 }
 
 /**
@@ -2242,6 +2358,42 @@ async function healthUi(): Promise<void> {
   console.log(`HEALTH SUMMARY ${await js(`document.getElementById("health-summary").innerText`)}`);
 }
 
+// Keeping userData's size in check (retention.ts)
+
+/** A browser storage's service workers and their caches past this are cleared: sites' own offline copies, never a sign-in. */
+const SERVICE_WORKER_LIMIT = 256 * 1024 * 1024;
+
+/**
+ * Prunes the debugging records runs leave in userData (retention.ts), and the service workers
+ * sites install in each profile's browser storage, which grew to half a gigabyte a profile:
+ * cookies, local storage and so sign-ins stay. The browser storage is left alone while another
+ * process (`busy`) may be using it.
+ */
+async function tidyUserData(busy: () => boolean): Promise<void> {
+  const userData = app.getPath("userData");
+  const started = Date.now();
+  const pruned = pruneUserData(userData);
+  const files = Object.values(pruned).reduce((n, p) => n + p.files, 0);
+  const bytes = Object.values(pruned).reduce((n, p) => n + p.bytes, 0);
+  if (files) console.log(`TIDY removed ${files} old records (${(bytes / 1e6).toFixed(1)} MB) in ${Date.now() - started} ms: page shapes past each site's last ${KEEP.pageShapeRuns} runs or ${KEEP.maxAgeMs / 86_400_000} days, YOLO summaries past ${KEEP.yoloRunsPerKind} a section`);
+  for (const { id } of profilesView().profiles) {
+    if (busy()) return;
+    const { partition } = profileStore(id);
+    const workers = path.join(userData, "Partitions", partition.replace(/^persist:/, ""), "Service Worker");
+    const size = await sizeOfAsync(workers);
+    if (size <= SERVICE_WORKER_LIMIT || busy()) continue;
+    await session.fromPartition(partition).clearStorageData({ storages: ["serviceworkers", "cachestorage"] }).catch((err) => console.error("Could not clear a profile's service workers", err));
+    console.log(`TIDY cleared ${(size / 1e6).toFixed(0)} MB of sites' service workers from a profile's browser storage`);
+  }
+}
+
+/** What tidyUserData does in a long-running process: half a minute in, once started, then every few hours. */
+function tidyNowAndThen(busy: () => boolean): void {
+  const tidy = () => void tidyUserData(busy).catch((err) => console.error("Could not tidy userData", err));
+  setTimeout(tidy, 30_000).unref();
+  setInterval(tidy, 6 * 60 * 60_000).unref();
+}
+
 // Spool runners (spool.ts)
 
 /** The spool runner going on, if any. */
@@ -2303,7 +2455,16 @@ async function runSpool(dir: string): Promise<void> {
     paused: spoolGuard,
     log: (line) => console.log(line),
   });
-  await spool.loop();
+  // The app the captain opens in this userData shows what the runner does (runnerPresence.ts).
+  const unannounce = announceRunner(app.getPath("userData"), dir, trial ? "test" : "create-accounts");
+  process.on("exit", unannounce);
+  // Its browser storage only while no site runs, and the captain's app, which shares it, is closed.
+  tidyNowAndThen(() => !spool || spool.busy);
+  try {
+    await spool.loop();
+  } finally {
+    unannounce();
+  }
 }
 
 /** Started for a command-line run rather than to be used: what goes wrong is printed, not shown in a dialog. */
@@ -2428,7 +2589,20 @@ app.whenReady().then(async () => {
     return;
   }
   started();
+  // A spool runner using the same browser storage keeps it as it is.
+  tidyNowAndThen(() => !!activeRun || !!sideRuns.size || yoloGoing() || !!health || !!liveRunner(app.getPath("userData")));
+  // From here on an error nothing caught is logged and shown, and the app goes on: a dialog
+  // would sit over a run in progress, and quitting would cut it short.
+  process.on("uncaughtException", (err) => caughtLate("uncaught exception", err));
+  process.on("unhandledRejection", (err) => caughtLate("unhandled rejection", err));
 });
+
+/** An error nothing caught, once the app has started: logged with its stack, and told to the user in a line. */
+function caughtLate(kind: string, err: unknown): void {
+  console.error(`Prequal Checker: ${kind}`, err);
+  logError(`${kind.toUpperCase()} ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
+  warnUser(`Something went wrong in the app: ${err instanceof Error ? err.message : String(err)}. It goes on; the details are in logs/errors.log.`);
+}
 
 app.on("window-all-closed", () => app.quit());
 

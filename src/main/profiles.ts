@@ -1,8 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ProfileRef, ProfilesView } from "../shared/types";
+import { withLock, writeAtomic } from "./files";
 
 /**
  * Several named profiles, each one person's: its encrypted profile (every field, password and
@@ -12,6 +13,9 @@ import type { ProfileRef, ProfilesView } from "../shared/types";
  * process uses one profile, the active one or --profile's, and reads nothing of the others, but a
  * spool runner (spool.ts), whose each run is in the profile its job names (withProfile).
  */
+
+/** The code of the error a Vault throws when the OS can't encrypt or decrypt at all, as opposed to a damaged file. */
+export const VAULT_UNAVAILABLE = "VAULT_UNAVAILABLE";
 
 /** What encrypts every profile's files: Electron's safeStorage in the app, a stand-in in tests. */
 export interface Vault {
@@ -68,12 +72,6 @@ function inUse(): Entry {
   const entry = runIn.getStore() ?? current;
   if (!entry) throw new Error("Profiles aren't open yet");
   return entry;
-}
-
-/** Writes `file` whole or not at all: a start cut short never finds half of it. */
-function writeAtomic(file: string, data: Buffer | string): void {
-  writeFileSync(`${file}.tmp`, data, { mode: 0o600 });
-  renameSync(`${file}.tmp`, file);
 }
 
 function readIndex(): Index {
@@ -149,48 +147,9 @@ function migrate(): void {
   rmSync(path.join(profiles, MIGRATING), { force: true });
 }
 
-/** Whether process `pid` still runs. */
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
 /** Runs `work` with userData's profiles to itself, so two starts at once don't both migrate them. */
 function locked<T>(work: () => T): T {
-  const lock = path.join(root, "profiles.lock");
-  const deadline = Date.now() + 30_000;
-  for (;;) {
-    try {
-      writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
-      break;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-    }
-    let holder = 0;
-    let age = 0;
-    try {
-      holder = Number(readFileSync(lock, "utf8"));
-      age = Date.now() - statSync(lock).mtimeMs;
-    } catch {
-      continue;
-    }
-    // One whose process is gone, or that was never written (its process ended at once), is let go.
-    if (holder > 0 ? !alive(holder) : age > 10_000) {
-      rmSync(lock, { force: true });
-      continue;
-    }
-    if (Date.now() > deadline) throw new Error("Another Prequal Checker has been setting up the profiles for 30 s; try again once it has started");
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-  }
-  try {
-    return work();
-  } finally {
-    rmSync(lock, { force: true });
-  }
+  return withLock(path.join(root, "profiles.lock"), work, { waitMs: 30_000, message: "Another Prequal Checker has been setting up the profiles for 30 s; try again once it has started" });
 }
 
 /**

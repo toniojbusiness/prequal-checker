@@ -66,6 +66,11 @@ const api: Api = {
   },
   getTheme: () => ipcRenderer.invoke("theme:get"),
   setTheme: (theme) => ipcRenderer.invoke("theme:set", theme),
+  warnings: () => ipcRenderer.invoke("app:warnings"),
+  background: () => ipcRenderer.invoke("background:get"),
+  onWarning: (callback) => {
+    ipcRenderer.on("app:warning", (_event, message: string) => callback(message));
+  },
 };
 
 contextBridge.exposeInMainWorld("api", api);

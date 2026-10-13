@@ -585,6 +585,34 @@ export interface ProfileProgress {
 /** The app's look: "system" follows the OS appearance as it changes. */
 export type Theme = "system" | "light" | "dark";
 
+/**
+ * The background runner (a --yolo-spool runner) sharing this app's userData, as the app shows it:
+ * what it is doing now, read from its spool folder, and how its last day's jobs ended. No profile
+ * values: sites by id, profiles by name.
+ */
+export interface BackgroundView {
+  /** Real runs that create accounts, or test runs. */
+  mode: "create-accounts" | "test";
+  startedAt: string;
+  /** Why no new site starts now (this app is open), or null. */
+  paused: string | null;
+  /** Stopping: the sites running end, and no new one starts. */
+  draining: boolean;
+  running: Array<{ site: string; profile: string; startedAt: string }>;
+  /** Jobs waiting to start, and why the next can't yet ("" when none wait). */
+  queued: number;
+  waiting: string;
+  /** The jobs that ended in the last day, newest first, at most BACKGROUND_RECENT. */
+  recent: Array<{ site: string; profile: string; state: YoloState; reason: string; endedAt: string }>;
+  /** How the last day's jobs ended, by state. */
+  today: Partial<Record<YoloState, number>>;
+  /** When its state was last written. */
+  updatedAt: string;
+}
+
+/** How many of the background runner's ended jobs the app lists. */
+export const BACKGROUND_RECENT = 6;
+
 export interface Api {
   getProfiles(): Promise<ProfilesView>;
   /**
@@ -675,4 +703,9 @@ export interface Api {
   getTheme(): Promise<Theme>;
   /** Applies the theme at once and remembers it across restarts. */
   setTheme(theme: Theme): Promise<void>;
+  /** What went wrong in the app this session, oldest first, in words for the user: a save that failed, a record that couldn't be read. */
+  warnings(): Promise<string[]>;
+  onWarning(callback: (message: string) => void): void;
+  /** The background runner sharing this app's userData, or null when none runs. */
+  background(): Promise<BackgroundView | null>;
 }

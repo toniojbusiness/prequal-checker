@@ -1,4 +1,5 @@
 import { HEALTH_DUE_DAYS, HEALTH_EMAIL, type Api, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView } from "../shared/types";
+import { tally } from "./text";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
@@ -135,7 +136,21 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
     const running = check.sites.filter((s) => s.state === "running");
     const nodes: HTMLElement[] = [];
     if (running.length) nodes.push(...group("running", "Checking now", running));
-    for (const [outcome, list] of groups) nodes.push(...group(outcome, OUTCOMES[outcome].group, list));
+    // The sites to look at, by what for, folded until asked for: listed whole they pushed the
+    // site list, used every day, a screen and more down the sidebar.
+    const listed = groups.reduce((n, [, list]) => n + list.length, 0);
+    if (listed) {
+      const skipped = groups.find(([outcome]) => outcome === "skipped")?.[1].length ?? 0;
+      const toFix = listed - skipped;
+      const what = [...(toFix ? [`${toFix} to look at`] : []), ...(skipped ? [`${skipped} skipped`] : [])].join(", ");
+      const fix = h("details", { className: "yolo-details health-fix", open: fixOpen }, h("summary", { textContent: `Sites by outcome: ${what}` }));
+      if (fixOpen) for (const [outcome, list] of groups) fix.append(...group(outcome, OUTCOMES[outcome].group, list));
+      fix.addEventListener("toggle", () => {
+        fixOpen = fix.open;
+        renderResults();
+      });
+      nodes.push(fix);
+    }
     // Every site's outcome, made only while unfolded: a check of every site has a thousand and more.
     const details = h("details", { className: "yolo-details", open: allOpen }, h("summary", { textContent: `All ${check.sites.length} sites` }));
     if (allOpen) details.append(h("ol", { className: "needs-list" }, ...check.sites.map(row)));
@@ -147,6 +162,7 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
   }
 
   let allOpen = false;
+  let fixOpen = false;
 
   /**
    * The sites to look at, from the check as main last sent it: made when it changes or the
@@ -183,12 +199,12 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
       pill.hidden = false;
       pill.className = `pill health-state ${view.due ? "needs-user" : toFix ? "health-changed" : "health-passed"}`;
       pill.textContent = view.due ? "Due" : toFix ? `${toFix} to look at` : "All passed";
-      const tally = (["passed", ...TO_FIX, "skipped"] as HealthOutcome[]).filter((o) => count(check, o)).map((o) => `${count(check, o)} ${OUTCOMES[o].label.toLowerCase()}`);
+      const parts = (["passed", ...TO_FIX, "skipped"] as HealthOutcome[]).filter((o) => count(check, o)).map((o) => `${count(check, o)} ${OUTCOMES[o].label.toLowerCase()}`);
       const left = check.sites.filter((s) => s.state !== "checked").length;
-      if (left) tally.push(`${left} not run`);
+      if (left) parts.push(`${left} not run`);
       const when = check.interrupted ? `Started ${options.timeOf(check.startedAt)}; the app closed before it ended`
         : `${left ? "Stopped" : "Checked"} ${options.timeOf(check.endedAt!)}${check.full ? "" : " (some sites)"}`;
-      summary.textContent = [when, ...tally].join(" · ");
+      summary.textContent = tally([when, ...parts]);
     } else {
       pill.hidden = !view.due;
       pill.className = "pill health-state needs-user";
