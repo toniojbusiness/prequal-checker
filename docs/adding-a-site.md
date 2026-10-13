@@ -237,8 +237,10 @@ keeps the global handling.
   instead (Alaska), the site question types the email when the username doesn't fit.
 - A username the site refuses (taken, or not its length or characters) goes to the user with
   what the site says beside the box: when the box is flagged invalid as it is filled, or when the
-  create button is clicked and the site stays on the form. What the user fills there during the
-  hand-off is kept: a box that wouldn't take the profile's answer is never typed over again.
+  create button is clicked and the site stays on the form. Where the site suggests usernames in
+  its place (edX's "Suggested: ..." buttons), the run takes the first one instead, and sends the
+  form again. What the user fills there during the hand-off is kept: a box that wouldn't take the
+  profile's answer is never typed over again.
 - A username asked after the account is created (Grailed's "Now add a username") is filled by a
   second `fillSteps` scoped to that step, only when the profile has one; without one, a site
   blocker on its box hands the step to the user.

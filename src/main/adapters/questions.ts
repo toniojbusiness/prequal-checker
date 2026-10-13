@@ -302,6 +302,12 @@ function addressSuggestionRanking(street: string, city: string, state: string, z
   return [best, ranked(anywhere, true), ranked(right, false), ranked(anywhere, false), anotherTown, alone];
 }
 
+/** The street, typed alone: the site's lookup supplies city, state and ZIP (addressSuggestionRanking). */
+function streetAnswer(p: Profile): Answer {
+  const street = p.addressLine1.split(",")[0]!.trim();
+  return text(street, addressSuggestionRanking(street, p.city, p.state, p.zip));
+}
+
 /** The United States as a country list names it. Not "US Minor Outlying Islands" or "U.S. Virgin Islands". */
 // MGM's list reads "United States of America (the)".
 const US_COUNTRY = /^(the )?(united states( of america)?|usa?|u\.s\.(a\.)?)( \((us|usa|the)\))?( \+1)?$/i;
@@ -634,7 +640,9 @@ export const QUESTIONS: Question[] = [
     // list (Puma's "Add me to the PUMA mailing list"), which is marketing.
     ask: [/\bmailing\b(?! list)/, /billing address/, /different address/],
     controls: ANY,
-    answer: () => ({ kind: "leave" }),
+    // Except a street box the site requires that names itself the mailing address (Credit One's
+    // "Mailing Address*", its one address box): the home street.
+    answer: (p, f) => (f.control === "text" && f.required && /^mailing (street )?address( line)?( 1| one)?\b/.test(f.label.toLowerCase()) ? streetAnswer(p) : { kind: "leave" }),
   },
   // Permission to pull a credit report is the user's own to give, like submitting: left to them.
   {
@@ -998,11 +1006,7 @@ export const QUESTIONS: Question[] = [
     id: "addressLine1",
     ask: [/street/, /address.?line.?1/, /address-line1/, /address1/, /(residential|home|physical|current|primary|permanent) address/, /^address\b/],
     controls: TEXT,
-    answer: (p) => {
-      // Only the street is typed; the site's lookup supplies city, state and ZIP.
-      const street = p.addressLine1.split(",")[0]!.trim();
-      return text(street, addressSuggestionRanking(street, p.city, p.state, p.zip));
-    },
+    answer: (p) => streetAnswer(p),
   },
   // One box for both, e.g. Synchrony's "City & State": must come before "city".
   {

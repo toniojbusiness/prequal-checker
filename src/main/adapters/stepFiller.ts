@@ -454,7 +454,11 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
     // A box that takes no typing can be drawn out of sight (react-select's, a pixel wide, shifted off
     // to the left): the control around it is what a person clicks.
     const opener = () => { for (let b = el.parentElement, i = 0; b && i < 4; b = b.parentElement, i++) { const br = b.getBoundingClientRect(); if (br.width >= 20 && br.height >= 16) return b; } return el; };
-    const clickEl = toggle && (r.width < 8 || r.height < 8 || !shown(el)) && shown(label) ? label : pickOnly(el) ? opener() : el;
+    // A box can have several labels, one only for screen readers (Trupanion's "Are they a dog or
+    // cat?" beside its "Dog" card): the largest one showing is what a person clicks.
+    const area = l => { const lr = l.getBoundingClientRect(); return lr.width * lr.height; };
+    const card = toggle ? [...(el.labels ?? [])].filter(shown).sort((a, b) => area(b) - area(a))[0] || label : label;
+    const clickEl = toggle && (r.width < 8 || r.height < 8 || !shown(el)) && shown(card) ? card : pickOnly(el) ? opener() : el;
     const rowBox = el.hasAttribute("aria-pressed") && !el.closest("[role=radiogroup]") ? pressedRow(el) : null;
     const groupEl = el.closest("[role=radiogroup]") || rowBox;
     const slider = !isNative(el) && el.getAttribute("role") === "slider";

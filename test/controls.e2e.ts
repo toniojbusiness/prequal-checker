@@ -430,19 +430,19 @@ app.whenReady().then(async () => {
     assert.deepEqual(reasons, []);
   });
 
-  await check("answers pet type and sex radios whose labels hold the question and 'Select Dog as your pet type' (Trupanion)", async () => {
+  await check("answers pet type and sex radios drawn as cards, a hidden label beside each card (Trupanion)", async () => {
     await open(`<form id="f" action="javascript:void(0)">
-      <style>.toggle input { position: absolute; opacity: 0; width: 1px; height: 1px } .toggle label { display: inline-block; min-width: 80px; height: 40px; border: 1px solid } .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0) }</style>
+      <style>.toggle input { display: none } .card { display: inline-block; min-width: 80px; height: 40px; border: 1px solid } .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0) }</style>
       <label for="pn">What's your pet's name?</label><input id="pn" name="QuotePetName" aria-label="Enter your pet's name" required>
-      <div class="toggle"><input type="radio" id="pt1" name="QuotePetType" value="1" required><label for="pt1">Are they a dog or cat? <span class="sr">Select Dog as your pet type</span><img alt=""></label>
-        <input type="radio" id="pt2" name="QuotePetType" value="2"><label for="pt2">Cat <span class="sr">Select Cat as your pet type</span></label></div>
-      <span>and</span>
-      <div class="toggle"><input type="radio" id="g1" name="QuotePetGender" value="M" required><label for="g1">Your pet is: <span class="sr">Select Boy pet</span></label>
-        <input type="radio" id="g2" name="QuotePetGender" value="F"><label for="g2">Girl <span class="sr">Select Girl pet</span></label></div>
+      <div class="toggle"><label class="sr-only" for="pt1">Are they a dog or cat?</label><input type="radio" id="pt1" name="QuotePetType" value="" aria-label="Select Dog as your pet type" required>
+        <label for="pt1" class="card"><img width="20" height="25" alt="dog-img" aria-hidden="true"></label></div>
+      <div class="toggle"><input type="radio" id="pt2" name="QuotePetType" value="" aria-label="Select Cat as your pet type"><label for="pt2" class="card"><img width="20" height="25" alt="cat-img" aria-hidden="true"></label></div>
+      <div class="toggle"><label class="sr-only" for="g1">Your pet is:</label><input type="radio" id="g1" name="QuotePetGender" value="" aria-label="Select Boy pet" required><label for="g1" class="card">Boy</label></div>
+      <div class="toggle"><input type="radio" id="g2" name="QuotePetGender" value="" aria-label="Select Girl pet"><label for="g2" class="card">Girl</label></div>
       <button type="submit">Continue</button>
-    </form><script>window.sent = null; f.addEventListener("submit", () => { window.sent = Object.fromEntries(new FormData(f)); document.body.innerHTML = "<p>Thanks</p>"; });</script>`);
+    </form><script>window.sent = null; f.addEventListener("submit", () => { window.sent = { name: pn.value, type: pt1.checked ? "dog" : pt2.checked ? "cat" : "", sex: g1.checked ? "boy" : g2.checked ? "girl" : "" }; document.body.innerHTML = "<p>Thanks</p>"; });</script>`);
     assert.equal(await fillSteps({ ...ctx, profile: pet }, { ...QUOTE, maxSteps: 2 }), "unrecognized-page", logs.join("\n"));
-    assert.deepEqual(await cdp.evaluate("window.sent"), { QuotePetName: "Rex", QuotePetType: "1", QuotePetGender: "M" });
+    assert.deepEqual(await cdp.evaluate("window.sent"), { name: "Rex", type: "dog", sex: "boy" });
     assert.deepEqual(reasons, []);
   });
 

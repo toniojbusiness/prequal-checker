@@ -939,3 +939,11 @@ test("a question asked of the pet by its name reads as asked of the pet (ASPCA's
   assert.equal(plan(field("radio", "Male", "Gender Male Female | petdata.sex"), p).question, "petSex");
   assert.equal(redactor(p)("What breed is Max? Maximum 3 words, MAX's toy"), "What breed is <petName>? Maximum 3 words, <petName>'s toy");
 });
+
+test("a street box the site requires that names itself the mailing address gets the home street (Credit One); others are left", () => {
+  const required = { ...field("text", "Mailing Address* Mailing Address"), required: true };
+  const street = plan(required, testProfile).answer;
+  assert.ok(street?.kind === "text" && street.text === "1 Main St" && street.pick?.length);
+  assert.deepEqual(plan(field("text", "Mailing address"), testProfile).answer, { kind: "leave" });
+  assert.deepEqual(plan({ ...field("checkbox", "My mailing address is different"), required: true }, testProfile).answer, { kind: "leave" });
+});
