@@ -248,6 +248,13 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
   const shown = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
   const byIds = (el, ids) => (ids || "").split(/\\s+/).filter(Boolean).map(id => textOf(byId(el, id))).join(" ");
   const tag = el => (el.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10));
+  // A copy a page made of a tagged element carries its tag (typeahead.js clones the breed box as
+  // its hint once Pets Best's pet type is picked): every element sharing a tag is tagged anew.
+  const tagged = new Map();
+  for (const el of deepAll("[data-pq-id]")) {
+    const twin = tagged.get(el.dataset.pqId);
+    if (twin) { delete twin.dataset.pqId; delete el.dataset.pqId; } else tagged.set(el.dataset.pqId, el);
+  }
   const isNative = el => el.matches("input, select, textarea");
   // Continental Finance's React forms point a label's "for" at the box's name, the box having
   // no id: a label naming no element by id names the box with that name. Not radios or
@@ -2067,7 +2074,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       // Delta's contact step draws all its boxes anew as its country or state is picked: every
       // box after one would be waited for in vain, and lose its one more try. The step is read
       // again first, and its boxes answered as they are now.
-      if (redraws < 8 && !(await ctx.cdp.evaluate<boolean>(`!!${query(sel(field.pqId))}`))) {
+      // So has a box whose tag a copy of it now carries too (see SCAN): read again, it is tagged anew.
+      if (redraws < 8 && !(await ctx.cdp.evaluate<boolean>(`(() => { ${DEEP} return deepAll(${JSON.stringify(sel(field.pqId))}).length === 1; })()`))) {
         redrawn = true;
         break;
       }

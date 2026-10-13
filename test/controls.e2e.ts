@@ -397,6 +397,17 @@ app.whenReady().then(async () => {
     <script>
       const BREEDS = ${JSON.stringify(breeds)};
       const MIXED = ["Mixed Breed (Less than 10 lbs)", "Mixed Breed (10 - 20 lbs)", "Mixed Breed (20 - 55 lbs)", "Mixed Breed (56 - 90 lbs)", "Mixed Breed (90 lbs +)", "Designer / Hybrid"];
+      // Picking the pet type starts the lookup, which copies the box as its hint, attributes and all.
+      const start = () => {
+        if (document.querySelector(".tt-hint")) return;
+        const hint = breed.cloneNode();
+        for (const a of ["id", "name", "required", "placeholder"]) hint.removeAttribute(a);
+        hint.readOnly = true; hint.tabIndex = -1; hint.className = "tt-hint";
+        hint.style.cssText = "position:absolute;background:transparent;color:#ccc";
+        breed.before(hint);
+        breed.style.position = "relative";
+      };
+      t1.addEventListener("change", start); t2.addEventListener("change", start);
       breed.addEventListener("input", () => {
         breedId.value = "0";
         menu.innerHTML = "";
