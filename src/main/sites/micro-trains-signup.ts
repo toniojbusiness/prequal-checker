@@ -14,7 +14,7 @@ const QUESTIONS: SiteQuestion[] = [
 /**
  * Micro-Trains Line (N and Z scale model trains), on OpenCart: first and last name, email,
  * telephone, the password twice, a newsletter Yes or No, and "I have read and agree to the
- * Privacy Policy", ticked; "Continue" makes the account.
+ * Privacy Policy", ticked; "Continue" makes the account and opens "Your Account Has Been Created!".
  */
 export default {
   kind: "signup",
@@ -26,6 +26,6 @@ export default {
   async fill(ctx) {
     await ctx.cdp.waitFor("input#input-confirm", 30_000);
     // One page: its only button, "Continue", makes the account.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, questions: QUESTIONS, form: "form:has(input#input-confirm)", maxSteps: 2 });
+    return fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, questions: QUESTIONS, madeText: /\byour account has been created\b/i, form: "form:has(input#input-confirm)", maxSteps: 2 });
   },
 } satisfies SignupAdapter;
