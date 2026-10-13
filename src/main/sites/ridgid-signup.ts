@@ -4,7 +4,7 @@ import type { SignupAdapter } from "../adapters/types";
 
 /** Its required mailing-list question (a Yes or No pair) is answered No; its optional occupation is left unpicked. */
 const QUESTIONS: SiteQuestion[] = [
-  { id: "marketingChoice", ask: [/\bmailinglistoptin\b/, /\bfirst access to the latest products\b/, /\bdon.t want to receive ongoing information\b/], controls: ["radio"], answer: () => choice(/^no\b/i) },
+  { id: "marketingChoice", ask: [/\bsubscribe to the ridgid pipeline\b/, /\bmailinglistoptin\b/, /\bfirst access to the latest products\b/, /\bdon.t want to receive ongoing information\b/], controls: ["radio"], answer: () => choice(/^no\b/i) },
   { id: "occupation", ask: [/^occupation\b/], controls: ["select"], answer: () => leave() },
 ];
 
