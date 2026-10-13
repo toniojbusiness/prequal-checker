@@ -18,8 +18,8 @@ function withTemp(body: (temp: string) => void): void {
 /** A run folder as a run leaves it: browser storage, a profile copy and page shapes. */
 function filled(temp: string): string {
   const dir = makeRunFolder(temp, "prequal-isolated-");
-  for (const sub of ["Partitions/persist:abc/Cache", "profiles/p1", "page-shapes/chase/1"]) mkdirSync(path.join(dir, sub), { recursive: true });
-  writeFileSync(path.join(dir, "Partitions/persist:abc/Cache/data"), "x".repeat(1000));
+  for (const sub of ["Partitions/abc/Cache", "profiles/p1", "page-shapes/chase/1"]) mkdirSync(path.join(dir, sub), { recursive: true });
+  writeFileSync(path.join(dir, "Partitions/abc/Cache/data"), "x".repeat(1000));
   writeFileSync(path.join(dir, "profiles.bin"), "secret");
   writeFileSync(path.join(dir, "page-shapes/chase/1/page-1.json"), "{}");
   return dir;

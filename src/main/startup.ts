@@ -1,4 +1,5 @@
 import { app } from "electron";
+import { parentWatch } from "./parent";
 
 /**
  * Until the app has started, an error ends it with a message and exit code 1. Electron would
@@ -16,15 +17,15 @@ process.on("uncaughtException", fail);
 process.on("unhandledRejection", fail);
 
 /**
- * Ends the app once the process that started it is gone, which hands it to launchd. A script or
- * wrapper that stops a run kills the process it started, often a launcher (`npx electron`,
+ * Ends the app once the process that started it is gone (parent.ts). A script or wrapper that
+ * stops a run kills the process it started, often a launcher (`npx electron`,
  * node_modules/.bin/electron) rather than the app, which then kept running with its helpers: to
- * its time limit, or for good outside a test run. Not for an app that launchd started itself.
+ * its time limit, or for good outside a test run.
  */
-const parent = process.ppid;
-if (parent !== 1) {
+const parentGone = parentWatch(process.platform, process.ppid, app.isPackaged);
+if (parentGone) {
   setInterval(() => {
-    if (process.ppid === parent) return;
+    if (!parentGone()) return;
     console.error("Prequal Checker stopped: the process that started it has exited");
     app.exit(1);
   }, 1000).unref();

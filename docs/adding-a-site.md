@@ -495,6 +495,8 @@ userData folder.
 `scripts/check-sites.mjs` runs in `node build.mjs` and fails the build, naming the file, when:
 
 - the file name isn't kebab-case, or isn't the adapter's id,
+- the file name is one Windows keeps for a device (`con`, `prn`, `aux`, `nul`, `com1`, `lpt1` and
+  the like), which no Windows checkout could have,
 - two sites share an id,
 - a sign-up's id doesn't end in `-signup`,
 - the start URL isn't https, or its host is outside `allowedDomains`, or `allowedDomains` is empty,

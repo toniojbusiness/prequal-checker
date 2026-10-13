@@ -14,8 +14,9 @@ const root = path.resolve(__dirname, "..");
 
 keepInBackground();
 
-/** The pid of the app in front, which has the keyboard (macOS). */
-function frontPid(): number {
+/** The pid of the app in front, which has the keyboard, on macOS; elsewhere null, with nothing to ask. */
+function frontPid(): number | null {
+  if (process.platform !== "darwin") return null;
   const front = execFileSync("lsappinfo", ["front"], { encoding: "utf8" }).trim();
   const info = execFileSync("lsappinfo", ["info", "-only", "pid", front], { encoding: "utf8" });
   return Number(/"pid"=(\d+)/.exec(info)?.[1]);
@@ -48,7 +49,7 @@ app.on("window-all-closed", () => {});
 app.whenReady().then(async () => {
   await check("has no Dock icon and is not the app in front", async () => {
     await sleep(200);
-    assert.equal(app.dock?.isVisible(), false);
+    if (process.platform === "darwin") assert.equal(app.dock?.isVisible(), false);
     assert.notEqual(frontPid(), process.pid);
   });
 
@@ -110,7 +111,7 @@ app.whenReady().then(async () => {
       const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
       let ended: number | null | undefined;
       void exited.then((code) => (ended = code));
-      const fronts = new Set<number>();
+      const fronts = new Set<number | null>();
       for (let waited = 0; ended === undefined; waited += 100) {
         if (waited > 120_000) {
           child.kill();

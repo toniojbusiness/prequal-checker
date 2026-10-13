@@ -348,11 +348,24 @@ export function deleteProfile(id: string): void {
 }
 
 /**
+ * Chromium's file in userData that, on Windows, holds the key safeStorage encrypts with (its
+ * `os_crypt` entry, the key wrapped by DPAPI for this Windows user). macOS keeps it in the Keychain.
+ */
+const LOCAL_STATE = "Local State";
+
+/**
  * For --isolated: copies the profiles in `from` to the new userData `to` as encrypted files, the
  * list and each profile itself, without their Gmail tokens, ledgers or histories. An older
- * version's one profile is copied as it is, and migrated there once the app is ready.
+ * version's one profile is copied as it is, and migrated there once the app is ready. On Windows
+ * the key they are encrypted with goes too, alone, as `to` would otherwise get a new one, which
+ * can't read them.
  */
-export function copyProfiles(from: string, to: string): void {
+export function copyProfiles(from: string, to: string, platform = process.platform): void {
+  const localState = path.join(from, LOCAL_STATE);
+  if (platform === "win32" && existsSync(localState)) {
+    const key = (JSON.parse(readFileSync(localState, "utf8")) as { os_crypt?: unknown }).os_crypt;
+    if (key) writeFileSync(path.join(to, LOCAL_STATE), JSON.stringify({ os_crypt: key }), { mode: 0o600 });
+  }
   if (!existsSync(path.join(from, INDEX))) {
     if (existsSync(path.join(from, "profile.bin"))) copyFileSync(path.join(from, "profile.bin"), path.join(to, "profile.bin"));
     return;

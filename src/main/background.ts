@@ -25,8 +25,8 @@ export const background = inBackground(process.argv, process.env);
  * Keeps the app out of the way from its start: on macOS an accessory app, which never activates
  * and has no Dock icon or Cmd-Tab entry. Called before ready.
  */
-export function keepInBackground(): void {
-  if (process.platform !== "darwin") return;
+export function keepInBackground(platform = process.platform): void {
+  if (platform !== "darwin") return;
   app.setActivationPolicy("accessory");
   void app.whenReady().then(() => app.dock?.hide());
 }
@@ -34,12 +34,24 @@ export function keepInBackground(): void {
 /**
  * Shows `window` for a background launch: on screen to the window server, so the pages in its views
  * paint and run their animation frames, and capturePage works (a window never shown leaves a
- * WebContentsView in it unpainted), but fully transparent, click-through, out of Mission Control,
- * and shown without being focused.
+ * WebContentsView in it unpainted), but fully transparent, click-through, shown without being
+ * focused, and out of Mission Control on macOS and the taskbar on Windows.
  */
-export function showInBackground(window: BrowserWindow): void {
+export function showInBackground(window: BrowserWindow, platform = process.platform): void {
   window.setOpacity(0);
   window.setIgnoreMouseEvents(true);
-  if (process.platform === "darwin") window.setHiddenInMissionControl(true);
+  if (platform === "darwin") window.setHiddenInMissionControl(true);
+  else window.setSkipTaskbar(true);
   window.showInactive();
+}
+
+/**
+ * The Chromium switches every launch needs, set before ready. On Windows, Chromium's occlusion
+ * tracking treats a window other windows cover as hidden and can stop painting it, and with it
+ * its pages' animation frames and capturePage, whatever backgroundThrottling says: a run in the
+ * site panel would stall while the user works in front of it, and a background launch's
+ * transparent window, under everything, would not paint at all.
+ */
+export function chromiumSwitches(platform = process.platform): Array<[name: string, value: string]> {
+  return platform === "win32" ? [["disable-features", "CalculateNativeWinOcclusion"]] : [];
 }

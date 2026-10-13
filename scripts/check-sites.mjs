@@ -11,8 +11,7 @@
 // Run by build.mjs after scripts/sites.mjs, or directly: `node scripts/check-sites.mjs`.
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { fail, GENERATED, loadTs, ROOT, SITES_DIR, writeSites } from "./sites.mjs";
+import { fail, GENERATED, isMain, loadTs, ROOT, SITES_DIR, writeSites } from "./sites.mjs";
 
 /** The registry's site files with their adapters and families, the app's own URL rule and its platforms. */
 export function loadSites() {
@@ -95,7 +94,7 @@ export async function checkSites() {
   if (problems.length) fail(problems);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   writeSites();
   await checkSites();
 }

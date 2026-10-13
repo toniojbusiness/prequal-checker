@@ -14,6 +14,32 @@ interface Registry {
 const loaded = new Map<string, { stamp: string; registry: Registry }>();
 
 /**
+ * Why `file`, a checkout's built registry (its real path), isn't to be loaded, or null when it may
+ * be: it must be in `home`, the user's home folder, and on macOS it and its folder must be this
+ * user's (`uid`) and writable by no one else. Windows has no owner or mode bits in a stat (uid 0,
+ * mode 0o666): there the user's own profile folder, which other users can't write to by default,
+ * is the check, its drive letter and names in any case.
+ */
+export function untrusted(
+  file: string,
+  home: string,
+  statOf: (at: string) => { uid: number; mode: number },
+  platform = process.platform,
+  uid = process.getuid?.(),
+): string | null {
+  const paths = platform === "win32" ? path.win32 : path.posix;
+  const inside = paths.relative(home, file);
+  if (!inside || inside === ".." || inside.startsWith(`..${paths.sep}`) || paths.isAbsolute(inside)) return `${file} is outside the home folder`;
+  if (platform === "win32") return null;
+  for (const at of [file, paths.dirname(file)]) {
+    const stat = statOf(at);
+    if (stat.uid !== uid) return `${at} isn't this user's`;
+    if (stat.mode & 0o022) return `${at} can be written by other users`;
+  }
+  return null;
+}
+
+/**
  * Site `id` from the build of another checkout of this app (`checkout`, an absolute path): its
  * dist/sites.js, which its `node build.mjs` writes, holding every site of that checkout. For a spool
  * runner (spool.ts), which runs master's app, so that a builder's new site runs through it before it
@@ -24,15 +50,8 @@ const loaded = new Map<string, { stamp: string; registry: Registry }>();
 export function siteFrom(checkout: string, id: string): Adapter {
   if (!path.isAbsolute(checkout)) throw new Error(`The job's sites folder must be an absolute path, not "${checkout}"`);
   const file = realpathSync(path.join(checkout, "dist", "sites.js"));
-  const home = realpathSync(homedir());
-  if (!file.startsWith(`${home}${path.sep}`)) throw new Error(`${file} is outside the home folder`);
-  // Windows has no owner or mode bits in a stat (uid 0, mode 0o666): there the user's own profile
-  // folder, which other users can't write to by default, is the check.
-  for (const at of process.platform === "win32" ? [] : [file, path.dirname(file)]) {
-    const stat = statSync(at);
-    if (stat.uid !== process.getuid?.()) throw new Error(`${at} isn't this user's`);
-    if (stat.mode & 0o022) throw new Error(`${at} can be written by other users`);
-  }
+  const why = untrusted(file, realpathSync(homedir()), statSync);
+  if (why) throw new Error(why);
   const stat = statSync(file);
   const stamp = `${stat.size}:${stat.mtimeMs}`;
   let entry = loaded.get(file);

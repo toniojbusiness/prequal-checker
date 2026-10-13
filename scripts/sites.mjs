@@ -16,15 +16,19 @@ export const SITES_DIR = "src/main/sites";
 export const GENERATED = "src/main/sites.generated.ts";
 
 const KEBAB_CASE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+/** The names Windows keeps for its devices, whatever the extension: no file "aux.ts" can be checked out there. */
+const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/;
 
-/** The site file names (e.g. "capital-one.ts") in sorted order. Exits on a name that isn't kebab-case. */
+/** The site file names (e.g. "capital-one.ts") in sorted order. Exits on a name that isn't kebab-case, or that Windows can't have. */
 export function siteFileNames() {
   const entries = readdirSync(path.join(ROOT, SITES_DIR), { withFileTypes: true });
   const files = entries.filter((e) => e.isFile() && e.name.endsWith(".ts")).map((e) => e.name);
-  const bad = files.filter((f) => !KEBAB_CASE.test(f.slice(0, -".ts".length)));
-  if (bad.length) {
-    fail(bad.map((f) => `${SITES_DIR}/${f}: a site file name must be its adapter id in kebab-case, e.g. "home-depot-signup.ts"`));
-  }
+  const stem = (f) => f.slice(0, -".ts".length);
+  const bad = [
+    ...files.filter((f) => !KEBAB_CASE.test(stem(f))).map((f) => `${SITES_DIR}/${f}: a site file name must be its adapter id in kebab-case, e.g. "home-depot-signup.ts"`),
+    ...files.filter((f) => WINDOWS_DEVICE.test(stem(f))).map((f) => `${SITES_DIR}/${f}: Windows keeps the name "${stem(f)}" for a device, so the file can't be checked out there: give the site a longer id`),
+  ];
+  if (bad.length) fail(bad);
   return files.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
@@ -81,10 +85,20 @@ export async function loadTs(contents, sourcefile) {
   return module.exports;
 }
 
+/**
+ * Whether the script at `url` (its import.meta.url) is the one Node was started with. On Windows
+ * the same path can come in another case (a drive letter typed "c:"), which names the same file.
+ */
+export function isMain(url) {
+  if (!process.argv[1]) return false;
+  const [run, script] = [path.resolve(process.argv[1]), fileURLToPath(url)];
+  return process.platform === "win32" ? run.toLowerCase() === script.toLowerCase() : run === script;
+}
+
 export function fail(problems) {
   console.error(`${problems.length} problem${problems.length === 1 ? "" : "s"} with the site files:`);
   for (const p of problems) console.error(`  ${p}`);
   process.exit(1);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) writeSites();
+if (isMain(import.meta.url)) writeSites();

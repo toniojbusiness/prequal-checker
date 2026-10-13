@@ -6,7 +6,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statS
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
-import { background, keepInBackground, showInBackground } from "./background";
+import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, sitePlatform } from "./adapters";
 import { followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
@@ -254,7 +254,10 @@ const ERROR_LOG_BYTES = 1_000_000;
 /** Each site's last outcome, for the profile in use; test runs keep theirs apart. */
 const ledger = new SiteLedger(trial, profileDir, warnUser);
 
-/** What encrypts every profile's files. Never plaintext: on macOS a Keychain-held key backs it. */
+/**
+ * What encrypts every profile's files. Never plaintext: a key the OS keeps backs it, in the
+ * Keychain on macOS and with DPAPI on Windows, so the files open only for this user on this computer.
+ */
 const vault: Vault = {
   encrypt: (text) => {
     requireEncryption();
@@ -331,11 +334,13 @@ const requests = new RequestFilter({
 app.on("session-created", (created) => requests.watch(created));
 if (firstPartyOnly) console.log(`FIRST-PARTY-ONLY blocked hosts go to ${requests.logFile}`);
 
-// Windows shows an app's notifications only under its app id; unpackaged, the Electron binary's.
-if (process.platform === "win32") app.setAppUserModelId(process.execPath);
+// Windows shows an app's notifications only under its app id: the installed app's Start menu
+// shortcut's (package.json's build.appId), or unpackaged, the Electron binary's.
+if (process.platform === "win32") app.setAppUserModelId(app.isPackaged ? "com.prequal-checker.app" : process.execPath);
 
 // A launch by a script (background.ts) never comes in front of what the user is doing.
 if (background) keepInBackground();
+for (const [name, value] of chromiumSwitches()) app.commandLine.appendSwitch(name, value);
 
 // Each browser storage's HTTP cache is kept to this; Chromium's own limit let each profile's pass a
 // gigabyte, as hundreds of sites each fill it.
