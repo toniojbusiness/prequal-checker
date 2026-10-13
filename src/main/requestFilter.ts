@@ -85,6 +85,21 @@ export function readBlockedHosts(file: string): string[] {
   return [...new Set(hosts)];
 }
 
+/** The command-line modes `--first-party-only` goes with: page loads that never create an account. */
+const FIRST_PARTY_MODES = ["--explore", "--dump-site", "--test-run", "--test-yolo", "--health-check"];
+
+/**
+ * Why `--first-party-only` can't go with this command line, or null where it can: with one of
+ * FIRST_PARTY_MODES, or a `--yolo-spool` runner in `--test-mode` (the shared test spool's), never
+ * one that creates accounts.
+ */
+export function firstPartyOnlyRefusal(argv: readonly string[]): string | null {
+  if (!argv.includes("--first-party-only")) return null;
+  if (argv.includes("--yolo-spool")) return argv.includes("--test-mode") && !argv.includes("--create-accounts") ? null : "--first-party-only goes with a --yolo-spool runner only in --test-mode, never one that creates accounts";
+  if (FIRST_PARTY_MODES.some((flag) => argv.includes(flag))) return null;
+  return "--first-party-only is for --explore, --dump-site, --test-run, --test-yolo, --health-check and a --test-mode --yolo-spool";
+}
+
 /** Why a request was blocked. */
 export type BlockReason = "blocked-domains" | "third-party" | "redirect" | "popup";
 

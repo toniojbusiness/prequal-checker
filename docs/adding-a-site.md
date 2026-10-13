@@ -396,8 +396,8 @@ in the dump, so a field only they answer shows as going to the user.
 
 ### First-party-only loads
 
-`--first-party-only`, with `--explore`, `--dump-site`, `--test-run`, `--test-yolo` or
-`--health-check`, loads a site's pages from its own domains only (`src/main/requestFilter.ts`):
+`--first-party-only`, with `--explore`, `--dump-site`, `--test-run`, `--test-yolo`,
+`--health-check` or a `--test-mode` `--yolo-spool` runner (never one that creates accounts), loads a site's pages from its own domains only (`src/main/requestFilter.ts`):
 the registrable domain of each of its `allowedDomains` and their subdomains, plus a short list of
 CDNs and identity providers forms need (`INFRASTRUCTURE`). Every other request (ads, analytics,
 trackers) is blocked, a redirect off the site is stopped, and no popup opens. Each host blocked is

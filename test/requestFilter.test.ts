@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { firstParty, readBlockedHosts, registrableDomain, RequestFilter } from "../src/main/requestFilter";
+import { firstParty, firstPartyOnlyRefusal, readBlockedHosts, registrableDomain, RequestFilter } from "../src/main/requestFilter";
 
 test("reads a blocked-domains file's hosts, without comments, schemes, paths or wildcards", () => {
   const file = path.join(mkdtempSync(path.join(tmpdir(), "pq-blocked-")), "blocked-domains.txt");
@@ -45,4 +45,16 @@ test("blocks blocked-domains hosts in every run, and third-party ones only in a 
   // A page open on no site, or a service worker's request, loads as usual but for blocked-domains.
   assert.equal(strict.verdict("https://www.googletagmanager.com/gtm.js", "script", 8), null);
   assert.equal(strict.verdict("https://www.googletagmanager.com/gtm.js", "script"), null);
+});
+
+test("--first-party-only goes with test loads and a --test-mode spool runner, never one that creates accounts", () => {
+  const app = ["electron", "."];
+  assert.equal(firstPartyOnlyRefusal([...app, "--isolated", "--test-run", "x-signup"]), null, "without the flag there is nothing to refuse");
+  for (const mode of [["--test-run", "x-signup"], ["--test-yolo", "x-signup"], ["--explore", "x-signup"], ["--dump-site", "x-signup"], ["--health-check"]]) {
+    assert.equal(firstPartyOnlyRefusal([...app, "--isolated", "--first-party-only", ...mode]), null, mode.join(" "));
+  }
+  assert.equal(firstPartyOnlyRefusal([...app, "--yolo-spool", "/tmp/spool-test", "--parallel", "2", "--test-mode", "--isolated", "--first-party-only"]), null);
+  assert.match(firstPartyOnlyRefusal([...app, "--yolo-spool", "/tmp/spool", "--create-accounts", "--first-party-only"]) ?? "", /only in --test-mode/);
+  assert.match(firstPartyOnlyRefusal([...app, "--yolo-spool", "/tmp/spool", "--test-mode", "--create-accounts", "--first-party-only"]) ?? "", /only in --test-mode/);
+  assert.match(firstPartyOnlyRefusal([...app, "--yolo", "x-signup", "--create-accounts", "--first-party-only"]) ?? "", /is for --explore/);
 });

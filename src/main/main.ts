@@ -28,7 +28,7 @@ import { fixtureSites } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
 import { BLOCK_PAGE, NETWORK_BLOCKS } from "./walls";
 import { pageAddress, watchReplies } from "./siteReplies";
-import { readBlockedHosts, registrableDomain, RequestFilter } from "./requestFilter";
+import { firstPartyOnlyRefusal, readBlockedHosts, registrableDomain, RequestFilter } from "./requestFilter";
 import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 import { endRunFolder, makeRunFolder, sweepRunFolders } from "./isolated";
 import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesView, profileStore, renameProfile, switchProfile, withProfile, type Vault } from "./profiles";
@@ -238,17 +238,16 @@ sweepRunFolders(app.getPath("temp"));
 const blockedHosts = readBlockedHosts(option("--blocked-domains") ?? process.env.PQ_BLOCKED_DOMAINS ?? path.join(app.getPath("userData"), "blocked-domains.txt"));
 
 /**
- * `--first-party-only` (with --explore, --dump-site, --test-run, --test-yolo or --health-check):
- * a site's pages load from its own domains only, and the CDNs and identity providers forms need
- * (requestFilter.ts): no ad, analytics or tracking host, no redirect off the site, no popup. The
- * hosts blocked go to `--blocked-log <file>`, or blocked-hosts/ in userData.
+ * `--first-party-only` (with --explore, --dump-site, --test-run, --test-yolo, --health-check or a
+ * --test-mode --yolo-spool runner, see firstPartyOnlyRefusal): a site's pages load from its own
+ * domains only, and the CDNs and identity providers forms need (requestFilter.ts): no ad,
+ * analytics or tracking host, no redirect off the site, no popup. The hosts blocked go to
+ * `--blocked-log <file>`, or blocked-hosts/ in userData.
  */
 const firstPartyOnly = (() => {
-  if (!process.argv.includes("--first-party-only")) return false;
-  if (!["--explore", "--dump-site", "--test-run", "--test-yolo", "--health-check"].some((flag) => process.argv.includes(flag))) {
-    throw new Error("--first-party-only is for --explore, --dump-site, --test-run, --test-yolo and --health-check");
-  }
-  return true;
+  const refusal = firstPartyOnlyRefusal(process.argv);
+  if (refusal) throw new Error(refusal);
+  return process.argv.includes("--first-party-only");
 })();
 
 // Snapshot mode must never see or overwrite the real profile.
@@ -2291,7 +2290,9 @@ async function runSpool(dir: string): Promise<void> {
       return spoolJob.run({ say, evidence, screenshot: files.screenshot }, () => withProfile(entry.job.profile, async () => {
         const adapter = spoolAdapter(entry.job);
         const profile = await profileForRun();
-        const lane = hiddenLane({ partition: profilePartition(), parent: sidebar, width, height, allowed: isAllowedUrl });
+        // The lane tells the request filter which site it is open on, as a --yolo queue's lanes
+        // do: a --first-party-only test runner's loads then keep to that site's own domains.
+        const lane = hiddenLane({ partition: profilePartition(), parent: sidebar, width, height, allowed: isAllowedUrl, opened: (contents, site) => requests.open(contents, site) });
         try {
           return { ...(await runSite(adapter, profile, "park", undefined, lane)), evidence };
         } finally {
