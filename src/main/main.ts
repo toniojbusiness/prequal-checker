@@ -19,8 +19,9 @@ import { Cdp, DEEP, readPage } from "./cdp";
 import { explore, parseSteps, type ExplorePage } from "./explore";
 import { withSitePassword } from "./adapters/passwords";
 import { HOLDS_VALUE, redactor, siteSays } from "./adapters/redact";
-import { scanPage, type FillOutcome } from "./adapters/stepFiller";
-import { copyGmailClient, countMessagesFrom, gmailReader, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
+import { scanPage, waitForSettledPage, type FillOutcome } from "./adapters/stepFiller";
+import { clickButtonIfShown } from "./adapters/kit/popups";
+import { copyGmailClient, countMessagesFrom, gmailReader, newestUnsubscribeLink, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
 import { hiddenLane, type Lane } from "./lanes";
 import { isDone, isSkipped, lastRecordsIn, SiteLedger } from "./ledger";
 import { fixtureSites } from "./fixtureSites";
@@ -1695,6 +1696,66 @@ async function countEmails(since: string): Promise<void> {
   }
 }
 
+/** A page's words for an unsubscribe that went through. */
+const UNSUBSCRIBED = /\b(you('| ha)ve been (successfully )?(unsubscribed|removed)|you('re| are) (now )?unsubscribed|successfully unsubscribed|unsubscribed successfully|(has|have) been (unsubscribed|removed)|no longer receive|unsubscribe (was )?successful|preferences (have been )?(updated|saved))\b/i;
+/** The button an unsubscribe page asks to be clicked to confirm it. */
+const CONFIRM_UNSUBSCRIBE = /^(unsubscribe( me| from all( emails)?)?|confirm( unsubscribe)?|yes,? unsubscribe( me)?|opt out|submit)$/i;
+
+/**
+ * `--unsubscribe <domain> --since <ISO time>`: undoes a marketing subscription a run made, as the
+ * user would. Takes the unsubscribe link (List-Unsubscribe, else the body's) of the newest email
+ * from that sender since then, opens it in the hidden panel, clicks its confirm button if it asks,
+ * and says whether the page reads as unsubscribed. Where the page doesn't and the email offers
+ * RFC 8058's one-click unsubscribe, sends that too. No address, link or email text is printed.
+ * Returns whether it is unsubscribed.
+ */
+async function unsubscribe(domain: string, since: string): Promise<boolean> {
+  const at = Date.parse(since);
+  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domain)) throw new Error(`--unsubscribe takes the sender's domain, not "${domain}"`);
+  if (Number.isNaN(at)) throw new Error(`--unsubscribe needs --since <ISO time>, not "${since}"`);
+  const link = await newestUnsubscribeLink([domain], at);
+  if (!link) {
+    console.log(`UNSUBSCRIBE ${domain} no email from it since then has an unsubscribe link`);
+    return false;
+  }
+  const allowedDomains = [...new Set([domain, domainOf(link.href)])];
+  console.log(`UNSUBSCRIBE ${domain} link on ${domainOf(link.href)}${link.oneClick ? " (one-click offered)" : ""}`);
+  const profile = await loadProfile().catch(() => null);
+  const redactProfile = profile ? redactor(profile) : (s: string) => s;
+  currentAdapter = { allowedDomains };
+  site.setVisible(true);
+  const controller = new AbortController();
+  const limit = startTimeLimit(controller);
+  const cdp = new Cdp(site.webContents, controller.signal, (url) => isAllowedUrl({ allowedDomains }, url));
+  const says = () => cdp.evaluate<string>("document.body?.innerText ?? ''");
+  let done = false;
+  cdp.attach();
+  try {
+    await cdp.goto(link.href);
+    await waitForSettledPage(cdp, null, 10_000);
+    done = UNSUBSCRIBED.test(await says());
+    if (!done && (await clickButtonIfShown(cdp, CONFIRM_UNSUBSCRIBE, 5000))) {
+      console.log("UNSUBSCRIBE clicked the page's confirm button");
+      await waitForSettledPage(cdp, null, 10_000);
+      await cdp.sleep(2000);
+      done = UNSUBSCRIBED.test(await says());
+    }
+    console.log(`UNSUBSCRIBE page "${redactProfile(await cdp.evaluate<string>("document.title")).replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "<email>")}" ${done ? "says unsubscribed" : "doesn't say unsubscribed"}`);
+  } catch (err) {
+    console.log(`UNSUBSCRIBE page failed: ${redactProfile(err instanceof Error ? err.message : String(err)).replace(/https:\/\/\S+/g, "<link>")}`);
+  } finally {
+    cdp.detach();
+    limit.stop();
+  }
+  if (!done && link.oneClick) {
+    const res = await fetch(link.href, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "List-Unsubscribe=One-Click" }).catch(() => null);
+    console.log(`UNSUBSCRIBE one-click POST answered ${res ? res.status : "nothing"}`);
+    done = !!res && res.ok;
+  }
+  console.log(`UNSUBSCRIBE ${domain} ${done ? "done" : "not confirmed"}`);
+  return done;
+}
+
 /**
  * `--skip-site <id> --reason <words>`: leaves the site out for the profile in use (or `--profile`'s),
  * saying why in the user's words, so YOLO runs and Needs you pass it by and the list shows it as
@@ -2245,7 +2306,7 @@ async function runSpool(dir: string): Promise<void> {
 }
 
 /** Started for a command-line run rather than to be used: what goes wrong is printed, not shown in a dialog. */
-const commandLine = cliYoloIds !== undefined || healthIds !== undefined || testRun || spoolDir !== undefined || ["--snapshot", "--count-emails", "--explore", "--dump-site", "--skip-site", "--unskip-site"].some((flag) => process.argv.includes(flag));
+const commandLine = cliYoloIds !== undefined || healthIds !== undefined || testRun || spoolDir !== undefined || ["--snapshot", "--count-emails", "--unsubscribe", "--explore", "--dump-site", "--skip-site", "--unskip-site"].some((flag) => process.argv.includes(flag));
 
 /** Opens the saved profiles (profiles.ts), migrating an older version's one, or ends the app saying why it can't. */
 function openSavedProfiles(): boolean {
@@ -2328,6 +2389,16 @@ app.whenReady().then(async () => {
   if (process.argv.includes("--count-emails")) {
     await countEmails(option("--count-emails") ?? "");
     app.quit();
+    return;
+  }
+  if (process.argv.includes("--unsubscribe")) {
+    try {
+      if (await unsubscribe(option("--unsubscribe") ?? "", option("--since") ?? "")) app.quit();
+      else app.exit(1);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : err);
+      app.exit(1);
+    }
     return;
   }
   if (process.argv.includes("--skip-site") || process.argv.includes("--unskip-site")) {

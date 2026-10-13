@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import booking from "../src/main/sites/booking-signup";
 import eventbrite from "../src/main/sites/eventbrite-signup";
-import { emailKind, emailText, extractCode, extractLink, fromSender, htmlToText, messagesSearch, searchQuery, senderAddress, type EmailKind, type GmailMessage, type MessagePart } from "../src/main/gmail/extract";
+import { emailKind, emailText, extractCode, extractLink, fromSender, htmlToText, messagesSearch, searchQuery, senderAddress, unsubscribeLink, type EmailKind, type GmailMessage, type MessagePart } from "../src/main/gmail/extract";
 
 const b64url = (s: string) => Buffer.from(s, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
@@ -178,4 +178,17 @@ test("code: Eventbrite's code a few lines under the words that name it, digits o
   });
   assert.equal(code(email("482913"), pattern), "482913");
   assert.equal(code(email("4KQZBM"), pattern), "4KQZBM");
+});
+
+test("an unsubscribe link: the List-Unsubscribe header's https address first, with its one-click offer", () => {
+  const listed = message({ html: '<a href="https://shop.example.com/unsubscribe?u=1">Unsubscribe</a>' });
+  listed.payload!.headers!.push({ name: "List-Unsubscribe", value: "<mailto:leave@example.com>, <https://list.example.net/u/abc>" }, { name: "List-Unsubscribe-Post", value: "List-Unsubscribe=One-Click" });
+  assert.deepEqual(unsubscribeLink(listed), { href: "https://list.example.net/u/abc", oneClick: true });
+});
+
+test("an unsubscribe link without the header: the body's link that says so, else none", () => {
+  const html = '<a href="https://shop.example.com/deals">Shop deals</a> <a href="https://click.example.com/x?y=1&amp;z=2">Unsubscribe</a>';
+  assert.deepEqual(unsubscribeLink(message({ html })), { href: "https://click.example.com/x?y=1&z=2", oneClick: false });
+  assert.deepEqual(unsubscribeLink(message({ text: "Stop these: https://shop.example.com/email/unsubscribe/abc" })), { href: "https://shop.example.com/email/unsubscribe/abc", oneClick: false });
+  assert.equal(unsubscribeLink(message({ html: '<a href="https://shop.example.com/deals">Shop deals</a>', text: "Thanks!" })), null);
 });

@@ -183,6 +183,31 @@ export function extractLink(email: EmailText, domain: string, pattern?: RegExp):
   return looks?.href ?? null;
 }
 
+/** Where an email says to unsubscribe from its list: an https address, and whether it takes RFC 8058's one-click POST. */
+export interface UnsubscribeLink {
+  href: string;
+  oneClick: boolean;
+}
+
+/**
+ * Where an email says to unsubscribe, or null: the https address in its List-Unsubscribe header
+ * (RFC 2369: "<https://...>, <mailto:...>"), else the first https link in its body whose words or
+ * address say "unsubscribe" or "opt out". For undoing a sign-up's marketing subscription, as the
+ * user would with the email's own link.
+ */
+export function unsubscribeLink(message: GmailMessage): UnsubscribeLink | null {
+  const oneClick = /list-unsubscribe=one-click/i.test(header(message, "List-Unsubscribe-Post"));
+  const listed = [...header(message, "List-Unsubscribe").matchAll(/<\s*(https:\/\/[^>\s]+)\s*>/gi)].map((m) => m[1]!);
+  if (listed[0]) return { href: listed[0], oneClick };
+  const email = emailText(message);
+  for (const m of email.html.matchAll(/<a\b[^>]*?\bhref\s*=\s*("([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a\s*>/gi)) {
+    const href = unescapeHtml((m[2] ?? m[3] ?? "").trim());
+    if (href.startsWith("https://") && /unsubscribe|opt.?out/i.test(`${htmlToText(m[4] ?? "")} ${href}`)) return { href, oneClick: false };
+  }
+  const plain = email.text.match(/https:\/\/[^\s<>"')\]]*unsubscribe[^\s<>"')\]]*/i);
+  return plain ? { href: plain[0], oneClick: false } : null;
+}
+
 /** The address in a From header: "Costco <no-reply@costco.com>" is "no-reply@costco.com". */
 export function senderAddress(from: string): string {
   const angled = /<([^<>@\s]+@[^<>\s]+)>/.exec(from);

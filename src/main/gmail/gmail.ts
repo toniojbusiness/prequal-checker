@@ -8,7 +8,7 @@ import type { GmailStatus } from "../../shared/types";
 import { isAllowedUrl } from "../adapters";
 import type { Adapter, EmailReader } from "../adapters/types";
 import { profileDir, profileId, profileVault } from "../profiles";
-import { emailKind, emailText, extractCode, extractLink, fromSender, header, messagesSearch, type EmailKind, type GmailMessage } from "./extract";
+import { emailKind, emailText, extractCode, extractLink, fromSender, header, messagesSearch, unsubscribeLink, type EmailKind, type GmailMessage, type UnsubscribeLink } from "./extract";
 import { busyReply, pollUntil } from "./poll";
 
 /**
@@ -373,6 +373,25 @@ export async function countMessagesFrom(senders: readonly string[], since: numbe
     if (message.labelIds?.includes("SPAM")) spam++;
   }
   return { count: list.messages?.length ?? 0, kinds, spam };
+}
+
+/**
+ * The unsubscribe link (unsubscribeLink) of the newest message from any of `senders` received since
+ * `since` (ms), spam included, or null when none has one. Nothing else of any message is kept.
+ */
+export async function newestUnsubscribeLink(senders: readonly string[], since: number): Promise<UnsubscribeLink | null> {
+  const list = await gmail<{ messages?: Array<{ id: string }> }>(messagesSearch(senders, since, 10));
+  const messages: GmailMessage[] = [];
+  for (const { id } of list.messages ?? []) {
+    const message = await gmail<GmailMessage>(`/messages/${encodeURIComponent(id)}?format=full`);
+    if (Number(message.internalDate) >= since && fromSender(header(message, "From"), senders)) messages.push(message);
+  }
+  messages.sort((a, b) => Number(b.internalDate) - Number(a.internalDate));
+  for (const message of messages) {
+    const link = unsubscribeLink(message);
+    if (link) return link;
+  }
+  return null;
 }
 
 /** The sidebar's Gmail settings, from its own page only (`fromSidebar`); status changes are pushed to it. */
