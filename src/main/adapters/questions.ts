@@ -906,7 +906,7 @@ export const QUESTIONS: Question[] = [
   // Nor "Username or phone number", which a sign-in box asks.
   {
     id: "username",
-    ask: [/^((create|choose|pick|enter|select|set up|make) )?((a|an|your) )?(new )?(user ?name|user ?id|screen ?name)\b(?! *(or|\/|&)\b)/],
+    ask: [/^((create|choose|pick|enter|select|set up|make) )?((a|an|your) )?(new |public )?(user ?name|user ?id|screen ?name)\b(?! *(or|\/|&)\b)/],
     controls: TEXT,
     // A box that takes only an email address wants the email.
     answer: (p, f) => (f.inputType === "email" ? text(p.email) : p.username ? text(p.username) : null),

@@ -514,6 +514,73 @@ app.whenReady().then(async () => {
     assert.deepEqual(reasons, []);
   });
 
+  const parking = { ...ctx, allowSubmit: true, handOff: async (reason: string) => { reasons.push(reason); throw new Error("parked"); } };
+
+  await check("a create click that stays on its form with an error drawn into a label is no send: the site's words go to the user (MOD Pizza)", async () => {
+    await open(`<h1>Create an account</h1><form id="f" action="javascript:void(0)">
+      <label for="em">Email address</label><input id="em" name="email" type="email" required>
+      <label for="pw">Create a password</label><input id="pw" name="password" type="password" required>
+      <label for="loc" id="locLabel">Favorite location</label><select id="loc" name="location"><option value="">Choose one</option><option>Downtown</option><option>Uptown</option></select>
+      <button id="create">Create Account</button>
+    </form><script>window.created = 0; f.addEventListener("submit", () => {
+      if (!loc.value) { locLabel.innerHTML = 'Favorite location <span class="err">Required</span>'; return; }
+      window.created++; document.body.innerHTML = "<p>Welcome!</p>";
+    });</script>`);
+    assert.equal(await fillSteps(parking, SIGNUP).catch((err: Error) => err.message), "parked", logs.join("\n"));
+    assert.equal(await cdp.evaluate("window.created"), 0);
+    assert.match(reasons[0] ?? "", /^The site hasn't created the account yet\. For "Favorite location" it says: Required\./);
+  });
+
+  await check("a create click that draws the form anew with a box the profile answers fills it and sends again", async () => {
+    await open(`<h1>Create an account</h1><form id="f" action="javascript:void(0)">
+      <label for="em">Email address</label><input id="em" name="email" type="email" required>
+      <label for="pw">Create a password</label><input id="pw" name="password" type="password" required>
+      <div id="more"></div>
+      <button id="create">Create Account</button>
+    </form><script>window.created = 0; f.addEventListener("submit", () => {
+      const phone = document.getElementById("ph");
+      if (!phone) { more.innerHTML = '<label for="ph">Mobile phone (required)</label><input id="ph" name="phone" type="tel">'; return; }
+      if (!phone.value) return;
+      window.created++; document.body.innerHTML = "<p>Welcome!</p>";
+    });</script>`);
+    assert.equal(await fillSteps(parking, SIGNUP), "submitted", logs.join("\n"));
+    assert.equal(await cdp.evaluate("window.created"), 1);
+    assert.ok(logs.some((l) => /the site turned "Create Account" down and drew its form anew, so it is filled again$/.test(l)), logs.join("\n"));
+  });
+
+  await check("a create turned down with \"A customer with the same email address already exists\" is an existing account (D&B Supply)", async () => {
+    await open(`<h1>Create an account</h1><form id="f" action="javascript:void(0)">
+      <label for="em" id="emLabel">Email address</label><input id="em" name="email" type="email" required>
+      <label for="pw">Create a password</label><input id="pw" name="password" type="password" required>
+      <button id="create">Create Account</button>
+    </form><script>f.addEventListener("submit", () => { emLabel.innerHTML = "Email address <span>A customer with the same email address already exists in an associated website.</span>"; });</script>`);
+    assert.equal(await fillSteps(parking, SIGNUP), "existing-account", logs.join("\n"));
+  });
+
+  await check("a username the site turns down for one it suggests takes the first suggestion and sends again, the password left as it is (edX)", async () => {
+    await open(`<h1>Create an account</h1><form id="f" action="javascript:void(0)">
+      <label for="em">Email</label><input id="em" name="email" type="email" required>
+      <label for="un">Public username</label><input id="un" name="username" required aria-describedby="unErr">
+      <div id="unBox"><div id="unErr" class="error"></div><div id="sugg"></div></div>
+      <label for="pw">Password</label><input id="pw" name="password" type="password" required>
+      <button id="create">Create an account for free</button>
+    </form><script>window.created = null; f.addEventListener("submit", () => {
+      if (un.value !== "zq_2026") {
+        un.setAttribute("aria-invalid", "true");
+        unErr.textContent = "Username must be between 2 and 30 characters.";
+        sugg.innerHTML = 'Suggested: <button type="button" class="suggestion">zq_2026</button> <button type="button" class="suggestion">zq_77</button>';
+        sugg.querySelectorAll("button").forEach(b => b.addEventListener("click", () => { un.value = b.textContent; un.removeAttribute("aria-invalid"); unErr.textContent = ""; sugg.innerHTML = ""; }));
+        return;
+      }
+      window.created = { username: un.value, password: pw.value }; document.body.innerHTML = "<p>Welcome!</p>";
+    });</script>`);
+    const named = { ...parking, profile: { ...profile, username: "zelinda-quarrington-the-first-of-her-name", accountPasswordNoSpecial: "correcthorse1" } };
+    assert.equal(await fillSteps(named, { ...SIGNUP, submit: /^create an account for free$/i }), "submitted", logs.join("\n"));
+    assert.deepEqual(await cdp.evaluate("window.created"), { username: "zq_2026", password: "correct horse battery" });
+    assert.ok(!logs.some((l) => /so trying/.test(l)), logs.join("\n"));
+    assert.ok(!logs.join(" ").includes("zq_2026"), logs.join("\n"));
+  });
+
   win.destroy();
   app.exit(results.some(([, error]) => error) ? 1 : 0);
 });

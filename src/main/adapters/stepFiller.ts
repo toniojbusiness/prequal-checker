@@ -146,10 +146,11 @@ const EXISTING_ACCOUNT = /\bsign in to your account\b|\bwelcome back\b|\bchoose 
  * associated with an existing account.", Universal's reply: "An account with that user id already exists",
  * Dell: "The email address you have entered is already registered with Dell.", Black Bear Diner: "The email has already been taken.",
  * Papa Murphy's: "There's already an account associated with this email address or phone number.", Furniture Row: "A user
- * already exists with the given Username and Email.", Parking Access: "Email address already exists."). Never the "Already have an account?" link
+ * already exists with the given Username and Email.", Parking Access: "Email address already exists.", D&B Supply: "A customer with the same email
+ * address already exists", Xponential's studios: "Email is already associated with this studio"). Never the "Already have an account?" link
  * of a create form, nor the "Sign in to your account" one some show beside it.
  */
-const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) (e-?mail( address)?|user ?id|username) )?already exists\b|\be-?mail( address)?( you( have)? entered)? (is )?already (registered|in use|taken)\b|\bthat e-?mail( address)? is already in use\b|\balready (been )?registered with (another|an) account\b|\bfound an online account with this e-?mail\b|\balready associated with (another|an) (online )?account\b|\bassociated with an existing account\b|\ba user with this (\w+ )?e-?mail( address)? already exists\b|\be-?mail( address)? has already been (taken|registered|used)\b|\balready an account associated with (this|that|your) e-?mail\b|\b(a )?user already exists with (this|that|the|the given) (username (and|or) )?e-?mail\b|\be-?mail( address)? already exists\b/i;
+const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) (e-?mail( address)?|user ?id|username) )?already exists\b|\be-?mail( address)?( you( have)? entered)? (is )?already (registered|in use|taken)\b|\bthat e-?mail( address)? is already in use\b|\balready (been )?registered with (another|an) account\b|\bfound an online account with this e-?mail\b|\balready associated with (another|an) (online )?account\b|\bassociated with an existing account\b|\ba user with this (\w+ )?e-?mail( address)? already exists\b|\be-?mail( address)? has already been (taken|registered|used)\b|\balready an account associated with (this|that|your) e-?mail\b|\b(a )?user already exists with (this|that|the|the given) (username (and|or) )?e-?mail\b|\be-?mail( address)? already exists\b|\b(customer|user|member|account) with (the same|this|that) e-?mail( address)? already exists\b|\balready associated with this (studio|location|club|gym|store)\b/i;
 
 /**
  * Sign-ups only: a message the site newly shows once its create button is clicked that says the
@@ -1807,6 +1808,66 @@ const SITE_MESSAGE = (selector: string) => `(() => {
   return text || (invalid ? named("aria-describedby").map(said).filter(Boolean).join(" ") : "");
 })()`;
 
+/**
+ * Page-side: the first username a site suggests beside the box `selector` once it refuses one
+ * (edX's "Suggested: jdoe12 jdoe_7 ..." buttons): a button or link of one word in the nearest box
+ * around it, up to four levels up, whose words say "suggested" or "suggestions". Tagged for
+ * clicking, or null.
+ */
+const SUGGESTED_USERNAME = (selector: string) => `(() => {
+  ${DEEP}
+  const el = deepOne(${JSON.stringify(selector)});
+  for (let box = el?.parentElement, i = 0; box && i < 4; box = box.parentElement, i++) {
+    if (!/\\bsuggest(ed|ions?)\\b/i.test(box.innerText || "")) continue;
+    const pick = [...box.querySelectorAll("button, [role=button], a, [class*=suggest i]")]
+      .find(c => c !== el && !c.contains(el) && c.getClientRects().length > 0 && /^[\\w.@+-]{2,40}$/.test((c.innerText || "").trim()) && !/^suggest/i.test((c.innerText || "").trim()));
+    if (!pick) return null;
+    pick.dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10);
+    return { pqId: pick.dataset.pqId, text: pick.innerText.trim() };
+  }
+  return null;
+})()`;
+
+/**
+ * Takes the first username the site suggests for a box it refused the profile's for (see
+ * SUGGESTED_USERNAME): clicked, as a person would, and filled once the box shows it. Returns the
+ * username taken, or null. The log never holds it.
+ */
+async function takeSuggestedUsername(ctx: AdapterContext, field: PageField, redact: (s: string) => string): Promise<string | null> {
+  try {
+    const suggested = await ctx.cdp.evaluate<{ pqId: string; text: string } | null>(SUGGESTED_USERNAME(sel(field.pqId)));
+    if (!suggested) return null;
+    await ctx.cdp.click(sel(suggested.pqId));
+    await ctx.cdp.sleep(500);
+    // A suggestion that only shows the name is typed in, as the site offers it.
+    if ((await readValue(ctx.cdp, field.pqId)) !== suggested.text) await ctx.cdp.fill(sel(field.pqId), suggested.text, { keyByKey: true });
+    if ((await readValue(ctx.cdp, field.pqId)) !== suggested.text) return null;
+    ctx.log(`${redact(fieldName(field))}: the site turned your username down, so it takes the first one the site suggests`);
+    return suggested.text;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    return null;
+  }
+}
+
+/**
+ * What a site drew into its form's labels as it turned the create button down, box by box, as a
+ * hand-off says it: ' For "First name" it says: Required.' Read from each box whose label grew
+ * between the page as it was sent (`before`) and as it stayed (`after`).
+ */
+function drawnInto(before: PageScan, after: PageScan, redact: (s: string) => string): string[] {
+  const was = new Map(before.fields.map((f) => [fieldKey(f, before.fields), f]));
+  const said: string[] = [];
+  for (const field of after.fields) {
+    const old = was.get(fieldKey(field, after.fields));
+    if (!old || field.group || old.label === field.label) continue;
+    const grown = old.label && field.label.includes(old.label) ? field.label.replace(old.label, "").trim() : "";
+    if (!grown || grown.length > 120) continue;
+    said.push(` For "${redact(fieldName(old))}" it says: ${redact(grown)}${/[.!?]$/.test(grown) ? "" : "."}`);
+  }
+  return [...new Set(said)].slice(0, 4);
+}
+
 /** What the site says about a box it refused, cut short and with profile values taken out. */
 async function siteMessage(ctx: AdapterContext, field: PageField, redact: (s: string) => string): Promise<string> {
   try {
@@ -1967,6 +2028,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
   unticked: Map<string, PageField>;
   /** Password boxes that wouldn't take the saved password, by field key, and what the site said about them. */
   passwordRefused: { keys: string[]; said: string };
+  /** A username the site suggested in place of the profile's, which the run took. */
+  usernameTaken: string | null;
 }> {
   const seen = new Set<string>();
   const failed = new Set<string>();
@@ -1981,6 +2044,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
   const fields: PageShape["fields"] = [];
   const unticked = new Map<string, PageField>();
   const passwordRefused = { keys: [] as string[], said: "" };
+  /** A username the site suggested and the run took, in place of the profile's (takeSuggestedUsername). */
+  let usernameTaken: string | null = null;
   let recognised = 0;
   let filled = 0;
   const { form } = rules;
@@ -2091,6 +2156,13 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
         // A username can be taken, or not of the site's length or characters: what the site says
         // goes with the hand-off.
         const said = question === "username" ? await siteMessage(ctx, field, redact) : "";
+        // One the site suggests in its place, where it offers some (edX's).
+        const suggested = question === "username" && said ? await takeSuggestedUsername(ctx, field, redact) : null;
+        if (suggested) {
+          usernameTaken = suggested;
+          filled++;
+          continue;
+        }
         if (said) refused.set(key, said);
         ctx.log(`Couldn't answer "${redact(fieldName(field))}" from your profile${said ? ` (the site says: ${said})` : ""}`);
         failed.add(key);
@@ -2145,7 +2217,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
     }
     if (!answered && answer === null && (field.control === "radio" || field.control === "select")) asked.push(field);
   }
-  return { recognised, filled, unknown: [...new Set(unknown)], pending: [...new Set(pending.values())], fields, asked, failedKeys: failed, unticked, open, passwordRefused };
+  return { recognised, filled, unknown: [...new Set(unknown)], pending: [...new Set(pending.values())], fields, asked, failedKeys: failed, unticked, open, passwordRefused, usernameTaken };
 }
 
 /**
@@ -2161,6 +2233,11 @@ async function scanNamed(cdp: Cdp, form?: string): Promise<PageScan> {
     scan = await scanPage(cdp, form);
   }
   return scan;
+}
+
+/** `ctx` answering with `username` as the profile's username: one the site suggested and the run took. */
+function withUsername(ctx: AdapterContext, username: string): AdapterContext {
+  return { ...ctx, profile: { ...ctx.profile, username } };
 }
 
 /**
@@ -2201,6 +2278,10 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
   /** The saved passwords typed on this site: one it turned down isn't typed again. */
   const typedPasswords = new Set<PasswordVariant>([ctx.passwordVariant ?? "main"]);
   let passwordRetried = false;
+  /** Whether the run has taken a username the site suggested once a create click was turned down. */
+  let usernameSuggested = false;
+  /** The form a create click left redrawn and the run filled again (see the create step), so it is filled again only once. */
+  let refilledAt: string | null = null;
   /**
    * Once per run, on a sign-up without a declared password rule: goes on with the next saved
    * password that fits the rule the site states as it turns the typed one down. True if there is one.
@@ -2259,7 +2340,9 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     }
     const loaded = await loadedAt(ctx.cdp);
     const refusedHere = refused.get(scan.signature) ?? new Set<string>();
-    const { recognised, filled, unknown, pending, fields, asked, failedKeys, unticked, open, passwordRefused } = await fillPage(ctx, redact, rules, refusedHere, keepTicked);
+    const { recognised, filled, unknown, pending, fields, asked, failedKeys, unticked, open, passwordRefused, usernameTaken } = await fillPage(ctx, redact, rules, refusedHere, keepTicked);
+    // The rest of the run answers with the username the site suggested and the run took.
+    if (usernameTaken) ctx = withUsername(ctx, usernameTaken);
     refused.set(scan.signature, new Set([...refusedHere, ...failedKeys]));
     // A page the site loads again while it is being filled (Michael Kors' create page, a few
     // seconds in) has lost what was typed, and what beforePage did to it: it is filled again.
@@ -2408,7 +2491,9 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
           if (tryNextPassword(await siteMessage(ctx, field, redact))) continue passes;
         }
       }
-      if (after.signature === scan.signature && after.buttons.some((b) => isSubmit(b, after))) {
+      // The page stayed: its create button still shows, at the same address, though its fields can
+      // have changed with it (MOD Pizza's and Pei Wei's "Required" drawn into a label). No send.
+      if (after.buttons.some((b) => isSubmit(b, after)) && (after.signature === scan.signature || after.url === scan.url)) {
         // What the site's own requests got back: the reply to the form says why it stayed (an
         // invalid field, a failed CAPTCHA), or that nothing failed at all.
         const answer = await repliesSince(ctx, sentAt, redact);
@@ -2434,13 +2519,32 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
           ctx.log(`Page ${page}: the site made the account (${answer.made ? `its reply to "${create.text}", ${answer.made}, returns it` : `it says: "${alert}"`}), though its form still shows`);
           return "submitted";
         }
+        // A form the site drew anew with something the profile answers still empty (a box it shows
+        // only now) is filled again, once, and sent again.
+        if (after.signature !== scan.signature && refilledAt !== after.signature && after.fields.some((f) => {
+          const answer = planFor(f, ctx, rules, keepTicked.has(fieldKey(f, after.fields))).answer;
+          return answer && (answer.kind === "text" || answer.kind === "choice" ? !isAnswered(f, after.fields) : answer.kind === "check" && !f.checked);
+        })) {
+          refilledAt = after.signature;
+          ctx.log(`Page ${page}: the site turned "${create.text}" down and drew its form anew, so it is filled again`);
+          continue;
+        }
         // A terms box it waited for, saying so only now ("Please agree to all terms and conditions").
         if (AGREE_FIRST.test(`${alert} ${answer.said}`) && (await termsWaitedFor(`"${create.text}" was turned down`))) continue;
         // A username the site refuses only once it is sent (taken): what the site says about it.
-        const refusals: string[] = [];
+        // And what it drew into the form's labels ("Required"), box by box.
+        const refusals: string[] = drawnInto(scan, after, redact);
+        let suggested: string | null = null;
         for (const field of after.fields.filter((f) => planFor(f, ctx, rules).question === "username")) {
           const said = await siteMessage(ctx, field, redact);
+          // One the site suggests in its place, once (edX's): taken, and the account sent again.
+          suggested ||= said && !usernameSuggested ? await takeSuggestedUsername(ctx, field, redact) : null;
           if (said) refusals.push(` For "${redact(fieldName(field))}" it says: ${said}${/[.!?]$/.test(said) ? "" : "."}`);
+        }
+        if (suggested) {
+          usernameSuggested = true;
+          ctx = withUsername(ctx, suggested);
+          continue;
         }
         const said = alert ? ` It says: "${alert}"` : answer.said ? ` It answered: "${answer.said}"${/[.!?]$/.test(answer.said) ? "" : "."}` : "";
         await handOff(`The site hasn't created the account yet.${said}${refusals.join("")} Fix anything it highlighted and click "${create.text}" in the panel yourself, then click Continue in the sidebar.`);
