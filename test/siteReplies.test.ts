@@ -17,6 +17,8 @@ const SAID: Array<[string, string, number, string]> = [
   ["a token-like plain body", "eyJhbGciOiJIUzI1NiJ9.e30.abc", 401, ""],
   ["a plain body that succeeded", "OK", 200, ""],
   ["a form's errors by field (World Market, on SFCC)", JSON.stringify({ action: "Account-SubmitRegistration", fields: { dwfrm_profile_customer_phone: "This phone number is already in use." }, aFieldErrors: [] }), 200, "This phone number is already in use."],
+  ["errorCode 0, SAP Customer Data Cloud's no error (Jeep)", JSON.stringify({ callId: "c", errorCode: 0, statusCode: 200, statusReason: "OK" }), 200, ""],
+  ["a nonzero errorCode with its message (SAP Customer Data Cloud)", JSON.stringify({ errorCode: 400009, errorMessage: "Validation error", statusCode: 400 }), 200, "400009; Validation error"],
   ["a form's fields echoed back, no error among them", JSON.stringify({ success: true, fields: { dwfrm_profile_customer_firstname: "Zelinda" } }), 200, ""],
 ];
 
@@ -77,6 +79,9 @@ const MADE: Array<[string, string, number, string, boolean]> = [
   ["a tracker's success on the site (Great Lakes Skipper)", JSON.stringify({ success: true }), 200, "www.greatlakesskipper.com/optimizeJs/bundle/track/", false],
   ["a create reply that names nothing made", JSON.stringify({ data: {}, meta: { feedback: [] } }), 200, "electra.trekbikes.com/us/en_US/register/", false],
   ["a create reply that isn't JSON", "<html></html>", 200, "www.example.com/register", false],
+  ["errorCode 0 from SAP Customer Data Cloud's accounts.register (Jeep)", JSON.stringify({ callId: "c", errorCode: 0, apiVersion: 2, statusCode: 200, statusReason: "OK", time: "t" }), 200, "login-us.jeep.com/accounts.register", true],
+  ["SAP Customer Data Cloud's pending verification", JSON.stringify({ callId: "c", errorCode: 206002, errorMessage: "Account Pending Verification", statusCode: 200 }), 200, "login-us.jeep.com/accounts.register", false],
+  ["errorCode 0 from another request", JSON.stringify({ errorCode: 0 }), 200, "login-us.jeep.com/accounts.initRegistration", false],
 ];
 
 for (const [what, body, status, url, made] of MADE) {

@@ -93,7 +93,9 @@ function readReply(body: string, status: number): { failed: boolean; said: strin
     }
     if (typeof value === "object") {
       for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        if (FAILURE_KEY.test(k) && v !== null && v !== false && v !== "" && !(Array.isArray(v) && !v.length) && !(typeof v === "object" && !Array.isArray(v) && !Object.keys(v as object).length)) failed = true;
+        // An error code of 0 is the one for no error (SAP Customer Data Cloud's `errorCode: 0`).
+        const noError = /^(errorcode|error_code)$/i.test(k) && (v === 0 || v === "0");
+        if (FAILURE_KEY.test(k) && !noError && v !== null && v !== false && v !== "" && !(Array.isArray(v) && !v.length) && !(typeof v === "object" && !Array.isArray(v) && !Object.keys(v as object).length)) failed = true;
         if (/^(success|succeeded|ok|valid|isvalid|issuccess)$/i.test(k) && v === false) failed = true;
         if (/^(status|result|outcome|state)$/i.test(k) && typeof v === "string" && /^(error|errors|fail|failed|failure|invalid|denied|rejected)$/i.test(v)) failed = true;
         if (FIELD_ERRORS_KEY.test(k) && v && typeof v === "object" && !Array.isArray(v)) {
@@ -109,7 +111,7 @@ function readReply(body: string, status: number): { failed: boolean; said: strin
       return;
     }
     if (typeof value === "string" && MESSAGE_KEY.test(key) && /[a-z]/i.test(value) && value.length < 400) said.push(value);
-    else if (typeof value === "number" && /^(code|errorcode|error_code)$/i.test(key)) said.push(String(value));
+    else if (typeof value === "number" && /^(code|errorcode|error_code)$/i.test(key) && !(value === 0 && key.toLowerCase() !== "code")) said.push(String(value));
   };
   walk(json, "", 0);
   return { failed, said: cut([...new Set(said)].join("; ")), json };
@@ -136,7 +138,9 @@ const ACCOUNT_ID_KEY = /^((customer|user|account|member|profile)_?id|(access|id|
  * State Job Lot keep their create form showing): a reply to a create request (CREATE_PATH, not
  * NOT_A_CREATE, by its kept address `url`) that succeeded (2xx, a JSON object reporting no
  * failure, see replySaid) and says so: status 201 Created, `success: true`, or the new account
- * itself, its id or a session token in its own fields.
+ * itself, its id or a session token in its own fields. Or SAP Customer Data Cloud's (Gigya's)
+ * accounts.register answered `errorCode: 0` (Jeep's): one it has not finished is answered with
+ * another code (206001 "Account Pending Registration", 206002 "Account Pending Verification").
  */
 export function replyMade(body: string, status: number, url: string): boolean {
   if (status < 200 || status >= 300) return false;
@@ -145,6 +149,7 @@ export function replyMade(body: string, status: number, url: string): boolean {
   const { failed, json } = readReply(body, status);
   if (failed || !json || typeof json !== "object" || Array.isArray(json)) return false;
   if (status === 201) return true;
+  if (/(^|\/)accounts\.register$/i.test(path) && (json as Record<string, unknown>).errorCode === 0) return true;
   return Object.entries(json as Record<string, unknown>).some(([k, v]) =>
     (/^(success|succeeded|issuccess)$/i.test(k) && v === true) ||
     (ACCOUNT_KEY.test(k) && !!v && typeof v === "object" && Object.keys(v).length > 0) ||
