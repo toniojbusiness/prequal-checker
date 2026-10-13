@@ -204,9 +204,14 @@ interface Pending {
  * debugger must be attached already (Cdp.attach). `since(at)` gives those that finished at or
  * after `at` (ms), oldest first. `sending()` says whether a request that could answer a form (one
  * that would be kept) is still on its way: no reply yet, or its body still loading or being read.
+ * `hosts()` gives every host the page asked anything of, and those with a request that failed
+ * outright (refused, blocked or unreachable, not cancelled): a security filter's pop-up names a
+ * host, often a CDN of the site's, that the run's own log never shows.
  */
-export function watchReplies(contents: WebContents): { since(at: number): Promise<SiteReply[]>; sending(): boolean; stop(): void } {
+export function watchReplies(contents: WebContents): { since(at: number): Promise<SiteReply[]>; sending(): boolean; hosts(): { asked: string[]; failed: string[] }; stop(): void } {
   const pending = new Map<string, Pending>();
+  const asked = new Set<string>();
+  const failed = new Set<string>();
   const replies: SiteReply[] = [];
   /** Bodies being read: since() waits for them, so a reply just in isn't missed. */
   const reading = new Set<Promise<void>>();
@@ -217,6 +222,7 @@ export function watchReplies(contents: WebContents): { since(at: number): Promis
   const onMessage = (_event: unknown, method: string, params: Record<string, any>) => {
     if (method === "Network.requestWillBeSent") {
       if (!/^https?:/.test(params.request?.url ?? "")) return;
+      asked.add(new URL(params.request.url).hostname);
       pending.set(params.requestId, { method: params.request.method, url: params.request.url, status: 0, type: params.type ?? "" });
     } else if (method === "Network.responseReceived") {
       const p = pending.get(params.requestId);
@@ -246,6 +252,8 @@ export function watchReplies(contents: WebContents): { since(at: number): Promis
       reading.add(read);
       void read.finally(() => reading.delete(read));
     } else if (method === "Network.loadingFailed") {
+      const p = pending.get(params.requestId);
+      if (p && !params.canceled) failed.add(new URL(p.url).hostname);
       pending.delete(params.requestId);
       answered.delete(params.requestId);
     }
@@ -259,6 +267,9 @@ export function watchReplies(contents: WebContents): { since(at: number): Promis
     },
     sending() {
       return answered.size > 0 || reading.size > 0 || [...pending.values()].some((p) => sends(p) && !["GET", "HEAD", "OPTIONS"].includes(p.method));
+    },
+    hosts() {
+      return { asked: [...asked].sort(), failed: [...failed].sort() };
     },
     stop() {
       contents.debugger.removeListener("message", onMessage);

@@ -724,6 +724,14 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
     if (cliYoloIds) await reportPage(siteId, profile, contents);
     // Only a queue backs off from a wall (runYolo), and only a site it got stuck on.
     if (mode !== "single" && !wall && ["failed", "stopped", "parked"].includes(result.state) && (await blockPageShowing(contents))) wall = "showed an Access Denied page";
+    // The hosts the page loaded from, kept with its page shapes, to name a host a security filter
+    // on the machine blocked; a command-line run says which failed.
+    const hosts = replies?.hosts();
+    if (hosts?.asked.length) {
+      mkdirSync(shapesDir, { recursive: true });
+      writeFileSync(path.join(shapesDir, "hosts.json"), JSON.stringify(hosts, null, 2));
+    }
+    if (hosts?.failed.length && (testRun || cliYoloIds)) console.log(`${trial ? "TEST" : "RUN"} ${siteId} HOSTS FAILED ${hosts.failed.join(" ")}`);
     replies?.stop();
     if (!contents.isDestroyed()) cdp.detach();
     limit?.stop();

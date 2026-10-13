@@ -1,7 +1,8 @@
 // What a site's replies to its own requests say, from made-up replies.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describeReplies, pageAddress, replyAddress, replyKeys, replyMade, replySaid } from "../src/main/siteReplies";
+import { EventEmitter } from "node:events";
+import { describeReplies, pageAddress, replyAddress, replyKeys, replyMade, replySaid, watchReplies } from "../src/main/siteReplies";
 
 /** [what, body, status, what it says] */
 const SAID: Array<[string, string, number, string]> = [
@@ -94,4 +95,18 @@ test("page address: a token in its path is taken out, words, slugs and short num
   assert.equal(pageAddress("https://www.achieve.com/get-started/loans/602/eligibility"), "https://www.achieve.com/get-started/loans/602/eligibility");
   assert.equal(pageAddress("https://www.example.com/p/garden-hose-12345"), "https://www.example.com/p/garden-hose-12345");
   assert.equal(replyAddress("https://www.example.com/api/confirm/Ab3kQ9zXw2LmT7"), "www.example.com/api/confirm/<x>");
+});
+
+test("hosts: every host the page asked, and those whose request failed outright, not cancelled", () => {
+  const debug = Object.assign(new EventEmitter(), { sendCommand: async () => ({}) });
+  const watch = watchReplies({ debugger: debug } as unknown as Parameters<typeof watchReplies>[0]);
+  const sent = (id: string, url: string) => debug.emit("message", {}, "Network.requestWillBeSent", { requestId: id, type: "Image", request: { method: "GET", url } });
+  sent("1", "https://www.example.com/signup");
+  sent("2", "https://images.example-cdn.net/a.png");
+  sent("3", "https://tracker.example.org/p.gif");
+  sent("4", "data:image/png;base64,AAAA");
+  debug.emit("message", {}, "Network.loadingFailed", { requestId: "2", errorText: "net::ERR_CONNECTION_REFUSED" });
+  debug.emit("message", {}, "Network.loadingFailed", { requestId: "3", canceled: true });
+  assert.deepEqual(watch.hosts(), { asked: ["images.example-cdn.net", "tracker.example.org", "www.example.com"], failed: ["images.example-cdn.net"] });
+  watch.stop();
 });
