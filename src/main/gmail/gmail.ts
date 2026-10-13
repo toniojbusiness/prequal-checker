@@ -86,8 +86,8 @@ export async function revokeGmailOf(dir: string): Promise<string> {
   }
 }
 
-/** The access token, for the profile it was given to: another's is never sent. */
-let accessToken: { profile: string; token: string; expires: number } | null = null;
+/** Each profile's access token, by profile id: another's is never sent. A spool runner reads several profiles' Gmail at once. */
+const accessTokens = new Map<string, { token: string; expires: number }>();
 let signIn: { cancel(): void } | null = null;
 let notify: (status: GmailStatus) => void = () => undefined;
 
@@ -222,7 +222,7 @@ export async function connectGmail(): Promise<GmailStatus> {
       if (refreshToken) await revoke(refreshToken).catch(() => undefined);
       throw new Error("Google didn't grant read access to Gmail. Connect again and allow \"View your email messages and settings\".");
     }
-    accessToken = { profile, token: String(tokens.access_token), expires: Date.now() + (Number(tokens.expires_in) || 3600) * 1000 };
+    accessTokens.set(profile, { token: String(tokens.access_token), expires: Date.now() + (Number(tokens.expires_in) || 3600) * 1000 });
     const me = await gmail<{ emailAddress?: string }>("/profile");
     await save({ ...stored, refreshToken, account: me.emailAddress }, file);
     return await gmailStatus();
@@ -245,7 +245,7 @@ async function revoke(token: string, signal?: AbortSignal): Promise<void> {
 /** Revokes the refresh token with Google, then forgets it; the client stays saved for reconnecting. */
 export async function disconnectGmail(): Promise<GmailStatus> {
   const stored = await load();
-  accessToken = null;
+  accessTokens.delete(profileId());
   if (!stored?.refreshToken) return gmailStatus();
   let failure: unknown = null;
   await revoke(stored.refreshToken).catch((err) => (failure = err));
@@ -261,14 +261,16 @@ class NotConnected extends Error {}
 
 async function token(signal?: AbortSignal): Promise<string> {
   const profile = profileId();
-  if (accessToken?.profile === profile && accessToken.expires > Date.now() + 60_000) return accessToken.token;
+  const kept = accessTokens.get(profile);
+  if (kept && kept.expires > Date.now() + 60_000) return kept.token;
   const file = storePath();
   const stored = await load(file);
   if (!stored?.refreshToken) throw new NotConnected("Gmail isn't connected");
   try {
     const tokens = await tokenRequest({ client_id: stored.clientId, client_secret: stored.clientSecret, refresh_token: stored.refreshToken, grant_type: "refresh_token" }, signal);
-    accessToken = { profile, token: String(tokens.access_token), expires: Date.now() + (Number(tokens.expires_in) || 3600) * 1000 };
-    return accessToken.token;
+    const token = String(tokens.access_token);
+    accessTokens.set(profile, { token, expires: Date.now() + (Number(tokens.expires_in) || 3600) * 1000 });
+    return token;
   } catch (err) {
     // Revoked by the user, or expired: a client in testing mode gets tokens that last 7 days.
     if ((err as { code?: unknown }).code !== "invalid_grant") throw err;
@@ -285,7 +287,7 @@ async function token(signal?: AbortSignal): Promise<string> {
 async function gmail<T>(pathAndQuery: string, signal?: AbortSignal, retried = false): Promise<T> {
   const res = await fetch(`${API}${pathAndQuery}`, { headers: { Authorization: `Bearer ${await token(signal)}` }, signal });
   if (res.status === 401 && !retried) {
-    accessToken = null;
+    accessTokens.delete(profileId());
     return gmail(pathAndQuery, signal, true);
   }
   if (!res.ok) throw busyReply(res.status, await res.text().catch(() => ""), res.headers.get("retry-after")) ?? new Error(`Gmail answered ${res.status}`);

@@ -1,5 +1,7 @@
 import { started } from "./startup";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, session, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from "electron";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -27,10 +29,12 @@ import { BLOCK_PAGE, NETWORK_BLOCKS } from "./walls";
 import { pageAddress, watchReplies } from "./siteReplies";
 import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 import { endRunFolder, makeRunFolder, sweepRunFolders } from "./isolated";
-import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesView, profileStore, renameProfile, switchProfile, type Vault } from "./profiles";
+import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesView, profileStore, renameProfile, switchProfile, withProfile, type Vault } from "./profiles";
+import { siteFrom } from "./siteBundles";
+import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from "./spool";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { rememberBounds, savedBounds } from "./window";
-import { MAX_PARALLEL, runQueue, START_SPACING_MS, type Settled } from "./yoloQueue";
+import { MAX_PARALLEL, runQueue, sendersOf, START_SPACING_MS, type Settled } from "./yoloQueue";
 
 /** The value given after `flag` on the command line, if the flag is there. */
 function option(flag: string): string | undefined {
@@ -110,6 +114,49 @@ const healthIds = (() => {
   const value = option("--health-check");
   return value && !value.startsWith("--") ? value.split(",").filter(Boolean) : [];
 })();
+
+/**
+ * `--yolo-spool <dir> (--create-accounts | --test-mode) [--parallel <n>] [--spool-guard <command>]`:
+ * a spool runner (spool.ts), which runs on until SIGTERM, running the job files workers drop into
+ * <dir>, each site in the profile its job names, `--parallel` of them at once (4 by default, up to
+ * SPOOL_MAX_PARALLEL) across every profile. With --create-accounts its sign-ups create real
+ * accounts and its prequalifications are submitted where their final page says the check is a soft
+ * pull, as in --yolo; with --test-mode (and --isolated) every run is a test run. No job starts while
+ * `--spool-guard`'s command exits 0, as data/pq-batches/captain-app-open.sh does while the
+ * captain's own app is open. The first SIGTERM lets the running jobs end, then quits; a second
+ * stops them.
+ */
+const spoolDir = (() => {
+  const value = option("--yolo-spool");
+  if (value === undefined) return undefined;
+  if (!value || value.startsWith("--")) throw new Error("--yolo-spool takes the spool's folder");
+  if (testRun || testYoloIds || realYoloIds) throw new Error("--yolo-spool runs on its own: it can't go with --test-run, --test-yolo or --yolo");
+  if (!testMode && !process.argv.includes("--create-accounts")) throw new Error("--yolo-spool creates real accounts and submits soft-pull prequalifications: add --create-accounts to run it, or --test-mode for test runs");
+  if (testMode && process.argv.includes("--create-accounts")) throw new Error("--yolo-spool runs real jobs with --create-accounts or test jobs with --test-mode, not both");
+  return path.resolve(value);
+})();
+
+/** `--parallel <n>` for --yolo-spool. */
+const spoolParallel = (() => {
+  const value = option("--parallel");
+  if (!spoolDir || value === undefined) return 4;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > SPOOL_MAX_PARALLEL) throw new Error(`--parallel takes a whole number from 1 to ${SPOOL_MAX_PARALLEL} for --yolo-spool, not "${value}"`);
+  return n;
+})();
+
+/** A real run whose status lines are printed: --yolo's, or a real spool runner's. */
+const realCli = realYoloIds !== undefined || (spoolDir !== undefined && !trial);
+
+/** A spool runner's job, while its site runs: where the job's lines, page evidence and screenshot go. */
+const spoolJob = new AsyncLocalStorage<{ say(line: string): void; evidence: string[]; screenshot: string }>();
+
+/** A command-line run's line: to stdout, or a spool runner's to the job's log as well. */
+function cliLog(line: string): void {
+  const job = spoolJob.getStore();
+  if (job) job.say(line);
+  else console.log(line);
+}
 
 /** The sites a command-line YOLO run takes, test or real: a section's run of them leaves the rest out. */
 const cliYoloIds = testYoloIds ?? realYoloIds;
@@ -565,7 +612,8 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
   const run: NonNullable<typeof activeRun> = { controller: new AbortController(), resume: null, status: null };
   const { signal } = run.controller;
   const contents = lane.contents;
-  const limit = trial || park ? startTimeLimit(run.controller, trial, contents) : null;
+  // A spool runner's other runs go on: only this one ends at its limit.
+  const limit = trial || park ? startTimeLimit(run.controller, trial && !spoolDir, contents) : null;
   /** Past the site's first page, where any bot check is a wall. */
   let arrived = false;
   /** The bot wall the run is held at, while it is. */
@@ -588,8 +636,8 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
   const status = (state: RunState, message: string) => {
     result = { state, message };
     sendStatus(siteId, state, message, run);
-    if (trial) console.log(`TEST ${siteId} ${state}: ${redactReason(profile, message)}`);
-    if (realYoloIds) console.log(`RUN ${siteId} ${state}: ${redactReason(profile, message)}`);
+    if (trial) cliLog(`TEST ${siteId} ${state}: ${redactReason(profile, message)}`);
+    if (realCli) cliLog(`RUN ${siteId} ${state}: ${redactReason(profile, message)}`);
   };
   const shapesDir = path.join(app.getPath("userData"), "page-shapes", siteId, new Date().toISOString().replace(/[:.]/g, "-"));
   const ctx: AdapterContext = {
@@ -722,7 +770,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
       const complaints = await cdp.evaluate(SITE_COMPLAINTS).catch((err) => `unavailable (${err})`);
       console.log(`TEST ${siteId} SITE SAYS ${siteSays(profile, complaints)}`);
     }
-    if (cliYoloIds) await reportPage(siteId, profile, contents);
+    if (cliYoloIds || spoolDir) await reportPage(siteId, profile, contents);
     // Only a queue backs off from a wall (runYolo), and only a site it got stuck on.
     if (mode !== "single" && !wall && ["failed", "stopped", "parked"].includes(result.state) && (await blockPageShowing(contents))) wall = "showed an Access Denied page";
     // The hosts the page loaded from, kept with its page shapes, to name a host a security filter
@@ -732,7 +780,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
       mkdirSync(shapesDir, { recursive: true });
       writeFileSync(path.join(shapesDir, "hosts.json"), JSON.stringify(hosts, null, 2));
     }
-    if (hosts?.failed.length && (testRun || cliYoloIds)) console.log(`${trial ? "TEST" : "RUN"} ${siteId} HOSTS FAILED ${hosts.failed.join(" ")}`);
+    if (hosts?.failed.length && (testRun || cliYoloIds || spoolDir)) cliLog(`${trial ? "TEST" : "RUN"} ${siteId} HOSTS FAILED ${hosts.failed.join(" ")}`);
     replies?.stop();
     if (!contents.isDestroyed()) cdp.detach();
     limit?.stop();
@@ -769,7 +817,7 @@ function recordCode(adapter: Adapter, profile: Profile, code: { at: number; resu
   if (!learned) return;
   const message = `${platform.name} stopped sending codes after ${learned.codes} to this address, so runs now ask it for at most ${learned.codes} an hour per address.`;
   sendStatus(adapter.id, "running", message);
-  if (cliYoloIds || trial) console.log(`QUOTA ${platform.id}: ${message}`);
+  if (cliYoloIds || trial || spoolDir) cliLog(`QUOTA ${platform.id}: ${message}`);
 }
 
 /** Whether the site's platform will send `email` a code now (codeQuota.ts). */
@@ -792,23 +840,32 @@ function profileView(profile: Profile): ProfileView {
 }
 
 /**
- * For a command-line YOLO run (--yolo or --test-yolo): where the site's run left the panel, and what the site
- * says there, redacted, and with `--shots <dir>` a screenshot of it, as evidence of how it ended.
+ * For a command-line YOLO run (--yolo or --test-yolo) or a spool runner's job: where the site's run
+ * left the panel, and what the site says there, redacted, and with `--shots <dir>` (a spool job:
+ * always) a screenshot of it, as evidence of how it ended.
  */
 async function reportPage(siteId: string, profile: Profile, contents: WebContents): Promise<void> {
-  const say = (line: string) => console.log(`RUN ${siteId} ${redactReason(profile, line)}`);
+  const job = spoolJob.getStore();
+  const say = (line: string) => {
+    cliLog(line);
+    job?.evidence.push(line);
+  };
   // Gone once the app quits mid-run (see before-quit).
   if (!contents || contents.isDestroyed()) return;
-  say(`PAGE ${pageAddress(contents.getURL())} | ${contents.getTitle()}`);
+  say(`RUN ${siteId} ${redactReason(profile, `PAGE ${pageAddress(contents.getURL())} | ${contents.getTitle()}`)}`);
   // Read from the page itself: a run parked or stopped has aborted its cdp.
   const complaints = await readPage<unknown>(contents, SITE_COMPLAINTS, 5000, "unavailable (no answer in 5 s)");
   // Entry by entry: a list of an invalid form's values can name a date's parts alone.
-  console.log(`RUN ${siteId} SITE SAYS ${siteSays(profile, complaints)}`);
+  say(`RUN ${siteId} SITE SAYS ${siteSays(profile, complaints)}`);
   const dir = option("--shots");
-  if (!dir) return;
+  const file = job ? job.screenshot : dir ? path.join(dir, `${siteId}-${Date.now()}.png`) : null;
+  if (!file) return;
   try {
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, `${siteId}-${Date.now()}.png`), (await contents.capturePage()).toPNG());
+    const image = await contents.capturePage();
+    if (image.isEmpty()) return;
+    await mkdir(path.dirname(file), { recursive: true });
+    // It shows the profile's values as the page does: for this user's eyes only.
+    await writeFile(file, image.toPNG(), { mode: 0o600 });
   } catch (err) {
     console.error(`Could not save ${siteId}'s screenshot`, err);
   }
@@ -2092,8 +2149,70 @@ async function healthUi(): Promise<void> {
   console.log(`HEALTH SUMMARY ${await js(`document.getElementById("health-summary").innerText`)}`);
 }
 
+// Spool runners (spool.ts)
+
+/** The spool runner going on, if any. */
+let spool: Spool | null = null;
+
+/** A job's site: from the checkout its job names (siteBundles.ts), or this app's own. */
+function spoolAdapter(job: SpoolJob): Adapter {
+  return job.sites ? siteFrom(job.sites, job.site) : findAdapter(job.site);
+}
+
+/**
+ * Whether `--spool-guard`'s command says to wait: it exits 0, printing why (the captain's app's
+ * pid). A command that can't be run waits too, as nothing then says it's safe to go on.
+ */
+function spoolGuard(): Promise<string | null> {
+  const command = option("--spool-guard");
+  if (!command) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    execFile(command, { timeout: 15_000 }, (err, stdout) => {
+      if (!err) resolve(`${path.basename(command)} says to wait${stdout.trim() ? ` (${stdout.trim().split("\n")[0]})` : ""}`);
+      else if (typeof (err as { code?: unknown }).code === "number") resolve(null);
+      else resolve(`${path.basename(command)} couldn't be run (${err.message})`);
+    });
+  });
+}
+
+/**
+ * `--yolo-spool`: runs the spool in <dir> until SIGTERM. Each job's site runs as a YOLO run's does
+ * ("park": a hand-off sets it aside, and it stops at its time limit), in a hidden window in the
+ * browser storage of the profile its job names, with that profile's values, Gmail and ledger.
+ */
+async function runSpool(dir: string): Promise<void> {
+  const [width, height] = site.getBounds().width > 0 ? [site.getBounds().width, site.getBounds().height] : [1280, 900];
+  spool = new Spool({
+    dir,
+    mode: trial ? "test" : "create-accounts",
+    rules: { ...PACE, parallel: spoolParallel },
+    resolve: async (job): Promise<SpoolEntry> => {
+      const adapter = spoolAdapter(job);
+      const { email } = await withProfile(job.profile, profileForRun);
+      return { job, platform: sitePlatform(adapter), senders: sendersOf(adapter), email };
+    },
+    quota: (platform, email, pending) => quotas.state(platform, email, Date.now(), pending),
+    run: (entry, say, files) => {
+      const evidence: string[] = [];
+      return spoolJob.run({ say, evidence, screenshot: files.screenshot }, () => withProfile(entry.job.profile, async () => {
+        const adapter = spoolAdapter(entry.job);
+        const profile = await profileForRun();
+        const lane = hiddenLane({ partition: profilePartition(), parent: sidebar, width, height, allowed: isAllowedUrl });
+        try {
+          return { ...(await runSite(adapter, profile, "park", undefined, lane)), evidence };
+        } finally {
+          lane.close();
+        }
+      }));
+    },
+    paused: spoolGuard,
+    log: (line) => console.log(line),
+  });
+  await spool.loop();
+}
+
 /** Started for a command-line run rather than to be used: what goes wrong is printed, not shown in a dialog. */
-const commandLine = cliYoloIds !== undefined || healthIds !== undefined || testRun || ["--snapshot", "--count-emails", "--explore", "--dump-site", "--skip-site", "--unskip-site"].some((flag) => process.argv.includes(flag));
+const commandLine = cliYoloIds !== undefined || healthIds !== undefined || testRun || spoolDir !== undefined || ["--snapshot", "--count-emails", "--explore", "--dump-site", "--skip-site", "--unskip-site"].some((flag) => process.argv.includes(flag));
 
 /** Opens the saved profiles (profiles.ts), migrating an older version's one, or ends the app saying why it can't. */
 function openSavedProfiles(): boolean {
@@ -2137,6 +2256,11 @@ app.whenReady().then(async () => {
       app.exit(1);
       return;
     }
+    app.quit();
+    return;
+  }
+  if (spoolDir) {
+    await runSpool(spoolDir);
     app.quit();
     return;
   }
@@ -2211,6 +2335,12 @@ app.on("window-all-closed", () => app.quit());
  */
 let quitWhenSettled = false;
 app.on("before-quit", (event) => {
+  // A spool runner's first: no new job starts, and those running end as they would (runSpool then quits).
+  if (spool && !spool.isDraining) {
+    event.preventDefault();
+    spool.drain();
+    return;
+  }
   if (quitWhenSettled || (!yoloGoing() && !activeRun && !sideRuns.size)) return;
   event.preventDefault();
   quitWhenSettled = true;

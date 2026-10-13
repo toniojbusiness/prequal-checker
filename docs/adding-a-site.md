@@ -448,6 +448,15 @@ in the dump, so a field only they answer shows as going to the user.
    picks it. Never the same site twice at once, nor two whose emails could be taken for each
    other's, nor more sites of a code-limited platform than it will send the address codes.
 
+   `--yolo-spool <dir> --create-accounts [--parallel <n>]` (or `--test-mode --isolated` in place
+   of `--create-accounts`) keeps one app running the job files dropped into `<dir>`, each a site
+   and the saved profile to run it in, several at once across every profile (src/main/spool.ts):
+   the same rules as above across all of them, sites' starts 4 s apart (20 s for two of one
+   shared platform), a site again only 30 s after its last run and at most 3 times in 15
+   minutes, and the bot-wall wait. Each job gets `results/<id>.json` and `logs/<id>.log`. A job
+   naming a checkout runs its site from that checkout's `dist/sites.js`, which `node build.mjs`
+   writes, so a site not yet on the runner's branch runs on the runner's engine.
+
    The log's first line, `ISOLATED <dir>`, names the folder with that run's page shapes (labels
    only, values redacted). `--isolated --dump-site <id>` saves the start page's fields. The rest
    of the folder (the profile copy, the browser storage) goes when the run ends, and the next

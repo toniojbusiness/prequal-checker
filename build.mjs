@@ -14,6 +14,8 @@ const common = { bundle: true, sourcemap: true, target: "es2023", logLevel: "war
 
 await Promise.all([
   build({ ...common, entryPoints: ["src/main/main.ts"], outfile: "dist/main.js", platform: "node", format: "cjs", external: ["electron"] }),
+  // Every site on its own, for a spool runner of another checkout to load (src/main/siteBundles.ts).
+  build({ ...common, entryPoints: ["src/main/sites.generated.ts"], outfile: "dist/sites.js", platform: "node", format: "cjs", external: ["electron"] }),
   build({ ...common, entryPoints: ["src/preload/preload.ts"], outfile: "dist/preload.js", platform: "node", format: "cjs", external: ["electron"] }),
   build({ ...common, entryPoints: ["src/renderer/renderer.ts"], outfile: "dist/renderer/renderer.js", platform: "browser", format: "iife" }),
   cp("src/renderer/index.html", "dist/renderer/index.html"),

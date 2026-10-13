@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -8,7 +9,8 @@ import type { ProfileRef, ProfilesView } from "../shared/types";
  * Site questions answer), Gmail connection, site ledger and YOLO history, under
  * userData/profiles/<id>/, and its own browser storage (a partition). Which profiles there are,
  * their names and the active one are in userData/profiles.bin, encrypted like the profiles. A
- * process uses one profile, the active one or --profile's, and reads nothing of the others.
+ * process uses one profile, the active one or --profile's, and reads nothing of the others, but a
+ * spool runner (spool.ts), whose each run is in the profile its job names (withProfile).
  */
 
 /** What encrypts every profile's files: Electron's safeStorage in the app, a stand-in in tests. */
@@ -42,6 +44,8 @@ const NAME_LIMIT = 40;
 let root = "";
 let vault: Vault | null = null;
 let current: Entry | null = null;
+/** The profile a spool runner's run is in, for that run and all it starts (withProfile). */
+const runIn = new AsyncLocalStorage<Entry>();
 
 function indexPath(): string {
   return path.join(root, INDEX);
@@ -61,8 +65,9 @@ function theVault(): Vault {
 }
 
 function inUse(): Entry {
-  if (!current) throw new Error("Profiles aren't open yet");
-  return current;
+  const entry = runIn.getStore() ?? current;
+  if (!entry) throw new Error("Profiles aren't open yet");
+  return entry;
 }
 
 /** Writes `file` whole or not at all: a start cut short never finds half of it. */
@@ -212,6 +217,21 @@ export function openProfiles(userData: string, store: Vault, pick?: string): voi
   // Not named: the name given may be a profile value.
   if (!chosen) throw new Error(`--profile names none of the ${index.profiles.length} saved profiles; their names are in the profile card's list`);
   use(chosen);
+}
+
+/**
+ * Runs `work` in the profile named `name` (any case), whatever the one in use: its folder, values,
+ * Gmail connection, ledger and browser storage, for `work` and everything it starts. For a spool
+ * runner, which runs several profiles' sites at once in one process.
+ */
+export function withProfile<T>(name: string, work: () => T): T {
+  if (!current) throw new Error("Profiles aren't open yet");
+  const wanted = name.replace(/\s+/g, " ").trim().toLowerCase();
+  const entry = readIndex().profiles.find((p) => p.name.toLowerCase() === wanted);
+  // Not named: the name given may be a profile value.
+  if (!entry) throw new Error("The job names none of the saved profiles; their names are in the profile card's list");
+  mkdirSync(dirOf(entry.id), { recursive: true });
+  return runIn.run(entry, work);
 }
 
 function use(entry: Entry): void {

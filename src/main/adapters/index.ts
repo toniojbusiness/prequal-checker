@@ -20,9 +20,17 @@ export function findAdapter(id: string): Adapter {
   return adapter;
 }
 
+/** The family file of each site loaded from another checkout's build (siteBundles.ts), whose registry isn't this one. */
+const loadedFamilies = new WeakMap<Adapter, string | undefined>();
+
+/** Takes in a site from another checkout's build, with the family file its registry has for it. */
+export function adoptSite(adapter: Adapter, family: string | undefined): void {
+  loadedFamilies.set(adapter, family);
+}
+
 /** The platform a site runs on: its own `platform`, its file's family import, or its own site (platforms.ts). */
 export function sitePlatform(adapter: Adapter): Platform {
-  return platformOf(adapter, siteFamilies[`${adapter.id}.ts`]);
+  return platformOf(adapter, loadedFamilies.has(adapter) ? loadedFamilies.get(adapter) : siteFamilies[`${adapter.id}.ts`]);
 }
 
 export function isAllowedUrl(adapter: Pick<Adapter, "allowedDomains">, url: string): boolean {

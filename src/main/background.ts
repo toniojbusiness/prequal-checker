@@ -4,7 +4,7 @@ import { app, type BrowserWindow } from "electron";
  * The flags of a launch by a script rather than by the user: command-line runs, and the app opened
  * for a script to drive (--isolated, --remote-debugging-port). See inBackground.
  */
-const SCRIPTED = ["--yolo", "--test-run", "--test-yolo", "--isolated", "--health-check", "--list-sites", "--snapshot", "--count-emails", "--explore", "--dump-site", "--skip-site", "--unskip-site", "--remote-debugging-port"];
+const SCRIPTED = ["--yolo", "--yolo-spool", "--test-run", "--test-yolo", "--isolated", "--health-check", "--list-sites", "--snapshot", "--count-emails", "--explore", "--dump-site", "--skip-site", "--unskip-site", "--remote-debugging-port"];
 
 /**
  * Whether this launch runs in the background: never in front, never focused, no Dock icon and none
