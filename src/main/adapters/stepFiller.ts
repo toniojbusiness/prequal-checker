@@ -95,6 +95,12 @@ export interface StepRules {
    */
   existingAccount?: RegExp;
   /**
+   * Sign-ups only: what the page says once the site has made the account, where it keeps its
+   * address and a button like its create one (Pinterest's join dialog moves on to its own
+   * onboarding, "Nice to meet you! What's your name?"). Read once the create button is clicked.
+   */
+  madeText?: RegExp;
+  /**
    * Sign-ups only: CSS selector for what the site shows in place of its next step when the email
    * has an account, where no wording or button tells the two apart (Tory Burch's "Welcome back"
    * sign-in step ends in a "SUBMIT" like its create step). Read at the start of every step,
@@ -2566,8 +2572,9 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         // A site can make the account and keep its form showing (Furniture Row, Ocean State Job
         // Lot), or say so only in a message over it (Bulk Reef Supply's "Thank you for
         // registering"): its reply returns the new account, or its message says it was made.
-        if (answer.made || SAYS_MADE.test(alert)) {
-          ctx.log(`Page ${page}: the site made the account (${answer.made ? `its reply to "${create.text}", ${answer.made}, returns it` : `it says: "${alert}"`}), though its form still shows`);
+        const madeSays = rules.madeText?.exec(after.text)?.[0];
+        if (answer.made || SAYS_MADE.test(alert) || madeSays) {
+          ctx.log(`Page ${page}: the site made the account (${answer.made ? `its reply to "${create.text}", ${answer.made}, returns it` : `it says: "${madeSays ?? alert}"`}), though its form still shows`);
           return "submitted";
         }
         // A form the site drew anew with something the profile answers still empty (a box it shows

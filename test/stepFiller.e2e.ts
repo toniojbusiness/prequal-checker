@@ -1223,6 +1223,20 @@ app.whenReady().then(async () => {
     }
   });
 
+  await check("counts a sign-up made where the site's own wording for it shows over the form it keeps showing (Pinterest's onboarding)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
+      'f.addEventListener("submit", () => { window.created++;',
+      'f.addEventListener("submit", () => { window.created++; f.insertAdjacentHTML("afterbegin", "<h2>Nice to meet you! What\'s your name?</h2>"); return;',
+    )));
+    const reasons: string[] = [];
+    const logs: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, log: (line: string) => void logs.push(line), handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, { ...SIGNUP_RULES, madeText: /\bnice to meet you!/i }), "submitted");
+    assert.equal(await cdp.evaluate("window.created"), 1);
+    assert.deepEqual(reasons, []);
+    assert.ok(logs.some((l) => l.includes(`the site made the account (it says: "Nice to meet you!")`)), logs.join(" / "));
+  });
+
   await check("stops a sign-up whose create button the site answers with an existing account (Best Buy, Azamara, Costa, Dell)", async () => {
     for (const reply of ["An account with this email already exists. Please sign in or use a different email address.", "We found some errors. A user with this Primary email already exists", "This email address appears to be associated with an existing account. If the email address is indeed yours, request a new password.", "The email address you have entered is already registered with Dell. Please sign in with password or OTP."]) {
       await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
