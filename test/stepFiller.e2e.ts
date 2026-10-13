@@ -1952,19 +1952,21 @@ app.whenReady().then(async () => {
   });
 
   await check("a Magento store's sign-up hands the user a form the store sends back with its CAPTCHA box now drawn, not calling it created (Magento family)", async () => {
-    // Magento draws its own CAPTCHA box after failed tries: the page is no longer the one sent,
-    // so fillSteps alone takes the account as created.
+    // Magento draws its own CAPTCHA box after failed tries: the page is no longer the one sent, but
+    // its create form still shows at its address, so fillSteps alone hands it to the user with
+    // what the store says, never calling the account created.
     const plain = magentoStore({ captcha: true });
-    await inStore("magento-captcha-plain-e2e", "mage.test", plain.handle, async (storeCdp, run) => {
+    await inStore("magento-captcha-plain-e2e", "mage.test", plain.handle, async (storeCdp, run, reasons) => {
       await storeCdp.goto("https://www.mage.test/customer/account/create/");
-      assert.equal(await fillSteps(run, { next: /(?!)/, submit: /^create (an )?account$/i, signUp: true, form: 'form[action*="/account/createpost"]', maxSteps: 2 }), "submitted");
+      await assert.rejects(fillSteps(run, { next: /(?!)/, submit: /^create (an )?account$/i, signUp: true, form: 'form[action*="/account/createpost"]', maxSteps: 2 }), /handed off/);
+      assert.match(reasons[0] ?? "", /^The site hasn't created the account yet\. It says: "Incorrect CAPTCHA"/);
     });
     const store = magentoStore({ captcha: true });
     await inStore("magento-captcha-e2e", "mage.test", store.handle, async (storeCdp, run, reasons) => {
       const adapter = magentoSignup("mage-signup", "Example Magento", "https://www.mage.test/customer/account/create/");
       await storeCdp.goto(adapter.startUrl);
       await assert.rejects(adapter.fill(run), /handed off/);
-      assert.deepEqual(reasons, [`The site hasn't created the account yet. It says: "Incorrect CAPTCHA" Fix anything it highlighted and create the account in the panel yourself, then click Continue in the sidebar.`]);
+      assert.deepEqual(reasons, [`The site hasn't created the account yet. It says: "Incorrect CAPTCHA" Fix anything it highlighted and click "Create an Account" in the panel yourself, then click Continue in the sidebar.`]);
     });
   });
 

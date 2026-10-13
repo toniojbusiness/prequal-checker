@@ -2513,7 +2513,13 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         // A site can look the email up only once the form is sent (Best Buy's "An account with this
         // email already exists." over its form), and say so on the page, in a message beside the
         // form (Furniture Row's) or in its reply.
-        const alert = await newAlerts(ctx, alertsBefore, redact);
+        let alert = await newAlerts(ctx, alertsBefore, redact);
+        // A form sent back as a new page can draw its message a moment after it loads (Hyvä's, from
+        // a cookie): up to 3 s for one, where nothing else says why it stayed.
+        for (let tries = 0; !alert && !answer.said && after.signature !== scan.signature && tries < 12; tries++) {
+          await ctx.cdp.sleep(250);
+          alert = await newAlerts(ctx, alertsBefore, redact);
+        }
         if ([after.text, alert, answer.said].some((text) => saysAccountExists(text, EXISTING_ACCOUNT_REPLY))) {
           ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
           return "existing-account";
@@ -2532,11 +2538,14 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
           return "submitted";
         }
         // A form the site drew anew with something the profile answers still empty (a box it shows
-        // only now) is filled again, once, and sent again.
+        // only now) is filled again, once, and sent again. Not one that now asks what only the user
+        // can answer (Magento's CAPTCHA box, drawn after a failed try): that goes to the user, with
+        // what the site says.
+        const answers = (f: PageField) => planFor(f, ctx, rules, keepTicked.has(fieldKey(f, after.fields))).answer;
         if (after.signature !== scan.signature && refilledAt !== after.signature && after.fields.some((f) => {
-          const answer = planFor(f, ctx, rules, keepTicked.has(fieldKey(f, after.fields))).answer;
+          const answer = answers(f);
           return answer && (answer.kind === "text" || answer.kind === "choice" ? !isAnswered(f, after.fields) : answer.kind === "check" && !f.checked);
-        })) {
+        }) && !after.fields.some((f) => f.required && !isAnswered(f, after.fields) && !answers(f))) {
           refilledAt = after.signature;
           ctx.log(`Page ${page}: the site turned "${create.text}" down and drew its form anew, so it is filled again`);
           continue;
