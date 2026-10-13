@@ -8,7 +8,8 @@ const PASSWORD_RULE = /^.{6,15}$/;
 /**
  * Hamilton Book (Edward R. Hamilton, Bookseller), on its own store: first and last name, email,
  * the password twice and an email-alerts box, unticked if the site ticks it; "Register" makes
- * the account. The page's reCAPTCHA is invisible.
+ * the account and opens its sign-in page; Hamilton then emails a link that confirms it, which the
+ * run opens from Gmail. The page's reCAPTCHA is invisible.
  */
 export default {
   kind: "signup",
@@ -16,6 +17,7 @@ export default {
   name: "Hamilton Book",
   startUrl: "https://www.hamiltonbook.com/login/register",
   allowedDomains: ["hamiltonbook.com"],
+  emailed: { from: ["hamiltonbook.com"], link: "hamiltonbook.com" },
   async fill(ctx) {
     const form = "form#registration_form";
     await ctx.cdp.waitFor(`${form} input#password_confirm`, 30_000);
