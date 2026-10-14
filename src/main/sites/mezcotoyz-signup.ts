@@ -1,0 +1,28 @@
+import { withPasswordRule } from "../adapters/kit/password";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+
+/** The site's password rule: 6 or more characters with a lower-case letter, a capital and a digit. */
+const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{6,}$/;
+
+/**
+ * Mezco Toyz (collectible pop-culture figures and toys, Long Island City, New York), on its own
+ * site: /register asks first and last name, the email twice and the password twice, with a sales
+ * and promotions box left unticked; its "Register" creates the account. The search and footer
+ * buttons are never clicked.
+ */
+export default {
+  kind: "signup",
+  id: "mezcotoyz-signup",
+  name: "Mezco Toyz",
+  startUrl: "https://www.mezcotoyz.com/register",
+  allowedDomains: ["mezcotoyz.com"],
+  category: "retail-kids",
+  async fill(ctx) {
+    const form = "form:has(.register-btn)";
+    await ctx.cdp.waitFor(`${form} input[type="password"]`, 30_000);
+    const run = withPasswordRule(ctx, PASSWORD_RULE, "Mezco Toyz takes only passwords of 6 or more characters with a lower-case letter, a capital and a digit");
+    // One page, so there is never a button to advance with.
+    return fillSteps(run, { next: /(?!)/, submit: /^register$/i, signUp: true, form, maxSteps: 2 });
+  },
+} satisfies SignupAdapter;
