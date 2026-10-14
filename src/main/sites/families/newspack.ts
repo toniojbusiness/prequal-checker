@@ -54,14 +54,14 @@ export function newspackSignup(id: string, name: string, host: string, domain: s
       // The dialog's own form, not a registration block in the page that carries the same marking.
       const form = '.newspack-reader-auth-modal form[data-newspack-recaptcha="newspack_register"]';
       const email = `${form} input[name="npe"]`;
-      // A Newspack Campaigns prompt (a newsletter or donation offer) can open over the dialog.
-      await clickIfShown(ctx.cdp, CAMPAIGN_CLOSE, 5000);
-      try {
-        await ctx.cdp.waitFor(email, 20_000);
-      } catch {
-        if (!(await clickIfShown(ctx.cdp, "a[data-newspack-reader-account-link]", 10_000))) throw new Error("The Sign in or register dialog didn't open");
-        await ctx.cdp.waitFor(email, 15_000);
+      // A Newspack Campaigns prompt (a newsletter or donation offer) opens a few seconds after
+      // the page, closing the dialog as it does: it is waited for and closed, and the dialog
+      // opened again from the header's account link.
+      await clickIfShown(ctx.cdp, CAMPAIGN_CLOSE, 8000);
+      if (!(await ctx.cdp.exists(email))) {
+        if (!(await clickIfShown(ctx.cdp, "a[data-newspack-reader-account-link]", 15_000))) throw new Error("The Sign in or register dialog didn't open");
       }
+      await ctx.cdp.waitFor(email, 15_000);
       // A site that verifies new readers registers the email on "Continue" itself. Any other only
       // looks the email up there and opens its "Register" dialog over the first ("We'll create a
       // new account for ..."), whose own "Continue" creates the account and signs the reader in.
