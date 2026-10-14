@@ -20,8 +20,9 @@ const RULES = {
   maxSteps: 4,
   // The older page's answer to an email its realm already has.
   existingAccount: /\binvalid email address\b/i,
-  // Its code page ("Check your email"), whose five one-character boxes take the code it emails.
-  blockers: [{ text: /\benter your unique code below\b/i, selector: 'input[maxlength="1"]', what: "the code it emailed you", emailed: true }],
+  // Its code page ("Check your email"), whose five boxes side by side take the code it emails,
+  // one character each.
+  blockers: [{ text: /\benter your unique code below\b/i, selector: "div:has(> input:nth-of-type(5)) > input", what: "the code it emailed you", emailed: true }],
 } satisfies StepRules;
 
 /** Which of the three sign-in pages the brand shows, once it has loaded (Cloudflare's check first). */
