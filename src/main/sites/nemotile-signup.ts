@@ -10,9 +10,9 @@ const QUESTIONS: SiteQuestion[] = [
 /**
  * Nemo Tile + Stone (tile and stone), on Magento (no reCAPTCHA in its page): its form adds a phone and
  * the address, a trade question and "I have read and accept the Privacy Policy", ticked by its own
- * element.
+ * element; its create button reads "Submit".
  */
 export default {
-  ...magentoSignup("nemotile-signup", "Nemo Tile + Stone", "https://nemotile.com/customer/account/create/", { questions: QUESTIONS, terms: 'input[name^="amccpa_agreement"]' }),
+  ...magentoSignup("nemotile-signup", "Nemo Tile + Stone", "https://nemotile.com/customer/account/create/", { questions: QUESTIONS, terms: 'input[name^="amccpa_agreement"]', submit: /^submit$/i }),
   category: "retail-home",
 };
