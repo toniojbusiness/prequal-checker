@@ -15,6 +15,9 @@ const QUESTIONS: SiteQuestion[] = [
   { id: "referral", ask: [/how did you hear about us/], controls: ["text"], answer: () => leave() },
 ];
 
+/** What the page says once the account is made; it can keep the create form on the page beside it. */
+const MADE = /\baccount created\. you are now signed in\b/i;
+
 /**
  * An independent cinema's account and free rewards program on Cinema Hosting's "cashless"
  * account, on the cinema's own site: /myaccount's "CREATE ACCOUNT" form asks first and last name,
@@ -35,7 +38,7 @@ export function cinemaHostingSignup(id: string, name: string, domain: string): S
       await ctx.cdp.waitFor(`${form} #pw2`, 30_000);
       const run = withPasswordRule(ctx, PASSWORD_RULE, `${name} takes only passwords of 10 to 100 characters`);
       // One page, so there is never a button to advance with.
-      return fillSteps(run, { next: /(?!)/, submit: /^create account$/i, signUp: true, form, maxSteps: 2, questions: QUESTIONS });
+      return fillSteps(run, { next: /(?!)/, submit: /^create account$/i, signUp: true, form, maxSteps: 2, questions: QUESTIONS, madeText: MADE });
     },
   };
 }
