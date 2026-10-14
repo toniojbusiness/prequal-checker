@@ -1,5 +1,4 @@
 import { leave, type SiteQuestion } from "../adapters/questions";
-import { waitForBox } from "../adapters/kit/signupSteps";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
@@ -23,14 +22,14 @@ export default {
   allowedDomains: ["jambase.com"],
   category: "entertainment",
   async fill(ctx) {
-    await waitForBox(ctx, /e-?mail/i);
+    await ctx.cdp.waitFor('input[name="user_login"]', 30_000);
     return fillSteps(ctx, {
       next: /^continue$/i,
       nextOnlyIfText: /^(?![\s\S]*let'?s create your account)/i,
       submit: /^continue$/i,
       submitOnlyIfText: CREATE_STEP,
       signUp: true,
-      form: "form.jb-my-jambase-interstitial-modal-form, form#jb-my-jambase-interstitial-modal-form",
+      form: 'form:has(input[name="user_login"])',
       maxSteps: 4,
       questions: QUESTIONS,
     });

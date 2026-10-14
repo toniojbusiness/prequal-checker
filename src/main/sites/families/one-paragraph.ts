@@ -1,5 +1,12 @@
+import { text, type SiteQuestion } from "../../adapters/questions";
 import { fillSteps } from "../../adapters/stepFiller";
 import type { SignupAdapter } from "../../adapters/types";
+
+/** Gravity Forms' Name field labels its two boxes "First" and "Last" alone. */
+const QUESTIONS: SiteQuestion[] = [
+  { id: "firstName", ask: [/^first\b/], controls: ["text"], answer: (p) => text(p.firstName) },
+  { id: "lastName", ask: [/^last\b/], controls: ["text"], answer: (p) => text(p.lastName) },
+];
 
 /**
  * A 1 Paragraph, Inc. fiction magazine's free account (Analog, Asimov's, Ellery Queen, Alfred
@@ -21,7 +28,7 @@ export function oneParagraphSignup(id: string, name: string, domain: string): Si
       const form = 'form[id^="gform_"]:has(input[type="password"])';
       await ctx.cdp.waitFor(form, 30_000);
       // One page, so there is never a button to advance with.
-      return fillSteps(ctx, { next: /(?!)/, submit: /^register$/i, signUp: true, form, maxSteps: 2 });
+      return fillSteps(ctx, { next: /(?!)/, submit: /^register$/i, signUp: true, form, maxSteps: 2, questions: QUESTIONS });
     },
   };
 }
