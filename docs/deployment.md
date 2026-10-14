@@ -1124,7 +1124,9 @@ the branch on master, with `npm run diff -- -c env=dev` read first: the alarm to
 the email subscription for `toniojbusiness@gmail.com` and the 5xx alarm, and the deployer role and
 its policy new; every function's code updated in place; nothing replaced. (Dev had been deployed
 from an unmerged branch, whose test was done; that deploy took its additions, an SES grant of the
-testers' function and its code, back out until it merges.) The subscription waits on its
+testers' function and its code, back out until it merged; once it had (#28, the entry above),
+dev was deployed again from this branch with it, the diff giving back that grant and the owners
+group's retain policies and nothing else.) The subscription waits on its
 confirmation (section 17, step 2). Then GitHub Actions deployed dev twice from the branch (a
 temporary trigger, since removed): the deployer role's credentials made the change set ("could not
 be used to assume ... Proceeding anyway" for the bootstrap's roles, as meant), `changeSet.ts`
