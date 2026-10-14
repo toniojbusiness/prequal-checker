@@ -1295,6 +1295,22 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("window.set"), 1);
   });
 
+  await check("sets the saved password, not the site's generated one, on WordPress's set-password page (#pass1 revealed)", async () => {
+    // As wp-login.php?action=rp: user-profile.js shows the generated password in pass1 as text.
+    const page = "data:text/html," + encodeURIComponent(`<form name="resetpassform" id="f" action="javascript:void(0)">
+        <label for="pass1">New password</label>
+        <input type="password" data-reveal="1" data-pw="Generated-Kx81!zq" name="pass1" id="pass1" class="input password-input" value="" autocomplete="new-password">
+        <button type="button" class="wp-hide-pw" aria-label="Hide password">Hide</button>
+        <input type="submit" id="wp-submit" value="Save Password">
+      </form>
+      <script>window.saved = null; pass1.value = pass1.dataset.pw; pass1.type = "text";
+        f.addEventListener("submit", () => { window.saved = pass1.value; document.body.innerHTML = "<p>Your password has been reset.</p>"; });</script>`);
+    const email = { kind: "link" as const, read: async () => ({ found: page }) };
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, email, handOff: async () => {} };
+    assert.equal(await followEmailedLink(signupCtx, /^(save|reset) password$/i), PASSWORD_SET);
+    assert.equal(await cdp.evaluate("window.saved"), signupProfile.accountPassword);
+  });
+
   await check("stops a sign-up whose create button the site answers with an existing account (Best Buy, Azamara, Costa, Dell)", async () => {
     for (const reply of ["An account with this email already exists. Please sign in or use a different email address.", "We found some errors. A user with this Primary email already exists", "This email address appears to be associated with an existing account. If the email address is indeed yours, request a new password.", "The email address you have entered is already registered with Dell. Please sign in with password or OTP."]) {
       await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
