@@ -16,10 +16,21 @@ const QUESTIONS: SiteQuestion[] = [
 ];
 
 /**
+ * "I agree to the Traxsource Privacy Policy." is a switch drawn as a <div> (its script reads the
+ * class "checked" on Submit, "You must agree to the Traxsource Privacy Policy to register"), which
+ * the scan never sees, so it is ticked here, only when it isn't yet.
+ */
+const AGREE_PRIVACY = `(() => {
+  const box = document.querySelector(".radio-item.consent .radio-switch");
+  if (box && !box.classList.contains("checked")) box.click();
+})()`;
+
+/**
  * Traxsource (electronic and dance music download store, New Jersey), on its own site: /signup is
  * one form: a username, the password twice, the email twice, first and last name and the country,
- * an optional recovery phone (left, see QUESTIONS) and three newsletter boxes, left unticked. Its
- * "Submit" link posts the form by script and shows the site's reply in place of it.
+ * an optional recovery phone (left, see QUESTIONS), three newsletter boxes, left unticked, and the
+ * privacy policy switch, ticked (see AGREE_PRIVACY). Its "Submit" link posts the form by script
+ * and shows the site's reply in place of it.
  */
 export default {
   kind: "signup",
@@ -32,6 +43,16 @@ export default {
     const form = "form#signupFrm";
     await ctx.cdp.waitFor(`${form} input#password2`, 30_000);
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^submit$/i, signUp: true, form, questions: QUESTIONS, maxSteps: 2 });
+    return fillSteps(ctx, {
+      next: /(?!)/,
+      submit: /^submit$/i,
+      signUp: true,
+      form,
+      questions: QUESTIONS,
+      maxSteps: 2,
+      beforePage: async ({ cdp }) => {
+        await cdp.evaluate(AGREE_PRIVACY);
+      },
+    });
   },
 } satisfies SignupAdapter;
