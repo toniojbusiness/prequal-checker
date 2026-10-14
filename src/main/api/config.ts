@@ -20,6 +20,12 @@ export interface BackendEndpoints {
   userPoolId: string;
   /** The desktop app's Cognito app client: public, with no secret. */
   userPoolClientId: string;
+  /**
+   * Where installers and the update feed are downloaded from (the stack's CloudFront
+   * distribution), without a trailing slash; src/main/updates.ts reads `<downloadsUrl>/releases/`.
+   * Absent from an entry written before Phase 7.
+   */
+  downloadsUrl?: string;
 }
 
 export type BackendConfig =
@@ -51,18 +57,26 @@ export function resolveBackend(built: unknown): BackendConfig {
   const unconfigured = (reason: string): BackendConfig => ({ state: "unconfigured", environment: env, reason });
   if (endpoints === null || endpoints === undefined) return unconfigured(`no ${env} backend is deployed yet (config/backend.json)`);
   if (typeof endpoints !== "object") return unconfigured(`config/backend.json's ${env} entry isn't an object`);
-  const { apiUrl, region, userPoolId, userPoolClientId } = endpoints as Record<string, unknown>;
-  let url: URL;
-  try {
-    url = new URL(String(apiUrl));
-  } catch {
-    return unconfigured(`config/backend.json's ${env} apiUrl isn't a URL`);
-  }
-  if (!(url.protocol === "https:" || (url.protocol === "http:" && loopback(url))) || url.username || url.password || url.search || url.hash) {
-    return unconfigured(`config/backend.json's ${env} apiUrl must be https`);
-  }
+  const { apiUrl, region, userPoolId, userPoolClientId, downloadsUrl } = endpoints as Record<string, unknown>;
+  /** `value` as a base URL the app may fetch from, or why it can't be one. */
+  const baseUrl = (name: string, value: unknown): URL | string => {
+    let url: URL;
+    try {
+      url = new URL(String(value));
+    } catch {
+      return `config/backend.json's ${env} ${name} isn't a URL`;
+    }
+    if (!(url.protocol === "https:" || (url.protocol === "http:" && loopback(url))) || url.username || url.password || url.search || url.hash) {
+      return `config/backend.json's ${env} ${name} must be https`;
+    }
+    return url;
+  };
+  const url = baseUrl("apiUrl", apiUrl);
+  if (typeof url === "string") return unconfigured(url);
+  const downloads = downloadsUrl === undefined ? undefined : baseUrl("downloadsUrl", downloadsUrl);
+  if (typeof downloads === "string") return unconfigured(downloads);
   if (typeof region !== "string" || !REGION.test(region)) return unconfigured(`config/backend.json's ${env} region isn't an AWS region`);
   if (typeof userPoolId !== "string" || !userPoolId.startsWith(`${region}_`) || !/^[\w-]+_[0-9A-Za-z]+$/.test(userPoolId)) return unconfigured(`config/backend.json's ${env} userPoolId isn't a user pool of ${region}`);
   if (typeof userPoolClientId !== "string" || !/^[0-9a-z]{1,128}$/.test(userPoolClientId)) return unconfigured(`config/backend.json's ${env} userPoolClientId isn't an app client id`);
-  return { state: "configured", environment: env, apiUrl: url.href.replace(/\/+$/, ""), region, userPoolId, userPoolClientId };
+  return { state: "configured", environment: env, apiUrl: url.href.replace(/\/+$/, ""), region, userPoolId, userPoolClientId, ...(downloads ? { downloadsUrl: downloads.href.replace(/\/+$/, "") } : {}) };
 }

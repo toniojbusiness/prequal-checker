@@ -51,6 +51,19 @@ test("an entry that isn't what the generator writes is unconfigured, saying what
   assert.equal(broken({ apiUrl: "http://127.0.0.1:4010" }).state, "configured");
 });
 
+test("an entry's downloads (Phase 7) are its CloudFront URL, without a trailing slash; an older entry has none", () => {
+  const config = resolveBackend({ environment: "dev", endpoints: { ...endpoints("dev"), downloadsUrl: "https://d111111abcdef8.cloudfront.net/" } });
+  assert.equal(config.state === "configured" ? config.downloadsUrl : null, "https://d111111abcdef8.cloudfront.net");
+  const older = resolveBackend({ environment: "dev", endpoints: endpoints("dev") });
+  assert.equal(older.state, "configured");
+  assert.ok(!("downloadsUrl" in older));
+  for (const downloadsUrl of ["http://d111111abcdef8.cloudfront.net", "https://d1.cloudfront.net/?x=1", "not a url"]) {
+    const bad = resolveBackend({ environment: "dev", endpoints: { ...endpoints("dev"), downloadsUrl } });
+    assert.equal(bad.state, "unconfigured", downloadsUrl);
+    assert.match(bad.state === "unconfigured" ? bad.reason : "", /downloadsUrl/);
+  }
+});
+
 /** scripts/backend.mjs's backendFor(env, file), as build.mjs runs it, in plain Node. */
 function backendFor(env: string | undefined, file: string): unknown {
   const script = path.resolve("scripts/backend.mjs");

@@ -1,9 +1,74 @@
+import { Duration } from "aws-cdk-lib";
+import { AllowedMethods, CachePolicy, Distribution as CloudFrontDistribution, HttpVersion, PriceClass, ResponseHeadersPolicy, ViewerProtocolPolicy, type BehaviorOptions } from "aws-cdk-lib/aws-cloudfront";
+import { S3BucketOrigin } from "aws-cdk-lib/aws-cloudfront-origins";
+import { BlockPublicAccess, Bucket, BucketEncryption, type CfnBucket, ObjectOwnership } from "aws-cdk-lib/aws-s3";
 import { Construct } from "constructs";
 import type { FeatureProps } from "./feature.ts";
 
-/** Installers and updates (Phase 7): a private S3 bucket behind CloudFront. Nothing yet. */
+/**
+ * Installers and updates (Phase 7): a private, versioned bucket that only CloudFront may read
+ * (origin access control), served over HTTPS at CloudFront's own domain. The layout, which the
+ * release script (scripts/release.mjs) writes and the app's updater (src/main/updates.ts) reads:
+ *
+ *   releases/latest.yml, latest-mac.yml           the update feeds, as electron-updater reads them
+ *   releases/OneProfile-<version>-...             each release's installers, never overwritten
+ *   releases/OneProfile-latest-...                the newest installer under a name that stays, to link to
+ *   legal/                                        the terms and privacy pages (step 11)
+ *
+ * What changes from release to release (every name with "latest" in it) is cached a minute; the
+ * rest a day by default, and as long as its Cache-Control says (a year, for an installer).
+ */
 export class Distribution extends Construct {
-  constructor(scope: Construct, id: string, _props: FeatureProps) {
+  readonly bucket: Bucket;
+  readonly distribution: CloudFrontDistribution;
+
+  constructor(scope: Construct, id: string, { config, prefix }: FeatureProps) {
     super(scope, id);
+    this.bucket = new Bucket(this, "Bucket", {
+      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
+      objectOwnership: ObjectOwnership.BUCKET_OWNER_ENFORCED,
+      // Encrypted with a key S3 owns (no cost, and CloudFront reads it as it is).
+      encryption: BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      // A feed or installer overwritten by mistake can be brought back for 90 days.
+      versioned: true,
+      lifecycleRules: [{ id: "old-versions", noncurrentVersionExpiration: Duration.days(90), abortIncompleteMultipartUploadAfter: Duration.days(7) }],
+      // Kept in staging and prod, as customers' installed apps update from it.
+      removalPolicy: config.dataRemovalPolicy,
+    });
+    // Fixed, as the table's is: a changed logical id would make CloudFormation create a new, empty bucket.
+    (this.bucket.node.defaultChild as CfnBucket).overrideLogicalId("DownloadsBucket");
+
+    const origin = S3BucketOrigin.withOriginAccessControl(this.bucket);
+    const behavior = (cachePolicy: CachePolicy | typeof CachePolicy.CACHING_OPTIMIZED): BehaviorOptions => ({
+      origin,
+      viewerProtocolPolicy: ViewerProtocolPolicy.HTTPS_ONLY,
+      allowedMethods: AllowedMethods.ALLOW_GET_HEAD,
+      cachePolicy,
+      compress: true,
+      responseHeadersPolicy: ResponseHeadersPolicy.SECURITY_HEADERS,
+    });
+    const changing = new CachePolicy(this, "ChangingCache", {
+      cachePolicyName: `${prefix}-latest`,
+      comment: `${prefix}: what each release changes (the update feeds, the latest installers), a minute at most`,
+      defaultTtl: Duration.minutes(1),
+      maxTtl: Duration.minutes(1),
+      minTtl: Duration.seconds(0),
+      enableAcceptEncodingGzip: true,
+      enableAcceptEncodingBrotli: true,
+    });
+    this.distribution = new CloudFrontDistribution(this, "Cdn", {
+      comment: `${prefix}: installers and updates`,
+      defaultBehavior: behavior(CachePolicy.CACHING_OPTIMIZED),
+      additionalBehaviors: { "*latest*": behavior(changing) },
+      // North America and Europe's edges: the cheapest class, and where the customers are.
+      priceClass: PriceClass.PRICE_CLASS_100,
+      httpVersion: HttpVersion.HTTP2_AND_3,
+    });
+  }
+
+  /** The distribution's base URL, without a trailing slash. */
+  get url(): string {
+    return `https://${this.distribution.distributionDomainName}`;
   }
 }

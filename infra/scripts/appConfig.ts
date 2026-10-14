@@ -20,6 +20,8 @@ export interface Endpoints {
   region: string;
   userPoolId: string;
   userPoolClientId: string;
+  /** Where installers and the update feed are downloaded from (CloudFront): the app's updater reads `<downloadsUrl>/releases/`. */
+  downloadsUrl: string;
 }
 
 /** `current` (config/backend.json) with `env`'s entry made from `outputs` (a CDK outputs file). */
@@ -33,9 +35,12 @@ export function withEnvironment(current: Record<string, unknown>, env: string, o
     return value;
   };
   if (output("Environment") !== env) throw new Error(`PrequalChecker-${env} says it is ${output("Environment")}`);
-  const apiUrl = output("ApiUrl").replace(/\/+$/, "");
-  if (!apiUrl.startsWith("https://")) throw new Error(`PrequalChecker-${env}'s ApiUrl isn't https`);
-  const endpoints: Endpoints = { apiUrl, region: output("Region"), userPoolId: output("UserPoolId"), userPoolClientId: output("UserPoolClientId") };
+  const https = (name: string): string => {
+    const url = output(name).replace(/\/+$/, "");
+    if (!url.startsWith("https://")) throw new Error(`PrequalChecker-${env}'s ${name} isn't https`);
+    return url;
+  };
+  const endpoints: Endpoints = { apiUrl: https("ApiUrl"), region: output("Region"), userPoolId: output("UserPoolId"), userPoolClientId: output("UserPoolClientId"), downloadsUrl: https("DownloadsUrl") };
   return { ...current, [env]: endpoints };
 }
 

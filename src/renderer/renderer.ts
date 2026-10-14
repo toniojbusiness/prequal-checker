@@ -3,6 +3,7 @@ import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, typ
 import { initGmail } from "./gmail";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
+import { initUpdates } from "./updates";
 import { tally as joinTally } from "./text";
 import { initVirtualList } from "./virtualList";
 
@@ -2103,6 +2104,7 @@ async function init(): Promise<void> {
     log: addLog,
     changed: () => renderSites(),
   });
+  initUpdates(api, $("update"), { cleanError: cleanIpcError, log: addLog });
   // A save that failed or a record that couldn't be read, before the sidebar loaded and as it goes.
   api.onWarning((message) => addLog(message, true));
   for (const message of await orElse(api.warnings(), [], "The app's warnings")) addLog(message, true);
