@@ -5,3 +5,5 @@ dist-test/
 test-results/
 src/main/sites.generated.ts
 release/
+cdk.out/
+cdk-outputs/
