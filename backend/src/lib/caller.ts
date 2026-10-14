@@ -1,0 +1,65 @@
+import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
+import { createHash } from "node:crypto";
+import { isIP } from "node:net";
+import { json, type Response } from "./http.ts";
+
+/** Who called a protected route, from the token API Gateway's authorizer checked, and from where. */
+export interface Caller {
+  /** The Cognito user id: the access token's subject. */
+  userId: string;
+  /** The app's X-Installation-Id, where it is a random UUID as the app makes them; null otherwise. */
+  installationId: string | null;
+  /** A hash of the network the request came from (networkOf), never the address itself. */
+  network: string | null;
+}
+
+/** A random (version 4) UUID, as the app's installation ids are. */
+const INSTALLATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/**
+ * The caller of a route behind the API's Cognito JWT authorizer, which has already checked the
+ * token's signature, issuer, expiry and app client before this runs; or the 401 that turns away an
+ * ID token (it is for the app itself, not the API) or a token without a subject.
+ */
+export function callerOf(event: APIGatewayProxyEventV2WithJWTAuthorizer): Caller | Response {
+  const claims = event.requestContext.authorizer?.jwt?.claims ?? {};
+  if (claims.token_use !== "access" || typeof claims.sub !== "string" || !claims.sub) return json(401, { error: "access_token_required" });
+  const installation = event.headers?.["x-installation-id"]?.toLowerCase();
+  return {
+    userId: claims.sub,
+    installationId: installation && INSTALLATION_ID.test(installation) ? installation : null,
+    network: networkOf(event.requestContext.http?.sourceIp),
+  };
+}
+
+/** A route's work for a signed-in caller: the caller, or callerOf's 401. */
+export function signedIn<E extends APIGatewayProxyEventV2WithJWTAuthorizer>(work: (request: { event: E; caller: Caller }) => Response | Promise<Response>) {
+  return (event: E): Response | Promise<Response> => {
+    const caller = callerOf(event);
+    return "statusCode" in caller ? caller : work({ event, caller });
+  };
+}
+
+/**
+ * The network an address is in (its /24, or an IPv6 address's /48), hashed: enough to tell that two
+ * requests came from the same place, or didn't, without keeping where that is. Null for anything
+ * that isn't an IP address.
+ */
+export function networkOf(address: string | undefined): string | null {
+  if (!address) return null;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)?.[1];
+  const ip = mapped ?? address;
+  let prefix: string;
+  if (isIP(ip) === 4) {
+    prefix = `v4:${ip.split(".").slice(0, 3).join(".")}`;
+  } else if (isIP(ip) === 6) {
+    const [head = "", tail = ""] = ip.toLowerCase().split("::");
+    const left = head ? head.split(":") : [];
+    const right = ip.includes("::") && tail ? tail.split(":") : [];
+    const groups = ip.includes("::") ? [...left, ...Array<string>(8 - left.length - right.length).fill("0"), ...right] : left;
+    prefix = `v6:${groups.slice(0, 3).map((group) => group.padStart(4, "0")).join(":")}`;
+  } else {
+    return null;
+  }
+  return createHash("sha256").update(prefix).digest("base64url").slice(0, 22);
+}

@@ -728,6 +728,99 @@ fieldset.field legend {
   color: var(--muted);
 }
 
+/* Account: signed out, Sign in and Create account and their forms; signed in, folded to its email and the backend's line */
+
+#account-card.folded .card-head {
+  margin-bottom: 2px;
+}
+
+#account-state {
+  flex: none;
+  margin-left: auto;
+}
+
+.account-body,
+.account-form {
+  display: grid;
+  gap: 10px;
+}
+
+#account-card.folded .account-body {
+  gap: 2px;
+}
+
+.account-note {
+  color: var(--muted);
+}
+
+/* What happened that no form shows: an email confirmed, a sign-in that ended. */
+.account-notice {
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+
+.account-email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.account-line {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.account-line.offline {
+  color: var(--warn-text);
+}
+
+.account-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.account-actions .link {
+  margin-right: auto;
+  white-space: nowrap;
+}
+
+/* Under a code's field, close to it. */
+.account-resend {
+  margin-top: -4px;
+  font-size: 12px;
+}
+
+/* The digits typed spaced out, for reading them against the email; the placeholder as any other. */
+.code-input:not(:placeholder-shown) {
+  letter-spacing: 0.12em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The terms checkbox, its links opening the documents in the browser. */
+.agree {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.agree input {
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.agree .link {
+  font: inherit;
+  font-weight: 550;
+}
+
 /* Gmail: once connected, one row (folded) until Manage opens it */
 
 #gmail-card.folded .card-head {

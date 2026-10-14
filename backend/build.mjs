@@ -18,6 +18,9 @@ await Promise.all(
       format: "esm",
       // Lambda's nodejs24.x runtime.
       target: "node24",
+      // The AWS SDK, bundled in, requires Node's own modules (node:https) as it runs: an ES module has
+      // no require of its own, so it is given one.
+      banner: { js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);' },
       minify: true,
       sourcemap: true,
       sourcesContent: false,

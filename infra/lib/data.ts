@@ -1,4 +1,5 @@
 import { AttributeType, BillingMode, type CfnTable, Table } from "aws-cdk-lib/aws-dynamodb";
+import { type IGrantable, PolicyStatement } from "aws-cdk-lib/aws-iam";
 import { Construct } from "constructs";
 import type { FeatureProps } from "./feature.ts";
 
@@ -32,5 +33,13 @@ export class Data extends Construct {
     // Its logical id is fixed, apart from where the construct sits: a changed one would make
     // CloudFormation create a new, empty table.
     (this.table.node.defaultChild as CfnTable).overrideLogicalId("Table");
+  }
+
+  /**
+   * Lets `grantee` (a function's role) make exactly these calls (`dynamodb:GetItem`, ...) on the
+   * table's items, and no other: not its index, a scan, or a delete unless named.
+   */
+  grant(grantee: IGrantable, ...actions: `dynamodb:${string}`[]): void {
+    grantee.grantPrincipal.addToPrincipalPolicy(new PolicyStatement({ actions, resources: [this.table.tableArn] }));
   }
 }

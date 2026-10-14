@@ -27,6 +27,16 @@
         </div>
       </div>
 
+      <!-- The OneProfile account: sign in, create an account and agree to the terms (account.ts). Hidden in a build with no backend. -->
+      <section class="card" id="account-card" hidden>
+        <div class="card-head">
+          <h2>Account</h2>
+          <span class="pill" id="account-state"></span>
+          <button class="link" id="account-sign-out" type="button" hidden>Sign out</button>
+        </div>
+        <div id="account-body" class="account-body"></div>
+      </section>
+
       <section class="card" id="profile-card">
         <div class="card-head">
           <h2 id="profile-title">Profile</h2>

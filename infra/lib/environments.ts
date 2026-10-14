@@ -27,7 +27,31 @@ export interface EnvironmentConfig {
   alarms: boolean;
   /** Whether a deploy must name its AWS account and region (`-c account=... -c region=...`) rather than take the CLI's. */
   explicitTarget: boolean;
+  /** Who the user pool's emails (sign-up codes, password resets) come from. */
+  email: EmailSender;
 }
+
+/**
+ * Cognito's own sender, which needs no setup but sends at most 50 emails a day from
+ * no-reply@verificationemail.com: enough for dev and staging. Or Amazon SES, from an address of a
+ * domain verified in SES (with SES production access), which prod moves to before launch
+ * (docs/deployment.md, "Email from your own domain"). Changing it updates the user pool in place.
+ */
+export type EmailSender =
+  | { sender: "cognito" }
+  | {
+      sender: "ses";
+      /** The address the emails come from, such as no-reply@example.com: of `verifiedDomain`. */
+      from: string;
+      /** The name shown with it, such as "OneProfile". */
+      fromName?: string;
+      /** Where a reply goes, if not to `from`. */
+      replyTo?: string;
+      /** The domain verified in SES that `from` is in. */
+      verifiedDomain: string;
+      /** The region SES is set up in. */
+      sesRegion: string;
+    };
 
 const protectedData = {
   dataRemovalPolicy: RemovalPolicy.RETAIN,
@@ -49,18 +73,23 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     throttle: { rateLimit: 5, burstLimit: 10 },
     alarms: false,
     explicitTarget: false,
+    email: { sender: "cognito" },
   },
   staging: {
     name: "staging",
     ...protectedData,
     logRetention: RetentionDays.ONE_MONTH,
     throttle: { rateLimit: 5, burstLimit: 10 },
+    email: { sender: "cognito" },
   },
   prod: {
     name: "prod",
     ...protectedData,
     logRetention: RetentionDays.THREE_MONTHS,
     throttle: { rateLimit: 20, burstLimit: 40 },
+    // Cognito's own sender until the sending domain is verified in SES, before launch: then
+    // { sender: "ses", from: "no-reply@<domain>", fromName: "OneProfile", verifiedDomain: "<domain>", sesRegion: "us-east-1" }.
+    email: { sender: "cognito" },
   },
 };
 

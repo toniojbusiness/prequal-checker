@@ -25,8 +25,21 @@ export function event(routeKey: string): APIGatewayProxyEventV2 {
   };
 }
 
-/** The same, with the claims API Gateway's JWT authorizer took from the caller's token. */
-export function signedIn(routeKey: string, claims: Record<string, string | number | boolean | string[]>): APIGatewayProxyEventV2WithJWTAuthorizer {
+/** The same, with the claims API Gateway's JWT authorizer took from the caller's token, and what else the request had. */
+export function signedIn(
+  routeKey: string,
+  claims: Record<string, string | number | boolean | string[]>,
+  request: { body?: string; isBase64Encoded?: boolean; headers?: Record<string, string>; sourceIp?: string } = {},
+): APIGatewayProxyEventV2WithJWTAuthorizer {
   const base = event(routeKey);
-  return { ...base, requestContext: { ...base.requestContext, authorizer: { principalId: "", integrationLatency: 0, jwt: { claims, scopes: [] } } } };
+  return {
+    ...base,
+    headers: { ...base.headers, ...request.headers },
+    ...(request.body === undefined ? {} : { body: request.body, isBase64Encoded: request.isBase64Encoded ?? false }),
+    requestContext: {
+      ...base.requestContext,
+      http: { ...base.requestContext.http, ...(request.sourceIp ? { sourceIp: request.sourceIp } : {}) },
+      authorizer: { principalId: "", integrationLatency: 0, jwt: { claims, scopes: [] } },
+    },
+  };
 }

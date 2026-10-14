@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, GmailStatus, HealthView, PanelStatus, ProfileView, RunStatus, SiteRecord, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, GmailStatus, HealthView, PanelStatus, ProfileView, RunStatus, SiteRecord, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -70,6 +70,22 @@ const api: Api = {
   warnings: () => ipcRenderer.invoke("app:warnings"),
   background: () => ipcRenderer.invoke("background:get"),
   backendStatus: () => ipcRenderer.invoke("backend:status"),
+  getAuth: () => ipcRenderer.invoke("auth:get"),
+  signUp: (email, password, agreed) => ipcRenderer.invoke("auth:sign-up", email, password, agreed),
+  confirmSignUp: (code) => ipcRenderer.invoke("auth:confirm", code),
+  resendCode: () => ipcRenderer.invoke("auth:resend"),
+  signIn: (email, password) => ipcRenderer.invoke("auth:sign-in", email, password),
+  setNewPassword: (password) => ipcRenderer.invoke("auth:new-password", password),
+  submitMfaCode: (code) => ipcRenderer.invoke("auth:mfa", code),
+  forgotPassword: (email) => ipcRenderer.invoke("auth:forgot", email),
+  resetPassword: (code, password) => ipcRenderer.invoke("auth:reset", code, password),
+  acceptTerms: () => ipcRenderer.invoke("auth:accept-terms"),
+  signOut: () => ipcRenderer.invoke("auth:sign-out"),
+  cancelAuth: () => ipcRenderer.invoke("auth:cancel"),
+  openAccountDocument: (document) => ipcRenderer.send("auth:open", document),
+  onAuth: (callback) => {
+    ipcRenderer.on("auth:status", (_event, view: AuthView) => callback(view));
+  },
   onWarning: (callback) => {
     ipcRenderer.on("app:warning", (_event, message: string) => callback(message));
   },

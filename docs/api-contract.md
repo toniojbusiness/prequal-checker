@@ -9,8 +9,8 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | Route | Auth | Phase | Construct | App service |
 | --- | --- | --- | --- | --- |
 | `GET /health` | open | 1, built | `api.ts` | `statusService.ts` |
-| `GET /me` | token | 1, built (`userId`); grows to 6 | `account.ts` | `subscriptionService.ts` |
-| `POST /terms` | token | 3 | `account.ts` | `authService.ts` |
+| `GET /me` | token | 1, built (`userId`, and `terms` in 3); grows to 6 | `account.ts` | `subscriptionService.ts`, `authService.ts` |
+| `POST /terms` | token | 3, built | `account.ts` | `authService.ts` |
 | `POST /devices/register` | token, installation | 5 | `devices.ts` | `deviceService.ts` |
 | `GET /devices` | token | 5 | `devices.ts` | `deviceService.ts` |
 | `DELETE /devices/{installationId}` | token | 5 | `devices.ts` | `deviceService.ts` |
@@ -36,7 +36,8 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
   - *active device*: the installation is a registered, verified (`ACTIVE`) device of the account.
   - *session*: the installation holds the account's session lease.
 - **Account checks**, on every route that does something (all but `/health`, `/me`, `/terms` and
-  the webhook): `403 terms_required` until the current terms are accepted, `403 account_disabled`,
+  the webhook; `checkedAccount` in `backend/src/lib/accountCheck.ts` makes a route one): `403
+  terms_required` until the current terms are accepted, `403 account_disabled`,
   `403 account_expired` (a trial or paid period over), `403 review_required` (unusual use: the
   device must be verified again by an emailed code).
 - **Errors** answer `{ "error": "<code>", "message": "<words, optional>" }` with the codes below;
@@ -52,7 +53,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | Status | `error` | When |
 | --- | --- | --- |
 | 400 | `bad_request` | A body or parameter isn't what the route takes |
-| 400 | `terms_version_unknown` | `POST /terms` names a version that isn't the current one |
+| 400 | `terms_version_unknown` | `POST /terms` names a version that isn't the current one; `current` |
 | 400 | `code_invalid` | A device code that doesn't match; `attemptsLeft` |
 | 400 | `signature_invalid` | `POST /webhooks/stripe` without Stripe's valid signature |
 | 401 | `access_token_required` | An ID token, or a token without a subject, in place of an access token |
@@ -87,13 +88,15 @@ reached the backend its build was made for.
 
 Token; `X-Installation-Id` optional (without it, `device` and `session` are left out). Who the
 caller is, and everything the app shows about the account. Today the backend answers `userId`
-alone; each phase adds its fields:
+and `terms` (`accepted` null until the account accepts any; `documents`, where the current terms
+of service and privacy policy are published, under the environment's downloads URL); each phase
+adds its fields:
 
 ```json
 200 {
   "userId": "8f1c…",
   "account": { "status": "TRIAL", "plan": "pro", "trialEndsAt": "2026-11-13T00:00:00Z", "currentPeriodEnd": null, "reviewRequired": false },
-  "terms": { "current": "2026-10", "accepted": "2026-10" },
+  "terms": { "current": "2026-10", "accepted": "2026-10", "documents": { "termsOfService": "https://d1….cloudfront.net/legal/terms-of-service.html", "privacyPolicy": "https://d1….cloudfront.net/legal/privacy-policy.html" } },
   "entitlements": { "maxDevices": 2, "maxProfiles": 2, "swapsPer30Days": 2 },
   "device": { "status": "ACTIVE", "swapsLeft": 2 },
   "session": { "state": "HELD", "leaseUntil": "2026-10-14T01:40:00Z" },
@@ -110,16 +113,19 @@ Errors: `401`.
 
 ### `POST /terms`
 
-Token. Accepts the terms of service and privacy policy: at sign-up (the required checkbox), and
-again when `GET /me` shows a newer `terms.current`. The backend records the version, its own time,
-the installation and the source network.
+Token. Accepts the terms of service and privacy policy: at sign-up (the required checkbox, sent
+at the account's first sign-in), and again when `GET /me` shows a newer `terms.current`. The
+backend records the version and its own time on the account, making the account the first time,
+and a `TERMS#<version>` item kept as the record, with the installation (`X-Installation-Id`) and
+a hash of the source network (its /24 or /48). Accepting a version again changes nothing and
+answers as the first time, with the first `acceptedAt`. The version is `config/terms.json`'s.
 
 ```json
 { "version": "2026-10" }
 200 { "terms": { "current": "2026-10", "accepted": "2026-10", "acceptedAt": "2026-10-14T01:30:00Z" } }
 ```
 
-Errors: `400 terms_version_unknown`, `400 bad_request`.
+Errors: `400 terms_version_unknown` (with `current`), `400 bad_request`.
 
 ### `POST /devices/register`
 

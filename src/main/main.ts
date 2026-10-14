@@ -7,9 +7,10 @@ import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type BackendStatus, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AuthView, type BackendStatus, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, sitePlatform } from "./adapters";
+import { registerAccountIpc } from "./account";
 import { Backend } from "./api/backend";
 import { builtBackend } from "./api/config";
 import { followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
@@ -266,10 +267,14 @@ function appendLog(name: string, line: string): void {
 /** How big a log in logs/ may grow. */
 const LOG_BYTES = 1_000_000;
 
-/** The app's backend (src/main/api/): made when first asked for, as most runs never ask. */
+/**
+ * The app's backend (src/main/api/): made when first asked for, as most runs never ask. Its
+ * sign-in and installation id are the real userData's (accountUserData), which command-line,
+ * --isolated and spool runs share with the app.
+ */
 let backendApi: Backend | null = null;
 function backend(): Backend {
-  backendApi ??= new Backend({ userData: app.getPath("userData"), appVersion: app.getVersion() });
+  backendApi ??= new Backend({ userData: accountUserData, vault, appVersion: app.getVersion() });
   return backendApi;
 }
 
@@ -330,6 +335,13 @@ if (process.argv.includes("--snapshot")) {
  * userData even for an --isolated run, whose sites ask the same platforms for codes.
  */
 const quotas = new CodeQuotas(((userData) => () => quotaFile(userData))(app.getPath("userData")), warnUser);
+
+/**
+ * Where the OneProfile account's sign-in (auth.json) and the installation id are kept: the real
+ * userData, as the app has it, for an --isolated run too, which signs in as the app is signed in.
+ * A --snapshot keeps its own, so no real account shows in its screenshots.
+ */
+const accountUserData = app.getPath("userData");
 
 // `--isolated` (with --test-run or --dump-site): fresh browser storage and a copy of the saved
 // profiles (the active one, or --profile's, is used), so several test runs can go at once without
@@ -1508,6 +1520,7 @@ function fromSidebar(event: IpcMainInvokeEvent | IpcMainEvent): void {
 function registerIpc(): void {
   registerProfileIpc();
   registerGmailIpc(fromSidebar, (status) => sidebar.webContents.send("gmail:status", status));
+  registerAccountIpc(fromSidebar, (view) => toSidebar("auth:status", view), () => backend().auth);
   ipcMain.handle("profile:get", async (event) => {
     fromSidebar(event);
     const profile = await loadProfile();
@@ -1972,6 +1985,7 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   ui.reload();
   await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
   while (!(await js(`!!document.querySelector("#sites .site")`))) await new Promise((resolve) => setTimeout(resolve, 100));
+  await snapshotAccount(both);
   const menuItem = (text: string) => js(`[...document.querySelectorAll("#profile-menu .menu-item")].find((b) => b.textContent.includes(${JSON.stringify(text)})).click()`);
   await js(`document.getElementById("profile-switch").click()`);
   await both("profile-menu");
@@ -2090,6 +2104,47 @@ async function snapshotGmailGuide(both: (name: string) => Promise<void>): Promis
   ui.send("gmail:status", saved);
   await both("gmail-card-not-connected");
   ui.send("gmail:status", none);
+}
+
+/**
+ * The Account card in each of its states: its forms opened as a user opens them, and Cognito's
+ * steps and the signed-in account as the main process would push them. The snapshot's own userData
+ * is signed out, so nothing is sent but the forms' own checks.
+ */
+async function snapshotAccount(both: (name: string) => Promise<void>): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = (code: string) => ui.executeJavaScript(code);
+  const show = (view: Partial<AuthView>) => ui.send("auth:status", { available: true, email: null, step: null, terms: null, lastEmail: null, notice: null, ...view } satisfies AuthView);
+  const click = (text: string) => js(`[...document.querySelectorAll("#account-card button")].find((b) => b.textContent === ${JSON.stringify(text)}).click()`);
+  const type = (name: string, value: string) => js(`(() => { const i = document.querySelector("#account-card [name=${name}]"); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event("input")); })()`);
+  await js(`document.querySelector(".sidebar").scrollTop = 0`);
+  show({});
+  await both("account-signed-out");
+  await click("Sign in");
+  await type("email", "sam@example.com");
+  await both("account-sign-in");
+  await click("Cancel");
+  await click("Create account");
+  await type("email", "sam@example.com");
+  await type("password", "short");
+  await click("Create account");
+  await both("account-sign-up-error");
+  show({ step: { kind: "confirm-sign-up", email: "sam@example.com", sentTo: "s***@e***" } });
+  await both("account-confirm");
+  show({ notice: "Your email is confirmed. Sign in to finish.", lastEmail: "sam@example.com" });
+  await click("Sign in");
+  await both("account-confirmed");
+  show({ step: { kind: "reset-password", email: "sam@example.com", sentTo: "s***@e***" } });
+  await both("account-reset");
+  show({ step: { kind: "new-password", email: "sam@example.com" } });
+  await both("account-new-password");
+  show({ step: { kind: "mfa", email: "sam@example.com" } });
+  await both("account-mfa");
+  show({ email: "sam@example.com", terms: "required" });
+  await both("account-terms");
+  show({ email: "sam@example.com", terms: "accepted" });
+  await both("account-signed-in");
+  show({});
 }
 
 /**

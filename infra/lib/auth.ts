@@ -5,7 +5,8 @@ import type { FeatureProps } from "./feature.ts";
 
 /**
  * Signing in: the Cognito user pool of customers' accounts, and the desktop app's client of it. The
- * app is a public client: it holds no secret, as anything in it can be read.
+ * app is a public client: it holds no secret, as anything in it can be read. Customers sign up and
+ * sign in inside the app, through the user pool's API (docs/aws-architecture.md, "Signing in").
  */
 export class Auth extends Construct {
   readonly userPool: UserPool;
@@ -17,8 +18,8 @@ export class Auth extends Construct {
       userPoolName: prefix,
       // Free up to 10,000 monthly users; the paid Plus plan's threat protection isn't needed at this size.
       featurePlan: FeaturePlan.ESSENTIALS,
-      // Turned on once the app can sign customers up: until then an administrator makes accounts.
-      selfSignUpEnabled: false,
+      // The app signs customers up, accepting the terms as it does; an administrator can still make an account.
+      selfSignUpEnabled: true,
       signInAliases: { email: true },
       signInCaseSensitive: false,
       autoVerify: { email: true },
@@ -29,8 +30,16 @@ export class Auth extends Construct {
       mfa: Mfa.OPTIONAL,
       mfaSecondFactor: { otp: true, sms: false },
       accountRecovery: AccountRecovery.EMAIL_ONLY,
-      email: UserPoolEmail.withCognito(),
-      userVerification: { emailStyle: VerificationEmailStyle.CODE, emailSubject: "Your Prequal Checker code", emailBody: "Your Prequal Checker verification code is {####}" },
+      // Every device a customer signs in on is remembered, and its refresh token bound to it: a device
+      // forgotten (AdminForgetDevice, as removing a device will) can't refresh. A remembered device
+      // proves itself with its own key (DEVICE_SRP_AUTH), in place of the authenticator code where
+      // the customer turned one on.
+      deviceTracking: { challengeRequiredOnNewDevice: true, deviceOnlyRememberedOnUserPrompt: false },
+      email: config.email.sender === "ses" ? UserPoolEmail.withSES({ fromEmail: config.email.from, fromName: config.email.fromName, replyTo: config.email.replyTo, sesVerifiedDomain: config.email.verifiedDomain, sesRegion: config.email.sesRegion }) : UserPoolEmail.withCognito(),
+      // The code emailed at sign-up and for a forgotten password.
+      userVerification: { emailStyle: VerificationEmailStyle.CODE, emailSubject: "Your OneProfile code", emailBody: "Your OneProfile code is {####}. If you didn't ask for it, you can ignore this email." },
+      // An account an administrator makes: its temporary password, changed at the first sign-in.
+      userInvitation: { emailSubject: "Your OneProfile account", emailBody: "An account was made for you in OneProfile. Sign in with your email, {username}, and this temporary password, then choose your own: {####}" },
       deletionProtection: config.deletionProtection,
       removalPolicy: config.dataRemovalPolicy,
     });
@@ -43,6 +52,8 @@ export class Auth extends Construct {
       supportedIdentityProviders: [UserPoolClientIdentityProvider.COGNITO],
       preventUserExistenceErrors: true,
       enableTokenRevocation: true,
+      // How long a sign-in may wait on the customer between its steps (a new password, an authenticator code).
+      authSessionValidity: Duration.minutes(10),
       accessTokenValidity: Duration.hours(1),
       idTokenValidity: Duration.hours(1),
       refreshTokenValidity: Duration.days(30),
