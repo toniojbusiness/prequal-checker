@@ -8,6 +8,14 @@ const CONFIRM_DIALOG = "#newspack-my-account__newspack-reader-registration-confi
 const CONFIRM = `${CONFIRM_DIALOG} [data-confirm-register]`;
 const CONFIRMING = /\bwe'll create a new account for\b/i;
 
+/** The close button of a Newspack Campaigns prompt (its overlay or inline lightbox). */
+const CAMPAIGN_CLOSE = ".newspack-popup-container .newspack-lightbox__close, .newspack-lightbox .newspack-lightbox__close";
+
+/** Closes a Newspack Campaigns prompt that opens over the dialog as a step starts. */
+const beforePage = async ({ cdp }: AdapterContext) => {
+  await clickIfShown(cdp, CAMPAIGN_CLOSE, 500);
+};
+
 /**
  * Once the account is sent: the site signs the new reader in, and the header's account links
  * read "My Account". Required where nothing else says the account was made (`must`).
@@ -43,8 +51,11 @@ export function newspackSignup(id: string, name: string, host: string, domain: s
     // The code a site that verifies new readers emails to sign them in, from its own domain.
     emailed: { from: [domain] },
     async fill(ctx) {
-      const form = 'form[data-newspack-recaptcha="newspack_register"]';
+      // The dialog's own form, not a registration block in the page that carries the same marking.
+      const form = '.newspack-reader-auth-modal form[data-newspack-recaptcha="newspack_register"]';
       const email = `${form} input[name="npe"]`;
+      // A Newspack Campaigns prompt (a newsletter or donation offer) can open over the dialog.
+      await clickIfShown(ctx.cdp, CAMPAIGN_CLOSE, 5000);
       try {
         await ctx.cdp.waitFor(email, 20_000);
       } catch {
@@ -55,7 +66,7 @@ export function newspackSignup(id: string, name: string, host: string, domain: s
       // looks the email up there and opens its "Register" dialog over the first ("We'll create a
       // new account for ..."), whose own "Continue" creates the account and signs the reader in.
       const verifies = await ctx.cdp.evaluate<boolean>("!!window.newspack_ras_config?.verify_new_reader_accounts");
-      if (verifies) return signedIn(ctx, await fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, form, maxSteps: 3 }));
+      if (verifies) return signedIn(ctx, await fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, form, maxSteps: 3, beforePage }));
       // The Register dialog isn't marked as a dialog, so what the page says once "Continue" is
       // clicked would be read from the first one: it is marked as one here, as it shows.
       await ctx.cdp.evaluate(`void document.querySelector("${CONFIRM_DIALOG}")?.setAttribute("role", "dialog")`);
@@ -66,6 +77,7 @@ export function newspackSignup(id: string, name: string, host: string, domain: s
         signUp: true,
         form,
         maxSteps: 2,
+        beforePage,
         madeText: CONFIRMING,
         existingAccount: /\bsign in by entering the code we sent to\b|\benter your password\b/i,
       });
