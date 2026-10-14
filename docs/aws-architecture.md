@@ -114,8 +114,9 @@ Dev's resources: the API `prequal-checker-dev`, the functions `prequal-checker-d
 client `prequal-checker-dev-desktop`, the table `prequal-checker-dev`, the access log group
 `/aws/apigateway/prequal-checker-dev`, and the webhook secret (its name is generated:
 `PaymentWebhookSecret...`, tagged `environment=dev`), and since 2026-10-14 the downloads bucket
-(`prequalchecker-dev-downloadsbucket-...`) and its CloudFront distribution,
-`https://d1r2n51vn8gbz.cloudfront.net`, which test releases 1.0.0 and 1.0.1 were published to. Its
+(`prequalchecker-dev-downloadsbucket-...`) and its CloudFront distribution, made anew later that
+day as `https://ds8hgu56nq2pu.cloudfront.net` (the first, which test releases 1.0.0 and 1.0.1 were
+published to, is gone), which serves the terms and privacy pages and no release yet. Its
 API URL, user pool and app client ids and downloads URL are in `config/backend.json`, the one
 place they are written. The account also has the CDK's
 `CDKToolkit` bootstrap stack for us-east-1.
@@ -532,7 +533,7 @@ In place, except the release workflow:
   | `releases/latest.yml`, `releases/latest-mac.yml` | The update feeds, as electron-updater reads them | a minute |
   | `releases/OneProfile-<version>-win-x64.exe`, `-mac-universal.dmg` and `.zip`, and their `.blockmap`s | Each release's installers, never replaced | a year |
   | `releases/OneProfile-latest-win-x64.exe`, `OneProfile-latest-mac-universal.dmg` | The newest installer under a name that stays, to link to | a minute |
-  | `legal/` | The terms and privacy pages (step 11) | a day |
+  | `legal/terms-of-service.html`, `legal/privacy-policy.html`, and each version's copy in `legal/<version>/` | The terms and privacy pages (`npm run legal`, deployment.md section 13) | 5 minutes |
 
 - **The release script** (`npm run release`, `scripts/release.mjs`) builds the installers for an
   environment and uploads them with the deployer's own credentials: a version's files first, then

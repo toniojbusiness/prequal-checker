@@ -13,7 +13,7 @@ import type { FeatureProps } from "./feature.ts";
  *   releases/latest.yml, latest-mac.yml           the update feeds, as electron-updater reads them
  *   releases/OneProfile-<version>-...             each release's installers, never overwritten
  *   releases/OneProfile-latest-...                the newest installer under a name that stays, to link to
- *   legal/                                        the terms and privacy pages (step 11)
+ *   legal/<name>.html, legal/<version>/<name>.html the terms and privacy pages (scripts/legal.mjs), cached as they say (5 minutes)
  *
  * What changes from release to release (every name with "latest" in it) is cached a minute; the
  * rest a day by default, and as long as its Cache-Control says (a year, for an installer).

@@ -109,7 +109,7 @@ function options(argv) {
 const aws = (...args) => execFileSync("aws", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
 /** The environment's stack outputs: its bucket, and its distribution's URL. */
-function stackOutputs(env) {
+export function stackOutputs(env) {
   let stacks;
   try {
     stacks = JSON.parse(aws("cloudformation", "describe-stacks", "--stack-name", `PrequalChecker-${env}`, "--output", "json"));

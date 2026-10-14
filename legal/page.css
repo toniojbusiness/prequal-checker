@@ -1,0 +1,253 @@
+/*
+ * The terms and privacy pages (scripts/legal.mjs inlines this in each). The app's own colors
+ * (src/renderer/styles.css), light first and dark below, following the reader's preference. System
+ * fonts only: nothing is loaded from anywhere.
+ */
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --border: #e3e6eb;
+  --text: #1c2129;
+  --muted: #626976;
+  --accent: #2459d6;
+  --neutral-soft: #eef0f3;
+  --banner-bg: #fff8e8;
+  --banner-border: #f0c36d;
+  --warn-text: #7a4f00;
+  --mark-bg: #fff1d1;
+  color-scheme: light;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  line-height: 1.6;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171b;
+    --surface: #1e2126;
+    --border: #33373f;
+    --text: #e7e9ec;
+    --muted: #a0a7b2;
+    --accent: #7ea6ff;
+    --neutral-soft: #2c3038;
+    --banner-bg: #2b2410;
+    --banner-border: #6b5418;
+    --warn-text: #f2c560;
+    --mark-bg: #3a2d0e;
+    color-scheme: dark;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 1.5rem 1rem 3rem;
+}
+
+main {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 2rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+@media (max-width: 40rem) {
+  body {
+    padding: 0;
+  }
+
+  main {
+    border: 0;
+    border-radius: 0;
+  }
+}
+
+.product {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+h1 {
+  margin: 0.25rem 0 0.5rem;
+  font-size: 1.75rem;
+  line-height: 1.25;
+}
+
+h2 {
+  margin: 2rem 0 0.5rem;
+  font-size: 1.2rem;
+  line-height: 1.3;
+}
+
+h3 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1rem;
+}
+
+.meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.draft {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  background: var(--banner-bg);
+  border: 1px solid var(--banner-border);
+  border-radius: 10px;
+  color: var(--warn-text);
+}
+
+.draft strong {
+  display: block;
+}
+
+nav {
+  margin: 1.25rem 0 0;
+  padding: 0.75rem 1rem;
+  background: var(--neutral-soft);
+  border-radius: 10px;
+  font-size: 0.95rem;
+}
+
+nav h2 {
+  margin: 0 0 0.25rem;
+  font-size: 0.95rem;
+}
+
+/* The headings carry their own numbers. */
+nav ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Spaced below only, so the second column's first entry lines up with the first's. */
+nav li {
+  margin: 0;
+  padding: 0.1rem 0;
+  break-inside: avoid;
+}
+
+@media (min-width: 40rem) {
+  nav ol {
+    columns: 2;
+    column-gap: 1.5rem;
+  }
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 2px;
+}
+
+a:focus-visible,
+.table:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+p,
+ul,
+ol {
+  margin: 0.6rem 0;
+}
+
+li {
+  margin: 0.35rem 0;
+}
+
+li > ul {
+  margin: 0.35rem 0;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+mark.placeholder {
+  padding: 0 0.1em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  background: var(--mark-bg);
+  color: var(--warn-text);
+  border-radius: 3px;
+  font-weight: 600;
+}
+
+/* Wide tables scroll on their own on a phone, and the page doesn't. */
+.table {
+  margin: 0.75rem 0;
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95rem;
+}
+
+th,
+td {
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+th {
+  background: var(--neutral-soft);
+}
+
+@media (max-width: 40rem) {
+  table {
+    font-size: 0.9rem;
+  }
+
+  th,
+  td {
+    padding: 0.4rem 0.45rem;
+  }
+}
+
+footer {
+  max-width: 46rem;
+  margin: 1rem auto 0;
+  padding: 0 1.25rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+@media print {
+  :root {
+    --bg: #ffffff;
+    --surface: #ffffff;
+  }
+
+  body {
+    padding: 0;
+  }
+
+  main {
+    border: 0;
+    padding: 0;
+  }
+
+  nav {
+    display: none;
+  }
+}
