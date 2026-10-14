@@ -1,10 +1,14 @@
-import { clickButton, fillSteps } from "../adapters/stepFiller";
+import { withPasswordRule } from "../adapters/kit/password";
+import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
+/** Its rule, shown above the box: 12 or more characters with an upper- and a lower-case letter, a digit and a symbol. */
+const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{12,}$/;
+
 /**
- * Ford Performance Parts (Ford Racing Parts), its free account: /register shows its log-in form,
- * whose "Create Account" opens the sign-up form beside it: the email twice and the password twice;
- * its own "Create Account" creates the account.
+ * Ford Performance Parts (Ford Racing Parts), its free account: /register's "Step 1: Create
+ * Account Profile" asks the email twice and the password twice; "Create Account" creates the
+ * account.
  */
 export default {
   kind: "signup",
@@ -15,11 +19,9 @@ export default {
   category: "retail-tools",
   async fill(ctx) {
     const form = "form#signupEmailForm";
-    await ctx.cdp.waitFor("form#login-form #loginUserPassword", 30_000);
-    // The sign-up form shows once the log-in form's "Create Account" is clicked.
-    if (!(await ctx.cdp.exists(`${form} #inputPasswordConfirm`))) await clickButton(ctx.cdp, /^create (an )?account$/i, 30_000);
     await ctx.cdp.waitFor(`${form} #inputPasswordConfirm`, 30_000);
+    const run = withPasswordRule(ctx, PASSWORD_RULE, "Ford Performance Parts takes only passwords of 12 or more characters with an upper- and a lower-case letter, a digit and a symbol");
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, form, maxSteps: 2 });
+    return fillSteps(run, { next: /(?!)/, submit: /^create account$/i, signUp: true, form, maxSteps: 2 });
   },
 } satisfies SignupAdapter;
