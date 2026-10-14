@@ -31,6 +31,7 @@ import { sfccSignup } from "../src/main/sites/families/sfcc";
 import garnetHill from "../src/main/sites/garnethill-signup";
 import { testProfile } from "./profile";
 import { keepInBackground } from "../src/main/background";
+import { check, finish } from "./e2eChecks";
 
 // Never in front of what the user is doing, nor in the Dock (background.ts).
 keepInBackground();
@@ -67,36 +68,6 @@ const RULES: StepRules = {
   skip: /^skip question$/i,
   submit: /check my eligibility|see my offers|submit/i,
 };
-
-const results: Array<[string, string | null]> = [];
-/** PQ_CHECK=<text>: runs only the checks whose name holds it, to try a few on their own. */
-const only = process.env.PQ_CHECK;
-/** How long one check may take: one that hangs fails, and the rest still run. */
-const CHECK_LIMIT_MS = 90_000;
-
-/** The check running now, for saying which one a run cut short was in. */
-let running = "";
-
-async function check(name: string, body: () => Promise<void>): Promise<void> {
-  if (only && !name.includes(only)) return;
-  let timer: NodeJS.Timeout | undefined;
-  running = name;
-  try {
-    await Promise.race([body(), new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`didn't finish in ${CHECK_LIMIT_MS / 1000} s`)), CHECK_LIMIT_MS)))]);
-    results.push([name, null]);
-  } catch (err) {
-    results.push([name, err instanceof Error ? err.message : String(err)]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// A run cut short (e.g. the process is sent SIGTERM) quits normally, which would pass
-// silently; app.exit below skips this event, so reaching it means checks never reported.
-app.on("will-quit", () => {
-  console.log(`FAIL the run ended before every check reported, ${results.length} checks in${running ? `, during "${running}"` : ""}`);
-  app.exit(1);
-});
 
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, width: 1000, height: 900, webPreferences: { sandbox: true, contextIsolation: true } });
@@ -1238,6 +1209,30 @@ app.whenReady().then(async () => {
     assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
     assert.equal(await cdp.evaluate("window.created"), 1);
     assert.deepEqual(reasons, [`The site hasn't created the account yet. Fix anything it highlighted and click "Create Account" in the panel yourself, then click Continue in the sidebar.`]);
+  });
+
+  await check("fails a sign-up whose site draws its create form anew, empty, with each click, after three clicks", async () => {
+    // As a React form mounted again: new ids (useId's) each time, so the form reads as new each
+    // time, and nothing said. The run once clicked it again for every pass it had, minutes on end.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<h1>Create an account</h1><div id="root"></div><script>
+      window.created = 0;
+      let n = 0;
+      function draw() {
+        n++;
+        root.innerHTML = \`<form id="f" action="javascript:void(0)">
+          <label for="fn-\${n}">First name</label><input id="fn-\${n}" name="firstName" required>
+          <label for="em-\${n}">Email address</label><input id="em-\${n}" name="email" type="email" required>
+          <label for="pw-\${n}">Create a password</label><input id="pw-\${n}" name="password" type="password" required>
+          <button>Create Account</button></form>\`;
+        f.addEventListener("submit", () => { window.created++; draw(); });
+      }
+      draw();
+    </script>`));
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => void reasons.push(reason) };
+    await assert.rejects(fillSteps(signupCtx, SIGNUP_RULES), /^Error: The site kept showing its create page after 3 clicks on "Create Account", so the account wasn't made$/);
+    assert.equal(await cdp.evaluate("window.created"), 3);
+    assert.deepEqual(reasons, []);
   });
 
   await check("stops a sign-up as an existing account when the site says so beside the form it keeps showing (Furniture Row)", async () => {
@@ -3426,6 +3421,5 @@ app.whenReady().then(async () => {
     assert.deepEqual([after.inc, after.submitted], ["85000", false]);
   });
 
-  for (const [name, error] of results) console.log(`${error ? "FAIL" : "PASS"} ${name}${error ? `\n  ${error}` : ""}`);
-  app.exit(results.some(([, e]) => e) ? 1 : 0);
+  finish();
 });

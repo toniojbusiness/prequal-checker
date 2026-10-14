@@ -12,6 +12,7 @@ import { CATEGORIES } from "../src/shared/categories";
 import { needsYou } from "../src/shared/types";
 import { fixtureSites } from "../src/main/fixtureSites";
 import { keepInBackground } from "../src/main/background";
+import { check, finish } from "./e2eChecks";
 
 // Never in front of what the user is doing, nor in the Dock (background.ts).
 keepInBackground();
@@ -20,16 +21,6 @@ const COUNT = 1500;
 const { sites, records, other } = fixtureSites(COUNT);
 const signups = sites.filter((s) => s.kind === "signup");
 const root = path.resolve(__dirname, "..");
-
-const results: Array<[string, string | null]> = [];
-async function check(name: string, body: () => Promise<void>): Promise<void> {
-  try {
-    await body();
-    results.push([name, null]);
-  } catch (err) {
-    results.push([name, err instanceof Error ? err.stack ?? err.message : String(err)]);
-  }
-}
 
 app.whenReady().then(async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "prequal-site-list-"));
@@ -192,6 +183,5 @@ app.whenReady().then(async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  for (const [name, error] of results) console.log(`${error ? "FAIL" : "PASS"} ${name}${error ? `\n  ${error}` : ""}`);
-  app.exit(results.some(([, e]) => e) ? 1 : 0);
+  finish();
 });

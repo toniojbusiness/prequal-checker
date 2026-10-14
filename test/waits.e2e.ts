@@ -9,24 +9,10 @@ import { Cdp, readPage } from "../src/main/cdp";
 import { watchReplies } from "../src/main/siteReplies";
 import { testProfile } from "./profile";
 import { keepInBackground } from "../src/main/background";
+import { check, finish } from "./e2eChecks";
 
 // Never in front of what the user is doing, nor in the Dock (background.ts).
 keepInBackground();
-
-const results: Array<[string, string | null]> = [];
-/** PQ_CHECK=<text>: runs only the checks whose name holds it. */
-const only = process.env.PQ_CHECK;
-async function check(name: string, body: () => Promise<void>): Promise<void> {
-  if (only && !name.includes(only)) return;
-  let error: string | null = null;
-  try {
-    await body();
-  } catch (err) {
-    error = err instanceof Error ? err.stack ?? err.message : String(err);
-  }
-  results.push([name, error]);
-  console.log(`${error ? "FAIL" : "PASS"} ${name}${error ? `\n  ${error}` : ""}`);
-}
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const page = (body: string) => new Response(`<!doctype html><title>Site</title>${body}`, { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -277,7 +263,5 @@ app.whenReady().then(async () => {
   replies.stop();
   cdp.detach();
   win.destroy();
-  const failed = results.filter(([, error]) => error).length;
-  console.log(`${results.length - failed} passed, ${failed} failed`);
-  app.exit(failed ? 1 : 0);
+  finish();
 });

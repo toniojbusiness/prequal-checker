@@ -11,6 +11,7 @@ import type { Platform } from "../src/main/platforms";
 import { HEALTH_EMAIL, type HealthCheck, type HealthSite } from "../src/shared/types";
 import { testProfile } from "./profile";
 import { keepInBackground } from "../src/main/background";
+import { check, finish } from "./e2eChecks";
 
 // Never in front of what the user is doing, nor in the Dock (background.ts).
 keepInBackground();
@@ -104,22 +105,13 @@ function deps(sites: Adapter[], over: Partial<HealthDeps> = {}): HealthDeps & { 
   return made;
 }
 
-const results: Array<[string, string | null]> = [];
-async function check(name: string, body: () => Promise<void>): Promise<void> {
-  try {
-    await body();
-    results.push([name, null]);
-  } catch (err) {
-    results.push([name, err instanceof Error ? err.stack ?? err.message : String(err)]);
-  }
-}
-
 app.on("window-all-closed", () => {});
 
 app.whenReady().then(async () => {
   const byId = (c: HealthCheck) => Object.fromEntries(c.sites.map((s) => [s.id, s])) as Record<string, HealthSite>;
   let kept: Record<string, Fingerprint> = {};
 
+  // Eight sites, three at a time: over two minutes.
   await check("tells each outcome apart: create button, code page, texted code, CAPTCHA, Access Denied, a broken flow, and a platform out of codes", async () => {
     const run = newCheck(SITES);
     const d = deps(SITES);
@@ -149,7 +141,7 @@ app.whenReady().then(async () => {
     assert.ok(kept["create-signup"]?.length, "a site that reached its step keeps its form for the next check");
     assert.equal(kept["broken-signup"], undefined);
     assert.ok(d.published > SITES.length);
-  });
+  }, 300_000);
 
   await check("flags a form whose fields changed since the last check, though it still reached its step", async () => {
     const sites = SITES.filter((s) => s.id === "create-signup" || s.id === "changed-signup");
@@ -205,6 +197,5 @@ app.whenReady().then(async () => {
     assert.equal(byId(run)["create-signup"]!.state, "queued", "the next site hadn't started a minute later");
   });
 
-  for (const [name, error] of results) console.log(`${error ? "FAIL" : "PASS"} ${name}${error ? `\n  ${error}` : ""}`);
-  app.exit(results.some(([, e]) => e) ? 1 : 0);
+  finish();
 });
