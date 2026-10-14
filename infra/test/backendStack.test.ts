@@ -205,3 +205,20 @@ test("staging and prod deploy only where they name their account and region", ()
   assert.throws(() => deployTarget(environments.prod, { account: "12345", region: "us-east-1" }), /12-digit/);
   assert.throws(() => deployTarget(environments.prod, { account: "123456789012", region: "useast1" }), /region/);
 });
+
+test("the table, user pool, app client and secret keep their logical ids, wherever their constructs sit", () => {
+  // A changed logical id makes CloudFormation create a new, empty resource in its place.
+  for (const name of ENVIRONMENTS) {
+    const resources = templates[name].toJSON().Resources as Record<string, { Type: string }>;
+    assert.equal(resources.Table?.Type, "AWS::DynamoDB::Table");
+    assert.equal(resources.UserPool?.Type, "AWS::Cognito::UserPool");
+    assert.equal(resources.DesktopClient?.Type, "AWS::Cognito::UserPoolClient");
+    assert.equal(resources.PaymentWebhookSecret?.Type, "AWS::SecretsManager::Secret");
+  }
+});
+
+test("each feature area is its own construct, so each phase changes its own file", () => {
+  const app = new App();
+  const stack = new BackendStack(app, "Features", { config: environments.dev, code: backendCode() });
+  for (const feature of ["Data", "Auth", "Api", "Account", "Devices", "Sites", "Distribution", "Payments"]) assert.ok(stack.node.tryFindChild(feature), feature);
+});

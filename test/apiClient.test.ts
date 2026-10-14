@@ -1,0 +1,304 @@
+// The app's API layer (src/main/api/) against a local HTTP server standing in for the backend:
+// answers, time limits, retries, errors that say what went wrong without a token or a body, the
+// access token, and what the backend's status and the subscription say.
+import assert from "node:assert/strict";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, beforeEach, test } from "node:test";
+import { ApiClient, ApiError } from "../src/main/api/apiClient";
+import { AuthService } from "../src/main/api/authService";
+import { Backend } from "../src/main/api/backend";
+import type { BackendConfig } from "../src/main/api/config";
+import { SubscriptionService } from "../src/main/api/subscriptionService";
+
+type Handler = (req: IncomingMessage, res: ServerResponse, body: string) => void;
+
+/** What the server answers, request by request (the last one again once they run out), and what it was sent. */
+let answers: Handler[] = [];
+let seen: Array<{ method: string; url: string; headers: IncomingMessage["headers"]; body: string }> = [];
+let server: Server;
+let base = "";
+
+const json = (status: number, value: unknown, headers: Record<string, string> = {}): Handler => (_req, res) => {
+  res.writeHead(status, { "content-type": "application/json", ...headers });
+  res.end(JSON.stringify(value));
+};
+/** Never answers: the request runs into its time limit. */
+const silent: Handler = () => undefined;
+
+before(async () => {
+  server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk: Buffer) => (body += chunk.toString()));
+    req.on("end", () => {
+      seen.push({ method: req.method ?? "", url: req.url ?? "", headers: req.headers, body });
+      const answer = answers[Math.min(seen.length - 1, answers.length - 1)] ?? json(500, { error: "no_answer" });
+      answer(req, res, body);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+after(() => {
+  server.closeAllConnections();
+  server.close();
+});
+beforeEach(() => {
+  answers = [];
+  seen = [];
+});
+
+const client = (options: Partial<ConstructorParameters<typeof ApiClient>[0]> = {}) => new ApiClient({ baseUrl: base, retryDelayMs: 1, ...options });
+
+/** The ApiError `promise` rejects with. */
+async function failure(promise: Promise<unknown>): Promise<ApiError> {
+  try {
+    await promise;
+  } catch (err) {
+    assert.ok(err instanceof ApiError, `an ApiError, not ${String(err)}`);
+    return err;
+  }
+  assert.fail("it should have failed");
+}
+
+test("a GET answers the backend's JSON, asking for JSON, with no Authorization while no one is signed in", async () => {
+  answers = [json(200, { status: "ok" })];
+  const answer = await client({ userAgent: "PrequalChecker/1.0.0 (darwin; arm64)" }).get<{ status: string }>("/health");
+  assert.deepEqual(answer, { status: "ok" });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]?.method, "GET");
+  assert.equal(seen[0]?.url, "/health");
+  assert.equal(seen[0]?.headers.accept, "application/json");
+  assert.equal(seen[0]?.headers["user-agent"], "PrequalChecker/1.0.0 (darwin; arm64)");
+  assert.equal(seen[0]?.headers.authorization, undefined);
+});
+
+test("the access token goes as a Bearer Authorization, and never into an error", async () => {
+  answers = [json(200, { userId: "u" }), json(403, { error: "forbidden" })];
+  const api = client({ token: async () => "access-token-123" });
+  await api.get("/me");
+  assert.equal(seen[0]?.headers.authorization, "Bearer access-token-123");
+  const err = await failure(api.get("/me", { retries: 0 }));
+  assert.ok(!err.message.includes("access-token-123"));
+  assert.ok(!JSON.stringify(err).includes("access-token-123"));
+});
+
+test("a request with no answer in its time limit fails as a timeout", async () => {
+  answers = [silent];
+  const err = await failure(client({ timeoutMs: 100 }).get("/health", { retries: 0 }));
+  assert.equal(err.kind, "timeout");
+  assert.match(err.message, /^GET \/health had no answer in 0\.1 s$/);
+});
+
+test("a GET is tried again after a timeout or a passing error, and answers once the backend does", async () => {
+  answers = [json(503, { error: "unavailable" }), json(502, {}), json(200, { status: "ok" })];
+  assert.deepEqual(await client().get("/health"), { status: "ok" });
+  assert.equal(seen.length, 3);
+
+  seen = [];
+  answers = [silent];
+  const err = await failure(client({ timeoutMs: 100 }).get("/health", { retries: 1 }));
+  assert.equal(err.kind, "timeout");
+  assert.equal(seen.length, 2);
+});
+
+test("a GET is tried at most `retries` times more, and a lasting error is the last one", async () => {
+  answers = [json(503, { error: "unavailable" })];
+  const err = await failure(client({ retries: 2 }).get("/health"));
+  assert.equal(seen.length, 3);
+  assert.equal(err.kind, "http");
+  assert.equal(err.status, 503);
+  assert.equal(err.code, "unavailable");
+});
+
+test("a POST is never tried again: it may have done its work", async () => {
+  answers = [json(503, {})];
+  const err = await failure(client().post("/devices", { installationId: "abc" }));
+  assert.equal(err.status, 503);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]?.headers["content-type"], "application/json");
+  assert.deepEqual(JSON.parse(seen[0]?.body ?? ""), { installationId: "abc" });
+});
+
+test("an error status is an http error with the backend's code, and no part of its body", async () => {
+  answers = [json(404, { error: "not_found", detail: "table prequal-checker-dev has no USER#123" })];
+  const err = await failure(client().get("/me"));
+  assert.equal(seen.length, 1, "a 404 isn't tried again");
+  assert.equal(err.kind, "http");
+  assert.equal(err.status, 404);
+  assert.equal(err.code, "not_found");
+  assert.equal(err.message, "GET /me answered 404 (not_found)");
+
+  answers = [(_req, res) => res.writeHead(401).end("<html>Unauthorized</html>")];
+  const unauthorized = await failure(client().get("/me"));
+  assert.equal(unauthorized.status, 401);
+  assert.equal(unauthorized.code, undefined);
+  assert.equal(unauthorized.message, "GET /me answered 401");
+});
+
+test("a 429 is tried again after its Retry-After, unless that is too long to wait", async () => {
+  answers = [json(429, {}, { "retry-after": "0" }), json(200, { status: "ok" })];
+  assert.deepEqual(await client().get("/health"), { status: "ok" });
+  assert.equal(seen.length, 2);
+
+  seen = [];
+  answers = [json(429, {}, { "retry-after": "60" })];
+  const err = await failure(client().get("/health"));
+  assert.equal(seen.length, 1);
+  assert.equal(err.retryAfterMs, 60_000);
+});
+
+test("an answer that isn't JSON is an invalid response; an empty one is nothing", async () => {
+  answers = [(_req, res) => res.writeHead(200, { "content-type": "text/html" }).end("<html>a captive portal</html>")];
+  const err = await failure(client().get("/health"));
+  assert.equal(err.kind, "invalid-response");
+  assert.equal(err.status, 200);
+
+  answers = [(_req, res) => res.writeHead(204).end()];
+  assert.equal(await client().post("/devices/abc/seen", {}), undefined);
+});
+
+test("a backend that can't be reached is a network error naming why, not where", async () => {
+  const closed = createServer();
+  await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
+  const port = (closed.address() as AddressInfo).port;
+  await new Promise<void>((resolve) => closed.close(() => resolve()));
+  const err = await failure(new ApiClient({ baseUrl: `http://127.0.0.1:${port}`, retries: 0 }).get("/health"));
+  assert.equal(err.kind, "network");
+  assert.match(err.message, /^GET \/health couldn't reach the backend \(ECONNREFUSED\)$/);
+});
+
+test("a redirect is refused, not followed", async () => {
+  answers = [(_req, res) => res.writeHead(302, { location: "https://elsewhere.example.com/" }).end()];
+  const err = await failure(client({ retries: 0 }).get("/health"));
+  assert.equal(err.kind, "network");
+  assert.equal(seen.length, 1);
+});
+
+test("a request its caller gave up on fails as aborted, and isn't tried again", async () => {
+  answers = [silent];
+  const err = await failure(client().get("/health", { signal: AbortSignal.timeout(50) }));
+  assert.equal(err.kind, "aborted");
+  assert.equal(seen.length, 1);
+});
+
+test("a path must start with a single slash, so no request can be sent to another host", async () => {
+  for (const bad of ["health", "//elsewhere.example.com/x", "https://elsewhere.example.com/x"]) {
+    await assert.rejects(client().get(bad), /starts with a single \//);
+  }
+  assert.equal(seen.length, 0);
+});
+
+const configured = (port = base): BackendConfig => ({ state: "configured", environment: "dev", apiUrl: port, region: "us-east-1", userPoolId: "us-east-1_Example1", userPoolClientId: "abcdefghijklmnopqrstuvwxyz" });
+
+/** A Backend whose installation id goes to a temp folder. */
+function backendWith(config: BackendConfig, fetch?: typeof globalThis.fetch): Backend {
+  const userData = mkdtempSync(path.join(tmpdir(), "pq-backend-"));
+  after(() => rmSync(userData, { recursive: true, force: true }));
+  return new Backend({ userData, appVersion: "1.0.0", config, ...(fetch ? { fetch } : {}) });
+}
+
+test("with no backend configured, its status says so and nothing is sent anywhere", async () => {
+  const nowhere = (() => assert.fail("no request without a backend")) as unknown as typeof fetch;
+  const backend = backendWith({ state: "unconfigured", environment: "dev", reason: "no dev backend is deployed yet (config/backend.json)" }, nowhere);
+  assert.equal(backend.api, null);
+  assert.deepEqual(await backend.status.check(), { environment: "dev", state: "unconfigured", detail: "no dev backend is deployed yet (config/backend.json)" });
+  assert.deepEqual(await backend.subscription.current(), { status: "unknown" });
+});
+
+test("the backend's status: online with its version, a mismatch when it answers as another environment, offline when it doesn't answer", async () => {
+  answers = [json(200, { status: "ok", environment: "dev", version: "0.1.0" })];
+  const backend = backendWith(configured());
+  assert.deepEqual(await backend.status.check(), { environment: "dev", state: "online", version: "0.1.0" });
+  assert.match(String(seen[0]?.headers["user-agent"]), /^PrequalChecker\/1\.0\.0 \(/);
+
+  answers = [json(200, { status: "ok", environment: "prod", version: "0.1.0" })];
+  assert.deepEqual(await backend.status.check(), { environment: "dev", state: "mismatch", detail: "the API answers as prod, not dev" });
+
+  answers = [json(503, {})];
+  const offline = await backend.status.check();
+  assert.equal(offline.state, "offline");
+  assert.equal(offline.detail, "GET /health answered 503");
+});
+
+test("the subscription is unknown while no one is signed in, and asks for nothing", async () => {
+  answers = [json(200, { userId: "u", account: { status: "ACTIVE", plan: "pro" } })];
+  assert.deepEqual(await backendWith(configured()).subscription.current(), { status: "unknown" });
+  assert.equal(seen.length, 0);
+});
+
+test("signed in, the subscription is GET /me's account state, or unknown where it gives none", async () => {
+  class SignedIn extends AuthService {
+    override signedIn(): boolean {
+      return true;
+    }
+    override async accessToken(): Promise<string | null> {
+      return "token";
+    }
+  }
+  const auth = new SignedIn();
+  const subscription = new SubscriptionService(client({ token: () => auth.accessToken() }), auth);
+  answers = [json(200, { userId: "u", account: { status: "PAST_DUE", plan: "starter" } })];
+  assert.deepEqual(await subscription.current(), { status: "PAST_DUE", plan: "starter" });
+  assert.equal(seen[0]?.url, "/me");
+  assert.equal(seen[0]?.headers.authorization, "Bearer token");
+  answers = [json(200, { userId: "u" })];
+  assert.deepEqual(await subscription.current(), { status: "unknown" });
+  answers = [json(200, { userId: "u", account: { status: "PAID" } })];
+  assert.deepEqual(await subscription.current(), { status: "unknown" });
+});
+
+test("each service calls its route of docs/api-contract.md, signed in with the installation's id", async () => {
+  class SignedIn extends AuthService {
+    override signedIn(): boolean {
+      return true;
+    }
+    override async accessToken(): Promise<string | null> {
+      return "token";
+    }
+  }
+  const backend = backendWith(configured());
+  Object.defineProperty(backend, "auth", { value: new SignedIn() });
+  const id = backend.device.installationId();
+  answers = [json(200, {})];
+  await backend.device.register({ platform: "darwin", appVersion: "1.0.0" });
+  await backend.device.list();
+  await backend.device.remove("a b/c");
+  await backend.session.lease();
+  await backend.session.lease("s-1");
+  await backend.session.release();
+  await backend.sites.catalog();
+  await backend.profiles.claim("fp");
+  assert.deepEqual(
+    seen.map((r) => `${r.method} ${r.url} ${r.body}`),
+    [
+      'POST /devices/register {"platform":"darwin","appVersion":"1.0.0"}',
+      "GET /devices ",
+      "DELETE /devices/a%20b%2Fc ",
+      "POST /sessions/lease {}",
+      'POST /sessions/lease {"sessionId":"s-1"}',
+      "DELETE /sessions/lease ",
+      "GET /sites ",
+      'POST /profiles/claim {"fingerprint":"fp"}',
+    ],
+  );
+  for (const request of seen) {
+    assert.equal(request.headers.authorization, "Bearer token");
+    assert.equal(request.headers["x-installation-id"], id);
+  }
+});
+
+test("signed out, no request names the installation", async () => {
+  answers = [json(200, { status: "ok", environment: "dev", version: "0.1.0" })];
+  await backendWith(configured()).status.check();
+  assert.equal(seen[0]?.headers["x-installation-id"], undefined);
+});
+
+test("without a backend, a service that needs one says so", async () => {
+  const backend = backendWith({ state: "unconfigured", environment: "dev", reason: "no dev backend is deployed yet (config/backend.json)" });
+  await assert.rejects(backend.device.list(), /No backend is configured/);
+  await assert.rejects(backend.session.lease(), /No backend is configured/);
+});

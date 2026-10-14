@@ -5,9 +5,10 @@ import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type BackendStatus, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, sitePlatform } from "./adapters";
+import { Backend } from "./api/backend";
 import { followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
@@ -250,6 +251,13 @@ function logError(line: string): void {
 
 /** How big logs/errors.log may grow. */
 const ERROR_LOG_BYTES = 1_000_000;
+
+/** The app's backend (src/main/api/): made when first asked for, as most runs never ask. */
+let backendApi: Backend | null = null;
+function backend(): Backend {
+  backendApi ??= new Backend({ userData: app.getPath("userData"), appVersion: app.getVersion() });
+  return backendApi;
+}
 
 /** Each site's last outcome, for the profile in use; test runs keep theirs apart. */
 const ledger = new SiteLedger(trial, profileDir, warnUser);
@@ -1624,6 +1632,10 @@ function registerIpc(): void {
   ipcMain.handle("background:get", (event) => {
     fromSidebar(event);
     return runnerView(app.getPath("userData"));
+  });
+  ipcMain.handle("backend:status", (event): Promise<BackendStatus> => {
+    fromSidebar(event);
+    return backend().status.check();
   });
   ipcMain.handle("app:warnings", (event) => {
     fromSidebar(event);

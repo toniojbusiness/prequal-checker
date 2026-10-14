@@ -613,6 +613,20 @@ export interface BackgroundView {
 /** How many of the background runner's ended jobs the app lists. */
 export const BACKGROUND_RECENT = 6;
 
+/**
+ * Whether the app's backend answers (src/main/api/backend.ts), for the sidebar: the environment
+ * the app was built for and how its API answered, never a URL or a token. "unconfigured": the
+ * build names no deployed backend; "mismatch": the API answers as another environment.
+ */
+export interface BackendStatus {
+  environment: "dev" | "staging" | "prod" | null;
+  state: "unconfigured" | "online" | "offline" | "mismatch";
+  /** The backend's version, once it answered. */
+  version?: string;
+  /** Why it isn't online, in words. */
+  detail?: string;
+}
+
 export interface Api {
   getProfiles(): Promise<ProfilesView>;
   /**
@@ -708,4 +722,6 @@ export interface Api {
   onWarning(callback: (message: string) => void): void;
   /** The background runner sharing this app's userData, or null when none runs. */
   background(): Promise<BackgroundView | null>;
+  /** Whether the app's backend answers: asked when called, never at start. */
+  backendStatus(): Promise<BackendStatus>;
 }

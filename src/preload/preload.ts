@@ -68,6 +68,7 @@ const api: Api = {
   setTheme: (theme) => ipcRenderer.invoke("theme:set", theme),
   warnings: () => ipcRenderer.invoke("app:warnings"),
   background: () => ipcRenderer.invoke("background:get"),
+  backendStatus: () => ipcRenderer.invoke("backend:status"),
   onWarning: (callback) => {
     ipcRenderer.on("app:warning", (_event, message: string) => callback(message));
   },

@@ -12,10 +12,11 @@
     "test": "node --test \"test/**/*.test.ts\"",
     "synth": "cdk synth",
     "diff": "cdk diff",
-    "deploy:dev": "cdk deploy -c env=dev --outputs-file cdk-outputs/dev.json",
-    "deploy:staging": "cdk deploy -c env=staging --outputs-file cdk-outputs/staging.json",
-    "deploy:prod": "cdk deploy -c env=prod --outputs-file cdk-outputs/prod.json",
-    "destroy:dev": "cdk destroy -c env=dev"
+    "deploy:dev": "cdk deploy -c env=dev --outputs-file cdk-outputs/dev.json && node scripts/appConfig.ts dev",
+    "deploy:staging": "cdk deploy -c env=staging --outputs-file cdk-outputs/staging.json && node scripts/appConfig.ts staging",
+    "deploy:prod": "cdk deploy -c env=prod --outputs-file cdk-outputs/prod.json && node scripts/appConfig.ts prod",
+    "destroy:dev": "cdk destroy -c env=dev",
+    "app-config": "node scripts/appConfig.ts"
   },
   "dependencies": {
     "aws-cdk-lib": "^2.273.0",

@@ -1,0 +1,59 @@
+import { ApiClient } from "./apiClient";
+import { AuthService } from "./authService";
+import { type BackendConfig, builtBackend } from "./config";
+import { DeviceService } from "./deviceService";
+import { ProfileService } from "./profileService";
+import { SessionService } from "./sessionService";
+import { SitesService } from "./sitesService";
+import { StatusService } from "./statusService";
+import { SubscriptionService } from "./subscriptionService";
+
+export interface BackendOptions {
+  /** Where the installation id is kept: the app's userData. */
+  userData: string;
+  /** The app's version, in the requests' User-Agent. */
+  appVersion: string;
+  /** The backend to use: the one the build was made for, by default. */
+  config?: BackendConfig;
+  fetch?: typeof fetch;
+}
+
+/**
+ * The app's backend (docs/aws-architecture.md) and every part of the app that talks to it, a
+ * service a file: signing in, the subscription, this installation and the account's devices, the
+ * session, the site catalog, profiles, and the status line. Nothing here runs until asked: the
+ * app starts and works as it always has, with no backend configured or none reachable, and
+ * nothing it does yet depends on one.
+ */
+export class Backend {
+  readonly config: BackendConfig;
+  readonly auth = new AuthService();
+  /** Null while the build names no backend. */
+  readonly api: ApiClient | null;
+  readonly subscription: SubscriptionService;
+  readonly device: DeviceService;
+  readonly session: SessionService;
+  readonly sites: SitesService;
+  readonly profiles: ProfileService;
+  readonly status: StatusService;
+
+  constructor(options: BackendOptions) {
+    this.config = options.config ?? builtBackend();
+    this.api =
+      this.config.state === "configured"
+        ? new ApiClient({
+            baseUrl: this.config.apiUrl,
+            token: () => this.auth.accessToken(),
+            installationId: () => this.device.installationId(),
+            userAgent: `PrequalChecker/${options.appVersion} (${process.platform}; ${process.arch})`,
+            ...(options.fetch ? { fetch: options.fetch } : {}),
+          })
+        : null;
+    this.subscription = new SubscriptionService(this.api, this.auth);
+    this.device = new DeviceService(options.userData, this.api);
+    this.session = new SessionService(this.api);
+    this.sites = new SitesService(this.api);
+    this.profiles = new ProfileService(this.api);
+    this.status = new StatusService(this.config, this.api);
+  }
+}

@@ -90,6 +90,7 @@ const api: Api = {
   warnings: async () => [],
   onWarning: on("warning"),
   background: async () => null,
+  backendStatus: async () => ({ environment: null, state: "unconfigured", detail: "this build names no backend" }),
 };
 
 contextBridge.exposeInMainWorld("api", api);

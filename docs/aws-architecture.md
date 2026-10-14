@@ -5,9 +5,9 @@ encrypted there. AWS decides who may use it: sign-in, trials, subscriptions and 
 page describes what runs in AWS, why, what it costs, and the plan from here. How to deploy it is
 in [deployment.md](deployment.md).
 
-Phase 1 is in place: the infrastructure (`infra/`) and the backend (`backend/`) with `GET /health`
-and a protected `GET /me`. Phase 2 adds the app's API layer (`src/main/api/`); nothing in the
-app is gated yet.
+Phases 1 and 2 are in place: the infrastructure (`infra/`), the backend (`backend/`) with
+`GET /health` and a protected `GET /me`, and the app's API layer (`src/main/api/`). Nothing in
+the app is gated yet, and it works as before with no backend configured or reachable.
 
 ## Overview
 
@@ -19,8 +19,8 @@ Customer's computer                         AWS account (one stack per environme
 |  main process                 | --------> |   GET /me     (Cognito access token)           | |
 |   src/main/api/               |           |        |                                       v |
 |    ApiClient, AuthService,    |           |        v                           Cognito user pool
-|    SubscriptionService,       |           |  Lambda functions (Node.js 24, arm64)            |
-|    DeviceService              |           |        |-----> DynamoDB table (accounts)         |
+|    DeviceService, ... (one    |           |  Lambda functions (Node.js 24, arm64)            |
+|    service a feature)         |           |        |-----> DynamoDB table (accounts)         |
 |                               |           |        |-----> Secrets Manager (later readers)   |
 |  profile, SSN, license,       |           |        v                                         |
 |  Gmail tokens, site results:  |           |  CloudWatch Logs, 5xx alarm -> SNS email         |
@@ -28,8 +28,8 @@ Customer's computer                         AWS account (one stack per environme
 +-------------------------------+
 ```
 
-Later phases add a payment provider calling the API's webhook route, and S3 with CloudFront for
-installers and updates (Phase 8, sketched below).
+Later phases add S3 with CloudFront for installers and updates (Phase 7) and Stripe calling the
+API's webhook route (Phase 8), sketched below.
 
 ## Decisions
 
@@ -50,10 +50,10 @@ These follow the plan, with the differences called out.
   (`401` without a token) and is where Phase 3 and 4 add the account's state.
 - **Every route is protected by default.** The API's default authorizer is the Cognito one;
   `GET /health` is the one route marked open. A future route someone forgets to mark is closed.
-- **Plan definitions in code, not table items.** Starter (1 device) and Pro (2 devices) are a
-  small catalog that changes rarely and must be identical in every environment. In code they are
-  reviewed, tested and deployed with the logic that reads them, with no seeding step. The table
-  keeps per-account entitlement overrides (a support grant of a third device, say).
+- **Plan entitlements in the table** (`PLAN#<plan>` items), as the captain decided limits are
+  configurable: Starter's and Pro's devices, people and device swaps can change without a deploy.
+  The backend's code holds the defaults the items are seeded from (Phase 4), and an account's own
+  `ENTITLEMENTS` item can override any of them (a support grant of a third device, say).
 - **No email in DynamoDB.** Cognito holds the email; the table is keyed by Cognito's user id
   (`sub`). One copy of the address, which Cognito keeps verified, rather than a second that can go
   stale.
@@ -69,7 +69,7 @@ These follow the plan, with the differences called out.
   the tests: no ts-node or tsx to install.
 - **Self-contained folders.** `infra/` and `backend/` have their own `package.json`, lockfile and
   `tsconfig.json`. Nothing in them is bundled into the app, which still has no runtime
-  dependencies.
+  dependencies; the app's build only reads `config/backend.json`.
 
 ## Resources
 
@@ -87,12 +87,28 @@ environment (`prequal-checker-<env>...`) and every resource tagged `app=prequal-
 | Cognito user pool | `prequal-checker-<env>` | Customers' accounts: email sign-in, verified email, 12-character passwords with all four character kinds, optional TOTP MFA, Essentials plan |
 | Cognito app client | `prequal-checker-<env>-desktop` | The desktop app: public (no secret), SRP sign-in, refresh tokens 30 days, access and ID tokens 1 hour, token revocation, no user-existence errors, OAuth off until Phase 3 |
 | DynamoDB table | `prequal-checker-<env>` | Accounts, trials, subscriptions, devices (below) |
-| Secrets Manager secret | generated | The payment provider's webhook signing secret: a random placeholder until a provider is chosen; no function reads it yet |
+| Secrets Manager secret | generated | Stripe's webhook signing secret: a random placeholder until Phase 8; no function reads it yet |
 | CloudWatch log groups | `/aws/lambda/prequal-checker-<env>-<function>`, `/aws/apigateway/prequal-checker-<env>` | Function logs (JSON) and API access logs |
 | CloudWatch alarm | `prequal-checker-<env>-api-5xx` | 5 or more server errors in 5 minutes (staging, prod) |
 | SNS topic | `prequal-checker-<env>-alarms` | Where the alarm goes; an email subscription with `PQ_ALARM_EMAIL` (staging, prod) |
 
 There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the hour.
+
+### What is deployed
+
+| Environment | Stack | Deployed | State |
+| --- | --- | --- | --- |
+| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), the first deploy | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; `GET /me` without a token answers 401 |
+| staging | `PrequalChecker-staging` | not yet | |
+| prod | `PrequalChecker-prod` | not yet | |
+
+Dev's resources: the API `prequal-checker-dev`, the functions `prequal-checker-dev-health` and
+`prequal-checker-dev-me` with their log groups, the user pool `prequal-checker-dev` and its app
+client `prequal-checker-dev-desktop`, the table `prequal-checker-dev`, the access log group
+`/aws/apigateway/prequal-checker-dev`, and the webhook secret (its name is generated:
+`PaymentWebhookSecret...`, tagged `environment=dev`). Its API URL, user pool and app client ids are in
+`config/backend.json`, the one place they are written. The account also has the CDK's
+`CDKToolkit` bootstrap stack for us-east-1.
 
 ### How the environments differ
 
@@ -107,7 +123,7 @@ There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the ho
 | 5xx alarm | none | yes | yes |
 | Account and region | may come from the CLI's profile | must be named | must be named |
 
-All three can share one AWS account (the business account 640721114458): their names never
+All three can share one AWS account (the business account 976033325938): their names never
 collide. A separate account for prod is the stronger isolation (a dev mistake can't touch prod
 data); see the decisions in [deployment.md](deployment.md).
 
@@ -122,6 +138,35 @@ The API's access log has a line a request: request id, time, route, status, late
 length, source IP, user agent, the caller's user id and any authorizer or integration error. No
 header, token or body.
 
+### How `infra/` is laid out
+
+One construct a feature area, each in its own file, so a phase changes its own file and the
+stack's one line that adds it (`infra/lib/backendStack.ts`):
+
+| File | Construct | What it holds |
+| --- | --- | --- |
+| `data.ts` | `Data` | The table |
+| `auth.ts` | `Auth` | The user pool and the desktop app's client |
+| `api.ts` | `Api` | The HTTP API, its stage, access logs, alarm, the Cognito authorizer, and `GET /health`; `route()` adds a feature's route |
+| `account.ts` | `Account` | `GET /me` (and `POST /terms`, Phase 3) |
+| `devices.ts` | `Devices` | Devices and the session lease (Phase 5): nothing yet |
+| `sites.ts` | `Sites` | The site catalog and profile claims (Phase 6): nothing yet |
+| `distribution.ts` | `Distribution` | Installers and updates (Phase 7): nothing yet |
+| `payments.ts` | `Payments` | Stripe (Phase 8): the webhook secret today |
+| `feature.ts` | `BackendFunction` | A function with its own log group and role, for any feature |
+
+A feature adds a route with a function and its grants:
+
+```ts
+const register = new BackendFunction(this, "Register", { ...props, handler: "devicesRegister", description: "POST /devices/register" });
+props.data.table.grantReadWriteData(register.role);
+props.api.route("POST", "/devices/register", register.function);
+```
+
+The table's, user pool's, app client's and secret's CloudFormation logical ids are fixed
+(`Table`, `UserPool`, `DesktopClient`, `PaymentWebhookSecret`), whichever construct they sit in:
+a changed logical id would make CloudFormation create new, empty ones. A test holds them.
+
 ## DynamoDB design
 
 One on-demand table, keyed `PK` and `SK`, with one overloaded global secondary index `GSI1`
@@ -130,21 +175,29 @@ question is about one account, and a single query on the account's partition ans
 
 | Entity | PK | SK | GSI1PK | GSI1SK | Attributes |
 | --- | --- | --- | --- | --- | --- |
-| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#<provider>#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `plan`, `activeDevices` (a counter), `disabledAt`, `disabledReason`, `providerCustomerId` |
+| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `plan`, `activeDevices` and `activeProfiles` (counters), `recentSwaps` (the last 30 days' device removals' times), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `disabledAt`, `disabledReason`, `providerCustomerId`, `version` |
+| Terms acceptance | `USER#<sub>` | `TERMS#<version>` | | | `acceptedAt`, `installationId`, `network`: one an accepted version, kept as the record |
 | Trial | `USER#<sub>` | `TRIAL` | | | `plan`, `startedAt`, `endsAt`, `installationId` it started on |
-| Subscription | `USER#<sub>` | `SUBSCRIPTION` | | | `provider`, `providerSubscriptionId`, `status`, `plan`, `currentPeriodEnd`, `cancelAtPeriodEnd`, `lastEventAt` |
-| Entitlements (per account) | `USER#<sub>` | `ENTITLEMENTS` | | | Overrides of the plan's: `maxDevices`, `features`, `grantedBy`, `reason` |
-| Device | `USER#<sub>` | `DEVICE#<installationId>` | `INSTALLATION#<installationId>` | `USER#<sub>` | `platform`, `appVersion`, `label`, `registeredAt`, `lastSeenAt` |
-| Webhook event | `WEBHOOK#<provider>#<eventId>` | `EVENT` | | | `receivedAt`, `expiresAt` (30 days) |
+| Subscription | `USER#<sub>` | `SUBSCRIPTION` | | | `provider` (stripe), `providerSubscriptionId`, `status`, `plan`, `currentPeriodEnd`, `cancelAtPeriodEnd`, `lastEventAt` |
+| Plan entitlements | `PLAN#<plan>` | `ENTITLEMENTS` | | | `maxDevices`, `maxProfiles`, `swapsPer30Days`, `trialDays`, `features` (Starter: 1, 1, 2; Pro: 2, 2, 2) |
+| Account entitlements | `USER#<sub>` | `ENTITLEMENTS` | | | Overrides of the plan's: any of the above, `grantedBy`, `reason` |
+| Device | `USER#<sub>` | `DEVICE#<installationId>` | `INSTALLATION#<installationId>` | `USER#<sub>` | `status` (`PENDING`, `ACTIVE`, `REMOVED`), `platform`, `appVersion`, `label`, `registeredAt`, `verifiedAt`, `lastSeenAt`, `removedAt`, `cognitoDeviceKey` |
+| Device code | `USER#<sub>` | `VERIFY#<installationId>` | | | The emailed code's hash, `attempts`, `expiresAt` (10 minutes) |
+| Device swaps | (no item of their own) | | | | The account's `recentSwaps` holds the limit; each removed `DEVICE#` item, `REMOVED` with its `removedAt`, is the history |
+| Session lease | `USER#<sub>` | `LEASE` | | | `installationId`, `sessionId`, `acquiredAt`, `renewedAt`, `leaseUntil`, `expiresAt` |
+| Profile claim | `USER#<sub>` | `PROFILE#<key>` | | | `claimedAt`, `installationId`; `<key>` is the app's fingerprint keyed again with the backend's secret ("Licensing and sharing") |
+| Use signal | `USER#<sub>` | `SIGNAL#<time>` | | | `installationId`, `network` (a hash of the source address's /24 or /48), `country`, `expiresAt` (30 days) |
+| Webhook event | `WEBHOOK#stripe#<eventId>` | `EVENT` | | | `receivedAt`, `expiresAt` (30 days) |
 
-`<sub>` is the Cognito user id. Plan definitions (Starter: 1 device; Pro: 2) are in the
-backend's code, as said above.
+`<sub>` is the Cognito user id; `<plan>` is `starter` or `pro`. GSI1 holds only the items that
+set `GSI1PK` (devices and accounts with a customer): a sparse index.
 
 Access patterns:
 
 1. **Everything about an account, to authorize a request** (`GET /me`, a device check): one
-   `Query` on `PK = USER#<sub>`. It returns the account, trial, subscription, entitlements and
-   devices together.
+   `Query` on `PK = USER#<sub>`. It returns the account, trial, subscription, entitlements,
+   devices, lease and profile claims together (signals are read apart, by their range of `SK`),
+   and a `GetItem` of the plan's `PLAN#` entitlements.
 2. **A start of the trial, once per account**: `PutItem` of `TRIAL` with
    `attribute_not_exists(PK)`, with the server's clock for `startedAt` and `endsAt`. A second
    attempt fails, so no client can restart its trial.
@@ -152,15 +205,30 @@ Access patterns:
    item (`attribute_not_exists`) and adding 1 to the account's `activeDevices` on condition that
    it is below the limit. Counting with a query and then writing would let two installations
    registering at once both pass.
-4. **Removing a device**: the same transaction in reverse (delete the item, subtract 1).
+4. **Removing a device, within the month's swaps**: one transaction marking the device
+   `REMOVED`, subtracting 1 from `activeDevices` and appending to `recentSwaps` (pruned to the
+   last 30 days) on condition of the account's `version` and that fewer than the allowed swaps
+   happened in 30 days.
 5. **Which account an installation is registered to** (support; a second trial from the same
    installation): `Query` on `GSI1` with `GSI1PK = INSTALLATION#<id>`.
 6. **A payment webhook's account**: the provider's checkout carries our user id (Stripe's
    `client_reference_id`, Paddle's and Lemon Squeezy's custom data); as a fallback, `Query` on
-   `GSI1` with `GSI1PK = CUSTOMER#<provider>#<customerId>`.
-7. **Ignoring a webhook's retries**: `PutItem` of `WEBHOOK#...` with `attribute_not_exists`;
+   `GSI1` with `GSI1PK = CUSTOMER#stripe#<customerId>`.
+7. **Ignoring a webhook's retries**: `PutItem` of `WEBHOOK#stripe#<eventId>` with `attribute_not_exists`;
    the item expires after 30 days. Events older than the subscription's `lastEventAt` are
    ignored, so out-of-order deliveries can't move it back.
+8. **Taking or renewing the session lease**: `PutItem` of `LEASE` on condition that there is
+   none, or it is this installation's, or its `leaseUntil` has passed. Otherwise the app is told
+   "in use on another computer".
+9. **Claiming a profile within the plan's limit**: as a device, a transaction putting `PROFILE#`
+   and adding 1 to `activeProfiles` below the limit.
+11. **Accepting the terms**: a transaction putting `TERMS#<version>` and setting the account's
+    `termsVersion` and `termsAcceptedAt`.
+10. **Recent use, for unusual-use checks**: `Query` on `PK = USER#<sub>` with
+    `SK BETWEEN SIGNAL#<a day ago> AND SIGNAL#<now>`.
+
+Time to live only tidies expired items away (it can lag by hours); every check compares times
+itself (`leaseUntil`, a code's `expiresAt`), so nothing depends on when an item is deleted.
 
 No access pattern scans the table. Reports over all accounts (at about 100 customers) can scan
 it from an administrator's machine or export it with point-in-time recovery.
@@ -178,34 +246,119 @@ scheduled job to expire trials.
 | `PAST_DUE` | A renewal payment failed and the provider is retrying | yes, for a grace period (a decision below) |
 | `CANCELLED` | Cancelled, with the paid period not over | yes, until `currentPeriodEnd` |
 | `EXPIRED` | The trial or the paid period is over | no |
-| `DISABLED` | An administrator turned the account off (abuse, a chargeback) | no |
+| `DISABLED` | An administrator turned the account off (abuse, a chargeback), or unusual use set it aside for review | no |
 
-`DISABLED` wins over everything, then the subscription, then the trial.
+`DISABLED` wins over everything, then the subscription, then the trial. `reviewRequired` (from
+unusual use, below) isn't a state: the account keeps its state, and the next device to use it
+must enter an emailed code first.
+
+## The app's API layer
+
+Every call the app makes to its backend goes through `src/main/api/`, in the main process. The
+renderer never calls the API and never sees a token.
+
+| Module | What it does |
+| --- | --- |
+| `config.ts` | The backend the build was made for. `PQ_ENV` when the app is built (dev by default) picks an entry of `config/backend.json`, which `build.mjs` puts in the bundle; the other environments' entries stay out of it. Checked as the app runs: https only (plain http only for this computer, in tests), ids of the right shape. No URL is written anywhere else. |
+| `apiClient.ts` | `fetch` with a time limit (10 s), and up to 2 retries for a GET that failed on something passing (no connection, no answer in time, 429, 502, 503, 504), with a growing wait or the Retry-After; a POST is never retried. Redirects are refused. Errors are typed (`network`, `timeout`, `aborted`, `http` with the status and the backend's error code, `invalid-response`) and never hold a token, the host or a body. It sends the access token as a Bearer `Authorization`, and logs nothing. |
+| `contract.ts` | The requests' and answers' shapes, from [api-contract.md](api-contract.md). |
+| `authService.ts` | Signing in (Phase 3). Until then, no one is and there is no token. |
+| `subscriptionService.ts` | The account's state from `GET /me`; `unknown` while no one is signed in. |
+| `deviceService.ts` | This installation's id: a random UUID made once in `userData/installation.json`, written whole (`files.ts`) with its lock held, as the app, a spool runner and command-line runs share userData. Sent as `X-Installation-Id` with every signed-in request. And the account's devices: register, list, remove (Phase 5). |
+| `sessionService.ts` | The session lease: take, renew, give up (Phase 5). |
+| `sitesService.ts` | The signed site catalog (Phase 6). |
+| `profileService.ts` | Profile claims against the plan's limit (Phase 6). |
+| `statusService.ts` | Whether the backend answers, for the status line. |
+| `backend.ts` | Puts them together, made the first time something asks. A new service is a file and a line here. |
+
+`config/backend.json` is written by `infra/scripts/appConfig.ts` from a deploy's outputs
+(deployment.md) and committed; until an environment is deployed its entry is `null`.
+
+The renderer has one read-only call, `backendStatus()` (IPC `backend:status`): the environment
+the app was built for and whether the API answers as it (`online` with its version, `offline`,
+`unconfigured`, or `mismatch` when it answers as another environment), never a URL or a token.
+Nothing calls it at start, and nothing shows it yet: the app has no settings or about area for
+it, and Phase 3's account card is where it belongs.
 
 ## Signing in (Phase 3)
 
-The recommendation: **Cognito's managed login page in the system browser, with the authorization
-code flow and PKCE, returning to a loopback address** (RFC 8252, OAuth for native apps). It is how
-the app already connects Gmail (`src/main/gmail/gmail.ts`: the system browser, a `127.0.0.1`
-loopback and PKCE), so the code and the user's experience are familiar.
+Licensing is by account alone: a customer signs in with their email and password, and there are
+no license keys. The recommendation for Phase 3 is **sign-up and sign-in inside the app**, with
+Cognito's user pool API called from the main process, and the SRP protocol so the password is
+never sent.
 
-| | Managed login + code flow + PKCE (recommended) | SRP sign-in inside the app |
+Why in the app rather than Cognito's managed login page in the browser (authorization code flow
+with PKCE and a loopback redirect, as Gmail connects): the captain's decisions need screens of
+the app's own.
+
+- **The terms on the sign-up screen.** The terms of service and privacy policy are accepted at
+  sign-up with a required checkbox and links. Cognito's managed sign-up page can't hold a custom
+  checkbox, so with it the checkbox would sit on an app screen before the browser opens, and the
+  customer would see two sign-up screens.
+- **An emailed code from each new device**, and **"in use on another computer"**, are the app's
+  screens either way; in the app they are one flow with signing in.
+- **Removing a device revokes its sign-in.** Cognito's device tracking, which binds a refresh token
+  to a device that can then be forgotten (`AdminForgetDevice`), works only with the API flows, not
+  managed login.
+- **No Cognito domain, no fixed loopback ports, no browser round trip.**
+
+| | In the app, Cognito API with SRP (recommended) | Managed login, code flow and PKCE |
 | --- | --- | --- |
-| Where the password is typed | Cognito's page, in the browser; the app never sees it | The app's own form |
-| Sign-up, email verification, forgotten password, MFA | Cognito's pages, nothing to build | Each a screen and a Cognito challenge the app must handle |
-| Adding Google sign-in, passkeys or email codes later | A user pool setting | New app code for each |
-| Code in the app | A loopback listener and a token exchange, as for Gmail | The SRP protocol's big-number math, by hand (the app has no dependencies) |
-| Experience | Leaves the app for the browser, then comes back | Stays in the app |
-| Cognito setup | A domain (a prefix such as `prequal-checker-prod`, or a custom one) and fixed callback URLs | None more |
+| The sign-up screen | The app's, in its style, with the terms checkbox | Cognito's page in the browser; the checkbox on a screen before it |
+| Screens to build | Sign up, the email code, sign in, forgotten password, a new password | None for Cognito's part |
+| The password | Typed into the app (as the SSN already is), never sent: SRP proves it | Typed into Cognito's page; the app never sees it |
+| Code in the app | SRP-6a for Cognito (BigInt and `node:crypto`, about 150 lines, no dependency) and the user pool API over `fetch` | A loopback listener and a token exchange |
+| Cognito device tracking | Available | Not supported |
+| Google sign-in or passkeys later | Their own work in the app | A user pool setting |
+| Setup | Self sign-up on | A domain, OAuth on, fixed callback URLs |
 
-Cognito matches callback URLs exactly, port included, and allows plain `http` only for
-`localhost`. So the app listens on a fixed loopback port (with one or two registered spares in
-case it is taken), not a random one as Gmail allows. Confirm the exact port rules when Phase 3
-turns OAuth on.
+### Phase 3, concretely
 
-Either way the app stores the refresh token in its main process, encrypted with the OS key
-(`safeStorage`, as it stores Gmail's), sends only the access token to the API, and the renderer
-never sees a token.
+Infrastructure (`infra/`):
+
+- Self sign-up on; Cognito's email through Amazon SES in prod (a verified sending domain, and SES
+  production access, as Cognito's own email is limited to 50 a day). Dev keeps Cognito's email.
+- Device tracking on, always remembered, so each device's refresh token is bound to it.
+- `POST /terms` (records an acceptance) and `GET /me` gaining the account's terms: two functions
+  with read and write access to the table, the first use of DynamoDB.
+
+Backend (`backend/`):
+
+- The current terms version (say `2026-10`) and the documents' URLs, as configuration.
+- `POST /terms {version}`: with the version current, writes `termsVersion` and `termsAcceptedAt`
+  (the server's time) on the account, and an audit item `TERMS#<version>` with the time, the
+  installation and the source network. Making the `ACCOUNT` item if it is the first time.
+- `GET /me` returns `terms: { current, accepted }`. Every route that does something refuses with
+  `403 terms_required` until the current version is accepted, so a new version is asked for at
+  the next sign-in, however the account was made.
+
+App (`src/main/api/`, `src/renderer/`):
+
+- `cognito.ts`: the user pool's API over `fetch` to `https://cognito-idp.<region>.amazonaws.com/`
+  (no AWS credentials: these calls are the client's own): `SignUp`, `ConfirmSignUp`,
+  `ResendConfirmationCode`, `InitiateAuth` (`USER_SRP_AUTH`, `REFRESH_TOKEN_AUTH`),
+  `RespondToAuthChallenge` (`PASSWORD_VERIFIER`, `DEVICE_SRP_AUTH`, `NEW_PASSWORD_REQUIRED`,
+  `SOFTWARE_TOKEN_MFA`), `ConfirmDevice`, `ForgotPassword`, `ConfirmForgotPassword`,
+  `RevokeToken`, `GlobalSignOut`.
+- `srp.ts`: SRP-6a as Cognito does it (the 3072-bit group, `g = 2`, HKDF for the password key,
+  Cognito's timestamp format), tested against fixed vectors.
+- `AuthService`: the session in the main process; the refresh token and device key encrypted with
+  the OS key (`safeStorage`, as Gmail's are) in `userData/auth.json`; the access token refreshed
+  before it expires and sent by the ApiClient as now; sign-out revokes the refresh token.
+- IPC, narrow as now: the sign-in state (the email, signed in or not), sign up, confirm, sign in,
+  reset a password, accept the terms, sign out. A password crosses from the renderer once, to be
+  used; no token ever goes to the renderer.
+- An **Account** card in the sidebar, in the app's card style, checked in light and dark: signed
+  out, **Sign in** and **Create account**; the sign-up form with email, password (the policy
+  shown), and the required **I agree to the Terms of Service and Privacy Policy** checkbox with
+  links opening in the browser; the email code; signed in, the email, the backend's status line
+  and **Sign out**. Nothing in the app is gated yet.
+- Command-line, `--isolated` and spool runs read the same session from the real userData.
+
+What the captain provides for it: the terms of service and privacy policy, and where they are
+published (their URLs), and a sending domain for SES.
+
+Cost: Cognito Essentials is free up to 10,000 monthly users; SES is about $0.10 a 1,000 emails.
 
 ## Security model
 
@@ -278,50 +431,62 @@ Approximate list prices in us-east-1, for about 100 customers each using the app
 | CDK bootstrap bucket (asset zips) | under $0.05 |
 | **All three environments** | **about $2** |
 
-Later phases add Amazon SES for Cognito's email (about $0.10 a 1,000 emails), a domain and
-hosted zone (about $1.50 a month), a KMS signing key ($1 a month) and CloudFront and S3 for
-installers (within CloudFront's free 1 TB a month): about $5 a month in all, inside the $5 to $20
-target. The only costs that grow with abuse are API requests and Lambda, which the API's
+Later phases add Amazon SES for Cognito's and the device codes' email (about $0.10 a 1,000
+emails), a domain and hosted zone (about $1.50 a month), a KMS key signing the site catalog ($1 a
+month), the profile fingerprint's secret ($0.40), the session lease's requests (about $1) and
+CloudFront and S3 for the API and installers (within CloudFront's free 1 TB a month): about $6 a
+month in all, $8 with Cognito's Plus plan, inside the $5 to $20 target. The only costs that grow with abuse are API requests and Lambda, which the API's
 throttle bounds (prod's 20 requests a second, all month, would cost about $60, a level the
 logs would show long before).
 
+## Licensing and sharing
+
+The captain's decisions: licensing is by account alone, no license keys, and sharing an account is
+held back by the backend, never by the app alone. Each measure, how it is built, and its cost:
+
+| Measure | How | Cost |
+| --- | --- | --- |
+| 1. **A device limit a plan** (Starter 1, Pro 2), an entitlement an account can have changed | The `DEVICE#` items and the `activeDevices` counter, in one transaction with the limit as its condition (access pattern 3); the limit from the plan's entitlements or the account's override | none beyond requests |
+| 2. **Few device swaps** (say 2 removals in 30 days) | The account's `recentSwaps`, checked and appended in the removal's transaction (access pattern 4); support can grant more with an override | none |
+| 3. **One session at a time** | A lease (`LEASE`) the app takes at start and renews every 2 minutes while it runs, for 5 minutes at a time (access pattern 8); held by another installation, the app shows "in use on another computer". A closed or crashed app's lease runs out by itself. Every protected call checks it | about $1 a month at 100 customers (a renewal every 2 minutes, 8 hours a day) |
+| 4. **An emailed code from each new device** | The backend's, not Cognito's: a new installation's device is `PENDING` until the code emailed to the account (SES; its hash kept 10 minutes, 5 attempts) is entered. Cognito's own way would be email MFA required of every account and skipped on remembered devices, and a custom auth challenge needs three Lambda triggers; the backend's is simpler and ties the code to the installation | SES, about $0.10 a 1,000 emails |
+| 5. **Removing a device revokes its sign-in at once** | The device becomes `REMOVED`, and every protected call and lease renewal checks the device, so it is refused at its next request. Cognito's `AdminForgetDevice` also forgets the device its refresh token is bound to (device tracking, Phase 3; that this stops the token refreshing is to be confirmed then). For a compromised account, `AdminUserGlobalSignOut` ends every sign-in | none |
+| 6. **Unusual use** | Each lease taken and device registered writes a `SIGNAL#` (the installation, a hash of the source network, the country); rules over the last day (distinct devices, networks, countries) set `reviewRequired` (the next device must enter an emailed code) or `DISABLED` for review, with an alarm to the captain. The country comes from CloudFront's viewer headers, so CloudFront goes in front of the API (also the way to AWS WAF if ever needed). Cognito's threat protection (the Plus plan's adaptive authentication: risky sign-ins asked for more, or blocked) adds sign-in risk on top | CloudFront within its free tier; Plus is $0.02 a monthly user with no free tier, about $2 a month at 100 (optional) |
+| 7. **A profile limit a plan** (Starter 1 person, Pro 2) | The app derives a fingerprint of the profile's identity (normalized name, date of birth and SSN) with scrypt and a random salt of the account's, so the same person in two accounts can't be linked, and sends only that; the backend keys it again with a secret of its own (HMAC with a key in Secrets Manager) before storing it as `PROFILE#<key>`, so even the table and the salt together don't let anyone recover or test an identity. Counted against the plan as devices are (access pattern 9). A changed app can send a made-up fingerprint: this holds back sharing by ordinary customers, not a determined one | a secret, $0.40 a month an environment |
+
+The app's state for all of it comes from `GET /me`, which grows from today's `{ userId }`
+without changing what it already returns; its full shape, and every route above, are in
+[api-contract.md](api-contract.md). The app reads only the fields it knows (`SubscriptionService`
+reads `account` today) and ignores the rest, so each phase adds fields without breaking older apps.
+
 ## The plan from here
 
-### Phase 3: signing in
+The captain's order: signing in next, payments last, with Stripe.
 
-- Turn on the app client's OAuth code flow with PKCE and the loopback callback URLs, give the
-  user pool a domain, and turn self sign-up on.
-- Send Cognito's email through Amazon SES in prod (Cognito's own email is limited to 50 a day),
-  from a verified domain.
-- Implement `AuthService` (`src/main/api/authService.ts`): sign in through the browser, keep the
-  refresh token encrypted, refresh the access token, sign out (revoking the refresh token).
-- An account card in the sidebar, in the app's style: signed in as, sign out.
+### Phase 3: signing in, and the terms
+
+As "Phase 3, concretely" above: sign-up and sign-in in the app, the terms accepted at sign-up and
+asked for again on a new version.
 
 ### Phase 4: accounts, trials and plans
 
-- The DynamoDB access layer (`backend/src/`), the plan catalog, the account-state rules above.
+- The DynamoDB access layer (`backend/src/`), the plan catalog and entitlements, the
+  account-state rules above.
 - The trial starts at the first sign-in, on the server's clock; one per account.
 - `GET /me` returns the account's state and entitlements; `SubscriptionService` shows them.
 - An administrator's script to disable an account and to grant an entitlement.
 
-### Phase 5: devices
+### Phase 5: devices and the session
 
-- `POST /devices` registers the installation (within the plan's limit, as above),
-  `GET /devices` lists them, `DELETE /devices/{id}` removes one.
+- `POST /devices/register` registers the installation within the plan's limit, with the
+  new-device email code; `GET /devices` lists them; `DELETE /devices/{installationId}` removes one
+  within the month's swaps and revokes its sign-in (measures 1, 2, 4 and 5). In `devices.ts`.
+- `POST` and `DELETE /sessions/lease`: the session lease and "in use on another computer"
+  (measure 3).
 - The app registers at sign-in, shows its devices, and lets the customer remove one.
 - Command-line, `--isolated` and spool runs share the app's installation id and session.
 
-### Phase 6: payments
-
-- A `PaymentProvider` interface in the backend (create a checkout, open the customer portal,
-  verify and parse a webhook), with one implementation for the chosen provider (Stripe, Paddle or
-  Lemon Squeezy). Paddle and Lemon Squeezy are merchants of record (they register for, collect
-  and file sales tax and VAT); Stripe's fees are lower but those obligations stay yours.
-- `POST /billing/checkout`, `POST /billing/portal` and `POST /webhooks/<provider>` (open, as the
-  provider calls it, but every request's signature is checked against the secret, and events are
-  deduplicated as above). The webhook function is the only one granted the secret.
-
-### Phase 7: what the backend protects
+### Phase 6: what the backend protects
 
 A client-side check can always be patched out, so what deserves protecting is what the
 subscription gives that a copied app can't have:
@@ -329,25 +494,41 @@ subscription gives that a copied app can't have:
 - **The site catalog.** The app's value is its 690 site adapters, and sites change every week
   (this repository's history is mostly keeping them working). Today they are bundled into the
   app; the app can already load a sites bundle built elsewhere (`src/main/siteBundles.ts`). The
-  backend would serve the current catalog to authorized devices only, signed by a key held in AWS
-  KMS (or by the release pipeline), with the app checking the signature against a public key it
-  ships with before loading it. A copied or patched app keeps the catalog it had, which goes stale
-  within weeks. Code the app runs must never load unsigned.
-- **Site health.** Which sites changed or show bot checks, gathered from health checks: a feed
-  for authorized devices.
-- **The authorization itself.** The app asks the backend at start and every few hours whether
-  this device may run, and holds a short grace period offline (a decision below).
+  backend would serve the current catalog to authorized devices holding the session lease only,
+  signed with a key held in AWS KMS ($1 a month), with the app checking the signature against a
+  public key it ships with before loading it. A copied or patched app keeps the catalog it had,
+  which goes stale within weeks. Code the app runs must never load unsigned.
+- **Site health.** Which sites changed or show bot checks, gathered from health checks: a feed for
+  authorized devices.
+- **Unusual use and the profile limit** (measures 6 and 7), with CloudFront in front of the API.
+- **The authorization itself.** The app holds the lease while it runs, and a short grace period
+  offline (a decision to make).
 
 What should **not** move to the server: anything that needs the profile, such as answering a
 site's questions or filling its forms, as that would send the profile off the computer.
 
-### Phase 8: distribution and updates
+### Phase 7: distribution and updates
 
 - An S3 bucket (private, versioned) behind CloudFront (origin access control, HTTPS only) for
   installers and the update feed (`latest.yml`, as electron-updater reads), with
   `electron-updater` in the app checking it.
-- Code signing: a Windows Authenticode certificate (an EV or Azure Trusted Signing certificate
-  avoids SmartScreen warnings) and, for a macOS build, Apple notarization. The signing keys stay
-  in the release pipeline's secret store, never in the repository.
-- A GitHub Actions release workflow (deployment.md) that builds, signs and uploads on a tag, so
-  a release never needs anyone's laptop.
+- **Unsigned builds** (the captain's decision). Windows SmartScreen warns about an unrecognized
+  app on download and first run, and macOS refuses an unsigned app until it is allowed in
+  System Settings > Privacy & Security, so the download page should show both steps. Updates are
+  checked by the SHA-512 in `latest.yml`, which catches a damaged download but not a replaced one,
+  so the bucket's write access stays with the release pipeline alone.
+- A GitHub Actions release workflow (deployment.md) that builds and uploads on a tag, so a
+  release never needs anyone's laptop.
+
+### Phase 8: payments, with Stripe
+
+- A `PaymentProvider` interface in the backend (create a checkout, open the customer portal,
+  verify and parse a webhook), implemented for Stripe: Checkout for subscribing, the Customer
+  Portal for cards, plan changes and cancelling. With Stripe the sales tax and VAT obligations
+  stay the captain's (Stripe Tax can calculate and collect them, for a fee).
+- `POST /billing/checkout`, `POST /billing/portal` and `POST /webhooks/stripe` (open, as Stripe
+  calls it, but every request's signature is checked against the secret, and events are
+  deduplicated as above), in `payments.ts`. The webhook function is the only one granted the secret.
+- Subscription states from Stripe's events (`checkout.session.completed`,
+  `customer.subscription.updated` and `deleted`, `invoice.payment_failed`), with the PAST_DUE
+  grace period decided.

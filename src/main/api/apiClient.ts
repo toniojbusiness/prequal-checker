@@ -1,0 +1,178 @@
+/**
+ * The one way the app calls its backend's API (docs/aws-architecture.md): JSON over HTTPS, from
+ * the main process only, with a time limit on every request, a few retries for the GETs that
+ * failed on something passing, and errors that say what went wrong without a token, a URL's host
+ * or a body in them. Nothing here logs. The renderer never calls it: it asks main over IPC.
+ */
+
+/**
+ * How a request failed: the backend couldn't be reached ("network"), didn't answer in time
+ * ("timeout"), the caller gave up ("aborted"), it answered an error status ("http"), or it
+ * answered something that isn't JSON ("invalid-response").
+ */
+export type ApiErrorKind = "network" | "timeout" | "aborted" | "http" | "invalid-response";
+
+export class ApiError extends Error {
+  constructor(
+    readonly kind: ApiErrorKind,
+    message: string,
+    /** The HTTP status, for "http" and "invalid-response". */
+    readonly status?: number,
+    /** The backend's own error code (`{"error":"not_found"}`), where it gave one. */
+    readonly code?: string,
+    /** How long a 429 or 503 asked to wait (Retry-After), ms. */
+    readonly retryAfterMs?: number,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+export interface ApiClientOptions {
+  /** The API's base URL (config.ts). */
+  baseUrl: string;
+  /** The signed-in user's access token, sent as `Authorization: Bearer`; null while no one is signed in. */
+  token?: () => Promise<string | null>;
+  /** This installation's id, sent as `X-Installation-Id` with every signed-in request (docs/api-contract.md). */
+  installationId?: () => string;
+  /** How long a request may take, ms (10 s by default). */
+  timeoutMs?: number;
+  /** How many times a GET is tried again (2 by default). Nothing else is: a POST or DELETE may have done its work. */
+  retries?: number;
+  /** The first retry's wait, ms, doubling with each (300 by default), plus up to as much again at random. */
+  retryDelayMs?: number;
+  /** Sent as the User-Agent, for the API's access log: the app and its version. */
+  userAgent?: string;
+  fetch?: typeof fetch;
+}
+
+export interface RequestOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  /** For a GET: how many times it is tried again, in place of the client's. */
+  retries?: number;
+}
+
+/** Statuses that say a moment's trouble: worth a GET's retry. */
+const PASSING = new Set([429, 502, 503, 504]);
+
+/** The longest Retry-After a retry waits for: a longer one fails the request. */
+const MAX_RETRY_AFTER_MS = 5000;
+
+export class ApiClient {
+  constructor(private readonly options: ApiClientOptions) {}
+
+  /** GET `path` (such as "/health"): its JSON, tried again where it failed on something passing. */
+  get<T>(path: string, request: RequestOptions = {}): Promise<T> {
+    return this.send<T>("GET", path, undefined, request, request.retries ?? this.options.retries ?? 2);
+  }
+
+  /** POST `body` as JSON to `path`: its JSON answer. Never tried again. */
+  post<T>(path: string, body: unknown, request: Omit<RequestOptions, "retries"> = {}): Promise<T> {
+    return this.send<T>("POST", path, body, request, 0);
+  }
+
+  /** DELETE `path`: its JSON answer, if any. Never tried again. */
+  delete<T>(path: string, request: Omit<RequestOptions, "retries"> = {}): Promise<T> {
+    return this.send<T>("DELETE", path, undefined, request, 0);
+  }
+
+  private async send<T>(method: string, path: string, body: unknown, request: RequestOptions, retries: number): Promise<T> {
+    if (!path.startsWith("/") || path.startsWith("//")) throw new Error(`An API path starts with a single /, not "${path}"`);
+    const url = `${this.options.baseUrl.replace(/\/+$/, "")}${path}`;
+    const base = this.options.retryDelayMs ?? 300;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.once<T>(method, path, url, body, request);
+      } catch (err) {
+        if (!(err instanceof ApiError) || attempt >= retries || !passing(err)) throw err;
+        if ((err.retryAfterMs ?? 0) > MAX_RETRY_AFTER_MS) throw err;
+        await pause(err.retryAfterMs ?? base * 2 ** attempt + Math.random() * base, request.signal, `${method} ${path}`);
+      }
+    }
+  }
+
+  private async once<T>(method: string, path: string, url: string, body: unknown, request: RequestOptions): Promise<T> {
+    const what = `${method} ${path}`;
+    const timeoutMs = request.timeoutMs ?? this.options.timeoutMs ?? 10_000;
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
+    const failed = (err: unknown): ApiError => {
+      if (request.signal?.aborted) return new ApiError("aborted", `${what} was cancelled`);
+      if (timeout.aborted) return new ApiError("timeout", `${what} had no answer in ${timeoutMs / 1000} s`);
+      return new ApiError("network", `${what} couldn't reach the backend (${reason(err)})`);
+    };
+    const headers: Record<string, string> = { accept: "application/json" };
+    if (this.options.userAgent) headers["user-agent"] = this.options.userAgent;
+    const token = await this.options.token?.();
+    if (token) {
+      headers.authorization = `Bearer ${token}`;
+      const installation = this.options.installationId?.();
+      if (installation) headers["x-installation-id"] = installation;
+    }
+    if (body !== undefined) headers["content-type"] = "application/json";
+
+    let response: Response;
+    let text: string;
+    try {
+      // A redirect is refused rather than followed: the API never sends one, and following it would take the request elsewhere.
+      response = await (this.options.fetch ?? fetch)(url, { method, headers, signal, redirect: "error", ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      text = await response.text();
+    } catch (err) {
+      throw failed(err);
+    }
+    if (!response.ok) {
+      const code = errorCode(text);
+      throw new ApiError("http", `${what} answered ${response.status}${code ? ` (${code})` : ""}`, response.status, code, retryAfter(response.headers.get("retry-after")));
+    }
+    if (!text) return undefined as T;
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new ApiError("invalid-response", `${what} answered ${response.status} with something that isn't JSON`, response.status);
+    }
+  }
+}
+
+function passing(err: ApiError): boolean {
+  return err.kind === "network" || err.kind === "timeout" || (err.kind === "http" && PASSING.has(err.status ?? 0));
+}
+
+/** Why fetch failed, in a word where Node gives one (ECONNREFUSED, ENOTFOUND): never the URL. */
+function reason(err: unknown): string {
+  const cause = (err as { cause?: { code?: unknown } } | null)?.cause;
+  if (typeof cause?.code === "string") return cause.code;
+  return err instanceof Error && err.name !== "TypeError" ? err.name : "no connection";
+}
+
+/** The backend's error code in an error's body (`{"error":"access_token_required"}`), if it is one. */
+function errorCode(text: string): string | undefined {
+  try {
+    const { error } = JSON.parse(text) as { error?: unknown };
+    return typeof error === "string" && /^[a-z0-9_]{1,64}$/.test(error) ? error : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A Retry-After header's seconds, ms. */
+function retryAfter(value: string | null): number | undefined {
+  if (value === null || !/^\d+$/.test(value.trim())) return undefined;
+  return Number(value) * 1000;
+}
+
+/** Waits `ms`, or until `signal` aborts. */
+function pause(ms: number, signal: AbortSignal | undefined, what: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new ApiError("aborted", `${what} was cancelled`));
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    const stop = () => {
+      clearTimeout(timer);
+      reject(new ApiError("aborted", `${what} was cancelled`));
+    };
+    signal?.addEventListener("abort", stop, { once: true });
+  });
+}
