@@ -10,9 +10,9 @@ const globalQuestion = (id: string) => GLOBAL_QUESTIONS.find((q) => q.id === id)
  * left empty: an account needs none.
  */
 const QUESTIONS: SiteQuestion[] = [
-  { ...globalQuestion("username"), ask: [/^login$/] },
-  { ...globalQuestion("country"), ask: [/^country_id$/] },
-  { id: "recoveryPhone", ask: [/^phone$/], controls: ["text"], answer: () => leave() },
+  { ...globalQuestion("username"), ask: [/^login \| login\b/] },
+  { ...globalQuestion("country"), ask: [/^country_id \| country_id\b/] },
+  { id: "recoveryPhone", ask: [/^phone \| phone\b/], controls: ["text"], answer: () => leave() },
 ];
 
 /**
