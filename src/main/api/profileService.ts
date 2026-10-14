@@ -54,11 +54,11 @@ export function profileFingerprint(identity: string, salt: string): Promise<stri
   return new Promise((resolve, reject) => scrypt(identity, `oneprofile-profile-salt|${salt}`, 32, SCRYPT, (err, key) => (err ? reject(err) : resolve(key.toString("base64url")))));
 }
 
-/** Whether a profile is on the plan: claimed now or before, or refused as the plan's people are all others; with the plan's count. */
+/** Whether a profile is on the plan: claimed now or before, or refused as the plan's people are all others; with the plan's count (null: no limit, the owner's). */
 export interface ClaimResult {
   included: boolean;
   used: number;
-  max: number;
+  max: number | null;
 }
 
 export class ProfileService {

@@ -59,12 +59,13 @@ async function setUp(plan: "starter" | "pro" = "starter") {
   const remove = removeHandler(() => memory.accounts, options);
   const claim = claimHandler(() => memory.accounts, options);
   const me = meHandler(() => memory.accounts, { now: () => clock, computerKey: async () => "k", log: quiet });
-  const from = (installation: string | null, deviceKey: string | null) => ({
-    claims: { sub: USER, token_use: "access", username: USER, ...(deviceKey ? { device_key: deviceKey } : {}) },
+  const from = (installation: string | null, deviceKey: string | null, owner = false) => ({
+    claims: { sub: USER, token_use: "access", username: USER, ...(deviceKey ? { device_key: deviceKey } : {}), ...(owner ? { "cognito:groups": "[owners]" } : {}) },
     headers: (installation ? { "x-installation-id": installation } : {}) as Record<string, string>,
   });
-  const as = (installation: string | null, deviceKey: string | null) => {
-    const { claims, headers } = from(installation, deviceKey);
+  /** The routes as `installation` asks them, from the sign-in on `deviceKey`: the owner's account's, if `owner` (its token's group). */
+  const as = (installation: string | null, deviceKey: string | null, owner = false) => {
+    const { claims, headers } = from(installation, deviceKey, owner);
     return {
       register: (more: Record<string, unknown> = {}) => register(signedIn("POST /devices/register", claims, { headers, body: JSON.stringify({ ...DETAILS, ...more }) })),
       list: () => list(signedIn("GET /devices", claims, { headers })),
@@ -74,8 +75,8 @@ async function setUp(plan: "starter" | "pro" = "starter") {
     };
   };
   /** Registers `installation` from the sign-in on `deviceKey` and enters its emailed code: an ACTIVE device. */
-  const activate = async (installation: string, deviceKey: string) => {
-    const device = as(installation, deviceKey);
+  const activate = async (installation: string, deviceKey: string, owner = false) => {
+    const device = as(installation, deviceKey, owner);
     const first = await device.register();
     assert.equal(first.statusCode, 202, first.body);
     const verified = await device.register({ code: sent.at(-1)?.code });
@@ -420,4 +421,35 @@ test("the code's email names the code, how long it lasts and the platform, and n
   assert.match(text, /\(Windows\) is 481503\./);
   assert.match(text, /within 10 minutes/);
   assert.match(deviceCodeEmail("481503", "<a href=x>").text, /\(a computer\)/);
+});
+
+test("the owner's account has no computer, removal or people limits, but each computer still needs its emailed code", async () => {
+  const t = await setUp("starter");
+  const installations = [A, B, C, "3e8d7b0a-6f4a-4b5c-8dbe-af9a8b7c6d5e"];
+  const keys = [KEY_A, KEY_B, KEY_C, KEY_OTHER];
+  const devices = [];
+  for (const [i, installation] of installations.entries()) devices.push(await t.activate(installation, keys[i]!, true));
+  assert.equal(t.sent.length, 4, "a code for each, as for anyone");
+  assert.equal(t.item(`USER#${USER}`, "ACCOUNT")?.activeDevices, 4, "still counted");
+  const listed = body(await devices[0]!.list());
+  assert.equal(listed.devices.length, 4);
+  assert.deepEqual(listed.limits, { maxDevices: null, used: 4, swapsPer30Days: null, swapsLeft: null, nextSwapAt: null });
+  // Removing three in a row, more than any plan's month of removals.
+  for (const target of [B, C, installations[3]!]) {
+    const removed = await devices[0]!.remove(target);
+    assert.deepEqual([removed.statusCode, body(removed).swapsLeft], [200, null], removed.body);
+  }
+  // Three people, more than any plan's.
+  for (const [i, fingerprint] of ["P".repeat(43), "Q".repeat(43), "R".repeat(43)].entries()) {
+    const claimed = await devices[0]!.claim(fingerprint);
+    assert.equal(claimed.statusCode, 200, claimed.body);
+    assert.deepEqual(body(claimed).profiles, { used: i + 1, max: null });
+  }
+  // A password alone is still not enough: a computer of the owner's waiting on its code may do nothing.
+  const waiting = t.as("4f9e8c1b-7a5b-4c6d-9ecf-ba0b9c8d7e6f", "us-east-1_eeeeeeee-0000-4000-8000-000000000005", true);
+  assert.equal((await waiting.register()).statusCode, 202);
+  assert.equal(body(await waiting.claim("S".repeat(43))).error, "device_pending");
+  // The same account without the owner's group is held to its plan again: Starter's 1 computer, at once.
+  assert.equal(body(await t.as(A, KEY_A).list()).limits.maxDevices, 1);
+  assert.equal(body(await t.as("5a0f9d2c-8b6c-4d7e-afd0-cb1c0d9e8f7a", "us-east-1_ffffffff-0000-4000-8000-000000000006").register()).error, "device_limit_reached");
 });

@@ -12,6 +12,7 @@ import { SessionService } from "./sessionService";
 import { SitesService } from "./sitesService";
 import { StatusService } from "./statusService";
 import { SubscriptionService } from "./subscriptionService";
+import { TesterService } from "./testerService";
 import { UpgradeService } from "./upgradeService";
 
 export interface BackendOptions {
@@ -35,9 +36,9 @@ export interface BackendOptions {
 /**
  * The app's backend (docs/aws-architecture.md) and every part of the app that talks to it, a
  * service a file: signing in, the subscription, this installation and the account's devices, the
- * session, the site catalog, profiles, and the status line. Nothing here runs until asked: the
- * app starts and works as it always has, with no backend configured or none reachable, and
- * nothing it does yet depends on one.
+ * session, the site catalog, profiles, the owner's testers, and the status line. Nothing here
+ * runs until asked: the app starts and works as it always has, with no backend configured or none
+ * reachable, and nothing it does yet depends on one.
  *
  * Any answer that says this computer was removed from the account (403 device_removed, or GET /me's
  * device REMOVED) signs it out here, whichever service asked. Any other refusal of the account
@@ -55,6 +56,7 @@ export class Backend {
   readonly session: SessionService;
   readonly sites: SitesService;
   readonly profiles: ProfileService;
+  readonly testers: TesterService;
   readonly status: StatusService;
   readonly upgrade: UpgradeService;
 
@@ -79,9 +81,13 @@ export class Backend {
         : null;
     this.subscription = new SubscriptionService(this.api, this.auth);
     this.device = new DeviceService(options.userData, this.api, { signedIn: () => this.auth.signedIn(), appVersion: options.appVersion, ...(options.computerName ? { label: options.computerName } : {}) });
-    // Signed out, however (here, elsewhere, or removed), the devices known are another account's.
+    this.testers = new TesterService(this.api, () => this.auth.signedIn());
+    // Signed out, however (here, elsewhere, or removed), the devices and testers known are another account's.
     this.auth.onChange((view) => {
-      if (!view.email) this.device.reset();
+      if (!view.email) {
+        this.device.reset();
+        this.testers.reset();
+      }
     });
     this.session = new SessionService(this.api);
     this.sites = new SitesService({

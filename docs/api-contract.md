@@ -9,7 +9,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | Route | Auth | Phase | Construct | App service |
 | --- | --- | --- | --- | --- |
 | `GET /health` | open | 1, built | `api.ts` | `statusService.ts` |
-| `GET /me` | token | 1, built (`userId`; `terms` in 3; `account` and `entitlements` in 4; `device` and `profiles` in 5); `session` in 9 | `account.ts` | `subscriptionService.ts`, `authService.ts`, `profileService.ts` |
+| `GET /me` | token | 1, built (`userId`; `terms` in 3; `account` and `entitlements` in 4; `device` and `profiles` in 5; `account.role` and `account.tester` with the owner and testers); `session` in 9 | `account.ts` | `subscriptionService.ts`, `authService.ts`, `profileService.ts` |
 | `POST /terms` | token | 3, built | `account.ts` | `authService.ts` |
 | `POST /devices/register` | token, installation | 5, built | `devices.ts` | `deviceService.ts` |
 | `GET /devices` | token | 5, built | `devices.ts` | `deviceService.ts` |
@@ -18,6 +18,9 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `DELETE /sessions/lease` | token, installation | 5 | `devices.ts` | `sessionService.ts` |
 | `GET /sites` | token, active device (session with step 9) | 6, built with 5 | `sites.ts` | `sitesService.ts` |
 | `POST /profiles/claim` | token, active device | 6, built with 5 | `sites.ts` | `profileService.ts` |
+| `POST /admin/testers` | token, active device, owner | built | `admin.ts` | `testerService.ts` |
+| `GET /admin/testers` | token, active device, owner | built | `admin.ts` | `testerService.ts` |
+| `DELETE /admin/testers/{userId}` | token, active device, owner | built | `admin.ts` | `testerService.ts` |
 | `POST /billing/checkout`, `POST /billing/portal` | token | 8 | `payments.ts` | (Phase 8) |
 | `POST /webhooks/stripe` | Stripe's signature | 8 | `payments.ts` | none: Stripe calls it |
 
@@ -46,11 +49,17 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
     which then replaces the first. So one of the plan's devices is one computer. Every route but
     `/health`, `/me`, `/terms`, the device routes themselves and the webhook needs one (`checkedAccount`).
   - *session*: the installation holds the account's session lease.
+  - *owner*: the access token's `cognito:groups` claim names `owners`, the user pool's group of the
+    owner's account (aws-architecture.md, "The owner and testers"). Cognito signs it into the token
+    and the authorizer checks the token, so the app can't claim it; only the administrator's script,
+    with the operator's own AWS credentials, puts an account in the group, and no function may. A
+    change to the group reaches a sign-in at its next token, within the hour. Any other account is
+    refused `403 owner_required`, after the account and device checks.
 - **Account checks**, on every route that does something (all but `/health`, `/me`, `/terms` and
   the webhook; `checkedAccount` in `backend/src/lib/accountCheck.ts` makes a route one): `403
   terms_required` until the current terms are accepted, `403 account_disabled`,
-  `403 account_expired` with the `reason` (`GET /me`'s `account.access.reason`: a trial or paid
-  period over, unpaid past the grace, no trial to be had), `403 review_required` (unusual use: the
+  `403 account_expired` with the `reason` (`GET /me`'s `account.access.reason`: a trial, paid
+  period or tester grant over, unpaid past the grace, no trial to be had), `403 review_required` (unusual use: the
   device must be verified again by an emailed code). Built (`accountRefusal`) but for
   `review_required`, which comes with Phase 6's unusual-use checks; they are the same decision as
   `GET /me`'s `account.access`, made at the server's time. Before them all comes the device's: a
@@ -73,6 +82,9 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 400 | `terms_version_unknown` | `POST /terms` names a version that isn't the current one; `current` |
 | 400 | `code_invalid` | A device code that doesn't match; `attemptsLeft` (0: the next try is refused) |
 | 400 | `signature_invalid` | `POST /webhooks/stripe` without Stripe's valid signature |
+| 400 | `tester_end_past` | `POST /admin/testers` with an `endsAt` that isn't ahead |
+| 400 | `tester_email_invalid` | `POST /admin/testers` with an email the user pool won't take |
+| 400 | `tester_is_owner` | `POST /admin/testers` with the owner's own email |
 | 401 | `access_token_required` | An ID token, or a token without a subject, in place of an access token |
 | 403 | `terms_required` | The current terms aren't accepted; `current` |
 | 403 | `account_disabled`, `account_expired`, `review_required` | The account's state, above; `account_expired` adds `reason` |
@@ -81,7 +93,9 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 403 | `device_removed` | The device was removed from the account: this sign-in is over, and the app signs out |
 | 403 | `email_unverified` | The account's email isn't verified, so no code can be sent to it |
 | 403 | `session_required` | The route needs the session, and this installation doesn't hold it |
+| 403 | `owner_required` | An owner route (`/admin/…`), from any account but the owner's |
 | 404 | `device_not_found` | No such device on the account |
+| 404 | `tester_not_found` | No tester of that user id |
 | 409 | `device_limit_reached` | The plan's devices are all in use; `maxDevices` |
 | 409 | `swap_limit_reached` | No device removals left this month; `nextSwapAt` |
 | 409 | `session_in_use` | Another installation holds the session; `heldBy` |
@@ -135,14 +149,18 @@ step 9 (the session lease).
 
 - `terms`: the current version, the one the account accepted (null for none), and where the
   documents are published, under the environment's downloads URL.
-- `account.state`: one of `TRIAL`, `ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`, `DISABLED`. A new
-  account with neither a trial nor a subscription is `EXPIRED`.
-- `account.plan`: `starter` or `pro`, the subscription's, or else the trial's; null with neither.
+- `account.state`: one of `TRIAL`, `ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`, `DISABLED`, `OWNER`
+  (the owner's account), `TESTER` (a tester's, while its grant runs). A new account with neither a
+  trial nor a subscription is `EXPIRED`.
+- `account.plan`: `starter` or `pro`: Pro for a tester, else the subscription's, or else the
+  trial's; null with neither, and for the owner's, which has no plan.
 - `account.access`: whether the account may use the app, and why; the same decision every later
   route makes (the account checks, above). `reason` is one of:
 
   | `allowed` | `reason` | When |
   | --- | --- | --- |
+  | true | `owner` | The owner's account: whatever its trial or subscription say, only disabled stops it |
+  | true | `tester` | A tester's, its grant running: over its trial or subscription |
   | true | `trial` | A trial whose end is ahead |
   | true | `subscription_active` | Paid |
   | true | `past_due_grace` | A renewal's payment failed less than 3 days ago (`graceEndsAt`) |
@@ -150,6 +168,7 @@ step 9 (the session lease).
   | false | `terms_required` | The current terms aren't accepted (checked first) |
   | false | `account_disabled` | An administrator turned the account off |
   | false | `trial_ended` | The trial is over, and there is no subscription |
+  | false | `tester_ended` | The tester's grant ended or was cancelled, and there is no subscription or running trial |
   | false | `trial_used_on_this_computer` | No trial: this computer (`X-Machine-Key`) had one, on another account |
   | false | `computer_unidentified` | No trial: no machine key was sent |
   | false | `no_trial_or_subscription` | Neither (a later route, which starts no trial) |
@@ -163,22 +182,47 @@ step 9 (the session lease).
   `cancelAtPeriodEnd`, and `graceEndsAt` (3 days from the first failed payment, for `PAST_DUE`;
   null otherwise). Null otherwise.
 - `entitlements`: what the plan allows the account (the plan's limits with the account's own
-  overrides, if support granted any); null with no plan.
+  overrides, if support granted any); null with no plan. For the owner's account each is null: no
+  limit at all.
+- `account.role`: `owner`, `tester` (its grant running) or null; disabled, it is still said.
+- `account.tester`, for an account the owner made a tester: `state` (`ACTIVE`, `ENDED` past its
+  `endsAt`, `CANCELLED`), `grantedAt`, `endsAt` (null: until cancelled), `cancelledAt`. Null
+  otherwise.
 - `device`, with `X-Installation-Id`: how the installation stands for this sign-in ("active device"
   above), one of `UNREGISTERED` (not a device of the account, or one removed and signed in anew,
   which may register again), `PENDING` (waiting on its code), `ACTIVE`, `REMOVED` (this sign-in's
-  device was removed: the app signs out); and `swapsLeft`, the plan's removals left in 30 days.
-- `profiles`, once the current terms are accepted: the people claimed (`used`), the plan's (`max`),
+  device was removed: the app signs out); and `swapsLeft`, the plan's removals left in 30 days
+  (null for the owner's: no limit).
+- `profiles`, once the current terms are accepted: the people claimed (`used`), the plan's (`max`, null for the owner's),
   and the account's random `salt` for profile fingerprints (`POST /profiles/claim`), made the first
   time it is asked for and the same from then on.
 - `session.state` (step 9) one of `HELD` (by this installation), `HELD_ELSEWHERE`, `NONE`.
 
 **The trial starts here.** The account's first `GET /me` with the current terms accepted, no trial
-or subscription yet, and not disabled, starts a 24-hour trial of Pro (the plan's `trialHours`) on
+or subscription yet, not disabled, and neither the owner's nor ever a tester's (whose grant is its
+access, and once ended, over), starts a 24-hour trial of Pro (the plan's `trialHours`) on
 the server's clock: once an account, and once a computer, whichever account it is signed in to.
 Without an `X-Machine-Key` no trial starts (`computer_unidentified`); from a computer that had one,
 none does (`trial_used_on_this_computer`), and nothing is written, so the same account signed in on
 a computer that never had a trial gets its own. A trial, once started, is never started again.
+
+For the owner's account:
+
+```json
+200 {
+  "userId": "…",
+  "account": { "state": "OWNER", "plan": null, "access": { "allowed": true, "reason": "owner" }, "trial": null, "subscription": null, "role": "owner", "tester": null },
+  "entitlements": { "maxDevices": null, "maxProfiles": null, "swapsPer30Days": null, "trialHours": null },
+  "device": { "status": "ACTIVE", "swapsLeft": null },
+  "profiles": { "used": 3, "max": null, "salt": "…" }
+}
+```
+
+and a tester's, until the end of Nov 30 in the owner's time zone:
+
+```json
+"account": { "state": "TESTER", "plan": "pro", "access": { "allowed": true, "reason": "tester" }, "role": "tester", "tester": { "state": "ACTIVE", "grantedAt": "2026-10-14T17:00:00Z", "endsAt": "2026-12-01T05:00:00Z", "cancelledAt": null }, … }
+```
 
 Errors: `401`.
 
@@ -201,7 +245,8 @@ Errors: `400 terms_version_unknown` (with `current`), `400 bad_request`.
 ### `POST /devices/register`
 
 Token, installation, the account checks. Registers the installation as a device of the account,
-within the plan's devices (`maxDevices`: Starter 1, Pro 2). A new installation is `PENDING`, which
+within the plan's devices (`maxDevices`: Starter 1, Pro 2; no limit for the owner's account, whose
+every new computer still waits on its emailed code). A new installation is `PENDING`, which
 takes one of them, and the account is emailed a code (Amazon SES, to its verified email in Cognito,
 never an address the app sends); the same call with `code` makes it `ACTIVE`. Registering an
 `ACTIVE` device again only updates its `platform`, `appVersion`, `label` and `lastSeenAt`.
@@ -240,7 +285,8 @@ code_expired` (no open code), `429 code_attempts_exceeded`, `429 code_rate_limit
 Token, the account checks. The account's devices in use or waiting on their code (removed ones
 aren't listed), oldest first, the asking one marked `current`, and what the plan allows: its
 devices, how many are taken, its removals in 30 days, how many are left and, with none left, when
-the next frees up. Any installation of the account may ask, so a computer refused for the limit
+the next frees up. For the owner's account `maxDevices`, `swapsPer30Days` and `swapsLeft` are null:
+no limit. Any installation of the account may ask, so a computer refused for the limit
 can see which to remove.
 
 ```json
@@ -255,7 +301,8 @@ Errors: `403 device_removed`, the account checks.
 ### `DELETE /devices/{installationId}`
 
 Token, the account checks. Removes a device. An `ACTIVE` device's removal is one of the plan's
-`swapsPer30Days` (2) in any 30 days; a `PENDING` one's, which never was in use, isn't. At once its
+`swapsPer30Days` (2) in any 30 days (none for the owner's account, which answers `swapsLeft: null`);
+a `PENDING` one's, which never was in use, isn't. At once its
 every request is refused (`403 device_removed`; its lease too, step 9) and Cognito forgets its
 device (`AdminForgetDevice`), so its refresh token is refused: the app there is signed out at its
 next request. It may come back only by signing in again and entering a new code, within the plan's
@@ -353,7 +400,7 @@ whatever its copy.
 ### `POST /profiles/claim`
 
 Token, active device, the account checks. Claims a person against the plan's limit (Starter 1,
-Pro 2). `fingerprint` is derived on the computer (`src/main/api/profileService.ts`): scrypt (N
+Pro 2; none for the owner's account, which answers `max: null`). `fingerprint` is derived on the computer (`src/main/api/profileService.ts`): scrypt (N
 2^15, r 8, p 1, 32 bytes) of the profile's normalized identity (first and last name, letters only
 in lower case without accents; date of birth; SSN's digits) with `GET /me`'s `profiles.salt`,
 base64url (43 characters). The backend keys it again with the fingerprint secret (HMAC-SHA256)
@@ -368,11 +415,60 @@ a profile as a run from the sidebar starts, and shows the answer; enforcing it i
 
 Errors: `409 profile_limit_reached` (`max`), `400 bad_request`, the device and account checks.
 
+### `POST /admin/testers`
+
+Token, active device, the account checks, owner. Makes the account of `email` a tester: free
+Pro-level access (Pro's entitlements), never billed, until `endsAt` (an ISO 8601 time ahead, in
+UTC), or with none until cancelled. An email with no account gets one (Cognito's `AdminCreateUser`,
+its email verified), and Cognito emails it an invite with a temporary password, which the app's
+sign-in asks to change (`NEW_PASSWORD_REQUIRED`); an account invited before that never signed in is
+invited again (`invited: true`, a new temporary password); an account already in use is made a
+tester as it is, with no email (`invited: false`). The tester accepts the terms like anyone, and
+gets no trial. The grant and its record (who, what, when: an `AUDIT` item) are written together.
+Granting a tester again replaces its grant: a new end, or one cancelled given back. The email is
+trimmed and taken in lower case, as sign-in is.
+
+```json
+{ "email": "tess@example.com", "endsAt": "2026-12-01T05:00:00Z" }
+200 { "tester": { "userId": "7e57…", "email": "tess@example.com", "state": "ACTIVE", "signedIn": false, "grantedAt": "2026-10-14T17:00:00Z", "endsAt": "2026-12-01T05:00:00Z", "cancelledAt": null }, "invited": true }
+```
+
+Errors: `403 owner_required`, `400 tester_end_past`, `400 tester_email_invalid`, `400
+tester_is_owner`, `400 bad_request`, the device and account checks.
+
+### `GET /admin/testers`
+
+Token, active device, the account checks, owner. Every tester the owner made, newest grant first,
+running, ended or cancelled, each with its email from the user pool (null for an account no longer
+there; the table keeps none) and whether it has signed in yet (`signedIn: false`: its invite's
+temporary password still unused). Listed from an index, which can lag a write by a moment: the app
+keeps the row a `POST` or `DELETE` answered over the listed one.
+
+```json
+200 { "testers": [{ "userId": "7e57…", "email": "tess@example.com", "state": "ACTIVE", "signedIn": true, "grantedAt": "…", "endsAt": null, "cancelledAt": null }] }
+```
+
+Errors: `403 owner_required`, the device and account checks.
+
+### `DELETE /admin/testers/{userId}`
+
+Token, active device, the account checks, owner. Cancels a tester's grant, and records it. Its
+access ends at its next request (`403 account_expired`, `tester_ended`); the account stays, signed
+in, so the app can say why. Cancelling one cancelled before answers as the first time, recording
+nothing.
+
+```json
+200 { "tester": { "userId": "7e57…", "email": "tess@example.com", "state": "CANCELLED", "signedIn": true, "grantedAt": "…", "endsAt": null, "cancelledAt": "2026-10-14T18:00:00Z" } }
+```
+
+Errors: `404 tester_not_found`, `403 owner_required`, the device and account checks.
+
 ### `POST /billing/checkout`, `POST /billing/portal` (Phase 8)
 
 Token. A Stripe Checkout page to subscribe (`{ "plan": "pro" }`), or the Customer Portal to change
 the card or plan or cancel: `200 { "url": "https://checkout.stripe.com/…" }`, opened in the
-browser.
+browser. Never for an account that is never billed, the owner's or a running tester's
+(`neverBilled` in `backend/src/lib/accountState.ts`), which the webhook skips too.
 
 ### `POST /webhooks/stripe` (Phase 8)
 

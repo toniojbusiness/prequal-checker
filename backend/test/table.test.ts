@@ -29,7 +29,7 @@ const TRIAL = { plan: "pro" as const, startedAt: "2026-10-14T12:00:00Z", endsAt:
 test("an account's record is one consistent query on its partition, every page of it, sorted into its items", async () => {
   const pages = [
     { Items: [{ PK: "USER#u", SK: "ACCOUNT", termsVersion: "2026-10" }, { PK: "USER#u", SK: "ENTITLEMENTS", maxDevices: 3 }, { PK: "USER#u", SK: "SUBSCRIPTION", status: "ACTIVE", plan: "pro" }], LastEvaluatedKey: { PK: "USER#u", SK: "SUBSCRIPTION" } },
-    { Items: [{ PK: "USER#u", SK: "TERMS#2026-10", acceptedAt: "2026-10-14T00:00:00Z" }, { PK: "USER#u", SK: "TRIAL", plan: "pro", startedAt: "a", endsAt: "b" }] },
+    { Items: [{ PK: "USER#u", SK: "TERMS#2026-10", acceptedAt: "2026-10-14T00:00:00Z" }, { PK: "USER#u", SK: "TRIAL", plan: "pro", startedAt: "a", endsAt: "b" }, { PK: "USER#u", SK: "TESTER", grantedBy: "o", grantedAt: "c" }] },
   ];
   const { sent, accounts } = table(() => pages.shift());
   const record = await accounts.record("u");
@@ -37,6 +37,7 @@ test("an account's record is one consistent query on its partition, every page o
     account: { PK: "USER#u", SK: "ACCOUNT", termsVersion: "2026-10" },
     trial: { PK: "USER#u", SK: "TRIAL", plan: "pro", startedAt: "a", endsAt: "b" },
     subscription: { PK: "USER#u", SK: "SUBSCRIPTION", status: "ACTIVE", plan: "pro" },
+    tester: { PK: "USER#u", SK: "TESTER", grantedBy: "o", grantedAt: "c" },
     entitlements: { PK: "USER#u", SK: "ENTITLEMENTS", maxDevices: 3 },
     devices: [],
     codes: [],
@@ -52,7 +53,7 @@ test("an account's record is one consistent query on its partition, every page o
 });
 
 test("a new account's record is empty", async () => {
-  assert.deepEqual(await table(() => ({ Items: [] })).accounts.record("u"), { account: null, trial: null, subscription: null, entitlements: null, devices: [], codes: [], profiles: [] });
+  assert.deepEqual(await table(() => ({ Items: [] })).accounts.record("u"), { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], codes: [], profiles: [] });
 });
 
 test("a plan's entitlements are its PLAN# item, read as it is", async () => {
@@ -230,6 +231,51 @@ test("a profile claim is one transaction: the claim put if new, and the account'
   assert.equal(await outcome(cancelled("TransactionConflict", "None")), "exists");
 });
 
+test("the owner's computers and people are counted with no limit in the condition", async () => {
+  const { sent, accounts } = table();
+  await accounts.registerDevice("u", { version: 3, device: DEVICE, was: null, maxDevices: null, code: CODE, recentCodes: [] });
+  const account = ((sent[0] as TransactWriteCommand).input.TransactItems ?? [])[2]?.Update;
+  assert.equal(account?.ConditionExpression, "attribute_exists(PK) AND #version = :version");
+  assert.equal(account?.UpdateExpression, "SET activeDevices = if_not_exists(activeDevices, :zero) + :one, recentCodes = :codes, #version = :next");
+  assert.equal(account?.ExpressionAttributeValues?.[":max"], undefined);
+  await accounts.claimProfile("u", { key: "k", at: "t", installationId: null, maxProfiles: null });
+  const people = ((sent[1] as TransactWriteCommand).input.TransactItems ?? [])[1]?.Update;
+  assert.deepEqual([people?.ConditionExpression, people?.ExpressionAttributeValues], ["attribute_exists(PK)", { ":zero": 0, ":one": 1 }]);
+});
+
+test("a tester's grant is put with its record in one transaction, in GSI1 under TESTERS; cancelling it is conditional on a grant not yet cancelled", async () => {
+  const { sent, accounts } = table();
+  const audit = { at: "2026-10-14T12:00:00Z", actor: "owner", action: "tester.invite" as const, target: "u", endsAt: "none", invited: true };
+  await accounts.grantTester("u", { grantedBy: "owner", grantedAt: "2026-10-14T12:00:00Z", endsAt: "2026-11-30T00:00:00Z" }, audit);
+  const [grant, record] = (sent[0] as TransactWriteCommand).input.TransactItems ?? [];
+  assert.deepEqual(grant?.Put, { TableName: "prequal-checker-test", Item: { PK: "USER#u", SK: "TESTER", GSI1PK: "TESTERS", GSI1SK: "USER#u", grantedBy: "owner", grantedAt: "2026-10-14T12:00:00Z", endsAt: "2026-11-30T00:00:00Z" } });
+  assert.equal(record?.Put?.Item?.PK, "AUDIT");
+  assert.match(String(record?.Put?.Item?.SK), /^2026-10-14T12:00:00Z#[0-9a-f-]{36}$/);
+  assert.deepEqual({ ...record?.Put?.Item, PK: undefined, SK: undefined }, { ...audit, PK: undefined, SK: undefined });
+  assert.equal(record?.Put?.ConditionExpression, "attribute_not_exists(PK)");
+  assert.equal(await accounts.cancelTester("u", { at: "t", by: "owner" }, { ...audit, action: "tester.cancel" }), "written");
+  const [cancel] = (sent[1] as TransactWriteCommand).input.TransactItems ?? [];
+  assert.deepEqual(cancel?.Update, { TableName: "prequal-checker-test", Key: { PK: "USER#u", SK: "TESTER" }, UpdateExpression: "SET cancelledAt = :at, cancelledBy = :by", ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(cancelledAt)", ExpressionAttributeValues: { ":at": "t", ":by": "owner" } });
+  const failing = table(() => {
+    throw cancelled("ConditionalCheckFailed", "None");
+  });
+  assert.equal(await failing.accounts.cancelTester("u", { at: "t", by: "owner" }, audit), "conflict");
+});
+
+test("the testers are listed from GSI1, every page, each the account of its own key", async () => {
+  const pages = [
+    { Items: [{ PK: "USER#a", SK: "TESTER", GSI1PK: "TESTERS", GSI1SK: "USER#a", grantedBy: "o", grantedAt: "t1" }], LastEvaluatedKey: { PK: "USER#a", SK: "TESTER", GSI1PK: "TESTERS", GSI1SK: "USER#a" } },
+    { Items: [{ PK: "USER#b", SK: "TESTER", GSI1PK: "TESTERS", GSI1SK: "USER#b", grantedBy: "o", grantedAt: "t2", cancelledAt: "t3", userId: "someone-else" }, { PK: "PLAN#pro", SK: "ENTITLEMENTS", GSI1PK: "TESTERS" }] },
+  ];
+  const { sent, accounts } = table(() => pages.shift());
+  assert.deepEqual(await accounts.testers(), [
+    { grantedBy: "o", grantedAt: "t1", userId: "a" },
+    { grantedBy: "o", grantedAt: "t2", cancelledAt: "t3", userId: "b" },
+  ]);
+  assert.deepEqual((sent[0] as QueryCommand).input, { TableName: "prequal-checker-test", IndexName: "GSI1", KeyConditionExpression: "GSI1PK = :testers", ExpressionAttributeValues: { ":testers": "TESTERS" } });
+  assert.deepEqual((sent[1] as QueryCommand).input.ExclusiveStartKey, { PK: "USER#a", SK: "TESTER", GSI1PK: "TESTERS", GSI1SK: "USER#a" });
+});
+
 test("the profile salt is set only if there is none, on an account that exists", async () => {
   const { sent, accounts } = table(() => ({ Attributes: { profileSalt: "kept" } }));
   assert.equal(await accounts.profileSalt("u", "new"), "kept");
@@ -258,7 +304,12 @@ test("every write names in its expressions each name and value it is sent, as Dy
   await accounts.touchDevice("u", DEVICE.installationId, { cognitoDeviceKey: "us-east-1_b", at: "t", details });
   for (const from of ["PENDING", "ACTIVE"] as const) await accounts.removeDevice("u", { version: 0, installationId: DEVICE.installationId, from, at: "t", recentSwaps: [] });
   await accounts.claimProfile("u", { key: "k", at: "t", installationId: DEVICE.installationId, maxProfiles: 1 });
+  // The owner's: no limit to name.
+  await accounts.registerDevice("u", { version: 1, device: DEVICE, was: null, maxDevices: null, code: CODE, recentCodes: [] });
+  await accounts.claimProfile("u", { key: "k", at: "t", installationId: null, maxProfiles: null });
   await accounts.profileSalt("u", "s");
+  await accounts.grantTester("u", { grantedBy: "o", grantedAt: "t" }, { at: "t", actor: "o", action: "tester.invite", target: "u" });
+  await accounts.cancelTester("u", { at: "t", by: "o" }, { at: "t", actor: "o", action: "tester.cancel", target: "u" });
   type Write = { UpdateExpression?: string; ConditionExpression?: string; ExpressionAttributeNames?: Record<string, string>; ExpressionAttributeValues?: Record<string, unknown> };
   const writes = sent.flatMap((command): Write[] => {
     const input = command.input as Write & { TransactItems?: Array<Record<string, Write | undefined>> };

@@ -109,7 +109,7 @@ const api: Api = {
   downloadUpdate: () => updateActions.push("download"),
   // No backend, so no account: the Account card stays hidden.
   getAuth: async () => noAccount,
-  getPlan: async () => ({ state: "unknown", plan: null, allowed: false, reason: null, trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null }),
+  getPlan: async () => ({ state: "unknown", plan: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null }),
   getUpgrade: async () => ({ open: false, message: "Subscriptions open soon" }),
   startUpgrade: async () => ({ open: false, message: "Subscriptions open soon" }),
   signUp: noBackend,
@@ -138,6 +138,14 @@ const api: Api = {
   },
   onDevices: on("devices"),
   onProfileClaim: on("profileClaim"),
+  getTesters: async () => ({ state: "unknown", testers: [], problem: null, notice: null }),
+  inviteTester: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  cancelTester: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  onTesters: on("testers"),
 };
 
 contextBridge.exposeInMainWorld("api", api);

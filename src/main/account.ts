@@ -1,8 +1,9 @@
 import { ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import type { AuthView, DevicesView, PlanView, UpgradeAction, UpgradeView } from "../shared/types";
+import type { AuthView, DevicesView, PlanView, TestersView, UpgradeAction, UpgradeView } from "../shared/types";
 import type { AuthService } from "./api/authService";
 import type { DeviceService } from "./api/deviceService";
 import { type SubscriptionService, UNKNOWN_PLAN } from "./api/subscriptionService";
+import type { TesterService } from "./api/testerService";
 import type { UpgradeService } from "./api/upgradeService";
 
 const UPGRADE_ACTIONS: readonly UpgradeAction[] = ["subscribe", "upgrade", "resubscribe", "fix-payment"];
@@ -20,7 +21,9 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
  * with its terms accepted: the emailed code for a new one, the account's computers, removing one.
  * The plan as the backend says it after a refused request is pushed too. And the Upgrade, Subscribe
  * and Fix payment buttons, which all lead to UpgradeService. `changed` hears every account view,
- * answered or pushed: a sign-in, a sign-out, the terms accepted.
+ * answered or pushed: a sign-in, a sign-out, the terms accepted. And the owner's testers, for the
+ * Testers card the sidebar shows only when the backend says the account is the owner's: the backend
+ * refuses them for any other, whatever the sidebar asks.
  */
 export function registerAccountIpc(
   fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void,
@@ -31,6 +34,8 @@ export function registerAccountIpc(
   sendDevices: (view: DevicesView) => void,
   sendPlan: (view: PlanView) => void,
   upgrade: () => UpgradeService,
+  testers: () => TesterService,
+  sendTesters: (view: TestersView) => void,
   changed: (view: AuthView) => void = () => undefined,
 ): void {
   let watching = false;
@@ -93,6 +98,19 @@ export function registerAccountIpc(
     fromSidebar(event);
     return UPGRADE_ACTIONS.includes(action as UpgradeAction) ? upgrade().start(action as UpgradeAction) : Promise.resolve(upgrade().view());
   });
+  let watchingTesters = false;
+  const tester = (channel: string, work: (...args: unknown[]) => Promise<TestersView>) =>
+    ipcMain.handle(channel, (event, ...args: unknown[]) => {
+      fromSidebar(event);
+      if (!watchingTesters) {
+        watchingTesters = true;
+        testers().onChange(sendTesters);
+      }
+      return work(...args);
+    });
+  tester("testers:get", () => testers().current());
+  tester("testers:invite", (email, endsAt) => testers().invite(text(email), typeof endsAt === "string" && endsAt ? endsAt : null));
+  tester("testers:cancel", (userId) => testers().cancel(text(userId)));
   ipcMain.on("auth:open", (event, document: unknown) => {
     fromSidebar(event);
     const url = document === "terms" || document === "privacy" ? auth().documentUrl(document) : null;

@@ -91,8 +91,9 @@ function within(times: unknown, now: Date, spanMs: number): string[] {
     .sort((a, b) => Date.parse(a) - Date.parse(b));
 }
 
-/** The removals left now, of the plan's `allowed` in SWAP_DAYS days, and when the next one frees up when none is left. */
-export function swapsLeft(account: Pick<AccountItem, "recentSwaps"> | null, allowed: number, now: Date): { left: number; nextSwapAt: string | null } {
+/** The removals left now, of the plan's `allowed` in SWAP_DAYS days, and when the next one frees up when none is left; with no limit (null, the owner's), null and null. */
+export function swapsLeft(account: Pick<AccountItem, "recentSwaps"> | null, allowed: number | null, now: Date): { left: number | null; nextSwapAt: string | null } {
+  if (allowed === null) return { left: null, nextSwapAt: null };
   const used = recentSwaps(account, now);
   const left = Math.max(0, allowed - used.length);
   // The oldest removal that keeps the count at the limit leaves the window first.
