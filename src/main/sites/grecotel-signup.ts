@@ -13,7 +13,7 @@ const QUESTIONS: SiteQuestion[] = [{ id: "termsAgreement", ask: [/\bby subscribi
  * Grecotel (hotels and resorts in Greece) and its free Privilege Club, on its own WordPress site:
  * the header's "PRIVILEGE CLUB" dialog shows the log-in form, and its "JOIN NOW" swaps in the
  * join form: the email, first and last name and the password twice, with the club's terms box,
- * ticked; its "JOIN NOW" creates the membership. The log-in form is never filled.
+ * ticked (by script: a styled stand-in covers it); its "JOIN NOW" creates the membership. The log-in form is never filled.
  */
 export default {
   kind: "signup",
@@ -33,6 +33,8 @@ export default {
       await ctx.cdp.evaluate(`[...document.querySelectorAll("span.register")].find((s) => /^join now$/i.test(s.textContent.trim()))?.click()`);
     }
     await ctx.cdp.waitFor(`${form} #confirm_password`, 15_000);
+    // The terms box sits under its styled stand-in, where no click reaches it, so it is ticked by script.
+    await ctx.cdp.evaluate(`(() => { const box = document.querySelector("${form} #registerTerms"); if (box && !box.checked) box.click(); return true; })()`);
     const run = withPasswordRule(ctx, PASSWORD_RULE, "Grecotel takes only passwords of 8 or more characters with a lower-case and a capital letter, a digit and one of !@#$%^&*");
     // One page, so there is never a button to advance with.
     return fillSteps(run, { next: /(?!)/, submit: /^join now$/i, signUp: true, form, maxSteps: 2, questions: QUESTIONS });
