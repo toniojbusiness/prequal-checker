@@ -473,7 +473,10 @@ userData folder.
    and the saved profile to run it in, several at once across every profile (src/main/spool.ts):
    the same rules as above across all of them, sites' starts 4 s apart (20 s for two of one
    shared platform), a site again only 30 s after its last run and at most 3 times in 15
-   minutes, and the bot-wall wait. Each job gets `results/<id>.json` and `logs/<id>.log`. A job
+   minutes, and the bot-wall wait. A job whose run says no `RUN`, `TEST` or `YOLO` line for 5
+   minutes, or runs 12 minutes in all, is ended (`failed`, "No progress for ..." or "No result
+   after ..."): its run is told to stop, its window closes 15 s later, and its lane is free at
+   once, so a drain never waits past 12 minutes. Each job gets `results/<id>.json` and `logs/<id>.log`. A job
    naming a checkout runs its site from that checkout's `dist/sites.js`, which `node build.mjs`
    writes, so a site not yet on the runner's branch runs on the runner's engine.
 

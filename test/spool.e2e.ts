@@ -245,6 +245,76 @@ app.whenReady().then(async () => {
     }
   });
 
+  await check("ends a stuck job at its no-progress limit and frees its lane for the next, and a drain doesn't wait past the ceiling on one that keeps talking", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "prequal-spool-"));
+    const dir = path.join(root, "spool");
+    let stop: (() => Promise<void>) | null = null;
+    try {
+      const lines: string[] = [];
+      const stopped: string[] = [];
+      const started: string[] = [];
+      const spool = new Spool({
+        dir,
+        mode: "test",
+        // One lane: the next job can start only once the stuck one's lane is freed.
+        rules: { ...PACE, parallel: 1, spacingMs: 0, siteGapMs: 0, platformSpacingMs: 0 },
+        resolve: async (job) => ({ job, platform: { id: `own:${job.site}`, name: job.site, shared: false }, senders: [`${job.site}.example`], email: "a@example.com" }),
+        quota: () => ({ open: true }),
+        run: (entry, say, files) => {
+          started.push(entry.job.site);
+          files.stop.addEventListener("abort", () => stopped.push(entry.job.site));
+          // "alpha" hangs saying nothing (as Purple Martin Place did); "bravo" ends at once;
+          // "charlie" says a progress line every 50 ms and never ends.
+          if (entry.job.site === "alpha") return new Promise(() => {});
+          if (entry.job.site === "bravo") return Promise.resolve({ state: "done", reason: "ok" });
+          const timer = setInterval(() => say(`RUN ${entry.job.site} running: still at it`), 50);
+          files.stop.addEventListener("abort", () => clearInterval(timer));
+          return new Promise(() => {});
+        },
+        paused: async () => null,
+        log: (line) => lines.push(line),
+        tickMs: 20,
+        pauseCheckMs: 0,
+        noProgressMs: 300,
+        jobCeilingMs: 1200,
+      });
+      writeFileSync(path.join(dir, "jobs", "a-1.json"), JSON.stringify({ task: "t", profile: "Sr", site: "alpha", mode: "test", submittedAt: "2026-10-14T00:00:01.000Z" }));
+      writeFileSync(path.join(dir, "jobs", "b-1.json"), JSON.stringify({ task: "t", profile: "Sr", site: "bravo", mode: "test", submittedAt: "2026-10-14T00:00:02.000Z" }));
+      const loop = spool.loop();
+      stop = async () => {
+        spool.drain();
+        await loop;
+      };
+      const result = (id: string) => JSON.parse(readFileSync(path.join(dir, "results", `${id}.json`), "utf8")) as SpoolResult;
+      for (let waited = 0; !existsSync(path.join(dir, "results", "b-1.json")); waited += 20) {
+        if (waited > 5000) throw new Error(lines.join("\n"));
+        await sleep(20);
+      }
+      assert.equal(result("a-1").state, "failed");
+      assert.match(result("a-1").reason, /^No progress for /);
+      assert.deepEqual(stopped, ["alpha"], "the stuck run was told to stop");
+      assert.equal(result("b-1").state, "done", "the next job got the freed lane");
+      assert.ok(!existsSync(path.join(dir, "running", "a-1.json")));
+      // A job that keeps saying progress lines but never ends: a drain ends it at the ceiling.
+      writeFileSync(path.join(dir, "jobs", "c-1.json"), JSON.stringify({ task: "t", profile: "Sr", site: "charlie", mode: "test" }));
+      for (let waited = 0; !started.includes("charlie"); waited += 20) {
+        if (waited > 5000) throw new Error(lines.join("\n"));
+        await sleep(20);
+      }
+      const drainAt = Date.now();
+      spool.drain();
+      await loop;
+      const drained = Date.now() - drainAt;
+      assert.ok(drained < 3000, `the drain waited ${drained} ms`);
+      assert.equal(result("c-1").state, "failed");
+      assert.match(result("c-1").reason, /^No result after /);
+      assert.ok(stopped.includes("charlie"));
+    } finally {
+      await stop?.();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   for (const [name, error] of results) console.log(`${error ? "FAIL" : "PASS"} ${name}${error ? `\n  ${error}` : ""}`);
   app.exit(results.some(([, e]) => e) ? 1 : 0);
 });

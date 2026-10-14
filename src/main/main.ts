@@ -705,12 +705,14 @@ function notifyNeedsYou(adapter: Adapter, reason: string): void {
  * them to look at it, before the next site replaces it. The run goes on in the site panel, or in
  * a YOLO run of several sites at once, in its `lane`. Returns how the run leaves the site.
  */
-async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warning?: string, lane: Lane = panelLane()): Promise<Settled> {
+async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warning?: string, lane: Lane = panelLane(), stop?: AbortSignal): Promise<Settled> {
   const siteId = adapter.id;
   const park = mode === "park";
   const startedAt = new Date().toISOString();
   const run: NonNullable<typeof activeRun> = { controller: new AbortController(), resume: null, status: null };
   const { signal } = run.controller;
+  // A spool runner's watchdog ending the job (spool.ts endOverdue) stops the run too.
+  stop?.addEventListener("abort", () => run.controller.abort(stop.reason), { once: true });
   const contents = lane.contents;
   // A spool runner's other runs go on: only this one ends at its limit.
   const limit = trial || park ? startTimeLimit(run.controller, trial && !spoolDir, contents) : null;
@@ -2462,8 +2464,11 @@ async function runSpool(dir: string): Promise<void> {
         // The lane tells the request filter which site it is open on, as a --yolo queue's lanes
         // do: a --first-party-only test runner's loads then keep to that site's own domains.
         const lane = hiddenLane({ partition: profilePartition(), parent: sidebar, width, height, allowed: isAllowedUrl, opened: (contents, site) => requests.open(contents, site) });
+        // Ended by the watchdog: a run that doesn't stop within 15 s loses its window, so a page
+        // stuck in a load or a script can't keep it.
+        files.stop.addEventListener("abort", () => setTimeout(() => lane.close(), 15_000), { once: true });
         try {
-          return { ...(await runSite(adapter, profile, "park", undefined, lane)), evidence };
+          return { ...(await runSite(adapter, profile, "park", undefined, lane, files.stop)), evidence };
         } finally {
           lane.close();
         }

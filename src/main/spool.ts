@@ -205,6 +205,25 @@ export function nextJob(queued: readonly SpoolEntry[], running: readonly SpoolEn
   return { wait: why };
 }
 
+/** A job that logs no RUN, TEST or YOLO line for this long is ended: its run is stuck. */
+export const NO_PROGRESS_MS = 5 * 60_000;
+/** The most a job may run, progress or not; a drain never waits on a job past it. */
+export const JOB_CEILING_MS = 12 * 60_000;
+
+/** A job's progress lines, as its run says them: the run's status and outcome lines. */
+const PROGRESS = /^(RUN|TEST|YOLO) /;
+
+/**
+ * Why a running job must be ended now, or null: it has said no progress line (PROGRESS) for
+ * `noProgressMs` since it started or its last one, or it has run `ceilingMs` in all.
+ */
+export function overdue(now: number, job: { startedMs: number; progressMs: number }, limits: { noProgressMs: number; ceilingMs: number }): string | null {
+  const minutes = (ms: number) => `${Math.round(ms / 6000) / 10} min`;
+  if (now - job.startedMs >= limits.ceilingMs) return `No result after ${minutes(limits.ceilingMs)}, the most a job may run: it was ended and its lane freed. Its site may be part done; check it before running it again.`;
+  if (now - job.progressMs >= limits.noProgressMs) return `No progress for ${minutes(limits.noProgressMs)}: the job's run said nothing more, so it was ended and its lane freed. Its site may be part done; check it before running it again.`;
+  return null;
+}
+
 /** What a spool runner runs with, so a test can stand in for the app's sites and runs. */
 export interface SpoolDeps {
   /** The spool folder. */
@@ -215,8 +234,12 @@ export interface SpoolDeps {
   /** The job's site's platform and senders, and its profile's address: throws for a site or profile it can't find. */
   resolve(job: SpoolJob): Promise<SpoolEntry>;
   quota: QuotaOf;
-  /** Runs the job's site; its lines go to `say`. Returns how it left the site, and what the page showed. */
-  run(entry: SpoolEntry, say: (line: string) => void, files: { screenshot: string }): Promise<Settled & { evidence?: string[] }>;
+  /**
+   * Runs the job's site; its lines go to `say`. Returns how it left the site, and what the page
+   * showed. `stop` is aborted when the job is ended for its time (overdue): the run should then
+   * end, though the job's result and lane don't wait for it.
+   */
+  run(entry: SpoolEntry, say: (line: string) => void, files: { screenshot: string; stop: AbortSignal }): Promise<Settled & { evidence?: string[] }>;
   /** Why no job may start now (the captain's own app is open), or null. */
   paused(): Promise<string | null>;
   /** The runner's own lines. */
@@ -227,6 +250,9 @@ export interface SpoolDeps {
   tickMs?: number;
   /** How often it asks `paused`. */
   pauseCheckMs?: number;
+  /** NO_PROGRESS_MS and JOB_CEILING_MS, for a test. */
+  noProgressMs?: number;
+  jobCeilingMs?: number;
 }
 
 /** How long a job whose site or profile can't be found yet (a build being written) is tried before it fails. */
@@ -246,7 +272,7 @@ export class Spool {
   private readonly pace = new Pace();
   /** Waiting jobs, by id, once resolved; with the first time and last reason one couldn't be. */
   private readonly queued = new Map<string, { job: SpoolJob; entry?: SpoolEntry; failing?: { since: number; reason: string } }>();
-  private readonly running = new Map<string, { entry: SpoolEntry; startedAt: string }>();
+  private readonly running = new Map<string, { entry: SpoolEntry; startedAt: string; startedMs: number; progressMs: number; stop: AbortController }>();
   private draining = false;
   private pausedFor: string | null = null;
   private pauseCheckedAt = -Infinity;
@@ -283,6 +309,8 @@ export class Spool {
     this.recover();
     this.deps.log(`SPOOL ready: ${this.deps.mode} jobs, ${this.deps.rules.parallel} at once, in ${this.deps.dir}`);
     for (;;) {
+      // Before the drain check: a stuck job is ended at its time, so a drain never waits past it.
+      this.endOverdue();
       if (this.draining && !this.running.size) break;
       if (!this.draining) await this.tick();
       this.writeState();
@@ -402,7 +430,10 @@ export class Spool {
     const startedAt = new Date().toISOString();
     this.pace.started(entry, Date.now());
     const logFile = this.file("logs", job.id, "log");
+    const stop = new AbortController();
+    const running = { entry, startedAt, startedMs: Date.now(), progressMs: Date.now(), stop };
     const say = (line: string) => {
+      if (PROGRESS.test(line)) running.progressMs = Date.now();
       try {
         appendFileSync(logFile, `${line}\n`);
       } catch (err) {
@@ -412,13 +443,18 @@ export class Spool {
     };
     say(`SPOOL ${job.site} for ${job.task} in profile ${job.profile}, ${job.mode}, started ${startedAt}`);
     const screenshot = this.file("logs", job.id, "png");
-    this.running.set(job.id, { entry, startedAt });
+    this.running.set(job.id, running);
     void (async () => {
       let settled: Settled & { evidence?: string[] };
       try {
-        settled = await this.deps.run(entry, say, { screenshot });
+        settled = await this.deps.run(entry, say, { screenshot, stop: stop.signal });
       } catch (err) {
         settled = { state: "failed", reason: err instanceof Error ? err.message : String(err) };
+      }
+      // Ended for its time already (endOverdue): its result is written and its lane is free.
+      if (stop.signal.aborted) {
+        this.deps.log(`SPOOL ${job.id} ended for its time; its run returned later: ${settled.state}: ${settled.reason}`);
+        return;
       }
       say(`YOLO ${job.site} ${settled.state}: ${settled.reason}${settled.wall ? ` (bot wall: ${settled.wall})` : ""}`);
       this.pace.ended(entry, settled, Date.now(), this.deps.wallWaitMs);
@@ -427,6 +463,29 @@ export class Spool {
       this.running.delete(job.id);
       this.wake();
     })();
+  }
+
+  /**
+   * Ends each running job that is overdue: its run is told to stop, it is recorded as failed with
+   * why, and its lane is freed now, whether or not its run ever returns.
+   */
+  private endOverdue(): void {
+    const limits = { noProgressMs: this.deps.noProgressMs ?? NO_PROGRESS_MS, ceilingMs: this.deps.jobCeilingMs ?? JOB_CEILING_MS };
+    for (const [id, r] of [...this.running]) {
+      const now = Date.now();
+      const reason = overdue(now, r, limits);
+      if (!reason) continue;
+      r.stop.abort(new Error(reason));
+      this.running.delete(id);
+      const settled: Settled = { state: "failed", reason };
+      this.pace.ended(r.entry, settled, now, this.deps.wallWaitMs);
+      try {
+        appendFileSync(this.file("logs", id, "log"), `YOLO ${r.entry.job.site} failed: ${reason}\n`);
+      } catch {
+        // Its result says it all the same.
+      }
+      this.finish(r.entry.job, { ...settled, evidence: [], startedAt: r.startedAt });
+    }
   }
 
   /** Writes the job's result, and takes its file out of running/. */

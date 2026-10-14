@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { QuotaState } from "../src/main/codeQuota";
-import { nextJob, Pace, PACE, parseJob, type PaceRules, type SpoolEntry } from "../src/main/spool";
+import { JOB_CEILING_MS, nextJob, NO_PROGRESS_MS, overdue, Pace, PACE, parseJob, type PaceRules, type SpoolEntry } from "../src/main/spool";
 
 const RULES: PaceRules = { ...PACE, parallel: 4 };
 
@@ -139,4 +139,16 @@ test("reads a job file, and turns down one that isn't", () => {
   assert.throws(() => parseJob("x", JSON.stringify({ task: "t1", profile: "Sr", site: "alpha", mode: "real" })), /mode/);
   assert.throws(() => parseJob("x", JSON.stringify({ task: "t1", profile: "Sr", site: "alpha", mode: "test", sites: "relative/path" })), /absolute/);
   assert.throws(() => parseJob("../x", "{}"), /isn't a job file name/);
+});
+
+test("a running job is overdue after 5 minutes with no progress line, or 12 minutes in all, and not before", () => {
+  const limits = { noProgressMs: NO_PROGRESS_MS, ceilingMs: JOB_CEILING_MS };
+  assert.equal(NO_PROGRESS_MS, 5 * 60_000);
+  assert.equal(JOB_CEILING_MS, 12 * 60_000);
+  const start = 1_000_000;
+  assert.equal(overdue(start + 4 * 60_000, { startedMs: start, progressMs: start }, limits), null, "4 minutes quiet is not yet");
+  assert.match(overdue(start + 5 * 60_000, { startedMs: start, progressMs: start }, limits) ?? "", /^No progress for 5 min/);
+  // A line now and then keeps it going, up to the ceiling.
+  assert.equal(overdue(start + 11 * 60_000, { startedMs: start, progressMs: start + 10 * 60_000 }, limits), null);
+  assert.match(overdue(start + 12 * 60_000, { startedMs: start, progressMs: start + 11 * 60_000 + 59_000 }, limits) ?? "", /^No result after 12 min, the most a job may run/);
 });
