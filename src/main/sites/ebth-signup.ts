@@ -13,6 +13,8 @@ export default {
   name: "EBTH (Everything But The House)",
   startUrl: "https://www.ebth.com/",
   allowedDomains: ["ebth.com"],
+  // Seen in a real run: "Sign Me Up!" leads to a verification code, expected by email and read from Gmail.
+  emailed: { from: ["ebth.com"] },
   category: "retail-general",
   async fill(ctx) {
     await clickLink(ctx.cdp, /^register$/i);
