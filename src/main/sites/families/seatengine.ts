@@ -15,10 +15,11 @@ const QUESTIONS: SiteQuestion[] = [
 ];
 
 /**
- * A comedy club's ticket account on Seat Engine, on the club's own domain with its own customer
- * list: /signup asks first and last name, the email and the password twice; "Sign Up" creates the
+ * A comedy club's ticket account on Seat Engine, on the club's own domain: /signup asks first and last name, the email and the password twice; "Sign Up" creates the
  * account. The footer's newsletter box ("Sign me up!") is another form, never filled. Its styles
- * and scripts come from seatengine.com.
+ * and scripts come from seatengine.com. The account is Seat Engine's, not the club's: once one club
+ * had made it, every other club's Sign Up came back to its form (/users), both profiles, so only
+ * one club is kept.
  */
 export function seatEngineSignup(id: string, name: string, origin: string, domain: string): SignupAdapter {
   return {
