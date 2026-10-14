@@ -15,8 +15,8 @@ export default {
   allowedDomains: ["allyouplay.com"],
   category: "entertainment",
   async fill(ctx) {
-    const form = 'form:has(input[name="confirmPassword"])';
-    await ctx.cdp.waitFor(`${form} input[name="confirmPassword"]`, 30_000);
+    const form = "form:has(#confirmPassword)";
+    await ctx.cdp.waitFor(`${form} #confirmPassword`, 30_000);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, form, maxSteps: 2 });
   },
