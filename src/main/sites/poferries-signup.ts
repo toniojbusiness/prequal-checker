@@ -21,7 +21,7 @@ export default {
     const form = "form#frmRegister";
     await declineCookies(ctx.cdp);
     await ctx.cdp.waitUntil("window.jQuery && document.querySelector('#signup-popup')", 30_000, "the sign-in dialog");
-    await ctx.cdp.evaluate("jQuery('#signup-popup').modal('show')");
+    await ctx.cdp.evaluate("(jQuery('#signup-popup').modal('show'), true)");
     if (!(await ctx.cdp.exists(`${form} #Password`))) await clickLink(ctx.cdp, /^(register|create (an |your )?account|sign up)$/i);
     await ctx.cdp.waitFor(`${form} #Password`, 15_000);
     // One page, so there is never a button to advance with.
