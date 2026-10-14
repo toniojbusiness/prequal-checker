@@ -18,7 +18,8 @@ export default {
   allowedDomains: ["landal.com"],
   category: "travel",
   async fill(ctx) {
-    await declineCookies(ctx.cdp);
+    // Its cookie banner's buttons can be gone again by the time they are clicked.
+    await declineCookies(ctx.cdp).catch(() => undefined);
     await ctx.cdp.waitFor('input[slot="new-password"]', 30_000);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^(create (an |my )?account|register|sign up)$/i, signUp: true, maxSteps: 2 });

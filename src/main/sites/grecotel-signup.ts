@@ -1,9 +1,13 @@
 import { withPasswordRule } from "../adapters/kit/password";
+import { check, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
 /** The form's password rule: a lower-case and a capital letter, a digit and one of !@#$%^&*. */
 const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*]).{8,}$/;
+
+/** The required club terms box ("By subscribing to Grecotel's Loyalty Club you accept the relevant Terms and Conditions") agrees to its terms. */
+const QUESTIONS: SiteQuestion[] = [{ id: "termsAgreement", ask: [/^by subscribing to grecotel.s loyalty club you accept\b/], controls: ["checkbox"], answer: () => check() }];
 
 /**
  * Grecotel (hotels and resorts in Greece) and its free Privilege Club, on its own WordPress site:
@@ -31,6 +35,6 @@ export default {
     await ctx.cdp.waitFor(`${form} #confirm_password`, 15_000);
     const run = withPasswordRule(ctx, PASSWORD_RULE, "Grecotel takes only passwords of 8 or more characters with a lower-case and a capital letter, a digit and one of !@#$%^&*");
     // One page, so there is never a button to advance with.
-    return fillSteps(run, { next: /(?!)/, submit: /^join now$/i, signUp: true, form, maxSteps: 2 });
+    return fillSteps(run, { next: /(?!)/, submit: /^join now$/i, signUp: true, form, maxSteps: 2, questions: QUESTIONS });
   },
 } satisfies SignupAdapter;
