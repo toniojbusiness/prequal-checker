@@ -19,7 +19,7 @@ const QUESTIONS: SiteQuestion[] = [
  * Bicycle Blue Book (used-bike values and marketplace), its free account: /register/user's
  * "Create an Account" form asks first and last name, the email, a username (the profile's), the
  * password twice and whether you register as a store, with a marketing box left unticked;
- * "Create Account" creates the account.
+ * "Create Account" creates the account, and the site then emails a code, typed in from Gmail.
  */
 export default {
   kind: "signup",
@@ -28,6 +28,8 @@ export default {
   startUrl: "https://www.bicyclebluebook.com/register/user",
   allowedDomains: ["bicyclebluebook.com"],
   category: "retail-sports",
+  // Its code, from its own domain.
+  emailed: { from: ["bicyclebluebook.com"] },
   async fill(ctx) {
     const form = "form:has(#registration-password-confirmation)";
     await ctx.cdp.waitFor(`${form} #registration-password-confirmation`, 30_000);

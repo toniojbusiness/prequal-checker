@@ -8,9 +8,10 @@ const PASSWORD_RULE = /^(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
 /**
  * Stine Home + Yard (home, lumber and yard stores in Louisiana and Texas), on Salesforce Commerce
  * Cloud: /login?action=register's create form asks first and last name, a phone (no code is
- * texted), the email twice and the password twice; "Create Account" creates the account.
+ * texted), the email twice and the password twice; "Create Account" creates the account. Its
+ * privacy banner is answered "Do Not Sell My Personal Information".
  */
-const store = sfccSignup("stinehome-signup", "Stine Home + Yard", "https://www.stinehome.com/login?action=register");
+const store = sfccSignup("stinehome-signup", "Stine Home + Yard", "https://www.stinehome.com/login?action=register", { cookies: { reject: /^do not sell my personal information$/i } });
 
 export default {
   ...store,
