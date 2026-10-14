@@ -6,7 +6,7 @@ import { type SubscriptionService, UNKNOWN_PLAN } from "./api/subscriptionServic
 import type { TesterService } from "./api/testerService";
 import type { UpgradeService } from "./api/upgradeService";
 
-const UPGRADE_ACTIONS: readonly UpgradeAction[] = ["subscribe", "upgrade", "resubscribe", "fix-payment"];
+const UPGRADE_ACTIONS: readonly UpgradeAction[] = ["subscribe", "upgrade", "resubscribe", "fix-payment", "manage"];
 
 /** A value the renderer sent, as the text it should be: anything else is empty. */
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -19,11 +19,12 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
  * when the card shows a signed-in account: "unknown" offline, as nothing waits on it. And this
  * computer as one of the account's devices, registered when the card shows a signed-in account
  * with its terms accepted: the emailed code for a new one, the account's computers, removing one.
- * The plan as the backend says it after a refused request is pushed too. And the Upgrade, Subscribe
- * and Fix payment buttons, which all lead to UpgradeService. `changed` hears every account view,
- * answered or pushed: a sign-in, a sign-out, the terms accepted. And the owner's testers, for the
- * Testers card the sidebar shows only when the backend says the account is the owner's: the backend
- * refuses them for any other, whatever the sidebar asks.
+ * The plan as the backend says it after a refused request is pushed too. And the Subscribe, Upgrade,
+ * Resubscribe, Fix payment and Manage buttons, which all lead to UpgradeService: Stripe's pages, in
+ * the browser. `changed` hears every account view, answered or pushed: a sign-in, a sign-out, the
+ * terms accepted. And the owner's testers, for the Testers card the sidebar shows only when the
+ * backend says the account is the owner's: the backend refuses them for any other, whatever the
+ * sidebar asks.
  */
 export function registerAccountIpc(
   fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void,
@@ -94,9 +95,10 @@ export function registerAccountIpc(
     fromSidebar(event);
     return upgrade().view();
   });
-  ipcMain.handle("upgrade:start", (event, action: unknown): Promise<UpgradeView> => {
+  ipcMain.handle("upgrade:start", (event, action: unknown, plan: unknown): Promise<UpgradeView> => {
     fromSidebar(event);
-    return UPGRADE_ACTIONS.includes(action as UpgradeAction) ? upgrade().start(action as UpgradeAction) : Promise.resolve(upgrade().view());
+    if (!UPGRADE_ACTIONS.includes(action as UpgradeAction)) return Promise.resolve(upgrade().view());
+    return upgrade().start(action as UpgradeAction, plan === "starter" || plan === "pro" ? plan : undefined);
   });
   let watchingTesters = false;
   const tester = (channel: string, work: (...args: unknown[]) => Promise<TestersView>) =>

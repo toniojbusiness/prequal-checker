@@ -44,7 +44,7 @@ export class BackendStack extends Stack {
     new Devices(this, "Devices", { ...features, auth });
     const sites = new Sites(this, "Sites", features);
     new Admin(this, "Admin", { ...features, auth });
-    const payments = new Payments(this, "Payments", features);
+    const payments = new Payments(this, "Payments", { ...features, auth, downloadsUrl: distribution.url });
 
     // What the app's config (config/backend.json, made by infra/scripts/appConfig.ts) and an operator need: none of it secret.
     const output = (name: string, value: string, description: string) => new CfnOutput(this, name, { value, description });
@@ -55,6 +55,7 @@ export class BackendStack extends Stack {
     output("UserPoolClientId", auth.appClient.userPoolClientId, "The desktop app's Cognito app client (public, no secret)");
     output("TableName", data.table.tableName, "The DynamoDB table");
     output("PaymentWebhookSecretArn", payments.webhookSecret.secretArn, "The secret Stripe's webhook signing secret goes in");
+    output("StripeSecretKeyName", config.stripeSecretKey, "Where in Secrets Manager the owner puts the environment's Stripe secret key");
     output("DownloadsUrl", distribution.url, "Where installers and the update feed are downloaded from (CloudFront)");
     output("DownloadsBucketName", distribution.bucket.bucketName, "The bucket a release uploads them to (scripts/release.mjs)");
     output("CatalogBucketName", sites.bucket.bucketName, "The bucket the site catalog is published to (scripts/catalog.mjs)");

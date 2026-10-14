@@ -26,9 +26,11 @@ function synth(name: EnvironmentName, alarmEmail?: string, config: EnvironmentCo
 }
 
 /** Every function, by its name after the environment's prefix. */
-const FUNCTIONS = ["health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "profilesClaim", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel"];
+const FUNCTIONS = ["health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "profilesClaim", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "billingCheckout", "billingPortal", "stripeWebhook"];
 /** Every route. */
-const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /profiles/claim", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}"];
+const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /profiles/claim", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /billing/checkout", "POST /billing/portal", "POST /webhooks/stripe"];
+/** The routes open to anyone: the health check, and Stripe's webhook, whose every request's signature the function checks. */
+const OPEN = ["GET /health", "POST /webhooks/stripe"];
 
 const templates = Object.fromEntries(ENVIRONMENTS.map((name) => [name, synth(name)])) as Record<EnvironmentName, Template>;
 
@@ -96,11 +98,13 @@ for (const name of ENVIRONMENTS) {
     template.hasResourceProperties("AWS::Lambda::Function", { Tags: Match.arrayWith([{ Key: "environment", Value: name }]) });
   });
 
-  test(`${name}: GET /health is open, every other route takes a Cognito token, and nothing else is routed`, () => {
-    const health = route(template, "GET /health");
-    assert.equal(health.AuthorizationType, "NONE");
-    assert.equal(health.AuthorizerId, undefined);
-    for (const key of ROUTES.filter((key) => key !== "GET /health")) {
+  test(`${name}: GET /health and Stripe's webhook are open, every other route takes a Cognito token, and nothing else is routed`, () => {
+    for (const key of OPEN) {
+      const open = route(template, key);
+      assert.equal(open.AuthorizationType, "NONE", key);
+      assert.equal(open.AuthorizerId, undefined, key);
+    }
+    for (const key of ROUTES.filter((key) => !OPEN.includes(key))) {
       const signedIn = route(template, key);
       assert.equal(signedIn.AuthorizationType, "JWT", key);
       assert.ok(signedIn.AuthorizerId, key);
@@ -197,7 +201,25 @@ for (const name of ENVIRONMENTS) {
     assert.deepEqual(calls("adminTestersCreate"), [{ actions: ["dynamodb:PutItem", "dynamodb:Query"], resource: table }, { actions: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser"], resource: pool }]);
     assert.deepEqual(calls("adminTestersList"), [{ actions: ["dynamodb:Query"], resource: table }, { actions: ["dynamodb:Query"], resource: index }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
     assert.deepEqual(calls("adminTestersCancel"), [{ actions: ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
-    assert.ok(!JSON.stringify(Object.values(allowed)).includes("PaymentWebhookSecret"), "no function reads the webhook secret yet");
+    // Stripe's secret key, by the name the owner put it under, to the three payment functions alone;
+    // the webhook's signing secret to the webhook alone; GSI1 to it (an account by its customer) and the testers' list alone.
+    const stripeKey = {
+      actions: ["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"],
+      resource: { "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, ":secretsmanager:", { Ref: "AWS::Region" }, ":", { Ref: "AWS::AccountId" }, `:secret:prequal-checker/${name}/stripe-secret-key-??????`]] },
+    };
+    assert.deepEqual(calls("billingCheckout"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, stripeKey, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
+    assert.deepEqual(calls("billingPortal"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"], resource: table }, stripeKey]);
+    assert.deepEqual(calls("stripeWebhook"), [
+      { actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"], resource: table },
+      { actions: ["dynamodb:Query"], resource: { "Fn::Join": ["", [{ "Fn::GetAtt": ["Table", "Arn"] }, "/index/GSI1"]] } },
+      stripeKey,
+      { actions: ["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"], resource: { Ref: "PaymentWebhookSecret" } },
+    ]);
+    for (const [fn, statements] of Object.entries(allowed)) {
+      if (!fn.endsWith("-stripeWebhook")) assert.ok(!JSON.stringify(statements).includes("PaymentWebhookSecret"), `${fn} can't read the webhook's secret`);
+      if (!/-(billingCheckout|billingPortal|stripeWebhook)$/.test(fn)) assert.ok(!JSON.stringify(statements).includes("stripe-secret-key"), `${fn} can't read Stripe's key`);
+      if (!/-(stripeWebhook|adminTestersList)$/.test(fn)) assert.ok(!JSON.stringify(statements).includes("/index/"), `${fn} can't query an index`);
+    }
   });
 
   test(`${name}: the owner's account is the owners group, and no function may change a user's groups or attributes, so nothing in the app or the API can make an owner`, () => {
@@ -231,11 +253,18 @@ for (const name of ENVIRONMENTS) {
     for (const fn of ["me", "devicesRegister", "profilesClaim"]) assert.deepEqual(variables(fn).FINGERPRINT_SECRET_ARN, { Ref: "FingerprintSecret" }, fn);
     for (const fn of ["terms", "devicesList", "devicesRemove", "adminTestersCreate", "adminTestersList", "adminTestersCancel"]) assert.equal(variables(fn).FINGERPRINT_SECRET_ARN, undefined, fn);
     // The user pool, to the device routes that ask it; the sender, to the one that emails.
-    for (const fn of ["devicesRegister", "devicesRemove", "adminTestersCreate", "adminTestersList", "adminTestersCancel"]) assert.deepEqual(variables(fn).USER_POOL_ID, { Ref: "UserPool" }, fn);
-    for (const fn of ["me", "terms", "devicesList", "profilesClaim"]) assert.equal(variables(fn).USER_POOL_ID, undefined, fn);
+    for (const fn of ["devicesRegister", "devicesRemove", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "billingCheckout"]) assert.deepEqual(variables(fn).USER_POOL_ID, { Ref: "UserPool" }, fn);
+    for (const fn of ["me", "terms", "devicesList", "profilesClaim", "billingPortal", "stripeWebhook"]) assert.equal(variables(fn).USER_POOL_ID, undefined, fn);
     const sender = deployable[name].deviceCodes!;
     assert.deepEqual([variables("devicesRegister").CODE_EMAIL_FROM, variables("devicesRegister").CODE_EMAIL_FROM_NAME], [sender.from, sender.fromName]);
     for (const fn of FUNCTIONS.filter((fn) => fn !== "devicesRegister")) assert.equal(variables(fn).CODE_EMAIL_FROM, undefined, fn);
+    // Stripe's key by its name, to the payment functions; the webhook's secret by its ARN, to the webhook; never a value.
+    for (const fn of ["billingCheckout", "billingPortal", "stripeWebhook"]) assert.equal(variables(fn).STRIPE_SECRET_KEY_NAME, `prequal-checker/${name}/stripe-secret-key`, fn);
+    for (const fn of FUNCTIONS.filter((fn) => !["billingCheckout", "billingPortal", "stripeWebhook"].includes(fn))) assert.equal(variables(fn).STRIPE_SECRET_KEY_NAME, undefined, fn);
+    assert.deepEqual(variables("stripeWebhook").PAYMENT_WEBHOOK_SECRET_ARN, { Ref: "PaymentWebhookSecret" });
+    for (const fn of FUNCTIONS.filter((fn) => fn !== "stripeWebhook")) assert.equal(variables(fn).PAYMENT_WEBHOOK_SECRET_ARN, undefined, fn);
+    // Checkout's and the portal's pages to come back to are on the stack's own distribution.
+    for (const fn of ["billingCheckout", "billingPortal"]) assert.match(JSON.stringify(variables(fn).DOWNLOADS_URL), /https:\/\/.*DistributionCdn.*DomainName/, fn);
     // GET /me links the terms' documents, published on the stack's own distribution.
     assert.match(JSON.stringify(variables("me").DOWNLOADS_URL), /https:\/\/.*DistributionCdn.*DomainName/);
     assert.equal(variables("terms").DOWNLOADS_URL, undefined);
@@ -268,6 +297,19 @@ for (const name of ENVIRONMENTS) {
     assert.deepEqual(pool.EmailConfiguration, { EmailSendingAccount: "COGNITO_DEFAULT" });
   });
 
+  test(`${name}: the webhook's secret is the random placeholder CloudFormation made once, never regenerated over Stripe's`, () => {
+    // A changed GenerateSecretString would generate a new value over the one put in (docs/deployment.md, section 9).
+    const secret = (template.toJSON().Resources as Record<string, { Properties: Record<string, unknown> }>).PaymentWebhookSecret;
+    assert.deepEqual(secret?.Properties, { Description: `Prequal Checker (${name}): Stripe's webhook signing secret`, GenerateSecretString: { ExcludePunctuation: true, PasswordLength: 64 }, Tags: [{ Key: "app", Value: "prequal-checker" }, { Key: "environment", Value: name }] });
+  });
+
+  test(`${name}: the payment functions have time for Stripe's calls, within API Gateway's 30 seconds`, () => {
+    for (const fn of Object.values(template.findResources("AWS::Lambda::Function"))) {
+      const payment = /-(billingCheckout|billingPortal|stripeWebhook)$/.test(fn.Properties.FunctionName as string);
+      assert.equal(fn.Properties.Timeout, payment ? 25 : 10, fn.Properties.FunctionName as string);
+    }
+  });
+
   test(`${name}: the code names no AWS account: a synth without one has none in its template`, () => {
     // Not counting the functions' asset hashes (hex, whose digits can run 12 long by chance).
     const text = JSON.stringify(template.toJSON()).replace(/"S3Key":"[0-9a-f]{64}\.zip"/g, '"S3Key":"<asset>"');
@@ -275,7 +317,8 @@ for (const name of ENVIRONMENTS) {
   });
 
   test(`${name}: the outputs the app's config is made from`, () => {
-    for (const output of ["Environment", "Region", "ApiUrl", "UserPoolId", "UserPoolClientId", "TableName", "PaymentWebhookSecretArn", "DownloadsUrl", "DownloadsBucketName", "CatalogBucketName", "CatalogKeyArn"]) template.hasOutput(output, {});
+    for (const output of ["Environment", "Region", "ApiUrl", "UserPoolId", "UserPoolClientId", "TableName", "PaymentWebhookSecretArn", "StripeSecretKeyName", "DownloadsUrl", "DownloadsBucketName", "CatalogBucketName", "CatalogKeyArn"]) template.hasOutput(output, {});
+    template.hasOutput("StripeSecretKeyName", { Value: `prequal-checker/${name}/stripe-secret-key` });
     template.hasOutput("Environment", { Value: name });
     assert.equal(Object.hasOwn(template.toJSON().Outputs, "CatalogPublisherRoleArn"), name === "dev", "only dev's catalog is published by the workflow yet");
   });

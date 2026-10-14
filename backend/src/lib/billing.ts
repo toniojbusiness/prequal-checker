@@ -1,0 +1,72 @@
+import type { AccountRecord, Accounts } from "./accounts.ts";
+import { accountStatus, neverBilled } from "./accountState.ts";
+import { removed, standingOf } from "./devices.ts";
+import type { Caller } from "./caller.ts";
+import { json, type Response } from "./http.ts";
+import { log as defaultLog, type Log } from "./log.ts";
+import type { PaymentProvider, PortalSettings } from "./payments.ts";
+import { entitlementsOf } from "./plans.ts";
+import { stripeFromEnvironment } from "./stripe.ts";
+import { type Subscriptions, subscriptionsFromEnvironment } from "./subscriptions.ts";
+import { CURRENT_TERMS } from "./terms.ts";
+import { type Users, usersFromEnvironment } from "./users.ts";
+
+/**
+ * What the billing routes (POST /billing/checkout and /billing/portal, docs/api-contract.md) share:
+ * who may use them, the pages the provider's come back to, and which portal settings an account gets.
+ */
+
+/**
+ * Why the caller may not open the provider's pages, or null when it may: a sign-in whose computer
+ * was removed (403 device_removed); and for a checkout, the owner's account or a running tester's
+ * (403 billing_exempt: `neverBilled`, accountState.ts, the owner known by the caller's token), the
+ * current terms not accepted (403 terms_required) or an account turned off (403 account_disabled).
+ * An expired account may subscribe, from any of its computers: that is what the checkout is for.
+ * The portal takes the terms, a disabled account and a tester as they are, as the terms let anyone
+ * cancel: a customer made a tester can still end the subscription it had.
+ */
+export function billingRefusal(record: AccountRecord, caller: Pick<Caller, "installationId" | "deviceKey" | "owner">, route: "checkout" | "portal", now: Date): Response | null {
+  if (standingOf(record, caller) === "REMOVED") return removed();
+  if (route === "portal") return null;
+  if (neverBilled(accountStatus({ ...record, owner: caller.owner }, now))) return json(403, { error: "billing_exempt", message: "This account is never billed" });
+  if (record.account?.termsVersion !== CURRENT_TERMS) return json(403, { error: "terms_required", current: CURRENT_TERMS });
+  if (record.account.disabledAt) return json(403, { error: "account_disabled" });
+  return null;
+}
+
+/** The pages the provider's come back to: small static ones on the environment's downloads distribution (DOWNLOADS_URL), published by scripts/billing-pages.mjs. */
+export function billingPages(env: NodeJS.ProcessEnv = process.env): { success: string; cancel: string; done: string } {
+  const base = env.DOWNLOADS_URL?.replace(/\/+$/, "");
+  if (!base) throw new Error("DOWNLOADS_URL isn't set: the infrastructure gives it to the billing functions, whose pages are on it");
+  return { success: `${base}/billing/success.html`, cancel: `${base}/billing/cancel.html`, done: `${base}/billing/done.html` };
+}
+
+/**
+ * The portal settings for the account: every plan, or none lower than its own while it has more
+ * computers or people than Starter allows, as the terms say those must be removed first.
+ */
+export async function portalSettingsFor(accounts: Accounts, record: AccountRecord): Promise<PortalSettings> {
+  const starter = entitlementsOf("starter", await accounts.plan("starter"), record.entitlements);
+  const fits = Number(record.account?.activeDevices ?? 0) <= starter.maxDevices && Number(record.account?.activeProfiles ?? 0) <= starter.maxProfiles;
+  return fits ? "all-plans" : "no-downgrade";
+}
+
+/** What the billing routes are given: the provider, the table's subscriptions, the user pool, the clock. Tests give their own. */
+export interface BillingOptions {
+  provider?: PaymentProvider;
+  subscriptions?: Subscriptions;
+  users?: Pick<Users, "verifiedEmail">;
+  now?: () => Date;
+  log?: Log;
+}
+
+/** `options` with the infrastructure's for what it doesn't give, each made only when first used. */
+export function billingDeps(options: BillingOptions) {
+  return {
+    provider: () => options.provider ?? stripeFromEnvironment(),
+    subscriptions: () => options.subscriptions ?? subscriptionsFromEnvironment(),
+    users: () => options.users ?? usersFromEnvironment(),
+    now: options.now ?? (() => new Date()),
+    log: options.log ?? defaultLog,
+  };
+}
