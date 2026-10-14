@@ -13,7 +13,7 @@ import type { Device, DeviceList, DeviceRegistered, DeviceRemoved, RegisterDevic
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /** Nothing known yet: signed out, or not asked. */
-export const UNKNOWN_DEVICES: DevicesView = { state: "unknown", sentTo: null, devices: [], limits: null, problem: null, notice: null };
+export const UNKNOWN_DEVICES: DevicesView = { state: "unknown", sentTo: null, codeNotSent: false, devices: [], limits: null, problem: null, notice: null };
 
 export interface DeviceServiceOptions {
   /** Whether someone is signed in here: signed out, nothing is asked. */
@@ -98,13 +98,18 @@ export class DeviceService {
     }
   }
 
-  /** Emails another code for this computer. Too soon after the last, it throws, in words. */
+  /**
+   * Emails another code for this computer. Too soon after the last, it throws, in words. One that
+   * couldn't be emailed is the view's (codeNotSent, and why), not a throw: there is no code to enter.
+   */
   async resend(): Promise<DevicesView> {
     try {
       const answer = await this.registerHere({ resend: true });
-      return this.set({ ...this.view, ...stateOf(answer), problem: null, notice: "A new code is on its way." });
+      // After one that couldn't be sent, this is the first that was.
+      return this.set({ ...this.view, ...stateOf(answer), problem: null, notice: this.view.codeNotSent ? "Your code is on its way." : "A new code is on its way." });
     } catch (err) {
       if (err instanceof ApiError && err.code === "code_rate_limited") throw new Error(`Wait until ${when(err.details.retryAt)} to ask for another code.`);
+      if (err instanceof ApiError && err.code === "code_not_sent") return this.set({ ...this.view, ...notSent(err), notice: null });
       throw new Error(codeProblem(err));
     }
   }
@@ -191,7 +196,7 @@ export class DeviceService {
       // Its sign-in is over: the Backend signs it out here.
       if (err.code === "device_removed") return UNKNOWN_DEVICES;
       if (err.code === "code_rate_limited") return { ...UNKNOWN_DEVICES, state: "code", problem: `Your last code has expired. You can ask for another at ${when(err.details.retryAt)}.` };
-      if (err.code === "code_not_sent") return { ...UNKNOWN_DEVICES, state: "code", problem: "The code couldn't be emailed. Send a new one in a minute." };
+      if (err.code === "code_not_sent") return this.listed(notSent(err));
     }
     return { ...UNKNOWN_DEVICES, problem: "OneProfile's server couldn't be reached to check this computer. It's asked again the next time." };
   }
@@ -211,7 +216,23 @@ export class DeviceService {
 
 /** A registration's answer, for the card: active, or waiting on the code emailed to where it says. */
 function stateOf(answer: DeviceRegistered): Partial<DevicesView> {
-  return answer?.device?.status === "ACTIVE" ? { state: "active", sentTo: null } : { state: "code", sentTo: typeof answer?.codeSentTo === "string" ? answer.codeSentTo : null };
+  return answer?.device?.status === "ACTIVE"
+    ? { state: "active", sentTo: null, codeNotSent: false }
+    : { state: "code", sentTo: typeof answer?.codeSentTo === "string" ? answer.codeSentTo : null, codeNotSent: false };
+}
+
+/** `503 code_not_sent`, for the card: no code to enter, and why, as its `reason` says. */
+function notSent(err: ApiError): Partial<DevicesView> {
+  return { state: "code", sentTo: null, codeNotSent: true, problem: notSentWords(err.details.reason) };
+}
+
+/** Why a code couldn't be emailed, in the user's words, for each of the backend's reasons (docs/api-contract.md). */
+function notSentWords(reason: unknown): string {
+  if (reason === "address_unverified") {
+    return "We couldn't email your code: this test version of OneProfile can only email addresses approved for it, and yours isn't yet. Open the link in the email from Amazon Web Services (no-reply-aws@amazon.com) to approve it, then try again.";
+  }
+  if (reason === "busy") return "We couldn't email your code: the email service is busy. Try again in a few minutes.";
+  return "We couldn't email your code just now. Try again in a few minutes.";
 }
 
 /** A listed device as the card shows it; nothing for one it can't show. */
@@ -229,7 +250,7 @@ export function codeProblem(err: unknown): string {
     }
     if (err.code === "code_expired") return "That code has expired. Send a new one.";
     if (err.code === "code_attempts_exceeded") return "Too many wrong codes. Send a new one.";
-    if (err.code === "code_not_sent") return "The code couldn't be emailed. Try again in a minute.";
+    if (err.code === "code_not_sent") return notSentWords(err.details.reason);
   }
   return problemOf(err);
 }

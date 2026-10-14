@@ -2,7 +2,7 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { checkedAccount } from "../lib/accountCheck.ts";
 import { type AccountRecord, type Accounts, accountsFromEnvironment, type DeviceItem } from "../lib/accounts.ts";
 import type { Caller } from "../lib/caller.ts";
-import { deviceDeps, type DeviceRouteOptions, forget, settled } from "../lib/deviceRoutes.ts";
+import { deviceDeps, type DeviceRouteOptions, forget, notSent, settled } from "../lib/deviceRoutes.ts";
 import { CODE_ATTEMPTS, codeItem, codeMatches, codeState, deviceDetails, deviceOf, deviceView, maskedEmail, newCode, nextCodeAt, recentCodes, removed, standingOf } from "../lib/devices.ts";
 import { json, jsonBody, type Response, route, timestamp } from "../lib/http.ts";
 import type { Limits } from "../lib/plans.ts";
@@ -13,7 +13,8 @@ import type { Limits } from "../lib/plans.ts";
  * its condition), each new one PENDING until the code emailed to the account is entered here
  * (`code`); then ACTIVE, bound to the Cognito device of the sign-in that entered it. Registering an
  * active device again only says it was seen. Without a code, a pending device's code still open is
- * kept (`resend` sends another), within RESEND_SECONDS and CODES_PER_DAY.
+ * kept (`resend` sends another), within RESEND_SECONDS and CODES_PER_DAY. A code SES refuses is
+ * taken back (503 code_not_sent, with why), and counts against neither.
  */
 export function registerHandler(accounts: () => Accounts, options: DeviceRouteOptions = {}) {
   const { now, secret, mailer, users, log } = deviceDeps(options);
@@ -101,8 +102,7 @@ export function registerHandler(accounts: () => Accounts, options: DeviceRouteOp
     try {
       await mailer.sendDeviceCode(email, sent, details.platform);
     } catch (err) {
-      log.error("device code not sent", { error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) });
-      return json(503, { error: "code_not_sent", message: "The code couldn't be emailed: try again in a minute" });
+      return notSent(table, log, err, { userId, version: version + 1, installationId, codeHash: item.codeHash, recentCodes: recentCodes(record.account, at) });
     }
     log.info("device code sent", { newDevice: standing === "UNREGISTERED", replacing: device?.status === "ACTIVE" });
     return pending(installationId, item.sentTo, item.expiresAt);

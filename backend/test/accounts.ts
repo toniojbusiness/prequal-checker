@@ -71,6 +71,13 @@ export function memoryAccounts() {
       put(user(userId), "ACCOUNT", { recentCodes, version: version + 1 });
       return "written";
     },
+    async withdrawCode(userId, { version, installationId, codeHash, recentCodes, kind = "device" }) {
+      writing("withdrawCode");
+      if (code(userId, installationId, kind)?.codeHash !== codeHash || !pinned(userId, version)) return "conflict";
+      items.delete(key(user(userId), `${kind === "takeover" ? "TAKEOVER" : "VERIFY"}#${installationId}`));
+      put(user(userId), "ACCOUNT", { recentCodes, version: version + 1 });
+      return "written";
+    },
     async countAttempt(userId, installationId, attempts, kind = "device") {
       writing("countAttempt");
       const found = code(userId, installationId, kind);

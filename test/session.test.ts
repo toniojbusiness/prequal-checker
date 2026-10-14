@@ -165,6 +165,20 @@ test("Use it here instead: the code is emailed, then entered, and the session is
   assert.ok(session.holds());
 });
 
+test("a takeover code that couldn't be emailed is refused with why, in words, and asking again isn't held back", async () => {
+  const { session } = service();
+  let sendable = false;
+  routes["POST /sessions/lease"] = (body) => {
+    if (!body.takeOver) return { status: 409, body: { error: "session_in_use", heldBy: HELD_BY } };
+    if (!sendable) return { status: 503, body: { error: "code_not_sent", reason: "address_unverified" } };
+    return { status: 202, body: { takeOver: { codeSentTo: "s•••@example.com", codeExpiresAt: "2026-10-14T12:10:00Z" }, heldBy: HELD_BY } };
+  };
+  await session.take();
+  await assert.rejects(session.takeOver(), /^Error: We couldn't email your code: this test version of OneProfile can only email addresses approved for it/);
+  sendable = true;
+  assert.deepEqual((await session.takeOver()).code, { sentTo: "s•••@example.com", expiresAt: "2026-10-14T12:10:00Z" });
+});
+
 test("the computer the session was taken from is told at its next renewal, or its next request on any route, which says by which", async () => {
   const { session, pending, tick } = service();
   routes["POST /sessions/lease"] = () => leased();

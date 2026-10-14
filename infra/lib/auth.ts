@@ -1,4 +1,4 @@
-import { Duration } from "aws-cdk-lib";
+import { Duration, RemovalPolicy } from "aws-cdk-lib";
 import {
   AccountRecovery,
   type CfnUserPool,
@@ -24,6 +24,8 @@ import type { FeatureProps } from "./feature.ts";
 export class Auth extends Construct {
   /** The group of the owner's account (backend/src/lib/roles.ts' OWNER_GROUP): only the admin script, with the operator's own credentials, puts an account in it. */
   static readonly OWNER_GROUP = "owners";
+  /** The owners group's logical id in the stack: the one CDK gave it at its first deploy, fixed. */
+  static readonly OWNERS_GROUP_ID = "AuthOwnersGroupAA681D42";
   readonly userPool: UserPool;
   readonly appClient: UserPoolClient;
 
@@ -75,11 +77,17 @@ export class Auth extends Construct {
     });
     // The owner's account, named in its access token's cognito:groups. No function may add a user
     // to it (none is granted a group call), so nothing in the app or the API can grant the role.
-    new CfnUserPoolGroup(this, "OwnersGroup", {
+    const owners = new CfnUserPoolGroup(this, "OwnersGroup", {
       userPoolId: this.userPool.userPoolId,
       groupName: Auth.OWNER_GROUP,
       description: "The owner's account: unrestricted, never billed. Only the admin script puts an account here.",
     });
+    // Its members are the owner's role, which only the admin script gives back: a group deleted is
+    // its members gone. So it is retained (a deploy from a branch that predates it leaves it, as dev's
+    // of 2026-10-14 didn't), and its logical id is fixed at the one it was first deployed with (a
+    // changed one would make CloudFormation create the group again, which its name, taken, refuses).
+    owners.applyRemovalPolicy(RemovalPolicy.RETAIN);
+    owners.overrideLogicalId(Auth.OWNERS_GROUP_ID);
     // Their logical ids are fixed, apart from where the construct sits: a changed one would make
     // CloudFormation create a new, empty user pool, and passwords can't be moved to it.
     (this.userPool.node.defaultChild as CfnUserPool).overrideLogicalId("UserPool");
