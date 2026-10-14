@@ -2,9 +2,9 @@
 
 How to set up a computer to deploy the backend, deploy each environment, check it, roll it back,
 publish a release of the app (section 12) and the terms of service and privacy policy (section 13),
-administer accounts (section 14), move deploys to GitHub Actions so no one's laptop is needed
-(section 15), and publish the site catalog (section 16). What is deployed, and why, is in
-[aws-architecture.md](aws-architecture.md).
+administer accounts (section 14), deploy from GitHub Actions (section 15), publish the site
+catalog (section 16), and release staging and prod (section 17, the launch checklist). What is
+deployed, and why, is in [aws-architecture.md](aws-architecture.md).
 
 Everything here is in the repository: the infrastructure (`infra/`, an AWS CDK app), the Lambda
 code (`backend/`) and this page. The deployed state lives in AWS (CloudFormation stacks, the
@@ -84,7 +84,10 @@ repository and the roles CDK deploys through. It costs a few cents a month.
 
 ## 5. Deploy an environment
 
-(Dev is deployed: see "Deployed so far" at the end.)
+(Dev is deployed: see "Deployed so far" at the end.) Once an environment is deployed, GitHub
+Actions deploys it (section 15): dev on each push to master, staging and prod when run by hand.
+A laptop deploys an environment's first time, and a change GitHub Actions refuses (one that
+replaces or removes its data).
 
 From `infra/`. Each deploy bundles the backend afresh (`backend/build.mjs`), shows the IAM and
 security changes for approval, writes the stack's outputs to `infra/cdk-outputs/<env>.json` (not
@@ -103,13 +106,15 @@ credentials at hand fails rather than lands in another account:
 
 ```sh
 export AWS_PROFILE=prequal-main CDK_DEPLOY_ACCOUNT=976033325938 CDK_DEPLOY_REGION=us-east-1
-export PQ_ALARM_EMAIL=you@example.com   # optional: where the 5xx alarm is emailed; confirm the email AWS sends
 npm run diff -- -c env=prod              # read it first, see below
 npm run deploy:prod
 ```
 
-(`-c account=... -c region=... -c alarmEmail=...` on a `npx cdk` command line do the same as the
-variables.)
+(`-c account=... -c region=...` on a `npx cdk` command line do the same as the variables.)
+
+Every environment's API 5xx alarm is emailed to `toniojbusiness@gmail.com` (`ALARM_EMAIL` in
+`infra/lib/environments.ts`): its first deploy subscribes the address, and AWS emails it once to
+confirm (section 17, step 2).
 
 **Read the diff before every staging and prod deploy.** Look for `[-]` (deleted) and
 `replace` on the user pool (`UserPool`), its app client, the table (`Table`), the secret or the
@@ -129,7 +134,8 @@ A first deploy takes a few minutes. Its outputs:
 | `DownloadsUrl` | Where the installers and update feeds are downloaded from: the CloudFront distribution's own domain (in `config/backend.json`) |
 | `DownloadsBucketName` | The bucket a release uploads them to (section 12) |
 | `CatalogBucketName`, `CatalogKeyArn` | The site catalog's bucket and its signing key (section 16); the key's public key goes in `config/backend.json` |
-| `CatalogPublisherRoleArn` | The role the publishing workflow signs and uploads the catalog with (section 16), where the environment has one (dev) |
+| `CatalogPublisherRoleArn` | The role GitHub Actions signs and uploads the catalog with (section 16) |
+| `DeployerRoleArn` | The role GitHub Actions deploys the stack with (section 15) |
 | `Environment` | dev, staging or prod |
 
 ## 6. Check it
@@ -215,6 +221,7 @@ anew.
 | `infra/` | `npm run deploy:dev`, `deploy:staging`, `deploy:prod` | Deploys that environment |
 | `infra/` | `npm run destroy:dev` | Empties dev's downloads and catalog buckets, then deletes the dev stack and its data |
 | `infra/` | `npm run app-config -- <env>` | Writes the environment's entry in `config/backend.json` from `cdk-outputs/<env>.json`, and the catalog key's public key from KMS |
+| `infra/` | `node scripts/changeSet.ts check\|execute <env> <name>` | GitHub Actions' deploy: lists a change set, refusing one that replaces or removes the environment's data, and runs it (section 15) |
 | root | `npm test` | The app's tests, the API layer's and the updater's included |
 | root | `npm run release` | Builds the customer app's installers for `PQ_ENV`, refusing one with a site in it, and publishes them with the update feeds (section 12) |
 | root | `npm run catalog` | Builds the site catalog, signs it with `PQ_ENV`'s key and publishes it, unless it is the one published (section 16) |
@@ -332,10 +339,13 @@ environment without one isn't deployed: the synth stops and says why.
 
   Without it the registration answers `503 code_not_sent` (the function's log says SES's "Email
   address is not verified"). The sandbox also allows 200 emails a day, one a second.
-- **staging and prod** name none yet, and so can't be deployed. At launch, with the domain verified
-  and production access granted (steps 1 and 2), set prod's to
+- **staging** sends from the same mailbox, as "OneProfile (staging)", in the same sandbox: its test
+  accounts' addresses are verified in SES as dev's are. Once the domain is verified, it can move to
+  an address of it.
+- **prod** names none yet, and so can't be deployed. At launch, with the domain verified and
+  production access granted (steps 1 and 2), set prod's to
   `{ from: "no-reply@<domain>", fromName: "OneProfile", identity: "<domain>" }` (a domain, out of
-  the sandbox, or the synth refuses), and staging's to its own address or domain, and deploy.
+  the sandbox, or the synth refuses), and deploy (section 17, steps 10 to 13).
 
 ## 11. Rolling back
 
@@ -537,71 +547,73 @@ or minutes (`now+30d`, `now-73h`). Every change in prod needs `--yes`. Prod's su
 written by the payment provider's webhook alone (Phase 8): the script refuses to set one there.
 
 
-## 15. Deploying from GitHub Actions (recommended next)
+## 15. Deploying from GitHub Actions
 
-So that production never needs a laptop, deploys can run in GitHub Actions with OpenID Connect:
-GitHub proves the workflow's identity to AWS, which hands it short-lived credentials. No AWS key
-is ever stored in GitHub.
+Each environment deploys from GitHub Actions with OpenID Connect: GitHub proves the job's identity
+to AWS, which hands it credentials for an hour. No AWS key is stored in GitHub.
 
-Once, in the AWS account (a small CDK stack can own these later):
+| Workflow | When it runs | What it deploys |
+| --- | --- | --- |
+| **Deploy dev** (`.github/workflows/deploy-dev.yml`) | On each push to master, and by hand | dev |
+| **Deploy staging** (`deploy-staging.yml`) | Only by hand, from master, with `staging` typed to confirm | staging |
+| **Deploy prod** (`deploy-prod.yml`) | Only by hand, from master, with `prod` typed to confirm | prod |
 
-1. **IAM > Identity providers > Add provider**: OpenID Connect, provider URL
-   `https://token.actions.githubusercontent.com`, audience `sts.amazonaws.com`. Done for
-   976033325938 on 2026-10-14, for the site catalog's publisher (section 16):
+Each calls `deploy.yml`, which, in the GitHub environment of the same name:
 
-   ```sh
-   aws iam create-open-id-connect-provider --profile prequal-main --url https://token.actions.githubusercontent.com --client-id-list sts.amazonaws.com --tags Key=app,Value=prequal-checker
-   ```
+1. Refuses a run from any branch but master, or whose confirmation isn't the environment's name.
+2. Runs the backend's and the infrastructure's tests.
+3. Takes the environment's deployer role, `prequal-checker-<env>-deployer` (`DeployerRoleArn`),
+   and makes the stack's change set with `cdk deploy --no-execute`.
+4. Reads it (`infra/scripts/changeSet.ts check`, its table in the run's summary), and **refuses
+   one that replaces or removes the environment's data**: the table, the user pool and its app
+   client, the secrets, the downloads and catalog buckets, or the catalog key
+   (`DATA_RESOURCES` in `infra/lib/backendStack.ts`). Such a change is deployed from a laptop,
+   its diff read first and the captain asked (section 5).
+5. Runs it and waits for the stack (`changeSet.ts execute`), then checks the environment's entry in
+   `config/backend.json` against the stack's outputs: a changed one is a warning, with the diff to
+   commit in the run's summary.
+6. Publishes the terms and privacy pages (section 13) and the billing pages (section 9).
+7. Takes the catalog publisher role, `prequal-checker-<env>-catalog-publisher`, and publishes the
+   site catalog (section 16), unless it is the one published.
 
-   It is the account's, shared by every environment's roles, so no stack owns it: deleting dev
-   leaves it.
-2. A role per environment, such as `prequal-checker-deploy-prod`, trusted by that provider with
-   the conditions `token.actions.githubusercontent.com:aud` = `sts.amazonaws.com` and
-   `token.actions.githubusercontent.com:sub` =
-   `repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:prod`. This repository's
-   OIDC subjects are immutable: they name the owner and the repository with their numeric ids
-   (`gh api repos/toniojbusiness/prequal-checker/actions/oidc/customization/sub` answers the
-   prefix), so a role trusting `repo:toniojbusiness/prequal-checker:...` is never assumed.
-   Its only permission: `sts:AssumeRole` on the CDK bootstrap roles
-   (`arn:aws:iam::976033325938:role/cdk-hnb659fds-*`), through which CDK deploys.
+Run staging and prod from the **Actions** tab: the workflow, **Run workflow**, branch `master`,
+type the environment's name, **Run workflow**. Ask the captain before each.
 
-In GitHub, **Settings > Environments**: `dev`, `staging` and `prod` (prod with a required
-reviewer), each with the variables `AWS_ACCOUNT_ID`, `AWS_REGION` and `AWS_DEPLOY_ROLE_ARN`.
+**The roles** (`infra/lib/github.ts`) are the stack's own, made by its deploy: each trusts GitHub's
+OIDC provider for this repository's jobs in its own GitHub environment alone (the subject
+`repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:<env>`: this repository's
+subjects are immutable, naming the owner and the repository by their numeric ids too, so a renamed
+or recreated repository of the same name isn't trusted). The deployer may change its own stack and
+nothing else: it may not assume the CDK bootstrap's deploy role, which could deploy any stack of
+the account, so the CDK CLI says "could not be used to assume ... Proceeding anyway" and goes on
+with the deployer's own credentials: it makes and runs its stack's change sets, hands
+CloudFormation the bootstrap's execution role, uploads to the bootstrap's bucket, reads the catalog
+key's public key, and uploads to the downloads bucket's `legal/` and `billing/` alone (not
+`releases/`). It can't sign a catalog; the publisher can do nothing else.
 
-A workflow along these lines (`.github/workflows/deploy.yml`):
+As the roles come with the stack, an environment's first deploy is from a laptop (section 5), and
+GitHub Actions deploys it from then on. Deleting dev deletes its roles too: deploy it again from a
+laptop before the workflow can.
 
-```yaml
-name: Deploy backend
-on:
-  workflow_dispatch:
-    inputs:
-      environment: { type: choice, options: [dev, staging, prod], required: true }
-permissions:
-  id-token: write   # for the OIDC token
-  contents: read
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24 }
-      - run: npm ci --prefix backend && npm ci --prefix infra
-      - run: npm --prefix backend test && npm --prefix infra test
-      - uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-      - run: npx cdk deploy -c env=${{ inputs.environment }} --require-approval never --outputs-file cdk-outputs/${{ inputs.environment }}.json
-        working-directory: infra
-        env:
-          CDK_DEPLOY_ACCOUNT: ${{ vars.AWS_ACCOUNT_ID }}
-          CDK_DEPLOY_REGION: ${{ vars.AWS_REGION }}
+**Once, in AWS** (done for 976033325938 on 2026-10-14): GitHub's OIDC provider, which every
+environment's roles trust. It is the account's, so no stack owns it: deleting dev leaves it.
+
+```sh
+aws iam create-open-id-connect-provider --profile prequal-main --url https://token.actions.githubusercontent.com --client-id-list sts.amazonaws.com --tags Key=app,Value=prequal-checker
 ```
 
-A second workflow can run the tests on every pull request, and deploy dev on every push to the
-default branch.
+**Once, in GitHub**: the repository's variables `AWS_ACCOUNT_ID` (`976033325938`) and `AWS_REGION`
+(`us-east-1`), set on 2026-10-14, which the workflow names the roles with; and the environments
+`dev`, `staging` and `prod`, each taking deploys from master alone (launch checklist, step 1).
+GitHub's plan for this private repository has no required reviewers, so staging and prod are
+guarded by being run by hand, from master, with the name typed: only the repository's owner can run
+a workflow. With GitHub Pro, prod (and staging) can also wait for the owner's approval of each run
+(launch checklist, optional).
+
+**Dev and laptop deploys**: dev is deployed from master on each merge, so a deploy of a branch to
+dev from a laptop (to try a change before it merges) lasts until the next merge. CloudFormation
+takes one update of a stack at a time: a deploy started while another runs fails at once, changing
+nothing; run it again.
 
 ## 16. Publishing the site catalog
 
@@ -625,22 +637,185 @@ Only the deployer (IAM Identity Center's AdministratorAccess roles, `catalog.sig
 them, and no function may use the key. Signed-in apps take a new catalog at their next check: at
 the start, at a sign-in, and every 30 minutes.
 
-**Automatically, on every push to master** (`.github/workflows/catalog.yml`), for dev: GitHub's
-OpenID Connect token is traded for the publisher role `prequal-checker-dev-catalog-publisher`
-(`CatalogPublisherRoleArn`), made by the stack and trusted only for this repository's jobs in its
-GitHub environment `dev`, which may upload a catalog, sign one and read its stack's outputs. No AWS
-key is stored in GitHub. It needs, once, the account's GitHub OIDC provider (section 15, done for
-976033325938) and, in GitHub's **Settings > Environments > dev**, the variables
-`CATALOG_PUBLISHER_ROLE_ARN` (the output) and `AWS_REGION` (`us-east-1`). The workflow can also be
-run by hand from the Actions tab (`workflow_dispatch`).
+**From GitHub Actions**, as each deploy's last step (section 15): dev's on every push to master,
+staging's and prod's when their workflow is run. GitHub's OpenID Connect token is traded for the
+environment's publisher role `prequal-checker-<env>-catalog-publisher` (`CatalogPublisherRoleArn`),
+made by the stack and trusted only for this repository's jobs in the GitHub environment of the
+same name, which may upload a catalog, sign one and read its stack's outputs. No AWS key is stored
+in GitHub. Each environment's catalog must be published before its first customer build is
+released: until one is, `GET /sites` answers `503 catalog_unavailable`, and the app has no sites.
 
-**Staging and prod, at launch (step 12)**: set the environment's `catalog.publisher` in
-`infra/lib/environments.ts` (`{ repository: REPOSITORY, environment: "prod" }`, trusted as the
-subject `repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:prod`), deploy it (its publisher role and the key's policy naming it are added; read the diff), make the
-GitHub environment (prod with a required reviewer) with the two variables, and add its job to the
-workflow, as dev's is. Until then, publish them from a laptop as above. Each environment's catalog
-must be published before its first customer build is released: until one is, `GET /sites` answers
-`503 catalog_unavailable`, and the app has no sites.
+## 17. Launch checklist
+
+Staging first, then prod, each released only once the captain says so. The commands run from the
+checkout's root unless they say otherwise, with the deployer's credentials (section 3):
+
+```sh
+export AWS_PROFILE=prequal-main AWS_REGION=us-east-1 CDK_DEPLOY_ACCOUNT=976033325938 CDK_DEPLOY_REGION=us-east-1
+```
+
+`<domain>` is the business's sending domain (one the captain owns, with its DNS at hand), and
+`<owner email>` the captain's own address for the app.
+
+### Before either release
+
+1. **GitHub environments take deploys from master alone.** `staging` exists with an empty branch
+   policy (nothing can deploy it yet); `prod` is made here; `dev` takes any branch until this:
+
+   ```sh
+   R=repos/toniojbusiness/prequal-checker
+   gh api -X PUT $R/environments/prod -F 'deployment_branch_policy[protected_branches]=false' -F 'deployment_branch_policy[custom_branch_policies]=true'
+   gh api -X PUT $R/environments/dev -F 'deployment_branch_policy[protected_branches]=false' -F 'deployment_branch_policy[custom_branch_policies]=true'
+   for env in dev staging prod; do gh api -X POST $R/environments/$env/deployment-branch-policies -f name=master -f type=branch; done
+   for env in dev staging prod; do gh api $R/environments/$env/deployment-branch-policies --jq "\"$env: \" + ([.branch_policies[].name] | join(\",\"))"; done   # each: master
+   ```
+
+2. **Confirm the alarm emails.** Each environment's deploy subscribes `toniojbusiness@gmail.com`
+   to its alarm topic (`ALARM_EMAIL` in `infra/lib/environments.ts`), and AWS emails "AWS
+   Notification - Subscription Confirmation" once: open its **Confirm subscription** link. Until
+   then nothing is sent. To check, or to send the email again:
+
+   ```sh
+   aws sns list-subscriptions-by-topic --topic-arn arn:aws:sns:us-east-1:976033325938:prequal-checker-<env>-alarms --query 'Subscriptions[].SubscriptionArn'   # PendingConfirmation until confirmed
+   aws sns subscribe --topic-arn arn:aws:sns:us-east-1:976033325938:prequal-checker-<env>-alarms --protocol email --notification-endpoint toniojbusiness@gmail.com
+   ```
+
+3. **Roll the Stripe test key that was pasted in chat** (dev's sandbox): in the Stripe Dashboard,
+   in the test-mode sandbox, **Developers > API keys > Secret key > Roll key**, the old key
+   expiring in an hour. Put the new one in dev's secret, without it passing through the shell's
+   history:
+
+   ```sh
+   umask 077; read -rs KEY; printf %s "$KEY" > ~/stripe-key.txt; unset KEY
+   aws secretsmanager put-secret-value --secret-id prequal-checker/dev/stripe-secret-key --secret-string file://$HOME/stripe-key.txt
+   rm ~/stripe-key.txt
+   ```
+
+   The functions read it within 5 minutes. Never paste a key into a chat or a ticket: a pasted key
+   is rolled.
+
+### Releasing staging
+
+4. **Its first deploy, from a laptop** (it makes the stack and its GitHub roles). Read the diff:
+   every resource new.
+
+   ```sh
+   cd infra
+   npm run diff -- -c env=staging
+   npm run deploy:staging          # writes config/backend.json's staging entry
+   cd ..
+   ```
+
+   Commit `config/backend.json` (a pull request of its own), so apps built for staging reach it.
+5. **Its Stripe sandbox**: a sandbox of its own (Dashboard, **Sandboxes > Create**), its test
+   secret key in `prequal-checker/staging/stripe-secret-key`, then its products, prices, portal and
+   webhook (section 9):
+
+   ```sh
+   umask 077; read -rs KEY; printf %s "$KEY" > ~/stripe-key.txt; unset KEY
+   aws secretsmanager create-secret --name prequal-checker/staging/stripe-secret-key --tags Key=app,Value=prequal-checker Key=env,Value=staging --secret-string file://$HOME/stripe-key.txt
+   rm ~/stripe-key.txt
+   cd backend && npm run stripe -- --env staging setup --dry-run && npm run stripe -- --env staging setup && cd ..
+   ```
+
+6. **The pages and the catalog**: **Actions > Deploy staging > Run workflow**, branch `master`,
+   type `staging`. It deploys (no changes now), publishes the terms, privacy and billing pages and
+   the site catalog. From then on every staging release is this one step.
+7. **The app**: `PQ_ENV=staging npm run release -- --dry-run`, then
+   `PQ_ENV=staging npm run release -- --skip-build` (section 12, from the Mac).
+8. **The owner's account and test accounts**: staging's codes come from dev's mailbox in SES's
+   sandbox, so verify each address in SES first (section 10), then
+   `cd backend && npm run admin -- --env staging owner <owner email> --invite`.
+9. **Try it**: the Windows checklist ([windows.md](windows.md), "Testing a release on a Windows
+   PC") against staging, and on the Mac.
+
+### Before prod
+
+10. **Verify the sending domain in SES**, with DKIM, a custom MAIL FROM domain and DMARC:
+
+    ```sh
+    aws sesv2 create-email-identity --email-identity <domain>
+    aws sesv2 get-email-identity --email-identity <domain> --query 'DkimAttributes.Tokens' --output text
+    # In the domain's DNS: for each of the 3 tokens, CNAME <token>._domainkey.<domain> -> <token>.dkim.amazonses.com
+    aws sesv2 put-email-identity-mail-from-attributes --email-identity <domain> --mail-from-domain mail.<domain> --behavior-on-mx-failure USE_DEFAULT_VALUE
+    # In the DNS: MX mail.<domain> 10 feedback-smtp.us-east-1.amazonses.com
+    #             TXT mail.<domain> "v=spf1 include:amazonses.com ~all"
+    #             TXT _dmarc.<domain> "v=DMARC1; p=none; rua=mailto:toniojbusiness@gmail.com"
+    aws sesv2 get-email-identity --email-identity <domain> --query '{sending: VerifiedForSendingStatus, dkim: DkimAttributes.Status, mailFrom: MailFromAttributes.MailFromDomainStatus}'
+    # wait for: sending true, dkim SUCCESS, mailFrom SUCCESS (minutes to hours, as DNS spreads)
+    ```
+
+11. **Move SES out of its sandbox** (the account's, in us-east-1: dev and staging leave it too, and
+    then reach any address), and wait for AWS's answer (about a day, by email):
+
+    ```sh
+    aws sesv2 put-account-details --production-access-enabled --mail-type TRANSACTIONAL \
+      --website-url <staging DownloadsUrl>/legal/terms-of-service.html \
+      --contact-language EN --additional-contact-email-addresses toniojbusiness@gmail.com \
+      --use-case-description "OneProfile, a desktop app, emails its own customers one-time codes: Cognito sign-up and password-reset codes, a code to add a new computer to an account, and a code to move the account's session to another computer. Only to the address the customer signed up with, a few a month each; no marketing. Bounces and complaints are handled by SES's account-level suppression list."
+    aws sesv2 get-account --query '{production: ProductionAccessEnabled, review: Details.ReviewDetails.Status}'   # production: true
+    ```
+
+12. **Point prod at the domain**, in `infra/lib/environments.ts` (a pull request), and read the
+    synth's word that it can be deployed (`npm --prefix infra test`):
+
+    ```ts
+    email: { sender: "ses", from: "no-reply@<domain>", fromName: "OneProfile", verifiedDomain: "<domain>", sesRegion: "us-east-1" },
+    deviceCodes: { from: "no-reply@<domain>", fromName: "OneProfile", identity: "<domain>" },
+    ```
+
+    Staging can move to `no-reply-staging@<domain>` the same way (its `deviceCodes`, `identity:
+    "<domain>"`, `sandbox` left out).
+
+### Releasing prod
+
+13. **Its first deploy, from a laptop**, the diff read (every resource new), then commit
+    `config/backend.json`:
+
+    ```sh
+    cd infra && npm run diff -- -c env=prod && npm run deploy:prod && cd ..
+    ```
+
+14. **Stripe, test mode first**: prod's own Stripe account, its test key in
+    `prequal-checker/prod/stripe-secret-key` (`create-secret`, as in step 5), and
+    `cd backend && npm run stripe -- --env prod setup --dry-run && npm run stripe -- --env prod setup --yes`.
+15. **The pages and the catalog**: **Actions > Deploy prod > Run workflow**, branch `master`, type
+    `prod`. From then on every prod release is this one step.
+16. **The app**: `PQ_ENV=prod npm run release -- --dry-run`, then `-- --skip-build` (section 12).
+    The links to give customers are `<DownloadsUrl>/releases/OneProfile-latest-win-x64.exe` and
+    `-mac-universal.dmg`, with section 12's words for the unknown-developer warnings.
+17. **The prod owner's account**: `cd backend && npm run admin -- --env prod owner <owner email> --invite --yes`.
+    Cognito emails a temporary password; the first sign-in sets your own.
+18. **Check it end to end in test mode** (section 9, "Checking it"), with a test account: a
+    checkout with 4242 4242 4242 4242 turns `GET /me` `ACTIVE`. Delete the account after
+    (`aws cognito-idp admin-delete-user`, and its Stripe test customer).
+19. **Go live with Stripe**: in prod's Stripe account, activate payments (business details, bank
+    account), then put its live secret key in prod's secret and make live mode's products, prices,
+    portal and webhook, whose signing secret the script puts in the stack's `PaymentWebhookSecret`:
+
+    ```sh
+    umask 077; read -rs KEY; printf %s "$KEY" > ~/stripe-key.txt; unset KEY
+    aws secretsmanager put-secret-value --secret-id prequal-checker/prod/stripe-secret-key --secret-string file://$HOME/stripe-key.txt
+    rm ~/stripe-key.txt
+    cd backend && npm run stripe -- --env prod setup --live --dry-run && npm run stripe -- --env prod setup --live --yes
+    aws secretsmanager describe-secret --secret-id $(aws cloudformation describe-stacks --stack-name PrequalChecker-prod --query "Stacks[0].Outputs[?OutputKey=='PaymentWebhookSecretArn'].OutputValue" --output text) --query LastChangedDate   # just now
+    ```
+
+    The functions use the live key within 5 minutes. In the Dashboard, **Developers > Webhooks**
+    shows the live endpoint for prod's `/webhooks/stripe`.
+
+### Optional, later
+
+- **Required approval for each prod run**: with GitHub Pro ($4 a month), prod's environment can
+  wait for the owner's approval of each run, beside the typed confirmation. One setting:
+
+  ```sh
+  gh api -X PUT repos/toniojbusiness/prequal-checker/environments/prod --input - <<'EOF'
+  {"reviewers":[{"type":"User","id":266634719}],"prevent_self_review":false,"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
+  EOF
+  ```
+
+  (`266634719` is the owner's GitHub user id.) The same for staging, if wanted.
 
 ## Deployed so far
 
@@ -685,8 +860,9 @@ SHA-512.
 
 A later dev deploy that day deleted the downloads bucket and distribution and made them anew, so
 dev's `downloadsUrl` is now `https://ds8hgu56nq2pu.cloudfront.net` (`npm run app-config -- dev`
-from the stack's outputs). It holds no release yet; the draft terms and privacy pages, version
-2026-10, were published to it (`PQ_ENV=dev npm run legal`, section 13).
+from the stack's outputs). The draft terms and privacy pages, version 2026-10, were published to it
+(`PQ_ENV=dev npm run legal`, section 13); the final ones and test release 1.0.0 were published to
+it at launch (below).
 
 **dev, signing in (Phase 3)**, on 2026-10-14 (UTC), with `npm run diff -- -c env=dev` read first:
 nothing replaced. The user pool and app client were updated in place (self sign-up, device
@@ -849,7 +1025,27 @@ opens driven in a browser):
   no access (`payment_past_due`). A test clock's events carry the real time, so the grace runs on
   the real clock there too.
 
-Staging and prod are not deployed yet. The bootstrap is done for 976033325938 in us-east-1. (A
+**dev, deploys from GitHub Actions and the alarm (launch, step 12)**, on 2026-10-14 (UTC), from
+the branch on master, with `npm run diff -- -c env=dev` read first: the alarm topic, its policy,
+the email subscription for `toniojbusiness@gmail.com` and the 5xx alarm, and the deployer role and
+its policy new; every function's code updated in place; nothing replaced. (Dev had been deployed
+from an unmerged branch, whose test was done; that deploy took its additions, an SES grant of the
+testers' function and its code, back out until it merges.) The subscription waits on its
+confirmation (section 17, step 2). Then GitHub Actions deployed dev twice from the branch (a
+temporary trigger, since removed): the deployer role's credentials made the change set ("could not
+be used to assume ... Proceeding anyway" for the bootstrap's roles, as meant), `changeSet.ts`
+listed it (the alarm's description, changed for the test and back) and ran it, `config/backend.json`
+was unchanged, the final terms, privacy and billing pages were published, and the catalog was the
+one published.
+
+Test release 1.0.0 was published to dev's downloads (`PQ_ENV=dev npm run release`, from a Mac):
+`https://ds8hgu56nq2pu.cloudfront.net/releases/OneProfile-latest-win-x64.exe` and
+`-mac-universal.dmg` answer, with their feeds. The old dev downloads bucket left outside the stack
+(`prequalchecker-dev-downloadsbucket-vczv84xmteyx`) was already gone: the account's buckets are the
+bootstrap's and the dev stack's catalog and downloads buckets alone, and its one CloudFront
+distribution is the stack's.
+
+Staging and prod are not deployed yet: section 17 releases them. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing
 of the backend is left there.)
 

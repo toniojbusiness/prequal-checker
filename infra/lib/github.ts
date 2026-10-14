@@ -32,7 +32,9 @@ export function gitHubPrincipal(github: GitHubEnvironment): FederatedPrincipal {
  * role (it may not assume the bootstrap's deploy role, which could deploy any stack of the
  * account, so the CDK CLI goes on with its own credentials), and uploads the stack's code to the
  * bootstrap's bucket. After a deploy it may read the catalog key's public key (for
- * config/backend.json) and publish the terms and the billing pages to the downloads bucket.
+ * config/backend.json) and publish the terms and the billing pages to the downloads bucket; and
+ * it publishes the app's releases there (.github/workflows/release.yml), reading the feeds
+ * published before.
  */
 export class Deployer extends Construct {
   readonly role: Role;
@@ -76,5 +78,6 @@ export class Deployer extends Construct {
 
     allow(["kms:GetPublicKey"], [catalogKey.keyArn]);
     allow(["s3:PutObject"], [downloads.arnForObjects("legal/*"), downloads.arnForObjects("billing/*")]);
+    allow(["s3:GetObject", "s3:PutObject"], [downloads.arnForObjects("releases/*")]);
   }
 }

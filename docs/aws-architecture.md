@@ -128,14 +128,15 @@ pool and the table.
 | Secrets Manager secret | generated (`PaymentWebhookSecret`) | The Stripe webhook endpoint's signing secret (`whsec_...`), which the setup script puts in it (a random placeholder before, which no signature matches); `stripeWebhook` alone reads it. Its properties never change, so no deploy generates a new value over Stripe's |
 | Secrets Manager secret | `prequal-checker/<env>/stripe-secret-key` (`StripeSecretKeyName` output): the owner's, not the stack's | The environment's Stripe secret key (a test key in dev and staging); the three payment functions alone read it |
 | CloudWatch log groups | `/aws/lambda/prequal-checker-<env>-<function>`, `/aws/apigateway/prequal-checker-<env>` | Function logs (JSON) and API access logs |
-| CloudWatch alarm | `prequal-checker-<env>-api-5xx` | 5 or more server errors in 5 minutes (staging, prod) |
-| SNS topic | `prequal-checker-<env>-alarms` | Where the alarm goes; an email subscription with `PQ_ALARM_EMAIL` (staging, prod) |
+| CloudWatch alarm | `prequal-checker-<env>-api-5xx` | 5 or more server errors in 5 minutes, in every environment |
+| SNS topic | `prequal-checker-<env>-alarms` | Where the alarm goes: an email subscription for `toniojbusiness@gmail.com` (`ALARM_EMAIL` in `infra/lib/environments.ts`), confirmed once from the email AWS sends |
 | S3 bucket | generated (`DownloadsBucketName` output) | Installers and the update feeds (Phase 7): private, public access blocked, versioned (old versions kept 90 days), encrypted (SSE-S3), HTTPS only; retained in staging and prod |
 | CloudFront distribution | its own `*.cloudfront.net` domain (`DownloadsUrl` output) | Serves the bucket over HTTPS only (origin access control: only this distribution may read it), North America and Europe's edges |
 | CloudFront cache policy | `prequal-checker-<env>-latest` | What each release changes (every name with `latest` in it: the feeds, the latest installers), cached a minute; the rest with the managed CachingOptimized policy |
 | KMS key | alias `prequal-checker-<env>-catalog` (`CatalogKeyArn` output) | Signs the site catalog's manifests: ECDSA P-256 (`ECC_NIST_P256`, `SIGN_VERIFY`). Its public key is in the app (`config/backend.json`'s `catalogPublicKey`). Its policy lets the account administer it but not use it (no `kms:*`, no grants), and `kms:Sign` to the deployer (IAM Identity Center's AdministratorAccess roles) and the publisher role alone; no function may use it. Retained in staging and prod, as every app built for them carries its public key |
 | S3 bucket | generated (`CatalogBucketName` output) | The signed site catalogs (`scripts/catalog.mjs`): private, public access blocked, versioned (old versions kept 90 days), encrypted (SSE-S3), HTTPS only; retained in staging and prod. Only `GET /sites` reads it, and only the deployer and the publisher write it |
-| IAM role | `prequal-checker-<env>-catalog-publisher` (`CatalogPublisherRoleArn` output; dev only, for now) | GitHub Actions publishing the catalog on each push to master (`.github/workflows/catalog.yml`), trusted through GitHub's OpenID Connect provider as this repository's job in its GitHub environment, for an hour at a time: it may read and write the bucket's `catalog/*`, list it, sign with the catalog key, and read its own stack's outputs, and nothing else |
+| IAM role | `prequal-checker-<env>-catalog-publisher` (`CatalogPublisherRoleArn` output) | GitHub Actions publishing the catalog as each deploy's last step (`.github/workflows/deploy.yml`), trusted through GitHub's OpenID Connect provider as this repository's job in its GitHub environment, for an hour at a time: it may read and write the bucket's `catalog/*`, list it, sign with the catalog key, and read its own stack's outputs, and nothing else |
+| IAM role | `prequal-checker-<env>-deployer` (`DeployerRoleArn` output) | GitHub Actions deploying the stack (`.github/workflows/deploy.yml`, `infra/lib/github.ts`), trusted as the publisher is, for an hour at a time: it makes, reads and runs its own stack's change sets, hands CloudFormation the CDK bootstrap's execution role, uploads to the bootstrap's bucket, reads the catalog key's public key, and uploads the terms and billing pages (the downloads bucket's `legal/*` and `billing/*`). It assumes no other role, so it can deploy no other stack, and it signs no catalog |
 
 There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the hour.
 
@@ -154,13 +155,15 @@ client `prequal-checker-dev-desktop`, the table `prequal-checker-dev`, the acces
 generated: `PaymentWebhookSecret...` and `FingerprintSecret...`, tagged `environment=dev`), and since 2026-10-14 the downloads bucket
 (`prequalchecker-dev-downloadsbucket-...`) and its CloudFront distribution, made anew later that
 day as `https://ds8hgu56nq2pu.cloudfront.net` (the first, which test releases 1.0.0 and 1.0.1 were
-published to, is gone), which serves the terms and privacy pages and no release yet; and the
-site catalog's KMS key (`alias/prequal-checker-dev-catalog`), bucket
-(`prequalchecker-dev-catalogbucket-...`) and publisher role (`prequal-checker-dev-catalog-publisher`).
+published to, is gone), which serves the terms, privacy and billing pages and test release 1.0.0;
+the site catalog's KMS key (`alias/prequal-checker-dev-catalog`), bucket
+(`prequalchecker-dev-catalogbucket-...`) and publisher role (`prequal-checker-dev-catalog-publisher`);
+the deployer role (`prequal-checker-dev-deployer`); and the alarm topic
+(`prequal-checker-dev-alarms`) with its 5xx alarm.
 Its API URL, user pool and app client ids, downloads URL and catalog public key are in
 `config/backend.json`, the one place they are written. The account has GitHub Actions' OpenID
 Connect provider (`token.actions.githubusercontent.com`), made once for every environment's
-publisher role (deployment.md, section 15). The account also has the CDK's
+GitHub roles (deployment.md, section 15). The account also has the CDK's
 `CDKToolkit` bootstrap stack for us-east-1.
 
 ### How the environments differ
@@ -173,7 +176,7 @@ publisher role (deployment.md, section 15). The account also has the CDK's
 | Stack termination protection | off | on | on |
 | Log retention | 1 week | 1 month | 3 months |
 | API throttle (requests/s, burst) | 5, 10 | 5, 10 | 20, 40 |
-| 5xx alarm | none | yes | yes |
+| 5xx alarm, emailed to the owner | yes | yes | yes |
 | The user pool's email | Cognito's own (50 a day) | Cognito's own | Cognito's own until launch, then SES from the sending domain (deployment.md) |
 | Account and region | may come from the CLI's profile | must be named | must be named |
 
@@ -209,6 +212,7 @@ stack's one line that adds it (`infra/lib/backendStack.ts`):
 | `admin.ts` | `Admin` | The owner's testers: invite, list, cancel (`/admin/testers`) |
 | `distribution.ts` | `Distribution` | Installers and updates (Phase 7): the downloads bucket and its CloudFront distribution |
 | `payments.ts` | `Payments` | Stripe (Phase 8): checkout, the portal, the webhook and its secret |
+| `github.ts` | `Deployer` | GitHub Actions' deployer role, and the OIDC trust it and the catalog publisher share (`gitHubPrincipal`) |
 | `feature.ts` | `BackendFunction` | A function with its own log group and role, for any feature |
 
 A feature adds a route with a function and its grants:
@@ -597,7 +601,7 @@ Approximate list prices in us-east-1, for about 100 customers each using the app
 | DynamoDB on demand, storage and point-in-time recovery (kilobytes of data) | under $0.10 |
 | Cognito Essentials (free up to 10,000 monthly users) | $0 |
 | Secrets Manager ($0.40 a secret, three an environment with Stripe's key; each read once a Lambda container, Stripe's every 5 minutes at most, at $0.05 a 10,000 reads) | $3.60 |
-| CloudWatch Logs (a few MB) and 2 alarms ($0.10 each, 10 free) | under $0.30 |
+| CloudWatch Logs (a few MB) and 3 alarms, one an environment ($0.10 each, 10 free) | under $0.30 |
 | SNS email | $0 |
 | CDK bootstrap bucket (asset zips) | under $0.05 |
 | S3 for installers (about 0.9 GB a release, every version kept; 20 releases about $0.40) and CloudFront (each customer's updates, a few hundred MB a month, and an update check every 4 hours: inside the free 1 TB and 10 million requests a month) | under $0.50 |
@@ -975,11 +979,10 @@ Built as planned, with the differences called out.
 - **Publishing**: `npm run catalog` (`PQ_ENV` the environment) builds the catalog, checks the site
   files as the build does, and when its script differs from the one published, signs it, checks
   the signature with the app's own check against `config/backend.json`'s public key (a catalog the
-  app would refuse is never published) and uploads it. GitHub Actions runs it on every push to
-  master for dev (`.github/workflows/catalog.yml`), through GitHub's OIDC and the publisher role,
-  with no AWS key stored anywhere; staging's and prod's jobs and roles come at launch (step 12),
-  each environment's `catalog.publisher` in `infra/lib/environments.ts`. The deployer can publish
-  from a laptop, as the release is.
+  app would refuse is never published) and uploads it. GitHub Actions runs it as each deploy's
+  last step (`.github/workflows/deploy.yml`): dev's on every push to master, staging's and prod's
+  when run by hand, through GitHub's OIDC and the environment's publisher role, with no AWS key
+  stored anywhere. The deployer can publish from a laptop, as the release is.
 - **`GET /sites`** (`backend/src/handlers/sites.ts`) is a route that does something: the account
   checks (terms, an account that may use the app) and an active device of the account
   (`checkedAccount`), then the current catalog (`current.json`, read again every 30 seconds a

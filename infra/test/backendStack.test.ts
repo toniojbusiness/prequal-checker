@@ -455,8 +455,12 @@ for (const name of ENVIRONMENTS) {
     assert.match(JSON.stringify(passRole?.Resource), /role\/cdk-hnb659fds-cfn-exec-role-/);
     assert.deepEqual(passRole?.Condition, { StringEquals: { "iam:PassedToService": "cloudformation.amazonaws.com" } });
     const downloads = statements.filter((st) => JSON.stringify(st.Resource).includes("DownloadsBucket"));
-    assert.deepEqual(downloads.flatMap((st) => [st.Action].flat()), ["s3:PutObject"], "it uploads, and only there");
-    assert.match(JSON.stringify(downloads[0]?.Resource), /\/legal\/\*.*\/billing\/\*/, "the terms and billing pages, not the releases");
+    const downloadsAccess = downloads.map((st) => ({ actions: [st.Action].flat().sort(), resource: st.Resource }));
+    const objects = (prefix: string) => ({ "Fn::Join": ["", [{ "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, `/${prefix}/*`]] });
+    assert.deepEqual(downloadsAccess, [
+      { actions: ["s3:PutObject"], resource: [objects("legal"), objects("billing")] },
+      { actions: ["s3:GetObject", "s3:PutObject"], resource: objects("releases") },
+    ], "the terms and billing pages, and the releases with their feeds: nothing else of the bucket, and no delete");
     // Nothing of the account's but the stack's own and what the CDK's bootstrap made.
     for (const statement of statements) {
       const resource = JSON.stringify(statement.Resource);

@@ -80,3 +80,116 @@ is logged in `%APPDATA%\prequal-checker\logs\updates.log`.
    connection and site outcomes are still there.
 
 If anything there goes wrong, the Command Prompt window that ran `npm start` shows why.
+
+## Testing a release on a Windows PC: a checklist
+
+Step by step, for checking a release the way a customer gets it: the installer from an
+environment's downloads address, signed in to that environment. Use staging once it is released
+(deployment.md, "Launch checklist"), dev until then. Tick each line; anything that looks or reads
+wrong, even a misaligned button, is worth a note with a screenshot.
+
+**Before you start**, on the Mac, with the deployer's credentials (deployment.md, section 3):
+
+- [ ] The environment's download link: `<DownloadsUrl>/releases/OneProfile-latest-win-x64.exe`
+      (`DownloadsUrl` is the environment's entry in `config/backend.json`; dev's is
+      `https://ds8hgu56nq2pu.cloudfront.net`).
+- [ ] Two accounts, each a Gmail address you can read (`you+pc1@gmail.com` works: Gmail delivers
+      plus-addresses to your inbox). The first is the owner's, unrestricted and never billed, for
+      the device and session steps; the second an ordinary one, for the checkout. In dev and staging,
+      SES is in its sandbox: each address gets codes only once it is verified there (deployment.md,
+      section 10), so verify both, and open the link SES emails to each:
+
+      ```sh
+      aws sesv2 create-email-identity --email-identity you+pc1@gmail.com --profile prequal-main --region us-east-1
+      ```
+
+- [ ] The Mac has the same release installed (the `.dmg` beside the `.exe`), for the session step.
+
+**Install**
+
+1. [ ] On the PC, open the download link in Edge or Chrome. If the browser says the file "isn't
+       commonly downloaded", open the download's **...** menu and choose **Keep** (Edge: **Keep
+       anyway** under **Show more**).
+2. [ ] Run `OneProfile-latest-win-x64.exe`. Windows shows "Windows protected your PC", as the app
+       isn't code-signed (the unknown developer): click **More info**, check the app is
+       OneProfile, then **Run anyway**. It installs for your Windows user alone, asking for no
+       administrator rights, and opens OneProfile. It is in the Start menu as OneProfile.
+3. [ ] The window opens in front, fits the screen, and the sidebar's Account card says to sign in.
+       If Windows Firewall asks about OneProfile at any point, **Cancel** is fine.
+
+**Sign in, and add this computer**
+
+4. [ ] **Create account** on the Account card with the owner's address (or **Sign in** if it has
+       one: the owner's own account is made with an emailed temporary password, which the first
+       sign-in replaces with your own). The emailed code (from `no-reply@verificationemail.com`)
+       confirms the address.
+5. [ ] Tick the box agreeing to the Terms of Service and Privacy Policy; both links open readable
+       pages in the browser.
+6. [ ] The card asks to **Add this computer**, and an email with a code comes to the account's
+       address (from the environment's sender: "OneProfile (dev)" or "OneProfile (staging)").
+       Enter it: the card shows "This computer is on your account" (the owner's has no limit), and
+       the plan line says Owner.
+7. [ ] **Send a new code** within a minute is refused; a wrong code says how many tries are left.
+
+**Gmail codes**
+
+8. [ ] On the **Gmail codes** card, **Set up** opens the guide. Follow it ([gmail-codes.md](gmail-codes.md)):
+       each step's button opens the right Google Cloud page in the browser, and the guide's words
+       match what Google shows. Save the client's ID and secret, click **Connect**, finish Google's
+       sign-in in the browser, and the card shows the connected address.
+
+**A test sign-up**
+
+9. [ ] Add a profile on the profile card (a test person, or yourself).
+10. [ ] The site list loads (the environment's signed catalog; it says why if it can't). Close the
+        app and start it in test mode from the Start menu's search box or Command Prompt:
+        `"%LOCALAPPDATA%\Programs\prequal-checker\OneProfile.exe" --test-mode`. On the
+        **Sign-ups** tab, run one site: it fills the form and stops on the create button, making no
+        account.
+
+**A Simple sign-ups YOLO**
+
+11. [ ] Still in test mode, open the **Simple sign-ups** tab (the sign-ups that ask for no ID or
+        emailed code). Click **YOLO**, set **Sites at once** to 2, and **Start**. The YOLO card
+        shows each site as it goes and how each ended; the others run in hidden windows.
+12. [ ] **Stop after these sites** ends it once the running ones finish. Put another window over
+        the app during the run: it keeps going. When a run waits on you, the taskbar button
+        flashes and a notification shows.
+
+**Billing, in test mode**
+
+13. [ ] Sign out, and sign in (or create the account) with the ordinary address, adding this
+        computer with its emailed code. Its card says it is on a trial.
+14. [ ] **Get Pro**: Stripe Checkout opens in the browser, saying test mode, with the account's
+        email filled in and $59.95 a month. Pay with the test card `4242 4242 4242 4242`, any
+        future date, any CVC and ZIP. The page you come back to says to return to the app; within
+        seconds the card says Pro, renewing in a month.
+15. [ ] **Manage** opens Stripe's portal: change to Starter (it shows $0.00 due, the unused time
+        credited), then cancel; back in the app the card says the subscription is cancelled,
+        with access until the period's end, and **Resubscribe**.
+
+**Taking the session over from a second computer**
+
+16. [ ] Sign out on the PC and sign in with the owner's account again. On the Mac, open OneProfile
+        and sign in with the same account, adding the Mac with its code if it asks.
+17. [ ] The Mac says the account uses OneProfile on one computer at a time and names the PC: click
+        **Use it here instead**, enter the code emailed to the account, and the Mac has the
+        session.
+18. [ ] Back on the PC, the app says another computer took over your session (and when), and
+        nothing runs there; a run that was going stopped after its step. **Use it here instead**
+        on the PC, with its own emailed code, takes it back, and the Mac then says the same.
+
+**Restart, update and uninstall**
+
+19. [ ] Quit (close the window) and start OneProfile again from the Start menu: still signed in,
+        with the profiles, Gmail connection and site outcomes as they were.
+20. [ ] If a newer release is published while the app runs, the sidebar's top says it is ready to
+        install with **Restart to update** (within 4 hours, or at the next start).
+21. [ ] **Settings > Apps > Installed apps**, OneProfile's **...** menu, **Uninstall**: it goes from
+        the Start menu and `%LOCALAPPDATA%\Programs\prequal-checker`. Its data stays in
+        `%APPDATA%\prequal-checker` (profiles, encrypted with this Windows account's key, and the
+        sign-in), so a reinstall finds it; delete that folder to remove everything.
+22. [ ] Afterwards, from the Mac: remove the PC from the accounts (the Account card's **Manage**
+        on the Mac, or `npm run admin -- --env <env> show <email>` to check), delete the test
+        accounts you made for it, and the SES identities:
+        `aws sesv2 delete-email-identity --email-identity you+pc1@gmail.com --profile prequal-main --region us-east-1`.
