@@ -627,6 +627,18 @@ export interface BackendStatus {
   detail?: string;
 }
 
+/**
+ * Where the app's update stands (src/main/updates.ts): nothing to show (none: up to date, still
+ * checking, or updates off), one downloading, one downloaded and ready to install on a restart
+ * (Windows; `busy` while a run goes on, which the restart would cut short), or one to download by
+ * hand (macOS, the Windows zip).
+ */
+export type UpdateView =
+  | { state: "none" }
+  | { state: "downloading"; version: string }
+  | { state: "ready"; version: string; busy: boolean }
+  | { state: "available"; version: string; url: string };
+
 export interface Api {
   getProfiles(): Promise<ProfilesView>;
   /**
@@ -724,4 +736,10 @@ export interface Api {
   background(): Promise<BackgroundView | null>;
   /** Whether the app's backend answers: asked when called, never at start. */
   backendStatus(): Promise<BackendStatus>;
+  getUpdate(): Promise<UpdateView>;
+  onUpdate(callback: (view: UpdateView) => void): void;
+  /** Restarts into the downloaded update; false, and nothing happens, while a run goes on. */
+  installUpdate(): Promise<boolean>;
+  /** Opens the available update's download in the browser. */
+  downloadUpdate(): void;
 }

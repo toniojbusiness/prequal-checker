@@ -40,7 +40,7 @@ export class BackendStack extends Stack {
     new Account(this, "Account", features);
     new Devices(this, "Devices", features);
     new Sites(this, "Sites", features);
-    new Distribution(this, "Distribution", feature);
+    const distribution = new Distribution(this, "Distribution", feature);
     const payments = new Payments(this, "Payments", features);
 
     // What the app's config (config/backend.json, made by infra/scripts/appConfig.ts) and an operator need: none of it secret.
@@ -52,5 +52,7 @@ export class BackendStack extends Stack {
     output("UserPoolClientId", auth.appClient.userPoolClientId, "The desktop app's Cognito app client (public, no secret)");
     output("TableName", data.table.tableName, "The DynamoDB table");
     output("PaymentWebhookSecretArn", payments.webhookSecret.secretArn, "The secret Stripe's webhook signing secret goes in");
+    output("DownloadsUrl", distribution.url, "Where installers and the update feed are downloaded from (CloudFront)");
+    output("DownloadsBucketName", distribution.bucket.bucketName, "The bucket a release uploads them to (scripts/release.mjs)");
   }
 }

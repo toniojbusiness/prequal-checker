@@ -132,8 +132,51 @@ for (const name of ENVIRONMENTS) {
   });
 
   test(`${name}: the outputs the app's config is made from`, () => {
-    for (const output of ["Environment", "Region", "ApiUrl", "UserPoolId", "UserPoolClientId", "TableName", "PaymentWebhookSecretArn"]) template.hasOutput(output, {});
+    for (const output of ["Environment", "Region", "ApiUrl", "UserPoolId", "UserPoolClientId", "TableName", "PaymentWebhookSecretArn", "DownloadsUrl", "DownloadsBucketName"]) template.hasOutput(output, {});
     template.hasOutput("Environment", { Value: name });
+  });
+
+  test(`${name}: installers and updates come from a private, versioned, encrypted bucket that only CloudFront reads`, () => {
+    const bucket = only(template, "AWS::S3::Bucket").Properties;
+    assert.deepEqual(bucket.PublicAccessBlockConfiguration, { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true });
+    assert.deepEqual(bucket.VersioningConfiguration, { Status: "Enabled" });
+    assert.deepEqual(bucket.BucketEncryption, { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: "AES256" } }] });
+    assert.deepEqual(bucket.OwnershipControls, { Rules: [{ ObjectOwnership: "BucketOwnerEnforced" }] });
+    const statements = (only(template, "AWS::S3::BucketPolicy").Properties.PolicyDocument as { Statement: { Effect: string; Principal: unknown; Action: string | string[]; Condition?: Record<string, Record<string, unknown>> }[] }).Statement;
+    const allowed = statements.filter((statement) => statement.Effect === "Allow");
+    assert.equal(allowed.length, 1, "one grant: CloudFront's");
+    assert.deepEqual(allowed[0]?.Principal, { Service: "cloudfront.amazonaws.com" });
+    assert.deepEqual([allowed[0]?.Action].flat(), ["s3:GetObject"]);
+    assert.ok(allowed[0]?.Condition?.StringEquals?.["AWS:SourceArn"], "this distribution's alone");
+    assert.ok(statements.some((statement) => statement.Effect === "Deny" && JSON.stringify(statement.Condition) === JSON.stringify({ Bool: { "aws:SecureTransport": "false" } })), "HTTPS only, to the bucket too");
+    template.resourceCountIs("AWS::CloudFront::OriginAccessControl", 1);
+    template.resourceCountIs("AWS::CloudFront::CloudFrontOriginAccessIdentity", 0);
+  });
+
+  test(`${name}: CloudFront serves them over HTTPS alone, at its own domain, caching what each release changes a minute`, () => {
+    const config = only(template, "AWS::CloudFront::Distribution").Properties.DistributionConfig as {
+      Aliases?: unknown;
+      PriceClass: string;
+      DefaultCacheBehavior: Record<string, unknown>;
+      CacheBehaviors: Record<string, unknown>[];
+      Origins: { S3OriginConfig?: { OriginAccessIdentity: string }; OriginAccessControlId?: unknown }[];
+    };
+    assert.equal(config.Aliases, undefined, "no custom domain");
+    assert.equal(config.PriceClass, "PriceClass_100");
+    assert.equal(config.Origins.length, 1);
+    assert.ok(config.Origins[0]?.OriginAccessControlId, "origin access control");
+    for (const behavior of [config.DefaultCacheBehavior, ...config.CacheBehaviors]) {
+      assert.equal(behavior.ViewerProtocolPolicy, "https-only");
+      assert.deepEqual(behavior.AllowedMethods, ["GET", "HEAD"]);
+    }
+    assert.deepEqual(config.CacheBehaviors.map((behavior) => behavior.PathPattern), ["*latest*"]);
+    // The managed CachingOptimized policy: a day by default, up to a year.
+    assert.equal(config.DefaultCacheBehavior.CachePolicyId, "658327ea-f89d-4fab-a63d-7e88639e58f6");
+    const latest = only(template, "AWS::CloudFront::CachePolicy").Properties.CachePolicyConfig as Record<string, unknown>;
+    assert.equal(latest.Name, `prequal-checker-${name}-latest`);
+    assert.equal(latest.DefaultTTL, 60);
+    assert.equal(latest.MaxTTL, 60);
+    assert.equal(latest.MinTTL, 0);
   });
 }
 
@@ -150,6 +193,8 @@ test("prod and staging keep their data: retained table, user pool and secret, po
     assert.equal(pool.UpdateReplacePolicy, "Retain");
     assert.equal(pool.Properties.DeletionProtection, "ACTIVE");
     assert.equal(only(template, "AWS::SecretsManager::Secret").DeletionPolicy, "Retain");
+    // Customers' installed apps update from it.
+    assert.equal(only(template, "AWS::S3::Bucket").DeletionPolicy, "Retain");
   }
 });
 
@@ -169,6 +214,7 @@ test("dev's data goes with its stack", () => {
   const pool = only(template, "AWS::Cognito::UserPool");
   assert.equal(pool.DeletionPolicy, "Delete");
   assert.equal(pool.Properties.DeletionProtection, "INACTIVE");
+  assert.equal(only(template, "AWS::S3::Bucket").DeletionPolicy, "Delete");
 });
 
 test("the table is on demand, keyed PK and SK, with GSI1", () => {
@@ -206,7 +252,7 @@ test("staging and prod deploy only where they name their account and region", ()
   assert.throws(() => deployTarget(environments.prod, { account: "123456789012", region: "useast1" }), /region/);
 });
 
-test("the table, user pool, app client and secret keep their logical ids, wherever their constructs sit", () => {
+test("the table, user pool, app client, secret and downloads bucket keep their logical ids, wherever their constructs sit", () => {
   // A changed logical id makes CloudFormation create a new, empty resource in its place.
   for (const name of ENVIRONMENTS) {
     const resources = templates[name].toJSON().Resources as Record<string, { Type: string }>;
@@ -214,6 +260,7 @@ test("the table, user pool, app client and secret keep their logical ids, wherev
     assert.equal(resources.UserPool?.Type, "AWS::Cognito::UserPool");
     assert.equal(resources.DesktopClient?.Type, "AWS::Cognito::UserPoolClient");
     assert.equal(resources.PaymentWebhookSecret?.Type, "AWS::SecretsManager::Secret");
+    assert.equal(resources.DownloadsBucket?.Type, "AWS::S3::Bucket");
   }
 });
 

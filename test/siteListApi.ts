@@ -12,6 +12,8 @@ const on = (channel: string) => (callback: (...args: never[]) => void) => {
   listeners.set(channel, [...(listeners.get(channel) ?? []), callback as (...args: unknown[]) => void]);
 };
 const ran: string[] = [];
+/** What the update banner asked for: "install", "download". */
+const updateActions: string[] = [];
 
 const profile = {
   firstName: "Sam", middleName: "", lastName: "Sample", nameSuffix: "", dateOfBirth: "1990-01-01", email: "sam@example.com", username: "",
@@ -91,10 +93,18 @@ const api: Api = {
   onWarning: on("warning"),
   background: async () => null,
   backendStatus: async () => ({ environment: null, state: "unconfigured", detail: "this build names no backend" }),
+  getUpdate: async () => ({ state: "none" }),
+  onUpdate: on("update"),
+  installUpdate: async () => {
+    updateActions.push("install");
+    return true;
+  },
+  downloadUpdate: () => updateActions.push("download"),
 };
 
 contextBridge.exposeInMainWorld("api", api);
 contextBridge.exposeInMainWorld("testHooks", {
   emit: (channel: string, ...args: unknown[]) => listeners.get(channel)?.forEach((callback) => callback(...args)),
   ran: () => [...ran],
+  updateActions: () => [...updateActions],
 });
