@@ -297,6 +297,9 @@ async function stepGone(ctx: AdapterContext, boxes: string[], blockers: readonly
 /** followEmailedLink's message once it has opened the link. */
 export const LINK_OPENED = "Sign-up sent, and the link it emailed you is open in the panel. Finish anything it asks there.";
 
+/** A password box a site's script shows as text, holding a password the site made up (WordPress's #pass1). */
+const REVEALED_PASSWORD = 'input[data-reveal][type="text"]';
+
 /** followEmailedLink's message once the page its link opened took the password (EmailedLink.setPassword). */
 export const PASSWORD_SET = "Sign-up sent, the link it emailed you was opened, and the password set.";
 
@@ -314,7 +317,11 @@ export async function followEmailedLink(ctx: AdapterContext, setPassword?: RegEx
   ctx.log("Opening the link from your email");
   await ctx.cdp.goto(read.found);
   if (!setPassword) return LINK_OPENED;
-  await ctx.cdp.waitFor('input[type="password"]', 30_000);
+  // WordPress's set-password page shows the password it generated in its box as text (#pass1,
+  // revealed by its script): that box is hidden again, so the saved password goes in, not the site's.
+  await ctx.cdp.waitFor(`input[type="password"], ${REVEALED_PASSWORD}`, 30_000);
+  await ctx.cdp.sleep(1000);
+  await ctx.cdp.evaluate(`void document.querySelectorAll(${JSON.stringify(REVEALED_PASSWORD)}).forEach(el => { el.type = "password"; })`);
   const outcome = await fillSteps(ctx, { next: /(?!)/, submit: setPassword, signUp: true, form: 'form:has(input[type="password"])', maxSteps: 2 });
   return outcome === "submitted" ? PASSWORD_SET : LINK_OPENED;
 }
