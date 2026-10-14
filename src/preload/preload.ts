@@ -44,6 +44,7 @@ const api: Api = {
   connectGmail: () => ipcRenderer.invoke("gmail:connect"),
   cancelGmailConnect: () => ipcRenderer.send("gmail:cancel-connect"),
   disconnectGmail: () => ipcRenderer.invoke("gmail:disconnect"),
+  openGmailGuideLink: (name) => ipcRenderer.send("gmail:open-guide-link", name),
   onGmail: (callback) => {
     ipcRenderer.on("gmail:status", (_event, status: GmailStatus) => callback(status));
   },

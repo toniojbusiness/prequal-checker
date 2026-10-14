@@ -6,49 +6,65 @@ instead of handing that step to you. Without it, or when nothing arrives, the st
 before, and the hand-off says why.
 
 The app reads Gmail with your own Google Cloud OAuth client, so no one else's app ever gets access
-to your mail. Setting it up takes about ten minutes, once.
+to your mail. Setting it up takes about ten minutes, once, and needs no billing.
+
+The app walks through it too: **Set up** on the sidebar's **Gmail codes** card (or **How do I set
+this up?** once a client is saved) opens a guide, one step at a time, whose buttons open each
+Google Cloud page below in your browser. The guide's steps and wording are in
+`src/renderer/gmailGuide.ts` and its links in `src/shared/gmailClient.ts`; keep this page in step
+with them.
 
 ## 1. Create the Google Cloud project
 
-1. Open <https://console.cloud.google.com/> and sign in with the Gmail account the sign-ups use.
-2. In the project picker at the top, choose **New project**, name it (for example
-   "OneProfile") and click **Create**. Make sure the new project is selected.
+1. Open <https://console.cloud.google.com/projectcreate> and sign in with the Gmail account the
+   sign-ups use. If Google asks, agree to its terms of service.
+2. For **Project name**, type "OneProfile". Leave **Location** as it is, and click **Create**.
+3. Check that the project picker at the top of the page says OneProfile. You don't need billing or
+   a free trial; if Google offers one, close it.
 
 ## 2. Enable the Gmail API
 
-1. Go to **APIs & Services > Library** (or <https://console.cloud.google.com/apis/library>).
-2. Search for **Gmail API**, open it and click **Enable**.
+1. Open <https://console.cloud.google.com/apis/library/gmail.googleapis.com> (**APIs & Services >
+   Library**, then search for **Gmail API**).
+2. Check that the project picker says OneProfile and click **Enable**. If it says **Manage**, it's
+   on already.
 
 ## 3. Configure the consent screen, in testing mode
 
-1. Go to **APIs & Services > OAuth consent screen** (in newer consoles, **Google Auth Platform**)
-   and click **Get started** if asked.
-2. **App information:** app name "OneProfile", and your own address as the user support
-   email.
-3. **Audience:** choose **External**. Leave the publishing status as **Testing**: don't publish
-   the app.
-4. **Contact information:** your own address. Agree to the user data policy and click **Create**.
-5. Under **Audience > Test users**, click **Add users** and add your own Gmail address. Only test
-   users can sign in to an app in testing mode.
-6. Under **Data access**, click **Add or remove scopes**, tick
-   `https://www.googleapis.com/auth/gmail.readonly` ("View your email messages and settings") and
-   save. It is the only scope the app ever asks for: it can't send, change or delete mail.
+1. Open <https://console.cloud.google.com/auth/overview> (**Google Auth Platform**; in older
+   consoles, **APIs & Services > OAuth consent screen**) and click **Get started**. An overview page
+   instead means this part is done already.
+2. **App information:** app name "OneProfile", and your own address as the user support email.
+3. **Audience:** choose **External**.
+4. **Contact information:** your own address. Agree to the user data policy, then **Continue** and
+   **Create**.
+5. On <https://console.cloud.google.com/auth/audience> (**Audience**), leave the publishing status
+   as **Testing**: don't publish the app. Under **Test users**, click **Add users**, add the Gmail
+   address the sign-ups use and save. Only test users can sign in to an app in testing mode.
+6. On <https://console.cloud.google.com/auth/scopes> (**Data access**), click **Add or remove
+   scopes**, filter for `gmail.readonly`, tick `https://www.googleapis.com/auth/gmail.readonly`
+   ("View your email messages and settings"), click **Update** and then **Save**. It is the only
+   scope the app ever asks for: it can't send, change or delete mail.
 
 ## 4. Create the Desktop OAuth client
 
-1. Go to **APIs & Services > Credentials** (or **Google Auth Platform > Clients**) and choose
-   **Create credentials > OAuth client ID** (or **Create client**).
+1. Open <https://console.cloud.google.com/auth/clients/create> (**Google Auth Platform > Clients >
+   Create client**, or **APIs & Services > Credentials > Create credentials > OAuth client ID**).
 2. **Application type:** **Desktop app**. Name it "OneProfile" and click **Create**.
-3. Copy the **Client ID** (it ends in `.apps.googleusercontent.com`) and the **Client secret**
-   (it starts with `GOCSPX-`). The secret can be shown again from the client's page.
+3. Keep the box that shows the **Client ID** (it ends in `.apps.googleusercontent.com`) and the
+   **Client secret** (it starts with `GOCSPX-`) open for the next step. Closed it? Open the client
+   on <https://console.cloud.google.com/auth/clients>; if its secret is hidden, **Add secret** makes
+   a new one.
 
 ## 5. Connect Gmail in the app
 
-1. In the sidebar's **Gmail codes** card, click **Set up**, paste the client ID and the client
-   secret, and click **Save**.
-2. Click **Connect**. Google's sign-in opens in your browser. Choose your Gmail account.
-3. Google warns that it "hasn't verified this app": that is your own app in testing mode. Click
-   **Continue**, allow **View your email messages and settings**, and continue.
+1. Paste the client ID and the client secret, each copied with the copy button next to it, and
+   click **Save**. The app explains a pasted mistake (the secret in the ID's box, a cut-off ID)
+   before anything is saved.
+2. Click **Connect**. Google's sign-in opens in your browser. Choose the account you added as a
+   test user.
+3. Google warns that it "hasn't verified this app": that is expected, it is your own app in testing
+   mode. Click **Continue**, allow **View your email messages and settings**, and continue.
 4. The browser says you can close the tab, and the card folds to one row: your address and
    **Connected**. **Manage** opens it again, for **Edit client** and **Disconnect**.
 
@@ -58,6 +74,21 @@ connecting again is one click. You can also remove the access at
 
 An app in testing mode gets sign-ins that last 7 days. Once one has expired, the card shows
 **Not connected** again (a run that needed it says so in its hand-off): click **Connect** again.
+
+## Troubleshooting
+
+- **"Access blocked", or the app "has not completed the Google verification process":** the
+  account signed in isn't a test user. Add it under **Audience > Test users**, or sign in with the
+  account you added.
+- **The wrong account was connected:** **Manage**, **Disconnect**, then **Connect** again and
+  choose "Use another account".
+- **"Gmail access wasn't allowed", or reading mail isn't offered:** allow "View your email messages
+  and settings". If it isn't offered, add the `gmail.readonly` scope under **Data access**.
+- **"invalid_client", or the client wasn't found:** the ID or secret wasn't copied whole; paste
+  both again.
+- **Codes don't arrive:** the app looks in Spam too. Check that the site's email reached this
+  Gmail account, and that the profile uses this address.
+- **It worked, then stopped about a week later:** the 7-day testing-mode limit. Click **Connect**.
 
 ## What the app reads, and keeps
 

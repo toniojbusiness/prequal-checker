@@ -328,7 +328,7 @@ test("each profile has its own values and Site questions; a copy takes the value
 test("each profile connects its own Gmail; one added later gets the client, not the connection", async () => {
   const root = newRoot();
   openProfiles(root, vault);
-  await saveGmailClient("123-abc.apps.googleusercontent.com", "secret");
+  await saveGmailClient("123-abc.apps.googleusercontent.com", "GOCSPX-sample-secret-for-tests");
   // Connected, as a finished sign-in leaves it.
   writeFileSync(path.join(profileDir(), "gmail.bin"), vault.encrypt(JSON.stringify({ clientId: "123-abc.apps.googleusercontent.com", clientSecret: "secret", refreshToken: "token", account: "ann@example.com" })));
   const ann = profileId();

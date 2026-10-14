@@ -4,6 +4,7 @@ import { existsSync, readFileSync, renameSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
+import { cleanPasted, clientIdProblem, clientSecretProblem, gmailGuideUrl } from "../../shared/gmailClient";
 import type { GmailStatus } from "../../shared/types";
 import { isAllowedUrl } from "../adapters";
 import type { Adapter, EmailReader } from "../adapters/types";
@@ -110,11 +111,13 @@ export async function gmailStatus(): Promise<GmailStatus> {
 
 /** Saves the user's OAuth client. A different client than the connected one disconnects first. */
 export async function saveGmailClient(clientId: string, clientSecret: string): Promise<GmailStatus> {
-  const id = clientId.trim();
-  const secret = clientSecret.trim();
-  if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(id)) throw new Error("The client ID ends in .apps.googleusercontent.com; copy it from the Google Cloud console");
+  const id = cleanPasted(clientId);
+  const secret = cleanPasted(clientSecret);
+  const idProblem = clientIdProblem(id);
+  if (idProblem) throw new Error(idProblem);
   const stored = await load();
-  if (!secret && stored?.clientId !== id) throw new Error("Paste the client secret too");
+  const secretProblem = clientSecretProblem(secret, stored?.clientId === id);
+  if (secretProblem) throw new Error(secretProblem);
   if (stored?.refreshToken && stored.clientId !== id) await disconnectGmail();
   const kept = stored?.clientId === id ? stored : null;
   await save({ ...kept, clientId: id, clientSecret: secret || kept?.clientSecret || "" });
@@ -423,5 +426,11 @@ export function registerGmailIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMa
   ipcMain.handle("gmail:disconnect", (event) => {
     fromSidebar(event);
     return disconnectGmail();
+  });
+  // The setup guide's Google pages, by name: no other address opens from the sidebar.
+  ipcMain.on("gmail:open-guide-link", (event, name: unknown) => {
+    fromSidebar(event);
+    const url = gmailGuideUrl(name);
+    if (url) void shell.openExternal(url);
   });
 }
