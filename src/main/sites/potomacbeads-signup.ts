@@ -1,4 +1,4 @@
-import { fillSteps } from "../adapters/stepFiller";
+import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
 /**
@@ -16,7 +16,8 @@ export default {
   category: "retail-hobbies",
   async fill(ctx) {
     const form = 'form:has(input[name="passwordConfirm"])';
-    await ctx.cdp.waitFor(`${form} input[name="passwordConfirm"]`, 30_000);
+    await clickButton(ctx.cdp, /^sign up\.$/i, 30_000);
+    await ctx.cdp.waitFor(`${form} input[name="passwordConfirm"]`, 15_000);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^(register|create( (an |my )?account)?|sign up)$/i, signUp: true, form, maxSteps: 2 });
   },
