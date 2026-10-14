@@ -2,8 +2,8 @@ import { fillSteps } from "../../adapters/stepFiller";
 import type { Category } from "../../../shared/categories";
 import type { SignupAdapter } from "../../adapters/types";
 
-/** BV Commerce's new-user block, inside the page's one ASP.NET form beside the sign-in block. */
-const BLOCK = "#ctl00_MainContentHolder_NewUserControl1_pnlMain";
+/** BV Commerce's new-user block with its button (which some themes put outside the fields' panel), inside the page's one ASP.NET form beside the sign-in block. */
+const BLOCK = "#ctl00_MainContentHolder_pnlNewUser";
 
 /** Its create button: a "Create" submit on some themes, a "Create New" image without text on others. */
 const BUTTON = "#ctl00_MainContentHolder_NewUserControl1_btnSaveChanges";
