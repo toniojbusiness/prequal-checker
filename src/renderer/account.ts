@@ -1,6 +1,6 @@
 import { PASSWORD_POLICY, passwordProblem } from "../shared/password";
-import { planLine } from "../shared/plan";
-import type { AccountDocument, Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView } from "../shared/types";
+import { countdown, type PlanStatus, planStatus } from "../shared/plan";
+import type { AccountDocument, Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, UpgradeAction, UpgradeView } from "../shared/types";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
@@ -12,13 +12,22 @@ type Form = "none" | "sign-in" | "sign-up" | "forgot";
  * Sign in and Create account, and their forms: the sign-up's with the password policy and the
  * required terms checkbox, whose documents open in the browser; then the steps Cognito asks for
  * (the emailed code, a new password, an authenticator code). Signed in, it folds to the account's
- * email, a line with its plan and state ("Pro trial - 23 h left"), this computer among the account's
- * ("This computer · 1 of 2 computers", Manage), and the backend's status line, with Sign out. It
- * opens for what this computer needs: the code emailed to add it, or, with the plan's computers all
- * in use, the list to remove one from (removing asks first, saying what it does). Nothing in the app
- * waits on it yet. Passwords and codes go to the main process as they are submitted, and are never
- * kept here.
+ * email, its status (the trial with its time left, counted down, or "Pro plan · renews Nov 13"),
+ * this computer among the account's ("This computer · 1 of 2 computers", Manage), and the backend's
+ * status line, with Sign out. It opens for what the account or this computer needs: a payment that
+ * failed, a trial or plan that ended, an account turned off (each with what it means, and the one
+ * button that helps); the code emailed to add this computer, or, with the plan's computers all in
+ * use, the list to remove one from (removing asks first, saying what it does).
+ *
+ * All of it only explains what the backend answered (GET /me, and the refusals it pushes): the
+ * backend decides what the account may do, and nothing here gates or unlocks anything. Asked again
+ * at each start and sign-in, after a refused request, when the trial or the payment's grace runs
+ * out, as the window comes back, and every 15 minutes. Passwords and codes go to the main process
+ * as they are submitted, and are never kept here.
  */
+/** A status's colour, as the card's pill shows it. */
+const PILL: Record<PlanStatus["tone"], string> = { info: "running", ok: "submitted", warn: "needs-user", danger: "failed" };
+
 export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string): { refresh(): Promise<void> } {
   const pill = card.querySelector<HTMLElement>("#account-state")!;
   const body = card.querySelector<HTMLElement>("#account-body")!;
@@ -33,8 +42,12 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   let plan: PlanView | null = null;
   let planFor: string | null = null;
   let planAsk = 0;
-  /** The trial end the backend was asked about again, once it passed. */
+  let planAskedAt = 0;
+  /** The end (a trial's, a grace's) the backend was asked about again, once it passed. */
   let endAsked: number | null = null;
+  /** Whether the Upgrade, Subscribe and Fix payment buttons can do anything yet, and what one said when pressed. */
+  let upgrade: UpgradeView | null = null;
+  let upgradeSaid: string | null = null;
   /** This computer among the account's, for the account it was asked for; asks numbered as the plan's are. */
   let devices: DevicesView | null = null;
   let devicesFor: string | null = null;
@@ -242,20 +255,60 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     return el;
   }
 
-  /** Asks the backend for the plan, for the card's line. */
+  /** Asks the backend for the plan, for the card's status. */
   function askPlan(): void {
     const ask = ++planAsk;
-    void api.getPlan().then((next) => {
-      if (ask !== planAsk) return;
-      plan = next;
-      if (view?.email) render();
-    });
+    planAskedAt = Date.now();
+    void api.getPlan().then((next) => showPlan(next, ask));
   }
 
-  /** The account's plan and state, in a line: null until the backend says, or while the terms are to accept. */
-  function planElement(): HTMLElement | null {
-    const line = plan && planLine(plan);
-    return line ? h("p", { className: `account-plan${line.allowed ? "" : " refused"}`, textContent: line.text }) : null;
+  /** The plan as the backend said it; offline ("unknown" for an account it said something of), what it said last stands. */
+  function showPlan(next: PlanView, ask = ++planAsk): void {
+    if (ask !== planAsk) return;
+    if (next.state !== "unknown" || !plan) plan = next;
+    if (view?.email) render();
+  }
+
+  /** The account's status: null until the backend says, or while the terms are to accept. */
+  function accountStatus(): PlanStatus | null {
+    return plan && planStatus(plan);
+  }
+
+  /** The panel's parts: a title with the time left, what it means, and what to do. */
+  function panel(tone: PlanStatus["tone"], title: string, until: number | null, ...rest: HTMLElement[]): HTMLElement {
+    const left = until === null ? [] : [h("span", { className: "status-left", textContent: countdown(until) })];
+    if (left[0]) left[0].dataset.until = String(until);
+    return h("div", { className: `status ${tone}` }, h("div", { className: "status-head" }, h("p", { className: "status-title", textContent: title }), ...left), ...rest);
+  }
+  const panelText = (text: string) => h("p", { className: "status-text", textContent: text });
+
+  /** The account's status: a line in the folded card for a paid plan, or a panel saying what it means and what to do. */
+  function statusElement(screen: PlanStatus): HTMLElement {
+    if (screen.line) return h("p", { className: "account-plan", textContent: `${screen.title} · ${screen.text}` });
+    return panel(screen.tone, screen.title, screen.until, panelText(screen.text), ...(screen.action ? [h("div", { className: "account-actions" }, upgradeButton(screen.action.kind, screen.action.label))] : []));
+  }
+
+  /**
+   * An Upgrade, Subscribe, Resubscribe or Fix payment button, which all lead to the main process's
+   * UpgradeService; until subscriptions open, what it says in its place ("Subscriptions open soon").
+   */
+  function upgradeButton(action: UpgradeAction, label: string): HTMLElement {
+    if (!upgrade?.open) return h("span", { className: "status-soon", textContent: upgrade?.message ?? "Subscriptions open soon" });
+    const b = button("primary", label, () => {
+      b.disabled = true;
+      api.startUpgrade(action).then(
+        (next) => {
+          upgrade = next;
+          upgradeSaid = next.message;
+          render();
+        },
+        (err) => {
+          upgradeSaid = cleanError(err);
+          render();
+        },
+      );
+    });
+    return b;
   }
 
   /** Asks the main process for this computer among the account's, registering it with the backend if it isn't yet. */
@@ -399,14 +452,35 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     return el;
   }
 
+  /**
+   * Unusual use set the account aside for review: this computer is verified again with a code
+   * emailed to the account, which Email me a code asks for (the code's form then shows).
+   */
+  function reviewPanel(): HTMLElement {
+    const problem = h("div", { className: "form-error", role: "alert", hidden: !devices?.problem, textContent: devices?.problem ?? "" });
+    const send = h("button", { className: "primary", type: "button", textContent: "Email me a code" });
+    send.addEventListener("click", () => {
+      send.disabled = true;
+      api.resendDeviceCode().then(showDevices, (err) => {
+        send.disabled = false;
+        problem.hidden = false;
+        problem.textContent = cleanError(err);
+      });
+    });
+    return panel("warn", "Verify this computer again", null, panelText("We noticed unusual use of your account. To keep it safe, this computer needs a code we email you before it's used again."), problem, h("div", { className: "account-actions" }, send));
+  }
+
   /** What this computer needs of the card, for a signed-in account: its code, or a computer removed for it; or the line and, managing, the list. */
   function deviceParts(): HTMLElement[] {
     if (!devices) return [];
     if (devices.state === "code") return [deviceCodeForm()];
+    if (devices.state === "review") return [reviewPanel()];
     if (devices.state === "limit") {
       const max = devices.limits?.maxDevices;
       const words = max === undefined ? "All the computers your plan allows are in use." : `Your ${planName()} allows ${computers(max)}, and ${max === 1 ? "it's" : "they're"} in use.`;
-      return [h("p", { className: "account-subhead", textContent: "Add this computer" }), note(`${words} To use OneProfile on this one, remove one of them.`), ...deviceList()];
+      // Starter's 1 computer: Pro has 2.
+      const more = plan?.plan === "starter" ? [h("div", { className: "account-actions" }, upgradeButton("upgrade", "Upgrade to Pro"))] : [];
+      return [panel("warn", "Computer limit reached", null, panelText(`${words} To use OneProfile on this one, remove ${max === 1 ? "it" : "one of them"} below.${more.length ? " Or upgrade to Pro for 2 computers." : ""}`), ...more), ...deviceList()];
     }
     const line = devicesLine();
     return [...(line ? [line] : []), ...(managing ? deviceList() : [])];
@@ -441,6 +515,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
 
   function renderPill(): void {
     if (!view) return;
+    const screen = view.email && view.terms !== "required" ? accountStatus() : null;
     const [text, kind] = view.email
       ? view.terms === "required"
         ? ["Terms to accept", "needs-user"]
@@ -448,7 +523,11 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
           ? ["Code needed", "needs-user"]
           : devices?.state === "limit"
             ? ["Computer limit", "needs-user"]
-            : ["Signed in", "submitted"]
+            : devices?.state === "review"
+              ? ["Verify again", "needs-user"]
+              : screen
+                ? [screen.pill, PILL[screen.tone]]
+                : ["Signed in", "submitted"]
       : view.step?.kind === "confirm-sign-up"
         ? ["Confirm email", "needs-user"]
         : view.step
@@ -465,9 +544,11 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     const signedIn = !!view.email;
     signOut.hidden = !signedIn;
     const notice = view.notice ? [h("p", { className: "account-notice", role: "status", textContent: view.notice })] : [];
-    // Open for what this computer needs: its code, or a computer to remove; and while managing them.
-    const needsDevice = signedIn && (devices?.state === "code" || devices?.state === "limit" || managing);
-    const folded = signedIn && view.terms !== "required" && !needsDevice;
+    // Open for what the account or this computer needs: a plan to act on, its code, a computer to remove; and while managing them.
+    const needsDevice = signedIn && (devices?.state === "code" || devices?.state === "limit" || devices?.state === "review" || managing);
+    const screen = signedIn && view.terms !== "required" ? accountStatus() : null;
+    const needsPlan = !!screen && !screen.line && screen.kind !== "trial";
+    const folded = signedIn && view.terms !== "required" && !needsDevice && !needsPlan;
     card.classList.toggle("folded", folded);
     if (signedIn) {
       // Asked again for each account, and once its terms are accepted, which starts a new account's trial.
@@ -476,6 +557,10 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         if (planFor?.split("|")[0] !== view.email) plan = null;
         planFor = asking;
         if (view.terms !== "required") askPlan();
+        if (!upgrade) void api.getUpgrade().then((next) => {
+          upgrade = next;
+          if (view?.email) render();
+        });
       }
       // This computer is registered once the terms are accepted (every device route needs them), for each account.
       if (view.terms === "accepted" && devicesFor !== view.email) {
@@ -484,11 +569,11 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         claim = null;
         askDevices();
       }
-      const line = planElement();
       const claimed = claimLine();
       body.replaceChildren(
         h("p", { className: "account-email", textContent: view.email ?? "", title: view.email ?? "" }),
-        ...(line ? [line] : []),
+        ...(screen ? [statusElement(screen)] : []),
+        ...(upgradeSaid ? [h("p", { className: "account-line", role: "status", textContent: upgradeSaid })] : []),
         ...(view.terms === "accepted" ? deviceParts() : []),
         ...(claimed ? [claimed] : []),
         statusLine(),
@@ -509,6 +594,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     statusFor = null;
     planFor = null;
     plan = null;
+    upgradeSaid = null;
     devicesFor = null;
     devices = null;
     managing = false;
@@ -566,11 +652,8 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     void act(() => api.signOut(), () => (form = "none")).finally(() => (signOut.disabled = false));
   });
   api.onAuth(show);
-  api.onPlan((next) => {
-    planAsk++;
-    plan = next;
-    if (view?.email) render();
-  });
+  // The plan as the backend said it after a request was refused (403 account_expired, say).
+  api.onPlan((next) => showPlan(next));
   api.onDevices((next) => {
     // Another account's, or none: signed out, the card is shown anew from the account's view.
     if (view?.email && devicesFor === view.email) showDevices(next);
@@ -578,6 +661,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   // Asked again as the window comes back, at most every 5 minutes (or at once after a failed ask):
   // a computer removed from the account meanwhile is signed out then, not at the next restart.
   window.addEventListener("focus", () => {
+    if (view?.email && view.terms !== "required" && Date.now() - planAskedAt > 5 * 60_000) askPlan();
     if (!view?.email || view.terms !== "accepted" || devicesFor !== view.email) return;
     if (devices?.state === "code" || devices?.state === "limit") return;
     if (devices?.state === "unknown" || Date.now() - devicesAskedAt > 5 * 60_000) askDevices();
@@ -586,17 +670,18 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     claim = next;
     if (view?.email) render();
   });
-  // The trial's time left, kept current; once it is up, the backend is asked again for what it is now.
+  // The time left (the trial's, the payment's grace) counted down; once it is up, or every 15
+  // minutes, the backend is asked again what the account is now.
   setInterval(() => {
-    if (!view?.email || plan?.state !== "TRIAL") return;
-    if (plan.trialEndsAt !== null && plan.trialEndsAt <= Date.now() && endAsked !== plan.trialEndsAt) {
-      endAsked = plan.trialEndsAt;
+    if (!view?.email || view.terms === "required") return;
+    const now = Date.now();
+    for (const left of body.querySelectorAll<HTMLElement>("[data-until]")) left.textContent = countdown(Number(left.dataset.until), now);
+    const end = plan?.state === "TRIAL" ? plan.trialEndsAt : plan?.state === "PAST_DUE" && plan.graceEndsAt ? Date.parse(plan.graceEndsAt) : plan?.state === "CANCELLED" && plan.periodEnd ? Date.parse(plan.periodEnd) : null;
+    if (end !== null && end <= now && endAsked !== end) {
+      endAsked = end;
       askPlan();
-    }
-    const line = planLine(plan);
-    const shown = body.querySelector(".account-plan");
-    if (line && shown) shown.textContent = line.text;
-  }, 60_000);
+    } else if (now - planAskedAt > 15 * 60_000) askPlan();
+  }, 1000);
   const refresh = async () => {
     try {
       show(await api.getAuth());

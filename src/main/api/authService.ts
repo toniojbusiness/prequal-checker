@@ -324,6 +324,16 @@ export class AuthService {
     if (session) this.endSession(session.refreshToken, REMOVED_NOTICE);
   }
 
+  /**
+   * A request was refused for the terms (403 terms_required): newer ones came out since they were
+   * asked. They are asked again, and the card asks for them once the backend says.
+   */
+  termsRefused(): void {
+    if (!this.read().session) return;
+    this.terms = null;
+    this.current();
+  }
+
   /** Ends the step under way. */
   cancel(): AuthView {
     this.flow = null;

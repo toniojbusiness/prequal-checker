@@ -14,6 +14,7 @@ import { AuthService } from "../src/main/api/authService";
 import { Backend } from "../src/main/api/backend";
 import type { BackendConfig } from "../src/main/api/config";
 import { DeviceService, UNKNOWN_DEVICES } from "../src/main/api/deviceService";
+import { SubscriptionService } from "../src/main/api/subscriptionService";
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: string) => void;
 let answers: Handler[] = [];
@@ -116,6 +117,8 @@ test("each answer of the registration, for the card: active, the plan's limit, n
     answers = [json(403, { error })];
     assert.equal((await devices().current()).state, "unavailable", error);
   }
+  answers = [json(403, { error: "review_required" })];
+  assert.equal((await devices().current()).state, "review", "unusual use: verified again with an emailed code");
   answers = [json(503, { message: "Service Unavailable" })];
   const offline = await devices().current();
   assert.equal(offline.state, "unknown");
@@ -214,4 +217,43 @@ test("an answer saying this computer was removed signs it out here, whichever se
   answers = [json(403, { error: "device_pending" })];
   await assert.rejects(backend.profiles.claim("f".repeat(43)));
   assert.equal(auth.removed, 2);
+  await backend.device.current();
+});
+
+test("a request refused for the account asks the backend again what it is, for the card; the device routes' own refusals are theirs", async () => {
+  const backend = new Backend({ userData: userData(), vault, appVersion: "1.4.0", config: configured(), machineKey: async () => null, computerName: async () => "Mac" });
+  let termsAsked = 0;
+  const auth = new (class extends SignedIn {
+    override termsRefused(): void {
+      termsAsked++;
+    }
+  })();
+  Object.defineProperty(backend, "auth", { value: auth });
+  Object.defineProperty(backend, "subscription", { value: new SubscriptionService(backend.api, auth) });
+  const told: string[] = [];
+  backend.subscription.onChange((view) => told.push(`${view.state} ${view.reason}`));
+  const route = (req: IncomingMessage, res: ServerResponse, refusal: string) =>
+    req.url === "/me"
+      ? json(200, { userId: "u", account: { state: "EXPIRED", plan: "pro", access: { allowed: false, reason: "trial_ended" }, trial: null, subscription: null } })(req, res, "")
+      : req.url === "/devices/register"
+        ? json(403, { error: "review_required" })(req, res, "")
+        : json(403, { error: refusal })(req, res, "");
+  answers = [(req, res) => route(req, res, "account_expired")];
+  await assert.rejects(backend.profiles.claim("f".repeat(43)));
+  await backend.subscription.refresh();
+  assert.deepEqual(told, ["EXPIRED trial_ended"]);
+  assert.deepEqual(seen.map((r) => `${r.method} ${r.url}`), ["POST /profiles/claim", "GET /me"]);
+
+  seen = [];
+  answers = [(req, res) => route(req, res, "terms_required")];
+  await assert.rejects(backend.profiles.claim("f".repeat(43)));
+  await backend.subscription.refresh();
+  assert.equal(termsAsked, 1, "the terms are asked for again");
+
+  // Unusual use: this computer is registered again, which the backend answers with the review.
+  seen = [];
+  answers = [(req, res) => route(req, res, "review_required")];
+  await assert.rejects(backend.profiles.claim("f".repeat(43)));
+  assert.equal((await backend.device.current()).state, "review");
+  assert.deepEqual(seen.map((r) => `${r.method} ${r.url}`), ["POST /profiles/claim", "POST /devices/register"], "the registration's own refusal asks nothing more");
 });

@@ -11,6 +11,7 @@ import { SessionService } from "./sessionService";
 import { SitesService } from "./sitesService";
 import { StatusService } from "./statusService";
 import { SubscriptionService } from "./subscriptionService";
+import { UpgradeService } from "./upgradeService";
 
 export interface BackendOptions {
   /** Where the installation id and the sign-in are kept: the app's real userData, which command-line, --isolated and spool runs share. */
@@ -36,7 +37,10 @@ export interface BackendOptions {
  * nothing it does yet depends on one.
  *
  * Any answer that says this computer was removed from the account (403 device_removed, or GET /me's
- * device REMOVED) signs it out here, whichever service asked.
+ * device REMOVED) signs it out here, whichever service asked. Any other refusal of the account
+ * (its terms, its state, this computer waiting on a code or set aside for review) asks the backend
+ * again what the account is, so the Account card says it: the card only explains the backend's
+ * answers, and never decides or unlocks anything itself.
  */
 export class Backend {
   readonly config: BackendConfig;
@@ -49,6 +53,7 @@ export class Backend {
   readonly sites: SitesService;
   readonly profiles: ProfileService;
   readonly status: StatusService;
+  readonly upgrade: UpgradeService;
 
   constructor(options: BackendOptions) {
     this.config = options.config ?? builtBackend();
@@ -64,6 +69,7 @@ export class Backend {
             userAgent,
             observe: ({ path, code, body }) => {
               if (code === "device_removed" || (path === "/me" && (body as Me | undefined)?.device?.status === "REMOVED")) this.auth.removedHere();
+              else if (code) this.refused(path, code);
             },
             ...(options.fetch ? { fetch: options.fetch } : {}),
           })
@@ -78,5 +84,16 @@ export class Backend {
     this.sites = new SitesService(this.api);
     this.profiles = new ProfileService(this.api, () => this.auth.signedIn());
     this.status = new StatusService(this.config, this.api);
+    this.upgrade = new UpgradeService();
+  }
+
+  /**
+   * A request refused for the account (docs/api-contract.md, "Account checks"): what the account
+   * is now is asked again, for the card. The device routes' own refusals are DeviceService's to show.
+   */
+  private refused(path: string, code: string): void {
+    if (code === "terms_required") this.auth.termsRefused();
+    if (code === "terms_required" || code === "account_disabled" || code === "account_expired") void this.subscription.refresh();
+    if ((code === "review_required" || code === "device_pending" || code === "device_unregistered") && !path.startsWith("/devices")) void this.device.current();
   }
 }

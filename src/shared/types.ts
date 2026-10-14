@@ -683,8 +683,27 @@ export interface PlanView {
   reason: string | null;
   /** When the trial ends, on this computer's clock: the time of the answer and the seconds it said were left. */
   trialEndsAt: number | null;
-  /** When a cancelled subscription's paid period ends. */
+  /** When the trial ends or ended, as the backend said it (ISO 8601): for saying when an ended trial ended. */
+  trialEnd: string | null;
+  /** When the subscription's paid period ends (ISO 8601): its renewal, or a cancelled one's end. */
   periodEnd: string | null;
+  /** Whether the subscription ends at its period's end rather than renewing. */
+  cancelAtPeriodEnd: boolean;
+  /** A past-due subscription's end of grace (ISO 8601): 3 days from the first failed payment. */
+  graceEndsAt: string | null;
+}
+
+/**
+ * What an Upgrade, Subscribe, Resubscribe or Fix payment button asks for (src/main/api/upgradeService.ts):
+ * a plan bought, Pro in place of the trial or Starter, a cancelled subscription kept, or the card changed.
+ */
+export type UpgradeAction = "subscribe" | "upgrade" | "resubscribe" | "fix-payment";
+
+/** Whether those buttons can do anything yet: until subscriptions open, they show `message` in their place. */
+export interface UpgradeView {
+  open: boolean;
+  /** What is shown in their place, or what happened: "Subscriptions open soon". */
+  message: string | null;
 }
 
 /**
@@ -696,10 +715,11 @@ export interface DevicesView {
    * "unknown": not asked yet, signed out, or the backend didn't answer (`problem` says so);
    * "active": this computer is one of the account's devices; "code": it waits on the code emailed
    * to the account; "limit": the plan's computers are all in use, so it can't be added until one is
-   * removed; "unavailable": the account can't add a computer now (its terms, or its plan's state,
-   * which the plan's line says).
+   * removed; "review": unusual use set the account aside, so this computer must be verified again
+   * with an emailed code; "unavailable": the account can't add a computer now (its terms, or its
+   * plan's state, which the card says).
    */
-  state: "unknown" | "active" | "code" | "limit" | "unavailable";
+  state: "unknown" | "active" | "code" | "limit" | "review" | "unavailable";
   /** Where the code was emailed, masked (s•••@example.com), while one is awaited. */
   sentTo: string | null;
   /** The account's computers in use or waiting on a code, this one marked; empty until listed. */
@@ -852,8 +872,12 @@ export interface Api {
   getAuth(): Promise<AuthView>;
   /** The signed-in account's plan and state, asked of the backend now ("unknown" signed out or offline). */
   getPlan(): Promise<PlanView>;
-  /** Told of a plan the main process learned of without being asked. */
+  /** Told of a plan the main process learned of without being asked: asked again after a request was refused. */
   onPlan(callback: (view: PlanView) => void): void;
+  /** Whether the Upgrade, Subscribe and Fix payment buttons can do anything yet. */
+  getUpgrade(): Promise<UpgradeView>;
+  /** What such a button asks for: opens it in the browser, once subscriptions open. */
+  startUpgrade(action: UpgradeAction): Promise<UpgradeView>;
   /** Makes an account, `agreed` being the terms checkbox (it must be ticked); Cognito emails its code. */
   signUp(email: string, password: string, agreed: boolean): Promise<AuthView>;
   /** Confirms the new account's email with its code: then it signs in. */
