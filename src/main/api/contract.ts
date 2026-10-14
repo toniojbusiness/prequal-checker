@@ -79,6 +79,8 @@ export type ErrorCode =
   | "tester_is_owner"
   | "signature_invalid"
   | "catalog_unavailable"
+  | "billing_exempt"
+  | "no_billing_account"
   | "internal_error";
 
 /** GET /health. */
@@ -203,6 +205,21 @@ export interface SiteCatalog {
 export interface SitesAccess {
   authorizedAt: string;
   offlineUntil: string;
+}
+
+/** POST /billing/checkout. */
+export interface CheckoutRequest {
+  plan: Plan;
+}
+
+/**
+ * POST /billing/checkout's and POST /billing/portal's answer: Stripe's page to open in the browser,
+ * Checkout to subscribe, or the customer portal (`opens`, for the checkout: an account with a
+ * subscription on is sent to the portal, never sold a second one).
+ */
+export interface BillingLink {
+  url: string;
+  opens?: "checkout" | "portal";
 }
 
 /** POST /profiles/claim: `max` null for no limit (the owner's account). */

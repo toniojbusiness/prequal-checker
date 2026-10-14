@@ -773,6 +773,19 @@ fieldset.field legend {
   font-size: 13px;
 }
 
+/* A paid plan's line, with Manage (Stripe's billing page) at its end. */
+.account-plan-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.account-plan-row .link {
+  flex: none;
+  font-size: 13px;
+}
+
 .account-plan.refused {
   color: var(--warn-text);
 }
@@ -839,6 +852,8 @@ fieldset.field legend {
 }
 
 .status .account-actions {
+  flex-wrap: wrap;
+  row-gap: 8px;
   margin-top: 2px;
 }
 

@@ -733,15 +733,16 @@ export interface PlanView {
 }
 
 /**
- * What an Upgrade, Subscribe, Resubscribe or Fix payment button asks for (src/main/api/upgradeService.ts):
- * a plan bought, Pro in place of the trial or Starter, a cancelled subscription kept, or the card changed.
+ * What a Subscribe, Upgrade, Resubscribe, Fix payment or Manage button asks for
+ * (src/main/api/upgradeService.ts): a plan bought (Stripe Checkout), Pro in place of Starter, a
+ * cancelled subscription kept, the card changed, or the subscription managed (Stripe's customer portal).
  */
-export type UpgradeAction = "subscribe" | "upgrade" | "resubscribe" | "fix-payment";
+export type UpgradeAction = "subscribe" | "upgrade" | "resubscribe" | "fix-payment" | "manage";
 
-/** Whether those buttons can do anything yet: until subscriptions open, they show `message` in their place. */
+/** Whether those buttons can do anything: in a build with no backend they show `message` in their place. */
 export interface UpgradeView {
   open: boolean;
-  /** What is shown in their place, or what happened: "Subscriptions open soon". */
+  /** What is shown in their place, or what happened when one was pressed ("Stripe Checkout opened in your browser..."). */
   message: string | null;
 }
 
@@ -943,10 +944,10 @@ export interface Api {
   getPlan(): Promise<PlanView>;
   /** Told of a plan the main process learned of without being asked: asked again after a request was refused. */
   onPlan(callback: (view: PlanView) => void): void;
-  /** Whether the Upgrade, Subscribe and Fix payment buttons can do anything yet. */
+  /** Whether the Subscribe, Upgrade, Fix payment and Manage buttons can do anything. */
   getUpgrade(): Promise<UpgradeView>;
-  /** What such a button asks for: opens it in the browser, once subscriptions open. */
-  startUpgrade(action: UpgradeAction): Promise<UpgradeView>;
+  /** What such a button asks for, for `plan` where it buys one: Stripe's page, opened in the browser. */
+  startUpgrade(action: UpgradeAction, plan?: "starter" | "pro"): Promise<UpgradeView>;
   /** Makes an account, `agreed` being the terms checkbox (it must be ticked); Cognito emails its code. */
   signUp(email: string, password: string, agreed: boolean): Promise<AuthView>;
   /** Confirms the new account's email with its code: then it signs in. */

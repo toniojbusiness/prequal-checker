@@ -5,7 +5,8 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { signedIn } from "./events.ts";
+import Stripe from "stripe";
+import { event, signedIn } from "./events.ts";
 
 // The handlers as Lambda runs them: build.mjs's bundles, the AWS SDK in them, against a stand-in
 // for DynamoDB on a loopback port. The source-level tests can't catch a bundle that fails as it runs.
@@ -18,12 +19,15 @@ let accepted = "2025-01";
 let more: Record<string, unknown>[] = [];
 const INSTALLATION = "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b";
 const DEVICE_KEY = "us-east-1_aaaaaaaa-0000-4000-8000-000000000001";
+const WEBHOOK_SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:PaymentWebhookSecret";
+const WEBHOOK_SECRET = "whsec_bundle_test_0123456789abcdef";
 /** What the stand-in answers each call: the account's partition, no PLAN# item yet, the fingerprint secret, the user pool's user, and an empty success for a write. */
 const answers: Record<string, unknown> = {
   "DynamoDB_20120810.Query": () => ({ Items: [{ PK: { S: "USER#user-123" }, SK: { S: "ACCOUNT" }, termsVersion: { S: accepted }, version: { N: "1" } }, ...more], Count: 1 + more.length }),
   "DynamoDB_20120810.GetItem": () => ({ Item: { PK: { S: "USER#user-123" }, SK: { S: "ACCOUNT" }, termsVersion: { S: accepted } } }),
   "DynamoDB_20120810.UpdateItem": () => ({ Attributes: { profileSalt: { S: "salt-of-the-stand-in" } } }),
-  "secretsmanager.GetSecretValue": () => ({ ARN: "arn:aws:secretsmanager:us-east-1:000000000000:secret:fp", Name: "fp", SecretString: "f".repeat(64) }),
+  "secretsmanager.GetSecretValue": (asked: { SecretId?: string }) =>
+    asked.SecretId === WEBHOOK_SECRET_ARN ? { ARN: WEBHOOK_SECRET_ARN, Name: "webhook", SecretString: WEBHOOK_SECRET } : { ARN: "arn:aws:secretsmanager:us-east-1:000000000000:secret:fp", Name: "fp", SecretString: "f".repeat(64) },
   "AWSCognitoIdentityProviderService.AdminGetUser": () => ({ Username: "user-123", UserStatus: "CONFIRMED", UserAttributes: [{ Name: "email", Value: "sam@example.com" }, { Name: "email_verified", Value: "true" }] }),
   "AWSCognitoIdentityProviderService.AdminCreateUser": () => ({ User: { Username: "7e57e700-0000-4000-8000-000000000001", UserStatus: "FORCE_CHANGE_PASSWORD", Attributes: [{ Name: "sub", Value: "7e57e700-0000-4000-8000-000000000001" }] } }),
   "SESv2.SendEmail": () => ({ MessageId: "m-1" }),
@@ -50,7 +54,7 @@ const server = createServer((req, res) => {
     res.writeHead(200, { "content-type": type });
     // GetItem of a PLAN# item: there is none yet, so the bundle seeds it.
     const plan = target.endsWith("GetItem") && JSON.stringify(parsed.Key).includes("PLAN#");
-    res.end(JSON.stringify(plan ? {} : ((answers[target] as (() => unknown) | undefined)?.() ?? {})));
+    res.end(JSON.stringify(plan ? {} : ((answers[target] as ((asked: Record<string, unknown>) => unknown) | undefined)?.(parsed) ?? {})));
   });
 });
 
@@ -77,6 +81,9 @@ before(async () => {
     USER_POOL_ID: "us-east-1_Example1",
     CODE_EMAIL_FROM: "no-reply@example.com",
     CODE_EMAIL_FROM_NAME: "OneProfile",
+    PAYMENT_WEBHOOK_SECRET_ARN: WEBHOOK_SECRET_ARN,
+    STRIPE_SECRET_KEY_NAME: "prequal-checker/test/stripe-secret-key",
+    DOWNLOADS_URL: "https://d1example.cloudfront.net",
   });
 });
 after(() => {
@@ -217,10 +224,34 @@ test("the bundled GET /sites reads the catalog's current.json from S3 and signs 
   }
 });
 
+test("the bundled POST /webhooks/stripe checks Stripe's signature with the SDK it carries, reading only the webhook's secret first", async () => {
+  const webhook = await bundled("stripeWebhook");
+  const payload = JSON.stringify({ id: "evt_1", object: "event", created: Math.floor(Date.now() / 1000), type: "customer.created", data: { object: { id: "cus_1" } } });
+  const delivery = (body: string, signature: string, base64 = false) => ({ ...event("POST /webhooks/stripe"), body: base64 ? Buffer.from(body).toString("base64") : body, isBase64Encoded: base64, headers: { "stripe-signature": signature } });
+  sent.length = 0;
+  const forged = await webhook(delivery(payload, Stripe.webhooks.generateTestHeaderString({ payload, secret: "whsec_someone_elses" })));
+  assert.deepEqual([forged.statusCode, JSON.parse(forged.body ?? "")], [400, { error: "signature_invalid" }]);
+  assert.deepEqual(sent.map((call) => [call.target, call.body.SecretId]), [["secretsmanager.GetSecretValue", WEBHOOK_SECRET_ARN]], "nothing else is read for a request that isn't Stripe's");
+  // Signed, of a kind it doesn't act on: answered, nothing asked of the table or of Stripe.
+  sent.length = 0;
+  const ignored = await webhook(delivery(payload, Stripe.webhooks.generateTestHeaderString({ payload, secret: WEBHOOK_SECRET }), true));
+  assert.deepEqual([ignored.statusCode, JSON.parse(ignored.body ?? "")], [200, { received: true }]);
+  assert.deepEqual(sent, [], "the secret kept from the first request");
+});
+
+test("the bundled billing routes run the account's checks before asking Stripe anything", async () => {
+  sent.length = 0;
+  const checkout = await (await bundled("billingCheckout"))(fromDevice("POST /billing/checkout", { body: JSON.stringify({ plan: "pro" }) }));
+  assert.deepEqual([checkout.statusCode, JSON.parse(checkout.body ?? "").error], [403, "terms_required"]);
+  const portal = await (await bundled("billingPortal"))(fromDevice("POST /billing/portal", { body: "{}" }));
+  assert.deepEqual([portal.statusCode, JSON.parse(portal.body ?? "").error], [409, "no_billing_account"]);
+  assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.Query", "DynamoDB_20120810.Query"]);
+});
+
 test("the bundled GET /health answers, and each bundle logs its requests", async () => {
   assert.equal((await (await bundled("health"))({ requestContext: { requestId: "r", routeKey: "GET /health" } })).statusCode, 200);
   assert.deepEqual(
     logged.flatMap((line) => (line as { route?: string }).route ?? []),
-    ["GET /me", "GET /me", "POST /terms", "POST /devices/register", "DELETE /devices/{installationId}", "GET /devices", "POST /profiles/claim", "GET /sites", "GET /sites", "GET /health"],
+    ["GET /me", "GET /me", "POST /terms", "POST /devices/register", "DELETE /devices/{installationId}", "GET /devices", "POST /profiles/claim", "GET /sites", "GET /sites", "POST /webhooks/stripe", "POST /webhooks/stripe", "POST /billing/checkout", "POST /billing/portal", "GET /health"],
   );
 });

@@ -115,8 +115,8 @@ const api: Api = {
   // No backend, so no account: the Account card stays hidden.
   getAuth: async () => noAccount,
   getPlan: async () => ({ state: "unknown", plan: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null }),
-  getUpgrade: async () => ({ open: false, message: "Subscriptions open soon" }),
-  startUpgrade: async () => ({ open: false, message: "Subscriptions open soon" }),
+  getUpgrade: async () => ({ open: true, message: null }),
+  startUpgrade: async () => ({ open: true, message: null }),
   signUp: noBackend,
   confirmSignUp: noBackend,
   resendCode: noBackend,

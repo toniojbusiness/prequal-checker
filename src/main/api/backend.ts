@@ -30,6 +30,8 @@ export interface BackendOptions {
   computerName?: () => Promise<string>;
   /** Where a site catalog that wasn't taken, and why, is told (sitesService.ts). */
   log?: (line: string) => void;
+  /** Opens a page in the system's browser (Stripe's, for the billing buttons): Electron's shell.openExternal, from main. */
+  openUrl?: (url: string) => Promise<void>;
   fetch?: typeof fetch;
 }
 
@@ -102,7 +104,12 @@ export class Backend {
     });
     this.profiles = new ProfileService(this.api, () => this.auth.signedIn());
     this.status = new StatusService(this.config, this.api);
-    this.upgrade = new UpgradeService();
+    this.upgrade = new UpgradeService({
+      api: this.api,
+      signedIn: () => this.auth.signedIn(),
+      openUrl: options.openUrl ?? (async () => Promise.reject(new Error("This process has no browser to open"))),
+      subscription: this.subscription,
+    });
   }
 
   /**

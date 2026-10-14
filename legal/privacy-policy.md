@@ -62,7 +62,7 @@ We get this information from you (your email address and the names you choose), 
 
 ## 5. Payments
 
-Payments are processed by Stripe, Inc. You enter your card and billing details on Stripe's pages, and Stripe stores them; we never see or store your full card number. Stripe tells us your subscription's status, plan and billing period, and gives us ids for your customer record and subscription. Stripe uses your information as its [privacy policy](https://stripe.com/privacy) describes, including to prevent fraud. Stripe also sends your receipts.
+Payments are processed by Stripe, Inc. You enter your card and billing details on Stripe's pages, and Stripe stores them; we never see or store your full card number. When you first subscribe, we give Stripe your account's email address, so your receipts reach you, and your account id, so your payments are matched to your account. Stripe tells us your subscription's status, plan and billing period, and gives us ids for your customer record and subscription. Stripe uses your information as its [privacy policy](https://stripe.com/privacy) describes, including to prevent fraud. Stripe also sends your receipts.
 
 ## 6. How we use information
 

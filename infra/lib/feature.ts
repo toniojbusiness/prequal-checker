@@ -23,7 +23,7 @@ export class BackendFunction extends Construct {
   readonly function: LambdaFunction;
   readonly role: Role;
 
-  constructor(scope: Construct, id: string, props: FeatureProps & { handler: string; description: string; environment?: Record<string, string> }) {
+  constructor(scope: Construct, id: string, props: FeatureProps & { handler: string; description: string; environment?: Record<string, string>; timeout?: Duration }) {
     super(scope, id);
     const { config, code, prefix, handler, description } = props;
     const name = `${prefix}-${handler}`;
@@ -38,7 +38,8 @@ export class BackendFunction extends Construct {
       handler: "index.handler",
       code: Code.fromAsset(code.folder(handler)),
       memorySize: 256,
-      timeout: Duration.seconds(10),
+      // 10 seconds, or a feature's own (one waiting on a payment provider's calls).
+      timeout: props.timeout ?? Duration.seconds(10),
       role: this.role,
       logGroup,
       loggingFormat: LoggingFormat.JSON,

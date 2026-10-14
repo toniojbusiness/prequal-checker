@@ -296,6 +296,7 @@ function backend(): Backend {
       console.log(line);
       logError(line);
     },
+    openUrl: (url) => shell.openExternal(url),
   });
   return backendApi;
 }
@@ -2236,7 +2237,7 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-signed-in");
   // The account's status in each state, as GET /me would say it: the trial counted down, a paid
   // plan, a payment that failed (in its grace, then paused), cancelled, each way of having ended,
-  // and turned off. The buttons say "Subscriptions open soon" until Stripe's checkout is in.
+  // and turned off, each with its buttons to Stripe's pages (either plan, Fix payment, Resubscribe, Manage).
   const hour = 3_600_000;
   const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", role: null, testerEndsAt: null, allowed: true, reason: "trial", trialEndsAt: Date.now() + 23.5 * hour, trialEnd: new Date(Date.now() + 23.5 * hour).toISOString(), periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view } satisfies PlanView);
   const paid = { trialEndsAt: null, trialEnd: null } as const;

@@ -1,25 +1,118 @@
-import type { UpgradeAction, UpgradeView } from "../../shared/types";
+import type { PlanView, UpgradeAction, UpgradeView } from "../../shared/types";
+import { ApiError, type ApiClient } from "./apiClient";
+import type { BillingLink, Plan } from "./contract";
+import type { SubscriptionService } from "./subscriptionService";
 
-/** Until Stripe's checkout is in (step 8 of the captain's list), every button says this in its place. */
+/** In a build with no backend (none deployed for its environment), the buttons say this in their place. */
 export const SUBSCRIPTIONS_SOON: UpgradeView = { open: false, message: "Subscriptions open soon" };
 
+/** How long a billing request may take: the backend makes a few of Stripe's calls in a row. */
+const BILLING_TIMEOUT_MS = 30_000;
+
 /**
- * The one place the app's Upgrade, Subscribe, Resubscribe and Fix payment buttons lead: Stripe
- * Checkout to subscribe or upgrade, and its Customer Portal to keep a cancelled subscription or
- * change the card (POST /billing/checkout and /billing/portal, docs/api-contract.md, Phase 8),
- * opened in the browser. Payment never happens in the app, and nothing here unlocks anything: the
- * backend's GET /me says what the account has once Stripe's webhook told it.
- *
- * Not open yet: until step 8 fills it in, the buttons show "Subscriptions open soon" in their place.
+ * When GET /me is asked again after Stripe's page opened, ms after the last ask: every 5 seconds
+ * for 2 minutes, then every 20 seconds up to 10 minutes, or until the plan changes. Stripe's
+ * webhook usually tells the backend within seconds of a payment.
+ */
+export const WATCH_SCHEDULE: readonly number[] = [...Array<number>(24).fill(5_000), ...Array<number>(24).fill(20_000)];
+
+export interface UpgradeOptions {
+  api: ApiClient | null;
+  signedIn: () => boolean;
+  /** Opens a page in the system's browser (Electron's shell.openExternal). */
+  openUrl: (url: string) => Promise<void>;
+  subscription: Pick<SubscriptionService, "current" | "refresh" | "onChange">;
+  /** When to ask the plan again while Stripe's page is open (WATCH_SCHEDULE). */
+  schedule?: readonly number[];
+  /** Runs `work` after `ms`; tests run it at once. */
+  later?: (work: () => void, ms: number) => void;
+}
+
+/**
+ * Where every Subscribe, Upgrade, Resubscribe, Fix payment and Manage button leads: Stripe Checkout
+ * to subscribe or upgrade (POST /billing/checkout, which sends an account with a subscription on to
+ * the customer portal instead), and the customer portal to change the card or plan, renew or cancel
+ * (POST /billing/portal), opened in the browser. Payment never happens in the app, and nothing
+ * here unlocks anything: the backend's GET /me says what the account has once Stripe's webhook
+ * told it, which is asked again every few seconds for a while after Stripe's page opens, and as the
+ * window comes back (the Account card does that), so the card shows it soon after.
  */
 export class UpgradeService {
-  /** Whether the buttons can do anything yet. */
-  view(): UpgradeView {
-    return SUBSCRIPTIONS_SOON;
+  /** The watch after Stripe's page opened: the plan as it was, and whether an answer since differs. */
+  private watching: { before: PlanView | null; changed: boolean } | null = null;
+
+  constructor(private readonly options: UpgradeOptions) {
+    options.subscription.onChange((view) => {
+      if (this.watching?.before && differs(view, this.watching.before)) this.watching.changed = true;
+    });
   }
 
-  /** Opens what `action` asks for in the browser; until subscriptions open, says so. */
-  async start(_action: UpgradeAction): Promise<UpgradeView> {
-    return SUBSCRIPTIONS_SOON;
+  /** Whether the buttons can do anything: in a build with a backend, yes. */
+  view(): UpgradeView {
+    return this.options.api ? { open: true, message: null } : SUBSCRIPTIONS_SOON;
   }
+
+  /**
+   * Opens Stripe's page for `action` (for `plan`, where it buys one: the trial's Pro by default) in
+   * the browser, and says so, or says in words why it couldn't.
+   */
+  async start(action: UpgradeAction, plan?: Plan): Promise<UpgradeView> {
+    const { api } = this.options;
+    if (!api) return SUBSCRIPTIONS_SOON;
+    if (!this.options.signedIn()) return { open: true, message: "Sign in to your OneProfile account first." };
+    const checkout = action === "subscribe" || action === "upgrade";
+    let link: BillingLink;
+    let before: PlanView | null;
+    try {
+      [link, before] = await Promise.all([
+        checkout ? api.post<BillingLink>("/billing/checkout", { plan: plan ?? "pro" }, { timeoutMs: BILLING_TIMEOUT_MS }) : api.post<BillingLink>("/billing/portal", {}, { timeoutMs: BILLING_TIMEOUT_MS }),
+        this.options.subscription.current({ timeoutMs: 5000, retries: 1 }).catch(() => null),
+      ]);
+    } catch (err) {
+      return { open: true, message: problemOf(err) };
+    }
+    if (!link?.url || !/^https:\/\//.test(link.url)) return { open: true, message: problemOf(null) };
+    await this.options.openUrl(link.url);
+    this.watch(before);
+    const portal = !checkout || link.opens === "portal";
+    return {
+      open: true,
+      message: portal
+        ? "Stripe's billing page opened in your browser. What you change there shows here within a minute."
+        : "Stripe Checkout opened in your browser. Your plan shows here once your payment goes through.",
+    };
+  }
+
+  /** Asks GET /me again on the schedule (each answer goes to the card), until it says something other than `before`, or another watch starts. */
+  private watch(before: PlanView | null): void {
+    const schedule = this.options.schedule ?? WATCH_SCHEDULE;
+    const later = this.options.later ?? ((work, ms) => void setTimeout(work, ms).unref?.());
+    const watching = { before, changed: false };
+    this.watching = watching;
+    const tick = (step: number) => {
+      if (this.watching !== watching) return;
+      if (watching.changed || step >= schedule.length) {
+        this.watching = null;
+        return;
+      }
+      later(() => void this.options.subscription.refresh().then(() => tick(step + 1)), schedule[step] ?? 0);
+    };
+    tick(0);
+  }
+}
+
+/** Whether the account's plan, state or billing changed between two answers. */
+function differs(a: PlanView, b: PlanView): boolean {
+  return a.state !== "unknown" && (a.state !== b.state || a.plan !== b.plan || a.periodEnd !== b.periodEnd || a.cancelAtPeriodEnd !== b.cancelAtPeriodEnd || a.graceEndsAt !== b.graceEndsAt);
+}
+
+/** Why a billing request didn't open Stripe's page, in words. */
+function problemOf(err: unknown): string {
+  if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) return "Can't reach OneProfile's server. Check your internet connection and try again.";
+  if (err instanceof ApiError && err.code === "terms_required") return "Accept the Terms of Service and Privacy Policy first.";
+  if (err instanceof ApiError && err.code === "account_disabled") return "This account is turned off, so it can't subscribe.";
+  if (err instanceof ApiError && err.code === "no_billing_account") return "There's no subscription to manage yet: subscribe first.";
+  if (err instanceof ApiError && err.code === "billing_exempt") return "This account isn't billed: there's nothing to pay.";
+  if (err instanceof ApiError && err.code === "device_removed") return "This computer was removed from your account.";
+  return "Stripe's page couldn't be opened. Try again in a moment.";
 }

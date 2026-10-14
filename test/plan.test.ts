@@ -77,16 +77,21 @@ const NOW = Date.parse("2026-10-14T12:00:00Z");
 const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pro", role: null, testerEndsAt: null, allowed: true, reason: "trial", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view });
 const status = (view: Partial<PlanView>, now = NOW) => planStatus(plan(view), now, { locale: "en-US", timeZone: "UTC" });
 
-test("a trial counts down to its end on this computer's clock, says when it ends, and offers Upgrade", () => {
+const SUBSCRIBE = [
+  { kind: "subscribe", label: "Get Starter", plan: "starter" },
+  { kind: "subscribe", label: "Get Pro", plan: "pro" },
+];
+
+test("a trial counts down to its end on this computer's clock, says when it ends and what each plan costs, and offers either", () => {
   const trial = status({ trialEndsAt: NOW + 86_399_000, trialEnd: "2026-10-15T11:59:59Z" });
   assert.equal(trial?.kind, "trial");
   assert.equal(trial?.tone, "info");
   assert.equal(trial?.title, "Pro trial");
-  assert.equal(trial?.text, "All of Pro, free until Oct 15 at 11:59 AM. Upgrade to keep using it after that.");
+  assert.equal(trial?.text, "All of Pro, free until Oct 15 at 11:59 AM. Subscribe to keep using it after that: Starter is $39.99 a month for 1 computer and 1 person, Pro $59.95 a month for 2 of each.");
   assert.equal(trial?.until, NOW + 86_399_000);
-  assert.deepEqual(trial?.action, { kind: "upgrade", label: "Upgrade" });
+  assert.deepEqual(trial?.actions, SUBSCRIBE);
   assert.equal(trial?.line, false);
-  assert.equal(status({})?.text, "All of Pro, free for now. Upgrade to keep using it after that.", "no end given");
+  assert.equal(status({})?.text, "All of Pro, free for now. Subscribe to keep using it after that: Starter is $39.99 a month for 1 computer and 1 person, Pro $59.95 a month for 2 of each.", "no end given");
 });
 
 test("the countdown: days and hours, hours and minutes, minutes and seconds, then ending", () => {
@@ -101,8 +106,17 @@ test("the countdown: days and hours, hours and minutes, minutes and seconds, the
   assert.equal(countdown(NOW - 5000, NOW), "Ending now");
 });
 
-test("a paid plan is a line: its renewal", () => {
-  assert.deepEqual(status({ state: "ACTIVE", plan: "starter", reason: "subscription_active", periodEnd: "2026-11-13T00:00:00Z" }), { kind: "active", tone: "ok", pill: "Signed in", title: "Starter plan", text: "renews Nov 13", until: null, action: null, line: true });
+test("a paid plan is a line: its renewal, and Manage (Stripe's billing page)", () => {
+  assert.deepEqual(status({ state: "ACTIVE", plan: "starter", reason: "subscription_active", periodEnd: "2026-11-13T00:00:00Z" }), {
+    kind: "active",
+    tone: "ok",
+    pill: "Signed in",
+    title: "Starter plan",
+    text: "renews Nov 13",
+    until: null,
+    actions: [{ kind: "manage", label: "Manage" }],
+    line: true,
+  });
   assert.equal(status({ state: "ACTIVE", reason: "subscription_active" })?.text, "active");
 });
 
@@ -114,33 +128,33 @@ test("a payment that failed: its grace counted down with Fix payment, then pause
   assert.equal(due?.title, "Payment didn't go through");
   assert.equal(due?.text, "We couldn't take this month's payment for Pro. OneProfile keeps working until Oct 16 at 6:30 PM while you update your payment method.");
   assert.equal(due?.until, Date.parse("2026-10-16T18:30:00Z"));
-  assert.deepEqual(due?.action, { kind: "fix-payment", label: "Fix payment" });
+  assert.deepEqual(due?.actions, [{ kind: "fix-payment", label: "Fix payment" }]);
   const paused = status({ state: "PAST_DUE", allowed: false, reason: "payment_past_due" });
   assert.equal(paused?.kind, "paused");
   assert.equal(paused?.tone, "danger");
   assert.equal(paused?.title, "Pro is paused");
   assert.match(paused?.text ?? "", /more than 3 days late/);
-  assert.deepEqual(paused?.action, { kind: "fix-payment", label: "Fix payment" });
+  assert.deepEqual(paused?.actions, [{ kind: "fix-payment", label: "Fix payment" }]);
 });
 
-test("cancelled: on until its period's end, with Resubscribe; then ended, with Subscribe", () => {
+test("cancelled: on until its period's end, with Resubscribe; then ended, with either plan", () => {
   const cancelled = status({ state: "CANCELLED", plan: "starter", reason: "cancelled_until_period_end", periodEnd: "2026-11-13T00:00:00Z", cancelAtPeriodEnd: true });
   assert.equal(cancelled?.kind, "cancelled");
   assert.equal(cancelled?.text, "Starter stays on until Nov 13, and you won't be charged again. Resubscribe to keep it after that.");
-  assert.deepEqual(cancelled?.action, { kind: "resubscribe", label: "Resubscribe" });
+  assert.deepEqual(cancelled?.actions, [{ kind: "resubscribe", label: "Resubscribe" }]);
   const ended = status({ state: "EXPIRED", allowed: false, reason: "subscription_ended", periodEnd: "2026-10-01T00:00:00Z" });
   assert.equal(ended?.kind, "subscription-ended");
   assert.equal(ended?.title, "Your subscription has ended");
   assert.match(ended?.text ?? "", /^Pro ended on Oct 1\. Subscribe again/);
-  assert.deepEqual(ended?.action, { kind: "subscribe", label: "Subscribe" });
+  assert.deepEqual(ended?.actions, SUBSCRIBE);
 });
 
-test("expired: each way of having no plan says why, what subscribing costs, and offers Subscribe", () => {
+test("expired: each way of having no plan says why and what each plan costs, and offers either", () => {
   const ended = status({ state: "EXPIRED", allowed: false, reason: "trial_ended", trialEnd: "2026-10-14T07:00:00Z" });
   assert.equal(ended?.title, "Your free trial has ended");
   assert.equal(ended?.text, "It ended on Oct 14 at 7:00 AM. Subscribe to keep using OneProfile: Starter is $39.99 a month for 1 computer and 1 person, Pro $59.95 a month for 2 of each.");
   assert.equal(ended?.pill, "Expired");
-  assert.deepEqual(ended?.action, { kind: "subscribe", label: "Subscribe" });
+  assert.deepEqual(ended?.actions, SUBSCRIBE);
   assert.equal(status({ state: "EXPIRED", plan: null, allowed: false, reason: "trial_used_on_this_computer" })?.title, "No free trial on this computer");
   assert.equal(status({ state: "EXPIRED", plan: null, allowed: false, reason: "computer_unidentified" })?.title, "Your free trial couldn't start");
   assert.equal(status({ state: "EXPIRED", plan: null, allowed: false, reason: "no_trial_or_subscription" })?.title, "No plan yet");
@@ -152,7 +166,7 @@ test("turned off: what it means and where to ask, with no button", () => {
   assert.equal(off?.kind, "disabled");
   assert.equal(off?.tone, "danger");
   assert.equal(off?.text, "OneProfile can't be used with it. If you think that's a mistake, message us on Reddit: u/tonioreign.");
-  assert.equal(off?.action, null);
+  assert.deepEqual(off?.actions, []);
 });
 
 test("nothing before the backend says, or while the terms are to be accepted", () => {
@@ -167,13 +181,13 @@ test("the prices said are the terms of service's, and the contact is theirs", ()
 });
 
 test("the owner's account and a running tester's are a line; a tester's ended offers Subscribe", () => {
-  assert.deepEqual(status({ state: "OWNER", plan: null, role: "owner", reason: "owner", trialEndsAt: null }), { kind: "owner", tone: "ok", pill: "Owner", title: "Owner", text: "unrestricted, never billed", until: null, action: null, line: true });
+  assert.deepEqual(status({ state: "OWNER", plan: null, role: "owner", reason: "owner", trialEndsAt: null }), { kind: "owner", tone: "ok", pill: "Owner", title: "Owner", text: "unrestricted, never billed", until: null, actions: [], line: true });
   const tester = status({ state: "TESTER", role: "tester", reason: "tester", testerEndsAt: "2026-12-01T00:00:00Z" });
-  assert.deepEqual([tester?.kind, tester?.title, tester?.text, tester?.line, tester?.action], ["tester", "Pro tester", "through Nov 30", true, null]);
+  assert.deepEqual([tester?.kind, tester?.title, tester?.text, tester?.line, tester?.actions], ["tester", "Pro tester", "through Nov 30", true, []], "no billing button");
   assert.equal(status({ state: "TESTER", role: "tester", reason: "tester" })?.text, "no end date");
   assert.equal(status({ state: "TESTER", role: "tester", reason: "tester", testerEndsAt: "2027-01-16T00:00:00Z" })?.text, "through Jan 15, 2027");
   const ended = status({ state: "EXPIRED", plan: null, allowed: false, reason: "tester_ended" });
-  assert.deepEqual([ended?.kind, ended?.tone, ended?.title, ended?.action], ["tester-ended", "warn", "Your tester access has ended", { kind: "subscribe", label: "Subscribe" }]);
+  assert.deepEqual([ended?.kind, ended?.tone, ended?.title, ended?.actions], ["tester-ended", "warn", "Your tester access has ended", SUBSCRIBE]);
   // The last day an end at the first moment of a day covers is the day before.
   assert.equal(lastDay("2026-12-01T00:00:00Z", NOW, { locale: "en-US", timeZone: "UTC" }), "Nov 30");
   assert.equal(lastDay("2026-12-01T05:00:00Z", NOW, { locale: "en-US", timeZone: "America/New_York" }), "Nov 30");
