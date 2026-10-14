@@ -1,12 +1,28 @@
 import { clickIfShown } from "../../adapters/kit/popups";
-import { fillSteps } from "../../adapters/stepFiller";
+import { fillSteps, type FillOutcome } from "../../adapters/stepFiller";
 import type { Category } from "../../../shared/categories";
-import type { SignupAdapter } from "../../adapters/types";
+import type { AdapterContext, SignupAdapter } from "../../adapters/types";
 
 /** The "Register" dialog, once the email is looked up and found new, and its wording. */
 const CONFIRM_DIALOG = "#newspack-my-account__newspack-reader-registration-confirmation .newspack-ui__modal";
 const CONFIRM = `${CONFIRM_DIALOG} [data-confirm-register]`;
 const CONFIRMING = /\bwe'll create a new account for\b/i;
+
+/**
+ * Once the account is sent: the site signs the new reader in, and the header's account links
+ * read "My Account". Required where nothing else says the account was made (`must`).
+ */
+async function signedIn(ctx: AdapterContext, outcome: FillOutcome, must = false): Promise<FillOutcome> {
+  if (outcome !== "submitted") return outcome;
+  const reads = `[...document.querySelectorAll(".newspack-reader__account-link__label")].some(el => el.textContent.trim() === "My Account")`;
+  try {
+    await ctx.cdp.waitUntil(reads, 30_000, "the site to sign the new reader in");
+    ctx.log("Signed in: the header's account link reads My Account");
+  } catch (err) {
+    if (must) throw err;
+  }
+  return outcome;
+}
 
 /**
  * A news site's own Newspack reader account, one per site (its own WordPress user list): the home
@@ -24,6 +40,8 @@ export function newspackSignup(id: string, name: string, host: string, domain: s
     startUrl: `https://${host}/#register_modal`,
     allowedDomains: [domain],
     category,
+    // The code a site that verifies new readers emails to sign them in, from its own domain.
+    emailed: { from: [domain] },
     async fill(ctx) {
       const form = 'form[data-newspack-recaptcha="newspack_register"]';
       const email = `${form} input[name="npe"]`;
@@ -37,7 +55,7 @@ export function newspackSignup(id: string, name: string, host: string, domain: s
       // looks the email up there and opens its "Register" dialog over the first ("We'll create a
       // new account for ..."), whose own "Continue" creates the account and signs the reader in.
       const verifies = await ctx.cdp.evaluate<boolean>("!!window.newspack_ras_config?.verify_new_reader_accounts");
-      if (verifies) return fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, form, maxSteps: 2 });
+      if (verifies) return signedIn(ctx, await fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, form, maxSteps: 3 }));
       // The Register dialog isn't marked as a dialog, so what the page says once "Continue" is
       // clicked would be read from the first one: it is marked as one here, as it shows.
       await ctx.cdp.evaluate(`void document.querySelector("${CONFIRM_DIALOG}")?.setAttribute("role", "dialog")`);
@@ -54,10 +72,7 @@ export function newspackSignup(id: string, name: string, host: string, domain: s
       if (outcome !== "submitted" || !(await ctx.cdp.exists(CONFIRM))) return outcome;
       ctx.log('The "Register" dialog is open; clicking its "Continue"');
       await ctx.cdp.click(CONFIRM);
-      // Signed in, the header's account links read "My Account".
-      await ctx.cdp.waitUntil(`[...document.querySelectorAll(".newspack-reader__account-link__label")].some(el => el.textContent.trim() === "My Account")`, 30_000, "the site to sign the new reader in");
-      ctx.log("Signed in: the header's account link reads My Account");
-      return "submitted";
+      return signedIn(ctx, "submitted", true);
     },
   };
 }
