@@ -9,7 +9,7 @@ import { leaseHandler } from "../src/handlers/sessionsLease.ts";
 import { checkedAccount } from "../src/lib/accountCheck.ts";
 import type { DeviceRouteOptions } from "../src/lib/deviceRoutes.ts";
 import { codeHash, maskedEmail, nextCodeAt, standingOf, swapsLeft } from "../src/lib/devices.ts";
-import { deviceCodeEmail } from "../src/lib/email.ts";
+import { deviceCodeEmail, sendFailure } from "../src/lib/email.ts";
 import { json, route } from "../src/lib/http.ts";
 import { logger } from "../src/lib/log.ts";
 import { CURRENT_TERMS } from "../src/lib/terms.ts";
@@ -48,7 +48,7 @@ async function setUp(plan: "starter" | "pro" = "starter") {
     secret: async () => SECRET,
     mailer: {
       async sendDeviceCode(to, code, platform) {
-        if (failMail) throw new Error("MessageRejected: Email address is not verified");
+        if (failMail) throw Object.assign(new Error("Email address is not verified. The following identities failed the check in region US-EAST-1: sam@example.com"), { name: "MessageRejected" });
         sent.push({ to, code, platform });
       },
       async sendTakeoverCode() {
@@ -230,14 +230,44 @@ test("codes are sent again at most once a minute an installation, and 10 a day a
   assert.equal((await t.as(A, KEY_A).register({ resend: true })).statusCode, 202);
 });
 
-test("a code that couldn't be emailed answers 503 code_not_sent, and can be asked for again a minute on", async () => {
+test("a code that couldn't be emailed answers 503 code_not_sent with why, and counts against no limit: asked again at once, it is sent", async () => {
   const t = await setUp();
   t.failMail(true);
   const failed = await t.as(A, KEY_A).register();
-  assert.deepEqual([failed.statusCode, body(failed).error], [503, "code_not_sent"]);
+  assert.equal(failed.statusCode, 503);
+  assert.deepEqual([body(failed).error, body(failed).reason], ["code_not_sent", "address_unverified"]);
+  // The device waits on a code, with none kept for it, and the account's sends are as they were.
+  const record = await t.accounts.record(USER);
+  assert.deepEqual([record.devices.map((device) => device.status), record.codes, record.account?.recentCodes], [["PENDING"], [], []]);
+  // A day of failed sends holds back none.
+  for (let tries = 0; tries < 12; tries++) assert.equal((await t.as(A, KEY_A).register({ resend: true })).statusCode, 503, `try ${tries}`);
   t.failMail(false);
+  const sent = await t.as(A, KEY_A).register({ resend: true });
+  assert.equal(sent.statusCode, 202, sent.body);
+  assert.equal((await t.as(A, KEY_A).register({ code: t.sent[0]?.code })).statusCode, 200);
+  assert.deepEqual((await t.accounts.record(USER)).account?.recentCodes, ["2026-10-14T12:00:00Z"]);
+});
+
+test("a code not sent for an active device's new sign-in is taken back too, and one sent after it is the one that works", async () => {
+  const t = await setUp("pro");
+  await t.activate(A, KEY_A);
   t.advance(MINUTE);
-  assert.equal((await t.as(A, KEY_A).register({ resend: true })).statusCode, 202);
+  t.failMail(true);
+  assert.equal((await t.as(A, KEY_OTHER).register()).statusCode, 503);
+  assert.deepEqual((await t.accounts.record(USER)).codes, []);
+  t.failMail(false);
+  assert.equal((await t.as(A, KEY_OTHER).register()).statusCode, 202);
+  assert.equal((await t.as(A, KEY_OTHER).register({ code: t.sent.at(-1)?.code })).statusCode, 200);
+});
+
+test("why a send failed, as code_not_sent's reason says it: SES's sandbox refusing the address, SES busy, or anything else", () => {
+  assert.equal(sendFailure(Object.assign(new Error("Email address is not verified. The following identities failed the check in region US-EAST-1: sam@example.com"), { name: "MessageRejected" })), "address_unverified");
+  assert.equal(sendFailure(Object.assign(new Error("Maximum sending rate exceeded."), { name: "TooManyRequestsException" })), "busy");
+  assert.equal(sendFailure(Object.assign(new Error("Daily message quota exceeded"), { name: "LimitExceededException" })), "busy");
+  assert.equal(sendFailure(Object.assign(new Error("Email sending is paused"), { name: "SendingPausedException" })), "unavailable");
+  assert.equal(sendFailure(Object.assign(new Error("rejected"), { name: "MessageRejected" })), "unavailable");
+  assert.equal(sendFailure(new Error("socket hang up")), "unavailable");
+  assert.equal(sendFailure(undefined), "unavailable");
 });
 
 test("every later route needs an active device: unregistered, pending, and a request without an installation are refused", async () => {

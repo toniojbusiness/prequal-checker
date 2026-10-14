@@ -2,7 +2,7 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { checkedAccount } from "../lib/accountCheck.ts";
 import { type AccountRecord, type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
 import type { Caller } from "../lib/caller.ts";
-import { deviceDeps, type DeviceRouteOptions, settled } from "../lib/deviceRoutes.ts";
+import { deviceDeps, type DeviceRouteOptions, notSent, settled } from "../lib/deviceRoutes.ts";
 import { CODE_ATTEMPTS, codeItem, codeMatches, codeState, deviceOf, maskedEmail, newCode, nextCodeAt, recentCodes } from "../lib/devices.ts";
 import { json, jsonBody, type Response, route, timestamp } from "../lib/http.ts";
 import { heldLease, holder, leaseFor, leaseView, sessionState, takenOver, takenOverFrom } from "../lib/session.ts";
@@ -99,8 +99,7 @@ export function leaseHandler(accounts: () => Accounts, options: DeviceRouteOptio
     try {
       await mailer.sendTakeoverCode(email, sent, deviceOf(record, installationId)?.platform);
     } catch (err) {
-      log.error("takeover code not sent", { error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) });
-      return json(503, { error: "code_not_sent", message: "The code couldn't be emailed: try again in a minute" });
+      return notSent(table, log, err, { userId, version: version + 1, installationId, codeHash: item.codeHash, recentCodes: recentCodes(record.account, at), kind: "takeover" });
     }
     log.info("takeover code sent");
     return pending(item.sentTo, item.expiresAt, holder(record, held));

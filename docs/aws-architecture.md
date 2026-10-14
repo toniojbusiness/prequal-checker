@@ -144,7 +144,7 @@ There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the ho
 
 | Environment | Stack | Deployed | State |
 | --- | --- | --- | --- |
-| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), Phase 5's session lease (step 9), with Phase 8's payments (step 8) and the owner and testers | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; every other route without a token answers 401; the app signs up, in and out against it, shows the account's trial and plan, registers its computer with the emailed code, lists and removes computers, and claims profiles; a customer build loads its sites from the signed dev catalog `GET /sites` hands it; the owner's account (the `owners` group) has no limits and invites, lists and cancels testers; an account subscribes through Stripe Checkout (test mode) and manages its subscription in the customer portal, the webhook writing what Stripe says; one computer at a time holds the account's session, another takes it over with the emailed code |
+| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), codes that can't be sent and the owner's role kept, on Phase 5's session lease (step 9), Phase 8's payments (step 8) and the owner and testers | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; every other route without a token answers 401; the app signs up, in and out against it, shows the account's trial and plan, registers its computer with the emailed code, lists and removes computers, and claims profiles; a customer build loads its sites from the signed dev catalog `GET /sites` hands it; the owner's account (the `owners` group) has no limits and invites, lists and cancels testers; an account subscribes through Stripe Checkout (test mode) and manages its subscription in the customer portal, the webhook writing what Stripe says; one computer at a time holds the account's session, another takes it over with the emailed code |
 | staging | `PrequalChecker-staging` | not yet | |
 | prod | `PrequalChecker-prod` | not yet | |
 
@@ -275,7 +275,10 @@ Access patterns:
    below the limit and that the account's `version` is the one read (with its `recentCodes`).
    Counting with a query and then writing would let two installations registering at once both
    pass. A code sent again is a transaction too (the `VERIFY#` put, the account's `recentCodes` at
-   its version, a condition check of the device's status); a wrong code raises `attempts` on
+   its version, a condition check of the device's status); one SES then refuses to send is taken
+   back by another (the `VERIFY#` deleted on condition of its hash, the account's `recentCodes` as
+   they were at the version the send left), so a code never sent counts against no limit; a wrong
+   code raises `attempts` on
    condition of the count read; the right one makes the device `ACTIVE` and deletes the code, each
    on condition of what was read.
 4. **Removing a device, within the month's swaps**: one transaction marking the device
@@ -863,8 +866,17 @@ owner's dev testers. Built as agreed, with the decisions called out.
 - **Emails stay in Cognito**: the table keeps testers by user id, and the list asks the user pool
   for each one's email (`AdminGetUser`, one a tester, at the owner's scale).
 - **In dev**, a tester's computer is added with an emailed code like anyone's, and dev's SES sandbox
-  sends codes only to addresses verified in SES (deployment.md, section 10): a dev tester's address
-  is verified there first, or the account is given SES production access.
+  sends codes only to addresses verified in SES (deployment.md, section 10). So while an
+  environment's sender is in the sandbox (`deviceCodes.sandbox`), the invite also starts the
+  tester's address's verification in SES (`backend/src/lib/recipients.ts`: `VerifyEmailIdentity`,
+  which also sends the link again to one not yet opened), unless SES says it has production access
+  by then or the address is verified already, and the app tells the owner the tester must open
+  SES's link. The function may make an email address's identity (SES's v1 `VerifyEmailIdentity`,
+  which IAM allows on `*` alone) and read one, and send none.
+- **The group survives deploys**: the `owners` group is retained, with its logical id fixed at its
+  first deploy's, since a group deleted is its members gone. Dev's of 2026-10-14 from a branch that
+  predated the group deleted it, and the owner's account with it, until the admin script put it
+  back (deployment.md, section 14).
 
 Cost: three functions within Lambda's free tier and a few table items; nothing bills by the hour.
 

@@ -8,6 +8,7 @@ import { meHandler } from "../src/handlers/me.ts";
 import { logger } from "../src/lib/log.ts";
 import { groupsIn } from "../src/lib/roles.ts";
 import { CURRENT_TERMS } from "../src/lib/terms.ts";
+import { type AddressApproval, type Recipients, type RecipientSenders, recipientsFromEnvironment } from "../src/lib/recipients.ts";
 import type { Directory } from "../src/lib/testers.ts";
 import { memoryAccounts } from "./accounts.ts";
 import { signedIn } from "./events.ts";
@@ -63,7 +64,11 @@ async function setUp() {
   }
   memory.put(`USER#${CUSTOMER}`, "SUBSCRIPTION", { status: "ACTIVE", plan: "pro" });
   let clock = new Date("2026-10-14T12:00:00Z");
-  const options = { now: () => clock, directory, log: quiet };
+  /** What SES's sandbox answers an invite's address: none asked, as out of it, unless a test says. */
+  let approval: () => Promise<AddressApproval> = async () => "not_needed";
+  const approvals: string[] = [];
+  const recipients: Recipients = { approve: (email) => (approvals.push(email), approval()) };
+  const options = { now: () => clock, directory, recipients, log: quiet };
   const create = createHandler(() => memory.accounts, options);
   const list = listHandler(() => memory.accounts, options);
   const cancel = cancelHandler(() => memory.accounts, options);
@@ -81,7 +86,16 @@ async function setUp() {
       devices: () => devices(signedIn("GET /devices", claims, { headers })),
     };
   };
-  return { ...memory, users, invites, as, owner: as(OWNER, { owner: true }), advance: (ms: number) => void (clock = new Date(clock.getTime() + ms)) };
+  return {
+    ...memory,
+    users,
+    invites,
+    approvals,
+    approving: (next: () => Promise<AddressApproval>) => void (approval = next),
+    as,
+    owner: as(OWNER, { owner: true }),
+    advance: (ms: number) => void (clock = new Date(clock.getTime() + ms)),
+  };
 }
 
 test("the owner's group is read from the token's claim, as API Gateway hands a list to the function", () => {
@@ -244,4 +258,56 @@ test("the owner cancels a tester: its access ends at its next request, the cance
   // Given again.
   await t.owner.create({ email: "tess@example.com" });
   assert.equal((await t.as(tester.userId).devices()).statusCode, 200);
+});
+
+test("in SES's sandbox, inviting a tester also starts their address's verification, and says how it went; the grant stands whatever SES answers", async () => {
+  const t = await setUp();
+  const out = await t.owner.create({ email: "out@example.com" });
+  assert.equal(body(out).addressApproval, undefined, "out of the sandbox, nothing is said");
+  for (const [answer, said] of [
+    [async () => "sent" as const, "sent"],
+    [async () => "verified" as const, "verified"],
+    [async () => Promise.reject(Object.assign(new Error("not authorized"), { name: "AccessDeniedException" })), "failed"],
+  ] as const) {
+    t.approving(answer);
+    const email = `${said}@example.com`;
+    const response = await t.owner.create({ email });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(body(response).addressApproval, said);
+    assert.equal(t.item(`USER#${body(response).tester.userId}`, "TESTER")?.grantedBy, OWNER);
+  }
+  assert.deepEqual(t.approvals, ["out@example.com", "sent@example.com", "verified@example.com", "failed@example.com"]);
+});
+
+test("an address's verification is asked of SES only in its sandbox, and only where the address isn't verified: new, or its link not yet opened", async () => {
+  const calls: string[] = [];
+  const clients = (production: boolean, identity: "none" | "pending" | "verified" | "broken"): RecipientSenders => ({
+    v2: {
+      async send(command) {
+        calls.push(command.constructor.name);
+        if (command.constructor.name === "GetAccountCommand") return { ProductionAccessEnabled: production };
+        if (identity === "none") throw Object.assign(new Error("Email identity does not exist"), { name: "NotFoundException" });
+        if (identity === "broken") throw Object.assign(new Error("throttled"), { name: "TooManyRequestsException" });
+        return { VerifiedForSendingStatus: identity === "verified" };
+      },
+    },
+    v1: {
+      async send(command) {
+        calls.push(`${command.constructor.name} ${command.input.EmailAddress}`);
+        return {};
+      },
+    },
+  });
+  const sandbox = { CODE_EMAIL_SANDBOX: "true" };
+  assert.equal(await recipientsFromEnvironment({}, clients(false, "none")).approve("t@example.com"), "not_needed");
+  assert.deepEqual(calls.splice(0), [], "an environment out of the sandbox asks nothing");
+  assert.equal(await recipientsFromEnvironment(sandbox, clients(true, "none")).approve("t@example.com"), "not_needed");
+  assert.deepEqual(calls.splice(0), ["GetAccountCommand"], "production access granted since");
+  assert.equal(await recipientsFromEnvironment(sandbox, clients(false, "verified")).approve("t@example.com"), "verified");
+  assert.deepEqual(calls.splice(0), ["GetAccountCommand", "GetEmailIdentityCommand"]);
+  for (const identity of ["none", "pending"] as const) {
+    assert.equal(await recipientsFromEnvironment(sandbox, clients(false, identity)).approve("t@example.com"), "sent");
+    assert.deepEqual(calls.splice(0), ["GetAccountCommand", "GetEmailIdentityCommand", "VerifyEmailIdentityCommand t@example.com"], identity);
+  }
+  await assert.rejects(recipientsFromEnvironment(sandbox, clients(false, "broken")).approve("t@example.com"), /throttled/);
 });

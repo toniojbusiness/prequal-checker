@@ -1,5 +1,7 @@
+import type { Accounts, CodeWithdrawal } from "./accounts.ts";
 import { fingerprintSecret } from "./computers.ts";
-import { type Mailer, mailerFromEnvironment } from "./email.ts";
+import { type Mailer, mailerFromEnvironment, type SendFailure, sendFailure } from "./email.ts";
+import { json, type Response } from "./http.ts";
 import { log as defaultLog, type Log } from "./log.ts";
 import { type Users, usersFromEnvironment } from "./users.ts";
 
@@ -45,4 +47,24 @@ export async function settled<T>(attempt: (round: number) => Promise<T | "confli
     if (outcome !== "conflict") return outcome;
   }
   throw new Error("The account's items kept changing under the request");
+}
+
+/** What `503 code_not_sent` says of each SendFailure. */
+const NOT_SENT: Record<SendFailure, string> = {
+  address_unverified: "The code couldn't be emailed: this environment's email is in SES's sandbox, which sends only to addresses verified in it, and the account's isn't yet",
+  busy: "The code couldn't be emailed: the email service is busy, try again in a few minutes",
+  unavailable: "The code couldn't be emailed: try again in a few minutes",
+};
+
+/**
+ * The answer to a code SES refused to send (`err`), a device's or a takeover's: `503 code_not_sent`
+ * with why (`reason`), the code taken back first (`withdrawal`, accounts.ts' CodeWithdrawal), so a
+ * code never sent counts against neither RESEND_SECONDS nor CODES_PER_DAY and leaves none to wait
+ * on. Should taking it back fail too, the answer still says it wasn't sent: it merely counts.
+ */
+export async function notSent(table: Accounts, log: Log, err: unknown, { userId, ...withdrawal }: CodeWithdrawal & { userId: string }): Promise<Response> {
+  const reason = sendFailure(err);
+  const withdrawn = await table.withdrawCode(userId, withdrawal).catch(() => "failed" as const);
+  log.error(`${withdrawal.kind === "takeover" ? "takeover" : "device"} code not sent`, { reason, withdrawn, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) });
+  return json(503, { error: "code_not_sent", reason, message: NOT_SENT[reason] });
 }

@@ -189,13 +189,17 @@ export function initTesters(api: Api, h: H, card: HTMLElement, cleanError: (err:
     ask++;
     view = next;
     render();
-    // What happened is said for a while, then the card goes back to the list.
+    // What happened is said for a while, long enough to read it (a test environment's address
+    // approval says more), then the card goes back to the list.
     if (next.notice) {
-      setTimeout(() => {
-        if (view !== next) return;
-        view = { ...next, notice: null };
-        render();
-      }, 10_000);
+      setTimeout(
+        () => {
+          if (view !== next) return;
+          view = { ...next, notice: null };
+          render();
+        },
+        Math.max(10_000, next.notice.length * 80),
+      );
     }
   }
 

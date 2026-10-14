@@ -4,6 +4,7 @@ import { type CheckOptions, checkedAccount } from "./accountCheck.ts";
 import type { Accounts, TesterGrant } from "./accounts.ts";
 import { json, type Response } from "./http.ts";
 import { log as defaultLog, type Log } from "./log.ts";
+import { type Recipients, recipientsFromEnvironment } from "./recipients.ts";
 import { grantState, type GrantState } from "./roles.ts";
 
 /**
@@ -85,10 +86,11 @@ export function directoryFromEnvironment(env: NodeJS.ProcessEnv = process.env, c
   return directory;
 }
 
-/** What the tester routes are given: the clock, the user pool and the log. Tests give their own. */
+/** What the tester routes are given: the clock, the user pool, SES's sandbox and the log. Tests give their own. */
 export interface TesterRouteOptions {
   now?: () => Date;
   directory?: Directory;
+  recipients?: Recipients;
   log?: Log;
 }
 
@@ -96,6 +98,7 @@ export function testerDeps(options: TesterRouteOptions) {
   return {
     now: options.now ?? (() => new Date()),
     directory: options.directory ?? { invite: (email) => directoryFromEnvironment().invite(email), describe: (userId) => directoryFromEnvironment().describe(userId) },
+    recipients: options.recipients ?? { approve: (email) => recipientsFromEnvironment().approve(email) },
     log: options.log ?? defaultLog,
   } satisfies Required<TesterRouteOptions>;
 }

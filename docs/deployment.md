@@ -327,25 +327,92 @@ address alone). There is no other way to send them, so an
 environment without one isn't deployed: the synth stops and says why.
 
 - **dev** sends from `quietharbor@maxxspace.com`, a [mail.tm](https://mail.tm) mailbox (readable
-  through its API), verified in SES as an email address. The account's SES is in its sandbox,
-  where mail goes only to verified addresses: before a dev test account can be sent its code, verify
-  the account's email in SES, and open the link SES emails to it.
+  through its API), verified in SES as an email address. The account's SES is in its **sandbox**,
+  where mail goes only to verified addresses, so in dev **every account that adds a computer or
+  takes its session over from another, the owner's and each tester's included, needs its email
+  verified in SES first**, until the account
+  has production access (below):
 
-  ```sh
-  aws sesv2 create-email-identity --email-identity <test account's email> --profile prequal-main --region us-east-1
-  aws sesv2 get-email-identity --email-identity <test account's email> --profile prequal-main --region us-east-1 --query VerifiedForSendingStatus
-  aws sesv2 delete-email-identity --email-identity <test account's email> --profile prequal-main --region us-east-1   # once done
-  ```
+  - **A tester** the owner invites from the app's Testers card: the invite starts it. SES emails the
+    tester a link ("Amazon Web Services - Email Address Verification Request", from
+    `no-reply-aws@amazon.com`), and the app tells the owner the tester must open it. Inviting the
+    same tester again sends the link again, until it is opened.
+  - **The owner's account, or a test account**, by hand. SES emails the address its link, which
+    must be opened (within 24 hours) before a code can reach it:
 
-  Without it the registration answers `503 code_not_sent` (the function's log says SES's "Email
-  address is not verified"). The sandbox also allows 200 emails a day, one a second.
-- **staging** sends from the same mailbox, as "OneProfile (staging)", in the same sandbox: its test
+    ```sh
+    aws sesv2 create-email-identity --email-identity <the account's email> --profile prequal-main --region us-east-1
+    aws sesv2 get-email-identity --email-identity <the account's email> --profile prequal-main --region us-east-1 --query VerifiedForSendingStatus
+    aws sesv2 delete-email-identity --email-identity <test account's email> --profile prequal-main --region us-east-1   # a test account's, once done
+    ```
+
+  Until then, adding a computer (or taking the session over) answers `503 code_not_sent` with
+  `reason: address_unverified` (the
+  function's log says SES's "Email address is not verified"), and the app's Account card says the
+  code couldn't be sent, why, and offers Try again; a code never sent counts against no limit. The
+  sandbox also allows 200 emails a day, one a second. The owner's dev address
+  (`toniojbusiness@gmail.com`) was verified this way on 2026-10-14.
+- **staging** sends from the same mailbox, as "OneProfile (staging)", in the same sandbox: its
   accounts' addresses are verified in SES as dev's are. Once the domain is verified, it can move to
-  an address of it.
-- **prod** names none yet, and so can't be deployed. At launch, with the domain verified and
-  production access granted (steps 1 and 2), set prod's to
-  `{ from: "no-reply@<domain>", fromName: "OneProfile", identity: "<domain>" }` (a domain, out of
-  the sandbox, or the synth refuses), and deploy (section 17, steps 10 to 13).
+  an address of it (step 4 below).
+- **prod** names none yet, and so can't be deployed. Its sender is set up at launch, below.
+
+### At launch: SES production access and prod's own sending domain
+
+Both are left for launch, and both are the operator's to do: production access is a request to
+AWS, and the domain's DNS records are the business's.
+
+**Production access is account-wide**: once AWS grants it, SES in 976033325938's us-east-1 sends
+to any address, for dev as much as prod (they share the account). Ask for it once the business's
+domain and website are ready, as AWS reviews the request against them:
+
+1. Request it (or in the SES console: **Account dashboard > Request production access**):
+
+   ```sh
+   aws sesv2 put-account-details --profile prequal-main --region us-east-1 \
+     --production-access-enabled --mail-type TRANSACTIONAL --contact-language EN \
+     --website-url https://<the business's website> \
+     --additional-contact-email-addresses <the operator's email> \
+     --use-case-description "OneProfile, a desktop app, emails a 6-digit code to the verified email of a customer's own account each time they add a computer to it: at most 10 a day an account, plain text, never marketing. Recipients are the account holders themselves, who signed up in the app and confirmed their address. Bounces and complaints are watched in SES's account dashboard and its reputation metrics."
+   ```
+
+2. AWS answers by email, usually within a day; it may ask for more. Then:
+   `aws sesv2 get-account --profile prequal-main --region us-east-1 --query ProductionAccessEnabled`
+   is `true`, and `--query SendQuota` shows the new daily quota.
+
+**Prod's sending domain**, so its codes and the user pool's emails come from the business, out of
+the sandbox (the synth refuses prod anything else):
+
+1. Verify the domain with Easy DKIM, and add the three DNS records it names:
+
+   ```sh
+   aws sesv2 create-email-identity --profile prequal-main --region us-east-1 --email-identity <domain> --dkim-signing-attributes NextSigningKeyLength=RSA_2048_BIT
+   aws sesv2 get-email-identity --profile prequal-main --region us-east-1 --email-identity <domain> --query DkimAttributes.Tokens
+   # for each token: CNAME  <token>._domainkey.<domain>  ->  <token>.dkim.amazonses.com
+   ```
+
+2. A MAIL FROM domain of its own, so SPF aligns, and a DMARC policy:
+
+   ```sh
+   aws sesv2 put-email-identity-mail-from-attributes --profile prequal-main --region us-east-1 --email-identity <domain> --mail-from-domain mail.<domain> --behavior-on-mx-failure USE_DEFAULT_VALUE
+   # MX   mail.<domain>   10 feedback-smtp.us-east-1.amazonses.com
+   # TXT  mail.<domain>   "v=spf1 include:amazonses.com ~all"
+   # TXT  _dmarc.<domain> "v=DMARC1; p=quarantine; rua=mailto:<an address of the domain>"
+   ```
+
+3. Wait until it is verified: `aws sesv2 get-email-identity --profile prequal-main --region us-east-1 --email-identity <domain> --query '[VerifiedForSendingStatus, MailFromAttributes.MailFromDomainStatus]'`
+   says `[true, "SUCCESS"]`.
+4. In `infra/lib/environments.ts`, set prod's
+   `deviceCodes` to `{ from: "no-reply@<domain>", fromName: "OneProfile", identity: "<domain>" }`
+   (no `sandbox`) and its `email` to
+   `{ sender: "ses", from: "no-reply@<domain>", fromName: "OneProfile", verifiedDomain: "<domain>", sesRegion: "us-east-1" }`,
+   and staging's the same with its own address or the same domain. Deploy each (section 5), reading
+   the diff: the user pool is updated in place, not replaced.
+5. With production access granted, set dev's `deviceCodes.sandbox` to `false` and deploy dev: its
+   code sender is then granted the sender's identity alone, and the tester invite no longer starts
+   verifications. Delete the dev identities verified only for the sandbox
+   (`aws sesv2 list-email-identities`), keeping `quietharbor@maxxspace.com` and the domain.
+   Staging's `sandbox` goes the same way, or staging moves to an address of the domain.
 
 ## 11. Rolling back
 
@@ -546,6 +613,30 @@ The owner's role is given only here, never by the app or a route; the owner's ow
 in each environment with `owner --invite` (prod's at launch), and its testers from the app's
 Testers card.
 
+**The owner's role and deploys.** The role is membership of the user pool's `owners` group, and a
+group deleted is its members gone: dev's deploy of 2026-10-14 19:28 UTC, from a branch that
+predated the group, deleted it, and the next one made it again, empty. The group is now retained
+(`DeletionPolicy: Retain`) with its logical id fixed, so a deploy that no longer has it, or would
+replace it, leaves it as it is. Membership can still be lost:
+
+- by `owner --remove`, or the group or the account deleted by hand (or with `destroy:dev`);
+- by a deploy from a branch that has the group without this retention (made between the owner's
+  role and it): its template takes the retention back, and a later deploy from a branch without
+  the group then deletes it. **Deploy only from a branch rebased onto `master`**;
+- and once a deploy without the group has left it retained outside the stack, the next deploy with
+  it fails, as the name is taken (`owners already exists`). Then note its members, delete it,
+  deploy, and put them back:
+
+  ```sh
+  aws cognito-idp list-users-in-group --profile prequal-main --user-pool-id <UserPoolId> --group-name owners --query 'Users[].Username'
+  aws cognito-idp delete-group --profile prequal-main --user-pool-id <UserPoolId> --group-name owners
+  npm run deploy:dev          # from infra/
+  ```
+
+Whichever way it went, `owner <email>` puts the account back (from `backend/`), as it did for dev's
+owner on 2026-10-14: `show <email>` then says `OWNER` and the `owners` group, and the app has the
+role at its next token, within the hour, or at once after signing out and in again.
+
 A `<time>` is ISO 8601 in UTC (`2026-11-14T00:00:00Z`), `now`, or `now` plus or minus days, hours
 or minutes (`now+30d`, `now-73h`). Every change in prod needs `--yes`. Prod's subscriptions are
 written by the payment provider's webhook alone (Phase 8): the script refuses to set one there.
@@ -737,41 +828,16 @@ export AWS_PROFILE=prequal-main AWS_REGION=us-east-1 CDK_DEPLOY_ACCOUNT=97603332
 
 ### Before prod
 
-10. **Verify the sending domain in SES**, with DKIM, a custom MAIL FROM domain and DMARC:
-
-    ```sh
-    aws sesv2 create-email-identity --email-identity <domain>
-    aws sesv2 get-email-identity --email-identity <domain> --query 'DkimAttributes.Tokens' --output text
-    # In the domain's DNS: for each of the 3 tokens, CNAME <token>._domainkey.<domain> -> <token>.dkim.amazonses.com
-    aws sesv2 put-email-identity-mail-from-attributes --email-identity <domain> --mail-from-domain mail.<domain> --behavior-on-mx-failure USE_DEFAULT_VALUE
-    # In the DNS: MX mail.<domain> 10 feedback-smtp.us-east-1.amazonses.com
-    #             TXT mail.<domain> "v=spf1 include:amazonses.com ~all"
-    #             TXT _dmarc.<domain> "v=DMARC1; p=none; rua=mailto:toniojbusiness@gmail.com"
-    aws sesv2 get-email-identity --email-identity <domain> --query '{sending: VerifiedForSendingStatus, dkim: DkimAttributes.Status, mailFrom: MailFromAttributes.MailFromDomainStatus}'
-    # wait for: sending true, dkim SUCCESS, mailFrom SUCCESS (minutes to hours, as DNS spreads)
-    ```
-
-11. **Move SES out of its sandbox** (the account's, in us-east-1: dev and staging leave it too, and
-    then reach any address), and wait for AWS's answer (about a day, by email):
-
-    ```sh
-    aws sesv2 put-account-details --production-access-enabled --mail-type TRANSACTIONAL \
-      --website-url <staging DownloadsUrl>/legal/terms-of-service.html \
-      --contact-language EN --additional-contact-email-addresses toniojbusiness@gmail.com \
-      --use-case-description "OneProfile, a desktop app, emails its own customers one-time codes: Cognito sign-up and password-reset codes, a code to add a new computer to an account, and a code to move the account's session to another computer. Only to the address the customer signed up with, a few a month each; no marketing. Bounces and complaints are handled by SES's account-level suppression list."
-    aws sesv2 get-account --query '{production: ProductionAccessEnabled, review: Details.ReviewDetails.Status}'   # production: true
-    ```
-
-12. **Point prod at the domain**, in `infra/lib/environments.ts` (a pull request), and read the
-    synth's word that it can be deployed (`npm --prefix infra test`):
-
-    ```ts
-    email: { sender: "ses", from: "no-reply@<domain>", fromName: "OneProfile", verifiedDomain: "<domain>", sesRegion: "us-east-1" },
-    deviceCodes: { from: "no-reply@<domain>", fromName: "OneProfile", identity: "<domain>" },
-    ```
-
-    Staging can move to `no-reply-staging@<domain>` the same way (its `deviceCodes`, `identity:
-    "<domain>"`, `sandbox` left out).
+10. **Verify the sending domain in SES**, with Easy DKIM, a MAIL FROM domain of its own and DMARC:
+    section 10, "At launch", **Prod's sending domain**, steps 1 to 3 (each command and DNS record
+    there), until `get-email-identity` says `[true, "SUCCESS"]`.
+11. **Move SES out of its sandbox**: section 10, "At launch", **Production access**, with
+    `put-account-details` (the account's, in us-east-1: dev and staging leave it too). With no
+    website, `--website-url` can be staging's terms page, `<staging DownloadsUrl>/legal/terms-of-service.html`.
+    Wait for AWS's answer (about a day, by email) and `get-account`'s `true`.
+12. **Point prod at the domain**: section 10's step 4, in `infra/lib/environments.ts` (a pull
+    request): prod's `deviceCodes` and `email` to the domain's `no-reply@<domain>`. Then
+    `npm --prefix infra test`, and the synth no longer refuses prod.
 
 ### Releasing prod
 
@@ -989,7 +1055,7 @@ access after asking.
 The owner's own dev account was then made with `owner <email> --invite`: Cognito emailed it a
 temporary password, and it is in `owners`, waiting on its first sign-in. Device codes in dev reach
 only addresses verified in SES's sandbox (section 10), so its address, and a dev tester's, is
-verified there before a computer is added.
+verified there before a computer is added (a tester's, by the owner's invite).
 
 **dev, payments with Stripe (Phase 8, step 8)**, on 2026-10-14 (UTC), from the branch rebased
 onto Phase 6's catalog, with `npm run diff -- -c env=dev` read first: the three payment functions,
@@ -1031,6 +1097,27 @@ opens driven in a browser):
   access for 3 days from the failure (`graceEndsAt`); the failure moved 73 hours back in the table,
   no access (`payment_past_due`). A test clock's events carry the real time, so the grace runs on
   the real clock there too.
+
+**dev, codes that can't be sent, and the owner's role kept**, on 2026-10-14 (UTC), after rebasing
+onto Stripe (step 8) and the session lease (step 9), with the diff read first: nothing deleted or
+replaced; the `owners` group given `DeletionPolicy` and `UpdateReplacePolicy: Retain`; the tester
+invite's role given SES's `GetAccount`, `VerifyEmailIdentity` (on `*`, the only resource IAM takes
+for it, as the first deploy's `AccessDenied` showed) and `GetEmailIdentity`, and its
+`CODE_EMAIL_SANDBOX`; every function's code updated in place. Before it, the owner's account was put
+back in `owners` with `owner <email>` (a deploy from a branch before the group had deleted it at
+19:28 UTC), and its address verified in SES.
+
+End to end, with a test account and a tester made for it on mail.tm addresses not verified in SES,
+and deleted after with their items, records, identities and mailboxes: adding a computer answered
+`503 code_not_sent` (`address_unverified`), the app's view said the code wasn't sent and why, and the
+table had no code and no send counted; Try again at once was refused the same way, not held back.
+With the address verified through SES's link, Try again sent the code, counted once, and it added
+the computer. The admin script's `owner` gave the account the role (`cognito:groups ["owners"]`,
+`GET /me` `OWNER`). Its invite of the tester made the tester's SES identity and said they must open
+AWS's link; invited again unopened, SES emailed the link again; opened, the next invite said nothing
+of it; the tester's first sign-in then had its code emailed and added its computer. The app built
+for dev, in its own home folders, showed the card's "Code not sent" with the reason and Try again,
+then, the address verified, the code's field, and the code added the computer.
 
 **dev, deploys from GitHub Actions and the alarm (launch, step 12)**, on 2026-10-14 (UTC), from
 the branch on master, with `npm run diff -- -c env=dev` read first: the alarm topic, its policy,

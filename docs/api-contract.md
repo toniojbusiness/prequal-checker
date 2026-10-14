@@ -115,7 +115,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 429 | `code_attempts_exceeded` | 5 wrong codes: ask again for a new one |
 | 429 | `code_rate_limited` | Another code was asked for too soon: one a minute an installation, 10 a day an account, device and takeover codes together; `retryAt` |
 | 500 | `internal_error` | Anything else; the details are in the function's log, never in the answer |
-| 503 | `code_not_sent` | The device's or takeover's code couldn't be emailed: ask again in a minute |
+| 503 | `code_not_sent` | The device's or takeover's code couldn't be emailed, and is taken back: counted against no limit, so it may be asked for again at once; `reason` |
 | 503 | `catalog_unavailable` | `GET /sites` before any site catalog is published to the environment |
 
 ## Routes
@@ -279,6 +279,13 @@ never an address the app sends); the same call with `code` makes it `ACTIVE`. Re
 - Without `code`, a pending device whose code is still open answers 202 again and sends none (the
   app registers each time it starts); `"resend": true` sends another. A code is sent at most once a
   minute an installation and 10 times a day an account (`429 code_rate_limited`, `retryAt`).
+- A code SES refuses to send is `503 code_not_sent`, with why in `reason`: `address_unverified`
+  (SES's sandbox, which mails only addresses verified in it: an environment before production
+  access, dev), `busy` (SES's sending rate or daily quota), or `unavailable` (anything else; new
+  reasons may come, and the app shows them as this one). The code is taken back (its `VERIFY#` item,
+  and the account's `recentCodes` as they were), so it counts against neither limit and the device
+  has none to wait on: asking again (`"resend": true`) sends one at once. A new device stays
+  `PENDING`, holding its place among the plan's.
 - The device is bound to the sign-in its code was entered on (the access token's `device_key`).
   From another sign-in, an `ACTIVE` device answers 202 too and is sent a code (it takes no other of
   the plan's devices); entering it binds the device to the new sign-in, and Cognito forgets the old
@@ -482,8 +489,15 @@ trimmed and taken in lower case, as sign-in is.
 
 ```json
 { "email": "tess@example.com", "endsAt": "2026-12-01T05:00:00Z" }
-200 { "tester": { "userId": "7e57…", "email": "tess@example.com", "state": "ACTIVE", "signedIn": false, "grantedAt": "2026-10-14T17:00:00Z", "endsAt": "2026-12-01T05:00:00Z", "cancelledAt": null }, "invited": true }
+200 { "tester": { "userId": "7e57…", "email": "tess@example.com", "state": "ACTIVE", "signedIn": false, "grantedAt": "2026-10-14T17:00:00Z", "endsAt": "2026-12-01T05:00:00Z", "cancelledAt": null }, "invited": true, "addressApproval": "sent" }
 ```
+
+Where the environment's SES is in its sandbox (dev, until production access), no device code
+reaches an address that isn't verified in SES, so the invite also starts the tester's address's
+verification there, and says how it went in `addressApproval`: `sent` (SES emailed the address a
+link to open, again for one not yet opened), `verified` (it is already), or `failed` (SES couldn't
+be asked: inviting again asks again). The grant stands whichever. Out of the sandbox, or once SES
+has production access, nothing is asked and `addressApproval` is left out.
 
 Errors: `403 owner_required`, `400 tester_end_past`, `400 tester_email_invalid`, `400
 tester_is_owner`, `400 bad_request`, the device and account checks.

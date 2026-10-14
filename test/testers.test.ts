@@ -92,6 +92,21 @@ test("inviting sends the email and the end, says whether Cognito emailed a tempo
   assert.deepEqual(again.testers.map((row) => [row.email, row.state]), [["tess@example.com", "ACTIVE"], ["ollie@example.com", "ACTIVE"]]);
 });
 
+test("in a test environment's email sandbox, the invite also says the tester must approve their address, or that it couldn't be sent for approval", async () => {
+  answers = [json(200, { tester: TESS, invited: true, addressApproval: "sent" }), json(200, { testers: [TESS] })];
+  const sent = await service().invite("tess@example.com", null);
+  assert.equal(
+    sent.notice,
+    "Invited tess@example.com. They'll get an email with a temporary password. This test version can only email approved addresses, so Amazon Web Services also emailed them a link to approve theirs: they need to open it before OneProfile can email them the code that adds their computer.",
+  );
+  seen = [];
+  answers = [json(200, { tester: TESS, invited: true, addressApproval: "failed" }), json(200, { testers: [TESS] })];
+  assert.match((await service().invite("tess@example.com", null)).notice ?? "", /couldn't be sent for approval.*invite them again/);
+  seen = [];
+  answers = [json(200, { tester: TESS, invited: false, addressApproval: "verified" }), json(200, { testers: [TESS] })];
+  assert.equal((await service().invite("tess@example.com", null)).notice, "tess@example.com already has an account: it's now a tester's, with no new email.");
+});
+
 test("what an invite is refused for, in words; a bad email or a past day is caught before anything is sent", async () => {
   assert.equal(await refusal(service().invite("not an email", null)), "Enter the tester's email address.");
   assert.equal(await refusal(service().invite("tess@example.com", "2020-01-01T00:00:00Z")), "Pick an end date after today, or leave it empty for no end.");

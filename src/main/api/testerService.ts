@@ -47,10 +47,9 @@ export class TesterService {
     } catch (err) {
       throw new Error(problemOf(err));
     }
-    const notice = answer.invited
-      ? `Invited ${answer.tester.email ?? address}. They'll get an email with a temporary password.`
-      : `${answer.tester.email ?? address} already has an account: it's now a tester's, with no new email.`;
-    return this.refreshed(answer.tester, notice);
+    const who = answer.tester.email ?? address;
+    const notice = answer.invited ? `Invited ${who}. They'll get an email with a temporary password.` : `${who} already has an account: it's now a tester's, with no new email.`;
+    return this.refreshed(answer.tester, [notice, approvalWords(answer.addressApproval)].filter(Boolean).join(" "));
   }
 
   /** Cancels a tester's access, which ends at their next request. A refusal throws, in words. */
@@ -119,6 +118,16 @@ function rowsOf(testers: Tester[] | undefined): TesterRow[] {
         ]
       : [],
   );
+}
+
+/**
+ * What the owner should know of a test environment's email (SES's sandbox), which emails a code
+ * only to an address verified in it: what the invite did for the tester's; nothing where it isn't needed.
+ */
+function approvalWords(approval: TesterGranted["addressApproval"]): string {
+  if (approval === "sent") return "This test version can only email approved addresses, so Amazon Web Services also emailed them a link to approve theirs: they need to open it before OneProfile can email them the code that adds their computer.";
+  if (approval === "failed") return "Their address couldn't be sent for approval, which this test version needs before it can email them a code: invite them again to try once more.";
+  return "";
 }
 
 /** A refusal, in words. */

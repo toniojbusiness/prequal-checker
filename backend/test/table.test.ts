@@ -173,6 +173,22 @@ test("a registration is one transaction: the device put if new, its code, and th
   assert.match(first?.Update?.ConditionExpression ?? "", /attribute_not_exists\(#version\)/);
 });
 
+test("a code that couldn't be emailed is taken back: its item, if still the one written, and the account's sends, at the version its write left", async () => {
+  const { sent, accounts } = table();
+  assert.equal(await accounts.withdrawCode("u", { version: 4, installationId: DEVICE.installationId, codeHash: "h", recentCodes: ["2026-10-14T11:00:00Z"] }), "written");
+  const [code, account] = (sent[0] as TransactWriteCommand).input.TransactItems ?? [];
+  assert.deepEqual(code?.Delete, { TableName: "prequal-checker-test", Key: { PK: "USER#u", SK: `VERIFY#${DEVICE.installationId}` }, ConditionExpression: "codeHash = :hash", ExpressionAttributeValues: { ":hash": "h" } });
+  assert.equal(account?.Update?.UpdateExpression, "SET recentCodes = :codes, #version = :next");
+  assert.equal(account?.Update?.ConditionExpression, "attribute_exists(PK) AND #version = :version");
+  assert.deepEqual(account?.Update?.ExpressionAttributeValues, { ":version": 4, ":codes": ["2026-10-14T11:00:00Z"], ":next": 5 });
+  await accounts.withdrawCode("u", { version: 2, installationId: DEVICE.installationId, codeHash: "h", recentCodes: [], kind: "takeover" });
+  assert.deepEqual(((sent[1] as TransactWriteCommand).input.TransactItems ?? [])[0]?.Delete?.Key, { PK: "USER#u", SK: `TAKEOVER#${DEVICE.installationId}` });
+  const lost = table(() => {
+    throw cancelled("ConditionalCheckFailed", "None");
+  });
+  assert.equal(await lost.accounts.withdrawCode("u", { version: 4, installationId: DEVICE.installationId, codeHash: "h", recentCodes: [] }), "conflict");
+});
+
 test("a conditional write that loses answers conflict; any other failure is thrown", async () => {
   const failing = (err: unknown) =>
     table(() => {
@@ -341,6 +357,7 @@ test("every write names in its expressions each name and value it is sent, as Dy
   await accounts.registerDevice("u", { version: 0, device: DEVICE, was: null, maxDevices: 1, code: CODE, recentCodes: [] });
   await accounts.registerDevice("u", { version: 2, device: DEVICE, was: "REMOVED", maxDevices: 1, code: CODE, recentCodes: [] });
   for (const status of ["PENDING", "ACTIVE"] as const) await accounts.sendCode("u", { version: 1, status, code: CODE, recentCodes: [] });
+  for (const version of [0, 4]) await accounts.withdrawCode("u", { version, installationId: DEVICE.installationId, codeHash: "h", recentCodes: [] });
   await accounts.countAttempt("u", DEVICE.installationId, 0);
   for (const cognitoDeviceKey of ["us-east-1_a", null]) for (const status of ["PENDING", "ACTIVE"] as const) await accounts.verifyDevice("u", { installationId: DEVICE.installationId, from: { status, cognitoDeviceKey }, cognitoDeviceKey: "us-east-1_b", codeHash: "h", attempts: 0, at: "t", details });
   await accounts.touchDevice("u", DEVICE.installationId, { cognitoDeviceKey: "us-east-1_b", at: "t", details });
