@@ -21,7 +21,8 @@ export default {
   async fill(ctx) {
     // The register component, which holds its boxes as slotted children.
     const form = '*:has(> input[slot="username"])';
-    await declineCookies(ctx.cdp, { reject: /^reject all cookies$/i });
+    // Its banner can save the choice itself and go before its button is clicked.
+    await declineCookies(ctx.cdp, { reject: /^reject all cookies$/i }).catch(() => undefined);
     await ctx.cdp.waitFor('input[slot="username"]', 30_000);
     return fillSteps(ctx, { next: /^next$/i, submit: /^(create (an |my )?account|register|sign up)$/i, signUp: true, form, maxSteps: 4 });
   },

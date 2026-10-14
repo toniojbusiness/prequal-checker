@@ -37,6 +37,17 @@ export default {
     await ctx.cdp.evaluate(`(() => { const box = document.querySelector("${form} #registerTerms"); if (box && !box.checked) box.click(); return true; })()`);
     const run = withPasswordRule(ctx, PASSWORD_RULE, "Grecotel takes only passwords of 8 or more characters with a lower-case and a capital letter, a digit and one of !@#$%^&*");
     // One page, so there is never a button to advance with.
-    return fillSteps(run, { next: /(?!)/, submit: /^join now$/i, signUp: true, form, maxSteps: 2, questions: QUESTIONS });
+    return fillSteps(run, {
+      next: /(?!)/,
+      submit: /^join now$/i,
+      signUp: true,
+      form,
+      maxSteps: 2,
+      questions: QUESTIONS,
+      // The dialog scrolls inside itself, and its "JOIN NOW" starts below its fold.
+      beforePage: async ({ cdp }) => {
+        await cdp.evaluate(`(document.querySelector("${form} button.remote__register")?.scrollIntoView({ block: "center" }), true)`);
+      },
+    });
   },
 } satisfies SignupAdapter;
