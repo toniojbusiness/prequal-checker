@@ -13,9 +13,10 @@ const QUESTIONS: SiteQuestion[] = [{ id: "termsAgreement", ask: [/\bby subscribi
 /**
  * Grecotel (hotels and resorts in Greece) and its free Privilege Club, on its own WordPress site:
  * the header's "PRIVILEGE CLUB" slides in a dialog on its log-in form, and its "JOIN NOW" swaps
- * in the join form (both drawn off screen until then): the email, first and last name and the password twice, with the club's terms box,
- * ticked (by script: a styled stand-in covers it); its "JOIN NOW" creates the membership. The log-in form is never filled.
- * Cookiebot's banner is answered "Reject non-essential".
+ * in the join form (both drawn off screen until then): the email, first and last name and the
+ * password twice, with the club's terms box, ticked (by script: a styled stand-in covers it); its
+ * "JOIN NOW" creates the membership. The log-in form is never filled. Cookiebot's banner is
+ * answered "Reject non-essential".
  */
 export default {
   kind: "signup",
