@@ -26,6 +26,12 @@ export interface BackendEndpoints {
    * Absent from an entry written before Phase 7.
    */
   downloadsUrl?: string;
+  /**
+   * The public key of the environment's site catalog key (base64 DER, SubjectPublicKeyInfo, ECDSA
+   * P-256): every catalog's signature is checked against it before a site of it runs
+   * (api/sitesService.ts). Absent from an entry written before Phase 6, whose app loads no catalog.
+   */
+  catalogPublicKey?: string;
 }
 
 export type BackendConfig =
@@ -57,7 +63,7 @@ export function resolveBackend(built: unknown): BackendConfig {
   const unconfigured = (reason: string): BackendConfig => ({ state: "unconfigured", environment: env, reason });
   if (endpoints === null || endpoints === undefined) return unconfigured(`no ${env} backend is deployed yet (config/backend.json)`);
   if (typeof endpoints !== "object") return unconfigured(`config/backend.json's ${env} entry isn't an object`);
-  const { apiUrl, region, userPoolId, userPoolClientId, downloadsUrl } = endpoints as Record<string, unknown>;
+  const { apiUrl, region, userPoolId, userPoolClientId, downloadsUrl, catalogPublicKey } = endpoints as Record<string, unknown>;
   /** `value` as a base URL the app may fetch from, or why it can't be one. */
   const baseUrl = (name: string, value: unknown): URL | string => {
     let url: URL;
@@ -78,5 +84,16 @@ export function resolveBackend(built: unknown): BackendConfig {
   if (typeof region !== "string" || !REGION.test(region)) return unconfigured(`config/backend.json's ${env} region isn't an AWS region`);
   if (typeof userPoolId !== "string" || !userPoolId.startsWith(`${region}_`) || !/^[\w-]+_[0-9A-Za-z]+$/.test(userPoolId)) return unconfigured(`config/backend.json's ${env} userPoolId isn't a user pool of ${region}`);
   if (typeof userPoolClientId !== "string" || !/^[0-9a-z]{1,128}$/.test(userPoolClientId)) return unconfigured(`config/backend.json's ${env} userPoolClientId isn't an app client id`);
-  return { state: "configured", environment: env, apiUrl: url.href.replace(/\/+$/, ""), region, userPoolId, userPoolClientId, ...(downloads ? { downloadsUrl: downloads.href.replace(/\/+$/, "") } : {}) };
+  // An ECDSA P-256 SubjectPublicKeyInfo is 91 bytes: 124 characters of base64.
+  if (catalogPublicKey !== undefined && (typeof catalogPublicKey !== "string" || !/^[A-Za-z0-9+/]{120,200}={0,2}$/.test(catalogPublicKey))) return unconfigured(`config/backend.json's ${env} catalogPublicKey isn't a public key`);
+  return {
+    state: "configured",
+    environment: env,
+    apiUrl: url.href.replace(/\/+$/, ""),
+    region,
+    userPoolId,
+    userPoolClientId,
+    ...(downloads ? { downloadsUrl: downloads.href.replace(/\/+$/, "") } : {}),
+    ...(typeof catalogPublicKey === "string" ? { catalogPublicKey } : {}),
+  };
 }

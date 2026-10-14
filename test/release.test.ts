@@ -2,6 +2,7 @@
 // from a feed, and the order a release's files go up in. Run in plain Node, as npm run release runs it.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -49,4 +50,57 @@ test("each platform's files are its version's, its feed electron-updater's, and 
     assert.ok(platform.files.every((name) => !name.includes("latest")), "a version's files are cached long");
     assert.ok(platform.feed.includes("latest") && platform.latest[1].includes("latest"));
   }
+});
+
+/** `expression` evaluated with scripts/catalog.mjs's exports in scope, in plain Node: awaited, as some of them are async. */
+function catalogScript(expression: string): unknown {
+  const script = path.resolve("scripts/catalog.mjs");
+  const code = `import(${JSON.stringify(script)}).then(async (c) => console.log(JSON.stringify(await (${expression})(c))))`;
+  return JSON.parse(execFileSync(process.execPath, ["-e", code], { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+}
+
+test("a release refuses what holds a site recipe: a sites bundle, a source map of a site file, or a script with a site's start page", () => {
+  const files = [
+    { name: "dist/main.js", text: 'const x = "https://www.example.com/account/create";' },
+    { name: "dist/main.js.map", text: JSON.stringify({ sources: ["../src/main/main.ts", "../src/main/sites/example-signup.ts"] }) },
+    { name: "dist/sites.js", text: "module.exports = {}" },
+    { name: "dist/renderer/renderer.js", text: "const y = 1;" },
+    { name: "dist/preload.js.map", text: JSON.stringify({ sources: ["../src/preload/preload.ts"] }) },
+  ];
+  assert.deepEqual(catalogScript(`(c) => c.recipesIn(${JSON.stringify(files)}, ["https://www.example.com/account/create"])`), [
+    "dist/main.js holds the site that starts at https://www.example.com/account/create",
+    "dist/main.js.map maps ../src/main/sites/example-signup.ts",
+    "dist/sites.js is a bundle of the sites",
+  ]);
+  assert.deepEqual(catalogScript(`(c) => c.recipesIn(${JSON.stringify(files.slice(3))}, ["https://www.example.com/account/create"])`), []);
+  assert.throws(() => release(`(r) => r.refuseRecipes(${JSON.stringify(files)}, ["https://www.example.com/account/create"], "The build in dist/")`), /The build in dist\/ holds site recipes/);
+});
+
+test("the app is built internal unless PQ_BUILD says customer, whose main.js takes in no site file", () => {
+  assert.deepEqual(catalogScript(`(c) => [c.buildMode(undefined), c.buildMode("internal"), c.buildMode("customer")]`), ["internal", "internal", "customer"]);
+  assert.throws(() => catalogScript(`(c) => c.buildMode("release")`), /PQ_BUILD is one of internal, customer/);
+  // The bundle build.mjs makes of src/main/main.ts, each way: the generated registry, or none in its place.
+  const inputs = catalogScript(`async (c) => {
+    const { build } = await import("esbuild");
+    const main = (plugins) => build({ entryPoints: ["src/main/main.ts"], bundle: true, write: false, metafile: true, platform: "node", format: "cjs", external: ["electron"], logLevel: "silent", plugins });
+    return [c.siteInputs((await main([c.noSites])).metafile).length, c.siteInputs((await main([])).metafile).length];
+  }`) as [number, number];
+  assert.equal(inputs[0], 0, "a customer build holds no site");
+  assert.ok(inputs[1] > 100, "an internal build holds every site");
+});
+
+test("a catalog is the sites bundle and its manifest: every site file, run as a registry, versioned by its build time and content", () => {
+  const built = catalogScript(`async (c) => {
+    const { code, manifest, manifestText } = await c.buildCatalog("dev", new Date("2026-10-14T11:00:00Z"));
+    const module = { exports: {} };
+    new Function("module", "exports", "require", code.toString("utf8"))(module, module.exports, require);
+    return { manifest, signedText: JSON.parse(manifestText).version === manifest.version, size: code.length, files: module.exports.siteFiles.map(([file]) => file) };
+  }`) as { manifest: Record<string, unknown>; signedText: boolean; size: number; files: string[] };
+  const files = readdirSync("src/main/sites").filter((name) => name.endsWith(".ts")).sort();
+  assert.deepEqual(built.files, files);
+  assert.equal(built.manifest.sites, files.length);
+  assert.equal(built.manifest.size, built.size);
+  assert.equal(built.manifest.environment, "dev");
+  assert.match(String(built.manifest.version), /^20261014T110000Z-[0-9a-f]{12}$/);
+  assert.ok(built.signedText);
 });

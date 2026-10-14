@@ -7,13 +7,14 @@ import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type AuthView, type BackendStatus, type DevicesView, type PlanView, type ProfileClaimView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AuthView, type BackendStatus, type DevicesView, type PlanView, type ProfileClaimView, type SitesView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
-import { adapters, findAdapter, isAllowedUrl, sitePlatform } from "./adapters";
+import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc } from "./account";
 import { REMOVED_NOTICE } from "./api/authService";
 import { Backend } from "./api/backend";
 import { builtBackend } from "./api/config";
+import { BUILD } from "./buildMode";
 import { followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
@@ -108,13 +109,16 @@ const testEmail = (() => {
  * --create-accounts and never with a test flag. Status lines go to stdout, profile values and
  * emails redacted.
  */
-const realYoloIds = (() => {
+const realYolo = (() => {
   const value = option("--yolo");
   if (value === undefined) return undefined;
   if (trial) throw new Error("--yolo is a real run: it can't go with --test-run, --test-yolo or --test-mode");
   if (!process.argv.includes("--create-accounts")) throw new Error("--yolo creates real accounts and submits soft-pull prequalifications: add --create-accounts to run it");
-  return isKind(value) ? adapters.filter((a) => (a.kind ?? "prequal") === value).map((a) => a.id) : value.split(",").filter(Boolean);
+  return value;
 })();
+
+/** --yolo's sites: its section's, once the sites are there (a customer build's come from its catalog, see sitesFor), or the ones it names. */
+let realYoloIds = realYolo === undefined ? undefined : isKind(realYolo) ? [] : realYolo.split(",").filter(Boolean);
 
 /**
  * `--health-check [<site>,<site>...]`: a health check (healthRunner.ts) clicked through the
@@ -171,7 +175,14 @@ function cliLog(line: string): void {
 }
 
 /** The sites a command-line YOLO run takes, test or real: a section's run of them leaves the rest out. */
-const cliYoloIds = testYoloIds ?? realYoloIds;
+let cliYoloIds = testYoloIds ?? realYoloIds;
+
+/** --yolo's section, once the sites are there. */
+function takeYoloSection(): void {
+  if (realYolo === undefined || !isKind(realYolo)) return;
+  realYoloIds = adapters.filter((a) => (a.kind ?? "prequal") === realYolo).map((a) => a.id);
+  cliYoloIds = testYoloIds ?? realYoloIds;
+}
 
 /** `--gap <s>` (90 by default for --yolo, none for --test-yolo): how long a command-line YOLO run waits between sites. */
 const cliGapMs = (() => {
@@ -275,7 +286,16 @@ const LOG_BYTES = 1_000_000;
  */
 let backendApi: Backend | null = null;
 function backend(): Backend {
-  backendApi ??= new Backend({ userData: accountUserData, vault, appVersion: app.getVersion() });
+  backendApi ??= new Backend({
+    userData: accountUserData,
+    vault,
+    appVersion: app.getVersion(),
+    // A site catalog that wasn't taken, and why: printed, and kept in the error log.
+    log: (line) => {
+      console.log(line);
+      logError(line);
+    },
+  });
   return backendApi;
 }
 
@@ -1541,7 +1561,20 @@ function fromSidebar(event: IpcMainInvokeEvent | IpcMainEvent): void {
 function registerIpc(): void {
   registerProfileIpc();
   registerGmailIpc(fromSidebar, (status) => sidebar.webContents.send("gmail:status", status));
-  registerAccountIpc(fromSidebar, (view) => toSidebar("auth:status", view), () => backend().auth, () => backend().subscription, () => backend().device, (view) => toSidebar("devices:status", view), (view) => toSidebar("plan:status", view), () => backend().upgrade);
+  registerAccountIpc(
+    fromSidebar,
+    (view) => toSidebar("auth:status", view),
+    () => backend().auth,
+    () => backend().subscription,
+    () => backend().device,
+    (view) => {
+      toSidebar("devices:status", view);
+      devicesChanged(view);
+    },
+    (view) => toSidebar("plan:status", view),
+    () => backend().upgrade,
+    accountChanged,
+  );
   ipcMain.handle("profile:get", async (event) => {
     fromSidebar(event);
     const profile = await loadProfile();
@@ -1560,6 +1593,10 @@ function registerIpc(): void {
     fromSidebar(event);
     if (fixture) return fixture.sites;
     return adapters.map((a): SiteInfo => ({ id: a.id, name: a.name, kind: a.kind ?? "prequal", domain: domainOf(a.startUrl), category: siteCategory(a, domainOf(a.startUrl)) }));
+  });
+  ipcMain.handle("sites:status", (event): SitesView => {
+    fromSidebar(event);
+    return sitesView();
   });
   ipcMain.handle("sites:run", async (event, siteId: string) => {
     fromSidebar(event);
@@ -2634,6 +2671,81 @@ function tidyNowAndThen(busy: () => boolean): void {
   setInterval(tidy, 6 * 60 * 60_000).unref();
 }
 
+// A customer build's sites (buildMode.ts)
+
+/**
+ * Whether this build's sites come from the backend's signed catalog (api/sitesService.ts): a
+ * customer build's, which has none of its own. An internal build runs its own and never asks.
+ */
+const catalogBuild = BUILD === "customer";
+
+/** No sites: a customer build's, while it has no catalog it may use. */
+const NO_SITES: SiteRegistry = { siteFiles: [], siteFamilies: {} };
+
+/** Where the site list comes from, for the sidebar: never a catalog's code. */
+function sitesView(): SitesView {
+  if (!catalogBuild) return { source: "bundled", state: "ready", message: null };
+  const { state } = backend().sites.current();
+  return { source: "catalog", state: state.state, message: state.state === "unavailable" ? state.message : state.state === "loading" ? "Loading the sites..." : null };
+}
+
+/**
+ * A customer build's sites from now on: the catalog's while it may be used, none otherwise, the
+ * sidebar told each time they change. Resolves once the backend answered (or couldn't be reached).
+ */
+function watchCatalog(): Promise<SitesView> {
+  const sites = backend().sites;
+  let running: SiteRegistry | null = null;
+  let told = "";
+  let said = "";
+  sites.onChange((state, registry) => {
+    const replaced = registry !== running;
+    if (replaced) {
+      running = registry;
+      useSites(registry ?? NO_SITES);
+    }
+    const view = sitesView();
+    const line = state.state === "ready" ? `${state.sites} sites, catalog ${state.version}${state.offline ? `, offline until ${state.usableUntil}` : ""}` : `${state.state}${view.message ? `: ${view.message}` : ""}`;
+    if (line !== said) console.log(`SITES ${(said = line)}`);
+    // A new catalog changes the list whether or not its state reads the same.
+    if (!replaced && JSON.stringify(view) === told) return;
+    told = JSON.stringify(view);
+    toSidebar("sites:changed", view);
+  });
+  return sites.start().then(() => sitesView());
+}
+
+/** The account the sites were last asked for, by its email and terms: "" signed out, null before the first. */
+let accountSeen: string | null = null;
+
+/** A customer build asks for the catalog again when someone signs in or accepts the terms, and has none once they sign out. */
+function accountChanged(view: AuthView): void {
+  if (!catalogBuild) return;
+  // Terms the app didn't know yet become known after the start's own check: only their acceptance asks again.
+  const key = view.email ? `${view.email} ${view.terms === "required" ? "terms required" : ""}` : "";
+  const first = accountSeen === null;
+  if (key === accountSeen) return;
+  accountSeen = key;
+  // The first view is the one the app started with, which the start's own check already asks for.
+  if (first) return;
+  if (view.email) void backend().sites.refresh();
+  else backend().sites.signedOut();
+}
+
+/** This computer's standing with the account the sites were last asked for. */
+let deviceSeen: DevicesView["state"] | null = null;
+
+/**
+ * A customer build without its sites asks for the catalog again as this computer's standing with
+ * the account changes: registered and waiting on its emailed code (which the list then says to
+ * enter), or an active device once it is entered.
+ */
+function devicesChanged(view: DevicesView): void {
+  if (!catalogBuild || view.state === deviceSeen) return;
+  deviceSeen = view.state;
+  if ((view.state === "active" || view.state === "code") && backend().sites.current().state.state !== "ready") void backend().sites.refresh();
+}
+
 // Spool runners (spool.ts)
 
 /** The spool runner going on, if any. */
@@ -2729,6 +2841,12 @@ function openSavedProfiles(): boolean {
 }
 
 app.whenReady().then(async () => {
+  if (catalogBuild) {
+    const ready = watchCatalog();
+    // A command-line run takes the sites there are once the backend answered; the app lists them as they come.
+    if ((commandLine && !process.argv.includes("--snapshot")) || process.argv.includes("--list-sites")) await ready;
+  }
+  takeYoloSection();
   if (process.argv.includes("--list-sites")) {
     // For scripts/test-sites.mjs: every site, what a test run of it does outside the app, and the
     // platform it runs on (scripts/platforms.mjs counts them).

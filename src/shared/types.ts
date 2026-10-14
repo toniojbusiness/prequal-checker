@@ -629,6 +629,17 @@ export interface BackendStatus {
 }
 
 /**
+ * Where the site list comes from, for the sidebar: an internal build's own sites ("bundled"), or a
+ * customer build's signed catalog from the backend (src/main/api/sitesService.ts), which is being
+ * loaded, ready, or not to be had now, with why in a sentence (`message`). Never a catalog's code.
+ */
+export interface SitesView {
+  source: "bundled" | "catalog";
+  state: "ready" | "loading" | "unavailable";
+  message: string | null;
+}
+
+/**
  * Where the app's update stands (src/main/updates.ts): nothing to show (none: up to date, still
  * checking, or updates off), one downloading, one downloaded and ready to install on a restart
  * (Windows; `busy` while a run goes on, which the restart would cut short), or one to download by
@@ -786,6 +797,10 @@ export interface Api {
   /** The saved profile as it changes outside the editor: a run added or turned down a site question. */
   onProfile(callback: (profile: ProfileView) => void): void;
   listSites(): Promise<SiteInfo[]>;
+  /** Where the site list comes from, and why it is empty where it is. */
+  sitesStatus(): Promise<SitesView>;
+  /** The site list changed (a customer build's catalog loaded, replaced or gone): ask for it again. */
+  onSites(callback: (view: SitesView) => void): void;
   runSite(siteId: string): Promise<void>;
   /** The run going on's latest status, or null for none. */
   currentRun(): Promise<RunStatus | null>;

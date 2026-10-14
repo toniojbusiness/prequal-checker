@@ -199,7 +199,15 @@ test("a path must start with a single slash, so no request can be sent to anothe
   assert.equal(seen.length, 0);
 });
 
-const configured = (port = base): BackendConfig => ({ state: "configured", environment: "dev", apiUrl: port, region: "us-east-1", userPoolId: "us-east-1_Example1", userPoolClientId: "abcdefghijklmnopqrstuvwxyz" });
+const configured = (port = base): BackendConfig => ({
+  state: "configured",
+  environment: "dev",
+  apiUrl: port,
+  region: "us-east-1",
+  userPoolId: "us-east-1_Example1",
+  userPoolClientId: "abcdefghijklmnopqrstuvwxyz",
+  catalogPublicKey: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE".padEnd(124, "A"),
+});
 
 /** Stands in for the OS key: what it "encrypts" is only marked as such. */
 const vault = { encrypt: (text: string) => Buffer.from(`sealed:${text}`), decrypt: (data: Buffer) => data.toString().replace(/^sealed:/, "") };
@@ -224,6 +232,9 @@ class SignedIn extends AuthService {
   }
   override async accessToken(): Promise<string | null> {
     return "token";
+  }
+  override userId(): string | null {
+    return "user-123";
   }
 }
 
@@ -310,7 +321,7 @@ test("each service calls its route of docs/api-contract.md, signed in with the i
   await backend.session.lease();
   await backend.session.lease("s-1");
   await backend.session.release();
-  await backend.sites.catalog();
+  await backend.sites.refresh();
   await backend.profiles.claim("fp");
   assert.deepEqual(
     seen.map((r) => `${r.method} ${r.url} ${r.body}`),

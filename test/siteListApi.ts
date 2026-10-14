@@ -50,6 +50,8 @@ const api: Api = {
   revealSecret: async () => "",
   onProfile: on("profile"),
   listSites: async () => sites,
+  sitesStatus: async () => ({ source: "bundled", state: "ready", message: null }),
+  onSites: on("sites"),
   runSite: async (id) => {
     ran.push(id);
   },

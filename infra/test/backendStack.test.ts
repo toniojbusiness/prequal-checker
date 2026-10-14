@@ -24,11 +24,25 @@ function synth(name: EnvironmentName, alarmEmail?: string, config: EnvironmentCo
 }
 
 /** Every function, by its name after the environment's prefix. */
-const FUNCTIONS = ["health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "profilesClaim"];
+const FUNCTIONS = ["health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "profilesClaim", "sites"];
 /** Every route. */
-const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /profiles/claim"];
+const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /profiles/claim", "GET /sites"];
 
 const templates = Object.fromEntries(ENVIRONMENTS.map((name) => [name, synth(name)])) as Record<EnvironmentName, Template>;
+
+/** The resource whose logical id is `id`, by its properties and policies. */
+function byId(template: Template, id: string): { Type: string; Properties: Record<string, any>; DeletionPolicy?: string; UpdateReplacePolicy?: string } {
+  const found = (template.toJSON().Resources as Record<string, ReturnType<typeof byId>>)[id];
+  assert.ok(found, id);
+  return found;
+}
+
+/** The statements of the policy of the bucket whose logical id is `bucket`. */
+function bucketPolicy(template: Template, bucket: string): { Effect: string; Principal: unknown; Action: string | string[]; Condition?: Record<string, Record<string, unknown>> }[] {
+  const policy = Object.values(template.findResources("AWS::S3::BucketPolicy")).find((p) => JSON.stringify(p.Properties.Bucket) === JSON.stringify({ Ref: bucket }));
+  assert.ok(policy, `${bucket}'s policy`);
+  return policy.Properties.PolicyDocument.Statement;
+}
 
 /** The one resource of `type` in `template`, by its properties and policies. */
 function only(template: Template, type: string): { Properties: Record<string, unknown>; DeletionPolicy?: string; UpdateReplacePolicy?: string } {
@@ -70,10 +84,13 @@ for (const name of ENVIRONMENTS) {
     template.resourceCountIs("AWS::ApiGatewayV2::Authorizer", 1);
     template.resourceCountIs("AWS::Lambda::Function", FUNCTIONS.length);
     template.resourceCountIs("AWS::SecretsManager::Secret", 2);
+    template.resourceCountIs("AWS::KMS::Key", 1);
+    template.resourceCountIs("AWS::S3::Bucket", 2);
     template.hasResourceProperties("AWS::DynamoDB::Table", { TableName: `prequal-checker-${name}` });
     template.hasResourceProperties("AWS::Cognito::UserPool", { UserPoolName: `prequal-checker-${name}` });
     template.hasResourceProperties("AWS::ApiGatewayV2::Api", { Name: `prequal-checker-${name}` });
     for (const fn of FUNCTIONS) template.hasResourceProperties("AWS::Lambda::Function", { FunctionName: `prequal-checker-${name}-${fn}` });
+    template.hasResourceProperties("AWS::KMS::Alias", { AliasName: `alias/prequal-checker-${name}-catalog` });
     template.hasResourceProperties("AWS::Lambda::Function", { Tags: Match.arrayWith([{ Key: "environment", Value: name }]) });
   });
 
@@ -164,6 +181,15 @@ for (const name of ENVIRONMENTS) {
       { actions: ["cognito-idp:AdminForgetDevice"], resource: pool },
     ]);
     assert.deepEqual(calls("profilesClaim"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, fingerprint]);
+    // GET /sites reads the account's partition and the catalog's objects, and lists the bucket (so
+    // a catalog not published yet is a 404, not a refusal): it can't write a catalog, nor sign one.
+    const catalog = { "Fn::GetAtt": ["CatalogBucket", "Arn"] };
+    assert.deepEqual(calls("sites"), [
+      { actions: ["dynamodb:Query"], resource: table },
+      { actions: ["s3:GetObject"], resource: { "Fn::Join": ["", [catalog, "/catalog/*"]] } },
+      { actions: ["s3:ListBucket"], resource: catalog },
+    ]);
+    assert.ok(!JSON.stringify(Object.values(allowed)).includes("kms:"), "no function may use the catalog key");
     assert.ok(!JSON.stringify(Object.values(allowed)).includes("PaymentWebhookSecret"), "no function reads the webhook secret yet");
   });
 
@@ -178,6 +204,8 @@ for (const name of ENVIRONMENTS) {
   test(`${name}: the functions that use the table are told its name, and GET /me where the terms' documents are`, () => {
     const variables = (fn: string) => Object.values(template.findResources("AWS::Lambda::Function")).find((f) => f.Properties.FunctionName === `prequal-checker-${name}-${fn}`)?.Properties.Environment.Variables;
     for (const fn of FUNCTIONS.filter((fn) => fn !== "health")) assert.deepEqual(variables(fn).TABLE_NAME, { Ref: "Table" }, fn);
+    assert.deepEqual(variables("sites").CATALOG_BUCKET, { Ref: "CatalogBucket" });
+    assert.equal(variables("me").CATALOG_BUCKET, undefined);
     assert.equal(variables("health").TABLE_NAME, undefined);
     // The functions that key what the app fingerprints are told the secret's ARN, never its value.
     for (const fn of ["me", "devicesRegister", "profilesClaim"]) assert.deepEqual(variables(fn).FINGERPRINT_SECRET_ARN, { Ref: "FingerprintSecret" }, fn);
@@ -220,21 +248,24 @@ for (const name of ENVIRONMENTS) {
   });
 
   test(`${name}: the code names no AWS account: a synth without one has none in its template`, () => {
-    assert.doesNotMatch(JSON.stringify(template.toJSON()), /(?<!\d)\d{12}(?!\d)/);
+    // Not counting the functions' asset hashes (hex, whose digits can run 12 long by chance).
+    const text = JSON.stringify(template.toJSON()).replace(/"S3Key":"[0-9a-f]{64}\.zip"/g, '"S3Key":"<asset>"');
+    assert.doesNotMatch(text, /(?<!\d)\d{12}(?!\d)/);
   });
 
   test(`${name}: the outputs the app's config is made from`, () => {
-    for (const output of ["Environment", "Region", "ApiUrl", "UserPoolId", "UserPoolClientId", "TableName", "PaymentWebhookSecretArn", "DownloadsUrl", "DownloadsBucketName"]) template.hasOutput(output, {});
+    for (const output of ["Environment", "Region", "ApiUrl", "UserPoolId", "UserPoolClientId", "TableName", "PaymentWebhookSecretArn", "DownloadsUrl", "DownloadsBucketName", "CatalogBucketName", "CatalogKeyArn"]) template.hasOutput(output, {});
     template.hasOutput("Environment", { Value: name });
+    assert.equal(Object.hasOwn(template.toJSON().Outputs, "CatalogPublisherRoleArn"), name === "dev", "only dev's catalog is published by the workflow yet");
   });
 
   test(`${name}: installers and updates come from a private, versioned, encrypted bucket that only CloudFront reads`, () => {
-    const bucket = only(template, "AWS::S3::Bucket").Properties;
+    const bucket = byId(template, "DownloadsBucket").Properties;
     assert.deepEqual(bucket.PublicAccessBlockConfiguration, { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true });
     assert.deepEqual(bucket.VersioningConfiguration, { Status: "Enabled" });
     assert.deepEqual(bucket.BucketEncryption, { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: "AES256" } }] });
     assert.deepEqual(bucket.OwnershipControls, { Rules: [{ ObjectOwnership: "BucketOwnerEnforced" }] });
-    const statements = (only(template, "AWS::S3::BucketPolicy").Properties.PolicyDocument as { Statement: { Effect: string; Principal: unknown; Action: string | string[]; Condition?: Record<string, Record<string, unknown>> }[] }).Statement;
+    const statements = bucketPolicy(template, "DownloadsBucket");
     const allowed = statements.filter((statement) => statement.Effect === "Allow");
     assert.equal(allowed.length, 1, "one grant: CloudFront's");
     assert.deepEqual(allowed[0]?.Principal, { Service: "cloudfront.amazonaws.com" });
@@ -270,7 +301,61 @@ for (const name of ENVIRONMENTS) {
     assert.equal(latest.MaxTTL, 60);
     assert.equal(latest.MinTTL, 0);
   });
+
+  test(`${name}: the site catalog is signed by a KMS key of ECDSA P-256, which only the deployer and the publishing workflow may sign with`, () => {
+    const key = byId(template, "CatalogKey");
+    assert.equal(key.Type, "AWS::KMS::Key");
+    assert.equal(key.Properties.KeySpec, "ECC_NIST_P256");
+    assert.equal(key.Properties.KeyUsage, "SIGN_VERIFY");
+    const statements = key.Properties.KeyPolicy.Statement as { Sid: string; Action: string | string[]; Condition?: Record<string, Record<string, unknown>> }[];
+    // The account administers the key but may not use it: no kms:*, and no grant, which could give Sign.
+    const administer = statements.find((st) => st.Sid === "Administer");
+    assert.ok(administer);
+    for (const action of ["kms:*", "kms:Sign", "kms:Create*", "kms:CreateGrant", "kms:Verify"]) assert.ok(![administer.Action].flat().includes(action), action);
+    const sign = statements.find((st) => st.Sid === "SignCatalogs");
+    assert.deepEqual([sign?.Action].flat(), ["kms:Sign"]);
+    const signers = JSON.stringify(sign?.Condition?.ArnLike?.["aws:PrincipalArn"]);
+    assert.match(signers, /role\/aws-reserved\/sso\.amazonaws\.com\/\*AWSReservedSSO_AdministratorAccess_\*/);
+    assert.equal(signers.includes(`role/prequal-checker-${name}-catalog-publisher`), name === "dev");
+    assert.equal(statements.length, 2, "no other use of the key");
+  });
+
+  test(`${name}: the catalogs are in a private, versioned, encrypted bucket of their own, which only roles granted it read`, () => {
+    const bucket = byId(template, "CatalogBucket").Properties;
+    assert.deepEqual(bucket.PublicAccessBlockConfiguration, { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true });
+    assert.deepEqual(bucket.VersioningConfiguration, { Status: "Enabled" });
+    assert.deepEqual(bucket.BucketEncryption, { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: "AES256" } }] });
+    const statements = bucketPolicy(template, "CatalogBucket");
+    assert.deepEqual(statements.map((st) => st.Effect), ["Deny"], "the bucket's policy lets no one in");
+    assert.deepEqual(statements[0]?.Condition, { Bool: { "aws:SecureTransport": "false" } });
+  });
 }
+
+test("dev's catalog is published by GitHub Actions through OIDC, as this repository's dev environment, with a role that may upload it and sign it, and nothing else", () => {
+  const [id, role] = Object.entries(templates.dev.findResources("AWS::IAM::Role")).find(([, r]) => r.Properties.RoleName === "prequal-checker-dev-catalog-publisher") ?? [];
+  assert.ok(id && role);
+  const trust = role.Properties.AssumeRolePolicyDocument.Statement;
+  assert.equal(trust.length, 1);
+  assert.equal(trust[0].Action, "sts:AssumeRoleWithWebIdentity");
+  assert.match(JSON.stringify(trust[0].Principal.Federated), /oidc-provider\/token\.actions\.githubusercontent\.com/);
+  assert.deepEqual(trust[0].Condition, { StringEquals: { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com", "token.actions.githubusercontent.com:sub": "repo:toniojbusiness/prequal-checker:environment:dev" } });
+  assert.equal(role.Properties.MaxSessionDuration, 3600);
+  type Policy = { Properties: { Roles: Array<{ Ref: string }>; PolicyDocument: { Statement: Array<{ Action: string | string[]; Resource: unknown }> } } };
+  const statements = (Object.values(templates.dev.findResources("AWS::IAM::Policy")) as Policy[]).filter((p) => p.Properties.Roles.some((r) => r.Ref === id)).flatMap((p) => p.Properties.PolicyDocument.Statement);
+  const catalog = { "Fn::GetAtt": ["CatalogBucket", "Arn"] };
+  assert.deepEqual(
+    statements.map((st) => ({ actions: [st.Action].flat().sort(), resource: st.Resource })),
+    [
+      { actions: ["s3:GetObject", "s3:PutObject"], resource: { "Fn::Join": ["", [catalog, "/catalog/*"]] } },
+      { actions: ["s3:ListBucket"], resource: catalog },
+      { actions: ["kms:Sign"], resource: { "Fn::GetAtt": ["CatalogKey", "Arn"] } },
+      { actions: ["cloudformation:DescribeStacks"], resource: { "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, ":cloudformation:", { Ref: "AWS::Region" }, ":", { Ref: "AWS::AccountId" }, ":stack/PrequalChecker-dev/*"]] } },
+    ],
+  );
+  for (const name of ["staging", "prod"] as const) {
+    assert.ok(!Object.values(templates[name].findResources("AWS::IAM::Role")).some((r) => /catalog-publisher/.test(String(r.Properties.RoleName))), `${name}'s workflow comes at launch`);
+  }
+});
 
 test("prod and staging keep their data: retained table, user pool and secrets, point-in-time recovery, deletion protection", () => {
   for (const name of ["prod", "staging"] as const) {
@@ -285,8 +370,8 @@ test("prod and staging keep their data: retained table, user pool and secrets, p
     assert.equal(pool.UpdateReplacePolicy, "Retain");
     assert.equal(pool.Properties.DeletionProtection, "ACTIVE");
     for (const secret of Object.values(template.findResources("AWS::SecretsManager::Secret"))) assert.equal(secret.DeletionPolicy, "Retain");
-    // Customers' installed apps update from it.
-    assert.equal(only(template, "AWS::S3::Bucket").DeletionPolicy, "Retain");
+    // Customers' installed apps update from the one, and load their sites from the other, whose key's public key they carry.
+    for (const id of ["DownloadsBucket", "CatalogBucket", "CatalogKey"]) assert.equal(byId(template, id).DeletionPolicy, "Retain", id);
   }
 });
 
@@ -327,7 +412,7 @@ test("dev's data goes with its stack", () => {
   const pool = only(template, "AWS::Cognito::UserPool");
   assert.equal(pool.DeletionPolicy, "Delete");
   assert.equal(pool.Properties.DeletionProtection, "INACTIVE");
-  assert.equal(only(template, "AWS::S3::Bucket").DeletionPolicy, "Delete");
+  for (const id of ["DownloadsBucket", "CatalogBucket", "CatalogKey"]) assert.equal(byId(template, id).DeletionPolicy, "Delete", id);
   for (const secret of Object.values(template.findResources("AWS::SecretsManager::Secret"))) assert.equal(secret.DeletionPolicy, "Delete");
 });
 
@@ -366,7 +451,7 @@ test("staging and prod deploy only where they name their account and region", ()
   assert.throws(() => deployTarget(environments.prod, { account: "123456789012", region: "useast1" }), /region/);
 });
 
-test("the table, user pool, app client, secrets and downloads bucket keep their logical ids, wherever their constructs sit", () => {
+test("the table, user pool, app client, secrets, buckets and catalog key keep their logical ids, wherever their constructs sit", () => {
   // A changed logical id makes CloudFormation create a new, empty resource in its place.
   for (const name of ENVIRONMENTS) {
     const resources = templates[name].toJSON().Resources as Record<string, { Type: string }>;
@@ -376,6 +461,8 @@ test("the table, user pool, app client, secrets and downloads bucket keep their 
     assert.equal(resources.PaymentWebhookSecret?.Type, "AWS::SecretsManager::Secret");
     assert.equal(resources.FingerprintSecret?.Type, "AWS::SecretsManager::Secret");
     assert.equal(resources.DownloadsBucket?.Type, "AWS::S3::Bucket");
+    assert.equal(resources.CatalogBucket?.Type, "AWS::S3::Bucket");
+    assert.equal(resources.CatalogKey?.Type, "AWS::KMS::Key");
   }
 });
 

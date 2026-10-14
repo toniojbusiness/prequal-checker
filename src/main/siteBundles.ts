@@ -1,17 +1,14 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { adoptSite } from "./adapters";
+import { adoptSite, type SiteRegistry } from "./adapters";
 import type { Adapter } from "./adapters/types";
-
-/** A checkout's built registry (dist/sites.js, from src/main/sites.generated.ts), as build.mjs writes it. */
-interface Registry {
-  siteFiles: Array<[file: string, adapter: Adapter]>;
-  siteFamilies: Record<string, string>;
-}
+import { BUILD } from "./buildMode";
+import { registryOf } from "./catalog";
 
 /** Each checkout's registry last loaded, by its file, with the size and time it was loaded at. */
-const loaded = new Map<string, { stamp: string; registry: Registry }>();
+const loaded = new Map<string, { stamp: string; registry: SiteRegistry }>();
+
 
 /**
  * Why `file`, a checkout's built registry (its real path), isn't to be loaded, or null when it may
@@ -48,6 +45,8 @@ export function untrusted(
  * guards) with its own file's kit helpers.
  */
 export function siteFrom(checkout: string, id: string): Adapter {
+  // A customer build runs the signed catalog's sites alone: never code from a folder.
+  if (BUILD === "customer") throw new Error("This build of the app runs only the sites of its signed catalog, not a checkout's");
   if (!path.isAbsolute(checkout)) throw new Error(`The job's sites folder must be an absolute path, not "${checkout}"`);
   const file = realpathSync(path.join(checkout, "dist", "sites.js"));
   const why = untrusted(file, realpathSync(homedir()), statSync);
@@ -56,14 +55,10 @@ export function siteFrom(checkout: string, id: string): Adapter {
   const stamp = `${stat.size}:${stat.mtimeMs}`;
   let entry = loaded.get(file);
   if (entry?.stamp !== stamp) {
-    const module = { exports: {} as Partial<Registry> };
-    // Its own copy of what it bundles; `require` only for Electron and Node's own modules.
-    new Function("module", "exports", "require", readFileSync(file, "utf8"))(module, module.exports, require);
-    const { siteFiles, siteFamilies } = module.exports;
-    if (!Array.isArray(siteFiles) || !siteFamilies) throw new Error(`${file} isn't a site registry: rebuild that checkout with node build.mjs`);
-    entry = { stamp, registry: { siteFiles, siteFamilies } };
+    const registry = registryOf(readFileSync(file, "utf8"), file, "rebuild that checkout with node build.mjs");
+    entry = { stamp, registry };
     loaded.set(file, entry);
-    for (const [name, adapter] of siteFiles) adoptSite(adapter, siteFamilies[name]);
+    for (const [name, adapter] of registry.siteFiles) adoptSite(adapter, registry.siteFamilies[name]);
   }
   const found = entry.registry.siteFiles.find(([, adapter]) => adapter.id === id);
   if (!found) throw new Error(`The build in ${checkout} has no site "${id}": add its file and run node build.mjs there`);

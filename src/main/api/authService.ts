@@ -110,6 +110,11 @@ export class AuthService {
     return !!this.read().session;
   }
 
+  /** The signed-in account's user id (its access token's subject), or null while no one is signed in. */
+  userId(): string | null {
+    return this.read().session?.userId || null;
+  }
+
   /** An access token for the API, fresh, or null while no one is signed in. */
   async accessToken(): Promise<string | null> {
     const session = this.read().session;

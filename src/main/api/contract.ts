@@ -70,6 +70,7 @@ export type ErrorCode =
   | "session_lost"
   | "profile_limit_reached"
   | "signature_invalid"
+  | "catalog_unavailable"
   | "internal_error";
 
 /** GET /health. */
@@ -159,9 +160,34 @@ export interface SessionInUse extends ErrorBody {
   heldBy: { label?: string; platform?: string; since: string };
 }
 
-/** GET /sites: the current site catalog, signed, for a device holding the session. */
+/** GET /sites: the site catalog published now, for an account that may use the app (docs/api-contract.md). */
 export interface SiteCatalog {
-  catalog: { version: string; sha256: string; size: number; signature: string; url: string; expiresAt: string };
+  catalog: {
+    /** When it was built and what (src/main/catalog.ts's CATALOG_VERSION), as its manifest says. */
+    version: string;
+    format: number;
+    builtAt: string;
+    sha256: string;
+    size: number;
+    /** Its manifest's exact text, which `signature` signs. */
+    manifest: string;
+    /** Base64 DER: the environment's KMS key's ECDSA P-256 signature of `manifest`, over its SHA-256. */
+    signature: string;
+    /** Where its script downloads from, until `expiresAt`. */
+    url: string;
+    expiresAt: string;
+  };
+  access: SitesAccess;
+}
+
+/**
+ * What GET /sites authorized, by the server's clock: the app may use its copy of the catalog until
+ * `offlineUntil` (a day after `authorizedAt`) without reaching the backend again. A 304 answers it
+ * as the headers X-Authorized-At and X-Offline-Until.
+ */
+export interface SitesAccess {
+  authorizedAt: string;
+  offlineUntil: string;
 }
 
 /** POST /profiles/claim. */

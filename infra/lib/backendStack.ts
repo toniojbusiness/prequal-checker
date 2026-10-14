@@ -41,7 +41,7 @@ export class BackendStack extends Stack {
     const distribution = new Distribution(this, "Distribution", feature);
     new Account(this, "Account", { ...features, downloadsUrl: distribution.url });
     new Devices(this, "Devices", { ...features, auth });
-    new Sites(this, "Sites", features);
+    const sites = new Sites(this, "Sites", features);
     const payments = new Payments(this, "Payments", features);
 
     // What the app's config (config/backend.json, made by infra/scripts/appConfig.ts) and an operator need: none of it secret.
@@ -55,5 +55,8 @@ export class BackendStack extends Stack {
     output("PaymentWebhookSecretArn", payments.webhookSecret.secretArn, "The secret Stripe's webhook signing secret goes in");
     output("DownloadsUrl", distribution.url, "Where installers and the update feed are downloaded from (CloudFront)");
     output("DownloadsBucketName", distribution.bucket.bucketName, "The bucket a release uploads them to (scripts/release.mjs)");
+    output("CatalogBucketName", sites.bucket.bucketName, "The bucket the site catalog is published to (scripts/catalog.mjs)");
+    output("CatalogKeyArn", sites.key.keyArn, "The KMS key that signs the site catalog: its public key is in the app (config/backend.json)");
+    if (sites.publisher) output("CatalogPublisherRoleArn", sites.publisher.roleArn, "The role GitHub Actions publishes the site catalog with (.github/workflows/catalog.yml)");
   }
 }

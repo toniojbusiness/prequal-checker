@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileView, RunStatus, SiteRecord, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileView, RunStatus, SiteRecord, SitesView, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -14,6 +14,10 @@ const api: Api = {
     ipcRenderer.on("profile:update", (_event, profile: ProfileView) => callback(profile));
   },
   listSites: () => ipcRenderer.invoke("sites:list"),
+  sitesStatus: () => ipcRenderer.invoke("sites:status"),
+  onSites: (callback) => {
+    ipcRenderer.on("sites:changed", (_event, view: SitesView) => callback(view));
+  },
   runSite: (siteId) => ipcRenderer.invoke("sites:run", siteId),
   currentRun: () => ipcRenderer.invoke("run:current"),
   resume: () => ipcRenderer.send("run:resume"),

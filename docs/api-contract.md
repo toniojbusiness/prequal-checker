@@ -16,7 +16,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `DELETE /devices/{installationId}` | token | 5, built | `devices.ts` | `deviceService.ts` |
 | `POST /sessions/lease` | token, active device | 5 | `devices.ts` | `sessionService.ts` |
 | `DELETE /sessions/lease` | token, installation | 5 | `devices.ts` | `sessionService.ts` |
-| `GET /sites` | token, active device, session | 6 | `sites.ts` | `sitesService.ts` |
+| `GET /sites` | token, active device (session with step 9) | 6, built with 5 | `sites.ts` | `sitesService.ts` |
 | `POST /profiles/claim` | token, active device | 6, built with 5 | `sites.ts` | `profileService.ts` |
 | `POST /billing/checkout`, `POST /billing/portal` | token | 8 | `payments.ts` | (Phase 8) |
 | `POST /webhooks/stripe` | Stripe's signature | 8 | `payments.ts` | none: Stripe calls it |
@@ -92,6 +92,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 429 | `code_rate_limited` | Another code was asked for too soon: one a minute an installation, 10 a day an account; `retryAt` |
 | 500 | `internal_error` | Anything else; the details are in the function's log, never in the answer |
 | 503 | `code_not_sent` | The device's code couldn't be emailed: ask again in a minute |
+| 503 | `catalog_unavailable` | `GET /sites` before any site catalog is published to the environment |
 
 ## Routes
 
@@ -301,16 +302,53 @@ didn't hold it.
 
 ### `GET /sites`
 
-Token, active device, session. The current site catalog: where to download it, for a short while,
-and its signature (ECDSA P-256 over SHA-256, by a KMS key), which the app checks against the
-public key it ships with before loading any site from it. The app keeps the catalog it has when
-`version` is unchanged.
+Token, active device; the session too once the lease is built (step 9). The site catalog published
+now (aws-architecture.md, "Phase 6, as built"): its signed manifest, and where to download its
+script for 5 minutes. The app checks `signature` (ECDSA P-256 over the SHA-256 of `manifest`'s
+exact text, by the environment's KMS key) against the public key it is built with, reads the
+manifest, and runs the script only once its size and SHA-256 are the manifest's. `version`,
+`format`, `builtAt`, `sha256` and `size` repeat the manifest's, which is what counts.
+
+The answer is also the authorization: from the server's time `authorizedAt`, the app may use its
+copy of the catalog until `offlineUntil` (24 hours later) without reaching the backend again,
+counted on its own clock from when the answer came.
 
 ```json
-200 { "catalog": { "version": "2026-10-14.1", "sha256": "…", "size": 812345, "signature": "MEUCIQ…", "url": "https://…", "expiresAt": "2026-10-14T01:45:00Z" } }
+GET /sites
+200 ETag: "20261014T164148Z-efaeb03955e5"
+{
+  "catalog": {
+    "version": "20261014T164148Z-efaeb03955e5",
+    "format": 1,
+    "builtAt": "2026-10-14T16:41:48Z",
+    "sha256": "efaeb03955e5…",
+    "size": 871114,
+    "manifest": "{\"format\":1,\"version\":\"20261014T164148Z-efaeb03955e5\",\"environment\":\"dev\",…}",
+    "signature": "MEUCIQ…",
+    "url": "https://prequalchecker-dev-catalogbucket-….s3.us-east-1.amazonaws.com/catalog/20261014T164148Z-efaeb03955e5/sites.js?X-Amz-…",
+    "expiresAt": "2026-10-14T16:57:35Z"
+  },
+  "access": { "authorizedAt": "2026-10-14T16:52:35Z", "offlineUntil": "2026-10-15T16:52:35Z" }
+}
+
+GET /sites
+If-None-Match: "20261014T164148Z-efaeb03955e5"
+304 ETag: "20261014T164148Z-efaeb03955e5"
+    X-Authorized-At: 2026-10-14T16:56:57Z
+    X-Offline-Until: 2026-10-15T16:56:57Z
 ```
 
-Errors: `403 session_required`, the device and account checks.
+With `If-None-Match` naming the version published (the app's copy), it answers 304 with nothing to
+download, and the authorization in the headers `X-Authorized-At` and `X-Offline-Until`. A version
+is its build time and the start of its script's SHA-256, so a new catalog is a new version.
+
+`manifest` holds `format` (the catalog format: the app takes only its own), `version`,
+`environment` (the app takes only its own build's), `builtAt`, `sha256` (hex) and `size` of the
+script, `sites` (how many), and `commit` (what it was built from).
+
+Errors: `503 catalog_unavailable` (none published yet), the device and account checks. An app
+refused here (any 401 or 403) has no sites until the backend lets the account have them again,
+whatever its copy.
 
 ### `POST /profiles/claim`
 

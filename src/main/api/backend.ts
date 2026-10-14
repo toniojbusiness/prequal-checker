@@ -1,4 +1,5 @@
 import path from "node:path";
+import { registryOf } from "../catalog";
 import type { Vault } from "../profiles";
 import { ApiClient } from "./apiClient";
 import { AuthService } from "./authService";
@@ -26,6 +27,8 @@ export interface BackendOptions {
   machineKey?: () => Promise<string | null>;
   /** This computer's name, for the account's list of computers: its own (deviceService.ts), by default. */
   computerName?: () => Promise<string>;
+  /** Where a site catalog that wasn't taken, and why, is told (sitesService.ts). */
+  log?: (line: string) => void;
   fetch?: typeof fetch;
 }
 
@@ -81,7 +84,16 @@ export class Backend {
       if (!view.email) this.device.reset();
     });
     this.session = new SessionService(this.api);
-    this.sites = new SitesService(this.api);
+    this.sites = new SitesService({
+      api: this.api,
+      config: this.config,
+      dir: path.join(options.userData, "catalog"),
+      vault: options.vault,
+      account: () => this.auth.userId(),
+      load: (code) => registryOf(code, "The site catalog"),
+      ...(options.log ? { log: options.log } : {}),
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+    });
     this.profiles = new ProfileService(this.api, () => this.auth.signedIn());
     this.status = new StatusService(this.config, this.api);
     this.upgrade = new UpgradeService();

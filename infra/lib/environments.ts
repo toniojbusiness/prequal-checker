@@ -29,6 +29,8 @@ export interface EnvironmentConfig {
   explicitTarget: boolean;
   /** Who the user pool's emails (sign-up codes, password resets) come from. */
   email: EmailSender;
+  /** Who signs and publishes the site catalog (sites.ts). */
+  catalog: CatalogPublishing;
   /**
    * Who each new device's code is emailed from (docs/aws-architecture.md, "Licensing and sharing",
    * measure 4), with Amazon SES. None means the environment can't be deployed: there is no other
@@ -58,6 +60,28 @@ export interface DeviceCodeSender {
    */
   sandbox?: boolean;
 }
+
+/**
+ * Who may sign the environment's site catalog with its KMS key, and so publish one
+ * (scripts/catalog.mjs): no function and no one else can (docs/aws-architecture.md, "Security model").
+ */
+export interface CatalogPublishing {
+  /**
+   * The deployer's roles, as names within the account, `*` for any characters: IAM Identity
+   * Center's AdministratorAccess permission set, which `npm run catalog` runs with from a laptop.
+   */
+  signers: string[];
+  /**
+   * The GitHub Actions workflow that publishes it on each push to master (.github/workflows/catalog.yml),
+   * trusted through GitHub's OpenID Connect provider as this repository's job in this GitHub
+   * environment, with a role that may upload the catalog and sign with the key alone; null where
+   * none does yet.
+   */
+  publisher: { repository: string; environment: string } | null;
+}
+
+/** The deployer's roles: IAM Identity Center's AdministratorAccess (docs/deployment.md, section 3). */
+const DEPLOYER = ["aws-reserved/sso.amazonaws.com/*AWSReservedSSO_AdministratorAccess_*"];
 
 /**
  * Cognito's own sender, which needs no setup but sends at most 50 emails a day from
@@ -105,6 +129,7 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     // A mail.tm mailbox verified in SES, in its sandbox: codes go only to addresses verified there
     // too, such as the dev test accounts' own mailboxes (docs/deployment.md, section 10).
     deviceCodes: { from: "quietharbor@maxxspace.com", fromName: "OneProfile (dev)", identity: "quietharbor@maxxspace.com", sandbox: true },
+    catalog: { signers: DEPLOYER, publisher: { repository: "toniojbusiness/prequal-checker", environment: "dev" } },
   },
   staging: {
     name: "staging",
@@ -114,6 +139,9 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     email: { sender: "cognito" },
     // Set before staging's first deploy: its own address or domain, verified in SES.
     deviceCodes: null,
+    // Published from a laptop until launch (step 12), which adds the workflow's staging job:
+    // { repository: "toniojbusiness/prequal-checker", environment: "staging" }.
+    catalog: { signers: DEPLOYER, publisher: null },
   },
   prod: {
     name: "prod",
@@ -127,6 +155,8 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     // prod can't be deployed (devices.ts refuses), rather than send codes from anywhere else. Then
     // { from: "no-reply@<domain>", fromName: "OneProfile", identity: "<domain>" }.
     deviceCodes: null,
+    // As staging's: the workflow's prod job, behind its GitHub environment's required reviewer, comes at launch.
+    catalog: { signers: DEPLOYER, publisher: null },
   },
 };
 
