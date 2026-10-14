@@ -16,7 +16,7 @@ export default {
   category: "services",
   async fill(ctx) {
     await waitForBox(ctx, /e-?mail/i);
-    // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, form: 'form:has(input[type="password"])', maxSteps: 2 });
+    // One page, so there is never a button to advance with; its boxes sit in no <form>.
+    return fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, maxSteps: 2 });
   },
 } satisfies SignupAdapter;

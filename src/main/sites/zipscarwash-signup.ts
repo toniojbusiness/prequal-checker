@@ -25,6 +25,14 @@ export default {
   category: "services",
   async fill(ctx) {
     await ctx.cdp.waitFor('form[wire\\:submit="register"] input[type="password"]', 30_000);
-    return fillSteps(ctx, { next: /^(verify email|add info|complete)$/i, submit: /^register$/i, signUp: true, maxSteps: 6, questions: QUESTIONS });
+    return fillSteps(ctx, {
+      next: /^(verify email|add info|complete)$/i,
+      submit: /^register$/i,
+      signUp: true,
+      maxSteps: 6,
+      questions: QUESTIONS,
+      // The second step's code box, shown on the same page once "Register" is answered.
+      blockers: [{ selector: 'input[name="confirmation_code"]', what: "the code it emailed you", emailed: true }],
+    });
   },
 } satisfies SignupAdapter;
