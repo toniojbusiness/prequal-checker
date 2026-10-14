@@ -1,0 +1,30 @@
+import { withPasswordRule } from "../../adapters/kit/password";
+import { fillSteps } from "../../adapters/stepFiller";
+import type { SignupAdapter } from "../../adapters/types";
+
+/** Seat Engine's rule, in its own words: at least 12 characters with an upper- and a lower-case letter, a number and a special character. */
+const PASSWORD_RULE = /^(?=.*[A-Z])(?=.*[a-z])(?=.*\d)(?=.*[^A-Za-z0-9]).{12,}$/;
+
+/**
+ * A comedy club's ticket account on Seat Engine, on the club's own domain with its own customer
+ * list: /signup asks first and last name, the email and the password twice; "Sign Up" creates the
+ * account. The footer's newsletter box ("Sign me up!") is another form, never filled. Its styles
+ * and scripts come from seatengine.com.
+ */
+export function seatEngineSignup(id: string, name: string, origin: string, domain: string): SignupAdapter {
+  return {
+    kind: "signup",
+    id,
+    name,
+    startUrl: `${origin}/signup`,
+    allowedDomains: [domain, "seatengine.com"],
+    category: "entertainment",
+    async fill(ctx) {
+      const run = withPasswordRule(ctx, PASSWORD_RULE, `${name} takes only passwords of 12 or more characters with an upper- and a lower-case letter, a number and a special character`);
+      const form = "form#new_user";
+      await run.cdp.waitFor(`${form} input[type="password"]`, 30_000);
+      // One page, so there is never a button to advance with.
+      return fillSteps(run, { next: /(?!)/, submit: /^sign up$/i, signUp: true, form, maxSteps: 2 });
+    },
+  };
+}
