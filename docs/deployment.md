@@ -483,7 +483,11 @@ Once, in the AWS account (a small CDK stack can own these later):
    leaves it.
 2. A role per environment, such as `prequal-checker-deploy-prod`, trusted by that provider with
    the conditions `token.actions.githubusercontent.com:aud` = `sts.amazonaws.com` and
-   `token.actions.githubusercontent.com:sub` = `repo:toniojbusiness/prequal-checker:environment:prod`.
+   `token.actions.githubusercontent.com:sub` =
+   `repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:prod`. This repository's
+   OIDC subjects are immutable: they name the owner and the repository with their numeric ids
+   (`gh api repos/toniojbusiness/prequal-checker/actions/oidc/customization/sub` answers the
+   prefix), so a role trusting `repo:toniojbusiness/prequal-checker:...` is never assumed.
    Its only permission: `sts:AssumeRole` on the CDK bootstrap roles
    (`arn:aws:iam::976033325938:role/cdk-hnb659fds-*`), through which CDK deploys.
 
@@ -557,8 +561,8 @@ key is stored in GitHub. It needs, once, the account's GitHub OIDC provider (sec
 run by hand from the Actions tab (`workflow_dispatch`).
 
 **Staging and prod, at launch (step 12)**: set the environment's `catalog.publisher` in
-`infra/lib/environments.ts` (`{ repository: "toniojbusiness/prequal-checker", environment: "prod" }`),
-deploy it (its publisher role and the key's policy naming it are added; read the diff), make the
+`infra/lib/environments.ts` (`{ repository: REPOSITORY, environment: "prod" }`, trusted as the
+subject `repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:prod`), deploy it (its publisher role and the key's policy naming it are added; read the diff), make the
 GitHub environment (prod with a required reviewer) with the two variables, and add its job to the
 workflow, as dev's is. Until then, publish them from a laptop as above. Each environment's catalog
 must be published before its first customer build is released: until one is, `GET /sites` answers
