@@ -4,7 +4,8 @@ import type { Category } from "../../../shared/categories";
 import type { SignupAdapter } from "../../adapters/types";
 
 /** The "Register" dialog, once the email is looked up and found new, and its wording. */
-const CONFIRM = "#newspack-my-account__newspack-reader-registration-confirmation [data-confirm-register]";
+const CONFIRM_DIALOG = "#newspack-my-account__newspack-reader-registration-confirmation .newspack-ui__modal";
+const CONFIRM = `${CONFIRM_DIALOG} [data-confirm-register]`;
 const CONFIRMING = /\bwe'll create a new account for\b/i;
 
 /**
@@ -37,6 +38,10 @@ export function newspackSignup(id: string, name: string, host: string, domain: s
       // new account for ..."), whose own "Continue" creates the account and signs the reader in.
       const verifies = await ctx.cdp.evaluate<boolean>("!!window.newspack_ras_config?.verify_new_reader_accounts");
       if (verifies) return fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, form, maxSteps: 2 });
+      // The Register dialog isn't marked as a dialog, so what the page says once "Continue" is
+      // clicked would be read from the first one: it is marked as one here, as it shows.
+      await ctx.cdp.evaluate(`void document.querySelector("${CONFIRM_DIALOG}")?.setAttribute("role", "dialog")`);
+      await ctx.cdp.evaluate(`void document.querySelector("${CONFIRM_DIALOG}")?.setAttribute("aria-modal", "true")`);
       const outcome = await fillSteps(ctx, {
         next: /(?!)/,
         submit: /^continue$/i,
