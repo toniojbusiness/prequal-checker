@@ -1,5 +1,6 @@
 {
   "name": "prequal-checker",
+  "productName": "OneProfile",
   "version": "1.0.0",
   "description": "Fills soft-pull prequalification forms from a locally encrypted profile",
   "main": "dist/main.js",
@@ -22,8 +23,8 @@
   },
   "private": true,
   "build": {
-    "appId": "com.prequal-checker.app",
-    "productName": "Prequal Checker",
+    "appId": "com.oneprofile.app",
+    "productName": "OneProfile",
     "directories": {
       "output": "release"
     },
@@ -33,7 +34,7 @@
     ],
     "npmRebuild": false,
     "win": {
-      "artifactName": "prequal-checker-${version}-win-${arch}.${ext}"
+      "artifactName": "OneProfile-${version}-win-${arch}.${ext}"
     }
   }
 }

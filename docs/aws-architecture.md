@@ -1,6 +1,6 @@
 # AWS architecture
 
-Prequal Checker stays a desktop app: it fills forms on the customer's computer, from a profile
+OneProfile stays a desktop app: it fills forms on the customer's computer, from a profile
 encrypted there. AWS decides who may use it: sign-in, trials, subscriptions and devices. This
 page describes what runs in AWS, why, what it costs, and the plan from here. How to deploy it is
 in [deployment.md](deployment.md).
@@ -14,7 +14,7 @@ the app is gated yet, and it works as before with no backend configured or reach
 ```
 Customer's computer                         AWS account (one stack per environment)
 +-------------------------------+           +--------------------------------------------------+
-| Prequal Checker (Electron)    |           |  API Gateway HTTP API  ---- JWT authorizer ----+ |
+| OneProfile (Electron)         |           |  API Gateway HTTP API  ---- JWT authorizer ----+ |
 |                               |  HTTPS    |   GET /health (open)                           | |
 |  main process                 | --------> |   GET /me     (Cognito access token)           | |
 |   src/main/api/               |           |        |                                       v |
@@ -75,7 +75,9 @@ These follow the plan, with the differences called out.
 
 One CloudFormation stack per environment, `PrequalChecker-<env>`, with every name carrying the
 environment (`prequal-checker-<env>...`) and every resource tagged `app=prequal-checker` and
-`environment=<env>`. The account and region come from the deploy, never from code.
+`environment=<env>`. The account and region come from the deploy, never from code. The names keep
+the app's earlier name, Prequal Checker: renaming them would make CloudFormation replace the user
+pool and the table.
 
 | Resource | Name | What it is for |
 | --- | --- | --- |

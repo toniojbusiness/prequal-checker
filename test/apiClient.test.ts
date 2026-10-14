@@ -66,13 +66,13 @@ async function failure(promise: Promise<unknown>): Promise<ApiError> {
 
 test("a GET answers the backend's JSON, asking for JSON, with no Authorization while no one is signed in", async () => {
   answers = [json(200, { status: "ok" })];
-  const answer = await client({ userAgent: "PrequalChecker/1.0.0 (darwin; arm64)" }).get<{ status: string }>("/health");
+  const answer = await client({ userAgent: "OneProfile/1.0.0 (darwin; arm64)" }).get<{ status: string }>("/health");
   assert.deepEqual(answer, { status: "ok" });
   assert.equal(seen.length, 1);
   assert.equal(seen[0]?.method, "GET");
   assert.equal(seen[0]?.url, "/health");
   assert.equal(seen[0]?.headers.accept, "application/json");
-  assert.equal(seen[0]?.headers["user-agent"], "PrequalChecker/1.0.0 (darwin; arm64)");
+  assert.equal(seen[0]?.headers["user-agent"], "OneProfile/1.0.0 (darwin; arm64)");
   assert.equal(seen[0]?.headers.authorization, undefined);
 });
 
@@ -213,7 +213,7 @@ test("the backend's status: online with its version, a mismatch when it answers 
   answers = [json(200, { status: "ok", environment: "dev", version: "0.1.0" })];
   const backend = backendWith(configured());
   assert.deepEqual(await backend.status.check(), { environment: "dev", state: "online", version: "0.1.0" });
-  assert.match(String(seen[0]?.headers["user-agent"]), /^PrequalChecker\/1\.0\.0 \(/);
+  assert.match(String(seen[0]?.headers["user-agent"]), /^OneProfile\/1\.0\.0 \(/);
 
   answers = [json(200, { status: "ok", environment: "prod", version: "0.1.0" })];
   assert.deepEqual(await backend.status.check(), { environment: "dev", state: "mismatch", detail: "the API answers as prod, not dev" });

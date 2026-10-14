@@ -1,4 +1,5 @@
 import { started } from "./startup";
+import { APP_ID, PRODUCT_NAME, STORAGE_NAME } from "./identity";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, session, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from "electron";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
@@ -344,7 +345,7 @@ if (firstPartyOnly) console.log(`FIRST-PARTY-ONLY blocked hosts go to ${requests
 
 // Windows shows an app's notifications only under its app id: the installed app's Start menu
 // shortcut's (package.json's build.appId), or unpackaged, the Electron binary's.
-if (process.platform === "win32") app.setAppUserModelId(app.isPackaged ? "com.prequal-checker.app" : process.execPath);
+if (process.platform === "win32") app.setAppUserModelId(app.isPackaged ? APP_ID : process.execPath);
 
 // A launch by a script (background.ts) never comes in front of what the user is doing.
 if (background) keepInBackground();
@@ -354,8 +355,9 @@ for (const [name, value] of chromiumSwitches()) app.commandLine.appendSwitch(nam
 // gigabyte, as hundreds of sites each fill it.
 app.commandLine.appendSwitch("disk-cache-size", String(256 * 1024 * 1024));
 
-// Present as the Chromium it is, without the Electron/app tokens some sites reject.
-app.userAgentFallback = app.userAgentFallback.replace(/ (Electron|prequal-checker)\/\S+/g, "");
+// Present as the Chromium it is, without the Electron/app tokens some sites reject. The app's token
+// is its name without spaces, the storage name here (identity.ts), or once ready the product name.
+app.userAgentFallback = app.userAgentFallback.replace(new RegExp(` (Electron|${STORAGE_NAME}|${PRODUCT_NAME.replace(/\s/g, "")})/\\S+`, "g"), "");
 
 let sidebar: BrowserWindow;
 let site: WebContentsView;
@@ -392,7 +394,7 @@ function createWindow(): void {
     height: 900,
     minWidth: 1000,
     minHeight: 640,
-    title: "Prequal Checker",
+    title: PRODUCT_NAME,
     backgroundColor: windowBackground(),
     // In the background it shows only as showInBackground shows it, and never takes the keyboard.
     ...(background ? { show: false, focusable: false } : {}),
@@ -1444,7 +1446,7 @@ async function removeProfile(id: string): Promise<ProfilesView & { notice?: stri
   const storage = session.fromPartition(partition);
   await storage.clearStorageData();
   await storage.clearCache();
-  const notice = failed && `Google couldn't be reached to revoke the deleted profile's Gmail access (${failed}). Remove "Prequal Checker" at myaccount.google.com/connections.`;
+  const notice = failed && `Google couldn't be reached to revoke the deleted profile's Gmail access (${failed}). Remove the app's access at myaccount.google.com/connections.`;
   return { ...profilesView(), ...(notice ? { notice } : {}) };
 }
 
@@ -2541,8 +2543,8 @@ function openSavedProfiles(): boolean {
     return true;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    console.error(`Prequal Checker couldn't open the saved profiles: ${message}`);
-    if (!commandLine && !background) dialog.showErrorBox("Prequal Checker couldn't open your profiles", message);
+    console.error(`${PRODUCT_NAME} couldn't open the saved profiles: ${message}`);
+    if (!commandLine && !background) dialog.showErrorBox(`${PRODUCT_NAME} couldn't open your profiles`, message);
     app.exit(1);
     return false;
   }
@@ -2663,7 +2665,7 @@ app.whenReady().then(async () => {
 
 /** An error nothing caught, once the app has started: logged with its stack, and told to the user in a line. */
 function caughtLate(kind: string, err: unknown): void {
-  console.error(`Prequal Checker: ${kind}`, err);
+  console.error(`${PRODUCT_NAME}: ${kind}`, err);
   logError(`${kind.toUpperCase()} ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
   warnUser(`Something went wrong in the app: ${err instanceof Error ? err.message : String(err)}. It goes on; the details are in logs/errors.log.`);
 }

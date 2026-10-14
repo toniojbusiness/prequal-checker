@@ -149,7 +149,7 @@ function migrate(): void {
 
 /** Runs `work` with userData's profiles to itself, so two starts at once don't both migrate them. */
 function locked<T>(work: () => T): T {
-  return withLock(path.join(root, "profiles.lock"), work, { waitMs: 30_000, message: "Another Prequal Checker has been setting up the profiles for 30 s; try again once it has started" });
+  return withLock(path.join(root, "profiles.lock"), work, { waitMs: 30_000, message: "Another OneProfile has been setting up the profiles for 30 s; try again once it has started" });
 }
 
 /**

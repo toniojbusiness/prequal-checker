@@ -141,7 +141,7 @@ async function tokenRequest(form: Record<string, string>, signal?: AbortSignal):
 }
 
 const PAGE = (message: string) =>
-  `<!doctype html><meta charset="utf-8"><title>Prequal Checker</title><body style="font: 15px -apple-system, system-ui, sans-serif; padding: 48px; color: #1c2129"><p>${message}</p></body>`;
+  `<!doctype html><meta charset="utf-8"><title>OneProfile</title><body style="font: 15px -apple-system, system-ui, sans-serif; padding: 48px; color: #1c2129"><p>${message}</p></body>`;
 
 /** Waits for Google to send the browser back to the loopback address with the sign-in's code. */
 function awaitRedirect(server: Server, state: string): Promise<string> {
@@ -167,7 +167,7 @@ function awaitRedirect(server: Server, state: string): Promise<string> {
       const error = url.searchParams.get("error");
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       if (code) {
-        res.end(PAGE("Prequal Checker has your Gmail sign-in. You can close this tab and go back to the app."));
+        res.end(PAGE("OneProfile has your Gmail sign-in. You can close this tab and go back to the app."));
         finish(code);
       } else {
         res.end(PAGE("Gmail wasn't connected. You can close this tab and try again from the app."));
@@ -261,7 +261,7 @@ export async function disconnectGmail(): Promise<GmailStatus> {
   await revoke(stored.refreshToken).catch((err) => (failure = err));
   await save(clientOf(stored));
   if (failure) {
-    throw new Error(`Disconnected here, but Google couldn't be reached to revoke access (${failure instanceof Error ? failure.message : failure}). Remove "Prequal Checker" at myaccount.google.com/connections.`);
+    throw new Error(`Disconnected here, but Google couldn't be reached to revoke access (${failure instanceof Error ? failure.message : failure}). Remove the app's access at myaccount.google.com/connections.`);
   }
   return gmailStatus();
 }
