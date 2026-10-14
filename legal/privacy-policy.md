@@ -58,7 +58,7 @@ To run your account and keep each plan to its limits, our servers (on Amazon Web
 
 We get this information from you (your email address and the names you choose), from the app on your computer (the rest), and from Stripe (your subscription's status).
 
-**Downloads and updates.** The app and its updates are downloaded from our content delivery network (Amazon CloudFront), which receives your IP address and the file requested in order to deliver it. We haven't turned on logs of these downloads. These policy pages are served the same way, and set no cookies.
+**Downloads and updates.** The app and its updates are downloaded from our content delivery network (Amazon CloudFront), and, while you are signed in, the sites the app runs from our storage (Amazon S3); each receives your IP address and the file requested in order to deliver it. We haven't turned on logs of these downloads. These policy pages are served by CloudFront too, and set no cookies.
 
 ## 5. Payments
 

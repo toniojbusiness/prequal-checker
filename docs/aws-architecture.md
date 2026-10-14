@@ -8,10 +8,12 @@ in [deployment.md](deployment.md).
 Phases 1 to 4 are in place: the infrastructure (`infra/`), the backend (`backend/`) with
 `GET /health`, `GET /me` and `POST /terms`, the app's API layer (`src/main/api/`), signing in
 to the OneProfile account from the app's Account card, and each account's state, trial and plan,
-worked out by the backend; so are Phase 7's installers and updates, and Phase 5's devices (each
+worked out by the backend; so are Phase 7's installers and updates, Phase 5's devices (each
 plan's computers, the emailed code for a new one, removing one within the month's swaps, which
-signs it out) with the plan's profile limit. Nothing in the app is gated yet, and it works as
-before with no backend configured or reachable.
+signs it out) with the plan's profile limit, and Phase 6's site catalog: a customer build of the
+app carries no site of its own, and runs the signed catalog the backend hands to an account that
+may use the app on one of its computers ("Phase 6, as built"). The owner's internal build carries
+its sites as before, and works as before with no backend configured or reachable.
 
 ## Overview
 
@@ -20,13 +22,15 @@ Customer's computer                         AWS account (one stack per environme
 +-------------------------------+           +--------------------------------------------------+
 | OneProfile (Electron)         |           |  API Gateway HTTP API  ---- JWT authorizer ----+ |
 |                               |  HTTPS    |   GET /health (open)                           | |
-|  main process                 | --------> |   GET /me, /terms, /devices, /profiles (token) | |
+|  main process                 | --------> |   /me /terms /devices /profiles /sites (token) | |
 |   src/main/api/               |           |        |                                       v |
 |    ApiClient, AuthService,    |           |        v                           Cognito user pool
 |    DeviceService, ... (one    |           |  Lambda functions (Node.js 24, arm64)            |
 |    service a feature)         |           |        |-----> DynamoDB table (accounts)         |
-|                               |           |        |-----> Secrets Manager (fingerprint key)  |
-|                               |           |        |-----> Cognito (devices), SES (codes)     |
+|                               |           |        |-----> Secrets Manager (fingerprint key) |
+|                               |           |        |-----> Cognito (devices), SES (codes)    |
+|  site catalog: checked with   |  HTTPS    |        |-----> S3 (signed site catalogs)         |
+|  its public key, kept 24 h    | <-------- |  S3 download link (5 min), signed by KMS key     |
 |  profile, SSN, license,       |           |        v                                         |
 |  Gmail tokens, site results:  |           |  CloudWatch Logs, 5xx alarm -> SNS email         |
 |  never leave the computer     |           +--------------------------------------------------+
@@ -34,8 +38,10 @@ Customer's computer                         AWS account (one stack per environme
 ```
 
 Installers and updates come from a private S3 bucket behind CloudFront (Phase 7, below), which
-the app reads with no credentials. A later phase adds Stripe calling the API's webhook route
-(Phase 8), sketched below.
+the app reads with no credentials. The site catalog is published to a private S3 bucket of its
+own, signed with a KMS key, by the deployer or GitHub Actions (`npm run catalog`), and the app
+downloads it through a link `GET /sites` signs for a few minutes. A later phase adds Stripe
+calling the API's webhook route (Phase 8), sketched below.
 
 ## Decisions
 
@@ -96,7 +102,8 @@ pool and the table.
 | Lambda function | `prequal-checker-<env>-devicesList` | `GET /devices`: the account's devices and what the plan allows |
 | Lambda function | `prequal-checker-<env>-devicesRemove` | `DELETE /devices/{installationId}`: removes a device within the plan's swaps, and has Cognito forget it |
 | Lambda function | `prequal-checker-<env>-profilesClaim` | `POST /profiles/claim`: claims a person against the plan's |
-| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `ConditionCheckItem`, the fingerprint secret, Cognito's `AdminGetUser` and `AdminForgetDevice` on the user pool, and `ses:SendEmail` as the environment's sending identity, from its address alone; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret |
+| Lambda function | `prequal-checker-<env>-sites` | `GET /sites`: the signed site catalog published now, with a 5-minute link to its script, for an account that may use the app on one of its active devices |
+| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `ConditionCheckItem`, the fingerprint secret, Cognito's `AdminGetUser` and `AdminForgetDevice` on the user pool, and `ses:SendEmail` as the environment's sending identity, from its address alone; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal) |
 | Cognito user pool | `prequal-checker-<env>` | Customers' accounts: self sign-up, email sign-in, verified email, 12-character passwords with all four character kinds, optional TOTP MFA, every device remembered (device tracking), Essentials plan; its emails from Cognito, or SES per environment |
 | Cognito app client | `prequal-checker-<env>-desktop` | The desktop app: public (no secret), SRP sign-in, refresh tokens 30 days, access and ID tokens 1 hour, 10 minutes for a sign-in's steps, token revocation, no user-existence errors, OAuth off |
 | DynamoDB table | `prequal-checker-<env>` | Accounts, trials, subscriptions, devices (below) |
@@ -108,6 +115,9 @@ pool and the table.
 | S3 bucket | generated (`DownloadsBucketName` output) | Installers and the update feeds (Phase 7): private, public access blocked, versioned (old versions kept 90 days), encrypted (SSE-S3), HTTPS only; retained in staging and prod |
 | CloudFront distribution | its own `*.cloudfront.net` domain (`DownloadsUrl` output) | Serves the bucket over HTTPS only (origin access control: only this distribution may read it), North America and Europe's edges |
 | CloudFront cache policy | `prequal-checker-<env>-latest` | What each release changes (every name with `latest` in it: the feeds, the latest installers), cached a minute; the rest with the managed CachingOptimized policy |
+| KMS key | alias `prequal-checker-<env>-catalog` (`CatalogKeyArn` output) | Signs the site catalog's manifests: ECDSA P-256 (`ECC_NIST_P256`, `SIGN_VERIFY`). Its public key is in the app (`config/backend.json`'s `catalogPublicKey`). Its policy lets the account administer it but not use it (no `kms:*`, no grants), and `kms:Sign` to the deployer (IAM Identity Center's AdministratorAccess roles) and the publisher role alone; no function may use it. Retained in staging and prod, as every app built for them carries its public key |
+| S3 bucket | generated (`CatalogBucketName` output) | The signed site catalogs (`scripts/catalog.mjs`): private, public access blocked, versioned (old versions kept 90 days), encrypted (SSE-S3), HTTPS only; retained in staging and prod. Only `GET /sites` reads it, and only the deployer and the publisher write it |
+| IAM role | `prequal-checker-<env>-catalog-publisher` (`CatalogPublisherRoleArn` output; dev only, for now) | GitHub Actions publishing the catalog on each push to master (`.github/workflows/catalog.yml`), trusted through GitHub's OpenID Connect provider as this repository's job in its GitHub environment, for an hour at a time: it may read and write the bucket's `catalog/*`, list it, sign with the catalog key, and read its own stack's outputs, and nothing else |
 
 There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the hour.
 
@@ -115,20 +125,24 @@ There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the ho
 
 | Environment | Stack | Deployed | State |
 | --- | --- | --- | --- |
-| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), Phase 5's devices (step 4) | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; every other route without a token answers 401; the app signs up, in and out against it, shows the account's trial and plan, registers its computer with the emailed code, lists and removes computers, and claims profiles |
+| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), Phase 6's site catalog (step 5) | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; every other route without a token answers 401; the app signs up, in and out against it, shows the account's trial and plan, registers its computer with the emailed code, lists and removes computers, and claims profiles; a customer build loads its sites from the signed dev catalog `GET /sites` hands it |
 | staging | `PrequalChecker-staging` | not yet | |
 | prod | `PrequalChecker-prod` | not yet | |
 
 Dev's resources: the API `prequal-checker-dev`, the functions `prequal-checker-dev-health`,
-`-me`, `-terms`, `-devicesRegister`, `-devicesList`, `-devicesRemove` and `-profilesClaim` with their log groups, the user pool `prequal-checker-dev` and its app
+`-me`, `-terms`, `-devicesRegister`, `-devicesList`, `-devicesRemove`, `-profilesClaim` and `-sites` with their log groups, the user pool `prequal-checker-dev` and its app
 client `prequal-checker-dev-desktop`, the table `prequal-checker-dev`, the access log group
 `/aws/apigateway/prequal-checker-dev`, the webhook and fingerprint secrets (their names are
 generated: `PaymentWebhookSecret...` and `FingerprintSecret...`, tagged `environment=dev`), and since 2026-10-14 the downloads bucket
 (`prequalchecker-dev-downloadsbucket-...`) and its CloudFront distribution, made anew later that
 day as `https://ds8hgu56nq2pu.cloudfront.net` (the first, which test releases 1.0.0 and 1.0.1 were
-published to, is gone), which serves the terms and privacy pages and no release yet. Its
-API URL, user pool and app client ids and downloads URL are in `config/backend.json`, the one
-place they are written. The account also has the CDK's
+published to, is gone), which serves the terms and privacy pages and no release yet; and the
+site catalog's KMS key (`alias/prequal-checker-dev-catalog`), bucket
+(`prequalchecker-dev-catalogbucket-...`) and publisher role (`prequal-checker-dev-catalog-publisher`).
+Its API URL, user pool and app client ids, downloads URL and catalog public key are in
+`config/backend.json`, the one place they are written. The account has GitHub Actions' OpenID
+Connect provider (`token.actions.githubusercontent.com`), made once for every environment's
+publisher role (deployment.md, section 15). The account also has the CDK's
 `CDKToolkit` bootstrap stack for us-east-1.
 
 ### How the environments differ
@@ -173,7 +187,7 @@ stack's one line that adds it (`infra/lib/backendStack.ts`):
 | `api.ts` | `Api` | The HTTP API, its stage, access logs, alarm, the Cognito authorizer, and `GET /health`; `route()` adds a feature's route |
 | `account.ts` | `Account` | `GET /me` (the account's state, the trial) and `POST /terms` |
 | `devices.ts` | `Devices` | Devices (Phase 5): register, list, remove; the session lease comes with step 9 |
-| `sites.ts` | `Sites` | Profile claims (Phase 5, of measure 7); the site catalog comes with step 5 |
+| `sites.ts` | `Sites` | The site catalog (Phase 6): its KMS key, bucket, `GET /sites` and the publisher role; and profile claims (Phase 5, of measure 7) |
 | `distribution.ts` | `Distribution` | Installers and updates (Phase 7): the downloads bucket and its CloudFront distribution |
 | `payments.ts` | `Payments` | Stripe (Phase 8): the webhook secret today |
 | `feature.ts` | `BackendFunction` | A function with its own log group and role, for any feature |
@@ -313,7 +327,7 @@ renderer never calls the API and never sees a token.
 | `machineKey.ts` | This computer's machine key: an HMAC-SHA256 of the OS's machine id (IOPlatformUUID on macOS from `ioreg`, MachineGuid on Windows from the 64-bit registry, `/etc/machine-id` on Linux) with a key of the app's, read once a process. Sent as `X-Machine-Key` with every signed-in request; the id itself is never sent, kept or logged. |
 | `deviceService.ts` | This installation's id: a random UUID made once in `userData/installation.json`, written whole (`files.ts`) with its lock held, as the app, a spool runner and command-line runs share userData. Sent as `X-Installation-Id` with every signed-in request. And the account's devices: register, list, remove (Phase 5). |
 | `sessionService.ts` | The session lease: take, renew, give up (Phase 5). |
-| `sitesService.ts` | The signed site catalog (Phase 6). |
+| `sitesService.ts` | A customer build's sites: the signed catalog from `GET /sites`, checked against the build's public key, kept encrypted for a day offline ("Phase 6, as built"). |
 | `profileService.ts` | Profile claims against the plan's limit (Phase 6). |
 | `statusService.ts` | Whether the backend answers, for the status line. |
 | `backend.ts` | Puts them together, made the first time something asks. A new service is a file and a line here. |
@@ -440,10 +454,19 @@ The desktop app is untrusted: a customer can read, change or rebuild it. So:
 - **The backend decides.** Every protected route checks the Cognito token (API Gateway's
   authorizer) and reads the account from DynamoDB. What the app shows about the account is a
   display of the backend's answer, not a decision.
-- **The app holds no secret.** It has the API's URL, the user pool id, the app client id and the
-  downloads URL, which are public identifiers; the app client has no secret, and the app checks for
-  updates with no credentials. No AWS credentials, payment keys
+- **The app holds no secret.** It has the API's URL, the user pool id, the app client id, the
+  downloads URL and the catalog key's public key, which are public; the app client has no secret,
+  and the app checks for updates with no credentials. No AWS credentials, payment keys
   or signing keys are in the app or the repository.
+- **Site code runs only signed.** A customer build carries no site, refuses a checkout's sites
+  bundle (`siteBundles.ts`), and runs a catalog only once its manifest's signature checks out
+  against the public key it was built with, for its own environment and catalog format, and the
+  script downloaded is the one the manifest names (its size and SHA-256); an older catalog than
+  the one it has is refused too. The copy it keeps is checked again each time the app starts. Only
+  the deployer and the publishing workflow can sign: the key's policy names them, no function may
+  use it, and the private key never leaves KMS. A copied or patched app keeps the catalog it had,
+  which goes stale as sites change, and no catalog runs on it for longer than a day without the
+  backend letting the account have it.
 - **Backend secrets are in Secrets Manager**, read at run time by the functions that need each,
   granted that secret alone: `GET /me`, `POST /devices/register` and `POST /profiles/claim` read
   the fingerprint secret; none reads the webhook secret yet.
@@ -498,7 +521,9 @@ for `replace` (docs/deployment.md). In particular, never change after launch:
   customer would have to reset theirs;
 - the table's name, keys or key types: the replacement fails, as the table is named, and the
   data stays;
-- the table's or user pool's logical id (renaming the construct in `infra/lib/backendStack.ts`).
+- the table's or user pool's logical id (renaming the construct in `infra/lib/backendStack.ts`);
+- the catalog key (`CatalogKey`): a new key has a new public key, and every app built for the
+  environment refuses every catalog it signs until it is updated.
 
 Retention and deletion protection mean an accident leaves the old resource in place rather than
 deleting it, but the app would then talk to the new, empty one.
@@ -519,13 +544,14 @@ Approximate list prices in us-east-1, for about 100 customers each using the app
 | SNS email | $0 |
 | CDK bootstrap bucket (asset zips) | under $0.05 |
 | S3 for installers (about 0.9 GB a release, every version kept; 20 releases about $0.40) and CloudFront (each customer's updates, a few hundred MB a month, and an update check every 4 hours: inside the free 1 TB and 10 million requests a month) | under $0.50 |
-| **All three environments** | **about $3.70** |
+| KMS keys signing the site catalog ($1 a key, one an environment; a signature a publish, at $0.03 a 10,000) | $3.00 |
+| The site catalog: `GET /sites` (at the start and every 30 minutes the app runs: about 50,000 requests a month), S3 for the catalogs (0.9 MB a version, kept: well under a GB a year) and their downloads (each customer downloads a new version once, about 8 GB a month at a few versions a day: inside AWS's free 100 GB of data out, about $0.70 past it) | under $0.20 |
+| **All three environments** | **about $6.90** |
 
 Later phases add Amazon SES for Cognito's and the device codes' email (about $0.10 a 1,000
-emails), a domain and hosted zone (about $1.50 a month), a KMS key signing the site catalog ($1 a
-month), the session lease's requests (about $1) and CloudFront in front of the API (within
-CloudFront's free tier): about $7 a month in all, $9 with Cognito's Plus plan, inside the $5 to
-$20 target. The profile fingerprints (Phase 6) use the fingerprint secret already there. The only costs that grow with abuse are API requests and Lambda, which the API's
+emails), a domain and hosted zone (about $1.50 a month), the session lease's requests (about $1)
+and CloudFront in front of the API (within CloudFront's free tier): about $10 a month in all, $12
+with Cognito's Plus plan, inside the $5 to $20 target. The profile fingerprints (Phase 6) use the fingerprint secret already there. The only costs that grow with abuse are API requests and Lambda, which the API's
 throttle bounds (prod's 20 requests a second, all month, would cost about $60, a level the
 logs would show long before).
 
@@ -696,7 +722,8 @@ free tier.
 
 The Account card says what the backend answered, and nothing else: `GET /me`'s `account` and the
 refusals of other requests. The app never decides access and never unlocks anything from what it
-holds; the backend refuses a request whatever the card shows, and runs aren't gated in the app.
+holds; the backend refuses a request whatever the card shows, and runs aren't gated in the app (a
+customer build has sites only while the backend hands it the catalog: "Phase 6, as built").
 What it says (`planStatus` in `src/shared/plan.ts`, rendered by `src/renderer/account.ts`), each
 screenshot in the Light and Dark themes by `--snapshot` (`account-status-*`, `account-device-*`):
 
@@ -748,6 +775,70 @@ subscription gives that a copied app can't have:
 
 What should **not** move to the server: anything that needs the profile, such as answering a
 site's questions or filling its forms, as that would send the profile off the computer.
+
+### Phase 6, as built: the site catalog (step 5 of the captain's list)
+
+Built as planned, with the differences called out.
+
+- **Two builds of the app.** `node build.mjs` builds the internal app, as before: every site of
+  `src/main/sites/` in it, and `dist/sites.js` for another checkout's spool runner. It is the
+  owner's (command-line, `--isolated`, test-mode and spool runs, the spool runners, which build
+  master, and the workers adding sites), so none of them changed. `PQ_BUILD=customer node build.mjs`
+  builds the customer app: an empty registry (`src/main/noSites.ts`) in place of the generated
+  one, the build failing if any file of `src/main/sites/` gets in anyway, and no `dist/sites.js`
+  (`src/main/buildMode.ts`). `npm run release` builds customer, and refuses to package or publish
+  a build holding a site recipe: a sites bundle, a source map naming a site file, or a script with
+  a site's start page in it, checked in `dist/` and again in each packaged app's `app.asar`.
+- **The catalog** (`scripts/catalog.mjs`, `src/main/catalog.ts`) is the bundle `dist/sites.js` is:
+  every site file with the engine code they import, about 0.9 MB, as one CommonJS script. Its
+  manifest says what it is (`format`, the catalog format the app and the script agree on;
+  `version`, its build time and the start of its SHA-256, `20261014T164148Z-efaeb03955e5`; the
+  environment; the SHA-256 and size; the count of sites; the commit), and KMS signs the manifest's
+  exact text (ECDSA P-256 over SHA-256, `RAW`). The bucket holds `catalog/<version>/sites.js` and
+  `catalog/<version>/catalog.json` (the manifest and its signature), never replaced, and
+  `catalog/current.json`, the one handed out, written last.
+- **Publishing**: `npm run catalog` (`PQ_ENV` the environment) builds the catalog, checks the site
+  files as the build does, and when its script differs from the one published, signs it, checks
+  the signature with the app's own check against `config/backend.json`'s public key (a catalog the
+  app would refuse is never published) and uploads it. GitHub Actions runs it on every push to
+  master for dev (`.github/workflows/catalog.yml`), through GitHub's OIDC and the publisher role,
+  with no AWS key stored anywhere; staging's and prod's jobs and roles come at launch (step 12),
+  each environment's `catalog.publisher` in `infra/lib/environments.ts`. The deployer can publish
+  from a laptop, as the release is.
+- **`GET /sites`** (`backend/src/handlers/sites.ts`) is a route that does something: the account
+  checks (terms, an account that may use the app) and an active device of the account
+  (`checkedAccount`), then the current catalog (`current.json`, read again every 30 seconds a
+  container) with a link to its script that S3 honours for 5 minutes, signed with the function's
+  own credentials. The catalog is a link and not the answer's body: at 0.9 MB, and growing with
+  every site, it would be most of Lambda's 6 MB answer, billed by API Gateway in 512 KB parts, and
+  every check would carry it; a link keeps each answer about 2 KB and the download out of Lambda.
+  The answer is the authorization too: from the server's time, the app may use its copy for 24
+  hours without the backend (the captain's decision). With `If-None-Match` naming the version the
+  app has, it answers 304, nothing to download, the authorization in its headers. The session
+  lease comes with step 9.
+- **The app** (`src/main/api/sitesService.ts`): a customer build asks for the catalog at the start,
+  at each sign-in, once the terms are accepted, once this computer is an active device (and when it
+  waits on its code, to say so), and every 30 minutes while it runs. A new version's manifest is
+  checked first, its script downloaded from the link, checked against the manifest, run, and kept
+  with the manifest and signature in `userData/catalog/catalog.bin`, encrypted with the OS key
+  (`safeStorage`) as the profiles are. The authorization is kept beside it (`access.bin`, encrypted
+  too): the server's times and when the answer came by the computer's clock, a clock that may not
+  go back (the latest time seen is kept, and a process counts with its own monotonic clock), so the
+  copy may be used for the server's 24 hours from when the answer came, and not a moment longer
+  however the clock is set. Offline, the copy runs within that day; past it, or once the backend
+  refuses the account (signed out, the terms, a disabled or expired account, a computer that isn't
+  an active device), there are no sites until the backend lets the account have them again, and
+  the site list says why in a sentence (the Account card shows the account's status, step 6). A
+  catalog that doesn't check out is refused, and the one before it kept; it is logged in
+  `logs/errors.log`.
+- **The renderer** gets what it got before, each site's id, name, kind, domain and category, and
+  where the list comes from (`sites:status`, `sites:changed`): never a catalog's code.
+
+What stays the same: site files are still added one a file (adding-a-site.md); they reach
+customers by being merged to master, from where the workflow publishes them, and the catalog's
+engine code with them. A change to what a site's code calls on the app (`AdapterContext`, `Cdp`)
+that an older app lacks raises `CATALOG_FORMAT` (`src/main/catalog.ts`): an app takes only
+catalogs of its own format, and says to update it.
 
 ### Phase 7: distribution and updates
 

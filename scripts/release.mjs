@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { backendFor } from "./backend.mjs";
+import { backendFor, stackOutputs as deployedOutputs } from "./backend.mjs";
+import { filesUnder, recipesIn, siteStartUrls } from "./catalog.mjs";
 
 /**
  * Publishes a release (docs/deployment.md, "Publishing a release"): builds the installers for
@@ -23,6 +24,10 @@ import { backendFor } from "./backend.mjs";
  * app holds none. Each version's files are uploaded before the names that change from release to
  * release, the feeds last, so an app never reads a feed naming a file not there yet. A version not
  * higher than the one published is refused: a version's files are never replaced.
+ *
+ * A release is the customer build (PQ_BUILD=customer, build.mjs), whose sites come from the
+ * backend's signed catalog: one with a site recipe in it is refused, before it is packaged and
+ * again in each packaged app, --skip-build's included.
  */
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -110,13 +115,7 @@ const aws = (...args) => execFileSync("aws", args, { encoding: "utf8", stdio: ["
 
 /** The environment's stack outputs: its bucket, and its distribution's URL. */
 export function stackOutputs(env) {
-  let stacks;
-  try {
-    stacks = JSON.parse(aws("cloudformation", "describe-stacks", "--stack-name", `PrequalChecker-${env}`, "--output", "json"));
-  } catch (err) {
-    throw new Error(`Couldn't read PrequalChecker-${env}'s outputs (is it deployed, and are AWS credentials at hand?): ${String(err.stderr || err.message).trim()}`);
-  }
-  const outputs = Object.fromEntries((stacks.Stacks[0]?.Outputs ?? []).map((o) => [o.OutputKey, o.OutputValue]));
+  const outputs = deployedOutputs(env);
   if (!outputs.DownloadsBucketName || !outputs.DownloadsUrl) throw new Error(`PrequalChecker-${env} has no downloads yet: deploy it (docs/deployment.md)`);
   return { bucket: outputs.DownloadsBucketName, url: outputs.DownloadsUrl.replace(/\/+$/, "") };
 }
@@ -131,8 +130,32 @@ function publishedFeed(bucket, feed) {
   }
 }
 
-async function build(env, platforms, version, downloadsUrl, out) {
-  execFileSync(process.execPath, ["build.mjs"], { cwd: root, stdio: "inherit", env: { ...process.env, PQ_ENV: env } });
+/** Throws unless `files` (as recipesIn takes them) hold no site recipe: what a release may not. */
+export function refuseRecipes(files, startUrls, what) {
+  const problems = recipesIn(files, startUrls);
+  if (problems.length) throw new Error(`${what} holds site recipes, which a customer's app gets only from the signed catalog: ${problems.slice(0, 5).join("; ")}${problems.length > 5 ? `; and ${problems.length - 5} more` : ""}`);
+}
+
+/** Every packaged app's app.asar under `dir` (release/<env>/): the Mac's in its .app, Windows' in win-unpacked/. */
+export function packagedApps(dir) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true, recursive: true })
+    .filter((entry) => entry.isFile() && entry.name === "app.asar")
+    .map((entry) => path.join(entry.parentPath ?? entry.path, entry.name));
+}
+
+/** The scripts and source maps packed in `asar`, as recipesIn takes them. */
+export async function asarFiles(asar) {
+  const { extractFile, listPackage } = await import("@electron/asar");
+  return listPackage(asar, { isPack: false })
+    .map((name) => name.replace(/^[\\/]+/, ""))
+    .filter((name) => /\.(c|m)?js$|\.map$/.test(name))
+    .map((name) => ({ name: `${path.relative(root, asar)}:${name}`, text: extractFile(asar, name).toString("utf8") }));
+}
+
+async function build(env, platforms, version, downloadsUrl, out, startUrls) {
+  execFileSync(process.execPath, ["build.mjs"], { cwd: root, stdio: "inherit", env: { ...process.env, PQ_ENV: env, PQ_BUILD: "customer" } });
+  refuseRecipes(filesUnder(path.join(root, "dist")), startUrls, "The build in dist/");
   rmSync(out, { recursive: true, force: true });
   const { build: electronBuild, Platform, Arch } = await import("electron-builder");
   const targets = new Map();
@@ -178,7 +201,12 @@ async function main() {
   }
 
   const out = path.join(root, "release", env);
-  if (!skipBuild) await build(env, platforms, version, downloadsUrl, out);
+  const startUrls = await siteStartUrls();
+  if (!skipBuild) await build(env, platforms, version, downloadsUrl, out, startUrls);
+  // What goes to customers: each packaged app, checked as it was packaged, whoever built it.
+  const apps = packagedApps(out);
+  if (!apps.length) throw new Error(`${path.relative(root, out)}/ holds no packaged app to check: build it again, without --skip-build`);
+  for (const asar of apps) refuseRecipes(await asarFiles(asar), startUrls, path.relative(root, asar));
 
   // Every file is there, and each feed names this version, with the SHA-512 of the file built.
   for (const platform of platforms) {

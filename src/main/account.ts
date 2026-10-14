@@ -19,7 +19,8 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
  * computer as one of the account's devices, registered when the card shows a signed-in account
  * with its terms accepted: the emailed code for a new one, the account's computers, removing one.
  * The plan as the backend says it after a refused request is pushed too. And the Upgrade, Subscribe
- * and Fix payment buttons, which all lead to UpgradeService.
+ * and Fix payment buttons, which all lead to UpgradeService. `changed` hears every account view,
+ * answered or pushed: a sign-in, a sign-out, the terms accepted.
  */
 export function registerAccountIpc(
   fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void,
@@ -30,16 +31,22 @@ export function registerAccountIpc(
   sendDevices: (view: DevicesView) => void,
   sendPlan: (view: PlanView) => void,
   upgrade: () => UpgradeService,
+  changed: (view: AuthView) => void = () => undefined,
 ): void {
   let watching = false;
   const handle = (channel: string, work: (...args: unknown[]) => Promise<AuthView> | AuthView) =>
-    ipcMain.handle(channel, (event, ...args: unknown[]) => {
+    ipcMain.handle(channel, async (event, ...args: unknown[]) => {
       fromSidebar(event);
       if (!watching) {
         watching = true;
-        auth().onChange(send);
+        auth().onChange((view) => {
+          send(view);
+          changed(view);
+        });
       }
-      return work(...args);
+      const view = await work(...args);
+      changed(view);
+      return view;
     });
   handle("auth:get", () => auth().current());
   handle("auth:sign-up", (email, password, agreed) => auth().signUp(text(email), text(password), agreed === true));

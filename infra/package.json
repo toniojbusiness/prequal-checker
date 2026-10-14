@@ -15,7 +15,7 @@
     "deploy:dev": "cdk deploy -c env=dev --outputs-file cdk-outputs/dev.json && node scripts/appConfig.ts dev",
     "deploy:staging": "cdk deploy -c env=staging --outputs-file cdk-outputs/staging.json && node scripts/appConfig.ts staging",
     "deploy:prod": "cdk deploy -c env=prod --outputs-file cdk-outputs/prod.json && node scripts/appConfig.ts prod",
-    "destroy:dev": "node scripts/emptyDownloads.ts dev && cdk destroy -c env=dev",
+    "destroy:dev": "node scripts/emptyBuckets.ts dev && cdk destroy -c env=dev",
     "app-config": "node scripts/appConfig.ts"
   },
   "dependencies": {

@@ -2,8 +2,8 @@
 
 How to set up a computer to deploy the backend, deploy each environment, check it, roll it back,
 publish a release of the app (section 12) and the terms of service and privacy policy (section 13),
-administer accounts (section 14), and move deploys to GitHub Actions so no one's laptop is needed
-(section 15). What is deployed, and why, is in
+administer accounts (section 14), move deploys to GitHub Actions so no one's laptop is needed
+(section 15), and publish the site catalog (section 16). What is deployed, and why, is in
 [aws-architecture.md](aws-architecture.md).
 
 Everything here is in the repository: the infrastructure (`infra/`, an AWS CDK app), the Lambda
@@ -127,6 +127,8 @@ A first deploy takes a few minutes. Its outputs:
 | `PaymentWebhookSecretArn` | The secret Stripe's webhook signing secret goes in (Phase 8) |
 | `DownloadsUrl` | Where the installers and update feeds are downloaded from: the CloudFront distribution's own domain (in `config/backend.json`) |
 | `DownloadsBucketName` | The bucket a release uploads them to (section 12) |
+| `CatalogBucketName`, `CatalogKeyArn` | The site catalog's bucket and its signing key (section 16); the key's public key goes in `config/backend.json` |
+| `CatalogPublisherRoleArn` | The role the publishing workflow signs and uploads the catalog with (section 16), where the environment has one (dev) |
 | `Environment` | dev, staging or prod |
 
 ## 6. Check it
@@ -170,6 +172,14 @@ PQ_ENV=prod npm run release        # a release, for customers: prod's entry alon
 (In Windows PowerShell: `$env:PQ_ENV = "prod"; npm run release`.) `npm run dist:win` builds the
 Windows installer and zip for trying on a PC; only a release's build checks for updates.
 
+`PQ_BUILD` picks which app is built (aws-architecture.md, "Phase 6, as built"): `internal`, the
+default, carries every site of `src/main/sites/`, for the owner's own runs, the spool runners and
+the workers adding sites (`npm start`, `npm run dist:win` and every command of adding-a-site.md
+build it); `customer` carries none, and loads its sites from the environment's signed catalog
+(section 16) once a customer signs in on one of their computers. `npm run release` always builds
+customer. To try a customer build from the checkout: `PQ_BUILD=customer node build.mjs && npx
+electron .` (it needs the environment's catalog published, and an account and computer it may use).
+
 An environment whose entry is `null` (not deployed yet) leaves the app without a backend, which
 it doesn't need yet: it works as it always has.
 
@@ -179,8 +189,10 @@ environment's entry after each deploy.
 It is committed. The app's build reads it, so a fresh clone, a new laptop or a CI release must
 build the same app from the same commit without asking AWS anything. Nothing in it is secret: the
 API URL, user pool id and app client id are public identifiers that every copy of the app carries
-(the app client has no secret), and what does need protecting (AWS credentials, the webhook
-secret) is never in it. To write it again from the last deploy's outputs, run
+(the app client has no secret), and so is the catalog key's public key (`catalogPublicKey`), which
+`app-config` reads from KMS with the deployer's credentials (no output can carry it); what does
+need protecting (AWS credentials, the webhook secret, the catalog key's private key, which never
+leaves KMS) is never in it. To write it again from the last deploy's outputs, run
 `npm run app-config -- <env>` in `infra/`; on a laptop with no `cdk-outputs/`, `npm run deploy:<env>`
 with no changes writes them again. The entry only changes when an environment's stack is made
 anew.
@@ -198,10 +210,11 @@ anew.
 | `infra/` | `npm run synth -- -c env=<env>` | Writes an environment's CloudFormation template to `cdk.out/` (staging and prod need the account and region, which may be placeholders for a synth) |
 | `infra/` | `npm run diff -- -c env=<env>` | What a deploy would change |
 | `infra/` | `npm run deploy:dev`, `deploy:staging`, `deploy:prod` | Deploys that environment |
-| `infra/` | `npm run destroy:dev` | Empties dev's downloads bucket, then deletes the dev stack and its data |
-| `infra/` | `npm run app-config -- <env>` | Writes the environment's entry in `config/backend.json` from `cdk-outputs/<env>.json` |
+| `infra/` | `npm run destroy:dev` | Empties dev's downloads and catalog buckets, then deletes the dev stack and its data |
+| `infra/` | `npm run app-config -- <env>` | Writes the environment's entry in `config/backend.json` from `cdk-outputs/<env>.json`, and the catalog key's public key from KMS |
 | root | `npm test` | The app's tests, the API layer's and the updater's included |
-| root | `npm run release` | Builds the installers for `PQ_ENV` and publishes them with the update feeds (section 12) |
+| root | `npm run release` | Builds the customer app's installers for `PQ_ENV`, refusing one with a site in it, and publishes them with the update feeds (section 12) |
+| root | `npm run catalog` | Builds the site catalog, signs it with `PQ_ENV`'s key and publishes it, unless it is the one published (section 16) |
 | root | `npm run legal` | Renders the terms of service and privacy policy and publishes them for `PQ_ENV` (section 13) |
 
 A synth needs no AWS credentials: `npm run synth` with no profile synthesizes dev as an
@@ -283,9 +296,14 @@ environment without one isn't deployed: the synth stops and says why.
   the bucket's versioning keeps the previous feed for 90 days: copying its previous version back
   (`aws s3api list-object-versions --bucket <DownloadsBucketName> --prefix releases/latest`, then
   `aws s3api copy-object` with that `VersionId`) stops apps that haven't updated from taking the bad one.
-- **Tearing down**: `npm run destroy:dev` empties dev's downloads bucket and deletes dev and its
-  data. Staging and prod refuse (termination protection), and even with it turned off their table,
-  user pool, secret and downloads bucket stay.
+- **A site catalog that turns out wrong**: publish one from the last good commit
+  (`git checkout <commit> && PQ_ENV=<env> npm run catalog -- --force`). It is a new version, built
+  now, which signed-in apps take within 30 minutes. Copying an older `current.json` back would not
+  do: an app refuses a catalog older than the one it has.
+- **Tearing down**: `npm run destroy:dev` empties dev's downloads and catalog buckets and deletes dev
+  and its data; its catalog key is deleted 7 days later. Staging and prod refuse (termination
+  protection), and even with it turned off their table, user pool, secret, buckets and catalog key
+  stay.
   A stack re-created after that finds the table's name taken: `cdk import` the retained table
   rather than deleting it.
 
@@ -307,8 +325,13 @@ download from its CloudFront URL, and their installed apps update from it.
    PQ_ENV=prod npm run release -- --skip-build
    ```
 
-   It builds the Windows installer (NSIS, x64) and the Mac disk image and zip (universal: Apple
-   Silicon and Intel), checks each feed names the version and each file's SHA-512, then uploads to
+   It builds the customer app (`PQ_BUILD=customer`: no site in it; its sites come from the
+   environment's signed catalog, section 16), and refuses to go on if the build holds a site
+   recipe anyway: a sites bundle, a source map naming a site file, or a script with a site's start
+   page in it, in `dist/` before it is packaged and in each packaged app's `app.asar` after, with
+   `--skip-build` too. It builds the Windows installer (NSIS, x64) and the Mac disk image and zip
+   (universal: Apple Silicon and Intel), checks each feed names the version and each file's
+   SHA-512, then uploads to
    `s3://<DownloadsBucketName>/releases/`: the version's files first, then the latest-named copies,
    then the feeds, so an app never reads a feed naming a file not there yet. It ends by checking
    the files answer through CloudFront and printing the download links. `--platform win` or
@@ -449,7 +472,15 @@ is ever stored in GitHub.
 Once, in the AWS account (a small CDK stack can own these later):
 
 1. **IAM > Identity providers > Add provider**: OpenID Connect, provider URL
-   `https://token.actions.githubusercontent.com`, audience `sts.amazonaws.com`.
+   `https://token.actions.githubusercontent.com`, audience `sts.amazonaws.com`. Done for
+   976033325938 on 2026-10-14, for the site catalog's publisher (section 16):
+
+   ```sh
+   aws iam create-open-id-connect-provider --profile prequal-main --url https://token.actions.githubusercontent.com --client-id-list sts.amazonaws.com --tags Key=app,Value=prequal-checker
+   ```
+
+   It is the account's, shared by every environment's roles, so no stack owns it: deleting dev
+   leaves it.
 2. A role per environment, such as `prequal-checker-deploy-prod`, trusted by that provider with
    the conditions `token.actions.githubusercontent.com:aud` = `sts.amazonaws.com` and
    `token.actions.githubusercontent.com:sub` = `repo:toniojbusiness/prequal-checker:environment:prod`.
@@ -493,6 +524,45 @@ jobs:
 
 A second workflow can run the tests on every pull request, and deploy dev on every push to the
 default branch.
+
+## 16. Publishing the site catalog
+
+A customer build carries no site: it runs the environment's site catalog, which `GET /sites` hands
+to a signed-in account that may use the app on one of its computers (aws-architecture.md, "Phase 6,
+as built"). `npm run catalog` (`scripts/catalog.mjs`) builds it from the checkout's
+`src/main/sites/` (the bundle `node build.mjs` writes as `dist/sites.js`, the site files checked as
+the build checks them), signs its manifest with the environment's KMS key, checks the signature
+with the app's own check against `config/backend.json`'s `catalogPublicKey`, and uploads the
+version's script and signed manifest, then `catalog/current.json`, which names the one handed out.
+A catalog whose script is the one published is not published again.
+
+```sh
+PQ_ENV=dev npm run catalog -- --dry-run   # builds it into release/catalog/dev/, touching no AWS
+PQ_ENV=dev npm run catalog                # signs and publishes it (the deployer's credentials)
+PQ_ENV=dev npm run catalog -- --force     # a new version even of the same script (a rollback)
+```
+
+Only the deployer (IAM Identity Center's AdministratorAccess roles, `catalog.signers` in
+`infra/lib/environments.ts`) and the environment's publisher role may sign: the key's policy names
+them, and no function may use the key. Signed-in apps take a new catalog at their next check: at
+the start, at a sign-in, and every 30 minutes.
+
+**Automatically, on every push to master** (`.github/workflows/catalog.yml`), for dev: GitHub's
+OpenID Connect token is traded for the publisher role `prequal-checker-dev-catalog-publisher`
+(`CatalogPublisherRoleArn`), made by the stack and trusted only for this repository's jobs in its
+GitHub environment `dev`, which may upload a catalog, sign one and read its stack's outputs. No AWS
+key is stored in GitHub. It needs, once, the account's GitHub OIDC provider (section 15, done for
+976033325938) and, in GitHub's **Settings > Environments > dev**, the variables
+`CATALOG_PUBLISHER_ROLE_ARN` (the output) and `AWS_REGION` (`us-east-1`). The workflow can also be
+run by hand from the Actions tab (`workflow_dispatch`).
+
+**Staging and prod, at launch (step 12)**: set the environment's `catalog.publisher` in
+`infra/lib/environments.ts` (`{ repository: "toniojbusiness/prequal-checker", environment: "prod" }`),
+deploy it (its publisher role and the key's policy naming it are added; read the diff), make the
+GitHub environment (prod with a required reviewer) with the two variables, and add its job to the
+workflow, as dev's is. Until then, publish them from a laptop as above. Each environment's catalog
+must be published before its first customer build is released: until one is, `GET /sites` answers
+`503 catalog_unavailable`, and the app has no sites.
 
 ## Deployed so far
 
@@ -604,6 +674,31 @@ second distinct one, the same one again using nothing; a computer not added coul
 claimed two. The same person claimed on the Starter and the Pro account is two unrelated
 `PROFILE#` keys. The app built for dev, run as a second Starter computer, showed the limit and the
 other computer, removed it after its confirmation, took the emailed code, and listed itself.
+
+**dev, the site catalog (Phase 6, step 5)**, on 2026-10-14 (UTC), from the branch rebased onto
+Phase 5's devices, with `npm run diff -- -c env=dev` read first: only new resources (the catalog's
+KMS key and alias, its bucket and bucket policy, `GET /sites`' function, role, log group, route and
+integration, the publisher role and its policy) and three outputs; nothing changed or replaced.
+GitHub's OIDC provider was made once first (section 15). `npm run app-config -- dev` wrote dev's
+`catalogPublicKey`; `PQ_ENV=dev npm run catalog` published dev's first catalog
+(`20261014T164148Z-efaeb03955e5`: 951 sites, 0.87 MB), and again said "Unchanged" with nothing new.
+End to end, with one test account made for it (an administrator's `admin-create-user`, its mail.tm
+address verified in SES) and deleted after with its SES identity, mailbox and every item it made,
+and the customer build (`PQ_BUILD=customer`) run in its own home folders with a mock keychain:
+signed out, the list said to sign in; signed in, to accept the terms (`403 terms_required`); with
+them accepted, that this computer wasn't set up (`device_pending`); with its emailed code entered,
+it downloaded the catalog through `GET /sites`' link, checked it and listed its 951 sites, kept
+encrypted (`userData/catalog/`). A changed site file (a site's name), published with
+`npm run catalog`, reached the app at its next start, and the file restored and published again
+reached the running app; an unchanged catalog was answered 304 and not downloaded. A catalog in
+the bucket signed by another key was refused, by the app with a copy (kept, and the refusal logged)
+and by a second computer of the account without one (no sites, saying why), and none of its code
+ran. The account disabled, and then given an expired subscription with the admin script, was
+refused at once (`account_disabled`, `account_expired`), its copy no longer used. With the
+backend unreachable (a build pointed at an address that refuses), the copy ran within the day and,
+its last authorization moved 25 hours back, no longer; reached again, the sites came back. The
+shared test spool ran `orvis-signup` in test mode from the dev catalog's verified script (the job's
+`sites` folder), done, stopped on its create button.
 
 Staging and prod are not deployed yet. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

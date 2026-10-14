@@ -27,10 +27,20 @@ const answers: Record<string, unknown> = {
   "AWSCognitoIdentityProviderService.AdminGetUser": () => ({ Username: "user-123", UserAttributes: [{ Name: "email", Value: "sam@example.com" }, { Name: "email_verified", Value: "true" }] }),
   "SESv2.SendEmail": () => ({ MessageId: "m-1" }),
 };
+/** The catalog bucket's current.json, as scripts/catalog.mjs writes it. */
+const CATALOG_VERSION = "20261014T110000Z-3fa9c2b41d07";
+const CURRENT = JSON.stringify({ manifest: JSON.stringify({ format: 1, version: CATALOG_VERSION, environment: "dev", builtAt: "2026-10-14T11:00:00Z", sha256: `3fa9c2b41d07${"0".repeat(52)}`, size: 812345, sites: 952 }), signature: "MEUCIQDr0dwL4bS3+Q==" });
 const server = createServer((req, res) => {
   let body = "";
   req.on("data", (chunk: Buffer) => (body += chunk.toString()));
   req.on("end", () => {
+    // S3, path style on a loopback address: the catalog's current.json.
+    if (req.method === "GET" && req.url?.startsWith("/prequal-checker-test-catalog/")) {
+      sent.push({ target: `s3:GetObject ${req.url.split("?")[0]}`, body: {} });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(CURRENT);
+      return;
+    }
     // SES's v2 API is REST: its call is its path.
     const target = req.url === "/v2/email/outbound-emails" ? "SESv2.SendEmail" : String(req.headers["x-amz-target"] ?? "");
     const parsed = JSON.parse(body || "{}") as Record<string, unknown>;
@@ -60,6 +70,8 @@ before(async () => {
     AWS_ENDPOINT_URL_SECRETS_MANAGER: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     AWS_ENDPOINT_URL_COGNITO_IDENTITY_PROVIDER: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     AWS_ENDPOINT_URL_SESV2: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    AWS_ENDPOINT_URL_S3: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    CATALOG_BUCKET: "prequal-checker-test-catalog",
     FINGERPRINT_SECRET_ARN: "arn:aws:secretsmanager:us-east-1:000000000000:secret:fp",
     USER_POOL_ID: "us-east-1_Example1",
     CODE_EMAIL_FROM: "no-reply@example.com",
@@ -178,10 +190,36 @@ test("the bundled GET /devices and POST /profiles/claim answer through the SDKs 
   }
 });
 
+test("the bundled GET /sites reads the catalog's current.json from S3 and signs a link to its script, through the SDK it carries", async () => {
+  accepted = "2026-10";
+  sent.length = 0;
+  try {
+    // Not an active device of the account: answered as the account checks answer it, before S3 is asked.
+    more = [{ PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "pro" } }];
+    const refused = await (await bundled("sites"))(fromDevice("GET /sites"));
+    assert.equal(refused.statusCode, 403, refused.body);
+    assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.Query"]);
+    more.push({ PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${INSTALLATION}` }, status: { S: "ACTIVE" }, cognitoDeviceKey: { S: DEVICE_KEY } });
+    sent.length = 0;
+    const response = await (await bundled("sites"))(fromDevice("GET /sites"));
+    assert.equal(response.statusCode, 200, response.body);
+    const { catalog } = JSON.parse(response.body ?? "");
+    assert.equal(catalog.version, CATALOG_VERSION);
+    const link = new URL(catalog.url);
+    assert.equal(link.pathname, `/prequal-checker-test-catalog/catalog/${CATALOG_VERSION}/sites.js`);
+    assert.equal(link.searchParams.get("X-Amz-Expires"), "300");
+    assert.ok(link.searchParams.get("X-Amz-Signature"));
+    assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.Query", "s3:GetObject /prequal-checker-test-catalog/catalog/current.json"]);
+  } finally {
+    accepted = "2025-01";
+    more = [];
+  }
+});
+
 test("the bundled GET /health answers, and each bundle logs its requests", async () => {
   assert.equal((await (await bundled("health"))({ requestContext: { requestId: "r", routeKey: "GET /health" } })).statusCode, 200);
   assert.deepEqual(
     logged.flatMap((line) => (line as { route?: string }).route ?? []),
-    ["GET /me", "GET /me", "POST /terms", "POST /devices/register", "DELETE /devices/{installationId}", "GET /devices", "POST /profiles/claim", "GET /health"],
+    ["GET /me", "GET /me", "POST /terms", "POST /devices/register", "DELETE /devices/{installationId}", "GET /devices", "POST /profiles/claim", "GET /sites", "GET /sites", "GET /health"],
   );
 });
