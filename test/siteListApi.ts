@@ -12,6 +12,8 @@ const on = (channel: string) => (callback: (...args: never[]) => void) => {
   listeners.set(channel, [...(listeners.get(channel) ?? []), callback as (...args: unknown[]) => void]);
 };
 const ran: string[] = [];
+/** The sections whose YOLO run the sidebar planned, in order. */
+const planned: string[] = [];
 /** What the update banner asked for: "install", "download". */
 const updateActions: string[] = [];
 
@@ -61,10 +63,13 @@ const api: Api = {
   reload: none,
   cancel: none,
   onStatus: on("status"),
-  planYolo: async (kind) => ({ kind, count: 0, done: 0, test: true }),
+  planYolo: async (section) => {
+    planned.push(section);
+    return { kind: section, count: 0, done: 0, test: true };
+  },
   startYolo: async () => {},
   resumeYolo: async () => {},
-  planPass: async (kind) => ({ kind, count: 0, done: 0, test: true }),
+  planPass: async (section) => ({ kind: section, count: 0, done: 0, test: true }),
   startPass: async () => {},
   stopYolo: none,
   endYoloWait: none,
@@ -144,5 +149,6 @@ contextBridge.exposeInMainWorld("api", api);
 contextBridge.exposeInMainWorld("testHooks", {
   emit: (channel: string, ...args: unknown[]) => listeners.get(channel)?.forEach((callback) => callback(...args)),
   ran: () => [...ran],
+  planned: () => [...planned],
   updateActions: () => [...updateActions],
 });

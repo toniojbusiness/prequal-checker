@@ -1328,7 +1328,7 @@ kbd {
   outline-offset: 1px;
 }
 
-/* As many equal tabs as show (two, or three once there are quote sites), each on one line, never narrower than its words. */
+/* As many equal tabs as show (two to four, as their sections have sites), each never narrower than its words. */
 .tabs {
   display: flex;
   gap: 2px;
@@ -1362,6 +1362,22 @@ kbd {
   color: var(--muted);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+
+/* Four tabs don't fit their names and counts on one line: each count goes under its name. */
+.tabs.stacked .tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  padding: 0 4px;
+  line-height: 1.2;
+}
+
+.tabs.stacked .tab-count {
+  margin-left: 0;
+  font-size: 11px;
 }
 
 .site-tools {

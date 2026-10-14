@@ -27,11 +27,11 @@ const api: Api = {
   onStatus: (callback) => {
     ipcRenderer.on("run:status", (_event, status: RunStatus) => callback(status));
   },
-  planYolo: (kind) => ipcRenderer.invoke("yolo:plan", kind),
-  startYolo: (kind, count, includeDone, parallel = 1) => ipcRenderer.invoke("yolo:start", kind, count, includeDone, parallel),
-  resumeYolo: (kind, count, parallel = 1) => ipcRenderer.invoke("yolo:resume", kind, count, parallel),
-  planPass: (kind, need) => ipcRenderer.invoke("yolo:plan-pass", kind, need),
-  startPass: (kind, need, count) => ipcRenderer.invoke("yolo:pass", kind, need, count),
+  planYolo: (section) => ipcRenderer.invoke("yolo:plan", section),
+  startYolo: (section, count, includeDone, parallel = 1) => ipcRenderer.invoke("yolo:start", section, count, includeDone, parallel),
+  resumeYolo: (section, count, parallel = 1) => ipcRenderer.invoke("yolo:resume", section, count, parallel),
+  planPass: (section, need) => ipcRenderer.invoke("yolo:plan-pass", section, need),
+  startPass: (section, need, count) => ipcRenderer.invoke("yolo:pass", section, need, count),
   stopYolo: () => ipcRenderer.send("yolo:stop"),
   endYoloWait: () => ipcRenderer.send("yolo:end-wait"),
   lastYoloRuns: () => ipcRenderer.invoke("yolo:last"),
