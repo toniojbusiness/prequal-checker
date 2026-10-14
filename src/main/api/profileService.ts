@@ -1,17 +1,95 @@
-import type { ApiClient } from "./apiClient";
+import { scrypt } from "node:crypto";
+import { ApiError, type ApiClient } from "./apiClient";
 import { backendNeeded } from "./backendNeeded";
-import type { ProfileClaimed } from "./contract";
+import type { Me, ProfileClaimed } from "./contract";
 
 /**
- * The plan's limit on people (docs/api-contract.md, Phase 6): a profile is claimed by a fingerprint
- * of its identity the app derives (scrypt, with the account's salt from GET /me), never its name,
- * date of birth or SSN, which stay on the computer.
+ * The plan's limit on people (docs/aws-architecture.md, "Licensing and sharing", measure 7): a
+ * profile is claimed by a fingerprint of its identity derived here, never its name, date of birth
+ * or SSN, which stay on the computer. The fingerprint is scrypt of the normalized identity with the
+ * account's own random salt (GET /me's `profiles.salt`), so the same person on two accounts gives
+ * two unrelated fingerprints, and the backend keys it again with a secret of its own before it
+ * keeps anything. A changed app could send a made-up one: this holds back sharing an account by
+ * ordinary customers, not a determined one.
  */
+
+/** What a fingerprint is made of: the profile's identity. */
+export interface Identity {
+  firstName: string;
+  lastName: string;
+  /** YYYY-MM-DD. */
+  dateOfBirth: string;
+  /** 9 digits. */
+  ssn: string;
+}
+
+/** scrypt's cost: 32 MiB and about a tenth of a second a fingerprint, once a run, which makes trying identities against a leaked salt slow. */
+const SCRYPT = { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 } as const;
+
+/** A name as the fingerprint takes it: its letters alone, in lower case, without accents ("O'Brien" and "obrien" are one). */
+function nameOf(name: string): string {
+  return String(name ?? "")
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z]/g, "");
+}
+
+/**
+ * The identity a fingerprint is derived from: first and last name (nameOf), date of birth and SSN,
+ * so a middle name or a suffix added later, or a name's case or spacing changed, is still the same
+ * person. Null for a profile without all of them.
+ */
+export function normalizedIdentity(identity: Identity): string | null {
+  const first = nameOf(identity.firstName);
+  const last = nameOf(identity.lastName);
+  const birth = String(identity.dateOfBirth ?? "").trim();
+  const ssn = String(identity.ssn ?? "").replace(/\D/g, "");
+  if (!first || !last || !/^\d{4}-\d{2}-\d{2}$/.test(birth) || !/^\d{9}$/.test(ssn)) return null;
+  return `oneprofile-person-v1|${first}|${last}|${birth}|${ssn}`;
+}
+
+/** The fingerprint of `identity` (normalizedIdentity's) with the account's `salt`: 32 bytes of scrypt, base64url. */
+export function profileFingerprint(identity: string, salt: string): Promise<string> {
+  return new Promise((resolve, reject) => scrypt(identity, `oneprofile-profile-salt|${salt}`, 32, SCRYPT, (err, key) => (err ? reject(err) : resolve(key.toString("base64url")))));
+}
+
+/** Whether a profile is on the plan: claimed now or before, or refused as the plan's people are all others; with the plan's count. */
+export interface ClaimResult {
+  included: boolean;
+  used: number;
+  max: number;
+}
+
 export class ProfileService {
-  constructor(private readonly api: ApiClient | null) {}
+  constructor(
+    private readonly api: ApiClient | null,
+    private readonly signedIn: () => boolean = () => true,
+  ) {}
 
   /** Claims the profile whose fingerprint (base64url) is `fingerprint`: 409 profile_limit_reached past the plan's. */
   async claim(fingerprint: string): Promise<ProfileClaimed> {
     return backendNeeded(this.api).post("/profiles/claim", { fingerprint });
+  }
+
+  /**
+   * Claims the person `identity` is against the plan's, with the account's salt: null where it
+   * can't be asked (signed out, no backend, a profile without its identity, an account with no salt
+   * yet). A request that fails rejects.
+   */
+  async claimProfile(identity: Identity): Promise<ClaimResult | null> {
+    const normalized = normalizedIdentity(identity);
+    if (!this.api || !this.signedIn() || !normalized) return null;
+    const salt = (await this.api.get<Me>("/me", { timeoutMs: 5000, retries: 1 }))?.profiles?.salt;
+    if (typeof salt !== "string" || !salt) return null;
+    const fingerprint = await profileFingerprint(normalized, salt);
+    try {
+      const answer = await this.claim(fingerprint);
+      return { included: true, used: answer.profiles.used, max: answer.profiles.max };
+    } catch (err) {
+      if (!(err instanceof ApiError && err.code === "profile_limit_reached")) throw err;
+      const max = Number(err.details.max);
+      return { included: false, used: max, max };
+    }
   }
 }

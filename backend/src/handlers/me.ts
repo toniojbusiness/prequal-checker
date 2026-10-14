@@ -4,9 +4,11 @@ import { type AccountRecord, type Accounts, accountsFromEnvironment } from "../l
 import { accountStatus, type TrialRefused } from "../lib/accountState.ts";
 import { type Caller, signedIn } from "../lib/caller.ts";
 import { computerKeyFromEnvironment } from "../lib/computers.ts";
+import { standingOf, swapsLeft } from "../lib/devices.ts";
 import { json, route, timestamp } from "../lib/http.ts";
 import { log as defaultLog, type Log } from "../lib/log.ts";
 import { entitlementsOf, type PlanId, TRIAL_PLAN } from "../lib/plans.ts";
+import { newProfileSalt } from "../lib/profiles.ts";
 import { CURRENT_TERMS, termsOf } from "../lib/terms.ts";
 
 export interface MeOptions {
@@ -25,7 +27,9 @@ export interface MeOptions {
  *
  * The account's first GET /me with the current terms accepted starts its trial, on the server's
  * clock: once an account, and once a computer (the app's X-Machine-Key), whichever account it is
- * signed in to.
+ * signed in to. With the terms accepted it also says how the asking installation stands as a device
+ * (`device`, with X-Installation-Id: REMOVED tells the app it is signed out), and the account's
+ * people with the salt their fingerprints are derived with (`profiles`, the salt made the first time).
  */
 export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
   const now = options.now ?? (() => new Date());
@@ -44,11 +48,17 @@ export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
       if (trialDue(record)) ({ record, trialRefused } = await startTrial(table, caller, record, at, planItem, computerKey, log));
 
       const status = accountStatus({ ...record, ...(trialRefused ? { trialRefused } : {}) }, at);
+      const entitlements = status.plan ? entitlementsOf(status.plan, await planItem(status.plan), record.entitlements) : null;
+      const standing = standingOf(record, caller);
+      const accepted = record.account?.termsVersion === CURRENT_TERMS;
+      const salt = accepted ? (record.account?.profileSalt ?? (await table.profileSalt(caller.userId, newProfileSalt()))) : null;
       return json(200, {
         userId: caller.userId,
         terms: termsOf(record.account?.termsVersion),
         account: { state: status.state, plan: status.plan, access: accessOf(record, status), trial: status.trial, subscription: status.subscription },
-        entitlements: status.plan ? entitlementsOf(status.plan, await planItem(status.plan), record.entitlements) : null,
+        entitlements,
+        ...(standing ? { device: { status: standing, swapsLeft: swapsLeft(record.account, entitlements?.swapsPer30Days ?? 0, at).left } } : {}),
+        ...(salt ? { profiles: { used: Number(record.account?.activeProfiles ?? 0), max: entitlements?.maxProfiles ?? 0, salt } } : {}),
       });
     }),
   );

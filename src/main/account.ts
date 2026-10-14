@@ -1,6 +1,7 @@
 import { ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import type { AuthView, PlanView } from "../shared/types";
+import type { AuthView, DevicesView, PlanView } from "../shared/types";
 import type { AuthService } from "./api/authService";
+import type { DeviceService } from "./api/deviceService";
 import { type SubscriptionService, UNKNOWN_PLAN } from "./api/subscriptionService";
 
 /** A value the renderer sent, as the text it should be: anything else is empty. */
@@ -11,9 +12,18 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
  * (`fromSidebar`): narrow calls that each answer an AuthView, never a token. A password or code
  * crosses from the renderer once, to the step it was typed for. Changes no request answered (a
  * sign-in that ended) are pushed to it. And the account's plan and state, asked of the backend
- * when the card shows a signed-in account: "unknown" offline, as nothing waits on it.
+ * when the card shows a signed-in account: "unknown" offline, as nothing waits on it. And this
+ * computer as one of the account's devices, registered when the card shows a signed-in account
+ * with its terms accepted: the emailed code for a new one, the account's computers, removing one.
  */
-export function registerAccountIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void, send: (view: AuthView) => void, auth: () => AuthService, subscription: () => SubscriptionService): void {
+export function registerAccountIpc(
+  fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void,
+  send: (view: AuthView) => void,
+  auth: () => AuthService,
+  subscription: () => SubscriptionService,
+  devices: () => DeviceService,
+  sendDevices: (view: DevicesView) => void,
+): void {
   let watching = false;
   const handle = (channel: string, work: (...args: unknown[]) => Promise<AuthView> | AuthView) =>
     ipcMain.handle(channel, (event, ...args: unknown[]) => {
@@ -42,6 +52,20 @@ export function registerAccountIpc(fromSidebar: (event: IpcMainInvokeEvent | Ipc
       .current({ timeoutMs: 5000, retries: 1 })
       .catch(() => UNKNOWN_PLAN);
   });
+  let watchingDevices = false;
+  const device = (channel: string, work: (...args: unknown[]) => Promise<DevicesView>) =>
+    ipcMain.handle(channel, (event, ...args: unknown[]) => {
+      fromSidebar(event);
+      if (!watchingDevices) {
+        watchingDevices = true;
+        devices().onChange(sendDevices);
+      }
+      return work(...args);
+    });
+  device("devices:get", () => devices().current());
+  device("devices:verify", (code) => devices().verify(text(code)));
+  device("devices:resend", () => devices().resend());
+  device("devices:remove", (installationId) => devices().removeComputer(text(installationId)));
   ipcMain.on("auth:open", (event, document: unknown) => {
     fromSidebar(event);
     const url = document === "terms" || document === "privacy" ? auth().documentUrl(document) : null;

@@ -687,6 +687,59 @@ export interface PlanView {
   periodEnd: string | null;
 }
 
+/**
+ * This computer as one of the signed-in account's devices (src/main/api/deviceService.ts), for the
+ * Account card: never a token or a code.
+ */
+export interface DevicesView {
+  /**
+   * "unknown": not asked yet, signed out, or the backend didn't answer (`problem` says so);
+   * "active": this computer is one of the account's devices; "code": it waits on the code emailed
+   * to the account; "limit": the plan's computers are all in use, so it can't be added until one is
+   * removed; "unavailable": the account can't add a computer now (its terms, or its plan's state,
+   * which the plan's line says).
+   */
+  state: "unknown" | "active" | "code" | "limit" | "unavailable";
+  /** Where the code was emailed, masked (s•••@example.com), while one is awaited. */
+  sentTo: string | null;
+  /** The account's computers in use or waiting on a code, this one marked; empty until listed. */
+  devices: DeviceRow[];
+  /** What the plan allows: its computers, and its removals in 30 days, with those left and when the next frees up. */
+  limits: { maxDevices: number; used: number; swapsPer30Days: number; swapsLeft: number; nextSwapAt: string | null } | null;
+  /** Why the state isn't known, in words (offline), or null. */
+  problem: string | null;
+  /** What the user should know that their request didn't answer: a new code on its way, a computer removed. */
+  notice: string | null;
+}
+
+/** One of the account's computers, as the Account card lists it. */
+export interface DeviceRow {
+  installationId: string;
+  /** The computer's name, as it gave it when it registered; "" for none. */
+  label: string;
+  /** Node's platform name: darwin, win32, linux. */
+  platform: string;
+  status: "ACTIVE" | "PENDING";
+  /** Whether it is this computer. */
+  current: boolean;
+  /** When it last registered (the app does as it starts), ISO 8601. */
+  lastSeenAt: string | null;
+}
+
+/**
+ * Whether the profile a run was started for is one of the plan's people (src/main/api/profileService.ts),
+ * as the backend counted it: a display only, which the app doesn't act on yet.
+ */
+export interface ProfileClaimView {
+  /** The profile's name in the app. */
+  profile: string;
+  /** Whether it is on the plan: claimed now or before. False: the plan's people are all others. */
+  included: boolean;
+  /** The plan's people claimed, and how many it allows. */
+  used: number;
+  max: number;
+}
+
 /** The documents the sign-up's checkbox agrees to, opened in the browser (config/terms.json). */
 export type AccountDocument = "terms" | "privacy";
 
@@ -827,4 +880,16 @@ export interface Api {
   openAccountDocument(document: AccountDocument): void;
   /** The account as it changes outside a request: a sign-in that ended. */
   onAuth(callback: (view: AuthView) => void): void;
+  /** This computer as one of the signed-in account's devices: registered with the backend if it isn't yet, which emails the account a code for a new one. */
+  getDevices(): Promise<DevicesView>;
+  /** The emailed code, for this computer. */
+  verifyDevice(code: string): Promise<DevicesView>;
+  /** Emails this computer's code again. */
+  resendDeviceCode(): Promise<DevicesView>;
+  /** Removes one of the account's computers, which signs it out; within the plan's removals in 30 days. */
+  removeDevice(installationId: string): Promise<DevicesView>;
+  /** Told of the devices as they change outside a request. */
+  onDevices(callback: (view: DevicesView) => void): void;
+  /** Told whether the profile a run was started for is on the plan. */
+  onProfileClaim(callback: (view: ProfileClaimView) => void): void;
 }

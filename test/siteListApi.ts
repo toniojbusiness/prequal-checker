@@ -122,6 +122,18 @@ const api: Api = {
   openAccountDocument: none,
   onAuth: on("auth"),
   onPlan: on("plan"),
+  getDevices: async () => ({ state: "unknown", sentTo: null, devices: [], limits: null, problem: null, notice: null }),
+  verifyDevice: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  resendDeviceCode: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  removeDevice: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  onDevices: on("devices"),
+  onProfileClaim: on("profileClaim"),
 };
 
 contextBridge.exposeInMainWorld("api", api);

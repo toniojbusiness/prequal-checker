@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileView, RunStatus, SiteRecord, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileView, RunStatus, SiteRecord, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -89,6 +89,16 @@ const api: Api = {
   openAccountDocument: (document) => ipcRenderer.send("auth:open", document),
   onAuth: (callback) => {
     ipcRenderer.on("auth:status", (_event, view: AuthView) => callback(view));
+  },
+  getDevices: () => ipcRenderer.invoke("devices:get"),
+  verifyDevice: (code) => ipcRenderer.invoke("devices:verify", code),
+  resendDeviceCode: () => ipcRenderer.invoke("devices:resend"),
+  removeDevice: (installationId) => ipcRenderer.invoke("devices:remove", installationId),
+  onDevices: (callback) => {
+    ipcRenderer.on("devices:status", (_event, view: DevicesView) => callback(view));
+  },
+  onProfileClaim: (callback) => {
+    ipcRenderer.on("profiles:claim", (_event, view: ProfileClaimView) => callback(view));
   },
   onWarning: (callback) => {
     ipcRenderer.on("app:warning", (_event, message: string) => callback(message));

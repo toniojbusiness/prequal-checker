@@ -40,7 +40,7 @@ export class BackendStack extends Stack {
     // Made before the account, which links the terms' documents published on it.
     const distribution = new Distribution(this, "Distribution", feature);
     new Account(this, "Account", { ...features, downloadsUrl: distribution.url });
-    new Devices(this, "Devices", features);
+    new Devices(this, "Devices", { ...features, auth });
     new Sites(this, "Sites", features);
     const payments = new Payments(this, "Payments", features);
 

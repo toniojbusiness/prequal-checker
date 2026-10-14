@@ -15,16 +15,16 @@ export class Account extends Construct {
     const { api, data } = props;
     const environment = { TABLE_NAME: data.table.tableName };
 
-    // Queries the account's partition and reads its plan; seeds a plan's item the first time, and
+    // Queries the account's partition and reads its plan; seeds a plan's item the first time,
     // starts the trial (its TRIAL item and the computer's claim, one transaction of two puts), with
-    // the computer keyed by the fingerprint secret.
+    // the computer keyed by the fingerprint secret, and sets the account's profile salt (an update).
     const me = new BackendFunction(this, "Me", {
       ...props,
       handler: "me",
       description: "GET /me: the signed-in caller and their account",
       environment: { ...environment, DOWNLOADS_URL: props.downloadsUrl, FINGERPRINT_SECRET_ARN: data.fingerprintSecret.secretArn },
     });
-    data.grant(me.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem");
+    data.grant(me.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem");
     data.fingerprintSecret.grantRead(me.role);
     api.route("GET", "/me", me.function);
 

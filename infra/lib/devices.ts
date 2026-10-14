@@ -1,14 +1,81 @@
+import { Stack } from "aws-cdk-lib";
+import { PolicyStatement } from "aws-cdk-lib/aws-iam";
 import { Construct } from "constructs";
 import type { Api } from "./api.ts";
+import type { Auth } from "./auth.ts";
 import type { Data } from "./data.ts";
-import type { FeatureProps } from "./feature.ts";
+import { deviceCodesProblem } from "./environments.ts";
+import { BackendFunction, type FeatureProps } from "./feature.ts";
 
 /**
- * Devices and the one session at a time (Phase 5): POST /devices/register, GET /devices,
- * DELETE /devices/{id}, POST and DELETE /sessions/lease (docs/api-contract.md). Nothing yet.
+ * Devices (Phase 5, docs/api-contract.md): POST /devices/register, which takes one of the plan's
+ * devices and emails the account a code for each new one; GET /devices; and DELETE
+ * /devices/{installationId}, which removes one within the plan's swaps and has Cognito forget it.
+ * Each function is granted only the calls it makes: on the table, the user pool and SES. The
+ * session lease (POST and DELETE /sessions/lease) comes with step 9.
+ *
+ * An environment without a sender for the codes (`deviceCodes`, environments.ts) isn't deployed:
+ * prod's is its own domain, set up at launch, and nothing else may stand in for it.
  */
 export class Devices extends Construct {
-  constructor(scope: Construct, id: string, _props: FeatureProps & { api: Api; data: Data }) {
+  constructor(scope: Construct, id: string, props: FeatureProps & { api: Api; data: Data; auth: Auth }) {
     super(scope, id);
+    const { api, data, auth, config } = props;
+    const problem = deviceCodesProblem(config);
+    if (problem || !config.deviceCodes) throw new Error(problem ?? "No sender for the device codes");
+    const sender = config.deviceCodes;
+    const { region, account } = Stack.of(this);
+    const environment = { TABLE_NAME: data.table.tableName };
+
+    // Reads the account's partition and its plan (seeding it the first time); registers a device
+    // (a transaction of puts and an update), sends a code again (one with a condition check), counts
+    // a wrong code (an update) and activates the device (an update and the code's delete); keys
+    // codes with the fingerprint secret; asks the user pool for the account's verified email, and
+    // forgets the Cognito device a new sign-in on the same installation replaces; emails the code.
+    const register = new BackendFunction(this, "Register", {
+      ...props,
+      handler: "devicesRegister",
+      description: "POST /devices/register: registers the installation, within the plan's devices, with an emailed code",
+      environment: {
+        ...environment,
+        FINGERPRINT_SECRET_ARN: data.fingerprintSecret.secretArn,
+        USER_POOL_ID: auth.userPool.userPoolId,
+        CODE_EMAIL_FROM: sender.from,
+        ...(sender.fromName ? { CODE_EMAIL_FROM_NAME: sender.fromName } : {}),
+        ...(sender.region ? { CODE_EMAIL_REGION: sender.region } : {}),
+      },
+    });
+    data.grant(register.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:ConditionCheckItem");
+    data.fingerprintSecret.grantRead(register.role);
+    register.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["cognito-idp:AdminGetUser", "cognito-idp:AdminForgetDevice"], resources: [auth.userPool.userPoolArn] }));
+    // As its sending identity alone, and from its address. In SES's sandbox every recipient is an
+    // identity of the account too, which SES also authorizes the send against (confirmed on dev:
+    // "not authorized to perform ses:SendEmail on resource ...identity/<the recipient>"): there, any
+    // of the account's identities, still only from the sender's address.
+    register.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ["ses:SendEmail"],
+        resources: [`arn:${Stack.of(this).partition}:ses:${sender.region ?? region}:${account}:identity/${sender.sandbox ? "*" : sender.identity}`],
+        conditions: { StringEquals: { "ses:FromAddress": sender.from } },
+      }),
+    );
+    api.route("POST", "/devices/register", register.function);
+
+    // Reads the account's partition and its plan (seeding it the first time).
+    const list = new BackendFunction(this, "List", { ...props, handler: "devicesList", description: "GET /devices: the account's devices and what the plan allows", environment });
+    data.grant(list.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem");
+    api.route("GET", "/devices", list.function);
+
+    // Reads the account's partition and its plan (seeding it the first time); removes a device (a
+    // transaction of two updates and the code's delete); has the user pool forget its device.
+    const remove = new BackendFunction(this, "Remove", {
+      ...props,
+      handler: "devicesRemove",
+      description: "DELETE /devices/{installationId}: removes a device, within the plan's swaps, and signs it out",
+      environment: { ...environment, USER_POOL_ID: auth.userPool.userPoolId },
+    });
+    data.grant(remove.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
+    remove.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["cognito-idp:AdminForgetDevice"], resources: [auth.userPool.userPoolArn] }));
+    api.route("DELETE", "/devices/{installationId}", remove.function);
   }
 }
