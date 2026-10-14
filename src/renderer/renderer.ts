@@ -1,5 +1,5 @@
 import { type Category, CATEGORIES, CATEGORY_ORDER } from "../shared/categories";
-import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SitesView, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SiteSection, inSection, sectionKind, SITE_SECTIONS, type SitesView, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { initAccount } from "./account";
 import { initGmail } from "./gmail";
 import { initHealth, type HealthCard } from "./health";
@@ -638,7 +638,8 @@ const states = new Map<string, RunState>();
 const messages = new Map<string, string>();
 /** Each site's last outcome for the profile's email, from main's ledger. */
 let records = new Map<string, SiteRecord>();
-let kind: SiteInfo["kind"] = "prequal";
+/** The section the list shows: its tab's. */
+let section: SiteSection = "prequal";
 
 async function loadLedger(): Promise<void> {
   records = new Map(Object.entries(await api.siteLedger()));
@@ -796,7 +797,7 @@ let categoryFilter: CategoryFilter = "all";
 /** Any, or the sites a profile has an account on (`has:<id>`) or hasn't (`none:<id>`): done, for prequalifications. */
 let accountFilter = "all";
 /** The categories folded in the list, by section. */
-const folded: Record<SiteInfo["kind"], Set<Category>> = { prequal: new Set(), signup: new Set(), quote: new Set() };
+const folded: Record<SiteSection, Set<Category>> = { prequal: new Set(), signup: new Set(), simple: new Set(), quote: new Set() };
 
 /** Each site's searchable text: its name, domain and category, lower case. */
 const searchText = new Map<string, string>();
@@ -828,7 +829,7 @@ function inAccounts(site: SiteInfo, filter: string): boolean {
 function passing(except?: "chip" | "category" | "accounts"): SiteInfo[] {
   const text = filterText();
   return sites.filter((s) =>
-    s.kind === kind && (!text || searchText.get(s.id)!.includes(text))
+    inSection(s, section) && (!text || searchText.get(s.id)!.includes(text))
     && (except === "chip" || chip === "all" || standingOf(s.id) === chip)
     && (except === "category" || inCategory(s.category, categoryFilter))
     && (except === "accounts" || inAccounts(s, accountFilter)));
@@ -858,7 +859,7 @@ function setOptions(select: HTMLSelectElement, options: Array<HTMLOptionElement 
 /** The category menu: every category the section has, by group, with how many sites each. */
 function renderCategoryMenu(list: SiteInfo[]): void {
   const select = $("site-category") as HTMLSelectElement;
-  const all = sites.filter((s) => s.kind === kind);
+  const all = sites.filter((s) => inSection(s, section));
   const present = CATEGORY_ORDER.filter((c) => c === categoryFilter || all.some((s) => s.category === c));
   // One category in the section (the prequalifications' finance): nothing to choose from.
   select.hidden = present.length < 2;
@@ -883,7 +884,7 @@ function renderAccountsMenu(list: SiteInfo[]): void {
   renderLegend(marks);
   if (select.hidden) return;
   if (accountFilter !== "all" && !marks.some((p) => accountFilter.endsWith(`:${p.id}`))) accountFilter = "all";
-  const what = kind === "signup" ? ["has an account", "no account"] : ["done", "not done"];
+  const what = sectionKind(section) === "signup" ? ["has an account", "no account"] : ["done", "not done"];
   const count = (filter: string) => list.filter((s) => inAccounts(s, filter)).length;
   setOptions(select, [
     h("option", { value: "all", textContent: "Every profile" }),
@@ -892,7 +893,7 @@ function renderAccountsMenu(list: SiteInfo[]): void {
       h("option", { value: `has:${p.id}`, textContent: `${p.name}: ${what[0]} (${count(`has:${p.id}`)})` }),
       h("option", { value: `none:${p.id}`, textContent: `${p.name}: ${what[1]} (${count(`none:${p.id}`)})` }))),
   ], accountFilter);
-  select.title = kind === "signup" ? "Show the sites a profile has an account on, or hasn't" : "Show the sites a profile is done with, or isn't";
+  select.title = sectionKind(section) === "signup" ? "Show the sites a profile has an account on, or hasn't" : "Show the sites a profile is done with, or isn't";
 }
 
 /** What the rows' marks stand for: each profile's initials, and the tick of an account. */
@@ -900,13 +901,13 @@ function renderLegend(marks: ReturnType<typeof profileMarks>): void {
   const legend = $("site-legend");
   legend.hidden = marks.length < 2;
   // The struck-through mark is explained only where some profile left a site out.
-  const anySkipped = !legend.hidden && sites.some((s) => s.kind === kind && marks.some((p) => progressOn(p.id, s.id) === "skipped"));
-  const signature = JSON.stringify([kind, marks, anySkipped]);
+  const anySkipped = !legend.hidden && sites.some((s) => inSection(s, section) && marks.some((p) => progressOn(p.id, s.id) === "skipped"));
+  const signature = JSON.stringify([sectionKind(section), marks, anySkipped]);
   if (legend.hidden || legend.dataset.signature === signature) return;
   legend.dataset.signature = signature;
   legend.replaceChildren(
     ...marks.map((p) => h("span", {}, h("span", { className: "mark", textContent: p.mark }), `${p.name}${p.active ? " (in use)" : ""}`)),
-    h("span", {}, h("span", { className: "mark on", textContent: "✓" }), kind === "signup" ? "has an account" : "done"),
+    h("span", {}, h("span", { className: "mark on", textContent: "✓" }), sectionKind(section) === "signup" ? "has an account" : "done"),
     ...(anySkipped ? [h("span", {}, h("span", { className: "mark skipped", textContent: marks[0]!.mark }), "skipped for that profile")] : []),
   );
 }
@@ -1050,7 +1051,7 @@ function groupRow(item: Extract<ListItem, { type: "group" }>): HTMLLIElement {
 }
 
 function toggleGroup(category: Category, open?: boolean): void {
-  const set = folded[kind];
+  const set = folded[section];
   if (open ?? set.has(category)) set.delete(category);
   else set.add(category);
   renderSites();
@@ -1067,7 +1068,7 @@ function listItems(shown: SiteInfo[]): ListItem[] {
   const searching = !!filterText();
   return CATEGORY_ORDER.filter((c) => byCategory.has(c)).flatMap((category): ListItem[] => {
     const list = byCategory.get(category)!;
-    const open = searching || !folded[kind].has(category);
+    const open = searching || !folded[section].has(category);
     const done = list.filter((s) => standingOf(s.id) === "done").length;
     return [{ type: "group", category, count: list.length, done, open }, ...(open ? list.map((site): ListItem => ({ type: "site", site })) : [])];
   });
@@ -1103,29 +1104,35 @@ const siteList = initVirtualList<ListItem>({
 /** Scrolls a site's row into view, opening its category if folded. */
 function revealSite(id: string): void {
   const site = sites.find((s) => s.id === id);
-  if (site && folded[site.kind].delete(site.category)) renderSites();
+  if (site && folded[inSection(site, section) ? section : site.kind].delete(site.category)) renderSites();
   siteList.reveal(`site:${id}`);
 }
 
 function renderSites(): void {
   const busy = isBusy();
   const why = whyNotRun(busy);
-  // Three tabs share the row once there are quote sites: the first then goes by its short name.
-  const three = sites.some((s) => s.kind === "quote");
-  for (const tab of KINDS) {
-    const count = sites.filter((s) => s.kind === tab).length;
+  const counts = new Map(SITE_SECTIONS.map((tab) => [tab, sites.filter((s) => inSection(s, tab)).length]));
+  // A section with no sites yet (Quotes, until its first site) shows no tab; Prequalification and
+  // Sign-ups always do.
+  const tabs = SITE_SECTIONS.filter((tab) => counts.get(tab) || tab === "prequal" || tab === "signup");
+  // Three or more tabs share the row: those with a short name then go by it, and four stack
+  // each count under its name.
+  const short = tabs.length > 2;
+  document.querySelector(".tabs")!.classList.toggle("stacked", tabs.length > 3);
+  for (const tab of SITE_SECTIONS) {
+    const count = counts.get(tab)!;
     const button = $(`tab-${tab}`);
-    button.setAttribute("aria-selected", String(tab === kind));
-    button.tabIndex = tab === kind ? 0 : -1;
-    // A section with no sites yet (Quotes, until its first site) shows no tab.
-    button.hidden = !count && tab === "quote";
-    button.replaceChildren(three && tab === "prequal" ? "Prequal" : KIND_TITLES[tab], h("span", { className: "tab-count", textContent: String(count) }));
-    button.title = `${KIND_TITLES[tab]}: ${count} site${count === 1 ? "" : "s"}`;
+    button.setAttribute("aria-selected", String(tab === section));
+    button.tabIndex = tab === section ? 0 : -1;
+    button.hidden = !tabs.includes(tab);
+    button.replaceChildren((short && SHORT_TITLES[tab]) || KIND_TITLES[tab], h("span", { className: "tab-count", textContent: String(count) }));
+    button.setAttribute("aria-label", `${KIND_TITLES[tab]}, ${count} site${count === 1 ? "" : "s"}`);
+    button.title = `${KIND_TITLES[tab]}: ${count} site${count === 1 ? "" : "s"}${SECTION_NOTES[tab] ? `. ${SECTION_NOTES[tab]}` : ""}`;
   }
   const yolo = $("yolo") as HTMLButtonElement;
-  const count = sites.filter((s) => s.kind === kind).length;
+  const count = counts.get(section)!;
   yolo.disabled = !!why || !count;
-  yolo.title = why || `Run all ${count} ${KIND_NAMES[kind]} one after another`;
+  yolo.title = why || `Run all ${count} ${KIND_NAMES[section]} one after another`;
   // Without a profile, the list says why every button is greyed out.
   $("sites-note").hidden = !!profile;
   $("sites-note").textContent = whyNotRun(false);
@@ -1185,7 +1192,7 @@ const NEED_LABELS: Record<Need, string> = {
 
 /** The current section's Needs you sites, by group, in list order: as a pass over them takes them. */
 function needsGroups(): Array<[Need, SiteInfo[]]> {
-  const ofKind = sites.filter((s) => s.kind === kind);
+  const ofKind = sites.filter((s) => inSection(s, section));
   return NEEDS.map((need): [Need, SiteInfo[]] => [need, ofKind.filter((s) => needsYou(records.get(s.id)) === need)]).filter(([, list]) => list.length);
 }
 
@@ -1260,19 +1267,19 @@ function moreButton(open: boolean, total: number, focus: string, toggle: () => v
 async function confirmPass(need: Need | null): Promise<void> {
   closeConfirm();
   try {
-    passPlan = { ...(await api.planPass(kind, need)), need };
+    passPlan = { ...(await api.planPass(section, need)), need };
   } catch (err) {
     addLog(cleanIpcError(err), true);
     return;
   }
   const { count, test } = passPlan;
-  const what = `${count} ${count === 1 ? KIND_NAMES[kind].slice(0, -1) : KIND_NAMES[kind]}`;
+  const what = `${count} ${count === 1 ? KIND_NAMES[section].slice(0, -1) : KIND_NAMES[section]}`;
   const parts = [
     need ? `Go through the ${what} under ${NEED_LABELS[need]}, one at a time?` : `Go through the ${what} that need you, one at a time?`,
     "Each runs again and waits for you where it needs you: do what it asks in the panel and click Continue, or Skip to set it aside again.",
-    kind === "signup"
+    sectionKind(section) === "signup"
       ? test ? "Each stops on its create button once it is past that." : "Each creates a real account once it is past that."
-      : kind === "quote"
+      : section === "quote"
       ? test ? "Each stops on the button that shows its quote." : "Each asks for its quote once it is past that, and never buys anything."
       : "Each waits on its final step for you to review and submit it, then the next one starts.",
   ];
@@ -1305,10 +1312,13 @@ async function startPass(): Promise<void> {
 
 // YOLO runs: every site in a section, one after another
 
-const KIND_NAMES: Record<SiteInfo["kind"], string> = { prequal: "prequalifications", signup: "sign-ups", quote: "quotes" };
+const KIND_NAMES: Record<SiteSection, string> = { prequal: "prequalifications", signup: "sign-ups", simple: "simple sign-ups", quote: "quotes" };
 /** Each section's tab, card and overview title. */
-const KIND_TITLES: Record<SiteInfo["kind"], string> = { prequal: "Prequalification", signup: "Sign-ups", quote: "Quotes" };
-const KINDS = ["prequal", "signup", "quote"] as const;
+const KIND_TITLES: Record<SiteSection, string> = { prequal: "Prequalification", signup: "Sign-ups", simple: "Simple sign-ups", quote: "Quotes" };
+/** A tab's name where three or more share the row. */
+const SHORT_TITLES: Partial<Record<SiteSection, string>> = { prequal: "Prequal", simple: "Simple" };
+/** What a section's sites have in common where its name doesn't say, for its tab and its Overview card. */
+const SECTION_NOTES: Partial<Record<SiteSection, string>> = { simple: "Sign-ups that ask for no SSN or other ID, and need no code or link from your email" };
 
 const YOLO_LABELS: Record<YoloState, string> = {
   queued: "Queued",
@@ -1320,7 +1330,7 @@ const YOLO_LABELS: Record<YoloState, string> = {
 };
 
 /** The latest YOLO run of each section, as main last sent it. */
-const yoloRuns: Partial<Record<SiteInfo["kind"], YoloRun>> = {};
+const yoloRuns: Partial<Record<SiteSection, YoloRun>> = {};
 /** The latest pass over Needs you, going on or ended this session. */
 let pass: YoloRun | null = null;
 /**
@@ -1335,7 +1345,7 @@ function goingYolo(): YoloRun | undefined {
 
 async function confirmYolo(): Promise<void> {
   try {
-    plan = { ...(await api.planYolo(kind)), resume: false };
+    plan = { ...(await api.planYolo(section)), resume: false };
   } catch (err) {
     addLog(cleanIpcError(err), true);
     return;
@@ -1373,7 +1383,7 @@ function renderConfirm(): void {
   const parallel = Math.min(pickedParallel(), Math.max(count, 1));
   const order = parallel > 1 ? `up to ${parallel} at a time` : "one after another";
   const sites = (n: number) => `${n} ${n === 1 ? KIND_NAMES[planned].slice(0, -1) : KIND_NAMES[planned]}`;
-  const doneWhat = planned === "signup" ? "done or already have an account" : "already done";
+  const doneWhat = sectionKind(planned) === "signup" ? "done or already have an account" : "already done";
   const parts = [
     resume ? `Continue this YOLO run with the ${sites(count)} it didn't get to?`
     : !count ? `All ${sites(total)} are ${doneWhat}. Include them to run them again.`
@@ -1381,7 +1391,7 @@ function renderConfirm(): void {
     : `Run all ${sites(count)} ${order}?`,
   ];
   if (count) {
-    if (planned === "signup") {
+    if (sectionKind(planned) === "signup") {
       parts.push(test
         ? "Each is filled with your saved profile and account password, up to its create button."
         : "Each creates a real account with your saved profile and account password.");
@@ -1444,7 +1454,7 @@ function stopWords(run: YoloRun | undefined): [string, string] {
 /** The profile's latest YOLO runs, from main, in place of any shown. */
 function showRuns(runs: YoloRun[]): void {
   pass = null;
-  for (const section of Object.keys(yoloRuns) as Array<SiteInfo["kind"]>) delete yoloRuns[section];
+  for (const shown of Object.keys(yoloRuns) as SiteSection[]) delete yoloRuns[shown];
   for (const run of runs) {
     if (run.attended) pass = run;
     else yoloRuns[run.kind] = run;
@@ -1503,7 +1513,7 @@ function deferredOf(entry: YoloSite): YoloSite["deferred"] {
 
 /** The YOLO run going on, or else the current section's last one, or else its pass over Needs you. */
 function renderYolo(): void {
-  const run = goingYolo() ?? yoloRuns[kind] ?? (pass?.kind === kind ? pass : undefined);
+  const run = goingYolo() ?? yoloRuns[section] ?? (pass?.kind === section ? pass : undefined);
   $("yolo-card").hidden = !run;
   if (!run) return;
   const going = !run.endedAt && !run.interrupted;
@@ -1563,12 +1573,12 @@ function renderYolo(): void {
 let panel: PanelStatus = { siteId: null, open: false };
 
 /** Shows a section's list, and with `show` only its sites that stand there. */
-function showSites(next: SiteInfo["kind"], show: Chip = chip): void {
-  if (next !== kind) {
+function showSites(next: SiteSection, show: Chip = chip): void {
+  if (next !== section) {
     closeConfirm();
     closePass();
   }
-  kind = next;
+  section = next;
   chip = show;
   renderSites();
 }
@@ -1614,8 +1624,8 @@ function renderPanel(): void {
 }
 
 /** A section's tile on the overview: where its sites stand, what needs the user, and its last YOLO run. */
-function overviewSection(section: SiteInfo["kind"], why: string): HTMLElement {
-  const list = sites.filter((s) => s.kind === section);
+function overviewSection(section: SiteSection, why: string): HTMLElement {
+  const list = sites.filter((s) => inSection(s, section));
   const counts = standings(list);
   const title = KIND_TITLES[section];
   const focusKey = (name: string) => `overview:${section}:${name}`;
@@ -1654,8 +1664,10 @@ function overviewSection(section: SiteInfo["kind"], why: string): HTMLElement {
       }),
   );
 
+  const note = SECTION_NOTES[section];
   const children: Array<Node | string> = [
     h("header", { className: "ov-head" }, h("h2", { textContent: title }), h("span", { className: "ov-total", textContent: `${list.length} sites` })),
+    ...(note ? [h("p", { className: "ov-note", textContent: `${note}. They are under Sign-ups too.` })] : []),
     h("p", { className: "ov-hero" }, h("strong", { textContent: String(counts.done) }), ` of ${list.length} done`),
     bar,
     legend,
@@ -1664,7 +1676,7 @@ function overviewSection(section: SiteInfo["kind"], why: string): HTMLElement {
   // With more than one profile, how far each is: the one in use's as above, the others' from their ledgers.
   const marks = profileMarks();
   if (marks.length > 1) {
-    const what = section === "signup" ? "with an account" : "done";
+    const what = sectionKind(section) === "signup" ? "with an account" : "done";
     children.push(h("ul", { className: "ov-profiles", ariaLabel: `${title} by profile` }, ...marks.map((p) => {
       const n = list.filter((s) => madeOn(p.id, s.id)).length;
       return h("li", { title: `${p.name}: ${n} of the ${list.length} ${title.toLowerCase()} ${what}` },
@@ -1821,7 +1833,8 @@ function renderOverview(): void {
     h("header", { className: "ov-title" }, h("h1", { textContent: "Overview" }), h("p", { textContent: "Run a site from the list and its page opens here. You can type into it at any time." })),
     ...intro,
     ...(runner ? [runner] : []),
-    h("div", { className: "ov-sections" }, ...KINDS.filter((k) => k !== "quote" || sites.some((s) => s.kind === k)).map((k) => overviewSection(k, why))),
+    // A card per section with sites, as its tab shows; Prequalification and Sign-ups always.
+    h("div", { className: "ov-sections" }, ...SITE_SECTIONS.filter((k) => k === "prequal" || k === "signup" || sites.some((s) => inSection(s, k))).map((k) => overviewSection(k, why))),
     ...[overviewCategories()].filter((el): el is HTMLElement => !!el),
     // Each hint stays whole on its line: a narrow window wraps between hints, never inside one.
     h("p", { className: "ov-keys" }, ...[`${KEYS.mod}F finds a site`, "↑ ↓ move through the list", `${KEYS.enter} runs the one selected`, `${KEYS.mod}${KEYS.enter} continues a run waiting on you`].flatMap((hint, i) => [...(i ? [" · "] : []), h("span", { textContent: hint })])),
@@ -1890,12 +1903,12 @@ function overviewRunner(): HTMLElement | null {
 }
 
 /** Shows those sites in the list, and puts the keyboard on its first one. */
-function focusList(section: SiteInfo["kind"], show: Chip, category: CategoryFilter = categoryFilter): void {
+function focusList(next: SiteSection, show: Chip, category: CategoryFilter = categoryFilter): void {
   if (category !== categoryFilter) {
     categoryFilter = category;
-    folded[section].clear();
+    folded[next].clear();
   }
-  showSites(section, show);
+  showSites(next, show);
   if (!siteList.focusFirst()) $("site-filter").focus();
 }
 
@@ -1940,10 +1953,10 @@ function initKeys(): void {
     const key = (event as KeyboardEvent).key;
     if (key !== "ArrowLeft" && key !== "ArrowRight") return;
     event.preventDefault();
-    const shown = KINDS.filter((k) => !$(`tab-${k}`).hidden);
-    const at = shown.indexOf(kind as (typeof KINDS)[number]);
+    const shown = SITE_SECTIONS.filter((k) => !$(`tab-${k}`).hidden);
+    const at = shown.indexOf(section);
     showSites(shown[(at + (key === "ArrowRight" ? 1 : shown.length - 1)) % shown.length]!);
-    $(`tab-${kind}`).focus();
+    $(`tab-${section}`).focus();
   });
 }
 
@@ -1986,8 +1999,8 @@ function onStatus(status: RunStatus): void {
   addLog(`${site?.name ?? status.siteId}: ${status.message}`, status.state === "failed");
   const waiting = status.state === "needs-user";
   // The site's tab shows its row, waiting there with the same controls.
-  if (waiting && site && site.kind !== kind) {
-    kind = site.kind;
+  if (waiting && site && !inSection(site, section)) {
+    section = site.kind;
     closeConfirm();
     closePass();
   }
@@ -2057,18 +2070,18 @@ async function init(): Promise<void> {
   $("yolo-go").addEventListener("click", () => void startYolo());
   $("yolo-stop").addEventListener("click", () => api.stopYolo());
   $("yolo-resume").addEventListener("click", () => {
-    const run = yoloRuns[kind];
+    const run = yoloRuns[section];
     if (run) confirmResume(run);
   });
   $("yolo-include-done").addEventListener("change", renderConfirm);
   $("yolo-parallel").addEventListener("change", renderConfirm);
   $("yolo-details").addEventListener("toggle", renderYolo);
-  for (const tab of KINDS) $(`tab-${tab}`).addEventListener("click", () => showSites(tab));
+  for (const tab of SITE_SECTIONS) $(`tab-${tab}`).addEventListener("click", () => showSites(tab));
   $("chips").append(
     ...CHIPS.map(([value, label]) => {
       const button = h("button", { className: "chip", type: "button" }, h("span", { className: "chip-count" }), h("span", { className: "chip-label", textContent: label }));
       button.dataset.chip = value;
-      button.addEventListener("click", () => showSites(kind, value));
+      button.addEventListener("click", () => showSites(section, value));
       return button;
     }),
   );

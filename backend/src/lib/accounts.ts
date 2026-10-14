@@ -21,6 +21,8 @@ export interface AccountItem {
   recentCodes?: string[];
   /** The random salt the app derives its profile fingerprints with (POST /profiles/claim), base64url. */
   profileSalt?: string;
+  /** The payment provider's customer for the account (Stripe's cus_...), made at its first checkout; GSI1 finds the account by it. */
+  providerCustomerId?: string;
   /** Raised by every change that decides on what the item said: a write conditioned on it fails if another came between. */
   version?: number;
 }

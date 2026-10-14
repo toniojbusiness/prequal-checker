@@ -11,13 +11,14 @@ to the OneProfile account from the app's Account card, and each account's state,
 worked out by the backend; so are Phase 7's installers and updates, Phase 5's devices (each
 plan's computers, the emailed code for a new one, removing one within the month's swaps, which
 signs it out) with the plan's profile limit, its one session at a time (taken over from another
-computer with an emailed code), and Phase 6's site catalog: a customer build of the app carries no
+computer with an emailed code), Phase 6's site catalog: a customer build of the app carries no
 site of its own, and runs the signed catalog the backend hands to an account that may use the app
-on one of its computers ("Phase 6, as built"); and the owner's account with the testers it invites
-("The owner and testers, as built"). The session is the one thing in the app that gates runs: they
-don't start, and end after their current step, once the backend says another computer has it. The
-owner's internal build carries its sites as before, and, signed out or with no backend configured
-or reachable, works as before.
+on one of its computers ("Phase 6, as built"); the owner's account with the testers it invites
+("The owner and testers, as built"); and Phase 8's payments with Stripe (Checkout to subscribe, the
+customer portal to manage, and the signed webhook that alone writes a subscription). The session is
+the one thing in the app that gates runs: they don't start, and end after their current step, once
+the backend says another computer has it. The owner's internal build carries its sites as before,
+and, signed out or with no backend configured or reachable, works as before.
 
 ## Overview
 
@@ -27,25 +28,30 @@ Customer's computer                         AWS account (one stack per environme
 | OneProfile (Electron)         |           |  API Gateway HTTP API  ---- JWT authorizer ----+ |
 |                               |  HTTPS    |   GET /health (open)                           | |
 |  main process                 | --------> | /me /terms /devices /sessions /profiles /sites | |
-|   src/main/api/               |           |        |                                       v |
-|    ApiClient, AuthService,    |           |        v                           Cognito user pool
-|    DeviceService, ... (one    |           |  Lambda functions (Node.js 24, arm64)            |
-|    service a feature)         |           |        |-----> DynamoDB table (accounts)         |
-|                               |           |        |-----> Secrets Manager (fingerprint key) |
+|   src/main/api/               |           |   POST /billing/... (token)                    v |
+|    ApiClient, AuthService,    |           |   POST /webhooks/stripe (open)     Cognito user pool
+|    DeviceService, ... (one    |           |        v                                         |
+|    service a feature)         |           |  Lambda functions (Node.js 24, arm64)            |
+|                               |           |        |-----> DynamoDB table (accounts)         |
+|                               |           |        |-----> Secrets Manager (keys, secrets)   |
 |                               |           |        |-----> Cognito (devices), SES (codes)    |
 |  site catalog: checked with   |  HTTPS    |        |-----> S3 (signed site catalogs)         |
 |  its public key, kept 24 h    | <-------- |  S3 download link (5 min), signed by KMS key     |
-|  profile, SSN, license,       |           |        v                                         |
-|  Gmail tokens, site results:  |           |  CloudWatch Logs, 5xx alarm -> SNS email         |
-|  never leave the computer     |           +--------------------------------------------------+
-+-------------------------------+
+|  profile, SSN, license,       |           |        |-----> Stripe's API (billing)           |
+|  Gmail tokens, site results:  |           |        v                                         |
+|  never leave the computer     |           |  CloudWatch Logs, 5xx alarm -> SNS email         |
++-------------------------------+           +--------------------------------------------------+
+        | the system's browser                                  ^ signed events
+        v                                                       |
+   Stripe Checkout, customer portal ----------------------- Stripe
 ```
 
 Installers and updates come from a private S3 bucket behind CloudFront (Phase 7, below), which
 the app reads with no credentials. The site catalog is published to a private S3 bucket of its
 own, signed with a KMS key, by the deployer or GitHub Actions (`npm run catalog`), and the app
-downloads it through a link `GET /sites` signs for a few minutes. A later phase adds Stripe
-calling the API's webhook route (Phase 8), sketched below.
+downloads it through a link `GET /sites` signs for a few minutes. Payment happens on Stripe's own
+pages, opened in the browser; Stripe tells the backend what happened through the webhook (Phase 8,
+below).
 
 ## Decisions
 
@@ -110,13 +116,17 @@ pool and the table.
 | Lambda function | `prequal-checker-<env>-profilesClaim` | `POST /profiles/claim`: claims a person against the plan's |
 | Lambda function | `prequal-checker-<env>-sites` | `GET /sites`: the signed site catalog published now, with a 5-minute link to its script, for an account that may use the app on one of its active devices |
 | Lambda functions | `prequal-checker-<env>-adminTestersCreate`, `-adminTestersList`, `-adminTestersCancel` | `POST`, `GET` and `DELETE /admin/testers`: the owner invites, lists and cancels testers |
-| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `ConditionCheckItem`, the fingerprint secret, Cognito's `AdminGetUser` and `AdminForgetDevice` on the user pool, and `ses:SendEmail` as the environment's sending identity, from its address alone; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `sessionsLease` `Query`, `PutItem`, `UpdateItem`, `DeleteItem`, the fingerprint secret, `AdminGetUser`, and `ses:SendEmail` as `devicesRegister` may; `sessionsRelease` `Query` and `DeleteItem`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal); `adminTestersCreate` `Query`, `PutItem`, and Cognito's `AdminCreateUser` and `AdminGetUser`; `adminTestersList` `Query` on the table and on GSI1 alone, and `AdminGetUser`; `adminTestersCancel` `Query`, `PutItem`, `UpdateItem` and `AdminGetUser`. No role may change a user's groups or attributes |
+| Lambda function | `prequal-checker-<env>-billingCheckout` | `POST /billing/checkout`: a Stripe Checkout page for a plan, or the customer portal for a subscription on (25 seconds, for Stripe's calls) |
+| Lambda function | `prequal-checker-<env>-billingPortal` | `POST /billing/portal`: Stripe's customer portal for the account (25 seconds) |
+| Lambda function | `prequal-checker-<env>-stripeWebhook` | `POST /webhooks/stripe`, open: Stripe's signed events, the only writer of a subscription (25 seconds) |
+| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `ConditionCheckItem`, the fingerprint secret, Cognito's `AdminGetUser` and `AdminForgetDevice` on the user pool, and `ses:SendEmail` as the environment's sending identity, from its address alone; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `sessionsLease` `Query`, `PutItem`, `UpdateItem`, `DeleteItem`, the fingerprint secret, `AdminGetUser`, and `ses:SendEmail` as `devicesRegister` may; `sessionsRelease` `Query` and `DeleteItem`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal); `adminTestersCreate` `Query`, `PutItem`, and Cognito's `AdminCreateUser` and `AdminGetUser`; `adminTestersList` `Query` on the table and on GSI1 alone, and `AdminGetUser`; `adminTestersCancel` `Query`, `PutItem`, `UpdateItem` and `AdminGetUser`; `billingCheckout` `Query`, `GetItem`, `PutItem`, `UpdateItem`, Stripe's key and `AdminGetUser`; `billingPortal` `Query`, `GetItem`, `PutItem` and Stripe's key; `stripeWebhook` `GetItem`, `PutItem`, `UpdateItem`, `Query` on GSI1 alone, Stripe's key and the webhook secret. No role may change a user's groups or attributes |
 | Cognito user pool | `prequal-checker-<env>` | Customers' accounts: self sign-up, email sign-in, verified email, 12-character passwords with all four character kinds, optional TOTP MFA, every device remembered (device tracking), Essentials plan; its emails from Cognito, or SES per environment |
 | Cognito user pool group | `owners` | The owner's account (unrestricted, never billed), named in its access token's `cognito:groups`; only the admin script puts an account in it |
 | Cognito app client | `prequal-checker-<env>-desktop` | The desktop app: public (no secret), SRP sign-in, refresh tokens 30 days, access and ID tokens 1 hour, 10 minutes for a sign-in's steps, token revocation, no user-existence errors, OAuth off |
 | DynamoDB table | `prequal-checker-<env>` | Accounts, trials, subscriptions, devices (below) |
 | Secrets Manager secret | generated (`FingerprintSecret`) | The key of the backend's HMACs of what the app fingerprints, each with its own prefix: a computer's machine key for its one trial (Phase 4), a profile's fingerprint (Phase 5), and the emailed device and takeover codes, kept only as their HMAC. Random, made by Secrets Manager; `me`, `devicesRegister`, `sessionsLease` and `profilesClaim` read it. Kept as the table is, as a new one would make every key in the table mean nothing |
-| Secrets Manager secret | generated (`PaymentWebhookSecret`) | Stripe's webhook signing secret: a random placeholder until Phase 8; no function reads it yet |
+| Secrets Manager secret | generated (`PaymentWebhookSecret`) | The Stripe webhook endpoint's signing secret (`whsec_...`), which the setup script puts in it (a random placeholder before, which no signature matches); `stripeWebhook` alone reads it. Its properties never change, so no deploy generates a new value over Stripe's |
+| Secrets Manager secret | `prequal-checker/<env>/stripe-secret-key` (`StripeSecretKeyName` output): the owner's, not the stack's | The environment's Stripe secret key (a test key in dev and staging); the three payment functions alone read it |
 | CloudWatch log groups | `/aws/lambda/prequal-checker-<env>-<function>`, `/aws/apigateway/prequal-checker-<env>` | Function logs (JSON) and API access logs |
 | CloudWatch alarm | `prequal-checker-<env>-api-5xx` | 5 or more server errors in 5 minutes (staging, prod) |
 | SNS topic | `prequal-checker-<env>-alarms` | Where the alarm goes; an email subscription with `PQ_ALARM_EMAIL` (staging, prod) |
@@ -133,12 +143,12 @@ There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the ho
 
 | Environment | Stack | Deployed | State |
 | --- | --- | --- | --- |
-| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), Phase 5's session lease (step 9) | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; every other route without a token answers 401; the app signs up, in and out against it, shows the account's trial and plan, registers its computer with the emailed code, lists and removes computers, and claims profiles; a customer build loads its sites from the signed dev catalog `GET /sites` hands it; the owner's account (the `owners` group) has no limits and invites, lists and cancels testers; one computer at a time holds the account's session, another takes it over with the emailed code |
+| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), Phase 5's session lease (step 9), with Phase 8's payments (step 8) and the owner and testers | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; every other route without a token answers 401; the app signs up, in and out against it, shows the account's trial and plan, registers its computer with the emailed code, lists and removes computers, and claims profiles; a customer build loads its sites from the signed dev catalog `GET /sites` hands it; the owner's account (the `owners` group) has no limits and invites, lists and cancels testers; an account subscribes through Stripe Checkout (test mode) and manages its subscription in the customer portal, the webhook writing what Stripe says; one computer at a time holds the account's session, another takes it over with the emailed code |
 | staging | `PrequalChecker-staging` | not yet | |
 | prod | `PrequalChecker-prod` | not yet | |
 
 Dev's resources: the API `prequal-checker-dev`, the functions `prequal-checker-dev-health`,
-`-me`, `-terms`, `-devicesRegister`, `-devicesList`, `-devicesRemove`, `-sessionsLease`, `-sessionsRelease`, `-profilesClaim`, `-sites`, `-adminTestersCreate`, `-adminTestersList` and `-adminTestersCancel` with their log groups, the user pool `prequal-checker-dev` with its `owners` group, and its app
+`-me`, `-terms`, `-devicesRegister`, `-devicesList`, `-devicesRemove`, `-sessionsLease`, `-sessionsRelease`, `-profilesClaim`, `-sites`, `-adminTestersCreate`, `-adminTestersList`, `-adminTestersCancel`, `-billingCheckout`, `-billingPortal` and `-stripeWebhook` with their log groups, the user pool `prequal-checker-dev` with its `owners` group, and its app
 client `prequal-checker-dev-desktop`, the table `prequal-checker-dev`, the access log group
 `/aws/apigateway/prequal-checker-dev`, the webhook and fingerprint secrets (their names are
 generated: `PaymentWebhookSecret...` and `FingerprintSecret...`, tagged `environment=dev`), and since 2026-10-14 the downloads bucket
@@ -198,7 +208,7 @@ stack's one line that adds it (`infra/lib/backendStack.ts`):
 | `sites.ts` | `Sites` | The site catalog (Phase 6): its KMS key, bucket, `GET /sites` and the publisher role; and profile claims (Phase 5, of measure 7) |
 | `admin.ts` | `Admin` | The owner's testers: invite, list, cancel (`/admin/testers`) |
 | `distribution.ts` | `Distribution` | Installers and updates (Phase 7): the downloads bucket and its CloudFront distribution |
-| `payments.ts` | `Payments` | Stripe (Phase 8): the webhook secret today |
+| `payments.ts` | `Payments` | Stripe (Phase 8): checkout, the portal, the webhook and its secret |
 | `feature.ts` | `BackendFunction` | A function with its own log group and role, for any feature |
 
 A feature adds a route with a function and its grants:
@@ -238,7 +248,7 @@ question is about one account, and a single query on the account's partition ans
 | Takeover code | `USER#<sub>` | `TAKEOVER#<installationId>` | | | As a device code: `codeHash` (an HMAC with its own prefix, so neither code stands in for the other), `attempts`, `sentAt`, `sentTo` (masked), `expiresAt` (10 minutes, and its time to live) |
 | Profile claim | `USER#<sub>` | `PROFILE#<key>` | | | `claimedAt`, `installationId`; `<key>` is the app's fingerprint keyed again with the backend's secret ("Licensing and sharing") |
 | Use signal | `USER#<sub>` | `SIGNAL#<time>` | | | `installationId`, `network` (a hash of the source address's /24 or /48), `country`, `expiresAt` (30 days) |
-| Webhook event | `WEBHOOK#stripe#<eventId>` | `EVENT` | | | `receivedAt`, `expiresAt` (30 days) |
+| Webhook event | `WEBHOOK#stripe#<eventId>` | `EVENT` | | | `created` (Stripe's time of it), `receivedAt`, `expiresAt` (30 days) |
 
 `<sub>` is the Cognito user id; `<plan>` is `starter` or `pro`. GSI1 holds only the items that
 set `GSI1PK` (devices, accounts with a customer, tester grants): a sparse index.
@@ -270,12 +280,16 @@ Access patterns:
    of the account's `version`, so the swaps counted from it are the ones there, and deleting its code.
 5. **Which account an installation is registered to** (support; a second trial from the same
    installation): `Query` on `GSI1` with `GSI1PK = INSTALLATION#<id>`.
-6. **A payment webhook's account**: the provider's checkout carries our user id (Stripe's
-   `client_reference_id`, Paddle's and Lemon Squeezy's custom data); as a fallback, `Query` on
-   `GSI1` with `GSI1PK = CUSTOMER#stripe#<customerId>`.
-7. **Ignoring a webhook's retries**: `PutItem` of `WEBHOOK#stripe#<eventId>` with `attribute_not_exists`;
-   the item expires after 30 days. Events older than the subscription's `lastEventAt` are
-   ignored, so out-of-order deliveries can't move it back.
+6. **A payment webhook's account**: `Query` on `GSI1` with `GSI1PK = CUSTOMER#stripe#<customerId>`,
+   the customer the backend made for the account at its first checkout and linked to it (an
+   `UpdateItem` of the account's `providerCustomerId` and GSI1 key, on condition it has none or
+   the same); for a customer linked to none, the checkout's user id (Stripe's
+   `client_reference_id`, also in the subscription's metadata), which is then linked.
+7. **Ignoring a webhook's retries**: one `TransactWriteItems` putting `WEBHOOK#stripe#<eventId>`
+   with `attribute_not_exists` and the `SUBSCRIPTION` item on condition that its `lastEventAt` is
+   still the one read; the event's item expires after 30 days. An event seen before writes
+   nothing; one older than the subscription's `lastEventAt` is only recorded, so out-of-order
+   deliveries can't move it back; and two at once can't undo each other.
 8. **Taking or renewing the session lease**: `PutItem` of `LEASE` on condition that there is
    none, or it is this installation's, or its `leaseUntil` has passed. Otherwise the app is told
    "in use on another computer". Every process of one installation (the app, a spool runner,
@@ -351,7 +365,7 @@ renderer never calls the API and never sees a token.
 | `srp.ts` | SRP-6a as Cognito does it, for the password and for a remembered device; tested against vectors from AWS's own client (`test/srp-vectors.json`). |
 | `terms.ts` | The terms' version, from `config/terms.json`, which the backend is built with too, and the documents' links under the build's `downloadsUrl`. |
 | `subscriptionService.ts` | The account's state, plan and access from `GET /me`, for the Account card's status screens ("The account's status screens" below); `unknown` while no one is signed in or offline. Asked again (`refresh`) after a request is refused for the account. |
-| `upgradeService.ts` | Where every Upgrade, Subscribe, Resubscribe and Fix payment button leads: Stripe Checkout or the Customer Portal (Phase 8). Until then it answers "Subscriptions open soon", which the buttons show in their place. |
+| `upgradeService.ts` | Where every Subscribe, Upgrade, Resubscribe, Fix payment and Manage button leads (Phase 8): `POST /billing/checkout` or `/billing/portal`, the page it answers opened in the system's browser, then `GET /me` asked again every few seconds for a while (and as the window comes back) until the plan changes. A build with no backend says "Subscriptions open soon" in their place. |
 | `machineKey.ts` | This computer's machine key: an HMAC-SHA256 of the OS's machine id (IOPlatformUUID on macOS from `ioreg`, MachineGuid on Windows from the 64-bit registry, `/etc/machine-id` on Linux) with a key of the app's, read once a process. Sent as `X-Machine-Key` with every signed-in request; the id itself is never sent, kept or logged. |
 | `deviceService.ts` | This installation's id: a random UUID made once in `userData/installation.json`, written whole (`files.ts`) with its lock held, as the app, a spool runner and command-line runs share userData. Sent as `X-Installation-Id` with every signed-in request. And the account's devices: register, list, remove (Phase 5). |
 | `sessionService.ts` | The session lease (Phase 5, step 9): taken once this computer is one of the account's (at start and after a sign-in), renewed every `renewEverySeconds` (2 minutes) and kept through a moment offline, given up as the app quits or signs out; another computer's said with which it is, and "Use it here instead" with its emailed code. Any process of the installation takes it the first time a route needs it. |
@@ -498,7 +512,12 @@ The desktop app is untrusted: a customer can read, change or rebuild it. So:
   backend letting the account have it.
 - **Backend secrets are in Secrets Manager**, read at run time by the functions that need each,
   granted that secret alone: `GET /me`, `POST /devices/register`, `POST /sessions/lease` and `POST
-  /profiles/claim` read the fingerprint secret; none reads the webhook secret yet.
+  /profiles/claim` read the fingerprint secret; the billing functions and the webhook read Stripe's key (the owner's
+  secret, by its name), and the webhook alone reads its signing secret. Stripe's two are kept 5
+  minutes a container, so a rolled key or secret is used within that, with no deploy.
+- **Payment status is the webhook's alone.** Nothing the app says about a payment is believed: the
+  billing routes only open Stripe's pages, and the webhook, every request's signature checked,
+  reads each subscription again from Stripe's API before writing it.
 - **Least privilege.** Each function has its own role: its own logs, and only the calls it makes on
   the table, the user pool and SES (the resources table above). Only `devicesRegister` and
   `sessionsLease` may send email, as the environment's identity and from its address alone; only
@@ -577,7 +596,7 @@ Approximate list prices in us-east-1, for about 100 customers each using the app
 | Lambda (free tier: 1 million requests, 400,000 GB-seconds) | $0 |
 | DynamoDB on demand, storage and point-in-time recovery (kilobytes of data) | under $0.10 |
 | Cognito Essentials (free up to 10,000 monthly users) | $0 |
-| Secrets Manager ($0.40 a secret, two an environment; `GET /me` reads one once a Lambda container, at $0.05 a 10,000 reads) | $2.40 |
+| Secrets Manager ($0.40 a secret, three an environment with Stripe's key; each read once a Lambda container, Stripe's every 5 minutes at most, at $0.05 a 10,000 reads) | $3.60 |
 | CloudWatch Logs (a few MB) and 2 alarms ($0.10 each, 10 free) | under $0.30 |
 | SNS email | $0 |
 | CDK bootstrap bucket (asset zips) | under $0.05 |
@@ -585,7 +604,7 @@ Approximate list prices in us-east-1, for about 100 customers each using the app
 | KMS keys signing the site catalog ($1 a key, one an environment; a signature a publish, at $0.03 a 10,000) | $3.00 |
 | The site catalog: `GET /sites` (at the start and every 30 minutes the app runs: about 50,000 requests a month), S3 for the catalogs (0.9 MB a version, kept: well under a GB a year) and their downloads (each customer downloads a new version once, about 8 GB a month at a few versions a day: inside AWS's free 100 GB of data out, about $0.70 past it) | under $0.20 |
 | The session lease (step 9): a renewal every 2 minutes, 8 hours a day, about 720,000 requests a month, measured on dev: API Gateway $0.72, DynamoDB $0.54 (a put, and a consistent query of the account's partition, about 1 read unit), CloudWatch Logs $0.40 (about 1.1 KB a renewal: the function's lines with Lambda's own, 0.8 KB, and the access log's, 0.3 KB), Lambda inside its free tier (about 150 ms a renewal) | about $1.70 |
-| **All three environments** | **about $8.60** |
+| **All three environments** | **about $9.80** |
 
 The session's renewals are about $1.30 a month in requests and $0.40 in logs; an app left open
 around the clock triples them. The interval is the server's (`renewEverySeconds`, with the lease's
@@ -795,11 +814,11 @@ a cancelled period runs out, when the window comes back after 5 minutes, and eve
 (at 100 users, about 300,000 `GET /me` a month: well within Lambda's free tier and under $1 of API
 Gateway and DynamoDB). Offline, the card keeps what the backend said last.
 
-Every Upgrade, Subscribe, Resubscribe and Fix payment button goes to `UpgradeService` in the main
-process, which step 8 fills with Stripe; until then it shows "Subscriptions open soon" in place of
-the button. The owner's account and a running tester's are a line ("Owner · unrestricted, never
-billed", "Pro tester · through Nov 30"), and a tester's ended grant a panel, "Your tester access has
-ended", with Subscribe ("The owner and testers, as built", below).
+Every Subscribe, Upgrade, Resubscribe, Fix payment and Manage button goes to `UpgradeService` in
+the main process, which opens Stripe's pages (step 8, "Phase 8, as built" below). The owner's
+account and a running tester's are a line ("Owner · unrestricted, never billed", "Pro tester ·
+through Nov 30") with no billing button, and a tester's ended grant a panel, "Your tester access has
+ended", with Get Starter and Get Pro ("The owner and testers, as built", below).
 
 ### The owner and testers, as built
 
@@ -820,7 +839,9 @@ owner's dev testers. Built as agreed, with the decisions called out.
   device for every route that does something, so a password alone is never enough, and the session
   lease's one session at a time (step 9) applies to it as to anyone.
 - **Never billed**: `neverBilled(status)` in `accountState.ts`, true for the owner's account and a
-  running tester's, is the one check Phase 8's checkout and webhook skip them by.
+  running tester's, is the one check Phase 8's checkout refuses them by (`403 billing_exempt`). The
+  webhook writes a tester's subscription (one it had as a customer) as Stripe says, as the `TESTER`
+  state wins over it while the grant runs, so no payment counts against it.
 - **Testers** (`/admin/testers`, `infra/lib/admin.ts`): the owner enters an email in the app's
   Testers card, which the app shows only when `GET /me` says the account is the owner's. The backend
   makes the account with Cognito's `AdminCreateUser`, its email verified, and Cognito emails the
@@ -1047,3 +1068,71 @@ In place, except the release workflow:
 - Subscription states from Stripe's events (`checkout.session.completed`,
   `customer.subscription.updated` and `deleted`, `invoice.payment_failed`), with the PAST_DUE
   grace period decided.
+
+### Phase 8, as built (step 8 of the captain's list)
+
+Built as planned, with the differences called out. Stripe in test mode only, with the owner's test
+key; staging and prod are set up at launch (deployment.md, section 9).
+
+Backend (`backend/`):
+
+- **The provider**: `src/lib/payments.ts` holds the interface and the rules; `src/lib/stripe.ts` is
+  Stripe, through its own SDK at the API version the SDK is pinned to (`2026-09-30.endive`), which
+  the webhook endpoint is made with too, so every object has the shapes the code reads (a
+  subscription's period is on its item; an invoice's subscription under `parent.subscription_details`).
+- **Prices by lookup key**: `oneprofile-starter-monthly` ($39.99) and `oneprofile-pro-monthly`
+  ($59.95), monthly, in US dollars, on the products `oneprofile-starter` and `oneprofile-pro`. The
+  setup script (`scripts/stripe.ts`, `npm run stripe`) makes them, and a changed price anew (a
+  price's amount can't change), moving the lookup key to it and archiving the old. No price id is
+  written in code.
+- **`POST /billing/checkout {plan}`** (api-contract.md): the account's own Stripe customer, made
+  at its first checkout (with an idempotency key of its user id, so two requests at once get one
+  customer) with its verified email for receipts, and linked to the account (`providerCustomerId`,
+  GSI1); then a Checkout session for the plan's price, the user id its `client_reference_id` and in
+  the subscription's metadata, any open one of the customer's closed first. An account with a
+  subscription on in Stripe is never sold a second: it is sent to the portal, straight to the move
+  to the plan where that can be made. Not behind the account checks, as an expired account must be
+  able to subscribe from any of its computers; the terms must be accepted, and a disabled account
+  can't.
+- **`POST /billing/portal`**: Stripe's customer portal with one of two settings the setup script
+  makes (found by their metadata): every plan, or none down to Starter while the account has more
+  computers or people than Starter allows (the terms say those must be removed first). Both let
+  the card be changed and invoices be seen, a move between the plans be made at once with credit
+  for the unused time (as the terms say Stripe shows before it is confirmed), and the subscription
+  be cancelled at the period's end, nothing refunded. Open before a new version of the terms is
+  accepted, and to a disabled account: the terms let anyone cancel.
+- **`POST /webhooks/stripe`**: the signature checked with the SDK over the exact bytes API Gateway
+  passes (decoded from base64 where it says so), with 5 minutes' tolerance, before anything else is
+  read; then for each event it acts on, the subscription read again from Stripe, its status mapped
+  (api-contract.md), and written with the event's id in one transaction (access pattern 7). While
+  the stack's secret is its placeholder, every request is refused.
+- **Pages to come back to**: `billing/success.html`, `cancel.html` and `done.html` on the
+  environment's downloads distribution (`npm run billing-pages`), in the terms' page style, each
+  saying to return to OneProfile.
+- **The owner's and testers' accounts** are never offered a checkout or billed: the checkout asks
+  `neverBilled` (`accountState.ts`, the owner known by the caller's token) and refuses them (`403
+  billing_exempt`), and the app shows them no billing button. The portal stays open to a tester
+  with a subscription from before, so it can end it; the webhook writes that subscription as Stripe
+  says, the `TESTER` state winning over it while the grant runs.
+- Not built: refunds (the terms give none), Stripe Tax (the captain's later choice: the prices are
+  made with no tax behavior, so either can be set later), and disputes, for which an administrator
+  disables the account, as before. Stripe is the payment processor, as the terms say: each Checkout
+  turns off Managed Payments (Stripe as the merchant of record, which a new Stripe account turns on
+  by default, and which would also handle sales tax), another later choice of the captain's, which
+  would change the terms.
+
+Infrastructure (`infra/lib/payments.ts`): the three functions, each with its own role and only its
+own calls (the resources table) and 25 seconds for Stripe's calls in a row, within API Gateway's
+30; the webhook's route open; the environment's Stripe key named in `environments.ts`
+(`stripeSecretKey`) and in the `StripeSecretKeyName` output.
+
+App (`src/main/api/upgradeService.ts`, `src/shared/plan.ts`, `src/renderer/account.ts`): the trial's
+and an expired account's panels offer **Get Starter** and **Get Pro** (the prices in their text), a
+Starter account at its computer limit **Upgrade to Pro**, a past-due one **Fix payment**, a
+cancelled one **Resubscribe**, and a paid plan's line **Manage**. Each opens the page the backend
+answers in the system's browser and says so under the panel; `GET /me` is then asked again every 5
+seconds for 2 minutes and every 20 seconds up to 10 minutes, stopping once the plan changes, and at
+once when the window comes back. The card shows only what `GET /me` says.
+
+Cost: three functions within Lambda's free tier, Stripe's key in Secrets Manager ($0.40 a month an
+environment), and Stripe's own fees on each payment.

@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { RequestFilter } from "../src/main/requestFilter";
 import { keepInBackground } from "../src/main/background";
+import { check, finish } from "./e2eChecks";
 
 // Never in front of what the user is doing, nor in the Dock (background.ts).
 keepInBackground();
@@ -41,16 +42,6 @@ const server = createServer((req, res) => {
   if (host === "static.shop.test") return send("text/javascript", `drawForm(document.getElementById("root"));`);
   return send("text/plain", "ok");
 });
-
-const results: Array<[string, string | null]> = [];
-async function check(name: string, body: () => Promise<void>): Promise<void> {
-  try {
-    await body();
-    results.push([name, null]);
-  } catch (err) {
-    results.push([name, err instanceof Error ? err.stack ?? err.message : String(err)]);
-  }
-}
 
 let made = 0;
 /** A hidden window in fresh storage whose requests `filter` filters, open on shop.test. */
@@ -139,6 +130,5 @@ app.whenReady().then(async () => {
   });
 
   server.close();
-  for (const [name, error] of results) console.log(`${error ? "not ok" : "ok"} - ${name}${error ? `\n${error}` : ""}`);
-  app.exit(results.some(([, error]) => error) ? 1 : 0);
+  finish();
 });

@@ -200,8 +200,21 @@ export interface SignupAdapter extends BaseAdapter {
   captchaAtSubmit?: boolean;
   /** The code or link the site emails to finish the account, for Gmail to read (EmailedCode). */
   emailed?: EmailedCode | EmailedLink;
+  /**
+   * What the sign-up asks for that nothing else here says, as real runs found it: a code or link
+   * it emails to finish the account where no sender is known to declare `emailed` with, or an
+   * SSN, driver's license or other government ID. Any of them keeps the site out of the simple
+   * sign-ups (src/main/simpleSignups.ts).
+   */
+  asks?: SiteAsk[];
   fill(ctx: AdapterContext): Promise<FillOutcome>;
 }
+
+/**
+ * Something a sign-up needs beyond its form: a code or a link it emails to finish the account,
+ * or a government ID (an SSN, a driver's license or passport number).
+ */
+export type SiteAsk = "emailed-code" | "emailed-link" | "government-id";
 
 /**
  * An insurance or plan quote (auto, home, pet, life, dental, travel): filled from the profile, its

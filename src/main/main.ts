@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type AuthView, type BackendStatus, type DevicesView, type PlanView, type ProfileClaimView, type SitesView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, type SiteInfo, type SiteRecord, type TestersView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AuthView, type BackendStatus, type DevicesView, type PlanView, type ProfileClaimView, type SitesView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerSessionIpc } from "./account";
@@ -34,6 +34,7 @@ import { hiddenLane, type Lane } from "./lanes";
 import { isDone, isSkipped, lastRecordsIn, SiteLedger } from "./ledger";
 import { fixtureSites } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
+import { isSimpleSignup } from "./simpleSignups";
 import { BLOCK_PAGE, NETWORK_BLOCKS } from "./walls";
 import { pageAddress, watchReplies } from "./siteReplies";
 import { firstPartyOnlyRefusal, readBlockedHosts, registrableDomain, RequestFilter } from "./requestFilter";
@@ -297,6 +298,7 @@ function backend(): Backend {
         console.log(line);
         logError(line);
       },
+      openUrl: (url) => shell.openExternal(url),
     });
     if (!commandLine) backendApi.session.onChange(followSession);
   }
@@ -1202,6 +1204,15 @@ function isKind(kind: unknown): kind is SiteInfo["kind"] {
   return kind === "prequal" || kind === "signup" || kind === "quote";
 }
 
+function isSection(section: unknown): section is SiteSection {
+  return SITE_SECTIONS.includes(section as SiteSection);
+}
+
+/** Whether a site is in a section: of its kind, or a simple sign-up (simpleSignups.ts). */
+function inSectionOf(adapter: Adapter, section: SiteSection): boolean {
+  return section === "simple" ? isSimpleSignup(adapter) : (adapter.kind ?? "prequal") === section;
+}
+
 /** How many sites a YOLO run takes at once: 1 to MAX_PARALLEL. */
 function isParallel(n: unknown): n is number {
   return Number.isInteger(n) && (n as number) >= 1 && (n as number) <= MAX_PARALLEL;
@@ -1213,8 +1224,8 @@ function isNeedOrAll(need: unknown): need is Need | null {
 }
 
 /** A section's sites in list order: those a YOLO run of it takes. */
-function yoloSites(kind: SiteInfo["kind"]): Adapter[] {
-  return adapters.filter((a) => (a.kind ?? "prequal") === kind && (!cliYoloIds || cliYoloIds.includes(a.id)));
+function yoloSites(section: SiteSection): Adapter[] {
+  return adapters.filter((a) => inSectionOf(a, section) && (!cliYoloIds || cliYoloIds.includes(a.id)));
 }
 
 /** The profile in use's YOLO runs. */
@@ -1244,22 +1255,22 @@ function publishYolo(run: YoloRun): void {
 }
 
 /** A section's last YOLO run, not a pass over Needs you: the one going on, or the last saved. */
-function lastYoloRun(kind: SiteInfo["kind"]): YoloRun | undefined {
-  return yolo?.kind === kind && !yolo.attended ? yolo : savedYoloRuns()[kind];
+function lastYoloRun(section: SiteSection): YoloRun | undefined {
+  return yolo?.kind === section && !yolo.attended ? yolo : savedYoloRuns()[section];
 }
 
 /** The latest saved YOLO run of each section. */
-function savedYoloRuns(): Partial<Record<SiteInfo["kind"], YoloRun>> {
+function savedYoloRuns(): Partial<Record<SiteSection, YoloRun>> {
   const dir = yoloDir();
-  const latest: Partial<Record<SiteInfo["kind"], YoloRun>> = {};
+  const latest: Partial<Record<SiteSection, YoloRun>> = {};
   // Newest first, by the start time each is named by: only each section's newest that can be read is.
   const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")).sort().reverse() : [];
   for (const file of files) {
     const named = /-([a-z]+)\.json$/.exec(file)?.[1];
-    if (isKind(named) && latest[named]) continue;
+    if (isSection(named) && latest[named]) continue;
     try {
       const run = JSON.parse(readFileSync(path.join(dir, file), "utf8")) as YoloRun;
-      if (isKind(run.kind) && Array.isArray(run.sites)) latest[run.kind] ??= run;
+      if (isSection(run.kind) && Array.isArray(run.sites)) latest[run.kind] ??= run;
     } catch (err) {
       console.error(`Could not read the YOLO summary ${file}`, err);
     }
@@ -1320,36 +1331,36 @@ function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed, prequ
  * with an account for the saved profile's email, or with `includeDone` those done too; never one
  * left out for the profile (SiteRecord.skipped).
  */
-async function yoloQueue(kind: SiteInfo["kind"], includeDone: boolean): Promise<Adapter[]> {
+async function yoloQueue(section: SiteSection, includeDone: boolean): Promise<Adapter[]> {
   const stored = await loadProfile();
   const records = stored ? ledger.records(testEmail ?? stored.email) : {};
-  return yoloSites(kind).filter((a) => !isSkipped(records[a.id]) && (includeDone || !isDone(records[a.id])));
+  return yoloSites(section).filter((a) => !isSkipped(records[a.id]) && (includeDone || !isDone(records[a.id])));
 }
 
-async function planYolo(kind: SiteInfo["kind"]): Promise<YoloPlan> {
-  const queue = await yoloQueue(kind, false);
+async function planYolo(section: SiteSection): Promise<YoloPlan> {
+  const queue = await yoloQueue(section, false);
   const waiting = codesWaiting(queue, await runEmail());
-  const all = await yoloQueue(kind, true);
-  return { kind, count: queue.length, done: all.length - queue.length, test: trial, ...(waiting.length ? { waiting } : {}) };
+  const all = await yoloQueue(section, true);
+  return { kind: section, count: queue.length, done: all.length - queue.length, test: trial, ...(waiting.length ? { waiting } : {}) };
 }
 
 /**
  * Validates up front, like startRun; the queue then runs on, reported as yolo:status events, with
  * `parallel` of its sites at once.
  */
-async function startYolo(kind: SiteInfo["kind"], count: number, includeDone: boolean, parallel = 1): Promise<void> {
+async function startYolo(section: SiteSection, count: number, includeDone: boolean, parallel = 1): Promise<void> {
   canRun();
   await sessionForRun();
   await claimedForRun();
-  const queue = await yoloQueue(kind, includeDone);
+  const queue = await yoloQueue(section, includeDone);
   if (queue.length !== count) throw new Error("The list of sites changed. Click YOLO again.");
   if (!queue.length) throw new Error("There are no sites to run");
   const run: YoloRun = {
-    kind,
+    kind: section,
     test: trial,
     startedAt: new Date().toISOString(),
     stopping: false,
-    skipped: yoloSites(kind).length - queue.length,
+    skipped: yoloSites(section).length - queue.length,
     ...(parallel > 1 ? { parallel } : {}),
     sites: queue.map(({ id, name }) => ({ id, name, state: "queued", reason: "" })),
   };
@@ -1362,9 +1373,9 @@ async function startYolo(kind: SiteInfo["kind"], count: number, includeDone: boo
  * Continues the section's last YOLO run, stopped or cut short, with the `count` sites it didn't
  * get to, `parallel` of them at once.
  */
-async function resumeYolo(kind: SiteInfo["kind"], count: number, parallel = 1): Promise<void> {
+async function resumeYolo(section: SiteSection, count: number, parallel = 1): Promise<void> {
   canRun();
-  const run = lastYoloRun(kind);
+  const run = lastYoloRun(section);
   const left = run ? yoloLeft(run) : [];
   if (!run || !left.length) throw new Error("That YOLO run has no sites left to run");
   if (run.test !== trial) throw new Error(run.test ? "That was a test YOLO run: continue it in test mode." : "That YOLO run wasn't a test: continue it outside test mode.");
@@ -1393,9 +1404,9 @@ async function resumeYolo(kind: SiteInfo["kind"], count: number, parallel = 1): 
  * The section's Needs you sites, those of `need` or all of them, group by group (NEEDS) and in
  * list order within each: those a pass over Needs you takes.
  */
-function passQueue(kind: SiteInfo["kind"], need: Need | null, records: Record<string, SiteRecord>): Adapter[] {
+function passQueue(section: SiteSection, need: Need | null, records: Record<string, SiteRecord>): Adapter[] {
   const group = (a: Adapter) => NEEDS.indexOf(needsYou(records[a.id])!);
-  return yoloSites(kind)
+  return yoloSites(section)
     .filter((a) => {
       const what = needsYou(records[a.id]);
       return !!what && (!need || what === need);
@@ -1403,22 +1414,22 @@ function passQueue(kind: SiteInfo["kind"], need: Need | null, records: Record<st
     .sort((a, b) => group(a) - group(b));
 }
 
-async function planPass(kind: SiteInfo["kind"], need: Need | null): Promise<YoloPlan> {
+async function planPass(section: SiteSection, need: Need | null): Promise<YoloPlan> {
   const stored = await loadProfile();
-  const count = stored ? passQueue(kind, need, ledger.records(testEmail ?? stored.email)).length : 0;
-  return { kind, count, done: 0, test: trial };
+  const count = stored ? passQueue(section, need, ledger.records(testEmail ?? stored.email)).length : 0;
+  return { kind: section, count, done: 0, test: trial };
 }
 
 /** Validates up front, like startYolo; the pass then runs on as a YOLO run that waits for the user. */
-async function startPass(kind: SiteInfo["kind"], need: Need | null, count: number): Promise<void> {
+async function startPass(section: SiteSection, need: Need | null, count: number): Promise<void> {
   canRun();
   await sessionForRun();
   const profile = await claimedForRun();
-  const queue = passQueue(kind, need, ledger.records(profile.email));
+  const queue = passQueue(section, need, ledger.records(profile.email));
   if (queue.length !== count) throw new Error("The Needs you list changed. Click Go through again.");
   if (!queue.length) throw new Error("No sites need you");
   const run: YoloRun = {
-    kind,
+    kind: section,
     test: trial,
     attended: true,
     startedAt: new Date().toISOString(),
@@ -1702,7 +1713,7 @@ function registerIpc(): void {
   ipcMain.handle("sites:list", (event) => {
     fromSidebar(event);
     if (fixture) return fixture.sites;
-    return adapters.map((a): SiteInfo => ({ id: a.id, name: a.name, kind: a.kind ?? "prequal", domain: domainOf(a.startUrl), category: siteCategory(a, domainOf(a.startUrl)) }));
+    return adapters.map((a): SiteInfo => ({ id: a.id, name: a.name, kind: a.kind ?? "prequal", domain: domainOf(a.startUrl), category: siteCategory(a, domainOf(a.startUrl)), simple: isSimpleSignup(a) }));
   });
   ipcMain.handle("sites:status", (event): SitesView => {
     fromSidebar(event);
@@ -1739,30 +1750,30 @@ function registerIpc(): void {
     activeRun.controller.abort(new Error("Cancelled"));
     site.webContents.stop();
   });
-  ipcMain.handle("yolo:plan", async (event, kind: unknown) => {
+  ipcMain.handle("yolo:plan", async (event, section: unknown) => {
     fromSidebar(event);
-    if (!isKind(kind)) throw new Error(`Unknown kind of site "${kind}"`);
-    return planYolo(kind);
+    if (!isSection(section)) throw new Error(`Unknown section of sites "${section}"`);
+    return planYolo(section);
   });
-  ipcMain.handle("yolo:start", async (event, kind: unknown, count: unknown, includeDone: unknown, parallel: unknown = 1) => {
+  ipcMain.handle("yolo:start", async (event, section: unknown, count: unknown, includeDone: unknown, parallel: unknown = 1) => {
     fromSidebar(event);
-    if (!isKind(kind) || typeof count !== "number" || typeof includeDone !== "boolean" || !isParallel(parallel)) throw new Error("Bad YOLO request");
-    await startYolo(kind, count, includeDone, parallel);
+    if (!isSection(section) || typeof count !== "number" || typeof includeDone !== "boolean" || !isParallel(parallel)) throw new Error("Bad YOLO request");
+    await startYolo(section, count, includeDone, parallel);
   });
-  ipcMain.handle("yolo:resume", async (event, kind: unknown, count: unknown, parallel: unknown = 1) => {
+  ipcMain.handle("yolo:resume", async (event, section: unknown, count: unknown, parallel: unknown = 1) => {
     fromSidebar(event);
-    if (!isKind(kind) || typeof count !== "number" || !isParallel(parallel)) throw new Error("Bad YOLO request");
-    await resumeYolo(kind, count, parallel);
+    if (!isSection(section) || typeof count !== "number" || !isParallel(parallel)) throw new Error("Bad YOLO request");
+    await resumeYolo(section, count, parallel);
   });
-  ipcMain.handle("yolo:plan-pass", async (event, kind: unknown, need: unknown) => {
+  ipcMain.handle("yolo:plan-pass", async (event, section: unknown, need: unknown) => {
     fromSidebar(event);
-    if (!isKind(kind) || !isNeedOrAll(need)) throw new Error("Bad Needs you request");
-    return planPass(kind, need);
+    if (!isSection(section) || !isNeedOrAll(need)) throw new Error("Bad Needs you request");
+    return planPass(section, need);
   });
-  ipcMain.handle("yolo:pass", async (event, kind: unknown, need: unknown, count: unknown) => {
+  ipcMain.handle("yolo:pass", async (event, section: unknown, need: unknown, count: unknown) => {
     fromSidebar(event);
-    if (!isKind(kind) || !isNeedOrAll(need) || typeof count !== "number") throw new Error("Bad Needs you request");
-    await startPass(kind, need, count);
+    if (!isSection(section) || !isNeedOrAll(need) || typeof count !== "number") throw new Error("Bad Needs you request");
+    await startPass(section, need, count);
   });
   ipcMain.on("yolo:stop", (event) => {
     fromSidebar(event);
@@ -2219,6 +2230,10 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
     await both(`overview-${name}`);
   }
   sidebar.setSize(width, height);
+  // The simple sign-ups: their tab's list, and their card on the overview.
+  await js(`document.getElementById("tab-simple").click(); document.getElementById("sites-card").scrollIntoView({ block: "start" }); [...document.querySelectorAll(".ov-section h2")].find((h) => h.textContent === "Simple sign-ups").closest(".ov-section").scrollIntoView({ block: "start" })`);
+  await both("simple-signups");
+  await js(`document.getElementById("tab-prequal").click(); document.querySelector(".sidebar").scrollTop = 0; document.querySelector(".overview").scrollTop = 0`);
   // A sign-up YOLO run waiting for Shopify to send codes again, its Shopify stores left for later.
   const signups = adapters.filter((a) => a.kind === "signup");
   const shopify = signups.filter((a) => sitePlatform(a).id === "shopify").slice(0, 3);
@@ -2330,7 +2345,7 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-signed-in");
   // The account's status in each state, as GET /me would say it: the trial counted down, a paid
   // plan, a payment that failed (in its grace, then paused), cancelled, each way of having ended,
-  // and turned off. The buttons say "Subscriptions open soon" until Stripe's checkout is in.
+  // and turned off, each with its buttons to Stripe's pages (either plan, Fix payment, Resubscribe, Manage).
   const hour = 3_600_000;
   const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", role: null, testerEndsAt: null, allowed: true, reason: "trial", trialEndsAt: Date.now() + 23.5 * hour, trialEnd: new Date(Date.now() + 23.5 * hour).toISOString(), periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view } satisfies PlanView);
   const paid = { trialEndsAt: null, trialEnd: null } as const;
@@ -2595,6 +2610,9 @@ async function snapshotScale(dir: string): Promise<void> {
   await matrix("01-overview", () => js(`document.querySelector(".sidebar").scrollTop = 0; document.querySelector(".overview").scrollTop = 0`));
   await matrix("02-overview-categories", () => js(`document.querySelector(".ov-categories").scrollIntoView({ block: "start" })`));
   await matrix("03-signup-list", () => scrollTo("#sites-card"));
+  await js(`document.getElementById("tab-simple").click()`);
+  await matrix("03b-simple-list", () => scrollTo("#sites-card"));
+  await js(`document.getElementById("tab-signup").click()`);
   await choose("site-category", "dental");
   await matrix("04-category-dental", () => scrollTo("#sites-card"));
   await choose("site-category", "all");
@@ -3047,9 +3065,9 @@ app.whenReady().then(async () => {
   }
   takeYoloSection();
   if (process.argv.includes("--list-sites")) {
-    // For scripts/test-sites.mjs: every site, what a test run of it does outside the app, and the
-    // platform it runs on (scripts/platforms.mjs counts them).
-    console.log(`SITES ${JSON.stringify(adapters.map((a) => ({ id: a.id, name: a.name, kind: a.kind ?? "prequal", testRunSideEffect: a.testRunSideEffect, platform: sitePlatform(a).name })))}`);
+    // For scripts/test-sites.mjs: every site, what a test run of it does outside the app, the
+    // platform it runs on (scripts/platforms.mjs counts them), and whether it is a simple sign-up.
+    console.log(`SITES ${JSON.stringify(adapters.map((a) => ({ id: a.id, name: a.name, kind: a.kind ?? "prequal", testRunSideEffect: a.testRunSideEffect, platform: sitePlatform(a).name, simple: isSimpleSignup(a) })))}`);
     app.quit();
     return;
   }

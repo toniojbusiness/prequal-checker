@@ -323,6 +323,27 @@ don't know is a site blocker marked `emailed: true`. Name the senders only from 
 site's own domain, a mailer the site's platform uses); leave the declaration off otherwise.
 Without Gmail, or when nothing arrives, the step goes to the user as before.
 
+### A simple sign-up
+
+The Simple sign-ups section (its own tab in the site list, and its card on the Overview, with a
+YOLO run of only them) lists the sign-ups that ask for no SSN or other government ID and need no
+code or link from the user's email to finish the account; they are under Sign-ups too. A new site
+needs nothing for it: `isSimpleSignup` (`src/main/simpleSignups.ts`) reads it from the adapter,
+so it holds wherever the site was loaded from. A sign-up is simple unless it declares `emailed`
+(a code or a link) or `asks`:
+
+- `asks: ["emailed-link"]` (or `"emailed-code"`) where the site emails what finishes the account
+  but no sender is known to declare `emailed` with: a page or reply after the create button such
+  as "Check your inbox", "You must confirm your account" or "You have to confirm your account
+  before continuing" (`tireagent-signup.ts`, `wowafrican-signup.ts`). Say so in the doc comment.
+- `asks: ["government-id"]` where the form asks an SSN, a driver's license or passport number, or
+  another government ID (`enterprise-signup.ts`).
+
+The build fails, naming the file, when a sign-up's file or family file shows more than these say:
+a code box marked `emailed: true`, a government ID question (`ssn`, `driversLicense...`), or a
+`testRunSideEffect` that emails. A CAPTCHA or bot check now and then doesn't make a sign-up less
+simple.
+
 ### A platform
 
 Every site runs on a platform: the account system or shared sign-in service it depends on, whose
@@ -535,7 +556,10 @@ userData folder.
 - the start URL isn't https, or its host is outside `allowedDomains`, or `allowedDomains` is empty,
 - a file under `src/main/sites/` has a `console.log` or `DIAG` line left from exploring. Report
   progress with `ctx.log`, and never log profile values,
-- one shared platform holds more than 20% of the sign-ups (see [A platform](#a-platform)).
+- one shared platform holds more than 20% of the sign-ups (see [A platform](#a-platform)),
+- a sign-up's file or family file shows a code box marked `emailed: true`, a government ID
+  question or a test run that emails, which its `emailed` or `asks` doesn't declare (see
+  [A simple sign-up](#a-simple-sign-up)).
 
 `tsc` (`npm run typecheck`) names a site whose default export isn't a valid adapter.
 

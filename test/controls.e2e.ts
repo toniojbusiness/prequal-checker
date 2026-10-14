@@ -13,24 +13,10 @@ import type { AskedQuestion } from "../src/main/adapters/siteAnswers";
 import { Cdp } from "../src/main/cdp";
 import { testProfile } from "./profile";
 import { keepInBackground } from "../src/main/background";
+import { check, finish } from "./e2eChecks";
 
 // Never in front of what the user is doing, nor in the Dock (background.ts).
 keepInBackground();
-
-const results: Array<[string, string | null]> = [];
-/** PQ_CHECK=<text>: runs only the checks whose name holds it. */
-const only = process.env.PQ_CHECK;
-async function check(name: string, body: () => Promise<void>): Promise<void> {
-  if (only && !name.includes(only)) return;
-  let error: string | null = null;
-  try {
-    await body();
-  } catch (err) {
-    error = err instanceof Error ? err.stack ?? err.message : String(err);
-  }
-  results.push([name, error]);
-  console.log(`${error ? "FAIL" : "PASS"} ${name}${error ? `\n  ${error}` : ""}`);
-}
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const STATES: Array<[string, string]> = [["AL", "Alabama"], ["CA", "California"], ["NY", "New York"], ["OR", "Oregon"], ["TX", "Texas"], ["WA", "Washington"]];
@@ -629,5 +615,5 @@ app.whenReady().then(async () => {
   });
 
   win.destroy();
-  app.exit(results.some(([, error]) => error) ? 1 : 0);
+  finish();
 });

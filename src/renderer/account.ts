@@ -1,6 +1,6 @@
 import { PASSWORD_POLICY, passwordProblem } from "../shared/password";
-import { countdown, type PlanStatus, planStatus } from "../shared/plan";
-import type { AccountDocument, Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, SessionView, UpgradeAction, UpgradeView } from "../shared/types";
+import { countdown, type PlanAction, type PlanStatus, planStatus } from "../shared/plan";
+import type { AccountDocument, Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, SessionView, UpgradeView } from "../shared/types";
 import { computerName } from "./session";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -49,7 +49,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   let planAskedAt = 0;
   /** The end (a trial's, a grace's) the backend was asked about again, once it passed. */
   let endAsked: number | null = null;
-  /** Whether the Upgrade, Subscribe and Fix payment buttons can do anything yet, and what one said when pressed. */
+  /** Whether the Subscribe, Upgrade, Fix payment and Manage buttons can do anything, and what one said when pressed (Stripe's page opened). */
   let upgrade: UpgradeView | null = null;
   let upgradeSaid: string | null = null;
   /** This computer among the account's, for the account it was asked for; asks numbered as the plan's are. */
@@ -272,6 +272,8 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   /** The plan as the backend said it; offline ("unknown" for an account it said something of), what it said last stands. */
   function showPlan(next: PlanView, ask = ++planAsk): void {
     if (ask !== planAsk) return;
+    // Stripe's page said to wait for the plan here: once it shows, that's said.
+    if (upgradeSaid && plan && next.state !== "unknown" && (next.state !== plan.state || next.plan !== plan.plan || next.periodEnd !== plan.periodEnd || next.cancelAtPeriodEnd !== plan.cancelAtPeriodEnd)) upgradeSaid = null;
     if (next.state !== "unknown" || !plan) plan = next;
     onPlan(plan);
     if (view?.email) render();
@@ -290,21 +292,30 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   }
   const panelText = (text: string) => h("p", { className: "status-text", textContent: text });
 
-  /** The account's status: a line in the folded card for a paid plan, or a panel saying what it means and what to do. */
+  /** The account's status: a line in the folded card for a paid plan (with Manage), or a panel saying what it means and what to do. */
   function statusElement(screen: PlanStatus): HTMLElement {
-    if (screen.line) return h("p", { className: "account-plan", textContent: `${screen.title} · ${screen.text}` });
-    return panel(screen.tone, screen.title, screen.until, panelText(screen.text), ...(screen.action ? [h("div", { className: "account-actions" }, upgradeButton(screen.action.kind, screen.action.label))] : []));
+    if (screen.line) {
+      const manage = screen.actions.map((action) => upgradeButton(action, "link"));
+      return h("div", { className: "account-plan-row" }, h("p", { className: "account-plan", textContent: `${screen.title} · ${screen.text}` }), ...manage);
+    }
+    const buttons = screen.actions.map((action, i) => upgradeButton(action, i === screen.actions.length - 1 ? "primary" : "secondary"));
+    // With no backend in the build, one note in the buttons' place, not one each.
+    const actions = upgrade && !upgrade.open ? buttons.slice(0, 1) : buttons;
+    return panel(screen.tone, screen.title, screen.until, panelText(screen.text), ...(actions.length ? [h("div", { className: "account-actions" }, ...actions)] : []));
   }
 
   /**
-   * An Upgrade, Subscribe, Resubscribe or Fix payment button, which all lead to the main process's
-   * UpgradeService; until subscriptions open, what it says in its place ("Subscriptions open soon").
+   * A Subscribe, Upgrade, Resubscribe, Fix payment or Manage button, which all lead to the main
+   * process's UpgradeService: Stripe's page, opened in the browser. In a build with no backend,
+   * what it says in its place ("Subscriptions open soon").
    */
-  function upgradeButton(action: UpgradeAction, label: string): HTMLElement {
-    if (!upgrade?.open) return h("span", { className: "status-soon", textContent: upgrade?.message ?? "Subscriptions open soon" });
-    const b = button("primary", label, () => {
+  function upgradeButton(action: PlanAction, kind: "primary" | "secondary" | "link"): HTMLElement {
+    if (upgrade && !upgrade.open) return h("span", { className: "status-soon", textContent: upgrade.message ?? "Subscriptions open soon" });
+    const b = button(kind, action.label, () => {
+      if (!upgrade?.open) return;
       b.disabled = true;
-      api.startUpgrade(action).then(
+      upgradeSaid = null;
+      api.startUpgrade(action.kind, action.plan).then(
         (next) => {
           upgrade = next;
           upgradeSaid = next.message;
@@ -316,6 +327,8 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         },
       );
     });
+    // Until the main process says the buttons can do anything (a moment, at the card's first showing).
+    b.disabled = !upgrade?.open;
     return b;
   }
 
@@ -490,7 +503,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       const max = devices.limits?.maxDevices;
       const words = max === undefined || max === null ? "All the computers your plan allows are in use." : `Your ${planName()} allows ${computers(max)}, and ${max === 1 ? "it's" : "they're"} in use.`;
       // Starter's 1 computer: Pro has 2.
-      const more = plan?.plan === "starter" ? [h("div", { className: "account-actions" }, upgradeButton("upgrade", "Upgrade to Pro"))] : [];
+      const more = plan?.plan === "starter" ? [h("div", { className: "account-actions" }, upgradeButton({ kind: "upgrade", label: "Upgrade to Pro", plan: "pro" }, "primary"))] : [];
       return [panel("warn", "Computer limit reached", null, panelText(`${words} To use OneProfile on this one, remove ${max === 1 ? "it" : "one of them"} below.${more.length ? " Or upgrade to Pro for 2 computers." : ""}`), ...more), ...deviceList()];
     }
     const line = devicesLine();
@@ -692,8 +705,9 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   });
   // Asked again as the window comes back, at most every 5 minutes (or at once after a failed ask):
   // a computer removed from the account meanwhile is signed out then, not at the next restart.
+  // Back from Stripe's page (a billing button said to wait for the plan here): asked at once.
   window.addEventListener("focus", () => {
-    if (view?.email && view.terms !== "required" && Date.now() - planAskedAt > 5 * 60_000) askPlan();
+    if (view?.email && view.terms !== "required" && (upgradeSaid || Date.now() - planAskedAt > 5 * 60_000)) askPlan();
     if (!view?.email || view.terms !== "accepted" || devicesFor !== view.email) return;
     if (devices?.state === "code" || devices?.state === "limit") return;
     if (devices?.state === "unknown" || Date.now() - devicesAskedAt > 5 * 60_000) askDevices();

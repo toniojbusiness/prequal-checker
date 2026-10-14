@@ -773,6 +773,19 @@ fieldset.field legend {
   font-size: 13px;
 }
 
+/* A paid plan's line, with Manage (Stripe's billing page) at its end. */
+.account-plan-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.account-plan-row .link {
+  flex: none;
+  font-size: 13px;
+}
+
 .account-plan.refused {
   color: var(--warn-text);
 }
@@ -839,6 +852,8 @@ fieldset.field legend {
 }
 
 .status .account-actions {
+  flex-wrap: wrap;
+  row-gap: 8px;
   margin-top: 2px;
 }
 
@@ -1435,7 +1450,7 @@ kbd {
   outline-offset: 1px;
 }
 
-/* As many equal tabs as show (two, or three once there are quote sites), each on one line, never narrower than its words. */
+/* As many equal tabs as show (two to four, as their sections have sites), each never narrower than its words. */
 .tabs {
   display: flex;
   gap: 2px;
@@ -1469,6 +1484,22 @@ kbd {
   color: var(--muted);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+
+/* Four tabs don't fit their names and counts on one line: each count goes under its name. */
+.tabs.stacked .tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  padding: 0 4px;
+  line-height: 1.2;
+}
+
+.tabs.stacked .tab-count {
+  margin-left: 0;
+  font-size: 11px;
 }
 
 .site-tools {

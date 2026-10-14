@@ -124,7 +124,8 @@ A first deploy takes a few minutes. Its outputs:
 | `ApiUrl` | The API's base URL |
 | `UserPoolId`, `UserPoolClientId`, `Region` | What the app signs in with (Phase 3): public, not secrets |
 | `TableName` | The DynamoDB table |
-| `PaymentWebhookSecretArn` | The secret Stripe's webhook signing secret goes in (Phase 8) |
+| `PaymentWebhookSecretArn` | The secret Stripe's webhook signing secret goes in (section 9) |
+| `StripeSecretKeyName` | Where in Secrets Manager the owner puts the environment's Stripe key (section 9) |
 | `DownloadsUrl` | Where the installers and update feeds are downloaded from: the CloudFront distribution's own domain (in `config/backend.json`) |
 | `DownloadsBucketName` | The bucket a release uploads them to (section 12) |
 | `CatalogBucketName`, `CatalogKeyArn` | The site catalog's bucket and its signing key (section 16); the key's public key goes in `config/backend.json` |
@@ -148,7 +149,8 @@ code (`aws cognito-idp admin-confirm-sign-up --user-pool-id <UserPoolId> --usern
 delete it after (`admin-delete-user`).
 
 The functions' logs are in CloudWatch, `/aws/lambda/prequal-checker-<env>-health`, `-me`, `-terms`,
-`-devicesRegister`, `-devicesList`, `-devicesRemove`, `-sessionsLease`, `-sessionsRelease` and `-profilesClaim`;
+`-devicesRegister`, `-devicesList`, `-devicesRemove`, `-sessionsLease`, `-sessionsRelease`, `-profilesClaim`, `-billingCheckout`,
+`-billingPortal` and `-stripeWebhook`;
 the API's access logs in `/aws/apigateway/prequal-checker-<env>`. A Logs Insights query for the
 last day's server errors:
 
@@ -205,6 +207,7 @@ anew.
 | `backend/` | `npm run typecheck` | Type-checks the handlers and tests |
 | `backend/` | `npm test` | The handlers' unit tests, the bundles' and the admin script's |
 | `backend/` | `npm run admin -- --env <env> <command>` | Administers accounts: shows, disables and enables one, grants overrides, changes a plan's limits, makes the owner's account, sets a test subscription (section 14) |
+| `backend/` | `npm run stripe -- --env <env> setup` | Sets up the environment's Stripe account: products, prices, portal settings, the webhook endpoint and its secret (section 9) |
 | `infra/` | `npm run build` | Type-checks the CDK app and tests |
 | `infra/` | `npm test` | Synthesizes dev, staging and prod and checks their templates |
 | `infra/` | `npm run synth -- -c env=<env>` | Writes an environment's CloudFormation template to `cdk.out/` (staging and prod need the account and region, which may be placeholders for a synth) |
@@ -216,20 +219,80 @@ anew.
 | root | `npm run release` | Builds the customer app's installers for `PQ_ENV`, refusing one with a site in it, and publishes them with the update feeds (section 12) |
 | root | `npm run catalog` | Builds the site catalog, signs it with `PQ_ENV`'s key and publishes it, unless it is the one published (section 16) |
 | root | `npm run legal` | Renders the terms of service and privacy policy and publishes them for `PQ_ENV` (section 13) |
+| root | `npm run billing-pages` | Renders the pages Stripe's Checkout and portal come back to and publishes them for `PQ_ENV` (section 9) |
 
 A synth needs no AWS credentials: `npm run synth` with no profile synthesizes dev as an
 environment-agnostic template.
 
-## 9. The webhook secret (Phase 8)
+## 9. Stripe (Phase 8)
 
-Once Stripe is set up, put its webhook signing secret (`whsec_...`) in the stack's secret, without
-it passing through the shell's history:
+Each environment has its own Stripe account, or sandbox, and key: dev's is the owner's test-mode
+sandbox. Nothing of Stripe's is in the repository or the app. The key lives in Secrets Manager
+under `prequal-checker/<env>/stripe-secret-key` (the stack's `StripeSecretKeyName` output), which
+only the billing functions and the webhook read, as they run; the webhook endpoint's signing
+secret lives in the stack's `PaymentWebhookSecret`, which the webhook alone reads.
 
-```sh
-umask 077; read -rs SECRET; printf %s "$SECRET" > ~/whsec.txt; unset SECRET
-aws secretsmanager put-secret-value --profile prequal-main --secret-id <PaymentWebhookSecretArn> --secret-string file://$HOME/whsec.txt
-rm ~/whsec.txt
-```
+**Setting an environment up** (dev is set up), with the operator's own credentials, from `backend/`:
+
+1. Put the account's secret key in Secrets Manager, without it passing through the shell's history.
+   A restricted key (`rk_`) with write access to Customers, Checkout Sessions, Customer portal,
+   Prices, Products, Subscriptions and Webhook Endpoints does as well as the secret key (`sk_`):
+
+   ```sh
+   umask 077; read -rs KEY; printf %s "$KEY" > ~/stripe-key.txt; unset KEY
+   aws secretsmanager create-secret --profile prequal-main --region us-east-1 --name prequal-checker/<env>/stripe-secret-key \
+     --tags Key=app,Value=prequal-checker Key=env,Value=<env> --secret-string file://$HOME/stripe-key.txt
+   rm ~/stripe-key.txt
+   ```
+
+2. Deploy the environment (section 5), so its routes and outputs exist.
+3. Run the setup, a dry run first. It makes the products and monthly prices (by lookup key), the
+   customer portal's two settings, and the webhook endpoint for the environment's API, whose
+   signing secret it puts in the stack's `PaymentWebhookSecret`. Run again, it changes only what
+   differs; it is how a price change is made too (a new price takes the lookup key, the old is
+   archived; email customers 30 days before, as the terms say).
+
+   ```sh
+   export AWS_PROFILE=prequal-main
+   npm run stripe -- --env <env> setup --dry-run
+   npm run stripe -- --env <env> setup            # prod: add --yes
+   ```
+
+4. Publish the pages Checkout and the portal come back to, from the checkout's root:
+   `PQ_ENV=<env> npm run billing-pages` (`-- --dry-run` renders them into `release/billing/`).
+5. In the Stripe Dashboard: **Settings > Business > Public details** (the name and support
+   details customers see), **Settings > Branding**, and **Settings > Billing > Subscriptions and
+   emails**: send receipts and failed-payment emails, and for failed payments, retries (Smart
+   Retries) and then cancelling the subscription. Leave **Stripe Tax** off unless the captain
+   chooses it: the prices are made with no tax behavior, so it can be turned on later. Each
+   Checkout turns **Managed Payments** (Stripe as the merchant of record) off, whatever the
+   account's default, as the terms make Stripe the payment processor.
+
+**Staging and prod at launch**: each with its own Stripe account or sandbox. Staging keeps a test
+key. Prod starts with a test key (steps 1 to 5, then the end-to-end check below), then at launch
+moves to its live key: put the live key in `prequal-checker/prod/stripe-secret-key`
+(`aws secretsmanager put-secret-value`, as in step 1), and run
+`npm run stripe -- --env prod setup --live --yes`, which makes live mode's products, prices,
+portal settings and webhook endpoint (live and test mode keep their own) and puts the live
+endpoint's secret in the stack's. The functions use the new key within 5 minutes. The script
+refuses a live key for dev and staging, and for prod without `--live`.
+
+**Rolling a key** (a key that leaked, or now and then): in the Dashboard, **Developers > API keys
+> Roll key**, with the old one expiring in an hour or so; put the new one in the environment's
+secret (`put-secret-value`, as in step 1). The functions read it within 5 minutes, before the old
+one expires. For dev's: the same, in the test-mode sandbox.
+
+**Rolling the webhook's signing secret**: `npm run stripe -- --env <env> setup --recreate-webhook`
+makes a new endpoint, puts its secret in the stack's, then deletes the old endpoint. A deploy never
+changes the stack's secret: its properties stay as they are, so CloudFormation never generates a
+new value over Stripe's (a test holds them).
+
+**Checking it** end to end in a test mode, with a test card (4242 4242 4242 4242, any future date
+and CVC) and Stripe's test clocks for renewals: subscribe from the app's account card, and
+`GET /me` turns `ACTIVE` once the webhook told the backend; the webhook's log
+(`/aws/lambda/prequal-checker-<env>-stripeWebhook`) has a line an event, and refuses a request
+without Stripe's signature with `400 signature_invalid`. Stripe's Dashboard (**Developers >
+Webhooks**) shows each delivery and its answer, and can send one again.
 
 ## 10. Email from your own domain (before launch)
 
@@ -744,6 +807,47 @@ The owner's own dev account was then made with `owner <email> --invite`: Cognito
 temporary password, and it is in `owners`, waiting on its first sign-in. Device codes in dev reach
 only addresses verified in SES's sandbox (section 10), so its address, and a dev tester's, is
 verified there before a computer is added.
+
+**dev, payments with Stripe (Phase 8, step 8)**, on 2026-10-14 (UTC), from the branch rebased
+onto Phase 6's catalog, with `npm run diff -- -c env=dev` read first: the three payment functions,
+their roles, log groups, routes and integrations, and the `StripeSecretKeyName` output new; every
+function's code updated in place; nothing replaced, and `PaymentWebhookSecret` untouched (Stripe's
+signing secret, put in it before the deploy, was still there after). That deploy took out the
+owner and testers' resources, deployed to dev from their branch before it merged; once it merged,
+dev was deployed again from this branch rebased onto it: the owners group, the testers' routes
+and the payment routes all in place (that diff took out the session lease's resources, step 9's,
+deployed from its branch before it merged), nothing replaced, and Stripe's signing secret still in
+`PaymentWebhookSecret`. There a fresh account checked out Pro and turned `ACTIVE` through the
+webhook, the bad deliveries were refused again, and a test owner (the admin script's `owner`) was
+refused a checkout (`403 billing_exempt`; the app says the account isn't billed). The owner's
+test key was already in `prequal-checker/dev/stripe-secret-key`; `npm run stripe -- --env dev
+setup` made the products, prices, portal settings and webhook endpoint, and said nothing changed
+when run again; `PQ_ENV=dev npm run billing-pages` published the pages to come back to. The first
+deploy's checkout failed on a variable the function wasn't given (the user pool's id, for the
+account's email), which a test now holds; it was fixed and deployed the same hour.
+
+End to end, with three test accounts made for it (an administrator's `admin-create-user`) and
+deleted after with every item they made, their Stripe customers and the test clock, through the
+app's own services (`Backend`: the sign-in, `SubscriptionService` and `UpgradeService`, the page it
+opens driven in a browser):
+
+- On a trial, **Get Pro** opened Stripe Checkout for $59.95 a month with the account's email filled
+  in; paid with 4242 4242 4242 4242, the webhook's `checkout.session.completed`,
+  `customer.subscription.created` and `invoice.paid` turned `GET /me` `ACTIVE`, Pro, renewing in a
+  month, within seconds. Asked again, the checkout sent the account to the portal rather than sell a
+  second subscription.
+- A forged signature, a real one 10 minutes old (a replay) and none were each answered `400
+  signature_invalid`; a handled event sent again answered `200` and changed nothing ("seen before").
+- Through the portal: Pro to Starter confirmed ($0.00 due, the unused time credited) gave `GET /me`
+  Starter and 1 computer; Starter to Pro from **Upgrade to Pro** ($19.96 due) gave Pro; **Manage**
+  then **Cancel subscription** (Stripe sets `cancel_at` to the period's end) gave `CANCELLED` with
+  access until the period's end, which the app built for dev showed, signed in to the account, as
+  "Subscription cancelled" with **Resubscribe**.
+- On a test clock, Starter paid with 4242, then the customer's card changed to one whose charges
+  fail and the clock moved past the renewal: the payment failed and `GET /me` said `PAST_DUE`, with
+  access for 3 days from the failure (`graceEndsAt`); the failure moved 73 hours back in the table,
+  no access (`payment_past_due`). A test clock's events carry the real time, so the grace runs on
+  the real clock there too.
 
 Staging and prod are not deployed yet. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

@@ -37,6 +37,13 @@ export interface EnvironmentConfig {
    * way to send them, and no code means no new device can be used.
    */
   deviceCodes: DeviceCodeSender | null;
+  /**
+   * The name in Secrets Manager of the environment's Stripe secret key (docs/deployment.md, section 9),
+   * which the owner puts there and which no deploy makes or reads: only the billing functions and
+   * the webhook may, as they run. Dev's and staging's are test keys; prod's a test key, then at
+   * launch its live one.
+   */
+  stripeSecretKey: string;
 }
 
 /**
@@ -149,6 +156,7 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     // too, such as the dev test accounts' own mailboxes (docs/deployment.md, section 10).
     deviceCodes: { from: "quietharbor@maxxspace.com", fromName: "OneProfile (dev)", identity: "quietharbor@maxxspace.com", sandbox: true },
     catalog: { signers: DEPLOYER, publisher: { repository: REPOSITORY, environment: "dev" } },
+    stripeSecretKey: "prequal-checker/dev/stripe-secret-key",
   },
   staging: {
     name: "staging",
@@ -162,6 +170,7 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     // { repository: REPOSITORY, environment: "staging" }, trusted as the subject
     // repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:staging.
     catalog: { signers: DEPLOYER, publisher: null },
+    stripeSecretKey: "prequal-checker/staging/stripe-secret-key",
   },
   prod: {
     name: "prod",
@@ -177,6 +186,7 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     deviceCodes: null,
     // As staging's: the workflow's prod job, behind its GitHub environment's required reviewer, comes at launch.
     catalog: { signers: DEPLOYER, publisher: null },
+    stripeSecretKey: "prequal-checker/prod/stripe-secret-key",
   },
 };
 

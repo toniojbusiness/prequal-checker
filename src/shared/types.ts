@@ -303,6 +303,29 @@ export interface SiteInfo {
   domain: string;
   /** What kind of business it is: its file's own, or derived (src/main/siteCategories.ts). */
   category: Category;
+  /**
+   * A simple sign-up (src/main/simpleSignups.ts): it asks for no SSN or other government ID, and
+   * needs no code or link from the user's email to finish the account. Never a prequalification or quote.
+   */
+  simple: boolean;
+}
+
+/**
+ * A section of the site list, its tab, its Overview card and what a YOLO run takes: every site of
+ * a kind, or the simple sign-ups, which are under Sign-ups too.
+ */
+export type SiteSection = SiteInfo["kind"] | "simple";
+
+export const SITE_SECTIONS: readonly SiteSection[] = ["prequal", "signup", "simple", "quote"];
+
+/** Whether a site is in a section's list. */
+export function inSection(site: Pick<SiteInfo, "kind" | "simple">, section: SiteSection): boolean {
+  return section === "simple" ? site.simple : site.kind === section;
+}
+
+/** The kind of the sites a section lists: the simple sign-ups are sign-ups. */
+export function sectionKind(section: SiteSection): SiteInfo["kind"] {
+  return section === "simple" ? "signup" : section;
 }
 
 /**
@@ -425,7 +448,8 @@ export interface YoloSite {
  * it survives closing the app. It holds no profile values.
  */
 export interface YoloRun {
-  kind: SiteInfo["kind"];
+  /** The section it runs (SiteSection), under the name it has always been saved with. */
+  kind: SiteSection;
   /** Started with --test-yolo: every run was a test run, and nothing was created. */
   test: boolean;
   startedAt: string;
@@ -461,7 +485,7 @@ export function yoloLeft(run: YoloRun): YoloSite[] {
 
 /** What a YOLO run of a section would do, for its confirmation. */
 export interface YoloPlan {
-  kind: SiteInfo["kind"];
+  kind: SiteSection;
   /** The sites it runs. */
   count: number;
   /** The sites it leaves out, as done or with an account, unless asked to include them. */
@@ -709,15 +733,16 @@ export interface PlanView {
 }
 
 /**
- * What an Upgrade, Subscribe, Resubscribe or Fix payment button asks for (src/main/api/upgradeService.ts):
- * a plan bought, Pro in place of the trial or Starter, a cancelled subscription kept, or the card changed.
+ * What a Subscribe, Upgrade, Resubscribe, Fix payment or Manage button asks for
+ * (src/main/api/upgradeService.ts): a plan bought (Stripe Checkout), Pro in place of Starter, a
+ * cancelled subscription kept, the card changed, or the subscription managed (Stripe's customer portal).
  */
-export type UpgradeAction = "subscribe" | "upgrade" | "resubscribe" | "fix-payment";
+export type UpgradeAction = "subscribe" | "upgrade" | "resubscribe" | "fix-payment" | "manage";
 
-/** Whether those buttons can do anything yet: until subscriptions open, they show `message` in their place. */
+/** Whether those buttons can do anything: in a build with no backend they show `message` in their place. */
 export interface UpgradeView {
   open: boolean;
-  /** What is shown in their place, or what happened: "Subscriptions open soon". */
+  /** What is shown in their place, or what happened when one was pressed ("Stripe Checkout opened in your browser..."). */
   message: string | null;
 }
 
@@ -876,21 +901,21 @@ export interface Api {
   reload(): void;
   cancel(): void;
   onStatus(callback: (status: RunStatus) => void): void;
-  planYolo(kind: SiteInfo["kind"]): Promise<YoloPlan>;
+  planYolo(section: SiteSection): Promise<YoloPlan>;
   /**
    * Starts the confirmed plan, with its done sites if `includeDone`, `parallel` sites at once (1
    * unless given); `count` must still match it.
    */
-  startYolo(kind: SiteInfo["kind"], count: number, includeDone: boolean, parallel?: number): Promise<void>;
+  startYolo(section: SiteSection, count: number, includeDone: boolean, parallel?: number): Promise<void>;
   /** Continues the section's last YOLO run with the `count` sites it didn't get to, `parallel` at once. */
-  resumeYolo(kind: SiteInfo["kind"], count: number, parallel?: number): Promise<void>;
+  resumeYolo(section: SiteSection, count: number, parallel?: number): Promise<void>;
   /** What a pass over the section's Needs you sites (those of `need`, or all with null) would do, for its confirmation. */
-  planPass(kind: SiteInfo["kind"], need: Need | null): Promise<YoloPlan>;
+  planPass(section: SiteSection, need: Need | null): Promise<YoloPlan>;
   /**
    * Goes through the section's Needs you sites (those of `need`, or all with null), one at a
    * time, each waiting for the user; `count` must still match them.
    */
-  startPass(kind: SiteInfo["kind"], need: Need | null, count: number): Promise<void>;
+  startPass(section: SiteSection, need: Need | null, count: number): Promise<void>;
   /** Ends the YOLO run after the current site. */
   stopYolo(): void;
   /** Ends a YOLO run's wait before its next site now. */
@@ -953,10 +978,10 @@ export interface Api {
   getPlan(): Promise<PlanView>;
   /** Told of a plan the main process learned of without being asked: asked again after a request was refused. */
   onPlan(callback: (view: PlanView) => void): void;
-  /** Whether the Upgrade, Subscribe and Fix payment buttons can do anything yet. */
+  /** Whether the Subscribe, Upgrade, Fix payment and Manage buttons can do anything. */
   getUpgrade(): Promise<UpgradeView>;
-  /** What such a button asks for: opens it in the browser, once subscriptions open. */
-  startUpgrade(action: UpgradeAction): Promise<UpgradeView>;
+  /** What such a button asks for, for `plan` where it buys one: Stripe's page, opened in the browser. */
+  startUpgrade(action: UpgradeAction, plan?: "starter" | "pro"): Promise<UpgradeView>;
   /** Makes an account, `agreed` being the terms checkbox (it must be ticked); Cognito emails its code. */
   signUp(email: string, password: string, agreed: boolean): Promise<AuthView>;
   /** Confirms the new account's email with its code: then it signs in. */

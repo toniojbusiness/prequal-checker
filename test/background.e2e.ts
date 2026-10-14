@@ -9,6 +9,7 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFil
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { keepInBackground, showInBackground } from "../src/main/background";
+import { check, finish } from "./e2eChecks";
 
 const root = path.resolve(__dirname, "..");
 
@@ -33,16 +34,6 @@ const COUNTING = "data:text/html," + encodeURIComponent(`<!doctype html><p>count
 type Counts = { visibility: string; hid: boolean; ticks: number; frames: number };
 const counts = (contents: Electron.WebContents) => contents.executeJavaScript(`({ visibility: document.visibilityState, hid, ticks, frames })`) as Promise<Counts>;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const results: Array<[string, string | null]> = [];
-async function check(name: string, body: () => Promise<void>): Promise<void> {
-  try {
-    await body();
-    results.push([name, null]);
-  } catch (err) {
-    results.push([name, err instanceof Error ? err.stack ?? err.message : String(err)]);
-  }
-}
 
 app.on("window-all-closed", () => {});
 
@@ -86,6 +77,7 @@ app.whenReady().then(async () => {
     }
   });
 
+  // It builds the app and waits on the app it launches: about a minute.
   await check("the real app, launched with a script's flag, never comes in front and still takes its screenshots", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "prequal-background-"));
     try {
@@ -129,8 +121,7 @@ app.whenReady().then(async () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 180_000);
 
-  for (const [name, error] of results) console.log(`${error ? "FAIL" : "PASS"} ${name}${error ? `\n  ${error}` : ""}`);
-  app.exit(results.some(([, e]) => e) ? 1 : 0);
+  finish();
 });

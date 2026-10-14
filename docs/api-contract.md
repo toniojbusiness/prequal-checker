@@ -21,8 +21,9 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `POST /admin/testers` | token, active device, session, owner | built | `admin.ts` | `testerService.ts` |
 | `GET /admin/testers` | token, active device, session, owner | built | `admin.ts` | `testerService.ts` |
 | `DELETE /admin/testers/{userId}` | token, active device, session, owner | built | `admin.ts` | `testerService.ts` |
-| `POST /billing/checkout`, `POST /billing/portal` | token | 8 | `payments.ts` | (Phase 8) |
-| `POST /webhooks/stripe` | Stripe's signature | 8 | `payments.ts` | none: Stripe calls it |
+| `POST /billing/checkout` | token, the terms, not disabled, not never billed | 8, built | `payments.ts` | `upgradeService.ts` |
+| `POST /billing/portal` | token | 8, built | `payments.ts` | `upgradeService.ts` |
+| `POST /webhooks/stripe` | open, Stripe's signature | 8, built | `payments.ts` | none: Stripe calls it |
 
 ## Conventions
 
@@ -59,8 +60,9 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
     with the operator's own AWS credentials, puts an account in the group, and no function may. A
     change to the group reaches a sign-in at its next token, within the hour. Any other account is
     refused `403 owner_required`, after the account, device and session checks.
-- **Account checks**, on every route that does something (all but `/health`, `/me`, `/terms` and
-  the webhook; `checkedAccount` in `backend/src/lib/accountCheck.ts` makes a route one): `403
+- **Account checks**, on every route that does something (all but `/health`, `/me`, `/terms`, the
+  billing routes, which have their own, and the webhook; `checkedAccount` in
+  `backend/src/lib/accountCheck.ts` makes a route one): `403
   terms_required` until the current terms are accepted, `403 account_disabled`,
   `403 account_expired` with the `reason` (`GET /me`'s `account.access.reason`: a trial, paid
   period or tester grant over, unpaid past the grace, no trial to be had), `403 review_required` (unusual use: the
@@ -99,6 +101,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 403 | `email_unverified` | The account's email isn't verified, so no code can be sent to it |
 | 403 | `session_required` | The route needs the session, and this installation doesn't hold it: take it (`POST /sessions/lease`) and ask again |
 | 403 | `owner_required` | An owner route (`/admin/…`), from any account but the owner's |
+| 403 | `billing_exempt` | `POST /billing/checkout` for an account that is never billed: the owner's, or a tester's while its grant runs (`neverBilled`, `backend/src/lib/accountState.ts`) |
 | 404 | `device_not_found` | No such device on the account |
 | 404 | `tester_not_found` | No tester of that user id |
 | 409 | `device_limit_reached` | The plan's devices are all in use; `maxDevices` |
@@ -106,6 +109,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `session_in_use` | Another installation holds the session; `heldBy` (its `label`, `platform`, `since`, `lastSeenAt`) |
 | 409 | `session_taken_over` | Another installation took the session over from this one, with a code emailed to the account; `takenBy` (its `label`, `platform`, and `at`, when) |
 | 409 | `profile_limit_reached` | The plan's people are all claimed; `max` |
+| 409 | `no_billing_account` | `POST /billing/portal` for an account that never subscribed: it has no Stripe customer |
 | 410 | `code_expired` | The code is over 10 minutes old, or there is none: ask again for a new one |
 | 410 | `session_lost` | The lease renewed had run out and another installation took the session; `heldBy` |
 | 429 | `code_attempts_exceeded` | 5 wrong codes: ask again for a new one |
@@ -511,23 +515,85 @@ nothing.
 
 Errors: `404 tester_not_found`, `403 owner_required`, the device and account checks.
 
-### `POST /billing/checkout`, `POST /billing/portal` (Phase 8)
+### `POST /billing/checkout`
 
-Token. A Stripe Checkout page to subscribe (`{ "plan": "pro" }`), or the Customer Portal to change
-the card or plan or cancel: `200 { "url": "https://checkout.stripe.com/…" }`, opened in the
-browser. Never for an account that is never billed, the owner's or a running tester's
-(`neverBilled` in `backend/src/lib/accountState.ts`), which the webhook skips too.
+Token; the current terms accepted (`403 terms_required`), not turned off (`403
+account_disabled`), and not an account that is never billed, the owner's or a running tester's
+(`403 billing_exempt`). Not the other account checks: an account whose trial or subscription is over
+may subscribe, from any of its computers. Where the app's Subscribe and Upgrade buttons lead,
+opened in the browser.
 
-### `POST /webhooks/stripe` (Phase 8)
+```json
+{ "plan": "pro" }
+200 { "url": "https://checkout.stripe.com/c/pay/cs_test_…", "opens": "checkout" }
+200 { "url": "https://billing.stripe.com/p/session/…", "opens": "portal" }
+```
+
+- With no subscription of the account's on in Stripe (asked of Stripe, not the table), a Stripe
+  Checkout page subscribing to the plan's monthly price, found by its lookup key
+  (`oneprofile-starter-monthly`, `oneprofile-pro-monthly`). For the account's own Stripe customer,
+  made at its first checkout with its verified email (for receipts) and its user id, and linked to
+  the account (`providerCustomerId`, found by GSI1); the account's user id as its
+  `client_reference_id`. Any of the customer's checkouts still open are closed first, so only one
+  can be paid.
+- With one on (active, past due or unpaid), never a second: the customer portal, straight to
+  confirming the move to `plan` where it can be made (an active subscription moving up, or down to
+  Starter when the account's computers and people fit Starter's), else its home page.
+- Checkout comes back to `<downloadsUrl>/billing/success.html` or `cancel.html`: pages saying to
+  return to the app. Nothing here changes what the account may do: only the webhook does.
+
+Errors: `400 bad_request` (a plan that isn't `starter` or `pro`), `403 terms_required`, `403
+account_disabled`, `403 billing_exempt`, `403 device_removed`.
+
+### `POST /billing/portal`
+
+Token. Stripe's customer portal for the account's customer, where the app's Manage, Fix payment and
+Resubscribe buttons lead: the card, the invoices, a move between the plans (none down to Starter
+while the account has more computers or people than Starter allows, as the terms say), cancelling
+at the period's end, and renewing a subscription set to end. It comes back to
+`<downloadsUrl>/billing/done.html`. No other check: the terms let anyone cancel, before a new
+version is accepted, with the account turned off, or made a tester (a customer can't lose the way
+to end a subscription it pays). The owner's account, which can't check out, has no customer.
+
+```json
+{}
+200 { "url": "https://billing.stripe.com/p/session/…" }
+```
+
+Errors: `409 no_billing_account`, `403 device_removed`.
+
+### `POST /webhooks/stripe`
 
 Open to the internet, as Stripe calls it, but every request must carry Stripe's
-`Stripe-Signature` over its raw body, checked with the secret `PaymentWebhookSecret`. Events
-already seen answer `200` and change nothing; events older than the subscription's last are
-ignored. It handles `checkout.session.completed`, `customer.subscription.updated`,
-`customer.subscription.deleted` and `invoice.payment_failed`.
+`Stripe-Signature` over its exact body (as API Gateway passes it, base64 or not), made with the
+endpoint's signing secret (the stack's `PaymentWebhookSecret`) within 5 minutes of its time;
+anything else is refused before anything is read. The only writer of an account's subscription.
+
+For each event it acts on, `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+`customer.subscription.created`, `updated` and `deleted`, `invoice.paid` and
+`invoice.payment_failed`, the subscription is read again from Stripe's API, so what is written is
+what Stripe says now, whatever the event said or the order the events came in:
+
+| Stripe's status | The `SUBSCRIPTION` item |
+| --- | --- |
+| `active`, `trialing` | `ACTIVE` until `currentPeriodEnd`; `CANCELLED` with `currentPeriodEnd` its end when it is set to end then (`cancel_at_period_end`, `cancel_at`) |
+| `past_due` | `PAST_DUE`, `pastDueSince` the first failed payment's event (kept while it stays past due): access for 3 days from it |
+| `canceled` | `CANCELLED`, `currentPeriodEnd` when it ended: no access from then |
+| `unpaid`, `paused` | `EXPIRED`: no access |
+| `incomplete` | unchanged (its first payment is on its way): a trial runs on |
+| `incomplete_expired` | `EXPIRED` if it is the item's subscription, else unchanged |
+
+The account is the one the customer is linked to (GSI1), or for a customer linked to none, the
+checkout's `client_reference_id` (or the subscription's metadata), linking it. An event already
+seen (its id kept 30 days) answers `200` and changes nothing; one older than the item's
+`lastEventAt` is only recorded; another subscription than the item's doesn't replace one still on.
+The item and the event's id are written in one transaction, on condition that the item is still
+the one read. Other events answer `200` and are ignored. A tester's subscription (one it had as a
+customer) is written as Stripe says too: its `TESTER` state wins over it while the grant runs, so
+no payment counts against it, and after the grant the subscription stands as it truly is.
 
 ```json
 200 { "received": true }
 ```
 
-Errors: `400 signature_invalid`.
+Errors: `400 signature_invalid`; `500` where Stripe's API couldn't be read, which Stripe retries.

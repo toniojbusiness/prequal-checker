@@ -4,8 +4,8 @@ const NAMES = { starter: "Starter", pro: "Pro" } as const;
 
 /**
  * The plans' prices, as the terms of service give them (legal/terms-of-service.md, section 4): for
- * saying what subscribing costs. Stripe charges what its prices say (Phase 8); a test keeps these
- * the terms'.
+ * saying what subscribing costs. Stripe charges what its prices say (backend/scripts/stripeSetup.ts
+ * makes them); a test keeps these the terms'.
  */
 export const PLAN_PRICES = { starter: "$39.99", pro: "$59.95" } as const;
 
@@ -14,12 +14,25 @@ export const SUPPORT = "message us on Reddit: u/tonioreign";
 
 const SUBSCRIBE = `Starter is ${PLAN_PRICES.starter} a month for 1 computer and 1 person, Pro ${PLAN_PRICES.pro} a month for 2 of each.`;
 
+/** A button of the card's: what it asks for (UpgradeService), and for a purchase, the plan. */
+export interface PlanAction {
+  kind: UpgradeAction;
+  label: string;
+  plan?: "starter" | "pro";
+}
+
+/** Subscribe to either plan (the text says what each costs): Starter beside, Pro the main one. */
+const SUBSCRIBE_ACTIONS: readonly PlanAction[] = [
+  { kind: "subscribe", label: "Get Starter", plan: "starter" },
+  { kind: "subscribe", label: "Get Pro", plan: "pro" },
+];
+
 /**
  * What the Account card says about the account, from the backend's answer (PlanView): a panel
- * with a title, what it means and what to do, a time counted down to, and the one button that
- * helps (Upgrade, Subscribe, Resubscribe, Fix payment); or, for a paid plan in good standing, the
- * owner's account or a tester's, a line ("Pro plan · renews Nov 13", "Owner · unrestricted, never
- * billed", "Pro tester · through Nov 30"). An explanation only: the backend decides what the
+ * with a title, what it means and what to do, a time counted down to, and the buttons that help
+ * (a plan to subscribe to, Resubscribe, Fix payment); or, for a paid plan in good standing (with
+ * Manage), the owner's account or a tester's, a line ("Pro plan · renews Nov 13", "Owner ·
+ * unrestricted, never billed", "Pro tester · through Nov 30"). An explanation only: the backend decides what the
  * account may do, at every request.
  */
 export interface PlanStatus {
@@ -32,7 +45,8 @@ export interface PlanStatus {
   text: string;
   /** When the time shown counts down to, on this computer's clock (countdown()): the trial's end, or the payment's grace. */
   until: number | null;
-  action: { kind: UpgradeAction; label: string } | null;
+  /** Its buttons, the main one last: the last is drawn as the primary one. */
+  actions: readonly PlanAction[];
   /** A line in the folded card, not a panel. */
   line: boolean;
 }
@@ -53,8 +67,7 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
   const name = view.plan ? NAMES[view.plan] : null;
   const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(format.locale, { month: "short", day: "numeric", timeZone: format.timeZone }) : null);
   const at = (iso: string | null) => (iso ? `${day(iso)} at ${new Date(iso).toLocaleTimeString(format.locale, { hour: "numeric", minute: "2-digit", timeZone: format.timeZone })}` : null);
-  const base = { until: null, action: null, line: false } as const;
-  const subscribe = { kind: "subscribe", label: "Subscribe" } as const;
+  const base = { until: null, actions: [], line: false } as const;
   switch (view.state) {
     case "TRIAL": {
       const ends = at(view.trialEnd);
@@ -64,19 +77,19 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
         tone: "info",
         pill: "Trial",
         title: `${name ?? "Free"} trial`,
-        text: `All of ${name ?? "OneProfile"}, free${ends ? ` until ${ends}` : " for now"}. Upgrade to keep using it after that.`,
+        text: `All of ${name ?? "OneProfile"}, free${ends ? ` until ${ends}` : " for now"}. Subscribe to keep using it after that: ${SUBSCRIBE}`,
         until: view.trialEndsAt,
-        action: { kind: "upgrade", label: "Upgrade" },
+        actions: SUBSCRIBE_ACTIONS,
       };
     }
     case "ACTIVE": {
       const renews = day(view.periodEnd);
-      return { ...base, kind: "active", tone: "ok", pill: "Signed in", title: `${name ?? "Your"} plan`, text: renews ? (view.cancelAtPeriodEnd ? `ends ${renews}` : `renews ${renews}`) : "active", line: true };
+      return { ...base, kind: "active", tone: "ok", pill: "Signed in", title: `${name ?? "Your"} plan`, text: renews ? (view.cancelAtPeriodEnd ? `ends ${renews}` : `renews ${renews}`) : "active", line: true, actions: [{ kind: "manage", label: "Manage" }] };
     }
     case "PAST_DUE": {
-      const fix = { kind: "fix-payment", label: "Fix payment" } as const;
+      const fix = [{ kind: "fix-payment", label: "Fix payment" }] as const;
       if (!view.allowed) {
-        return { ...base, kind: "paused", tone: "danger", pill: "Paused", title: `${name ?? "Your plan"} is paused`, text: "Your payment is more than 3 days late, so OneProfile is paused on this account. Update your payment method to turn it back on.", action: fix };
+        return { ...base, kind: "paused", tone: "danger", pill: "Paused", title: `${name ?? "Your plan"} is paused`, text: "Your payment is more than 3 days late, so OneProfile is paused on this account. Update your payment method to turn it back on.", actions: fix };
       }
       const grace = at(view.graceEndsAt);
       const graceEndsAt = view.graceEndsAt ? Date.parse(view.graceEndsAt) : null;
@@ -88,12 +101,12 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
         title: "Payment didn't go through",
         text: `We couldn't take this month's payment for ${name ?? "your plan"}. OneProfile keeps working ${grace ? `until ${grace}` : "for 3 days"} while you update your payment method.`,
         until: graceEndsAt,
-        action: fix,
+        actions: fix,
       };
     }
     case "CANCELLED": {
       const ends = day(view.periodEnd);
-      if (!view.allowed) return ended(base, name, ends, subscribe);
+      if (!view.allowed) return ended(base, name, ends);
       return {
         ...base,
         kind: "cancelled",
@@ -101,16 +114,16 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
         pill: "Cancelled",
         title: "Subscription cancelled",
         text: `${name ?? "Your plan"} stays on ${ends ? `until ${ends}` : "until the end of the month you paid for"}, and you won't be charged again. Resubscribe to keep it after that.`,
-        action: { kind: "resubscribe", label: "Resubscribe" },
+        actions: [{ kind: "resubscribe", label: "Resubscribe" }],
       };
     }
     case "EXPIRED": {
-      const expired = { ...base, tone: "warn", pill: "Expired", action: subscribe } as const;
+      const expired = { ...base, tone: "warn", pill: "Expired", actions: SUBSCRIBE_ACTIONS } as const;
       if (view.reason === "trial_ended") {
         const ended = at(view.trialEnd);
         return { ...expired, kind: "trial-ended", title: "Your free trial has ended", text: `It ended${ended ? ` on ${ended}` : ""}. Subscribe to keep using OneProfile: ${SUBSCRIBE}` };
       }
-      if (view.reason === "subscription_ended") return ended(base, name, day(view.periodEnd), subscribe);
+      if (view.reason === "subscription_ended") return ended(base, name, day(view.periodEnd));
       if (view.reason === "trial_used_on_this_computer") {
         return { ...expired, kind: "trial-used", title: "No free trial on this computer", text: `This computer already had OneProfile's free trial, on another account, and each computer gets one. Subscribe to use OneProfile: ${SUBSCRIBE}` };
       }
@@ -143,8 +156,8 @@ export function lastDay(endsAt: string, now: number = Date.now(), format: DateFo
 }
 
 /** A subscription whose time is over: cancelled, or ended. */
-function ended(base: Pick<PlanStatus, "until" | "action" | "line">, name: string | null, ends: string | null, subscribe: PlanStatus["action"]): PlanStatus {
-  return { ...base, kind: "subscription-ended", tone: "warn", pill: "Expired", title: "Your subscription has ended", text: `${name ?? "Your plan"} ended${ends ? ` on ${ends}` : ""}. Subscribe again to keep using OneProfile: ${SUBSCRIBE}`, action: subscribe };
+function ended(base: Pick<PlanStatus, "until" | "line">, name: string | null, ends: string | null): PlanStatus {
+  return { ...base, kind: "subscription-ended", tone: "warn", pill: "Expired", title: "Your subscription has ended", text: `${name ?? "Your plan"} ended${ends ? ` on ${ends}` : ""}. Subscribe again to keep using OneProfile: ${SUBSCRIBE}`, actions: SUBSCRIBE_ACTIONS };
 }
 
 /** The time left until `until`: "1 day 4 h left", "23 h 12 min left", "12 min 05 s left", "40 s left", or "Ending now" once it is up (until the backend says what it is then). */

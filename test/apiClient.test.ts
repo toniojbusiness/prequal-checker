@@ -311,13 +311,82 @@ test("a refresh asks GET /me once however often it is asked meanwhile, tells its
   assert.equal(told.length, 1);
 });
 
-test("the buttons that subscribe lead to one place, which says subscriptions open soon until Stripe's checkout is in", async () => {
-  const upgrade = new UpgradeService();
+test("in a build with no backend, the billing buttons say subscriptions open soon, and nothing is asked", async () => {
+  const subscription = new SubscriptionService(null, new SignedIn());
+  const upgrade = new UpgradeService({ api: null, signedIn: () => true, openUrl: async () => assert.fail("nothing opens"), subscription });
   assert.deepEqual(upgrade.view(), { open: false, message: "Subscriptions open soon" });
-  for (const action of ["subscribe", "upgrade", "resubscribe", "fix-payment"] as const) assert.deepEqual(await upgrade.start(action), { open: false, message: "Subscriptions open soon" });
+  for (const action of ["subscribe", "upgrade", "resubscribe", "fix-payment", "manage"] as const) assert.deepEqual(await upgrade.start(action), { open: false, message: "Subscriptions open soon" });
   assert.equal(seen.length, 0, "nothing is asked of the backend");
 });
 
+/** GET /me's account in `state`, as the backend answers it. */
+const meIn = (state: string, plan = "pro") => ({ userId: "u", account: { state, plan, access: { allowed: true, reason: state === "TRIAL" ? "trial" : "subscription_active" }, trial: null, subscription: null } });
+/** Answers each request by its path, the same each time it is asked. */
+const byPath = (paths: Record<string, Handler>): Handler => (req, res, body) => (paths[(req.url ?? "").split("?")[0] ?? ""] ?? json(404, { message: "Not Found" }))(req, res, body);
+
+/** An UpgradeService against the test server, signed in, its watch run at once on a short schedule, and the pages it opened. */
+function upgradeService(schedule = [0, 0, 0]) {
+  const api = client({ token: async () => "token" });
+  const subscription = new SubscriptionService(api, new SignedIn());
+  const opened: string[] = [];
+  const told: PlanView[] = [];
+  subscription.onChange((view) => told.push(view));
+  const upgrade = new UpgradeService({ api, signedIn: () => true, openUrl: async (url) => void opened.push(url), subscription, schedule, later: (work) => setImmediate(work) });
+  return { upgrade, opened, told };
+}
+/** Waits until `done` says so, for 3 seconds at most. */
+async function until(done: () => boolean): Promise<void> {
+  for (const started = Date.now(); !done(); await new Promise((resolve) => setTimeout(resolve, 10))) if (Date.now() - started > 3000) assert.fail("it never happened");
+}
+
+test("Subscribe opens Stripe Checkout for the plan in the browser, then asks GET /me again until the plan changes", async () => {
+  let me = meIn("TRIAL");
+  answers = [byPath({ "/billing/checkout": json(200, { url: "https://checkout.stripe.com/c/pay/cs_test_1", opens: "checkout" }), "/me": (req, res, body) => json(200, me)(req, res, body) })];
+  const { upgrade, opened, told } = upgradeService([0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(upgrade.view(), { open: true, message: null });
+  const said = await upgrade.start("subscribe", "starter");
+  assert.deepEqual(said, { open: true, message: "Stripe Checkout opened in your browser. Your plan shows here once your payment goes through." });
+  assert.deepEqual(opened, ["https://checkout.stripe.com/c/pay/cs_test_1"]);
+  const asked = seen.find((request) => request.url === "/billing/checkout");
+  assert.deepEqual([asked?.method, JSON.parse(asked?.body ?? "{}"), asked?.headers.authorization], ["POST", { plan: "starter" }, "Bearer token"]);
+  // The webhook told the backend: the next ask says so, and the watch stops.
+  me = meIn("ACTIVE", "starter");
+  await until(() => told.at(-1)?.state === "ACTIVE");
+  const asks = seen.filter((request) => request.url === "/me").length;
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(seen.filter((request) => request.url === "/me").length, asks, "no more asks once it changed");
+  assert.ok(asks < 7, `${asks} asks of GET /me: the one before, then the watch's, stopped early`);
+});
+
+test("Upgrade asks for Pro; Manage, Fix payment and Resubscribe open the customer portal; an account with a subscription on is sent there by the checkout too", async () => {
+  answers = [byPath({ "/billing/checkout": json(200, { url: "https://billing.stripe.com/p/session/test_1", opens: "portal" }), "/billing/portal": json(200, { url: "https://billing.stripe.com/p/session/test_2" }), "/me": json(200, meIn("ACTIVE")) })];
+  const { upgrade, opened } = upgradeService([]);
+  assert.match((await upgrade.start("upgrade")).message ?? "", /^Stripe's billing page opened in your browser/);
+  assert.deepEqual(JSON.parse(seen.find((request) => request.url === "/billing/checkout")?.body ?? "{}"), { plan: "pro" });
+  for (const action of ["manage", "fix-payment", "resubscribe"] as const) assert.match((await upgrade.start(action)).message ?? "", /^Stripe's billing page opened/);
+  assert.deepEqual(opened, ["https://billing.stripe.com/p/session/test_1", ...Array(3).fill("https://billing.stripe.com/p/session/test_2")]);
+  assert.equal(seen.filter((request) => request.url === "/billing/portal" && request.method === "POST").length, 3);
+});
+
+test("a billing button that couldn't open Stripe's page says why, in words, and opens nothing", async () => {
+  const cases: Array<[Handler, RegExp]> = [
+    [json(409, { error: "no_billing_account" }), /no subscription to manage yet/],
+    [json(403, { error: "terms_required", current: "2026-10" }), /Accept the Terms of Service/],
+    [json(403, { error: "account_disabled" }), /turned off/],
+    [json(403, { error: "billing_exempt" }), /isn't billed/],
+    [json(500, { error: "internal_error" }), /couldn't be opened\. Try again/],
+    [json(200, { url: "http://checkout.example.com/" }), /couldn't be opened/],
+    [json(200, {}), /couldn't be opened/],
+  ];
+  for (const [answer, words] of cases) {
+    answers = [byPath({ "/billing/portal": answer, "/me": json(200, meIn("ACTIVE")) })];
+    const { upgrade, opened } = upgradeService([]);
+    assert.match((await upgrade.start("manage")).message ?? "", words);
+    assert.deepEqual(opened, []);
+  }
+  const signedOut = new UpgradeService({ api: client(), signedIn: () => false, openUrl: async () => assert.fail("nothing opens"), subscription: new SubscriptionService(client(), new SignedIn()) });
+  assert.match((await signedOut.start("subscribe", "pro")).message ?? "", /Sign in/);
+});
 test("each service calls its route of docs/api-contract.md, signed in with the installation's id", async () => {
   const backend = backendWith(configured());
   Object.defineProperty(backend, "auth", { value: new SignedIn() });

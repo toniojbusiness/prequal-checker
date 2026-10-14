@@ -4,6 +4,9 @@
 // - its start URL isn't https, or its host is outside allowedDomains (or allowedDomains is empty),
 // - a file under src/main/sites/ has a console.log or DIAG line left from exploring,
 // - its `emailed` declaration names no sender, or a link domain outside allowedDomains,
+// - a sign-up's file or family file shows something it needs beyond its form (a code box marked
+//   `emailed: true`, a government ID question, a test run that emails) that neither its `emailed`
+//   nor its `asks` says, so the simple sign-ups (src/main/simpleSignups.ts) never take it,
 // - one shared platform (src/main/platforms.ts) holds more than 20% of the sign-ups.
 // It bundles the generated registry and loads it in plain Node, which exits with the message; an
 // equivalent check while Electron's main process loads would leave the app hanging instead.
@@ -13,10 +16,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fail, GENERATED, isMain, loadTs, ROOT, SITES_DIR, writeSites } from "./sites.mjs";
 
-/** The registry's site files with their adapters and families, the app's own URL rule and its platforms. */
+/**
+ * The registry's site files with their adapters and families, the app's own URL rule, its
+ * platforms, and what a sign-up's source shows it needs (src/main/simpleSignups.ts).
+ */
 export function loadSites() {
   return loadTs(
-    `export { siteFamilies, siteFiles } from "./${GENERATED}"; export { isAllowedUrl } from "./src/main/adapters"; export { overCap, PLATFORM_CAP, platformCounts, platformOf } from "./src/main/platforms";`,
+    `export { siteFamilies, siteFiles } from "./${GENERATED}"; export { isAllowedUrl } from "./src/main/adapters"; export { overCap, PLATFORM_CAP, platformCounts, platformOf } from "./src/main/platforms"; export { undeclaredAsks } from "./src/main/simpleSignups";`,
     "check-sites-entry.ts",
   );
 }
@@ -36,6 +42,11 @@ function sourceFiles(dir) {
   );
 }
 
+/** A site file's source and its family file's, where it imports one: what the site's runs do. */
+function sourceOf(file, family) {
+  return [`${SITES_DIR}/${file}`, ...(family ? [`${SITES_DIR}/families/${family}.ts`] : [])].map((f) => readFileSync(path.join(ROOT, f), "utf8")).join("\n");
+}
+
 export async function checkSites() {
   const problems = [];
   let loaded;
@@ -44,7 +55,7 @@ export async function checkSites() {
   } catch (err) {
     fail([`loading the sites failed: ${err?.errors?.map((e) => e.text).join("; ") || err?.message || err}`]);
   }
-  const { siteFiles, isAllowedUrl, overCap } = loaded;
+  const { siteFiles, siteFamilies, isAllowedUrl, overCap, undeclaredAsks } = loaded;
   const byId = new Map();
   for (const [file, adapter] of siteFiles) {
     const where = `${SITES_DIR}/${file}`;
@@ -81,6 +92,7 @@ export async function checkSites() {
         problems.push(`${where}: emailed.link "${emailed.link}" is outside allowedDomains (${allowedDomains.join(", ")})`);
       }
     }
+    if (kind === "signup") problems.push(...undeclaredAsks(adapter, sourceOf(file, siteFamilies[file])).map((p) => `${where}: ${p}`));
   }
   // One platform's limit (Shopify's codes per address) must never again take most of the app.
   for (const message of overCap(signupPlatforms(loaded))) problems.push(`platforms: ${message} (counts: node scripts/platforms.mjs)`);
