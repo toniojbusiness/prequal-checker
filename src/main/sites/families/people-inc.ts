@@ -51,11 +51,12 @@ async function codeStep(ctx: AdapterContext, outcome: FillOutcome): Promise<Fill
  * the page says, opts into People Inc. brands' emails (no box to untick).
  */
 export function peopleIncSignup(id: string, name: string, domain: string, category: Category = "entertainment"): SignupAdapter {
+  const startUrl = `https://www.${domain}/authentication/login?relativeRedirectUrl=%2F`;
   return {
     kind: "signup",
     id,
     name,
-    startUrl: `https://www.${domain}/authentication/login?relativeRedirectUrl=%2F`,
+    startUrl,
     allowedDomains: [domain],
     category,
     // Its code, from the brand's own domain (Food & Wine's came from foodandwine.com).
@@ -73,8 +74,8 @@ export function peopleIncSignup(id: string, name: string, domain: string, catego
       // The realm has the email from a join whose emailed code never went in: its "Log in with
       // Email" step sends a new code, which finishes it.
       ctx.log("The site already has this email from an unfinished join; finishing it from Log in with Email");
-      await clickLink(ctx.cdp, /^log in$/i, 15_000);
-      await clickButton(ctx.cdp, /^log in with email$/i, 30_000);
+      await ctx.cdp.goto(startUrl);
+      await clickButton(ctx.cdp, /^log in with email$/i, 45_000);
       return codeStep(ctx, await fillSteps(ctx, { ...RULES, existingAccount: undefined }));
     },
   };
