@@ -1,4 +1,5 @@
 import type { Category } from "./categories";
+import type { GmailGuideLink } from "./gmailClient";
 
 export const SIDEBAR_WIDTH = 360;
 
@@ -695,6 +696,8 @@ export interface Api {
   cancelGmailConnect(): void;
   /** Revokes the token with Google and forgets it. */
   disconnectGmail(): Promise<GmailStatus>;
+  /** Opens one of the Gmail setup guide's Google pages (GMAIL_GUIDE_LINKS) in the system browser. */
+  openGmailGuideLink(name: GmailGuideLink): void;
   onGmail(callback: (status: GmailStatus) => void): void;
   panel(): Promise<PanelStatus>;
   onPanel(callback: (panel: PanelStatus) => void): void;

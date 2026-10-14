@@ -1900,7 +1900,7 @@ async function snapshotUi(dir: string): Promise<void> {
   // Gmail's card, its states shown as the main process would push them; nothing is saved.
   await ui.executeJavaScript(`document.querySelector(".sidebar").scrollTop = 0; document.querySelector("#gmail-card .gmail-actions button").click()`);
   await shot("7-gmail-setup");
-  await ui.executeJavaScript(`document.querySelector("#gmail-card .gmail-actions .secondary").click()`);
+  await ui.executeJavaScript(`document.querySelector("#gmail-card .guide .gmail-actions .link").click()`);
   const gmail = { clientId: "123456789012-example.apps.googleusercontent.com", connected: false, account: null, connecting: false };
   ui.send("gmail:status", gmail);
   await shot("7a-gmail-not-connected");
@@ -2021,6 +2021,47 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await js(`(() => { document.getElementById("tab-signup").click(); const f = document.getElementById("site-filter"); f.value = ${JSON.stringify(signup.name)}; f.dispatchEvent(new Event("input")); document.getElementById("sites-card").scrollIntoView({ block: "start" }); })()`);
   await both("signup-password");
   await js(`(() => { const f = document.getElementById("site-filter"); f.value = ""; f.dispatchEvent(new Event("input")); })()`);
+  await snapshotGmailGuide(both);
+}
+
+/**
+ * The Gmail setup guide, every step in both themes as a user would go through it, Gmail's states
+ * pushed as the main process would; nothing is saved and no browser opens.
+ */
+async function snapshotGmailGuide(both: (name: string) => Promise<void>): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = (code: string) => ui.executeJavaScript(code);
+  const next = () => js(`document.querySelector("#gmail-card .guide > .gmail-actions .primary").click()`);
+  const none = { clientId: "", connected: false, account: null, connecting: false };
+  ui.send("gmail:status", none);
+  await js(`document.querySelector(".sidebar").scrollTop = 0`);
+  await both("gmail-card-setup");
+  await js(`document.querySelector("#gmail-card .gmail-actions .primary").click()`);
+  const steps = ["welcome", "project", "gmail-api", "consent-screen", "test-users", "scopes", "new-client"];
+  for (const [i, step] of steps.entries()) {
+    await both(`gmail-guide-${i + 1}-${step}`);
+    await next();
+  }
+  await both("gmail-guide-8-client");
+  await js(`(() => { document.querySelector("#gmail-card [name=clientId]").value = "GOCSPX-sample"; document.querySelector("#gmail-card .gmail-form").requestSubmit(); })()`);
+  await both("gmail-guide-8-client-errors");
+  const saved = { ...none, clientId: "123456789012-example.apps.googleusercontent.com" };
+  ui.send("gmail:status", saved);
+  await both("gmail-guide-8-client-saved");
+  await js(`document.querySelector("#gmail-card .gmail-form .gmail-actions .primary").click()`);
+  await both("gmail-guide-9-connect");
+  await js(`document.querySelector("#gmail-card .guide-help").open = true`);
+  await both("gmail-guide-9-connect-help");
+  await js(`document.querySelector("#gmail-card .guide-help").open = false`);
+  ui.send("gmail:status", { ...saved, connecting: true });
+  await both("gmail-guide-9-signing-in");
+  ui.send("gmail:status", { ...saved, connected: true, account: "sam.sample@gmail.com" });
+  await both("gmail-guide-10-done");
+  await next();
+  await both("gmail-card-connected");
+  ui.send("gmail:status", saved);
+  await both("gmail-card-not-connected");
+  ui.send("gmail:status", none);
 }
 
 /**

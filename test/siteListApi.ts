@@ -73,6 +73,7 @@ const api: Api = {
   connectGmail: async () => ({ clientId: "", connected: false, account: null, connecting: false }),
   cancelGmailConnect: none,
   disconnectGmail: async () => ({ clientId: "", connected: false, account: null, connecting: false }),
+  openGmailGuideLink: () => undefined,
   onGmail: on("gmail"),
   panel: async () => ({ siteId: null, open: false }),
   onPanel: on("panel"),

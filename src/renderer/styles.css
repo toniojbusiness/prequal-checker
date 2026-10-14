@@ -776,6 +776,124 @@ fieldset.field legend {
   margin-right: auto;
 }
 
+/* A mistake in the box above it, said as it is found. */
+.field-error {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--danger);
+}
+
+.field input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+/* Gmail setup guide: one step at a time inside the card, its progress over it */
+
+.guide {
+  display: grid;
+  gap: 10px;
+}
+
+.guide-progress {
+  display: grid;
+  gap: 6px;
+}
+
+.guide-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.guide-bar {
+  display: flex;
+  gap: 3px;
+}
+
+.guide-bar span {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--neutral-soft);
+}
+
+.guide-bar span.done {
+  background: var(--accent-bg);
+}
+
+.guide-title {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.guide-title:focus {
+  outline: none;
+}
+
+.guide-intro {
+  color: var(--text);
+}
+
+.guide-open {
+  justify-self: start;
+}
+
+.guide-todo {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.guide-todo li::marker {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.guide-tip {
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.guide-skip .link {
+  font-size: 12px;
+}
+
+.guide-help summary {
+  width: fit-content;
+  color: var(--accent);
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.guide-help summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
+.guide-help dl {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+}
+
+.guide-help dt {
+  font-weight: 600;
+}
+
+.guide-help dt:not(:first-child) {
+  margin-top: 6px;
+}
+
+.guide-help dd {
+  margin: 0;
+  color: var(--muted);
+}
+
 /* Hand-off banner */
 
 .banner {
