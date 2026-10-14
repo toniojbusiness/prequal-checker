@@ -1,11 +1,11 @@
 ---
 title: Privacy Policy
 version: 2026-10
-effective: [EFFECTIVE DATE]
-status: draft
+effective: 2026-10-14
+status: final
 ---
 
-This Privacy Policy explains what information [LEGAL ENTITY NAME] ("OneProfile", "we", "us") collects through the OneProfile desktop app and your OneProfile account (the "Service"), what we do with it, and the choices you have. It is part of our [Terms of Service](terms-of-service.html).
+This Privacy Policy explains what information OneProfile ("OneProfile", "we", "us"), a sole proprietorship based in the United States, collects through the OneProfile desktop app and your OneProfile account (the "Service"), what we do with it, and the choices you have. It is part of our [Terms of Service](terms-of-service.html).
 
 ## In short
 
@@ -110,8 +110,8 @@ Everything between the app and our servers is encrypted in transit (HTTPS), and 
 
 Whatever state you live in, you can:
 
-- **get a copy** of the information we hold about you, or **correct** it, by writing to [CONTACT EMAIL];
-- **delete** your account and the information we hold, by writing to [CONTACT EMAIL] from your account's address (section 9 says what we keep and why). Cancel your subscription first, so you are not charged again;
+- **get a copy** of the information we hold about you, or **correct** it, by messaging us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign);
+- **delete** your account and the information we hold, by messaging us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign) (section 9 says what we keep and why). Cancel your subscription first, so you are not charged again;
 - **delete what's on your computer** by deleting profiles in the app, disconnecting Gmail, or uninstalling the app and deleting its data folder;
 - **remove a computer** from your account in the app.
 
@@ -121,17 +121,17 @@ We answer requests within 45 days. To protect your account, we confirm a request
 
 We honor the rights below for every customer, whether or not a law requires it of a business our size.
 
-**California (CCPA, as amended by the CPRA).** In the last 12 months we have collected these categories of personal information, for the purposes in section 6, from the sources in section 4, and disclosed them to the service providers in section 7: identifiers (email address, account and installation ids, IP address, and the scrambled code of a computer a trial was used on); commercial information (plan, trial and subscription records); internet or network activity (request logs and security signals); approximate geolocation (country); and account log-in details (email and password verifier, a sensitive category we use only to sign you in). We have not sold or shared personal information, including of anyone under 16, and we don't use or disclose sensitive personal information for any purpose other than providing the Service. You have the right to know what we collect, use and disclose; to access, delete and correct it; and not to be discriminated against for using these rights. You can make a request yourself at [CONTACT EMAIL], or through an authorized agent with your signed permission; we will confirm the request with you. Retention periods are in section 9.
+**California (CCPA, as amended by the CPRA).** In the last 12 months we have collected these categories of personal information, for the purposes in section 6, from the sources in section 4, and disclosed them to the service providers in section 7: identifiers (email address, account and installation ids, IP address, and the scrambled code of a computer a trial was used on); commercial information (plan, trial and subscription records); internet or network activity (request logs and security signals); approximate geolocation (country); and account log-in details (email and password verifier, a sensitive category we use only to sign you in). We have not sold or shared personal information, including of anyone under 16, and we don't use or disclose sensitive personal information for any purpose other than providing the Service. You have the right to know what we collect, use and disclose; to access, delete and correct it; and not to be discriminated against for using these rights. You can make a request yourself by messaging us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign), or through an authorized agent with your signed permission; we will confirm the request with you. Retention periods are in section 9.
 
-**Nevada.** We do not sell covered information as Nevada law defines it. You may still ask us not to by writing to [CONTACT EMAIL].
+**Nevada.** We do not sell covered information as Nevada law defines it. You may still ask us not to by messaging us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign).
 
-**Other states.** Residents of states with consumer privacy laws (such as Virginia, Colorado, Connecticut, Utah, Texas and Oregon) have similar rights to access, correct, delete and get a copy of their personal information, and to opt out of its sale, targeted advertising and profiling. We don't sell personal information or use it for targeted advertising or profiling. To make a request, write to [CONTACT EMAIL]. If we decline it, you can appeal by replying to our answer, and if we decline the appeal you can contact your state's attorney general.
+**Other states.** Residents of states with consumer privacy laws (such as Virginia, Colorado, Connecticut, Utah, Texas and Oregon) have similar rights to access, correct, delete and get a copy of their personal information, and to opt out of its sale, targeted advertising and profiling. We don't sell personal information or use it for targeted advertising or profiling. To make a request, message us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign). If we decline it, you can appeal by replying to our answer, and if we decline the appeal you can contact your state's attorney general.
 
 **Global Privacy Control and Do Not Track.** We don't track you across sites or sell your information, so there is nothing for these signals to turn off; we treat them as a request to opt out regardless.
 
 ## 13. Children
 
-The Service is for adults 18 and over in the United States. We don't knowingly collect information from anyone under 18. If you believe a child has created an account, write to [CONTACT EMAIL] and we will delete it.
+The Service is for adults 18 and over in the United States. We don't knowingly collect information from anyone under 18. If you believe a child has created an account, message us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign), and we will delete it.
 
 ## 14. Changes to this policy
 
@@ -139,7 +139,6 @@ When we update this policy, we change its version at the top and tell you by ema
 
 ## 15. Contact
 
-Questions and requests: [CONTACT EMAIL]
+OneProfile
 
-[LEGAL ENTITY NAME]\
-[MAILING ADDRESS]
+Questions and requests: Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign)
