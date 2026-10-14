@@ -128,7 +128,8 @@ wrong, even a misaligned button, is worth a note with a screenshot.
 6. [ ] The card asks to **Add this computer**, and an email with a code comes to the account's
        address (from the environment's sender: "OneProfile (dev)" or "OneProfile (staging)").
        Enter it: the card shows "This computer is on your account" (the owner's has no limit), and
-       the plan line says Owner.
+       the plan line says Owner. The sidebar's **Admin** button opens the Admin view's Testers
+       panel in the stage, and closes it again.
 7. [ ] **Send a new code** within a minute is refused; a wrong code says how many tries are left.
 
 **Gmail codes**
