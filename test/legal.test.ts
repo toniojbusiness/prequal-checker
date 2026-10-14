@@ -1,0 +1,103 @@
+// The terms and privacy pages (scripts/legal.mjs): what they render to, that they load nothing
+// from anywhere, which placeholders are left, and that only final documents may go to prod. Run in
+// plain Node, as npm run legal runs it.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { test } from "node:test";
+
+interface Doc {
+  name: string;
+  meta: { title: string; version: string; effective: string; status: string };
+  html: string;
+  placeholders: string[];
+}
+
+/** `expression` evaluated with legal.mjs's exports in scope, in plain Node. */
+function legal(expression: string): unknown {
+  const script = path.resolve("scripts/legal.mjs");
+  const code = `import(${JSON.stringify(script)}).then((l) => console.log(JSON.stringify((${expression})(l))))`;
+  return JSON.parse(execFileSync(process.execPath, ["-e", code], { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+}
+
+const docs = legal(`(l) => l.renderAll()`) as Doc[];
+const terms = docs.find((d) => d.name === "terms-of-service")!;
+const privacy = docs.find((d) => d.name === "privacy-policy")!;
+
+test("both documents are version 2026-10, the version the sign-up records, and drafts marked as such", () => {
+  assert.deepEqual(docs.map((d) => d.name), ["terms-of-service", "privacy-policy"]);
+  for (const doc of docs) {
+    assert.equal(doc.meta.version, "2026-10");
+    assert.equal(doc.meta.status, "draft");
+    assert.match(doc.html, /Draft for review/);
+    assert.match(doc.html, /<title>[^<]+\(draft\) - OneProfile<\/title>/);
+    assert.match(doc.html, /Version 2026-10\. Effective <mark class="placeholder">\[EFFECTIVE DATE\]<\/mark>/);
+  }
+});
+
+test("the placeholders left are the owner's facts, each highlighted", () => {
+  assert.deepEqual(new Set(terms.placeholders), new Set(["LEGAL ENTITY NAME", "ENTITY TYPE AND STATE OF FORMATION", "CONTACT EMAIL", "MAILING ADDRESS", "GOVERNING LAW STATE", "VENUE COUNTY", "REFUND POLICY CHOICE", "EFFECTIVE DATE"]));
+  assert.deepEqual(new Set(privacy.placeholders), new Set(["LEGAL ENTITY NAME", "CONTACT EMAIL", "MAILING ADDRESS", "EFFECTIVE DATE"]));
+  for (const doc of docs) {
+    const text = doc.html.replace(/<mark class="placeholder">\[[^\]]*\]<\/mark>/g, "");
+    assert.doesNotMatch(text, /\[[A-Z][A-Z ]+[\]:]/, `${doc.name} has a placeholder left unhighlighted`);
+  }
+});
+
+test("a page loads nothing from anywhere: no script, stylesheet, image or font, and its one style pinned by its CSP", () => {
+  for (const doc of docs) {
+    assert.doesNotMatch(doc.html, /<script|<link|<img|<iframe|<object|<embed|@import|url\(|\sstyle=|\son[a-z]+=/i);
+    const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(doc.html)?.[1];
+    assert.ok(csp && csp.startsWith("default-src 'none'; style-src 'sha256-"), doc.name);
+    const style = /<style>([\s\S]*?)<\/style>/.exec(doc.html)?.[1] ?? "";
+    assert.ok(csp.includes(`'sha256-${createHash("sha256").update(style).digest("base64")}'`), `${doc.name}'s CSP doesn't hold its style's hash`);
+    assert.equal(doc.html.match(/<style>/g)?.length, 1);
+  }
+});
+
+test("a page is accessible and fits a phone: English, a viewport, light and dark, one h1, and contents linking to each section", () => {
+  for (const doc of docs) {
+    assert.match(doc.html, /^<!doctype html>\n<html lang="en">/);
+    assert.match(doc.html, /<meta name="viewport" content="width=device-width, initial-scale=1">/);
+    assert.match(doc.html, /<meta name="color-scheme" content="light dark">/);
+    assert.match(doc.html, /prefers-color-scheme: dark/);
+    assert.equal(doc.html.match(/<h1[ >]/g)?.length, 1);
+    const ids = new Set([...doc.html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
+    const anchors = [...doc.html.matchAll(/<a href="#([^"]+)"/g)].map((m) => m[1]);
+    assert.ok(anchors.length >= 10, doc.name);
+    for (const anchor of anchors) assert.ok(ids.has(anchor), `${doc.name} links to #${anchor}, which isn't there`);
+    // Every table scrolls by itself on a narrow screen, reachable by keyboard.
+    assert.equal(doc.html.match(/<table>/g)?.length, doc.html.match(/<div class="table" role="region" aria-label="Table" tabindex="0"><table>/g)?.length);
+  }
+});
+
+test("each links to the other by a relative name, which works at the stable and the versioned paths", () => {
+  assert.match(terms.html, /<a href="privacy-policy.html">Privacy Policy<\/a>/);
+  assert.match(privacy.html, /<a href="terms-of-service.html">Terms of Service<\/a>/);
+});
+
+test("they go up as each version's copy first, then the names the app links to, cached 5 minutes", () => {
+  assert.deepEqual(legal(`(l) => l.uploadKeys("2026-10").map((u) => u.key)`), [
+    "legal/2026-10/terms-of-service.html",
+    "legal/2026-10/privacy-policy.html",
+    "legal/terms-of-service.html",
+    "legal/privacy-policy.html",
+  ]);
+  assert.equal(legal(`(l) => l.CACHE_CONTROL`), "public, max-age=300");
+});
+
+test("prod takes only final documents, and a final document can't hold a placeholder", () => {
+  assert.equal(legal(`(l) => { l.checkPublishable("dev", l.renderAll()); l.checkPublishable("staging", l.renderAll()); return true; }`), true);
+  assert.throws(() => legal(`(l) => l.checkPublishable("prod", l.renderAll())`), /prod takes final documents only/);
+  const final = (body: string) => `---\\ntitle: Terms of Service\\nversion: 2026-10\\neffective: 2026-11-01\\nstatus: final\\n---\\n${body}\\n`;
+  assert.equal(legal(`(l) => l.render("terms-of-service", "${final("Write to us at help@example.com.")}").placeholders.length`), 0);
+  assert.throws(() => legal(`(l) => l.render("terms-of-service", "${final("Write to [CONTACT EMAIL].")}")`), /final but still has placeholders: CONTACT EMAIL/);
+});
+
+test("a document's front matter must give a title, a year-month version, an effective date and a status", () => {
+  assert.throws(() => legal(`(l) => l.parse("no front matter")`), /no front matter/);
+  assert.throws(() => legal(`(l) => l.parse("---\\ntitle: T\\nversion: 2026-10-01\\neffective: x\\nstatus: draft\\n---\\n")`), /year and month/);
+  assert.throws(() => legal(`(l) => l.parse("---\\ntitle: T\\nversion: 2026-10\\neffective: x\\nstatus: published\\n---\\n")`), /draft or final/);
+  assert.throws(() => legal(`(l) => l.parse("---\\ntitle: T\\nversion: 2026-10\\nstatus: draft\\n---\\n")`), /no effective/);
+});

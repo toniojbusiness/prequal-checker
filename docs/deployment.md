@@ -1,8 +1,8 @@
 # Deploying the backend
 
 How to set up a computer to deploy the backend, deploy each environment, check it, roll it back,
-publish a release of the app (section 12), and move deploys to GitHub Actions so no one's laptop
-is needed. What is deployed, and why, is in
+publish a release of the app (section 12) and the terms of service and privacy policy (section 13),
+and move deploys to GitHub Actions so no one's laptop is needed. What is deployed, and why, is in
 [aws-architecture.md](aws-architecture.md).
 
 Everything here is in the repository: the infrastructure (`infra/`, an AWS CDK app), the Lambda
@@ -192,6 +192,7 @@ anew.
 | `infra/` | `npm run app-config -- <env>` | Writes the environment's entry in `config/backend.json` from `cdk-outputs/<env>.json` |
 | root | `npm test` | The app's tests, the API layer's and the updater's included |
 | root | `npm run release` | Builds the installers for `PQ_ENV` and publishes them with the update feeds (section 12) |
+| root | `npm run legal` | Renders the terms of service and privacy policy and publishes them for `PQ_ENV` (section 13) |
 
 A synth needs no AWS credentials: `npm run synth` with no profile synthesizes dev as an
 environment-agnostic template.
@@ -345,6 +346,67 @@ decision), to put beside the download links:
   the Mac's password. It opens normally from then on, and again after each new version is
   dragged in (the same steps once more).
 
+## 13. Publishing the terms of service and privacy policy
+
+The terms of service and privacy policy are written in Markdown, `legal/terms-of-service.md` and
+`legal/privacy-policy.md`, with the pages' styles in `legal/page.css`. `npm run legal`
+(`scripts/legal.mjs`) renders each to a standalone page (its CSS inlined, nothing loaded from
+anywhere, light and dark) and uploads it to the environment's downloads bucket, where CloudFront
+serves it at the address the app's sign-up links to:
+
+- `<DownloadsUrl>/legal/terms-of-service.html`
+- `<DownloadsUrl>/legal/privacy-policy.html`
+
+and each version's copy at `<DownloadsUrl>/legal/<version>/terms-of-service.html` (and
+`privacy-policy.html`), the record of what a version said. There is no website and no domain of
+its own: these are files in the bucket, as the installers are.
+
+```sh
+export AWS_PROFILE=prequal-main
+PQ_ENV=dev npm run legal -- --dry-run   # renders into release/legal/ to look at, touching no AWS
+PQ_ENV=dev npm run legal                # publishes, then checks each page answers through CloudFront
+```
+
+It takes the deployer's credentials (or CI's), as the release does, and asks nothing, so a CI job
+can run it. The pages are cached 5 minutes: a corrected page is out within that.
+
+Each document starts with its front matter:
+
+```
+---
+title: Terms of Service
+version: 2026-10
+effective: [EFFECTIVE DATE]
+status: draft
+---
+```
+
+Both documents share one `version`, a year and month: they are accepted together, and the version
+is what the backend records with each acceptance. A draft may hold placeholders in capitals and
+brackets, `[CONTACT EMAIL]`, which the pages show highlighted under a "Draft for review" note.
+`status: final` refuses any placeholder left, and prod takes final documents only; dev and staging
+take drafts, for review.
+
+**A new version**, which every customer accepts again:
+
+1. Edit both documents, and in both set `version` to the new year and month (say `2027-03`),
+   `effective` to the date it takes effect, and `status: final`. Change the version in
+   `test/legal.test.ts` with them, and run `npm test`.
+2. Publish to staging and read the pages there, then to prod: `PQ_ENV=prod npm run legal`. The
+   earlier version stays at its own address.
+3. Then raise the backend's current terms version to the same value and deploy it (aws-architecture.md,
+   "Phase 3, concretely"). The pages go first, so no one is asked to accept a version they can't
+   read yet.
+4. At their next sign-in, customers see the newer version in `GET /me` and are asked to accept it;
+   until they do, every route that does something answers `403 terms_required`. Each acceptance is
+   recorded with its version and time.
+
+The terms promise notice before a new version takes effect (section 16 of the terms), and 30 days
+before a new price: email customers before step 3.
+
+A correction that changes no one's rights (a typo) can be published under the same version, and
+is out within 5 minutes.
+
 ## Deployed so far
 
 **dev**, on 2026-10-14 (UTC), from a laptop with the `prequal-main` profile (IAM Identity Center,
@@ -385,6 +447,11 @@ published to it (`PQ_ENV=dev npm run release`, then `-- --version 1.0.1`); an in
 Mac showed "A new version is available: OneProfile 1.0.1" with its download, and the Windows
 updater, run on the Mac against the same feed, downloaded the 1.0.1 installer and checked its
 SHA-512.
+
+A later dev deploy that day deleted the downloads bucket and distribution and made them anew, so
+dev's `downloadsUrl` is now `https://ds8hgu56nq2pu.cloudfront.net` (`npm run app-config -- dev`
+from the stack's outputs). It holds no release yet; the draft terms and privacy pages, version
+2026-10, were published to it (`PQ_ENV=dev npm run legal`, section 13).
 
 Staging and prod are not deployed yet. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

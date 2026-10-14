@@ -1,0 +1,144 @@
+---
+title: Privacy Policy
+version: 2026-10
+effective: [EFFECTIVE DATE]
+status: draft
+---
+
+This Privacy Policy explains what information [LEGAL ENTITY NAME] ("OneProfile", "we", "us") collects through the OneProfile desktop app and your OneProfile account (the "Service"), what we do with it, and the choices you have. It is part of our [Terms of Service](terms-of-service.html).
+
+## In short
+
+- **Your profile never reaches us.** Your name, date of birth, Social Security number, address, income, driver's license, the passwords saved for sites, your Gmail connection and your results stay on your computer, encrypted. Our servers never receive them.
+- **Our servers hold your account, not your identity:** your email address, your plan and trial, your computers, and records that keep plans to their limits and accounts secure.
+- **Stripe handles payments.** We never see your card number.
+- **No ads, no trackers, no selling.** We don't sell or share your information for advertising, and the app and these pages contain no analytics or tracking.
+
+## 1. Information that stays on your computer
+
+The app keeps the following on your computer only, encrypted with your operating system's own key (the Keychain on macOS, Data Protection on Windows):
+
+- **Your profiles:** each person's name, date of birth, Social Security number, address, phone, email, income, employment and employer, housing, education, citizenship, driver's license, security question answers and the other details you enter.
+- **Passwords** the app creates for, or you save for, the sites it signs you up to.
+- **Your Gmail connection:** the Google OAuth client you set up, and Google's tokens (section 2).
+- **Your results:** which sites you ran, their outcomes and the accounts made, the health check's findings, and the app's run logs.
+
+We have no route, service or copy that receives any of it, so we can't see, recover, disclose or lose it. Deleting a profile in the app deletes it, and uninstalling the app and deleting its data folder removes the rest.
+
+## 2. Gmail
+
+Connecting Gmail is optional. It lets the app read the codes and links that sites email you when you sign up, so it can finish a sign-up for you.
+
+- **Your own Google client.** You connect Gmail through an OAuth client that you create in your own Google Cloud project. Google grants access to your client, on your computer; no OneProfile server is involved, and we never receive your Google tokens or any email.
+- **Read-only, and narrow.** The app asks for one permission, `gmail.readonly`, which can't send, change or delete mail. During a run, it searches only for messages from the senders the site you are running is known to use, received within the last few minutes, and reads only those, to find the code or link.
+- **Nothing kept.** The code is typed into the site's form and discarded, and a link is opened only on that site's own domain. The app doesn't store, log or display the contents, subjects or codes of your email. The tokens are stored encrypted on your computer.
+- **You can disconnect at any time,** in the app or at <https://myaccount.google.com/connections>.
+
+**Limited Use.** OneProfile's use and transfer of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. Information from Gmail is used only to read the sign-up codes and links you ask the app to complete; it is never transferred to us or anyone else, never used for advertising, never sold, never used to train AI or machine-learning models, and never read by a person.
+
+## 3. Information you send to third-party sites
+
+When you run a site, the app fills in that site's form with the parts of your profile it asks for and submits it from your computer, as you instructed. That information goes directly to the site (a store, card issuer or lender), not through us, and the site's own privacy policy governs what it does with it. Read the policy of each site you use.
+
+## 4. Information our servers hold
+
+To run your account and keep each plan to its limits, our servers (on Amazon Web Services) hold:
+
+| What | Details | Why |
+| --- | --- | --- |
+| Your sign-in | Your email address, a password verifier (not your password itself: the app proves it without sending it), and your authenticator app's secret if you turn on two-step sign-in, held by Amazon Cognito | To let you sign in and to email you |
+| Your account | An account id, when it was made, your plan, your trial's start and end, your subscription's status and period, and Stripe's ids for your customer record and subscription | To give you what your plan includes |
+| Your computers | For each installation of the app: a random id the app makes when installed, its operating system, app version, an optional name you give it, and when it was added, confirmed, last used and removed. And which computer holds your account's one session | To keep plans to their number of computers and sessions, and to let you see and remove them |
+| Profile count | For each person's profile, a fingerprint made on your computer from the person's name, date of birth and Social Security number, scrambled with a random value of your account's (a "salt") in a way that can't be reversed, and scrambled again on our servers with a secret key of ours. It can't be turned back into the person's details, compared across accounts, or used to check whether someone is a customer | To keep plans to their number of people |
+| Terms acceptance | The version of the Terms and this policy you accepted, the time, the installation, and a one-way hash of the network you were on (your IP address's network block, not the address) | As our record that you agreed |
+| Security signals | When your account starts a session or adds a computer: the installation, a one-way hash of your network block, and your country | To detect a shared or misused account |
+| Codes we email you | A one-way hash of each code we send to confirm a new computer, and the attempts made | To confirm the computer is yours |
+| Request logs | For each request the app makes to our servers: the time, what was asked, the result, your IP address, the app's user agent, and your account id. Never your password, tokens or what the request carried | To operate, secure and fix the Service |
+
+We get this information from you (your email address and the names you choose), from the app on your computer (the rest), and from Stripe (your subscription's status).
+
+**Downloads and updates.** The app and its updates are downloaded from our content delivery network (Amazon CloudFront), which receives your IP address and the file requested in order to deliver it. We haven't turned on logs of these downloads. These policy pages are served the same way, and set no cookies.
+
+## 5. Payments
+
+Payments are processed by Stripe, Inc. You enter your card and billing details on Stripe's pages, and Stripe stores them; we never see or store your full card number. Stripe tells us your subscription's status, plan and billing period, and gives us ids for your customer record and subscription. Stripe uses your information as its [privacy policy](https://stripe.com/privacy) describes, including to prevent fraud. Stripe also sends your receipts.
+
+## 6. How we use information
+
+We use the information in section 4 to:
+
+- provide the Service, sign you in, and keep your account, trial and subscription in order;
+- enforce each plan's limits on computers, people and sessions, and the one trial per account and computer;
+- protect accounts and the Service from sharing, fraud and abuse, including by asking for an emailed code or suspending an account for review;
+- email you about your account: confirmation and sign-in codes, security alerts, billing problems, and changes to the Service, its prices, these terms or this policy;
+- operate, troubleshoot and improve the Service, answer your requests, and meet legal obligations.
+
+We don't currently send marketing email; if we start, you will be able to unsubscribe from it at any time. We don't use your information for advertising, and we don't make decisions about you that have legal or similarly significant effects by automated means alone. We don't use the information we hold to train AI models.
+
+## 7. Who we share it with
+
+We don't sell your personal information, and we don't share it for cross-context behavioral advertising. We share it only:
+
+- **with our service providers,** which process it for us under contract: Amazon Web Services (hosting, sign-in, email delivery, storage and logs) and Stripe (payments);
+- **for legal reasons,** when we believe in good faith that the law, a court order or a valid legal process requires it, or that it is needed to protect someone's safety, our rights, or the Service from fraud or abuse;
+- **in a business transfer,** if the Service is sold or merged, to the business that takes it over, which must follow this policy for the information it receives;
+- **with your consent,** or at your direction.
+
+## 8. Where it is stored
+
+Our servers are in the United States (Amazon Web Services' US East region). The Service is for people in the United States.
+
+## 9. How long we keep it
+
+| What | How long |
+| --- | --- |
+| Your account, plan, subscription, computers and profile fingerprints | While your account exists, then deleted within 45 days of your request to close it |
+| Terms acceptances, billing ids, and trial records (which account and computers have had a trial) | Up to 3 years after your account closes, to resolve disputes, keep one trial per computer, and meet legal obligations |
+| Security signals | 30 days |
+| Emailed code hashes | 10 minutes (deleted soon after) |
+| Request logs | About 90 days |
+| Backups | Deleted data can stay in our database's backups for up to 35 days more |
+
+Stripe keeps its own records of your payments as its policy describes.
+
+## 10. Security
+
+Everything between the app and our servers is encrypted in transit (HTTPS), and our database and storage are encrypted at rest. Your password is never sent to us. Each part of our backend has access only to what it needs, and our logs never contain passwords, tokens or request contents. No system is perfectly secure; if a breach affects your information, we will tell you as the law requires. Keep your computer and its operating system account secure: they protect the information that never leaves it.
+
+## 11. Your choices and rights
+
+Whatever state you live in, you can:
+
+- **get a copy** of the information we hold about you, or **correct** it, by writing to [CONTACT EMAIL];
+- **delete** your account and the information we hold, by writing to [CONTACT EMAIL] from your account's address (section 9 says what we keep and why). Cancel your subscription first, so you are not charged again;
+- **delete what's on your computer** by deleting profiles in the app, disconnecting Gmail, or uninstalling the app and deleting its data folder;
+- **remove a computer** from your account in the app.
+
+We answer requests within 45 days. To protect your account, we confirm a request comes from you, usually by email from your account's address. We won't treat you differently for using any of these rights.
+
+## 12. US state privacy rights
+
+We honor the rights below for every customer, whether or not a law requires it of a business our size.
+
+**California (CCPA, as amended by the CPRA).** In the last 12 months we have collected these categories of personal information, for the purposes in section 6, from the sources in section 4, and disclosed them to the service providers in section 7: identifiers (email address, account and installation ids, IP address); commercial information (plan, trial and subscription records); internet or network activity (request logs and security signals); approximate geolocation (country); and account log-in details (email and password verifier, a sensitive category we use only to sign you in). We have not sold or shared personal information, including of anyone under 16, and we don't use or disclose sensitive personal information for any purpose other than providing the Service. You have the right to know what we collect, use and disclose; to access, delete and correct it; and not to be discriminated against for using these rights. You can make a request yourself at [CONTACT EMAIL], or through an authorized agent with your signed permission; we will confirm the request with you. Retention periods are in section 9.
+
+**Nevada.** We do not sell covered information as Nevada law defines it. You may still ask us not to by writing to [CONTACT EMAIL].
+
+**Other states.** Residents of states with consumer privacy laws (such as Virginia, Colorado, Connecticut, Utah, Texas and Oregon) have similar rights to access, correct, delete and get a copy of their personal information, and to opt out of its sale, targeted advertising and profiling. We don't sell personal information or use it for targeted advertising or profiling. To make a request, write to [CONTACT EMAIL]. If we decline it, you can appeal by replying to our answer, and if we decline the appeal you can contact your state's attorney general.
+
+**Global Privacy Control and Do Not Track.** We don't track you across sites or sell your information, so there is nothing for these signals to turn off; we treat them as a request to opt out regardless.
+
+## 13. Children
+
+The Service is for adults 18 and over in the United States. We don't knowingly collect information from anyone under 18. If you believe a child has created an account, write to [CONTACT EMAIL] and we will delete it.
+
+## 14. Changes to this policy
+
+When we update this policy, we change its version at the top and tell you by email or in the app before the change takes effect. If the change is material, the app asks you to accept the new version the next time you sign in.
+
+## 15. Contact
+
+Questions and requests: [CONTACT EMAIL]
+
+[LEGAL ENTITY NAME]\
+[MAILING ADDRESS]
