@@ -17,9 +17,9 @@ const QUESTIONS: SiteQuestion[] = [
  * email, a street address, city, state, country and ZIP, and the password twice (9 or more
  * characters), with contact preference boxes. Its `doWork::WScustomer::insert` button ("Continue",
  * or "Proceed to Checkout" or "Continue to Checkout" at some venues) saves the account, with an
- * empty cart, so nothing is bought.
+ * empty cart, so nothing is bought. `questions` are a venue's own, checked before these.
  */
-export function audienceviewSignup(id: string, name: string, host: string, domain: string, submit = /^continue$/i): SignupAdapter {
+export function audienceviewSignup(id: string, name: string, host: string, domain: string, submit = /^continue$/i, questions: SiteQuestion[] = []): SignupAdapter {
   return {
     kind: "signup",
     id,
@@ -30,7 +30,7 @@ export function audienceviewSignup(id: string, name: string, host: string, domai
     async fill(ctx) {
       await waitForBox(ctx, /e-?mail/i);
       // One page, so there is never a button to advance with.
-      return fillSteps(ctx, { next: /(?!)/, submit, signUp: true, maxSteps: 2, questions: QUESTIONS });
+      return fillSteps(ctx, { next: /(?!)/, submit, signUp: true, maxSteps: 2, questions: [...questions, ...QUESTIONS] });
     },
   };
 }
