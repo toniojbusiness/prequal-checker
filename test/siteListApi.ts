@@ -107,6 +107,7 @@ const api: Api = {
   downloadUpdate: () => updateActions.push("download"),
   // No backend, so no account: the Account card stays hidden.
   getAuth: async () => noAccount,
+  getPlan: async () => ({ state: "unknown", plan: null, allowed: false, reason: null, trialEndsAt: null, periodEnd: null }),
   signUp: noBackend,
   confirmSignUp: noBackend,
   resendCode: noBackend,
@@ -120,6 +121,7 @@ const api: Api = {
   cancelAuth: async () => noAccount,
   openAccountDocument: none,
   onAuth: on("auth"),
+  onPlan: on("plan"),
 };
 
 contextBridge.exposeInMainWorld("api", api);

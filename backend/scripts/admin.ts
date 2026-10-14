@@ -1,0 +1,55 @@
+import { AdminGetUserCommand, CognitoIdentityProviderClient, UserNotFoundException } from "@aws-sdk/client-cognito-identity-provider";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { adminCommand, ENVIRONMENTS, type EnvironmentName, USAGE, UsageError } from "./adminCommands.ts";
+
+/**
+ * The administrator's script (docs/deployment.md, "Administering accounts"): disables and enables
+ * accounts, grants entitlement overrides, changes a plan's limits, and for tests sets an account's
+ * subscription. It runs with the operator's own AWS credentials (AWS_PROFILE), against the
+ * environment `--env` names: its table (prequal-checker-<env>) and user pool (config/backend.json).
+ *
+ *   AWS_PROFILE=prequal-main npm run admin -- --env dev show sam@example.com
+ */
+
+const argv = process.argv.slice(2);
+try {
+  // Only --env here, as a value (undeclared, it would be a flag): adminCommand checks the rest.
+  const env = parseArgs({ args: argv, allowPositionals: true, strict: false, options: { env: { type: "string" } } }).values.env;
+  if (!(ENVIRONMENTS as readonly unknown[]).includes(env)) throw new UsageError(`--env takes one of ${ENVIRONMENTS.join(", ")}`);
+  const backends = JSON.parse(readFileSync(path.resolve(import.meta.dirname, "../../config/backend.json"), "utf8")) as Record<string, { region: string; userPoolId: string } | null>;
+  const backend = backends[env as EnvironmentName];
+  if (!backend) throw new UsageError(`${String(env)} isn't deployed (config/backend.json has no entry for it)`);
+  const cognito = new CognitoIdentityProviderClient({ region: backend.region });
+  const sts = new STSClient({ region: backend.region });
+  let operator: Promise<string> | undefined;
+  const output = await adminCommand(argv, {
+    env: env as EnvironmentName,
+    tableName: `prequal-checker-${String(env)}`,
+    table: DynamoDBDocumentClient.from(new DynamoDBClient({ region: backend.region }), { marshallOptions: { removeUndefinedValues: true } }),
+    async findUser(emailOrId) {
+      try {
+        // A user's name is its id (sub); its email is an alias, which AdminGetUser takes too.
+        const found = await cognito.send(new AdminGetUserCommand({ UserPoolId: backend.userPoolId, Username: emailOrId }));
+        const email = found.UserAttributes?.find((attribute) => attribute.Name === "email")?.Value ?? null;
+        const sub = found.UserAttributes?.find((attribute) => attribute.Name === "sub")?.Value ?? found.Username;
+        if (!sub) throw new Error(`The user pool answered no id for ${emailOrId}`);
+        return { userId: sub, email };
+      } catch (err) {
+        if (err instanceof UserNotFoundException) throw new UsageError(`No account ${emailOrId} in ${String(env)}'s user pool`);
+        throw err;
+      }
+    },
+    operator: () => (operator ??= sts.send(new GetCallerIdentityCommand({})).then(({ Arn }) => Arn ?? "unknown")),
+    now: () => new Date(),
+  });
+  console.log(output);
+} catch (err) {
+  if (!(err instanceof UsageError)) throw err;
+  console.error(`${err.message}\n\n${USAGE}`);
+  process.exitCode = 2;
+}

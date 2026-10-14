@@ -12,7 +12,7 @@ import { ApiClient, ApiError } from "../src/main/api/apiClient";
 import { AuthService } from "../src/main/api/authService";
 import { Backend } from "../src/main/api/backend";
 import type { BackendConfig } from "../src/main/api/config";
-import { SubscriptionService } from "../src/main/api/subscriptionService";
+import { SubscriptionService, UNKNOWN_PLAN } from "../src/main/api/subscriptionService";
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: string) => void;
 
@@ -202,11 +202,14 @@ const configured = (port = base): BackendConfig => ({ state: "configured", envir
 /** Stands in for the OS key: what it "encrypts" is only marked as such. */
 const vault = { encrypt: (text: string) => Buffer.from(`sealed:${text}`), decrypt: (data: Buffer) => data.toString().replace(/^sealed:/, "") };
 
+/** A machine key, as machineKey.ts makes them: the tests never read the computer's own. */
+const MACHINE_KEY = "q5Yc0b5a4f7e3c1d4e2f9a8b7c6d5e4f3a2bQ5yC0b5";
+
 /** A Backend whose installation id and sign-in go to a temp folder. */
 function backendWith(config: BackendConfig, fetch?: typeof globalThis.fetch): Backend {
   const userData = mkdtempSync(path.join(tmpdir(), "pq-backend-"));
   after(() => rmSync(userData, { recursive: true, force: true }));
-  return new Backend({ userData, vault, appVersion: "1.0.0", config, ...(fetch ? { fetch } : {}) });
+  return new Backend({ userData, vault, appVersion: "1.0.0", config, machineKey: async () => MACHINE_KEY, ...(fetch ? { fetch } : {}) });
 }
 
 /** An AuthService that says someone is signed in, with "token" for an access token. */
@@ -227,7 +230,7 @@ test("with no backend configured, its status says so and nothing is sent anywher
   const backend = backendWith({ state: "unconfigured", environment: "dev", reason: "no dev backend is deployed yet (config/backend.json)" }, nowhere);
   assert.equal(backend.api, null);
   assert.deepEqual(await backend.status.check(), { environment: "dev", state: "unconfigured", detail: "no dev backend is deployed yet (config/backend.json)" });
-  assert.deepEqual(await backend.subscription.current(), { status: "unknown" });
+  assert.deepEqual(await backend.subscription.current(), UNKNOWN_PLAN);
 });
 
 test("the backend's status: online with its version, a mismatch when it answers as another environment, offline when it doesn't answer", async () => {
@@ -246,22 +249,29 @@ test("the backend's status: online with its version, a mismatch when it answers 
 });
 
 test("the subscription is unknown while no one is signed in, and asks for nothing", async () => {
-  answers = [json(200, { userId: "u", account: { status: "ACTIVE", plan: "pro" } })];
-  assert.deepEqual(await backendWith(configured()).subscription.current(), { status: "unknown" });
+  answers = [json(200, { userId: "u", account: { state: "ACTIVE", plan: "pro", access: { allowed: true, reason: "subscription_active" } } })];
+  assert.deepEqual(await backendWith(configured()).subscription.current(), UNKNOWN_PLAN);
   assert.equal(seen.length, 0);
 });
 
-test("signed in, the subscription is GET /me's account state, or unknown where it gives none", async () => {
+test("signed in, the subscription is GET /me's account: its state, plan, access and when its trial or paid period ends", async () => {
   const auth = new SignedIn();
-  const subscription = new SubscriptionService(client({ token: () => auth.accessToken() }), auth);
-  answers = [json(200, { userId: "u", account: { status: "PAST_DUE", plan: "starter" } })];
-  assert.deepEqual(await subscription.current(), { status: "PAST_DUE", plan: "starter" });
+  const subscription = new SubscriptionService(client({ token: () => auth.accessToken() }), auth, () => 1_791_892_800_000);
+  const trial = { plan: "pro", startedAt: "2026-10-14T00:00:00Z", endsAt: "2026-10-15T00:00:00Z", remainingSeconds: 82_800 };
+  answers = [json(200, { userId: "u", account: { state: "TRIAL", plan: "pro", access: { allowed: true, reason: "trial" }, trial, subscription: null }, entitlements: { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 } })];
+  // The trial's end on this computer's clock: the answer's time and the seconds left, whatever the backend's clock says it is.
+  assert.deepEqual(await subscription.current(), { state: "TRIAL", plan: "pro", allowed: true, reason: "trial", trialEndsAt: 1_791_892_800_000 + 82_800_000, periodEnd: null });
   assert.equal(seen[0]?.url, "/me");
   assert.equal(seen[0]?.headers.authorization, "Bearer token");
+  const cancelled = { status: "CANCELLED", plan: "starter", currentPeriodEnd: "2026-11-13T00:00:00Z", cancelAtPeriodEnd: true, graceEndsAt: null };
+  answers = [json(200, { userId: "u", account: { state: "CANCELLED", plan: "starter", access: { allowed: true, reason: "cancelled_until_period_end" }, trial: null, subscription: cancelled } })];
+  assert.deepEqual(await subscription.current(), { state: "CANCELLED", plan: "starter", allowed: true, reason: "cancelled_until_period_end", trialEndsAt: null, periodEnd: "2026-11-13T00:00:00Z" });
+  answers = [json(200, { userId: "u", account: { state: "EXPIRED", plan: "enterprise", access: { allowed: "yes", reason: 7 }, trial: { remainingSeconds: -5 } } })];
+  assert.deepEqual(await subscription.current(), { state: "EXPIRED", plan: null, allowed: false, reason: null, trialEndsAt: null, periodEnd: null }, "nothing it doesn't understand");
   answers = [json(200, { userId: "u" })];
-  assert.deepEqual(await subscription.current(), { status: "unknown" });
-  answers = [json(200, { userId: "u", account: { status: "PAID" } })];
-  assert.deepEqual(await subscription.current(), { status: "unknown" });
+  assert.deepEqual(await subscription.current(), UNKNOWN_PLAN);
+  answers = [json(200, { userId: "u", account: { state: "PAID" } })];
+  assert.deepEqual(await subscription.current(), UNKNOWN_PLAN);
 });
 
 test("each service calls its route of docs/api-contract.md, signed in with the installation's id", async () => {
@@ -293,13 +303,23 @@ test("each service calls its route of docs/api-contract.md, signed in with the i
   for (const request of seen) {
     assert.equal(request.headers.authorization, "Bearer token");
     assert.equal(request.headers["x-installation-id"], id);
+    assert.equal(request.headers["x-machine-key"], MACHINE_KEY);
   }
 });
 
-test("signed out, no request names the installation", async () => {
+test("signed out, no request names the installation or the computer", async () => {
   answers = [json(200, { status: "ok", environment: "dev", version: "0.1.0" })];
   await backendWith(configured()).status.check();
   assert.equal(seen[0]?.headers["x-installation-id"], undefined);
+  assert.equal(seen[0]?.headers["x-machine-key"], undefined);
+});
+
+test("a computer whose machine id can't be read sends no machine key, and its requests go on", async () => {
+  answers = [json(200, { userId: "u" })];
+  const auth = new SignedIn();
+  await client({ token: () => auth.accessToken(), machineKey: async () => null }).get("/me");
+  assert.equal(seen[0]?.headers["x-machine-key"], undefined);
+  assert.equal(seen[0]?.headers.authorization, "Bearer token");
 });
 
 test("without a backend, a service that needs one says so", async () => {

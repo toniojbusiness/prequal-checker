@@ -669,6 +669,24 @@ export type AuthStep =
   /** The code emailed for choosing a new password. */
   | { kind: "reset-password"; email: string; sentTo: string | null };
 
+/**
+ * The signed-in account's plan and state as GET /me said them (src/main/api/subscriptionService.ts),
+ * for the Account card's line: a display of the backend's decision, which the app doesn't act on.
+ * `state` is "unknown" while no one is signed in or the backend didn't say.
+ */
+export interface PlanView {
+  state: "TRIAL" | "ACTIVE" | "PAST_DUE" | "CANCELLED" | "EXPIRED" | "DISABLED" | "unknown";
+  plan: "starter" | "pro" | null;
+  /** Whether the backend lets the account use the app. */
+  allowed: boolean;
+  /** Why (docs/api-contract.md, GET /me's `account.access.reason`). */
+  reason: string | null;
+  /** When the trial ends, on this computer's clock: the time of the answer and the seconds it said were left. */
+  trialEndsAt: number | null;
+  /** When a cancelled subscription's paid period ends. */
+  periodEnd: string | null;
+}
+
 /** The documents the sign-up's checkbox agrees to, opened in the browser (config/terms.json). */
 export type AccountDocument = "terms" | "privacy";
 
@@ -779,6 +797,10 @@ export interface Api {
   downloadUpdate(): void;
   /** The OneProfile account; signed in, whether the terms are accepted is asked of the backend once. */
   getAuth(): Promise<AuthView>;
+  /** The signed-in account's plan and state, asked of the backend now ("unknown" signed out or offline). */
+  getPlan(): Promise<PlanView>;
+  /** Told of a plan the main process learned of without being asked. */
+  onPlan(callback: (view: PlanView) => void): void;
   /** Makes an account, `agreed` being the terms checkbox (it must be ticked); Cognito emails its code. */
   signUp(email: string, password: string, agreed: boolean): Promise<AuthView>;
   /** Confirms the new account's email with its code: then it signs in. */

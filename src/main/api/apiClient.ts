@@ -35,6 +35,8 @@ export interface ApiClientOptions {
   token?: () => Promise<string | null>;
   /** This installation's id, sent as `X-Installation-Id` with every signed-in request (docs/api-contract.md). */
   installationId?: () => string;
+  /** This computer's machine key (machineKey.ts), sent as `X-Machine-Key` with every signed-in request; null where it can't be read. */
+  machineKey?: () => Promise<string | null>;
   /** How long a request may take, ms (10 s by default). */
   timeoutMs?: number;
   /** How many times a GET is tried again (2 by default). Nothing else is: a POST or DELETE may have done its work. */
@@ -109,6 +111,8 @@ export class ApiClient {
       headers.authorization = `Bearer ${token}`;
       const installation = this.options.installationId?.();
       if (installation) headers["x-installation-id"] = installation;
+      const machine = await this.options.machineKey?.();
+      if (machine) headers["x-machine-key"] = machine;
     }
     if (body !== undefined) headers["content-type"] = "application/json";
 

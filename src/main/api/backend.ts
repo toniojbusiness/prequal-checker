@@ -4,6 +4,7 @@ import { ApiClient } from "./apiClient";
 import { AuthService } from "./authService";
 import { type BackendConfig, builtBackend } from "./config";
 import { DeviceService } from "./deviceService";
+import { machineKeyReader } from "./machineKey";
 import { ProfileService } from "./profileService";
 import { SessionService } from "./sessionService";
 import { SitesService } from "./sitesService";
@@ -19,6 +20,8 @@ export interface BackendOptions {
   appVersion: string;
   /** The backend to use: the one the build was made for, by default. */
   config?: BackendConfig;
+  /** This computer's machine key: the operating system's machine id's (machineKey.ts), by default. */
+  machineKey?: () => Promise<string | null>;
   fetch?: typeof fetch;
 }
 
@@ -51,6 +54,7 @@ export class Backend {
             baseUrl: this.config.apiUrl,
             token: () => this.auth.accessToken(),
             installationId: () => this.device.installationId(),
+            machineKey: options.machineKey ?? machineKeyReader(),
             userAgent,
             ...(options.fetch ? { fetch: options.fetch } : {}),
           })

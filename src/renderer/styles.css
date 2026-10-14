@@ -768,6 +768,15 @@ fieldset.field legend {
   font-weight: 600;
 }
 
+/* The plan and its state: "Pro trial - 23 h left"; in the warning colour once it may not be used. */
+.account-plan {
+  font-size: 13px;
+}
+
+.account-plan.refused {
+  color: var(--warn-text);
+}
+
 .account-line {
   font-size: 12px;
   color: var(--muted);

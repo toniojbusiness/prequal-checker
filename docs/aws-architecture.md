@@ -5,10 +5,11 @@ encrypted there. AWS decides who may use it: sign-in, trials, subscriptions and 
 page describes what runs in AWS, why, what it costs, and the plan from here. How to deploy it is
 in [deployment.md](deployment.md).
 
-Phases 1 to 3 are in place: the infrastructure (`infra/`), the backend (`backend/`) with
-`GET /health`, `GET /me` and `POST /terms`, the app's API layer (`src/main/api/`), and signing in
-to the OneProfile account from the app's Account card; so are Phase 7's installers and updates.
-Nothing in the app is gated yet, and it works as before with no backend configured or reachable.
+Phases 1 to 4 are in place: the infrastructure (`infra/`), the backend (`backend/`) with
+`GET /health`, `GET /me` and `POST /terms`, the app's API layer (`src/main/api/`), signing in
+to the OneProfile account from the app's Account card, and each account's state, trial and plan,
+worked out by the backend; so are Phase 7's installers and updates. Nothing in the app is gated
+yet, and it works as before with no backend configured or reachable.
 
 ## Overview
 
@@ -22,7 +23,7 @@ Customer's computer                         AWS account (one stack per environme
 |    ApiClient, AuthService,    |           |        v                           Cognito user pool
 |    DeviceService, ... (one    |           |  Lambda functions (Node.js 24, arm64)            |
 |    service a feature)         |           |        |-----> DynamoDB table (accounts)         |
-|                               |           |        |-----> Secrets Manager (later readers)   |
+|                               |           |        |-----> Secrets Manager (fingerprint key)  |
 |  profile, SSN, license,       |           |        v                                         |
 |  Gmail tokens, site results:  |           |  CloudWatch Logs, 5xx alarm -> SNS email         |
 |  never leave the computer     |           +--------------------------------------------------+
@@ -86,13 +87,14 @@ pool and the table.
 | API Gateway HTTP API | `prequal-checker-<env>` | The app's API, `$default` stage, auto-deployed |
 | JWT authorizer | `CognitoJwt` | Checks Cognito tokens (issuer, signature, expiry, app client) on every route but `/health` |
 | Lambda function | `prequal-checker-<env>-health` | `GET /health`: `{"status":"ok","environment":...,"version":...}` |
-| Lambda function | `prequal-checker-<env>-me` | `GET /me`: the signed-in caller's user id and terms |
+| Lambda function | `prequal-checker-<env>-me` | `GET /me`: the signed-in caller, their terms, and their account's state, trial, plan and entitlements; starts the trial |
 | Lambda function | `prequal-checker-<env>-terms` | `POST /terms`: records an acceptance of the terms |
-| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls on the table: `me` `GetItem`; `terms` `GetItem`, `PutItem`, `UpdateItem` |
+| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls on the table: `me` `Query`, `GetItem`, `PutItem`, and read the fingerprint secret; `terms` `GetItem`, `PutItem`, `UpdateItem` |
 | Cognito user pool | `prequal-checker-<env>` | Customers' accounts: self sign-up, email sign-in, verified email, 12-character passwords with all four character kinds, optional TOTP MFA, every device remembered (device tracking), Essentials plan; its emails from Cognito, or SES per environment |
 | Cognito app client | `prequal-checker-<env>-desktop` | The desktop app: public (no secret), SRP sign-in, refresh tokens 30 days, access and ID tokens 1 hour, 10 minutes for a sign-in's steps, token revocation, no user-existence errors, OAuth off |
 | DynamoDB table | `prequal-checker-<env>` | Accounts, trials, subscriptions, devices (below) |
-| Secrets Manager secret | generated | Stripe's webhook signing secret: a random placeholder until Phase 8; no function reads it yet |
+| Secrets Manager secret | generated (`FingerprintSecret`) | The key of the backend's HMACs of what the app fingerprints: a computer's machine key for its one trial (Phase 4), later a profile's (Phase 6). Random, made by Secrets Manager; only `me` reads it. Kept as the table is, as a new one would make every key in the table mean nothing |
+| Secrets Manager secret | generated (`PaymentWebhookSecret`) | Stripe's webhook signing secret: a random placeholder until Phase 8; no function reads it yet |
 | CloudWatch log groups | `/aws/lambda/prequal-checker-<env>-<function>`, `/aws/apigateway/prequal-checker-<env>` | Function logs (JSON) and API access logs |
 | CloudWatch alarm | `prequal-checker-<env>-api-5xx` | 5 or more server errors in 5 minutes (staging, prod) |
 | SNS topic | `prequal-checker-<env>-alarms` | Where the alarm goes; an email subscription with `PQ_ALARM_EMAIL` (staging, prod) |
@@ -106,15 +108,15 @@ There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the ho
 
 | Environment | Stack | Deployed | State |
 | --- | --- | --- | --- |
-| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), Phase 3 | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; `GET /me` and `POST /terms` without a token answer 401; the app signs up, in and out against it |
+| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), Phase 4 | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; `GET /me` and `POST /terms` without a token answer 401; the app signs up, in and out against it, and shows the account's trial and plan |
 | staging | `PrequalChecker-staging` | not yet | |
 | prod | `PrequalChecker-prod` | not yet | |
 
 Dev's resources: the API `prequal-checker-dev`, the functions `prequal-checker-dev-health`,
 `prequal-checker-dev-me` and `prequal-checker-dev-terms` with their log groups, the user pool `prequal-checker-dev` and its app
 client `prequal-checker-dev-desktop`, the table `prequal-checker-dev`, the access log group
-`/aws/apigateway/prequal-checker-dev`, and the webhook secret (its name is generated:
-`PaymentWebhookSecret...`, tagged `environment=dev`), and since 2026-10-14 the downloads bucket
+`/aws/apigateway/prequal-checker-dev`, the webhook and fingerprint secrets (their names are
+generated: `PaymentWebhookSecret...` and `FingerprintSecret...`, tagged `environment=dev`), and since 2026-10-14 the downloads bucket
 (`prequalchecker-dev-downloadsbucket-...`) and its CloudFront distribution, made anew later that
 day as `https://ds8hgu56nq2pu.cloudfront.net` (the first, which test releases 1.0.0 and 1.0.1 were
 published to, is gone), which serves the terms and privacy pages and no release yet. Its
@@ -159,10 +161,10 @@ stack's one line that adds it (`infra/lib/backendStack.ts`):
 
 | File | Construct | What it holds |
 | --- | --- | --- |
-| `data.ts` | `Data` | The table |
+| `data.ts` | `Data` | The table, and the fingerprint secret its keys are made with |
 | `auth.ts` | `Auth` | The user pool and the desktop app's client |
 | `api.ts` | `Api` | The HTTP API, its stage, access logs, alarm, the Cognito authorizer, and `GET /health`; `route()` adds a feature's route |
-| `account.ts` | `Account` | `GET /me` and `POST /terms` |
+| `account.ts` | `Account` | `GET /me` (the account's state, the trial) and `POST /terms` |
 | `devices.ts` | `Devices` | Devices and the session lease (Phase 5): nothing yet |
 | `sites.ts` | `Sites` | The site catalog and profile claims (Phase 6): nothing yet |
 | `distribution.ts` | `Distribution` | Installers and updates (Phase 7): the downloads bucket and its CloudFront distribution |
@@ -178,7 +180,7 @@ props.api.route("POST", "/devices/register", register.function);
 ```
 
 The table's, user pool's, app client's, secret's and downloads bucket's CloudFormation logical
-ids are fixed (`Table`, `UserPool`, `DesktopClient`, `PaymentWebhookSecret`, `DownloadsBucket`),
+ids are fixed (`Table`, `FingerprintSecret`, `UserPool`, `DesktopClient`, `PaymentWebhookSecret`, `DownloadsBucket`),
 whichever construct they sit in: a changed logical id would make CloudFormation create new, empty
 ones. A test holds them.
 
@@ -190,12 +192,13 @@ question is about one account, and a single query on the account's partition ans
 
 | Entity | PK | SK | GSI1PK | GSI1SK | Attributes |
 | --- | --- | --- | --- | --- | --- |
-| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `plan`, `activeDevices` and `activeProfiles` (counters), `recentSwaps` (the last 30 days' device removals' times), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `disabledAt`, `disabledReason`, `providerCustomerId`, `version` |
+| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` and `activeProfiles` (counters), `recentSwaps` (the last 30 days' device removals' times), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `version`. The plan isn't kept here: it is the subscription's, or the trial's |
 | Terms acceptance | `USER#<sub>` | `TERMS#<version>` | | | `acceptedAt`, `installationId`, `network`: one an accepted version, kept as the record |
-| Trial | `USER#<sub>` | `TRIAL` | | | `plan`, `startedAt`, `endsAt`, `installationId` it started on |
-| Subscription | `USER#<sub>` | `SUBSCRIPTION` | | | `provider` (stripe), `providerSubscriptionId`, `status`, `plan`, `currentPeriodEnd`, `cancelAtPeriodEnd`, `lastEventAt` |
-| Plan entitlements | `PLAN#<plan>` | `ENTITLEMENTS` | | | `maxDevices`, `maxProfiles`, `swapsPer30Days`, `trialDays`, `features` (Starter: 1, 1, 2; Pro: 2, 2, 2) |
-| Account entitlements | `USER#<sub>` | `ENTITLEMENTS` | | | Overrides of the plan's: any of the above, `grantedBy`, `reason` |
+| Trial | `USER#<sub>` | `TRIAL` | | | `plan` (`pro`), `startedAt`, `endsAt` (the server's times), `installationId` it started on, `computer`: the key of the computer's `TRIALCOMPUTER#` claim |
+| Trial computer | `TRIALCOMPUTER#<key>` | `CLAIM` | | | `userId` (the account whose trial it was), `claimedAt`. `<key>` is the backend's HMAC-SHA256 of the app's machine key with the fingerprint secret, base64url: never the machine id, nor the app's key of it. Kept after an account goes (the privacy policy's trial records) |
+| Subscription | `USER#<sub>` | `SUBSCRIPTION` | | | `provider` (stripe; `admin` for a test's), `providerSubscriptionId`, `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`), `plan`, `currentPeriodEnd`, `cancelAtPeriodEnd`, `pastDueSince` (the first failed payment, which the grace runs from), `lastEventAt` |
+| Plan entitlements | `PLAN#<plan>` | `ENTITLEMENTS` | | | `maxDevices`, `maxProfiles`, `swapsPer30Days`, `trialHours` (Starter: 1, 1, 2, 24; Pro: 2, 2, 2, 24), seeded from `backend/src/lib/plans.ts` the first time a plan is asked for; `updatedBy`, `updatedAt` once changed |
+| Account entitlements | `USER#<sub>` | `ENTITLEMENTS` | | | Overrides of the plan's: any of the above, `grantedBy`, `grantedAt`, `reason` |
 | Device | `USER#<sub>` | `DEVICE#<installationId>` | `INSTALLATION#<installationId>` | `USER#<sub>` | `status` (`PENDING`, `ACTIVE`, `REMOVED`), `platform`, `appVersion`, `label`, `registeredAt`, `verifiedAt`, `lastSeenAt`, `removedAt`, `cognitoDeviceKey` |
 | Device code | `USER#<sub>` | `VERIFY#<installationId>` | | | The emailed code's hash, `attempts`, `expiresAt` (10 minutes) |
 | Device swaps | (no item of their own) | | | | The account's `recentSwaps` holds the limit; each removed `DEVICE#` item, `REMOVED` with its `removedAt`, is the history |
@@ -210,12 +213,15 @@ set `GSI1PK` (devices and accounts with a customer): a sparse index.
 Access patterns:
 
 1. **Everything about an account, to authorize a request** (`GET /me`, a device check): one
-   `Query` on `PK = USER#<sub>`. It returns the account, trial, subscription, entitlements,
-   devices, lease and profile claims together (signals are read apart, by their range of `SK`),
-   and a `GetItem` of the plan's `PLAN#` entitlements.
-2. **A start of the trial, once per account**: `PutItem` of `TRIAL` with
-   `attribute_not_exists(PK)`, with the server's clock for `startedAt` and `endsAt`. A second
-   attempt fails, so no client can restart its trial.
+   consistent `Query` on `PK = USER#<sub>`. It returns the account, trial, subscription,
+   entitlements, devices, lease and profile claims together (signals are read apart, by their
+   range of `SK`), and a `GetItem` of the plan's `PLAN#` entitlements (`PutItem` of the code's
+   defaults with `attribute_not_exists(PK)` the first time, which never overwrites one written).
+2. **A start of the trial, once per account and once per computer**: `TransactWriteItems` putting
+   `TRIAL` and the computer's `TRIALCOMPUTER#<key>` claim, each with `attribute_not_exists(PK)`,
+   with the server's clock for `startedAt` and `endsAt`. Both or neither: a second attempt for the
+   account fails on its `TRIAL`, and another account's on the computer's claim, so no client can
+   restart its trial, and deleting the app's data (a new installation) doesn't get another.
 3. **Registering a device within the plan's limit**: `TransactWriteItems` putting the `DEVICE#`
    item (`attribute_not_exists`) and adding 1 to the account's `activeDevices` on condition that
    it is below the limit. Counting with a query and then writing would let two installations
@@ -258,14 +264,22 @@ scheduled job to expire trials.
 | --- | --- | --- |
 | `TRIAL` | A trial whose `endsAt` is still ahead, and no paid subscription | yes |
 | `ACTIVE` | The provider says the subscription is paid | yes |
-| `PAST_DUE` | A renewal payment failed and the provider is retrying | yes, for a grace period (a decision below) |
+| `PAST_DUE` | A renewal payment failed and the provider is retrying | yes, for 3 days from the first failed payment (`pastDueSince`), then no |
 | `CANCELLED` | Cancelled, with the paid period not over | yes, until `currentPeriodEnd` |
-| `EXPIRED` | The trial or the paid period is over | no |
+| `EXPIRED` | The trial or the paid period is over, or there was neither | no |
 | `DISABLED` | An administrator turned the account off (abuse, a chargeback), or unusual use set it aside for review | no |
 
 `DISABLED` wins over everything, then the subscription, then the trial. `reviewRequired` (from
 unusual use, below) isn't a state: the account keeps its state, and the next device to use it
 must enter an emailed code first.
+
+As built (`backend/src/lib/accountState.ts`, a pure function of the items and the time, tested at
+every boundary): a subscription, when there is one, decides alone (`ACTIVE`; `PAST_DUE` with
+access until `pastDueSince` plus 72 hours, then without; `CANCELLED` with access until
+`currentPeriodEnd`, then `EXPIRED`; `EXPIRED`); without one, the trial (`TRIAL` while `endsAt` is
+ahead, then `EXPIRED`); with neither, `EXPIRED`. A time that isn't one, or a status no rule knows,
+gives no access. A boundary is exclusive: at `endsAt` itself the trial is over. Each answer carries
+why (`account.access.reason`, api-contract.md), and every later route refuses with it.
 
 ## The app's API layer
 
@@ -281,7 +295,8 @@ renderer never calls the API and never sees a token.
 | `cognito.ts` | The user pool's API over `fetch` (no AWS credentials: the client's own calls), its errors typed by Cognito's exception name. |
 | `srp.ts` | SRP-6a as Cognito does it, for the password and for a remembered device; tested against vectors from AWS's own client (`test/srp-vectors.json`). |
 | `terms.ts` | The terms' version, from `config/terms.json`, which the backend is built with too, and the documents' links under the build's `downloadsUrl`. |
-| `subscriptionService.ts` | The account's state from `GET /me`; `unknown` while no one is signed in. |
+| `subscriptionService.ts` | The account's state, plan and access from `GET /me`, for the Account card's line ("Pro trial - 23 h left"); `unknown` while no one is signed in or offline. |
+| `machineKey.ts` | This computer's machine key: an HMAC-SHA256 of the OS's machine id (IOPlatformUUID on macOS from `ioreg`, MachineGuid on Windows from the 64-bit registry, `/etc/machine-id` on Linux) with a key of the app's, read once a process. Sent as `X-Machine-Key` with every signed-in request; the id itself is never sent, kept or logged. |
 | `deviceService.ts` | This installation's id: a random UUID made once in `userData/installation.json`, written whole (`files.ts`) with its lock held, as the app, a spool runner and command-line runs share userData. Sent as `X-Installation-Id` with every signed-in request. And the account's devices: register, list, remove (Phase 5). |
 | `sessionService.ts` | The session lease: take, renew, give up (Phase 5). |
 | `sitesService.ts` | The signed site catalog (Phase 6). |
@@ -296,7 +311,8 @@ The renderer has one read-only call about the backend, `backendStatus()` (IPC `b
 the environment the app was built for and whether the API answers as it (`online` with its
 version, `offline`, `unconfigured`, or `mismatch` when it answers as another environment), never
 a URL or a token. The Account card shows it under a signed-in account. Its other calls are the
-account's (`src/main/account.ts`, below).
+account's (`src/main/account.ts`, below), and `getPlan()` (IPC `plan:get`), the account's state
+and plan from `SubscriptionService`, for the card's line.
 
 ## Signing in (Phase 3)
 
@@ -414,13 +430,23 @@ The desktop app is untrusted: a customer can read, change or rebuild it. So:
   updates with no credentials. No AWS credentials, payment keys
   or signing keys are in the app or the repository.
 - **Backend secrets are in Secrets Manager**, read at run time by the one function that needs
-  each, granted that secret alone. Today none reads the webhook secret.
+  each, granted that secret alone: `GET /me` reads the fingerprint secret; none reads the webhook
+  secret yet.
 - **Least privilege.** Each function has its own role: its own logs, and only the calls it makes on
-  the table (`GetItem` for `GET /me`; `GetItem`, `PutItem` and `UpdateItem` for `POST /terms`).
+  the table (`Query`, `GetItem` and `PutItem`, and the fingerprint secret, for `GET /me`;
+  `GetItem`, `PutItem` and `UpdateItem` for `POST /terms`). No function can disable an account,
+  grant an override or set a subscription: those are the administrator's script's, run with the
+  operator's own credentials, and (Phase 8) payment status is the webhook's alone.
 - **Trial and subscription time is the server's**, as above.
 - **Devices are an installation id**, a random UUID the app makes once (`userData/installation.json`).
-  No hardware fingerprinting. Deleting it makes a new device, which counts against the plan's
-  limit until the old one is removed from the account.
+  Deleting it makes a new device, which counts against the plan's limit until the old one is
+  removed from the account.
+- **A trial is once a computer too**, by its machine key (`machineKey.ts`): the OS's machine id,
+  keyed on the computer with the app's key and again by the backend with the fingerprint secret,
+  which is all that is kept (`TRIALCOMPUTER#`). The id never leaves the computer, and the table
+  can't be matched to a computer without the secret. Deleting the app's data doesn't give a second
+  trial. A changed app can send a made-up key: like the profile limit, this holds back ordinary
+  customers, not a determined one, who still needs a new verified email for each trial.
 - **Data is protected in staging and prod**: retained on stack deletion, deletion protection,
   point-in-time recovery for the table, termination protection for the stack.
 
@@ -438,8 +464,8 @@ scope of most financial-privacy obligations.
 
 What the backend holds: in Cognito, the email address, a password verifier and any MFA secret;
 in DynamoDB, the Cognito user id, trial and subscription state, plan, the payment provider's
-customer and subscription ids, and each device's installation id, platform, app version and
-dates; in CloudWatch, request metadata including source IP addresses and user ids, for as long
+customer and subscription ids, each device's installation id, platform, app version and dates,
+and the keyed hash of each computer a trial started on; in CloudWatch, request metadata including source IP addresses and user ids, for as long
 as the retention above.
 
 ### Changes that would destroy data: run `cdk diff` first
@@ -469,17 +495,18 @@ Approximate list prices in us-east-1, for about 100 customers each using the app
 | Lambda (free tier: 1 million requests, 400,000 GB-seconds) | $0 |
 | DynamoDB on demand, storage and point-in-time recovery (kilobytes of data) | under $0.10 |
 | Cognito Essentials (free up to 10,000 monthly users) | $0 |
-| Secrets Manager ($0.40 a secret, one an environment) | $1.20 |
+| Secrets Manager ($0.40 a secret, two an environment; `GET /me` reads one once a Lambda container, at $0.05 a 10,000 reads) | $2.40 |
 | CloudWatch Logs (a few MB) and 2 alarms ($0.10 each, 10 free) | under $0.30 |
 | SNS email | $0 |
 | CDK bootstrap bucket (asset zips) | under $0.05 |
 | S3 for installers (about 0.9 GB a release, every version kept; 20 releases about $0.40) and CloudFront (each customer's updates, a few hundred MB a month, and an update check every 4 hours: inside the free 1 TB and 10 million requests a month) | under $0.50 |
-| **All three environments** | **about $2.50** |
+| **All three environments** | **about $3.70** |
 
 Later phases add Amazon SES for Cognito's and the device codes' email (about $0.10 a 1,000
 emails), a domain and hosted zone (about $1.50 a month), a KMS key signing the site catalog ($1 a
-month), the profile fingerprint's secret ($0.40), the session lease's requests (about $1) and
-CloudFront in front of the API (within CloudFront's free tier): about $6 a month in all, $8 with Cognito's Plus plan, inside the $5 to $20 target. The only costs that grow with abuse are API requests and Lambda, which the API's
+month), the session lease's requests (about $1) and CloudFront in front of the API (within
+CloudFront's free tier): about $7 a month in all, $9 with Cognito's Plus plan, inside the $5 to
+$20 target. The profile fingerprints (Phase 6) use the fingerprint secret already there. The only costs that grow with abuse are API requests and Lambda, which the API's
 throttle bounds (prod's 20 requests a second, all month, would cost about $60, a level the
 logs would show long before).
 
@@ -496,9 +523,9 @@ held back by the backend, never by the app alone. Each measure, how it is built,
 | 4. **An emailed code from each new device** | The backend's, not Cognito's: a new installation's device is `PENDING` until the code emailed to the account (SES; its hash kept 10 minutes, 5 attempts) is entered. Cognito's own way would be email MFA required of every account and skipped on remembered devices, and a custom auth challenge needs three Lambda triggers; the backend's is simpler and ties the code to the installation | SES, about $0.10 a 1,000 emails |
 | 5. **Removing a device revokes its sign-in at once** | The device becomes `REMOVED`, and every protected call and lease renewal checks the device, so it is refused at its next request. Cognito's `AdminForgetDevice` also forgets the device its refresh token is bound to (device tracking, Phase 3), which stops it refreshing (confirmed on dev). For a compromised account, `AdminUserGlobalSignOut` ends every sign-in | none |
 | 6. **Unusual use** | Each lease taken and device registered writes a `SIGNAL#` (the installation, a hash of the source network, the country); rules over the last day (distinct devices, networks, countries) set `reviewRequired` (the next device must enter an emailed code) or `DISABLED` for review, with an alarm to the captain. The country comes from CloudFront's viewer headers, so CloudFront goes in front of the API (also the way to AWS WAF if ever needed). Cognito's threat protection (the Plus plan's adaptive authentication: risky sign-ins asked for more, or blocked) adds sign-in risk on top | CloudFront within its free tier; Plus is $0.02 a monthly user with no free tier, about $2 a month at 100 (optional) |
-| 7. **A profile limit a plan** (Starter 1 person, Pro 2) | The app derives a fingerprint of the profile's identity (normalized name, date of birth and SSN) with scrypt and a random salt of the account's, so the same person in two accounts can't be linked, and sends only that; the backend keys it again with a secret of its own (HMAC with a key in Secrets Manager) before storing it as `PROFILE#<key>`, so even the table and the salt together don't let anyone recover or test an identity. Counted against the plan as devices are (access pattern 9). A changed app can send a made-up fingerprint: this holds back sharing by ordinary customers, not a determined one | a secret, $0.40 a month an environment |
+| 7. **A profile limit a plan** (Starter 1 person, Pro 2) | The app derives a fingerprint of the profile's identity (normalized name, date of birth and SSN) with scrypt and a random salt of the account's, so the same person in two accounts can't be linked, and sends only that; the backend keys it again with a secret of its own (HMAC with the fingerprint secret, made in Phase 4) before storing it as `PROFILE#<key>`, so even the table and the salt together don't let anyone recover or test an identity. Counted against the plan as devices are (access pattern 9). A changed app can send a made-up fingerprint: this holds back sharing by ordinary customers, not a determined one | none beyond the secret already there |
 
-The app's state for all of it comes from `GET /me`, which grows from today's `{ userId }`
+The app's state for all of it comes from `GET /me`, which grows from the first `{ userId }`
 without changing what it already returns; its full shape, and every route above, are in
 [api-contract.md](api-contract.md). The app reads only the fields it knows (`SubscriptionService`
 reads `account` today) and ignores the rest, so each phase adds fields without breaking older apps.
@@ -519,6 +546,51 @@ asked for again on a new version.
 - The trial starts at the first sign-in, on the server's clock; one per account.
 - `GET /me` returns the account's state and entitlements; `SubscriptionService` shows them.
 - An administrator's script to disable an account and to grant an entitlement.
+
+### Phase 4, as built
+
+Built as planned, with the differences called out. Backend (`backend/`):
+
+- **The access layer** (`src/lib/accounts.ts`): an account's record from one consistent `Query`
+  on its partition and a plan's `PLAN#` item by `GetItem` (access pattern 1), the trial's
+  transaction (2) and the terms' (11).
+- **Plans** (`src/lib/plans.ts`): Starter (1 computer, 1 person) and Pro (2, 2), 2 swaps in 30
+  days and a 24-hour trial each. These are the code's defaults: the `PLAN#starter` and `PLAN#pro`
+  items are seeded from them the first time a plan is asked for, and from then on the items count,
+  so a limit changes without a deploy (`npm run admin -- plan`, deployment.md). A field missing
+  from an item, or one that isn't a whole number of 0 or more, falls back to the default; an
+  account's `ENTITLEMENTS` item overrides any of them. Prices are Stripe's (Phase 8).
+- **The state** (`src/lib/accountState.ts`), as "Account states" above: pure, from the items and
+  the server's time at each request. The past-due grace is 3 days from the first failed payment.
+- **The trial** starts at the account's first `GET /me` with the current terms accepted (the plan
+  said "the first sign-in": the terms come first, as nothing may be used before them), with no
+  trial or subscription yet and not disabled: 24 hours of Pro (`PLAN#pro`'s `trialHours`, or the
+  account's override), once an account and **once a computer**. The computer is known by the app's
+  `X-Machine-Key` (`src/main/api/machineKey.ts`), which the backend keys again with the fingerprint
+  secret (`src/lib/computers.ts`) for the `TRIALCOMPUTER#` claim. Without a machine key, or from a
+  computer that had a trial, none starts and nothing is written, so the same account signed in
+  from a computer that never had one gets its own. The captain took this recommendation: an
+  installation id alone would give a new trial to anyone deleting the app's data.
+- **`GET /me`** answers, besides `userId` and `terms`, `account` (`state`, `plan`, `access` with
+  its `reason`, `trial`, `subscription`) and `entitlements` (api-contract.md).
+- **The account checks** (`src/lib/accountCheck.ts`): after `403 terms_required`, every later
+  route refuses `403 account_disabled` and `403 account_expired` (with the reason), the same
+  decision as `GET /me`'s `access`.
+- **The administrator's script** (`npm run admin` in `backend/`, `scripts/admin.ts`): shows an
+  account; disables and enables it; grants and clears entitlement overrides; changes a plan's
+  limits; and, for tests in dev and staging only, sets or removes a subscription. It runs with the
+  operator's own AWS credentials, finds the account in the user pool by email or id, and writes who
+  ran it with each change; a change in prod needs `--yes`. No function or route can do any of it.
+
+Infrastructure: the fingerprint secret (`FingerprintSecret`, in `data.ts`, retained in staging and
+prod), and `GET /me`'s role given `Query`, `PutItem` and that secret's read.
+
+App: `SubscriptionService` reads the new fields, and the Account card shows the plan and its state
+in one line under the account's email ("Pro trial - 23 h left", "Starter - active", "Pro - payment
+past due", "Pro - cancelled, ends Nov 13", "Expired", "Disabled"), asked of the backend when the
+card shows a signed-in account and again once its terms are accepted. Nothing is gated: the status
+screens come later (step 6 of the captain's list). Command-line, `--isolated` and spool runs don't
+call the backend, and are unchanged.
 
 ### Phase 5: devices and the session
 

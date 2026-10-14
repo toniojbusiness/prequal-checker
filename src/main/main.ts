@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type AuthView, type BackendStatus, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AuthView, type BackendStatus, type PlanView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, sitePlatform } from "./adapters";
 import { registerAccountIpc } from "./account";
@@ -1520,7 +1520,7 @@ function fromSidebar(event: IpcMainInvokeEvent | IpcMainEvent): void {
 function registerIpc(): void {
   registerProfileIpc();
   registerGmailIpc(fromSidebar, (status) => sidebar.webContents.send("gmail:status", status));
-  registerAccountIpc(fromSidebar, (view) => toSidebar("auth:status", view), () => backend().auth);
+  registerAccountIpc(fromSidebar, (view) => toSidebar("auth:status", view), () => backend().auth, () => backend().subscription);
   ipcMain.handle("profile:get", async (event) => {
     fromSidebar(event);
     const profile = await loadProfile();
@@ -1897,6 +1897,22 @@ async function skipSite(id: string, reason: string | null): Promise<void> {
 }
 
 /**
+ * Runs a --snapshot's step, `code`, in the sidebar's page, as a user's next click: tried again for
+ * up to 5 seconds while it throws, as what it acts on may still be rendering on a busy computer,
+ * then failing with the step itself, so a snapshot that fails says where.
+ */
+async function inSnapshotPage<T = unknown>(code: string): Promise<T> {
+  for (let waited = 0; ; waited += 100) {
+    try {
+      return (await sidebar.webContents.executeJavaScript(code)) as T;
+    } catch (err) {
+      if (waited >= 5000) throw new Error(`The snapshot's step failed: ${code.slice(0, 200)} (${err instanceof Error ? err.message : String(err)})`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
+
+/**
  * `--snapshot <dir>`: screenshots the sidebar in its main states, for UI review.
  * Captures only the app's own page; the site panel is a separate view.
  */
@@ -1909,39 +1925,39 @@ async function snapshotUi(dir: string): Promise<void> {
     await writeFile(path.join(dir, `${name}.png`), (await ui.capturePage()).toPNG());
   };
   await shot("1-initial");
-  await ui.executeJavaScript(`document.getElementById("profile-edit").click()`);
+  await inSnapshotPage(`document.getElementById("profile-edit").click()`);
   await shot("2-profile-form");
-  await ui.executeJavaScript(`document.querySelector("[name=email]").closest("label").scrollIntoView({ block: "start" })`);
+  await inSnapshotPage(`document.querySelector("[name=email]").closest("label").scrollIntoView({ block: "start" })`);
   await shot("2-profile-form-username");
-  await ui.executeJavaScript(`document.querySelector("[name=phone]").scrollIntoView({ block: "start" })`);
+  await inSnapshotPage(`document.querySelector("[name=phone]").scrollIntoView({ block: "start" })`);
   await shot("2-profile-form-phone");
-  await ui.executeJavaScript(`document.querySelector("[name=occupation]").scrollIntoView({ block: "start" })`);
+  await inSnapshotPage(`document.querySelector("[name=occupation]").scrollIntoView({ block: "start" })`);
   await shot("2a-profile-form-work");
-  await ui.executeJavaScript(`document.querySelector("[name=jobCategory]").scrollIntoView({ block: "start" })`);
+  await inSnapshotPage(`document.querySelector("[name=jobCategory]").scrollIntoView({ block: "start" })`);
   await shot("2a2-profile-form-more");
-  await ui.executeJavaScript(`document.querySelector("[name=loanPurpose]").scrollIntoView({ block: "start" })`);
+  await inSnapshotPage(`document.querySelector("[name=loanPurpose]").scrollIntoView({ block: "start" })`);
   await shot("2a3-profile-form-more-2");
-  await ui.executeJavaScript(`document.querySelector(".sidebar").scrollTop = 1e6`);
+  await inSnapshotPage(`document.querySelector(".sidebar").scrollTop = 1e6`);
   await shot("2b-profile-form-bottom");
-  await ui.executeJavaScript(`document.querySelector("[name=bankAccounts][value=checking]").click(); document.querySelector("[name=preferredLanguage][value=english]").click(); document.querySelector("[name=bankAccounts]").scrollIntoView({ block: "center" })`);
+  await inSnapshotPage(`document.querySelector("[name=bankAccounts][value=checking]").click(); document.querySelector("[name=preferredLanguage][value=english]").click(); document.querySelector("[name=bankAccounts]").scrollIntoView({ block: "center" })`);
   await shot("2c-profile-form-selected");
-  await ui.executeJavaScript(`document.querySelector(".profile-form button[type=submit]").click()`);
+  await inSnapshotPage(`document.querySelector(".profile-form button[type=submit]").click()`);
   await new Promise((resolve) => setTimeout(resolve, 300));
-  await ui.executeJavaScript(`document.querySelector(".profile-form .form-error:not([hidden])")?.scrollIntoView({ block: "center" })`);
+  await inSnapshotPage(`document.querySelector(".profile-form .form-error:not([hidden])")?.scrollIntoView({ block: "center" })`);
   await shot("3-profile-error");
-  await ui.executeJavaScript(`document.querySelector(".profile-form .secondary").click()`);
+  await inSnapshotPage(`document.querySelector(".profile-form .secondary").click()`);
   sendStatus("capital-one", "running", "Opening Capital One");
   sendStatus("capital-one", "running", "Page 1: 0 fields filled");
   sendStatus("capital-one", "needs-user", "It needs Mother's maiden name filled in. Then click Continue in the sidebar.");
   await shot("4-needs-user");
   sendStatus("capital-one", "ready-to-submit", "Form filled. Review it in the panel, and submit it yourself if it looks right.");
   await shot("5-ready");
-  await ui.executeJavaScript(`document.getElementById("tab-signup").click()`);
+  await inSnapshotPage(`document.getElementById("tab-signup").click()`);
   await shot("6-signups");
   // Gmail's card, its states shown as the main process would push them; nothing is saved.
-  await ui.executeJavaScript(`document.querySelector(".sidebar").scrollTop = 0; document.querySelector("#gmail-card .gmail-actions button").click()`);
+  await inSnapshotPage(`document.querySelector(".sidebar").scrollTop = 0; document.querySelector("#gmail-card .gmail-actions button").click()`);
   await shot("7-gmail-setup");
-  await ui.executeJavaScript(`document.querySelector("#gmail-card .guide .gmail-actions .link").click()`);
+  await inSnapshotPage(`document.querySelector("#gmail-card .guide .gmail-actions .link").click()`);
   const gmail = { clientId: "123456789012-example.apps.googleusercontent.com", connected: false, account: null, connecting: false };
   ui.send("gmail:status", gmail);
   await shot("7a-gmail-not-connected");
@@ -1969,7 +1985,7 @@ const SAMPLE_PROFILE = {
  */
 async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<void> {
   const ui = sidebar.webContents;
-  const js = (code: string) => ui.executeJavaScript(code);
+  const js = (code: string) => inSnapshotPage(code);
   const both = async (name: string) => {
     for (const theme of ["light", "dark"]) {
       await js(`(() => { const t = document.getElementById("theme"); t.value = "${theme}"; t.dispatchEvent(new Event("change")); })()`);
@@ -2072,7 +2088,7 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
  */
 async function snapshotGmailGuide(both: (name: string) => Promise<void>): Promise<void> {
   const ui = sidebar.webContents;
-  const js = (code: string) => ui.executeJavaScript(code);
+  const js = (code: string) => inSnapshotPage(code);
   const next = () => js(`document.querySelector("#gmail-card .guide > .gmail-actions .primary").click()`);
   const none = { clientId: "", connected: false, account: null, connecting: false };
   ui.send("gmail:status", none);
@@ -2113,7 +2129,7 @@ async function snapshotGmailGuide(both: (name: string) => Promise<void>): Promis
  */
 async function snapshotAccount(both: (name: string) => Promise<void>): Promise<void> {
   const ui = sidebar.webContents;
-  const js = (code: string) => ui.executeJavaScript(code);
+  const js = (code: string) => inSnapshotPage(code);
   const show = (view: Partial<AuthView>) => ui.send("auth:status", { available: true, email: null, step: null, terms: null, lastEmail: null, notice: null, ...view } satisfies AuthView);
   const click = (text: string) => js(`[...document.querySelectorAll("#account-card button")].find((b) => b.textContent === ${JSON.stringify(text)}).click()`);
   const type = (name: string, value: string) => js(`(() => { const i = document.querySelector("#account-card [name=${name}]"); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event("input")); })()`);
@@ -2144,6 +2160,18 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-terms");
   show({ email: "sam@example.com", terms: "accepted" });
   await both("account-signed-in");
+  // The plan's line in each state, as GET /me would say it.
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", allowed: true, reason: "trial", trialEndsAt: Date.now() + 23.5 * 3_600_000, periodEnd: null, ...view } satisfies PlanView);
+  plan({});
+  await both("account-plan-trial");
+  plan({ state: "ACTIVE", plan: "starter", reason: "subscription_active", trialEndsAt: null });
+  await both("account-plan-active");
+  plan({ state: "PAST_DUE", allowed: false, reason: "payment_past_due", trialEndsAt: null });
+  await both("account-plan-past-due");
+  plan({ state: "CANCELLED", reason: "cancelled_until_period_end", trialEndsAt: null, periodEnd: "2026-11-13T00:00:00Z" });
+  await both("account-plan-cancelled");
+  plan({ state: "EXPIRED", plan: null, allowed: false, reason: "trial_used_on_this_computer", trialEndsAt: null });
+  await both("account-plan-trial-used");
   show({});
 }
 
@@ -2156,7 +2184,7 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
  */
 async function snapshotScale(dir: string): Promise<void> {
   const ui = sidebar.webContents;
-  const js = <T = unknown>(code: string) => ui.executeJavaScript(code) as Promise<T>;
+  const js = <T = unknown>(code: string) => inSnapshotPage<T>(code);
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
   // From the process's start: what the user waits for, the window's page loaded and listing sites.
@@ -2322,13 +2350,13 @@ async function snapshotRunner(matrix: (name: string, prepare: () => Promise<unkn
   const reasons: Record<string, string> = { done: "Sign-up sent, and the link it emailed you was opened.", "needs-user": "It needs the code the site emailed you, and none came.", failed: "The site didn't answer in time." };
   states.forEach((state, i) => writeFileSync(path.join(spoolDir, "results", `job-${i}.json`), JSON.stringify({ id: `job-${i}`, site: ids[20 + i], profile: i % 2 ? "Sam Sample Jr" : "Sam Sample", state, reason: reasons[state], endedAt: new Date(now - (i + 1) * 7 * 60_000).toISOString() })));
   const state = (over: object) => writeFileSync(path.join(spoolDir, "state.json"), JSON.stringify({ paused: null, draining: false, running: [], queued: 0, waiting: "", updatedAt: new Date().toISOString(), ...over }));
-  const show = () => sidebar.webContents.executeJavaScript(`document.querySelector(".sidebar").scrollTop = 0; document.querySelector(".overview").scrollTop = 0`);
+  const show = () => inSnapshotPage(`document.querySelector(".sidebar").scrollTop = 0; document.querySelector(".overview").scrollTop = 0`);
   state({ paused: "captain-app-open.sh says to wait (4242)", running: [{ site: ids[40], profile: "Sam Sample", startedAt: new Date(now - 60_000).toISOString() }, { site: ids[41], profile: "Sam Sample Jr", startedAt: new Date(now - 30_000).toISOString() }], queued: 12, waiting: "paused" });
   // The overview asks every 10 s; a reload asks at once.
   const reload = async () => {
     sidebar.webContents.reload();
     await new Promise<void>((resolve) => sidebar.webContents.once("did-finish-load", () => resolve()));
-    while (!(await sidebar.webContents.executeJavaScript(`!!document.querySelector(".ov-runner")`))) await new Promise((resolve) => setTimeout(resolve, 50));
+    while (!(await inSnapshotPage(`!!document.querySelector(".ov-runner")`))) await new Promise((resolve) => setTimeout(resolve, 50));
   };
   await reload();
   await matrix("14-runner-paused", show);
@@ -2344,7 +2372,7 @@ async function snapshotRunner(matrix: (name: string, prepare: () => Promise<unkn
  */
 async function snapshotHealth(both: (name: string) => Promise<void>): Promise<void> {
   const ui = sidebar.webContents;
-  const js = (code: string) => ui.executeJavaScript(code);
+  const js = (code: string) => inSnapshotPage(code);
   const top = () => js(`document.querySelector(".sidebar").scrollTop = 0; document.getElementById("health-card").scrollIntoView({ block: "start" })`);
   // The sample runs and YOLO runs end, so nothing shows as running.
   for (const a of adapters.filter((a) => (a.kind ?? "prequal") === "prequal").slice(1, 3)) sendStatus(a.id, "stopped", "Sample stopped status");
@@ -2413,7 +2441,7 @@ async function yoloUi(ids: string[]): Promise<void> {
   const dir = option("--shots");
   const ui = sidebar.webContents;
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-  const js = (code: string) => ui.executeJavaScript(code);
+  const js = (code: string) => inSnapshotPage(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const shot = async (name: string, selector?: string) => {
     if (!dir) return;

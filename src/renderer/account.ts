@@ -1,5 +1,6 @@
 import { PASSWORD_POLICY, passwordProblem } from "../shared/password";
-import type { AccountDocument, Api, AuthView, BackendStatus } from "../shared/types";
+import { planLine } from "../shared/plan";
+import type { AccountDocument, Api, AuthView, BackendStatus, PlanView } from "../shared/types";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
@@ -11,8 +12,9 @@ type Form = "none" | "sign-in" | "sign-up" | "forgot";
  * Sign in and Create account, and their forms: the sign-up's with the password policy and the
  * required terms checkbox, whose documents open in the browser; then the steps Cognito asks for
  * (the emailed code, a new password, an authenticator code). Signed in, it folds to the account's
- * email and the backend's status line, with Sign out. Nothing in the app waits on it yet. Passwords
- * and codes go to the main process as they are submitted, and are never kept here.
+ * email, a line with its plan and state ("Pro trial - 23 h left"), and the backend's status line,
+ * with Sign out. Nothing in the app waits on it yet. Passwords and codes go to the main process as
+ * they are submitted, and are never kept here.
  */
 export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string): { refresh(): Promise<void> } {
   const pill = card.querySelector<HTMLElement>("#account-state")!;
@@ -24,6 +26,12 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   let email = "";
   let status: BackendStatus | null = null;
   let statusFor: string | null = null;
+  /** The plan as the backend last said it, for the account and terms it was asked with; each ask or push numbered, so a late answer can't replace a newer one. */
+  let plan: PlanView | null = null;
+  let planFor: string | null = null;
+  let planAsk = 0;
+  /** The trial end the backend was asked about again, once it passed. */
+  let endAsked: number | null = null;
 
   const note = (text: string) => h("p", { className: "account-note", textContent: text });
   const button = (className: string, text: string, onClick: () => void) => {
@@ -221,6 +229,22 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     return el;
   }
 
+  /** Asks the backend for the plan, for the card's line. */
+  function askPlan(): void {
+    const ask = ++planAsk;
+    void api.getPlan().then((next) => {
+      if (ask !== planAsk) return;
+      plan = next;
+      if (view?.email) render();
+    });
+  }
+
+  /** The account's plan and state, in a line: null until the backend says, or while the terms are to accept. */
+  function planElement(): HTMLElement | null {
+    const line = plan && planLine(plan);
+    return line ? h("p", { className: `account-plan${line.allowed ? "" : " refused"}`, textContent: line.text }) : null;
+  }
+
   /** The backend's line under a signed-in account: whether it answers, and for a test build, which it is. */
   function statusLine(): HTMLElement {
     const line = h("p", { className: "account-line" });
@@ -262,7 +286,15 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     const folded = signedIn && view.terms !== "required";
     card.classList.toggle("folded", folded);
     if (signedIn) {
-      body.replaceChildren(h("p", { className: "account-email", textContent: view.email ?? "", title: view.email ?? "" }), statusLine(), ...notice, ...(view.terms === "required" ? [termsForm()] : []));
+      // Asked again for each account, and once its terms are accepted, which starts a new account's trial.
+      const asking = `${view.email}|${view.terms}`;
+      if (planFor !== asking) {
+        if (planFor?.split("|")[0] !== view.email) plan = null;
+        planFor = asking;
+        if (view.terms !== "required") askPlan();
+      }
+      const line = planElement();
+      body.replaceChildren(h("p", { className: "account-email", textContent: view.email ?? "", title: view.email ?? "" }), ...(line ? [line] : []), statusLine(), ...notice, ...(view.terms === "required" ? [termsForm()] : []));
       if (statusFor !== view.email) {
         statusFor = view.email;
         status = null;
@@ -274,6 +306,8 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       return;
     }
     statusFor = null;
+    planFor = null;
+    plan = null;
     const step = stepFormFor(view);
     if (step) {
       body.replaceChildren(...notice, step);
@@ -326,6 +360,22 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     void act(() => api.signOut(), () => (form = "none")).finally(() => (signOut.disabled = false));
   });
   api.onAuth(show);
+  api.onPlan((next) => {
+    planAsk++;
+    plan = next;
+    if (view?.email) render();
+  });
+  // The trial's time left, kept current; once it is up, the backend is asked again for what it is now.
+  setInterval(() => {
+    if (!view?.email || plan?.state !== "TRIAL") return;
+    if (plan.trialEndsAt !== null && plan.trialEndsAt <= Date.now() && endAsked !== plan.trialEndsAt) {
+      endAsked = plan.trialEndsAt;
+      askPlan();
+    }
+    const line = planLine(plan);
+    const shown = body.querySelector(".account-plan");
+    if (line && shown) shown.textContent = line.text;
+  }, 60_000);
   const refresh = async () => {
     try {
       show(await api.getAuth());

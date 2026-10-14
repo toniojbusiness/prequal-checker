@@ -2,7 +2,8 @@
 
 How to set up a computer to deploy the backend, deploy each environment, check it, roll it back,
 publish a release of the app (section 12) and the terms of service and privacy policy (section 13),
-and move deploys to GitHub Actions so no one's laptop is needed. What is deployed, and why, is in
+administer accounts (section 14), and move deploys to GitHub Actions so no one's laptop is needed
+(section 15). What is deployed, and why, is in
 [aws-architecture.md](aws-architecture.md).
 
 Everything here is in the repository: the infrastructure (`infra/`, an AWS CDK app), the Lambda
@@ -51,7 +52,7 @@ Once, in the AWS console of account 976033325938, signed in as an administrator:
 2. **Users > Add user**: yourself, with your email. Accept the invitation email and set up MFA.
 3. **Permission sets > Create permission set**: the predefined **AdministratorAccess** (CDK
    deploys create IAM roles). A narrower set can replace it once deploys run from GitHub Actions
-   (section 12).
+   (section 15).
 4. **AWS accounts**: select 976033325938, **Assign users or groups**, choose yourself and the
    permission set.
 5. Note the **AWS access portal URL** on the Identity Center dashboard.
@@ -189,7 +190,8 @@ anew.
 | --- | --- | --- |
 | `backend/` | `npm run build` | Bundles each handler in `src/handlers` to `dist/<name>/index.mjs` |
 | `backend/` | `npm run typecheck` | Type-checks the handlers and tests |
-| `backend/` | `npm test` | The handlers' unit tests |
+| `backend/` | `npm test` | The handlers' unit tests, the bundles' and the admin script's |
+| `backend/` | `npm run admin -- --env <env> <command>` | Administers accounts: shows, disables and enables one, grants overrides, changes a plan's limits, sets a test subscription (section 14) |
 | `infra/` | `npm run build` | Type-checks the CDK app and tests |
 | `infra/` | `npm test` | Synthesizes dev, staging and prod and checks their templates |
 | `infra/` | `npm run synth -- -c env=<env>` | Writes an environment's CloudFormation template to `cdk.out/` (staging and prod need the account and region, which may be placeholders for a synth) |
@@ -260,60 +262,6 @@ SES costs about $0.10 a 1,000 emails. Staging can do the same with its own addre
   user pool, secret and downloads bucket stay.
   A stack re-created after that finds the table's name taken: `cdk import` the retained table
   rather than deleting it.
-
-## 12. Deploying from GitHub Actions (recommended next)
-
-So that production never needs a laptop, deploys can run in GitHub Actions with OpenID Connect:
-GitHub proves the workflow's identity to AWS, which hands it short-lived credentials. No AWS key
-is ever stored in GitHub.
-
-Once, in the AWS account (a small CDK stack can own these later):
-
-1. **IAM > Identity providers > Add provider**: OpenID Connect, provider URL
-   `https://token.actions.githubusercontent.com`, audience `sts.amazonaws.com`.
-2. A role per environment, such as `prequal-checker-deploy-prod`, trusted by that provider with
-   the conditions `token.actions.githubusercontent.com:aud` = `sts.amazonaws.com` and
-   `token.actions.githubusercontent.com:sub` = `repo:toniojbusiness/prequal-checker:environment:prod`.
-   Its only permission: `sts:AssumeRole` on the CDK bootstrap roles
-   (`arn:aws:iam::976033325938:role/cdk-hnb659fds-*`), through which CDK deploys.
-
-In GitHub, **Settings > Environments**: `dev`, `staging` and `prod` (prod with a required
-reviewer), each with the variables `AWS_ACCOUNT_ID`, `AWS_REGION` and `AWS_DEPLOY_ROLE_ARN`.
-
-A workflow along these lines (`.github/workflows/deploy.yml`):
-
-```yaml
-name: Deploy backend
-on:
-  workflow_dispatch:
-    inputs:
-      environment: { type: choice, options: [dev, staging, prod], required: true }
-permissions:
-  id-token: write   # for the OIDC token
-  contents: read
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24 }
-      - run: npm ci --prefix backend && npm ci --prefix infra
-      - run: npm --prefix backend test && npm --prefix infra test
-      - uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-      - run: npx cdk deploy -c env=${{ inputs.environment }} --require-approval never --outputs-file cdk-outputs/${{ inputs.environment }}.json
-        working-directory: infra
-        env:
-          CDK_DEPLOY_ACCOUNT: ${{ vars.AWS_ACCOUNT_ID }}
-          CDK_DEPLOY_REGION: ${{ vars.AWS_REGION }}
-```
-
-A second workflow can run the tests on every pull request, and deploy dev on every push to the
-default branch.
 
 ## 12. Publishing a release
 
@@ -431,6 +379,95 @@ before a new price: email customers before step 3.
 A correction that changes no one's rights (a typo) can be published under the same version, and
 is out within 5 minutes.
 
+## 14. Administering accounts
+
+`backend/scripts/admin.ts` changes what an account may do, with the operator's own AWS credentials
+(section 3): the app can't call it, and no function or route can make its changes. It finds the
+account in the environment's user pool by its email or user id, works on the table
+`prequal-checker-<env>`, and writes who ran it (the AWS identity's ARN) and when with each change.
+From `backend/`:
+
+```sh
+export AWS_PROFILE=prequal-main
+npm run admin -- --env dev show sam@example.com     # its items, state, access and entitlements
+npm run admin -- --env prod disable sam@example.com --reason "chargeback 2026-10-13" --yes
+npm run admin -- --env prod enable sam@example.com --yes
+npm run admin -- --env prod grant sam@example.com --max-devices 3 --reason "a second laptop" --yes
+npm run admin -- --env prod grant sam@example.com --clear --yes
+npm run admin -- --env prod plan starter                          # what Starter allows
+npm run admin -- --env prod plan starter --max-devices 2 --yes    # for every Starter account, at once
+```
+
+| Command | What it does |
+| --- | --- |
+| `show <user>` | The account's state, access decision, plan and entitlements, and its items |
+| `disable <user> --reason "<why>"` | Every route refuses the account (`403 account_disabled`) and `GET /me` says `DISABLED`, until it is enabled |
+| `enable <user>` | Turns it back on |
+| `grant <user> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N] [--trial-hours N] --reason "<why>"` | Overrides those of the plan's limits for this account (its `ENTITLEMENTS` item) |
+| `grant <user> --clear` | Removes the account's overrides |
+| `plan <starter\|pro> [the same limits]` | Shows what a plan allows, or changes it for every account on it (its `PLAN#` item) |
+| `subscription <user> --status <ACTIVE\|PAST_DUE\|CANCELLED\|EXPIRED> --plan <starter\|pro> [--period-end <time>] [--past-due-since <time>] [--cancel-at-period-end]` | For tests, in dev and staging only: sets the account's subscription (`provider: admin`). A past due one is past due from now unless told; a cancelled one needs `--period-end` |
+| `subscription <user> --delete` | For tests: removes it |
+
+A `<time>` is ISO 8601 in UTC (`2026-11-14T00:00:00Z`), `now`, or `now` plus or minus days, hours
+or minutes (`now+30d`, `now-73h`). Every change in prod needs `--yes`. Prod's subscriptions are
+written by the payment provider's webhook alone (Phase 8): the script refuses to set one there.
+
+
+## 15. Deploying from GitHub Actions (recommended next)
+
+So that production never needs a laptop, deploys can run in GitHub Actions with OpenID Connect:
+GitHub proves the workflow's identity to AWS, which hands it short-lived credentials. No AWS key
+is ever stored in GitHub.
+
+Once, in the AWS account (a small CDK stack can own these later):
+
+1. **IAM > Identity providers > Add provider**: OpenID Connect, provider URL
+   `https://token.actions.githubusercontent.com`, audience `sts.amazonaws.com`.
+2. A role per environment, such as `prequal-checker-deploy-prod`, trusted by that provider with
+   the conditions `token.actions.githubusercontent.com:aud` = `sts.amazonaws.com` and
+   `token.actions.githubusercontent.com:sub` = `repo:toniojbusiness/prequal-checker:environment:prod`.
+   Its only permission: `sts:AssumeRole` on the CDK bootstrap roles
+   (`arn:aws:iam::976033325938:role/cdk-hnb659fds-*`), through which CDK deploys.
+
+In GitHub, **Settings > Environments**: `dev`, `staging` and `prod` (prod with a required
+reviewer), each with the variables `AWS_ACCOUNT_ID`, `AWS_REGION` and `AWS_DEPLOY_ROLE_ARN`.
+
+A workflow along these lines (`.github/workflows/deploy.yml`):
+
+```yaml
+name: Deploy backend
+on:
+  workflow_dispatch:
+    inputs:
+      environment: { type: choice, options: [dev, staging, prod], required: true }
+permissions:
+  id-token: write   # for the OIDC token
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --prefix backend && npm ci --prefix infra
+      - run: npm --prefix backend test && npm --prefix infra test
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: npx cdk deploy -c env=${{ inputs.environment }} --require-approval never --outputs-file cdk-outputs/${{ inputs.environment }}.json
+        working-directory: infra
+        env:
+          CDK_DEPLOY_ACCOUNT: ${{ vars.AWS_ACCOUNT_ID }}
+          CDK_DEPLOY_REGION: ${{ vars.AWS_REGION }}
+```
+
+A second workflow can run the tests on every pull request, and deploy dev on every push to the
+default branch.
+
 ## Deployed so far
 
 **dev**, on 2026-10-14 (UTC), from a laptop with the `prequal-main` profile (IAM Identity Center,
@@ -485,9 +522,34 @@ remembered device), refreshed, accepted the terms and signed out against it. Its
 from a branch begun before Phase 7's, so it took the downloads bucket and distribution out of the
 stack (the later deploy above): CloudFront's distribution was deleted, and the bucket, which held
 the test releases, was left in the account outside the stack
-(`prequalchecker-dev-downloadsbucket-vczv84xmteyx`; delete it once nothing needs them). Its deploy
-after rebasing onto Phase 7 made them anew; `GET /me` links the terms' documents under the new
-`downloadsUrl`.
+(`prequalchecker-dev-downloadsbucket-vczv84xmteyx`; emptied and deleted later that day, with
+Phase 4's deploy). Its deploy after rebasing onto Phase 7 made them anew; `GET /me` links the
+terms' documents under the new `downloadsUrl`.
+
+**dev, accounts, trials and plans (Phase 4)**, on 2026-10-14 (UTC), with the diff read first: the
+fingerprint secret new, `GET /me`'s policy, code and environment and `POST /terms`' code updated in
+place; nothing replaced. CDK's CLI found no credentials in the `prequal-main` SSO profile from an
+agent's shell ("Need to perform AWS calls ... but no credentials have been configured"), so the
+diff and deploy ran with the profile's short-lived credentials in the environment:
+
+```sh
+eval "$(aws configure export-credentials --profile prequal-main --format env)"
+cd infra && npx cdk deploy -c env=dev -c account=976033325938 -c region=us-east-1 --outputs-file cdk-outputs/dev.json
+```
+
+`config/backend.json` didn't change. End to end, with two test accounts made for it (an
+administrator's `admin-create-user`, no email sent) and deleted after, with every item they made:
+the app built for dev, signed in as the first, asked for the terms and then showed "Pro trial -
+23 h left" (its `TRIAL` 24 hours on the server's clock, the computer's `TRIALCOMPUTER#` claim, and
+`PLAN#pro` seeded); the second, signed in from the same Mac, showed "Expired - this computer
+already had a free trial". The admin script then set the second's subscription to each state, and
+`GET /me` and the app's own `getPlan` answered each: active; past due 24 hours (access, the grace
+ending in 2 days) and 73 hours (no access); cancelled with its period ahead (access) and an hour
+past (expired); expired; disabled and enabled again; an override of 3 devices. The first's trial,
+its end set an hour in the past, answered expired (`trial_ended`); without a machine key,
+`computer_unidentified`; from a computer that never had a trial, the second got its own. The
+function's log showed every request answered 200. The draft privacy policy, with the trial records,
+was published to dev (`PQ_ENV=dev npm run legal`).
 
 Staging and prod are not deployed yet. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

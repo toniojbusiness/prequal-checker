@@ -9,7 +9,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | Route | Auth | Phase | Construct | App service |
 | --- | --- | --- | --- | --- |
 | `GET /health` | open | 1, built | `api.ts` | `statusService.ts` |
-| `GET /me` | token | 1, built (`userId`, and `terms` in 3); grows to 6 | `account.ts` | `subscriptionService.ts`, `authService.ts` |
+| `GET /me` | token | 1, built (`userId`; `terms` in 3; `account` and `entitlements` in 4); grows to 6 | `account.ts` | `subscriptionService.ts`, `authService.ts` |
 | `POST /terms` | token | 3, built | `account.ts` | `authService.ts` |
 | `POST /devices/register` | token, installation | 5 | `devices.ts` | `deviceService.ts` |
 | `GET /devices` | token | 5 | `devices.ts` | `deviceService.ts` |
@@ -32,14 +32,22 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
     {"message":"Unauthorized"}` without a valid one. An ID token is refused with `401
     access_token_required`.
   - *installation*: also `X-Installation-Id: <the installation's UUID>` (`userData/installation.json`).
-    The app sends it with every signed-in request.
+    The app sends it with every signed-in request, and with it `X-Machine-Key: <the computer's
+    machine key>`: an HMAC-SHA256 (base64url, 43 characters) of the operating system's machine id
+    (IOPlatformUUID on macOS, MachineGuid on Windows), made on the computer, never the id itself
+    (`src/main/api/machineKey.ts`). GET /me uses it to give a computer one trial; the backend
+    keeps only its own HMAC of it (aws-architecture.md, "Phase 4, as built"). A header of any
+    other shape is ignored, as if not sent.
   - *active device*: the installation is a registered, verified (`ACTIVE`) device of the account.
   - *session*: the installation holds the account's session lease.
 - **Account checks**, on every route that does something (all but `/health`, `/me`, `/terms` and
   the webhook; `checkedAccount` in `backend/src/lib/accountCheck.ts` makes a route one): `403
   terms_required` until the current terms are accepted, `403 account_disabled`,
-  `403 account_expired` (a trial or paid period over), `403 review_required` (unusual use: the
-  device must be verified again by an emailed code).
+  `403 account_expired` with the `reason` (`GET /me`'s `account.access.reason`: a trial or paid
+  period over, unpaid past the grace, no trial to be had), `403 review_required` (unusual use: the
+  device must be verified again by an emailed code). Built (`accountRefusal`) but for
+  `review_required`, which comes with Phase 6's unusual-use checks; they are the same decision as
+  `GET /me`'s `account.access`, made at the server's time.
 - **Errors** answer `{ "error": "<code>", "message": "<words, optional>" }` with the codes below;
   some add fields, as listed. API Gateway's own answers keep its shape: `401
   {"message":"Unauthorized"}`, `404 {"message":"Not Found"}`, `429 {"message":"Too Many Requests"}`
@@ -58,7 +66,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 400 | `signature_invalid` | `POST /webhooks/stripe` without Stripe's valid signature |
 | 401 | `access_token_required` | An ID token, or a token without a subject, in place of an access token |
 | 403 | `terms_required` | The current terms aren't accepted; `current` |
-| 403 | `account_disabled`, `account_expired`, `review_required` | The account's state, above |
+| 403 | `account_disabled`, `account_expired`, `review_required` | The account's state, above; `account_expired` adds `reason` |
 | 403 | `device_unregistered` | The installation isn't one of the account's devices |
 | 403 | `device_pending` | Registered, but its emailed code isn't entered yet |
 | 403 | `device_removed` | The device was removed from the account: its sign-in is over |
@@ -86,28 +94,73 @@ reached the backend its build was made for.
 
 ### `GET /me`
 
-Token; `X-Installation-Id` optional (without it, `device` and `session` are left out). Who the
-caller is, and everything the app shows about the account. Today the backend answers `userId`
-and `terms` (`accepted` null until the account accepts any; `documents`, where the current terms
-of service and privacy policy are published, under the environment's downloads URL); each phase
-adds its fields:
+Token; `X-Installation-Id` and `X-Machine-Key` optional (without the installation, `device` and
+`session` are left out; without the machine key, no trial can start). Who the caller is, and
+everything the app shows about the account, as the backend works it out at this request, from the
+account's items and its own clock (aws-architecture.md, "Account states"):
 
 ```json
 200 {
   "userId": "8f1c…",
-  "account": { "status": "TRIAL", "plan": "pro", "trialEndsAt": "2026-11-13T00:00:00Z", "currentPeriodEnd": null, "reviewRequired": false },
   "terms": { "current": "2026-10", "accepted": "2026-10", "documents": { "termsOfService": "https://d1….cloudfront.net/legal/terms-of-service.html", "privacyPolicy": "https://d1….cloudfront.net/legal/privacy-policy.html" } },
-  "entitlements": { "maxDevices": 2, "maxProfiles": 2, "swapsPer30Days": 2 },
+  "account": {
+    "state": "TRIAL",
+    "plan": "pro",
+    "access": { "allowed": true, "reason": "trial" },
+    "trial": { "plan": "pro", "startedAt": "2026-10-14T12:00:00Z", "endsAt": "2026-10-15T12:00:00Z", "remainingSeconds": 82800 },
+    "subscription": null
+  },
+  "entitlements": { "maxDevices": 2, "maxProfiles": 2, "swapsPer30Days": 2, "trialHours": 24 },
   "device": { "status": "ACTIVE", "swapsLeft": 2 },
   "session": { "state": "HELD", "leaseUntil": "2026-10-14T01:40:00Z" },
   "profiles": { "used": 1, "max": 2, "salt": "q5Yc…" }
 }
 ```
 
-`account.status` is one of `TRIAL`, `ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`, `DISABLED`;
-`device.status` one of `UNREGISTERED`, `PENDING`, `ACTIVE`, `REMOVED`; `session.state` one of
-`HELD` (by this installation), `HELD_ELSEWHERE`, `NONE`. `profiles.salt` is the account's random
-salt for profile fingerprints (`POST /profiles/claim`).
+Built: `userId`, `terms`, `account` and `entitlements`; `device`, `session` and `profiles` come with
+Phases 5 and 6.
+
+- `terms`: the current version, the one the account accepted (null for none), and where the
+  documents are published, under the environment's downloads URL.
+- `account.state`: one of `TRIAL`, `ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`, `DISABLED`. A new
+  account with neither a trial nor a subscription is `EXPIRED`.
+- `account.plan`: `starter` or `pro`, the subscription's, or else the trial's; null with neither.
+- `account.access`: whether the account may use the app, and why; the same decision every later
+  route makes (the account checks, above). `reason` is one of:
+
+  | `allowed` | `reason` | When |
+  | --- | --- | --- |
+  | true | `trial` | A trial whose end is ahead |
+  | true | `subscription_active` | Paid |
+  | true | `past_due_grace` | A renewal's payment failed less than 3 days ago (`graceEndsAt`) |
+  | true | `cancelled_until_period_end` | Cancelled, its paid period still running |
+  | false | `terms_required` | The current terms aren't accepted (checked first) |
+  | false | `account_disabled` | An administrator turned the account off |
+  | false | `trial_ended` | The trial is over, and there is no subscription |
+  | false | `trial_used_on_this_computer` | No trial: this computer (`X-Machine-Key`) had one, on another account |
+  | false | `computer_unidentified` | No trial: no machine key was sent |
+  | false | `no_trial_or_subscription` | Neither (a later route, which starts no trial) |
+  | false | `payment_past_due` | Unpaid for 3 days or more |
+  | false | `subscription_ended` | Cancelled and its period over, or ended |
+
+- `account.trial`, when there is one: its plan (`pro`), start and end (the server's times), and
+  the whole seconds left by the server's clock, never fewer than 0. Null otherwise.
+- `account.subscription`, when there is one: its `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`,
+  `EXPIRED`, as the payment provider's webhook writes it), `plan`, `currentPeriodEnd`,
+  `cancelAtPeriodEnd`, and `graceEndsAt` (3 days from the first failed payment, for `PAST_DUE`;
+  null otherwise). Null otherwise.
+- `entitlements`: what the plan allows the account (the plan's limits with the account's own
+  overrides, if support granted any); null with no plan.
+- `device.status` one of `UNREGISTERED`, `PENDING`, `ACTIVE`, `REMOVED`; `session.state` one of
+  `HELD` (by this installation), `HELD_ELSEWHERE`, `NONE`. `profiles.salt` is the account's random
+  salt for profile fingerprints (`POST /profiles/claim`).
+
+**The trial starts here.** The account's first `GET /me` with the current terms accepted, no trial
+or subscription yet, and not disabled, starts a 24-hour trial of Pro (the plan's `trialHours`) on
+the server's clock: once an account, and once a computer, whichever account it is signed in to.
+Without an `X-Machine-Key` no trial starts (`computer_unidentified`); from a computer that had one,
+none does (`trial_used_on_this_computer`), and nothing is written, so the same account signed in on
+a computer that never had a trial gets its own. A trial, once started, is never started again.
 
 Errors: `401`.
 
