@@ -1,11 +1,48 @@
 /*
- * Every color is a token here, light first and dark below, so both themes share the rules.
- * The main process sets the theme (System, Light or Dark) as Electron's nativeTheme.themeSource,
- * which is what prefers-color-scheme follows. Text tokens meet WCAG AA (4.5:1) on the
- * backgrounds they are used on. --bg is also the window's background in main.ts.
+ * The visual system: every color, size and radius is a token here, and the rules below use them,
+ * so each screen draws from the same few. Colors come light first and dark below, so both themes
+ * share the rules. The main process sets the theme (System, Light or Dark) as Electron's
+ * nativeTheme.themeSource, which is what prefers-color-scheme follows. Text tokens meet WCAG AA
+ * (4.5:1) on the backgrounds they are used on. --bg is also the window's background in main.ts.
+ *
+ * Type: one size per role. Body text is --text-md; --text-sm is for hints and second lines,
+ * --text-xs for pills, counts and the cards' uppercase headings; the stage's headings are larger.
+ * Spacing: --space-* between parts (the sidebar's cards, a card's sections, the stage's), smaller
+ * steps inside a control. Radii: controls (buttons, fields, menus) share one, boxes inside a card
+ * another, cards and banners a third. Every control is --control-height tall, or the small one.
  */
 :root {
   --sidebar-width: 360px;
+
+  --text-2xs: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 14px;
+  --text-xl: 15px;
+  --text-2xl: 17px;
+  --text-3xl: 20px;
+  --text-hero: 32px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --card-padding: 14px;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-control: 7px;
+  --radius-md: 8px;
+  --radius-lg: 14px;
+  --radius-full: 999px;
+  --control-height: 30px;
+  --control-height-sm: 24px;
+
   --bg: #f6f7f9;
   --surface: #ffffff;
   --border: #e3e6eb;
@@ -31,7 +68,7 @@
   --radius: 10px;
   color-scheme: light;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  font-size: 13px;
+  font-size: var(--text-md);
   line-height: 1.45;
   color: var(--text);
 }
@@ -98,8 +135,8 @@ button {
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 20px 8px 20px 16px;
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-2) var(--space-5) var(--space-4);
   overflow-y: auto;
   scrollbar-gutter: stable;
   border-right: 1px solid var(--border);
@@ -110,19 +147,28 @@ button {
  * right as the left, so the bar never covers the cards' edges or the theme menu's.
  */
 .overlay-scrollbars .sidebar {
-  padding-right: 16px;
+  padding-right: var(--space-4);
 }
 
-/* The title and theme on one row, the subtitle below across both, so the select never squeezes it. */
+/* The title, the owner's Admin button and the theme on one row, the subtitle below across them, so nothing squeezes the title. */
 .brand {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: 1fr auto auto;
   align-items: center;
-  column-gap: 8px;
+  column-gap: var(--space-2);
+}
+
+/* Each in its own column, so the theme menu stays at the row's end whether the Admin button shows or not. */
+.brand .admin-open {
+  grid-column: 2;
+}
+
+.brand .theme {
+  grid-column: 3;
 }
 
 .brand h1 {
-  font-size: 17px;
+  font-size: var(--text-2xl);
   font-weight: 650;
   letter-spacing: -0.01em;
 }
@@ -134,13 +180,13 @@ button {
 }
 
 .theme {
-  height: 24px;
+  height: var(--control-height-sm);
   padding: 0 4px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 
@@ -150,11 +196,38 @@ button {
   border-color: var(--accent);
 }
 
+/* The owner's way to the Admin view: as small as the theme menu beside it, the accent's while the view is open. */
+.admin-open {
+  height: var(--control-height-sm);
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.admin-open:hover:not(:disabled) {
+  background: var(--bg);
+}
+
+.admin-open[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.admin-open:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 14px;
+  padding: var(--card-padding);
 }
 
 .card-head {
@@ -170,7 +243,7 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -201,10 +274,10 @@ button {
 
 .primary,
 .secondary {
-  height: 30px;
+  height: var(--control-height);
   white-space: nowrap;
   padding: 0 14px;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   font-weight: 550;
 }
 
@@ -242,7 +315,7 @@ button:disabled {
 }
 
 .summary .name {
-  font-size: 14px;
+  font-size: var(--text-lg);
   font-weight: 600;
 }
 
@@ -270,7 +343,7 @@ button:disabled {
 }
 
 .field span {
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 550;
   color: var(--muted);
 }
@@ -278,17 +351,17 @@ button:disabled {
 .field input,
 .field select {
   width: 100%;
-  height: 30px;
+  height: var(--control-height);
   padding: 0 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--surface);
   font: inherit;
   color: var(--text);
 }
 
 .income-label {
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 550;
   color: var(--muted);
 }
@@ -327,7 +400,7 @@ button:disabled {
   height: 24px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   cursor: pointer;
@@ -353,7 +426,7 @@ button:disabled {
 }
 
 .field-hint {
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 1.35;
   color: var(--muted);
 }
@@ -370,7 +443,7 @@ button:disabled {
   margin: 8px 0 -2px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 650;
   color: var(--text);
 }
@@ -397,7 +470,7 @@ fieldset.field {
 fieldset.field legend {
   padding: 0;
   margin-bottom: 6px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 550;
   color: var(--muted);
 }
@@ -425,7 +498,7 @@ fieldset.field legend {
   height: 28px;
   padding: 0 12px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--surface);
   font-weight: 500;
   color: var(--text);
@@ -449,7 +522,7 @@ fieldset.field legend {
 .form-error {
   grid-column: 1 / -1;
   padding: 10px 12px;
-  border-radius: 7px;
+  border-radius: var(--radius-md);
   background: var(--danger-soft);
   color: var(--danger);
 }
@@ -478,10 +551,10 @@ fieldset.field legend {
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 30px;
+  height: var(--control-height);
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--text);
   text-align: left;
@@ -512,7 +585,7 @@ fieldset.field legend {
 
 .switcher-count {
   flex: none;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 
@@ -537,7 +610,7 @@ fieldset.field legend {
   display: grid;
   padding: 4px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   box-shadow: 0 8px 24px var(--shadow), 0 1px 3px var(--shadow);
 }
@@ -547,10 +620,10 @@ fieldset.field legend {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  height: 30px;
+  height: var(--control-height);
   padding: 0 10px 0 6px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--text);
   text-align: left;
@@ -648,7 +721,7 @@ fieldset.field legend {
 
 .site-question-site h4 {
   margin: 0 0 6px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 
@@ -676,7 +749,7 @@ fieldset.field legend {
 }
 
 .site-question .link {
-  height: 30px;
+  height: var(--control-height);
 }
 
 .site-question-rejected,
@@ -686,7 +759,7 @@ fieldset.field legend {
 }
 
 .site-question-rejected {
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 1.35;
   color: var(--danger);
 }
@@ -756,7 +829,7 @@ fieldset.field legend {
 /* What happened that no form shows: an email confirmed, a sign-in that ended. */
 .account-notice {
   padding: 8px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius-md);
   background: var(--success-soft);
   color: var(--success-text);
 }
@@ -770,7 +843,7 @@ fieldset.field legend {
 
 /* The plan and its state: "Pro trial - 23 h left"; in the warning colour once it may not be used. */
 .account-plan {
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 
 /* A paid plan's line, with Manage (Stripe's billing page) at its end. */
@@ -783,7 +856,7 @@ fieldset.field legend {
 
 .account-plan-row .link {
   flex: none;
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 
 .account-plan.refused {
@@ -800,7 +873,7 @@ fieldset.field legend {
   gap: 6px;
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   line-height: 1.4;
 }
 
@@ -837,7 +910,7 @@ fieldset.field legend {
 .status-left {
   flex: none;
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--accent);
@@ -848,7 +921,7 @@ fieldset.field legend {
 }
 
 .status-text {
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 
 .status .account-actions {
@@ -860,8 +933,8 @@ fieldset.field legend {
 /* In place of a button that can't do anything yet: "Subscriptions open soon". */
 .status-soon {
   padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
   font-weight: 600;
   white-space: nowrap;
   background: color-mix(in srgb, var(--surface) 70%, transparent);
@@ -869,7 +942,7 @@ fieldset.field legend {
 }
 
 .account-line {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 
@@ -887,7 +960,7 @@ fieldset.field legend {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 
 .account-devices span {
@@ -916,7 +989,7 @@ fieldset.field legend {
   gap: 10px;
   padding: 7px 10px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-md);
 }
 
 .device.current {
@@ -936,7 +1009,7 @@ fieldset.field legend {
 }
 
 .device-detail {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 
@@ -945,12 +1018,13 @@ fieldset.field legend {
   margin-left: auto;
 }
 
-/* Removing a computer, asked under it: what it does, then Cancel and Remove. */
-.device-confirm {
+/* Removing a computer or ending a tester's access, asked under its row: what it does, then the two buttons. */
+.device-confirm,
+.row-confirm {
   display: grid;
   gap: 8px;
   padding: 8px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius-md);
   background: var(--danger-soft);
   line-height: 1.4;
 }
@@ -970,7 +1044,7 @@ fieldset.field legend {
 /* Under a code's field, close to it. */
 .account-resend {
   margin-top: -4px;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 /* The digits typed spaced out, for reading them against the email; the placeholder as any other. */
@@ -984,7 +1058,7 @@ fieldset.field legend {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  font-size: 13px;
+  font-size: var(--text-md);
   color: var(--warn-text);
 }
 
@@ -1009,24 +1083,24 @@ fieldset.field legend {
   z-index: 50;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: var(--space-6);
   background: color-mix(in srgb, var(--bg) 72%, transparent);
   backdrop-filter: blur(3px);
 }
 
 .session-dialog {
   display: grid;
-  gap: 12px;
+  gap: var(--space-3);
   width: min(440px, 100%);
-  padding: 22px 22px 18px;
+  padding: var(--space-6) var(--space-6) var(--space-5);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: 0 12px 40px var(--shadow), 0 1px 3px var(--shadow);
 }
 
 .session-kicker {
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1035,7 +1109,7 @@ fieldset.field legend {
 
 .session-title {
   margin-top: -6px;
-  font-size: 18px;
+  font-size: var(--text-3xl);
   font-weight: 650;
   line-height: 1.3;
 }
@@ -1049,7 +1123,7 @@ fieldset.field legend {
 }
 
 .session-dialog .account-actions {
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 
 .session-sent:empty {
@@ -1074,36 +1148,6 @@ fieldset.field legend {
 .agree .link {
   font: inherit;
   font-weight: 550;
-}
-
-/* Testers, the owner's alone: folded to how many have access until Manage opens the invite and the list */
-
-#testers-card.folded .card-head {
-  margin-bottom: 2px;
-}
-
-.testers-summary {
-  font-size: 13px;
-  color: var(--muted);
-}
-
-.testers-summary.offline {
-  color: var(--warn-text);
-}
-
-#testers-card:not(.folded) .testers-summary {
-  margin-bottom: 10px;
-}
-
-.testers-body {
-  display: grid;
-  gap: 10px;
-}
-
-/* A tester whose access ended or was cancelled: listed, quieter. */
-.tester.over .device-name {
-  color: var(--muted);
-  font-weight: 500;
 }
 
 /* Gmail: once connected, one row (folded) until Manage opens it */
@@ -1156,7 +1200,7 @@ fieldset.field legend {
 
 /* A mistake in the box above it, said as it is found. */
 .field-error {
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.35;
   color: var(--danger);
 }
@@ -1178,7 +1222,7 @@ fieldset.field legend {
 }
 
 .guide-count {
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--muted);
 }
@@ -1201,7 +1245,7 @@ fieldset.field legend {
 
 .guide-title {
   margin: 2px 0 0;
-  font-size: 14px;
+  font-size: var(--text-lg);
   font-weight: 650;
 }
 
@@ -1231,13 +1275,13 @@ fieldset.field legend {
 
 .guide-tip {
   padding: 8px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius-md);
   background: var(--accent-soft);
   color: var(--text);
 }
 
 .guide-skip .link {
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .guide-help summary {
@@ -1250,7 +1294,7 @@ fieldset.field legend {
 .guide-help summary:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 .guide-help dl {
@@ -1362,16 +1406,9 @@ fieldset.field legend {
 
 /* The tabs, filter, chips and menus over the list, which scrolls on its own below them. */
 .sites-bar {
-  margin: 0 -14px;
-  padding: 0 14px 8px;
+  margin: 0 calc(-1 * var(--card-padding));
+  padding: 0 var(--card-padding) var(--space-2);
   border-bottom: 1px solid var(--border);
-}
-
-.keys {
-  font-size: 11px;
-  color: var(--muted);
-  white-space: nowrap;
-  cursor: help;
 }
 
 kbd {
@@ -1379,10 +1416,10 @@ kbd {
   min-width: 16px;
   padding: 0 3px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--bg);
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   line-height: 15px;
   text-align: center;
   color: var(--text);
@@ -1405,7 +1442,7 @@ kbd {
   min-width: 0;
   padding: 3px 2px 4px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--muted);
 }
@@ -1415,7 +1452,7 @@ kbd {
 }
 
 .chip-count {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 650;
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
@@ -1427,7 +1464,7 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 550;
 }
 
@@ -1455,7 +1492,7 @@ kbd {
   display: flex;
   gap: 2px;
   padding: 2px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--bg);
   border: 1px solid var(--border);
 }
@@ -1467,7 +1504,7 @@ kbd {
   padding: 0 6px;
   white-space: nowrap;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--muted);
   font-weight: 550;
@@ -1499,22 +1536,44 @@ kbd {
 
 .tabs.stacked .tab-count {
   margin-left: 0;
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 
 .site-tools {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   margin: 10px 0 4px;
+}
+
+/* The search box, with its shortcut at its end until something is typed in it. */
+.filter-box {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.filter-key {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--muted);
+}
+
+.filter:focus + .filter-key,
+.filter:not(:placeholder-shown) + .filter-key {
+  display: none;
 }
 
 .filter {
   flex: 1;
   min-width: 0;
-  height: 30px;
-  padding: 0 8px;
+  height: var(--control-height);
+  padding: 0 40px 0 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--surface);
   font: inherit;
   color: var(--text);
@@ -1540,10 +1599,10 @@ kbd {
 
 .facet {
   min-width: 0;
-  height: 30px;
+  height: var(--control-height);
   padding: 0 4px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--surface);
   font: inherit;
   color: var(--text);
@@ -1577,8 +1636,12 @@ kbd {
   padding: 0;
 }
 
+/* No rows: why, and Show all sites where the filters left them out. */
 .sites-empty {
-  padding: 10px 0 2px;
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  padding: var(--space-3) 0 2px;
   color: var(--muted);
 }
 
@@ -1622,7 +1685,7 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 
@@ -1641,8 +1704,8 @@ kbd {
 .mark {
   padding: 0 4px;
   border: 1px solid var(--border);
-  border-radius: 4px;
-  font-size: 10px;
+  border-radius: var(--radius-xs);
+  font-size: var(--text-2xs);
   font-weight: 600;
   line-height: 14px;
   letter-spacing: 0.02em;
@@ -1669,7 +1732,7 @@ kbd {
   align-items: center;
   gap: 2px 10px;
   margin-top: 8px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 
@@ -1690,7 +1753,7 @@ kbd {
   gap: 8px;
   padding: 0 6px;
   background: color-mix(in srgb, var(--bg) 60%, var(--surface));
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 650;
   cursor: pointer;
   user-select: none;
@@ -1727,7 +1790,7 @@ kbd {
 
 .group-done {
   flex: none;
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 550;
   color: var(--success-text);
 }
@@ -1747,7 +1810,7 @@ kbd {
 }
 
 .site-when {
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 1.2;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -1794,8 +1857,8 @@ kbd {
 
 .pill {
   padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
   font-weight: 600;
   white-space: nowrap;
   background: var(--neutral-soft);
@@ -1893,7 +1956,7 @@ kbd {
 .yolo-details summary:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 .yolo-sites {
@@ -1960,7 +2023,7 @@ kbd {
   align-items: baseline;
   gap: 6px;
   margin: 12px 0 2px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 650;
 }
 
@@ -1974,7 +2037,7 @@ kbd {
 
 .needs-group .link {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .needs-group .link + .link {
@@ -2002,7 +2065,7 @@ kbd {
 /* A long group's Show all, under its first few rows. */
 .needs-list + .more {
   margin: 2px 0 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 /* Two lines at most, the whole reason as the tooltip. */
@@ -2099,7 +2162,7 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
+  font-size: var(--text-lg);
   font-weight: 650;
 }
 
@@ -2111,7 +2174,7 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 
@@ -2145,10 +2208,271 @@ kbd {
 .panel-message.asks {
   padding: 8px 12px;
   border: 1px solid var(--banner-border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--banner-bg);
   color: var(--text);
   white-space: normal;
+}
+
+/* Admin: the owner's tools in the overview's place, a nav of areas beside the chosen one's panel */
+
+.admin {
+  grid-row: 1 / -1;
+  overflow-y: auto;
+  padding: var(--space-8) var(--space-10) var(--space-10);
+}
+
+.admin > * {
+  max-width: 960px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.admin-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.admin-head h1 {
+  font-size: var(--text-3xl);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.admin-head h1:focus {
+  outline: none;
+}
+
+.admin-head p {
+  margin-top: var(--space-1);
+  color: var(--muted);
+}
+
+.admin-body {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-6);
+  margin-top: var(--space-6);
+}
+
+/* One item per area, the chosen one marked as the sidebar's tabs mark theirs. */
+.admin-nav {
+  position: sticky;
+  top: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.admin-nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 34px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--muted);
+  font-weight: 550;
+  text-align: left;
+}
+
+.admin-nav-item:hover {
+  background: var(--neutral-soft);
+  color: var(--text);
+}
+
+.admin-nav-item[aria-current="page"] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--border), 0 1px 2px var(--shadow);
+}
+
+.admin-nav-item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.admin-nav-count {
+  margin-left: auto;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* Where the stage is narrow (the narrowest window), the nav goes over the panel, as a row. */
+@media (max-width: 1180px) {
+  .admin-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+
+  .admin-nav {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+  }
+}
+
+.admin-panel {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.admin-panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.admin-panel-head h2 {
+  font-size: var(--text-xl);
+  font-weight: 650;
+}
+
+.admin-panel-intro {
+  margin-top: calc(-1 * var(--space-2));
+  color: var(--muted);
+}
+
+/* A panel's list's heading: what its rows are, and how many. */
+.admin-group {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: var(--space-4) 0 var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.admin-group:first-child {
+  margin-top: 0;
+}
+
+.admin-group .tab-count {
+  margin-left: 0;
+  letter-spacing: 0;
+}
+
+/* Nothing to list yet, or the list being asked for. */
+.admin-empty {
+  padding: var(--space-6) var(--space-4);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  text-align: center;
+  color: var(--muted);
+}
+
+/* The list couldn't be had: why, and Try again. */
+.admin-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--banner-border);
+  border-radius: var(--radius-md);
+  background: var(--banner-bg);
+}
+
+/* Testers: the invite on one row (its email, its last day, Invite), the testers listed under it. */
+
+.testers-summary {
+  font-size: var(--text-md);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.testers-body,
+.testers-rest {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.invite-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 168px auto;
+  align-items: end;
+  column-gap: var(--space-3);
+  row-gap: 6px;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.invite-hint,
+.invite-form .form-error {
+  grid-column: 1 / -1;
+}
+
+.testers {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A row per tester: their email and access, its pill, End access; rows line up as a table's. */
+.tester {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px 92px;
+  align-items: center;
+  column-gap: var(--space-3);
+  min-height: 52px;
+  padding: var(--space-2) 0;
+}
+
+.tester + .tester,
+.row-confirm + .tester {
+  border-top: 1px solid var(--border);
+}
+
+.tester-text {
+  display: grid;
+  min-width: 0;
+}
+
+.tester-email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+
+.tester-detail {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.tester .pill {
+  justify-self: start;
+}
+
+.tester-action {
+  justify-self: end;
+}
+
+/* A tester whose access ended or was cancelled: listed, quieter. */
+.tester.over .tester-email {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.testers .row-confirm {
+  margin-bottom: var(--space-2);
 }
 
 /* Overview, in the panel's place while no site page shows */
@@ -2156,7 +2480,7 @@ kbd {
 .overview {
   grid-row: 1 / -1;
   overflow-y: auto;
-  padding: 32px 40px 40px;
+  padding: var(--space-8) var(--space-10) var(--space-10);
 }
 
 .overview > * {
@@ -2166,7 +2490,7 @@ kbd {
 }
 
 .ov-title h1 {
-  font-size: 20px;
+  font-size: var(--text-3xl);
   font-weight: 650;
   letter-spacing: -0.01em;
 }
@@ -2180,9 +2504,9 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  margin-top: 20px;
-  padding: 12px 14px;
+  gap: var(--space-4);
+  margin-top: var(--space-5);
+  padding: var(--space-3) var(--card-padding);
   border: 1px solid var(--banner-border);
   border-radius: var(--radius);
   background: var(--banner-bg);
@@ -2198,8 +2522,8 @@ kbd {
 .ov-sections {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 16px;
-  margin-top: 20px;
+  gap: var(--space-4);
+  margin-top: var(--space-5);
 }
 
 /* A column whose actions sit at its foot, so side by side cards' buttons line up. */
@@ -2220,7 +2544,7 @@ kbd {
 }
 
 .ov-head h2 {
-  font-size: 15px;
+  font-size: var(--text-xl);
   font-weight: 650;
 }
 
@@ -2234,7 +2558,7 @@ kbd {
 
 .ov-hero strong {
   margin-right: 2px;
-  font-size: 32px;
+  font-size: var(--text-hero);
   font-weight: 650;
   line-height: 1;
   letter-spacing: -0.02em;
@@ -2298,7 +2622,7 @@ kbd {
   width: 100%;
   padding: 4px 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--text);
   text-align: left;
@@ -2336,7 +2660,7 @@ button.ov-row:focus-visible {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--warn-soft);
   color: var(--warn-text);
 }
@@ -2362,9 +2686,9 @@ button.ov-row:focus-visible {
 }
 
 .ov-keys {
-  margin-top: 24px;
+  margin-top: var(--space-6);
   text-align: center;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 
@@ -2404,10 +2728,10 @@ button.ov-row:focus-visible {
 .ov-in-use {
   margin-left: 6px;
   padding: 0 5px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   font-weight: 600;
   vertical-align: 1px;
 }
@@ -2477,7 +2801,7 @@ button.ov-row:focus-visible {
 .ov-table thead th {
   height: 26px;
   border-top: 0;
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -2515,7 +2839,7 @@ button.ov-row:focus-visible {
   margin-left: -6px;
   overflow: hidden;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--accent);
   font-weight: 550;

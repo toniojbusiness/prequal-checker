@@ -840,7 +840,7 @@ export interface ProfileClaimView {
 }
 
 /**
- * The owner's testers (src/main/api/testerService.ts), for the owner's Testers card: shown only
+ * The owner's testers (src/main/api/testerService.ts), for the Admin view's Testers panel: offered only
  * when the backend says the account is the owner's, and every action decided by it.
  */
 export interface TestersView {

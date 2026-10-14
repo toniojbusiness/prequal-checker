@@ -2,7 +2,7 @@
 // made-up sites (fixtureSites) and two profiles, its api answered by test/siteListApi.ts. Its
 // categories and menus, search, folding, the keyboard, a run waiting on the user, each profile's
 // marks, how few rows it makes, and how fast it filters; the Simple sign-ups tab and Overview
-// card; and the update banner over it all.
+// card; a search that matches nothing; the owner's Admin view; and the update banner over it all.
 import { app, BrowserWindow } from "electron";
 import { build } from "esbuild";
 import assert from "node:assert/strict";
@@ -198,6 +198,50 @@ app.whenReady().then(async () => {
       assert.equal((await js<string[]>(`window.testHooks.planned()`)).at(-1), "simple");
       assert.equal(await js(`document.getElementById("tab-simple").getAttribute("aria-selected")`), "true");
       await js(`document.getElementById("yolo-cancel").click(); document.getElementById("tab-signup").click(); ${frame}`);
+    });
+
+    await check("a search that matches nothing says so, and Show all sites clears every filter", async () => {
+      await js(`document.querySelector('#chips [data-chip="failed"]').click()`);
+      await type("zzzz");
+      const empty = await js<{ hidden: boolean; text: string; link: string | undefined }>(`(() => { const e = document.getElementById("sites-empty"); return { hidden: e.hidden, text: e.querySelector("p").textContent, link: e.querySelector(".link")?.textContent }; })()`);
+      assert.deepEqual(empty, { hidden: false, text: "No sites match “zzzz” with these filters.", link: "Show all sites" });
+      await js(`document.querySelector("#sites-empty .link").click(); ${frame}`);
+      assert.equal(await js(`document.getElementById("site-filter").value`), "");
+      assert.equal(await js(`document.querySelector('#chips [data-chip="all"]').getAttribute("aria-pressed")`), "true");
+      assert.equal(await chip("all"), signups.length);
+      assert.equal(await js(`document.getElementById("sites-empty").hidden`), true);
+    });
+
+    await check("the owner's Admin button opens the Admin view in the overview's place, its Testers panel listing them; any other account has neither", async () => {
+      const plan = (view: object) => js(`window.testHooks.emit("plan", ${JSON.stringify({ state: "OWNER", plan: null, role: "owner", testerEndsAt: null, allowed: true, reason: "owner", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view })}); ${frame}`);
+      const seen = () => js<{ button: boolean; pressed: string | null; admin: boolean; overview: boolean; panel: boolean; nav: string; summary: string; rows: string[] }>(`(() => ({
+        button: !document.getElementById("admin-open").hidden,
+        pressed: document.getElementById("admin-open").getAttribute("aria-pressed"),
+        admin: !document.getElementById("admin").hidden,
+        overview: !document.getElementById("overview").hidden,
+        panel: !document.getElementById("testers-card").hidden,
+        nav: document.querySelector("#admin-nav [aria-current=page]")?.textContent ?? "",
+        summary: document.getElementById("testers-summary").textContent,
+        rows: [...document.querySelectorAll("#testers-card .tester")].map((r) => r.querySelector(".tester-email").textContent + " " + r.querySelector(".pill").textContent),
+      }))()`);
+      assert.equal((await seen()).button, false, "no Admin button without the owner's account");
+      await plan({});
+      assert.equal((await seen()).button, true);
+      await js(`document.getElementById("admin-open").click(); ${frame}`);
+      const day = new Date(Date.now() + 30 * 86_400_000).toISOString();
+      await js(`window.testHooks.emit("testers", ${JSON.stringify({ state: "ready", problem: null, notice: null, testers: [
+        { userId: "t1", email: "tess@example.com", state: "ACTIVE", signedIn: false, grantedAt: day, endsAt: day, cancelledAt: null },
+        { userId: "t2", email: "mara@example.com", state: "CANCELLED", signedIn: true, grantedAt: day, endsAt: null, cancelledAt: day },
+      ] })}); ${frame}`);
+      assert.deepEqual(await seen(), { button: true, pressed: "true", admin: true, overview: false, panel: true, nav: "Testers1", summary: "1 with access · 1 ended", rows: ["tess@example.com Invited", "mara@example.com Cancelled"] });
+      assert.equal(await js(`document.activeElement?.name`), "tester-email", "the keyboard is in the invite's email box");
+      await js(`document.getElementById("admin-close").click(); ${frame}`);
+      assert.deepEqual([(await seen()).admin, (await seen()).overview], [false, true]);
+      await js(`document.getElementById("admin-open").click(); ${frame}`);
+      // Another account's plan: the view closes and its button goes.
+      await plan({ state: "TRIAL", plan: "pro", role: null, reason: "trial", trialEndsAt: Date.now() + 3_600_000 });
+      const after = await seen();
+      assert.deepEqual([after.button, after.admin, after.overview, after.rows], [false, false, true, []]);
     });
 
     await check("a new version shows at the top: Restart to update waits for a run, Download opens it, Later hides it", async () => {

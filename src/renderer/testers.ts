@@ -1,29 +1,34 @@
 import { lastDay } from "../shared/plan";
 import type { Api, PlanView, TesterRow, TestersView } from "../shared/types";
+import type { AdminPanel } from "./admin";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
 /**
- * The owner's Testers card (docs/api-contract.md, the /admin/testers routes): shown only while the
- * backend says the signed-in account is the owner's (`show`, from the Account card's plan), and
- * hidden otherwise. Folded, a line of how many testers have access, and Manage; opened, an email and
- * an optional last day to invite one (Cognito emails a temporary password; free Pro until then, or
- * until cancelled), and the testers, each that has access with End access, which asks first. The
- * backend decides each action: this card only says what it answered.
+ * The owner's testers, the Admin view's Testers panel (docs/api-contract.md, the /admin/testers
+ * routes): asked for only while the backend says the signed-in account is the owner's (`show`, from
+ * the Account card's plan), and again each time the panel opens. An email and an optional last day
+ * invite one (Cognito emails a temporary password; free Pro until then, or until cancelled); the
+ * testers are listed, those with access first, each with End access, which asks first. The backend
+ * decides each action: this panel only says what it answered.
  */
-export function initTesters(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string): { show(plan: PlanView | null): void } {
-  const manage = card.querySelector<HTMLButtonElement>("#testers-manage")!;
-  const summary = card.querySelector<HTMLElement>("#testers-summary")!;
-  const body = card.querySelector<HTMLElement>("#testers-body")!;
+export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err: unknown) => string, changed: () => void = () => undefined): { show(plan: PlanView | null): void; panel: AdminPanel } {
+  const summary = panel.querySelector<HTMLElement>("#testers-summary")!;
+  const body = panel.querySelector<HTMLElement>("#testers-body")!;
+  /** The invite form's place, and the list's under it. */
+  const form = h("div", { className: "invite" });
+  const rest = h("div", { className: "testers-rest" });
+  body.replaceChildren(form, rest);
   let owner = false;
   let view: TestersView | null = null;
-  let managing = false;
   /** The tester whose cancelling is being confirmed. */
   let confirming: string | null = null;
   /** What the owner typed that isn't secret, kept across a re-render. */
   let email = "";
   let until = "";
   let ask = 0;
+  /** A list asked for and not answered yet, for the Try again of a list that couldn't be had. */
+  let loading = false;
 
   const button = (className: string, text: string, onClick: () => void) => {
     const b = h("button", { className, type: "button", textContent: text });
@@ -31,34 +36,42 @@ export function initTesters(api: Api, h: H, card: HTMLElement, cleanError: (err:
     return b;
   };
   const shortDate = (iso: string | null) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "");
-  const testers = (n: number) => `${n} tester${n === 1 ? "" : "s"}`;
+  const active = () => view?.testers.filter((tester) => tester.state === "ACTIVE").length ?? 0;
 
   function load(): void {
     const mine = ++ask;
+    loading = true;
+    render();
     void api.getTesters().then((next) => {
       if (mine !== ask || !owner) return;
+      loading = false;
       view = next;
       render();
     });
   }
 
-  /** The folded line: who has access now, and how many no longer do. */
-  function summaryText(): { text: string; offline: boolean } {
-    if (!view || view.state === "unknown") return { text: "Checking…", offline: false };
-    if (view.state === "offline" && !view.testers.length) return { text: view.problem ?? "OneProfile's server couldn't be reached.", offline: true };
-    const active = view.testers.filter((tester) => tester.state === "ACTIVE").length;
-    const over = view.testers.length - active;
-    if (!view.testers.length) return { text: "No testers yet", offline: false };
-    return { text: `${active ? testers(active) : "No testers"} with access${over ? `, ${over} ended` : ""}`, offline: false };
+  /** The panel's line: who has access now, and how many no longer do. */
+  function summaryText(): string {
+    if (!view || view.state === "unknown") return "";
+    if (!view.testers.length) return view.state === "offline" ? "" : "None yet";
+    const over = view.testers.length - active();
+    return [`${active()} with access`, ...(over ? [`${over} ended`] : [])].join(" · ");
   }
 
-  /** What a tester's line says of them under their email. */
-  function detail(row: TesterRow): string {
-    if (row.state === "CANCELLED") return `Cancelled ${shortDate(row.cancelledAt)}`;
-    if (row.state === "ENDED") return `Ended ${row.endsAt ? lastDay(row.endsAt) : ""}`.trim();
-    const ends = row.endsAt ? `through ${lastDay(row.endsAt)}` : "no end date";
+  /** A tester's state, as its pill says it. */
+  function status(row: TesterRow): [string, string] {
+    if (row.state === "CANCELLED") return ["Cancelled", ""];
+    if (row.state === "ENDED") return ["Ended", ""];
     // Invited: not signed in yet, the email's temporary password still to use.
-    return `${row.signedIn ? "Pro" : "Invited"} · ${ends}`;
+    return row.signedIn ? ["Pro", "submitted"] : ["Invited", "running"];
+  }
+
+  /** What a tester's line says of their access under their email. */
+  function detail(row: TesterRow): string {
+    if (row.state === "CANCELLED") return `Access cancelled ${shortDate(row.cancelledAt)}`.trim();
+    if (row.state === "ENDED") return `Access ended ${row.endsAt ? lastDay(row.endsAt) : ""}`.trim();
+    const ends = row.endsAt ? `Free Pro through ${lastDay(row.endsAt)}` : "Free Pro, no end date";
+    return row.signedIn ? ends : `${ends} · hasn't signed in yet`;
   }
 
   function inviteForm(): HTMLElement {
@@ -69,11 +82,12 @@ export function initTesters(api: Api, h: H, card: HTMLElement, cleanError: (err:
     const problem = h("div", { className: "form-error", role: "alert", hidden: true });
     const el = h(
       "form",
-      { className: "account-form", noValidate: true },
-      h("label", { className: "field wide" }, h("span", { textContent: "Email" }), input),
-      h("label", { className: "field wide" }, h("span", { textContent: "Last day (optional)" }), date, h("span", { className: "field-hint", textContent: "Free Pro access through this day. Leave it empty for no end; you can end it at any time." })),
+      { className: "invite-form", noValidate: true, ariaLabel: "Invite a tester" },
+      h("label", { className: "field invite-email" }, h("span", { textContent: "Email" }), input),
+      h("label", { className: "field invite-until" }, h("span", { textContent: "Last day (optional)" }), date),
+      h("div", { className: "invite-submit" }, submit),
+      h("p", { className: "field-hint invite-hint", textContent: "Free Pro access through the last day. Leave it empty for no end date." }),
       problem,
-      h("div", { className: "account-actions" }, submit),
     );
     input.addEventListener("input", () => (email = input.value));
     date.addEventListener("input", () => (until = date.value));
@@ -85,11 +99,19 @@ export function initTesters(api: Api, h: H, card: HTMLElement, cleanError: (err:
         problem.hidden = !text;
         problem.textContent = text ?? "";
       };
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return say("Enter the tester's email address.");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        say("Enter the tester's email address.");
+        input.focus();
+        return;
+      }
       // Through the day picked: access ends as the next one starts, on this computer's calendar.
       const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(until);
       const endsAt = day ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]) + 1).toISOString() : null;
-      if (until && (!endsAt || Date.parse(endsAt) <= Date.now())) return say("Pick a last day from today on, or leave it empty for no end.");
+      if (until && (!endsAt || Date.parse(endsAt) <= Date.now())) {
+        say("Pick a last day from today on, or leave it empty for no end date.");
+        date.focus();
+        return;
+      }
       say(null);
       submit.disabled = true;
       submit.textContent = "Inviting…";
@@ -97,7 +119,10 @@ export function initTesters(api: Api, h: H, card: HTMLElement, cleanError: (err:
         (next) => {
           email = "";
           until = "";
+          // The invite sent: its form is made again, empty.
+          form.replaceChildren();
           shown(next);
+          form.querySelector<HTMLInputElement>("[name=tester-email]")?.focus();
         },
         (err) => {
           submit.disabled = false;
@@ -136,61 +161,79 @@ export function initTesters(api: Api, h: H, card: HTMLElement, cleanError: (err:
     });
     return h(
       "li",
-      { className: "device-confirm", role: "group", ariaLabel: `End ${name}'s access` },
+      { className: "row-confirm", role: "group", ariaLabel: `End ${name}'s access` },
       h("p", { textContent: `End ${name}'s access? OneProfile stops working for them at their next request. You can invite them again later.` }),
       problem,
       h("div", { className: "account-actions" }, keep, go),
     );
   }
 
-  function list(): HTMLElement | null {
-    if (!view?.testers.length) return null;
-    const rows = view.testers.flatMap((row) => {
+  /** A group of testers under its heading: those with access, or those whose access is over. */
+  function group(title: string, rows: TesterRow[]): HTMLElement[] {
+    if (!rows.length) return [];
+    const items = rows.flatMap((row) => {
       const name = row.email || "Account deleted";
+      const [label, tone] = status(row);
       const item = h(
         "li",
-        { className: `device tester${row.state === "ACTIVE" ? "" : " over"}` },
-        h("span", { className: "device-text" }, h("span", { className: "device-name", textContent: name, title: name }), h("span", { className: "device-detail", textContent: detail(row) })),
-        ...(row.state === "ACTIVE" && confirming !== row.userId
-          ? [
-              button("link danger", "End access", () => {
-                confirming = row.userId;
-                render();
-              }),
-            ]
-          : []),
+        { className: `tester${row.state === "ACTIVE" ? "" : " over"}` },
+        h("span", { className: "tester-text" }, h("span", { className: "tester-email", textContent: name, title: name }), h("span", { className: "tester-detail", textContent: detail(row) })),
+        h("span", { className: `pill ${tone}`, textContent: label }),
+        h("span", { className: "tester-action" }, ...(row.state === "ACTIVE" && confirming !== row.userId
+          ? [button("link danger", "End access", () => {
+              confirming = row.userId;
+              render();
+              rest.querySelector<HTMLButtonElement>(".row-confirm .secondary")?.focus();
+            })]
+          : [])),
       );
       return confirming === row.userId ? [item, cancelling(row)] : [item];
     });
-    return h("ul", { className: "devices testers" }, ...rows);
+    return [h("h3", { className: "admin-group" }, h("span", { textContent: title }), h("span", { className: "tab-count", textContent: String(rows.length) })), h("ul", { className: "testers" }, ...items)];
+  }
+
+  function list(): HTMLElement[] {
+    if (!view || view.state === "unknown") return [h("p", { className: "admin-empty", role: "status", textContent: "Loading testers…" })];
+    if (view.state === "offline" && !view.testers.length) {
+      const retry = button("secondary", loading ? "Trying again…" : "Try again", load);
+      retry.disabled = loading;
+      return [h("div", { className: "admin-callout" }, h("p", { textContent: view.problem ?? "OneProfile's server couldn't be reached." }), retry)];
+    }
+    if (!view.testers.length) return [h("p", { className: "admin-empty", textContent: "No testers yet. Invite someone above to give them free Pro access." })];
+    return [
+      ...group("With access", view.testers.filter((row) => row.state === "ACTIVE")),
+      ...group("Access ended", view.testers.filter((row) => row.state !== "ACTIVE")),
+    ];
   }
 
   function render(): void {
-    card.hidden = !owner;
-    if (!owner) return;
-    const line = summaryText();
-    summary.textContent = line.text;
-    summary.classList.toggle("offline", line.offline);
-    card.classList.toggle("folded", !managing);
-    body.hidden = !managing;
-    manage.textContent = managing ? "Done" : "Manage";
-    manage.setAttribute("aria-expanded", String(managing));
-    if (!managing) return;
-    const listed = list();
-    body.replaceChildren(
+    if (!owner) {
+      form.replaceChildren();
+      rest.replaceChildren();
+      summary.textContent = "";
+      changed();
+      return;
+    }
+    summary.textContent = summaryText();
+    // The form is made once a list is asked for, and again only once an invite is sent, so a
+    // render while the owner types keeps what is typed and where the keyboard is.
+    if (!form.childElementCount) form.append(inviteForm());
+    const offline = view?.state === "offline" && view.testers.length && view.problem ? [h("p", { className: "account-line offline", role: "status", textContent: view.problem })] : [];
+    rest.replaceChildren(
       ...(view?.notice ? [h("p", { className: "account-notice", role: "status", textContent: view.notice })] : []),
-      ...(view?.state === "offline" && view.problem ? [h("p", { className: "account-line offline", textContent: view.problem })] : []),
-      inviteForm(),
-      ...(listed ? [listed] : []),
+      ...offline,
+      h("div", { className: "testers-list" }, ...list()),
     );
+    changed();
   }
 
   function shown(next: TestersView): void {
     ask++;
+    loading = false;
     view = next;
     render();
     // What happened is said for a while, long enough to read it (a test environment's address
-    // approval says more), then the card goes back to the list.
+    // approval says more), then the panel goes back to the list.
     if (next.notice) {
       setTimeout(
         () => {
@@ -211,14 +254,6 @@ export function initTesters(api: Api, h: H, card: HTMLElement, cleanError: (err:
   api.onDevices((devices) => {
     if (owner && devices.state === "active" && view?.state !== "ready") load();
   });
-  manage.addEventListener("click", () => {
-    managing = !managing;
-    confirming = null;
-    // Opened: the list asked again, as testers sign in and grants end meanwhile.
-    if (managing) load();
-    render();
-    if (managing) body.querySelector<HTMLInputElement>("input")?.focus();
-  });
 
   return {
     show(plan) {
@@ -226,13 +261,25 @@ export function initTesters(api: Api, h: H, card: HTMLElement, cleanError: (err:
       if (now === owner) return;
       owner = now;
       view = null;
-      managing = false;
       confirming = null;
       email = "";
       until = "";
       ask++;
+      form.replaceChildren();
       if (owner) load();
-      render();
+      else render();
+    },
+    panel: {
+      id: "testers",
+      title: "Testers",
+      el: panel,
+      badge: () => (view?.state === "ready" || view?.testers.length ? String(active()) : ""),
+      opened() {
+        // Asked again, as testers sign in and grants end meanwhile.
+        confirming = null;
+        if (owner) load();
+        form.querySelector<HTMLInputElement>("[name=tester-email]")?.focus();
+      },
     },
   };
 }
