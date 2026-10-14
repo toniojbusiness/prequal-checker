@@ -206,7 +206,7 @@ export class SessionService {
       });
     } catch (err) {
       if (err instanceof ApiError && err.code === "code_rate_limited") throw new Error(`Wait until ${when(err.details.retryAt)} to ask for another code.`);
-      if (err instanceof ApiError && err.code === "code_not_sent") throw new Error("The code couldn't be emailed. Try again in a minute.");
+      if (err instanceof ApiError && err.code === "code_not_sent") throw new Error(codeProblem(err));
       if (err instanceof ApiError && err.code === "email_unverified") throw new Error("Your account's email isn't confirmed, so no code can be sent to it.");
       throw new Error(problemOf(err));
     }

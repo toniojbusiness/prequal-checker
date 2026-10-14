@@ -57,7 +57,7 @@ async function setUp() {
         sent.push({ kind: "device", to, code, platform });
       },
       async sendTakeoverCode(to, code, platform) {
-        if (failMail) throw new Error("MessageRejected");
+        if (failMail) throw Object.assign(new Error("Email address is not verified. The following identities failed the check in region US-EAST-1: sam@example.com"), { name: "MessageRejected" });
         sent.push({ kind: "takeover", to, code, platform });
       },
     },
@@ -289,12 +289,19 @@ test("takeover codes are the device codes' limits: 10 minutes, 5 wrong tries, on
   assert.match(body(limited).retryAt, /^2026-10-15T/);
 });
 
-test("a takeover code that couldn't be emailed answers 503 code_not_sent", async () => {
+test("a takeover code that couldn't be emailed answers 503 code_not_sent with why, and counts against no limit: asked again at once, it is sent", async () => {
   const t = await setUp();
   await t.as(A).lease();
   t.failMail(true);
   const answer = await t.as(B).lease({ takeOver: true });
-  assert.deepEqual([answer.statusCode, body(answer).error], [503, "code_not_sent"]);
+  assert.deepEqual([answer.statusCode, body(answer).error, body(answer).reason], [503, "code_not_sent", "address_unverified"]);
+  const record = await t.accounts.record(USER);
+  assert.deepEqual([record.takeovers, record.account?.recentCodes ?? []], [[], []]);
+  for (let tries = 0; tries < 12; tries++) assert.equal((await t.as(B).lease({ takeOver: true, resend: true })).statusCode, 503, `try ${tries}`);
+  t.failMail(false);
+  const sent = await t.as(B).lease({ takeOver: true, resend: true });
+  assert.equal(sent.statusCode, 202, sent.body);
+  assert.equal((await t.as(B).lease({ takeOver: true, code: t.sent.at(-1)?.code })).statusCode, 200);
 });
 
 test("every route that does something needs the session; GET /me, the device routes and the lease's own don't", async () => {

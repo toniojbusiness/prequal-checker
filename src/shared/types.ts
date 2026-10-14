@@ -762,6 +762,11 @@ export interface DevicesView {
   state: "unknown" | "active" | "code" | "limit" | "review" | "unavailable";
   /** Where the code was emailed, masked (s•••@example.com), while one is awaited. */
   sentTo: string | null;
+  /**
+   * With "code": the last code asked for couldn't be emailed (`problem` says why, in words), so
+   * there is none to enter: the card offers to send it again, which no wait holds back.
+   */
+  codeNotSent: boolean;
   /** The account's computers in use or waiting on a code, this one marked; empty until listed. */
   devices: DeviceRow[];
   /** What the plan allows: its computers, and its removals in 30 days, with those left and when the next frees up; null for no limit (the owner's). */

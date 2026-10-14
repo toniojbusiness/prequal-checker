@@ -206,7 +206,18 @@ for (const name of ENVIRONMENTS) {
     assert.ok(!JSON.stringify(Object.values(allowed)).includes("kms:"), "no function may use the catalog key");
     // The owner's testers: making a tester's account and reading it; GSI1 for the list, alone of the index's uses.
     const index = { "Fn::Join": ["", [{ "Fn::GetAtt": ["Table", "Arn"] }, "/index/GSI1"]] };
-    assert.deepEqual(calls("adminTestersCreate"), [{ actions: ["dynamodb:PutItem", "dynamodb:Query"], resource: table }, { actions: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser"], resource: pool }]);
+    // In SES's sandbox (dev), the invite also starts the tester's address's verification there: it
+    // asks whether the account still is, and of the address, and makes an email address's identity
+    // (on "*", the only resource SES's VerifyEmailIdentity takes); it sends nothing itself.
+    const identities = { "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, ":ses:", { Ref: "AWS::Region" }, ":", { Ref: "AWS::AccountId" }, ":identity/*"]] };
+    assert.deepEqual(calls("adminTestersCreate"), [
+      { actions: ["dynamodb:PutItem", "dynamodb:Query"], resource: table },
+      { actions: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser"], resource: pool },
+      ...(sender.sandbox ? [{ actions: ["ses:GetAccount", "ses:VerifyEmailIdentity"], resource: "*" }, { actions: ["ses:GetEmailIdentity"], resource: identities }] : []),
+    ]);
+    // Only the two that email codes, and the invite in the sandbox, may make SES calls at all.
+    const sesCallers = Object.entries(allowed).filter(([, statements]) => statements.some((st) => st.actions.some((action) => action.startsWith("ses:")))).map(([fn]) => fn);
+    assert.deepEqual(sesCallers.sort(), [`prequal-checker-${name}-devicesRegister`, `prequal-checker-${name}-sessionsLease`, ...(sender.sandbox ? [`prequal-checker-${name}-adminTestersCreate`] : [])].sort());
     assert.deepEqual(calls("adminTestersList"), [{ actions: ["dynamodb:Query"], resource: table }, { actions: ["dynamodb:Query"], resource: index }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
     assert.deepEqual(calls("adminTestersCancel"), [{ actions: ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
     // Stripe's secret key, by the name the owner put it under, to the three payment functions alone;
@@ -233,6 +244,11 @@ for (const name of ENVIRONMENTS) {
   test(`${name}: the owner's account is the owners group, and no function may change a user's groups or attributes, so nothing in the app or the API can make an owner`, () => {
     template.hasResourceProperties("AWS::Cognito::UserPoolGroup", { GroupName: OWNER_GROUP, UserPoolId: { Ref: "UserPool" } });
     template.resourceCountIs("AWS::Cognito::UserPoolGroup", 1);
+    // Its members are the owner's role: it keeps the logical id it was first deployed with, and is
+    // retained, so a deploy from a branch without it (or that would replace it) never deletes it.
+    const owners = byId(template, "AuthOwnersGroupAA681D42");
+    assert.equal(Auth.OWNERS_GROUP_ID, "AuthOwnersGroupAA681D42");
+    assert.deepEqual([owners.Type, owners.Properties.GroupName, owners.DeletionPolicy, owners.UpdateReplacePolicy], ["AWS::Cognito::UserPoolGroup", OWNER_GROUP, "Retain", "Retain"]);
     assert.equal(Auth.OWNER_GROUP, OWNER_GROUP, "the backend reads the group the stack makes");
     const granted = Object.values(permissions(template)).flatMap((statements) => statements.flatMap((st) => st.actions));
     for (const action of granted) {
@@ -273,6 +289,9 @@ for (const name of ENVIRONMENTS) {
     for (const fn of FUNCTIONS.filter((fn) => fn !== "stripeWebhook")) assert.equal(variables(fn).PAYMENT_WEBHOOK_SECRET_ARN, undefined, fn);
     // Checkout's and the portal's pages to come back to are on the stack's own distribution.
     for (const fn of ["billingCheckout", "billingPortal"]) assert.match(JSON.stringify(variables(fn).DOWNLOADS_URL), /https:\/\/.*DistributionCdn.*DomainName/, fn);
+    // The invite is told SES is in its sandbox where it is, and no other function is.
+    assert.equal(variables("adminTestersCreate").CODE_EMAIL_SANDBOX, sender.sandbox ? "true" : undefined);
+    for (const fn of FUNCTIONS.filter((fn) => fn !== "adminTestersCreate")) assert.equal(variables(fn).CODE_EMAIL_SANDBOX, undefined, fn);
     // GET /me links the terms' documents, published on the stack's own distribution.
     assert.match(JSON.stringify(variables("me").DOWNLOADS_URL), /https:\/\/.*DistributionCdn.*DomainName/);
     assert.equal(variables("terms").DOWNLOADS_URL, undefined);

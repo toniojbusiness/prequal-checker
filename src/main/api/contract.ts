@@ -284,6 +284,12 @@ export interface InviteTester {
 export interface TesterGranted {
   tester: Tester;
   invited: boolean;
+  /**
+   * Where the environment's SES is in its sandbox (dev), the tester's address, which no code reaches
+   * until it is verified there: "sent", SES emailed it the link; "verified", it is already; "failed",
+   * SES couldn't be asked (inviting again asks again). None out of the sandbox.
+   */
+  addressApproval?: "sent" | "verified" | "failed";
 }
 
 /** GET /admin/testers. */

@@ -2377,7 +2377,7 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   const day = 86_400_000;
   const mac = { installationId: "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", label: "Sam's MacBook Pro", platform: "darwin", status: "ACTIVE", current: false, lastSeenAt: new Date(Date.now() - 2 * day).toISOString() } as const;
   const pc = { installationId: "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c", label: "SAMS-WORK-PC", platform: "win32", status: "PENDING", current: false, lastSeenAt: new Date().toISOString() } as const;
-  const devices = (view: Partial<DevicesView>) => ui.send("devices:status", { state: "active", sentTo: null, devices: [], limits: { maxDevices: 2, used: 2, swapsPer30Days: 2, swapsLeft: 1, nextSwapAt: null }, problem: null, notice: null, ...view } satisfies DevicesView);
+  const devices = (view: Partial<DevicesView>) => ui.send("devices:status", { state: "active", sentTo: null, codeNotSent: false, devices: [], limits: { maxDevices: 2, used: 2, swapsPer30Days: 2, swapsLeft: 1, nextSwapAt: null }, problem: null, notice: null, ...view } satisfies DevicesView);
   devices({ state: "code", sentTo: "s•••@example.com" });
   await both("account-device-code");
   devices({ state: "limit", devices: [mac, pc] });
@@ -2475,7 +2475,7 @@ async function snapshotSession(both: (name: string) => Promise<void>): Promise<v
   const minute = 60_000;
   const heldBy = { label: "SAMS-WORK-PC", platform: "win32", since: new Date(Date.now() - 95 * minute).toISOString(), lastSeenAt: new Date(Date.now() - minute).toISOString() };
   const session = (view: Partial<SessionView>) => ui.send("session:status", { state: "elsewhere", heldBy, code: null, screen: true, problem: null, notice: null, ...view } satisfies SessionView);
-  ui.send("devices:status", { state: "active", sentTo: null, devices: [], limits: { maxDevices: 2, used: 2, swapsPer30Days: 2, swapsLeft: 2, nextSwapAt: null }, problem: null, notice: null } satisfies DevicesView);
+  ui.send("devices:status", { state: "active", sentTo: null, codeNotSent: false, devices: [], limits: { maxDevices: 2, used: 2, swapsPer30Days: 2, swapsLeft: 2, nextSwapAt: null }, problem: null, notice: null } satisfies DevicesView);
   session({});
   await both("session-in-use");
   // The code emailed: its step, as the screen opens on an open code.

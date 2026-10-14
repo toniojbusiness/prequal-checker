@@ -15,6 +15,23 @@ export interface Mailer {
   sendTakeoverCode(to: string, code: string, platform: string | undefined): Promise<void>;
 }
 
+/**
+ * Why a code couldn't be emailed, as the app tells its user (docs/api-contract.md, `503
+ * code_not_sent`): `address_unverified`, SES's sandbox, which mails only addresses verified in it,
+ * and this isn't yet (an environment before production access: dev); `busy`, SES's sending rate or
+ * daily quota; `unavailable`, anything else (SES unreachable, or sending paused).
+ */
+export type SendFailure = "address_unverified" | "busy" | "unavailable";
+
+/** Why `err`, SES's refusal of a send, refused it (SendFailure). */
+export function sendFailure(err: unknown): SendFailure {
+  const { name, message } = (err ?? {}) as { name?: unknown; message?: unknown };
+  // The sandbox's refusal of a recipient: "Email address is not verified. The following identities failed the check ...".
+  if (name === "MessageRejected" && typeof message === "string" && /not verified/i.test(message)) return "address_unverified";
+  if (name === "TooManyRequestsException" || name === "LimitExceededException" || name === "ThrottlingException") return "busy";
+  return "unavailable";
+}
+
 /** What sends the email: SES's client, or a test's stand-in. */
 export interface EmailSender {
   send(command: SendEmailCommand): Promise<unknown>;

@@ -209,6 +209,21 @@ export interface CodeSend {
   recentCodes: string[];
 }
 
+/**
+ * A code that couldn't be emailed (a device's or a takeover's), taken back: its item deleted, if it is still the one written,
+ * and the account's `recentCodes` set back to what they were before it, if nothing changed the
+ * account since its write (`version`, the version that write left). A code never sent counts
+ * against no limit, and leaves no code for the device to wait on.
+ */
+export interface CodeWithdrawal {
+  version: number;
+  installationId: string;
+  codeHash: string;
+  recentCodes: string[];
+  /** A device's code (VERIFY#), by default, or a session takeover's (TAKEOVER#). */
+  kind?: CodeKind;
+}
+
 /** A code entered rightly: the device becomes ACTIVE, bound to `cognitoDeviceKey`, and the code goes, both only if neither changed since. */
 export interface Verification {
   installationId: string;
@@ -318,6 +333,8 @@ export interface Accounts {
   registerDevice(userId: string, registration: Registration): Promise<Written>;
   /** Keeps a new code for a device (CodeSend), replacing any it had. */
   sendCode(userId: string, send: CodeSend): Promise<Written>;
+  /** Takes back a code that couldn't be emailed (CodeWithdrawal). */
+  withdrawCode(userId: string, withdrawal: CodeWithdrawal): Promise<Written>;
   /** Counts a wrong code against the installation's code of `kind` (a device's, by default), only if `attempts` is still what was read. */
   countAttempt(userId: string, installationId: string, attempts: number, kind?: CodeKind): Promise<Written>;
   /** Activates a device whose code was entered rightly (Verification). */
@@ -573,6 +590,28 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
             TransactItems: [
               { ConditionCheck: { TableName: tableName, Key: deviceKey(userId, code.installationId), ConditionExpression: "#status = :status", ExpressionAttributeNames: { "#status": "status" }, ExpressionAttributeValues: { ":status": status } } },
               { Put: { TableName: tableName, Item: codeItem(userId, code) } },
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: accountKey(userId),
+                  UpdateExpression: "SET recentCodes = :codes, #version = :next",
+                  ConditionExpression: `attribute_exists(PK) AND ${pinned.condition}`,
+                  ExpressionAttributeNames: pinned.names,
+                  ExpressionAttributeValues: { ...pinned.values, ":codes": recentCodes, ":next": version + 1 },
+                },
+              },
+            ],
+          }),
+        ),
+      );
+    },
+    async withdrawCode(userId, { version, installationId, codeHash, recentCodes, kind = "device" }) {
+      const pinned = versionIs(version);
+      return written(
+        client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              { Delete: { TableName: tableName, Key: codeKeyOf(kind)(userId, installationId), ConditionExpression: "codeHash = :hash", ExpressionAttributeValues: { ":hash": codeHash } } },
               {
                 Update: {
                   TableName: tableName,

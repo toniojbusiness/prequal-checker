@@ -431,6 +431,32 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     return h("li", { className: "device-confirm", role: "group", ariaLabel: `Remove ${name}` }, h("p", { textContent: message.trim() }), problem, h("div", { className: "account-actions" }, back, go));
   }
 
+  /**
+   * The code that adds this computer couldn't be emailed: why, in words, and Try again, which asks
+   * for it again at once (a code never sent holds nothing back). Its field shows once one is sent.
+   */
+  function codeNotSentPanel(): HTMLElement {
+    const problem = h("div", { className: "form-error", role: "alert", textContent: devices?.problem ?? "We couldn't email your code. Try again in a few minutes." });
+    const retry = h("button", { className: "primary", type: "button", textContent: "Try again" });
+    retry.addEventListener("click", () => {
+      retry.disabled = true;
+      retry.textContent = "Sending…";
+      api.resendDeviceCode().then(showDevices, (err) => {
+        retry.disabled = false;
+        retry.textContent = "Try again";
+        problem.textContent = cleanError(err);
+      });
+    });
+    return h(
+      "div",
+      { className: "account-form" },
+      h("p", { className: "account-subhead", textContent: "Add this computer" }),
+      note("To add this computer to your account, we email a code to your account's address. This time it couldn't be sent, so there's no code to enter yet."),
+      problem,
+      h("div", { className: "account-actions" }, retry),
+    );
+  }
+
   /** The emailed code that adds this computer to the account, with Send a new code. */
   function deviceCodeForm(): HTMLElement {
     const input = codeInput();
@@ -497,7 +523,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   /** What this computer needs of the card, for a signed-in account: its code, or a computer removed for it; or the line and, managing, the list. */
   function deviceParts(): HTMLElement[] {
     if (!devices) return [];
-    if (devices.state === "code") return [deviceCodeForm()];
+    if (devices.state === "code") return [devices.codeNotSent ? codeNotSentPanel() : deviceCodeForm()];
     if (devices.state === "review") return [reviewPanel()];
     if (devices.state === "limit") {
       const max = devices.limits?.maxDevices;
@@ -558,7 +584,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         : sessionElsewhere()
           ? ["In use elsewhere", "needs-user"]
         : devices?.state === "code"
-          ? ["Code needed", "needs-user"]
+          ? [devices.codeNotSent ? "Code not sent" : "Code needed", "needs-user"]
           : devices?.state === "limit"
             ? ["Computer limit", "needs-user"]
             : devices?.state === "review"

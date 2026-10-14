@@ -88,6 +88,7 @@ test("a new computer registers with its platform, the app's version and its name
   assert.deepEqual(view, {
     state: "code",
     sentTo: "s•••@example.com",
+    codeNotSent: false,
     devices: [
       { installationId: MAC.installationId, label: "Sam's MacBook Pro", platform: "darwin", status: "ACTIVE", current: false, lastSeenAt: "2026-10-12T09:00:00Z" },
       { installationId: PC.installationId, label: "SAMS-PC", platform: "win32", status: "PENDING", current: true, lastSeenAt: "2026-10-14T09:00:00Z" },
@@ -154,6 +155,25 @@ test("a new code is asked for with resend, and too soon is refused with when it 
   assert.deepEqual([resent.state, resent.notice], ["code", "A new code is on its way."]);
   answers = [json(429, { error: "code_rate_limited", retryAt: new Date(Date.now() + 60_000).toISOString() })];
   assert.match(await refusal(service.resend()), /^Wait until .+ to ask for another code\.$/);
+});
+
+test("a code that couldn't be emailed says why in words, with no code to enter, and asking again sends one at once", async () => {
+  const service = devices();
+  answers = [json(503, { error: "code_not_sent", reason: "address_unverified", message: "words" }), json(200, { devices: [PC], limits: LIMITS })];
+  const first = await service.current();
+  assert.deepEqual([first.state, first.codeNotSent, first.sentTo, first.devices.length], ["code", true, null, 1]);
+  assert.match(first.problem ?? "", /^We couldn't email your code: this test version of OneProfile can only email addresses approved for it, and yours isn't yet\. Open the link in the email from Amazon Web Services/);
+  // Asked again and still not sent: the view says so, rather than a refusal, with the reason's words.
+  answers = [json(503, { error: "code_not_sent", reason: "busy" })];
+  const busy = await service.resend();
+  assert.deepEqual([busy.state, busy.codeNotSent, busy.problem, busy.notice], ["code", true, "We couldn't email your code: the email service is busy. Try again in a few minutes.", null]);
+  answers = [json(503, { error: "code_not_sent" })];
+  assert.equal((await service.resend()).problem, "We couldn't email your code just now. Try again in a few minutes.", "a reason the app doesn't know");
+  // Sent: the code's field, and no problem left.
+  answers = [json(202, { device: { status: "PENDING" }, codeSentTo: "s•••@example.com" })];
+  const sent = await service.resend();
+  assert.deepEqual([sent.state, sent.codeNotSent, sent.sentTo, sent.problem, sent.notice], ["code", false, "s•••@example.com", null, "Your code is on its way."]);
+  assert.deepEqual(seen.filter((request) => request.method === "POST").map((request) => JSON.parse(request.body).resend), [undefined, true, true, true]);
 });
 
 test("removing a computer refused for the limit registers this one again; past the plan's removals, it is refused with the day the next frees up", async () => {
