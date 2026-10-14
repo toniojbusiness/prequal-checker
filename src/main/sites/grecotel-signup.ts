@@ -7,7 +7,7 @@ import type { SignupAdapter } from "../adapters/types";
 const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*]).{8,}$/;
 
 /** The required club terms box ("By subscribing to Grecotel's Loyalty Club you accept the relevant Terms and Conditions") agrees to its terms. */
-const QUESTIONS: SiteQuestion[] = [{ id: "termsAgreement", ask: [/^by subscribing to grecotel.s loyalty club you accept\b/], controls: ["checkbox"], answer: () => check() }];
+const QUESTIONS: SiteQuestion[] = [{ id: "termsAgreement", ask: [/\bby subscribing to grecotel.{1,3}s loyalty club\b/], controls: ["checkbox"], answer: () => check() }];
 
 /**
  * Grecotel (hotels and resorts in Greece) and its free Privilege Club, on its own WordPress site:
