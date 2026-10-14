@@ -10,14 +10,21 @@ import { Devices } from "./devices.ts";
 import { Distribution } from "./distribution.ts";
 import type { EnvironmentConfig } from "./environments.ts";
 import type { FeatureProps } from "./feature.ts";
+import { Deployer } from "./github.ts";
 import { Payments } from "./payments.ts";
 import { Sites } from "./sites.ts";
+
+/**
+ * What holds the environment's data, by its fixed logical id: the table, the user pool and its app
+ * client, the secrets, the buckets customers' apps update and load their sites from, and the key
+ * their apps check catalogs with. A deploy from GitHub Actions refuses to replace or remove any of
+ * them (scripts/changeSet.ts): such a change is deployed from a laptop, its diff read first.
+ */
+export const DATA_RESOURCES = ["Table", "UserPool", "DesktopClient", "PaymentWebhookSecret", "FingerprintSecret", "DownloadsBucket", "CatalogBucket", "CatalogKey"] as const;
 
 export interface BackendStackProps extends StackProps {
   config: EnvironmentConfig;
   code: BackendCode;
-  /** Where the API's alarm is emailed: the address confirms the subscription once. */
-  alarmEmail?: string;
 }
 
 /**
@@ -28,7 +35,7 @@ export interface BackendStackProps extends StackProps {
  */
 export class BackendStack extends Stack {
   constructor(scope: Construct, id: string, props: BackendStackProps) {
-    const { config, code, alarmEmail, ...stackProps } = props;
+    const { config, code, ...stackProps } = props;
     super(scope, id, { ...stackProps, terminationProtection: config.terminationProtection, description: `Prequal Checker backend (${config.name})` });
     Tags.of(this).add("app", "prequal-checker");
     Tags.of(this).add("environment", config.name);
@@ -36,7 +43,7 @@ export class BackendStack extends Stack {
 
     const data = new Data(this, "Data", feature);
     const auth = new Auth(this, "Auth", feature);
-    const api = new Api(this, "Api", { ...feature, auth, ...(alarmEmail ? { alarmEmail } : {}) });
+    const api = new Api(this, "Api", { ...feature, auth });
     const features = { ...feature, api, data };
     // Made before the account, which links the terms' documents published on it.
     const distribution = new Distribution(this, "Distribution", feature);
@@ -45,6 +52,7 @@ export class BackendStack extends Stack {
     const sites = new Sites(this, "Sites", features);
     new Admin(this, "Admin", { ...features, auth });
     const payments = new Payments(this, "Payments", { ...features, auth, downloadsUrl: distribution.url });
+    const deployer = config.github ? new Deployer(this, "Deployer", { ...feature, github: config.github, downloads: distribution.bucket, catalogKey: sites.key }) : null;
 
     // What the app's config (config/backend.json, made by infra/scripts/appConfig.ts) and an operator need: none of it secret.
     const output = (name: string, value: string, description: string) => new CfnOutput(this, name, { value, description });
@@ -60,6 +68,7 @@ export class BackendStack extends Stack {
     output("DownloadsBucketName", distribution.bucket.bucketName, "The bucket a release uploads them to (scripts/release.mjs)");
     output("CatalogBucketName", sites.bucket.bucketName, "The bucket the site catalog is published to (scripts/catalog.mjs)");
     output("CatalogKeyArn", sites.key.keyArn, "The KMS key that signs the site catalog: its public key is in the app (config/backend.json)");
-    if (sites.publisher) output("CatalogPublisherRoleArn", sites.publisher.roleArn, "The role GitHub Actions publishes the site catalog with (.github/workflows/catalog.yml)");
+    if (sites.publisher) output("CatalogPublisherRoleArn", sites.publisher.roleArn, "The role GitHub Actions publishes the site catalog with (.github/workflows/deploy.yml)");
+    if (deployer) output("DeployerRoleArn", deployer.role.roleArn, "The role GitHub Actions deploys this stack with (.github/workflows/deploy.yml)");
   }
 }

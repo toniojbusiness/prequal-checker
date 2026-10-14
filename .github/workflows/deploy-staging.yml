@@ -1,0 +1,20 @@
+# Deploys staging (deploy.yml) only when run by hand from the Actions tab, from master, with
+# "staging" typed to confirm. The GitHub environment staging takes deploys from master alone, and
+# only its jobs may assume staging's AWS roles. Ask the captain before each run.
+name: Deploy staging
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type "staging" to deploy staging
+        type: string
+        required: true
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  staging:
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: staging
+      confirm: ${{ inputs.confirm }}

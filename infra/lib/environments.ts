@@ -23,14 +23,23 @@ export interface EnvironmentConfig {
   logRetention: RetentionDays;
   /** The API's steady and burst request rates, across all callers: a bound on what abuse can cost. */
   throttle: { rateLimit: number; burstLimit: number };
-  /** Whether the API's 5xx alarm is made (an alarm costs $0.10 a month). */
-  alarms: boolean;
+  /**
+   * Where the API's 5xx alarm is emailed: its SNS topic's one subscription, which the address
+   * confirms once from the email AWS sends it. Not a secret.
+   */
+  alarmEmail: string;
   /** Whether a deploy must name its AWS account and region (`-c account=... -c region=...`) rather than take the CLI's. */
   explicitTarget: boolean;
   /** Who the user pool's emails (sign-up codes, password resets) come from. */
   email: EmailSender;
   /** Who signs and publishes the site catalog (sites.ts). */
   catalog: CatalogPublishing;
+  /**
+   * The GitHub Actions environment whose jobs deploy this environment and publish its catalog
+   * (.github/workflows/deploy.yml), trusted through GitHub's OpenID Connect provider as this
+   * repository's jobs in that GitHub environment alone (github.ts); null where none does.
+   */
+  github: GitHubEnvironment | null;
   /**
    * Who each new device's code is emailed from (docs/aws-architecture.md, "Licensing and sharing",
    * measure 4), with Amazon SES. None means the environment can't be deployed: there is no other
@@ -76,15 +85,16 @@ export interface CatalogPublishing {
   /**
    * The deployer's roles, as names within the account, `*` for any characters: IAM Identity
    * Center's AdministratorAccess permission set, which `npm run catalog` runs with from a laptop.
+   * The environment's GitHub jobs (`github`) sign too, with a publisher role of their own.
    */
   signers: string[];
-  /**
-   * The GitHub Actions workflow that publishes it on each push to master (.github/workflows/catalog.yml),
-   * trusted through GitHub's OpenID Connect provider as this repository's job in this GitHub
-   * environment, with a role that may upload the catalog and sign with the key alone; null where
-   * none does yet.
-   */
-  publisher: { repository: GitHubRepository; environment: string } | null;
+}
+
+/** A GitHub repository's environment, whose jobs alone an AWS role trusts. */
+export interface GitHubEnvironment {
+  repository: GitHubRepository;
+  /** The GitHub environment's name: the environment's own (dev, staging, prod). */
+  environment: string;
 }
 
 /** A GitHub repository, as its name and as GitHub's OpenID Connect tokens name it in their `sub` claim. */
@@ -100,7 +110,7 @@ export interface GitHubRepository {
   subjectPrefix: string;
 }
 
-/** This repository, whose workflows publish the site catalog (.github/workflows/catalog.yml). */
+/** This repository, whose workflows deploy each environment and publish its site catalog (.github/workflows/deploy.yml). */
 export const REPOSITORY: GitHubRepository = {
   name: "toniojbusiness/prequal-checker",
   subjectPrefix: "repo:toniojbusiness@266634719/prequal-checker@1418142176",
@@ -131,12 +141,14 @@ export type EmailSender =
       sesRegion: string;
     };
 
+/** Where every environment's alarm is emailed: the owner's own address. */
+export const ALARM_EMAIL = "toniojbusiness@gmail.com";
+
 const protectedData = {
   dataRemovalPolicy: RemovalPolicy.RETAIN,
   pointInTimeRecovery: true,
   deletionProtection: true,
   terminationProtection: true,
-  alarms: true,
   explicitTarget: true,
 } as const;
 
@@ -149,13 +161,15 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     terminationProtection: false,
     logRetention: RetentionDays.ONE_WEEK,
     throttle: { rateLimit: 5, burstLimit: 10 },
-    alarms: false,
+    alarmEmail: ALARM_EMAIL,
     explicitTarget: false,
     email: { sender: "cognito" },
     // A mail.tm mailbox verified in SES, in its sandbox: codes go only to addresses verified there
     // too, such as the dev test accounts' own mailboxes (docs/deployment.md, section 10).
     deviceCodes: { from: "quietharbor@maxxspace.com", fromName: "OneProfile (dev)", identity: "quietharbor@maxxspace.com", sandbox: true },
-    catalog: { signers: DEPLOYER, publisher: { repository: REPOSITORY, environment: "dev" } },
+    catalog: { signers: DEPLOYER },
+    // Deployed on each push to master (.github/workflows/deploy-dev.yml).
+    github: { repository: REPOSITORY, environment: "dev" },
     stripeSecretKey: "prequal-checker/dev/stripe-secret-key",
   },
   staging: {
@@ -163,13 +177,15 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     ...protectedData,
     logRetention: RetentionDays.ONE_MONTH,
     throttle: { rateLimit: 5, burstLimit: 10 },
+    alarmEmail: ALARM_EMAIL,
     email: { sender: "cognito" },
-    // Set before staging's first deploy: its own address or domain, verified in SES.
-    deviceCodes: null,
-    // Published from a laptop until launch (step 12), which adds the workflow's staging job:
-    // { repository: REPOSITORY, environment: "staging" }, trusted as the subject
-    // repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:staging.
-    catalog: { signers: DEPLOYER, publisher: null },
+    // Dev's mailbox, verified in SES, in the account's sandbox (as dev's): staging's test accounts
+    // are verified there too. Once the sending domain is verified with production access, it can
+    // move to an address of it (docs/deployment.md, section 10).
+    deviceCodes: { from: "quietharbor@maxxspace.com", fromName: "OneProfile (staging)", identity: "quietharbor@maxxspace.com", sandbox: true },
+    catalog: { signers: DEPLOYER },
+    // Deployed by hand from the Actions tab (.github/workflows/deploy-staging.yml), from master alone.
+    github: { repository: REPOSITORY, environment: "staging" },
     stripeSecretKey: "prequal-checker/staging/stripe-secret-key",
   },
   prod: {
@@ -177,6 +193,7 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     ...protectedData,
     logRetention: RetentionDays.THREE_MONTHS,
     throttle: { rateLimit: 20, burstLimit: 40 },
+    alarmEmail: ALARM_EMAIL,
     // Cognito's own sender until the sending domain is verified in SES, before launch: then
     // { sender: "ses", from: "no-reply@<domain>", fromName: "OneProfile", verifiedDomain: "<domain>", sesRegion: "us-east-1" }.
     email: { sender: "cognito" },
@@ -184,8 +201,9 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     // prod can't be deployed (devices.ts refuses), rather than send codes from anywhere else. Then
     // { from: "no-reply@<domain>", fromName: "OneProfile", identity: "<domain>" }.
     deviceCodes: null,
-    // As staging's: the workflow's prod job, behind its GitHub environment's required reviewer, comes at launch.
-    catalog: { signers: DEPLOYER, publisher: null },
+    catalog: { signers: DEPLOYER },
+    // As staging's: by hand from the Actions tab (.github/workflows/deploy-prod.yml), from master alone.
+    github: { repository: REPOSITORY, environment: "prod" },
     stripeSecretKey: "prequal-checker/prod/stripe-secret-key",
   },
 };
