@@ -1,5 +1,9 @@
+import { withPasswordRule } from "../adapters/kit/password";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
+
+/** The site's password rule, from its boxes (minlength 6, maxlength 12): 6 to 12 characters. */
+const PASSWORD_RULE = /^.{6,12}$/;
 
 /**
  * CoolerDepot USA (refrigerators, freezers and beverage coolers, City of Industry, California), on
@@ -16,7 +20,8 @@ export default {
   async fill(ctx) {
     const form = "form#frm-member-register";
     await ctx.cdp.waitFor(`${form} #txt_password_confirm`, 30_000);
+    const run = withPasswordRule(ctx, PASSWORD_RULE, "CoolerDepot USA takes only passwords of 6 to 12 characters");
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^register$/i, signUp: true, form, maxSteps: 2 });
+    return fillSteps(run, { next: /(?!)/, submit: /^register$/i, signUp: true, form, maxSteps: 2 });
   },
 } satisfies SignupAdapter;

@@ -18,7 +18,8 @@ export default {
   async fill(ctx) {
     const form = "form#unifiedAuth-register";
     const shown = `document.querySelector("${form} #reg_password")?.getClientRects().length > 0`;
-    await ctx.cdp.waitFor(`${form} #reg_password`, 30_000);
+    // The form is in the page from the start, hidden.
+    await ctx.cdp.waitUntil(`!!document.querySelector("${form} #reg_password")`, 30_000, "the create-account form");
     if (!(await ctx.cdp.evaluate<boolean>(shown))) await clickButtonIfShown(ctx.cdp, /^create an account$/i, 10_000);
     await ctx.cdp.waitUntil(shown, 15_000, "the create-account form");
     // One page, so there is never a button to advance with.
