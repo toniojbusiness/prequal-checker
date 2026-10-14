@@ -45,7 +45,7 @@ export class Backend {
             baseUrl: this.config.apiUrl,
             token: () => this.auth.accessToken(),
             installationId: () => this.device.installationId(),
-            userAgent: `PrequalChecker/${options.appVersion} (${process.platform}; ${process.arch})`,
+            userAgent: `OneProfile/${options.appVersion} (${process.platform}; ${process.arch})`,
             ...(options.fetch ? { fetch: options.fetch } : {}),
           })
         : null;
