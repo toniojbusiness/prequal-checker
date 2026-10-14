@@ -17,8 +17,9 @@ const QUESTIONS: SiteQuestion[] = [
  * realm on its own sign-in host (auth.<brand>.com), so one account per brand: the brand's
  * /authentication/login sends the browser to "Sign in to <brand>", whose "Join now" opens "Create
  * an account"; "Sign up with Email" opens its form, the email and a display name, sent with "Join
- * now". Signing up agrees to the terms and, as the page says, opts into People Inc. brands' emails
- * (no box to untick).
+ * now"; the site then emails a code, typed in from Gmail and sent with "Log me in", to finish it.
+ * Signing up agrees to the terms and, as the page says, opts into People Inc. brands' emails (no
+ * box to untick).
  */
 export function peopleIncSignup(id: string, name: string, domain: string, category: Category = "entertainment"): SignupAdapter {
   return {
@@ -28,6 +29,8 @@ export function peopleIncSignup(id: string, name: string, domain: string, catego
     startUrl: `https://www.${domain}/authentication/login?relativeRedirectUrl=%2F`,
     allowedDomains: [domain],
     category,
+    // Its code, from the brand's own domain (Food & Wine's came from foodandwine.com).
+    emailed: { from: [domain], confirm: /^(log me in|verify( code| email)?|submit|confirm|log in|sign in)$/i },
     async fill(ctx) {
       await clickLink(ctx.cdp, /^join now$/i, 45_000);
       await clickButton(ctx.cdp, /^sign up with email$/i, 30_000);
