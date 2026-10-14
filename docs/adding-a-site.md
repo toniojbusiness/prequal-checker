@@ -221,6 +221,14 @@ create form that marks its new password as a saved one and shows any of those (E
 needs nothing in the site file; one that shows none (trivago's page holds only its "Create
 password" box) names that box in `StepRules.newPassword`.
 
+A step whose button sits in such a form, with nothing filled, goes to the user rather than being
+clicked or stopped on as ready: an email-first page whose form already holds the password box a
+known email gets, hidden and marked as a saved one, reads as a sign-in form (Trust & Will's "Your
+email", JamBase's `user_login`), so nothing on it is filled. Type its email in the site file
+(`submitEmailStep`, `enterEmail`), and run `fillSteps` from the step after it. Nor is a create
+step a test run's to stop on when the run filled nothing at all and none of the page's boxes holds
+anything: that too goes to the user, so a test run never reads as ready with nothing typed.
+
 ### A username
 
 A sign-up box that asks you to choose a username ("Username", "Create a username", "Screen

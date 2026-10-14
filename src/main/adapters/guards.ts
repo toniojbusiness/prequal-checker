@@ -150,6 +150,34 @@ export function blockerShowing(cdp: Cdp, blockers: readonly SiteBlocker[] = []):
 }
 
 /**
+ * Page-side check for an emailed-code step still on screen, whether or not its box holds a code:
+ * a code box BLOCKER_PROBE knows, or a site blocker marked `emailed`, that the site hasn't locked
+ * (disabled or read-only, as some do once the code is taken). BLOCKER_PROBE counts a code box only
+ * while it is empty, so a code typed and never sent reads there as the step gone (Musely's).
+ */
+const CODE_STEP_PROBE = (blockers: readonly SiteBlocker[]) => `(() => {
+  ${DEEP}
+  const shown = el => { try { const r = el.getBoundingClientRect(); return !!r && r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; } catch { return false; } };
+  const open = el => shown(el) && !el.disabled && !el.readOnly;
+  for (const b of ${JSON.stringify(blockers.filter((b) => b.emailed).map((b) => ({ text: b.text && [b.text.source, b.text.flags], selector: b.selector })))}) {
+    if (b.text && new RegExp(b.text[0], b.text[1]).test(document.body?.innerText ?? "")) return true;
+    if (b.selector && deepAll(b.selector).some(el => el.matches("input, textarea") ? open(el) : shown(el))) return true;
+  }
+  if (deepAll('input[autocomplete="one-time-code"]').some(open)) return true;
+  const codeBox = /passcode|one.?time|\\botp\\b|verification.?code|\\b\\d[- ]?digit code\\b|\\bdigit \\d of \\d\\b/i;
+  const named = el => [el.name, el.id, el.getAttribute("aria-label"), el.labels?.[0]?.innerText].filter(Boolean).join(" ");
+  return deepAll("input").some(el => el.type !== "password" && el.type !== "hidden" && open(el) && codeBox.test(named(el)));
+})()`;
+
+/**
+ * Whether the page still shows an emailed-code step (CODE_STEP_PROBE), its box empty or holding a
+ * code: a sign-up whose code step stays isn't made.
+ */
+export function codeStepShowing(cdp: Cdp, blockers: readonly SiteBlocker[] = []): Promise<boolean> {
+  return cdp.evaluate<boolean>(CODE_STEP_PROBE(blockers));
+}
+
+/**
  * Waits up to 15 s for a bot check that can clear itself to go, and returns what the page shows
  * then: the site, something else to hand off (a device check can reload into a CAPTCHA), or the
  * same check if it stays.

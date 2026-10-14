@@ -1,5 +1,5 @@
 import { DEEP } from "../cdp";
-import { blockerShowing, type SiteBlocker } from "./guards";
+import { blockerShowing, codeStepShowing, type SiteBlocker } from "./guards";
 import { clickButton, fillSteps } from "./stepFiller";
 import type { AdapterContext } from "./types";
 
@@ -75,6 +75,37 @@ const SEND_BUTTON = (box: string, step?: string) => `(() => {
   const found = near.length === 1 ? near : sends(document.body);
   if (found.length !== 1) return null;
   return (found[0].dataset.pqId ??= "pq" + Math.random().toString(36).slice(2, 10));
+})()`;
+
+/**
+ * Page-side: whether the code boxes (data-pq-ids) are boxes of a bigger form, its other boxes still
+ * to fill: an empty box, list or text area shown beside them in their form (or the site blocker's
+ * element `step`, or the box's surroundings, as SEND_BUTTON reads them). Nike's join form shows its
+ * code's box among its name and birthday boxes, and its create button sends them all.
+ */
+const IN_BIGGER_FORM = (boxes: string[], step?: string) => `(() => {
+  ${DEEP}
+  const els = ${JSON.stringify(boxes)}.map(id => deepAll('[data-pq-id="' + id + '"]')[0]).filter(Boolean);
+  const el = els[0];
+  if (!el) return false;
+  const own = ${JSON.stringify(step ?? "")} && deepAll(${JSON.stringify(step ?? "")}).find(s => deepContains(s, el));
+  const form = own || el.closest("form") || el.parentElement?.parentElement?.parentElement || document.body;
+  const shown = b => b.getClientRects().length > 0 && getComputedStyle(b).visibility !== "hidden";
+  const skip = ["hidden", "submit", "button", "reset", "image", "file", "checkbox", "radio", "search"];
+  return deepAll("input, select, textarea", form).some(b => !els.includes(b) && shown(b) && !b.disabled && !b.readOnly
+    && !(b.tagName === "INPUT" && skip.includes(b.type)) && !b.value);
+})()`;
+
+/**
+ * Page-side: gives the code box (data-pq-id) the keyboard focus, for Enter to send it as a person
+ * sends a code box with no button of its own. True once it has it.
+ */
+const FOCUS_LAST = (box: string) => `(() => {
+  ${DEEP}
+  const el = deepAll('[data-pq-id="${box}"]')[0];
+  if (!el || el.getClientRects().length === 0) return false;
+  el.focus();
+  return deepContains(el, deepActive());
 })()`;
 
 /** Whether `blocker`, as the probe names it, is a code the site emailed: the global code check's, or a site blocker marked so. */
@@ -165,11 +196,12 @@ async function typeCode(ctx: AdapterContext, boxes: string[], code: string, stil
 /**
  * For an emailed-code step (isEmailedCode) on a site whose code Gmail can read (ctx.email): waits
  * for the email, types its code into the code box, and clicks the declaration's `confirm` button
- * if it names one; otherwise the run goes on as it would once the user had typed it. A step that
- * still asks for the code 10 s later goes to the user, the code typed in. The user
- * can type the code in the panel meanwhile, which ends the wait. Returns true once the code is in,
- * or why it isn't, as a sentence for the hand-off to lead with ("" when the wait was stopped). The
- * code is typed and dropped: never logged or kept.
+ * if it names one. A code box among a form's other boxes still to fill goes in with them; a code
+ * step of its own is sent with its form's button, else Enter, where nothing else sent it. A step
+ * that still shows 10 s later goes to the user, the code typed in. The user can type the code in
+ * the panel meanwhile, which ends the wait. Returns true once the code is in (a step of its own:
+ * once it has gone), or why it isn't, as a sentence for the hand-off to lead with ("" when the wait
+ * was stopped). The code is typed and dropped: never logged or kept.
  */
 export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly SiteBlocker[], blocker: string): Promise<true | string> {
   const email = ctx.email;
@@ -212,27 +244,54 @@ export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly S
       return "I typed the code from your email, but couldn't find the button that sends it.";
     }
   }
-  // The site checks the code, and moves on or says it's wrong. A step that still asks for it a
-  // moment after the box is filled, with no declared button, gets the code's own form's button
-  // that sends it (SEND_CODE: Etsy's "Submit", Booking.com's "Verify email"), clicked once; one
-  // that still asks after that goes to the user.
+  // A code box of a bigger form, its other boxes still to fill, goes in with them: the run fills
+  // the rest, and the form's own button sends it all (Nike's).
+  if (!email.confirm && (await ctx.cdp.evaluate<boolean>(IN_BIGGER_FORM(boxes, what?.selector)))) return true;
+  // The site checks the code, and moves on or says it's wrong. A code step that still shows a
+  // moment after its box is filled, with no declared button, is sent once: by its own form's button
+  // (SEND_CODE: Etsy's "Submit", Booking.com's "Verify email"), else by Enter in its box, as a
+  // person sends a box with no button (Musely's). The code is taken only once the step has gone:
+  // its boxes gone or locked, and no code box left on screen. A box holding the code is no sign of
+  // that (Musely's stayed, the code typed). One that still shows after that goes to the user.
   const typed = Date.now();
   const deadline = typed + SENT_MS;
   let sent = !!email.confirm;
   do {
     await ctx.cdp.sleep(1000);
-    if ((await blockerShowing(ctx.cdp, blockers).catch(() => "")) !== blocker) return true;
+    if (await stepGone(ctx, boxes, blockers)) return true;
     if (!sent && Date.now() - typed > 2500) {
       sent = true;
       const button = await ctx.cdp.evaluate<string | null>(SEND_BUTTON(boxes[0]!, what?.selector));
       if (button) {
         ctx.log("Sent the code with the button beside it");
         await ctx.cdp.click(sel(button));
+      } else if (await ctx.cdp.evaluate<boolean>(FOCUS_LAST(boxes.at(-1)!))) {
+        ctx.log("Sent the code with Enter, as its step has no button for it");
+        await ctx.cdp.pressEnter();
       }
     }
   } while (Date.now() < deadline);
   email.typedAt = undefined;
-  return "I typed the code from your email; send it with the site's button in the panel.";
+  return "I typed the code from your email and sent it, but the site still shows its code step, so the account isn't made.";
+}
+
+/**
+ * Whether the code step the boxes (data-pq-ids) were on has gone: a box gone from the page or
+ * locked (disabled or read-only, the code taken), and no code step showing (codeStepShowing),
+ * which a site that draws its boxes anew would otherwise pass for gone. Not while the page is
+ * being replaced: it is read again.
+ */
+async function stepGone(ctx: AdapterContext, boxes: string[], blockers: readonly SiteBlocker[]): Promise<boolean> {
+  try {
+    const left = await ctx.cdp.evaluate<boolean>(`(() => {
+      ${DEEP}
+      return ${JSON.stringify(boxes)}.some(id => { const el = deepAll('[data-pq-id="' + id + '"]')[0]; return !el || el.getClientRects().length === 0 || el.disabled || el.readOnly; });
+    })()`);
+    return left && !(await codeStepShowing(ctx.cdp, blockers));
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    return false;
+  }
 }
 
 /** followEmailedLink's message once it has opened the link. */

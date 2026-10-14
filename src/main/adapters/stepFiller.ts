@@ -1,7 +1,7 @@
 import type { PasswordVariant, PrequalOutcome, SiteQuestionEntry } from "../../shared/types";
 import { DEEP, type Cdp } from "../cdp";
 import { closeOfferPopup } from "./kit/overlays";
-import { blockerShowing, handOffIfBlocked, isCaptcha, theBlocker, type SiteBlocker } from "./guards";
+import { blockerShowing, codeStepShowing, handOffIfBlocked, isCaptcha, theBlocker, type SiteBlocker } from "./guards";
 import { nameOf, nextPassword, ruleFromMessage, savedPasswords, withPassword } from "./passwords";
 import { plan, planSignUp, questionText, type Answer, type Control, type FieldInfo, type LookupMatcher, type Matcher, type SiteQuestion } from "./questions";
 import { HOLDS_VALUE, redactor } from "./redact";
@@ -1801,6 +1801,37 @@ function withoutSignIn(scan: PageScan): PageScan {
   return { ...scan, fields: scan.fields.filter((f) => !f.signIn) };
 }
 
+/** Field names as a hand-off lists them, quoted: "A", "B" and "C". */
+function quoted(fields: PageField[], redact: (s: string) => string): string {
+  const names = [...new Set(fields.map((f) => `"${redact(fieldName(f))}"`))];
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
+}
+
+/**
+ * Sign-ups only: why a page the run filled nothing on (`filledHere`) is no step to click `button`
+ * on, or for a test run to stop on, though it shows boxes, as the end of "Nothing on this page was
+ * filled: ...", or "" where it is one. Read in `scan` as the page shows it, sign-in forms included,
+ * among the boxes and lists of `button`'s form and those outside any form, left empty: one in a
+ * form read as a sign-in form (PageField.signIn), which a sign-up never fills, though the step's
+ * button is beside it (Trust & Will's and JamBase's email-first steps hold the password box a
+ * known email gets, hidden, marked as a saved one); or, on the create step (`final`) of a run that
+ * filled nothing at all (`filledInRun`), boxes none of which holds anything and none the profile
+ * answers. Either way a test run would otherwise read as ready to create an account it typed
+ * nothing into.
+ */
+function nothingFilled(scan: PageScan, button: PageScan["buttons"][number], filledHere: number, filledInRun: number, final: boolean, redact: (s: string) => string): string {
+  if (filledHere > 0) return "";
+  const boxes = scan.fields.filter((f) => (!button.form || !f.form || f.form === button.form)
+    && !f.tile && (f.control === "text" || f.control === "select") && f.inputType !== "search");
+  const empty = boxes.filter((f) => !isAnswered(f, scan.fields));
+  const signIn = empty.filter((f) => f.signIn);
+  if (signIn.length) {
+    return `${quoted(signIn, redact)} ${signIn.length === 1 ? "is" : "are"} in a form that reads as a sign-in form (it has a box for an existing account's password), which a sign-up never fills`;
+  }
+  if (final && filledInRun === 0 && empty.length && empty.length === boxes.length) return `none of its boxes (${quoted(empty, redact)}) is one your profile answers`;
+  return "";
+}
+
 /** Leaves out choice tiles (PageField.tile) that read as the step's own buttons: those are clicked only as such. */
 function withoutActionTiles(scan: PageScan, rules: StepRules): PageScan {
   const action = (f: PageField) => [rules.next, rules.submit, rules.skip, rules.account].some((re) => re?.test(f.label));
@@ -2333,6 +2364,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
   let usernameSuggested = false;
   /** The form a create click left redrawn and the run filled again (see the create step), so it is filled again only once. */
   let refilledAt: string | null = null;
+  /** How many answers the run has given on every page so far (see nothingFilled). */
+  let filledInRun = 0;
   /**
    * Once per run, on a sign-up without a declared password rule: goes on with the next saved
    * password that fits the rule the site states as it turns the typed one down. True if there is one.
@@ -2392,6 +2425,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     const loaded = await loadedAt(ctx.cdp);
     const refusedHere = refused.get(scan.signature) ?? new Set<string>();
     const { recognised, filled, unknown, pending, fields, asked, failedKeys, unticked, open, passwordRefused, usernameTaken } = await fillPage(ctx, redact, rules, refusedHere, keepTicked);
+    filledInRun += filled;
     // The rest of the run answers with the username the site suggested and the run took.
     if (usernameTaken) ctx = withUsername(ctx, usernameTaken);
     refused.set(scan.signature, new Set([...refusedHere, ...failedKeys]));
@@ -2499,6 +2533,13 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       }
       // Judged before a test run stops, so a test run stops only where a real run would click.
       const create = scan.buttons.find((b) => isSubmit(b, scan))!;
+      // A create step the run typed nothing into isn't one to stop on as ready, nor to click.
+      const empty = handedOff !== scan.signature ? nothingFilled(scan, create, filled, filledInRun, true, redact) : "";
+      if (empty) {
+        await handOff(`Nothing on this page was filled: ${empty}. Fill it in the panel, then click Continue in the sidebar.`);
+        handedOff = scan.signature;
+        continue;
+      }
       // A CAPTCHA left for the submit (ctx.captchaAtSubmit) is ticked by the user, and the create
       // button can wait for it: a test run stops here, where the user would take over.
       const captcha = ctx.captchaAtSubmit && handedOff !== scan.signature ? await blockerShowing(ctx.cdp, blockers) : "";
@@ -2610,6 +2651,13 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         const said = alert ? ` It says: "${alert}"` : answer.said ? ` It answered: "${answer.said}"${/[.!?]$/.test(answer.said) ? "" : "."}` : "";
         await handOff(`The site hasn't created the account yet.${said}${refusals.join("")} Fix anything it highlighted and click "${create.text}" in the panel yourself, then click Continue in the sidebar.`);
       }
+      // The code step the click led to, still showing once its code was typed (and sent, by
+      // enterEmailedCode or the user): the account isn't made until the site takes the code, unless
+      // the page says it is made (madeText, SAYS_MADE). Musely's stayed on its step, the code typed.
+      if (await codeStepStays(ctx, rules)) {
+        await handOff("The site still shows its code step, so the account isn't made until its code is sent. Send it with the site's button in the panel, then click Continue in the sidebar.");
+        if (await codeStepStays(ctx, rules)) throw new Error("The site still shows its code step, so the account wasn't made");
+      }
       return "submitted";
     }
     if (final) {
@@ -2694,6 +2742,13 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       handedOff = scan.signature;
       continue;
     }
+    // Nor is a sign-up's step whose boxes sit in a form read as a sign-in form one to go on from.
+    const empty = rules.signUp && advance === next && handedOff !== scan.signature ? nothingFilled(scan, advance, filled, filledInRun, false, redact) : "";
+    if (empty) {
+      await handOff(`Nothing on this page was filled: ${empty}. Fill it in the panel, then click Continue in the sidebar.`);
+      handedOff = scan.signature;
+      continue;
+    }
     if (advance.disabled && !(await waitForEnabled(ctx.cdp, advance.pqId))) {
       if (rules.signUp && tickAgain(`"${advance.text}" stays greyed out`)) continue;
       if (await termsWaitedFor(`"${advance.text}" stays greyed out`)) continue;
@@ -2729,6 +2784,17 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     }
   }
   throw new Error("Form had more pages than expected; stopping");
+}
+
+/**
+ * Sign-ups only, once the create button is clicked: whether the page still shows an emailed-code
+ * step (codeStepShowing), its box empty or holding a code, with nothing on it saying the account is
+ * made (StepRules.madeText, SAYS_MADE).
+ */
+async function codeStepStays(ctx: AdapterContext, rules: StepRules): Promise<boolean> {
+  if (!(await codeStepShowing(ctx.cdp, rules.blockers))) return false;
+  const text = (await scanPage(ctx.cdp)).text;
+  return !SAYS_MADE.test(text) && !rules.madeText?.test(text);
 }
 
 /**
