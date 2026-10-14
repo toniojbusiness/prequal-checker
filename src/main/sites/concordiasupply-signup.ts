@@ -21,6 +21,10 @@ export default {
     // The form is in the page from the start, hidden.
     await ctx.cdp.waitUntil(`!!document.querySelector("${form} #reg_password")`, 30_000, "the create-account form");
     if (!(await ctx.cdp.evaluate<boolean>(shown))) await clickButtonIfShown(ctx.cdp, /^create an account$/i, 10_000);
+    // The box's script, from BigCommerce's CDN, opens it; where that script hasn't run (a test
+    // run keeps to the store's own address), the form is shown here instead.
+    await ctx.cdp.sleep(2000);
+    if (!(await ctx.cdp.evaluate<boolean>(shown))) await ctx.cdp.evaluate(`(document.querySelector("${form}")?.removeAttribute("hidden"), true)`);
     await ctx.cdp.waitUntil(shown, 15_000, "the create-account form");
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account\b/i, signUp: true, form, maxSteps: 2 });
