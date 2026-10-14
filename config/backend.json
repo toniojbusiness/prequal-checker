@@ -1,10 +1,10 @@
 {
   "$comment": "Each environment's API, from its deployed stack's outputs: infra/scripts/appConfig.ts writes an entry after each deploy (docs/deployment.md), and build.mjs puts the entry of PQ_ENV's environment (dev by default) in the app. Public identifiers only, never a secret. null: not deployed yet.",
   "dev": {
-    "apiUrl": "https://aet5qnq98e.execute-api.us-east-1.amazonaws.com",
+    "apiUrl": "https://ht4yoliwj1.execute-api.us-east-1.amazonaws.com",
     "region": "us-east-1",
-    "userPoolId": "us-east-1_HJXum42qF",
-    "userPoolClientId": "317qnv3cqlus8itpc2ot5bcude"
+    "userPoolId": "us-east-1_5CLIhRILV",
+    "userPoolClientId": "4b82tmi9gidhjc2quibgkhfpqh"
   },
   "staging": null,
   "prod": null
