@@ -3,10 +3,20 @@ import type { SignupAdapter } from "../adapters/types";
 
 /**
  * The state list is filled from /profiles/get_provinces by the page's update_provinces(), which runs
- * only on window.onload, after every asset has loaded (late or never where one hangs); it is run
- * here once the form shows, and the run waits for the states.
+ * only on window.onload, after every asset has loaded (late or never where one hangs), and needs
+ * jQuery from a CDN. Once the form shows, it is run here, or where jQuery hasn't loaded, the same
+ * request fills the list as that function would; the run then waits for the states.
  */
-const LOAD_STATES = `(() => { if (typeof update_provinces === "function") update_provinces(); return true; })()`;
+const LOAD_STATES = `(async () => {
+  const list = document.querySelector("#id_province");
+  if (!list || list.options.length > 1) return true;
+  if (typeof window.$ === "function" && typeof update_provinces === "function") return update_provinces(), true;
+  const country = document.querySelector("#id_country")?.value;
+  if (!country) return false;
+  const states = await (await fetch("/profiles/get_provinces?country=" + encodeURIComponent(country))).json();
+  list.replaceChildren(...states.map(([value, name]) => new Option(name, value)));
+  return true;
+})()`;
 const STATES_LOADED = `document.querySelectorAll("#id_province option").length > 1`;
 
 /**
