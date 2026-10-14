@@ -338,7 +338,7 @@ test("dev's catalog is published by GitHub Actions through OIDC, as this reposit
   assert.equal(trust.length, 1);
   assert.equal(trust[0].Action, "sts:AssumeRoleWithWebIdentity");
   assert.match(JSON.stringify(trust[0].Principal.Federated), /oidc-provider\/token\.actions\.githubusercontent\.com/);
-  assert.deepEqual(trust[0].Condition, { StringEquals: { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com", "token.actions.githubusercontent.com:sub": "repo:toniojbusiness/prequal-checker:environment:dev" } });
+  assert.deepEqual(trust[0].Condition, { StringEquals: { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com", "token.actions.githubusercontent.com:sub": "repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:dev" } });
   assert.equal(role.Properties.MaxSessionDuration, 3600);
   type Policy = { Properties: { Roles: Array<{ Ref: string }>; PolicyDocument: { Statement: Array<{ Action: string | string[]; Resource: unknown }> } } };
   const statements = (Object.values(templates.dev.findResources("AWS::IAM::Policy")) as Policy[]).filter((p) => p.Properties.Roles.some((r) => r.Ref === id)).flatMap((p) => p.Properties.PolicyDocument.Statement);

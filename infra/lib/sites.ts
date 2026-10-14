@@ -117,11 +117,11 @@ export class Sites extends Construct {
     if (publisher) {
       this.publisher = new Role(this, "Publisher", {
         roleName: publisherName,
-        description: `${prefix}: GitHub Actions publishing the site catalog (${publisher.repository}, its ${publisher.environment} environment)`,
+        description: `${prefix}: GitHub Actions publishing the site catalog (${publisher.repository.name}, its ${publisher.environment} environment)`,
         maxSessionDuration: Duration.hours(1),
         assumedBy: new FederatedPrincipal(
           `arn:${Aws.PARTITION}:iam::${Aws.ACCOUNT_ID}:oidc-provider/${GITHUB_OIDC}`,
-          { StringEquals: { [`${GITHUB_OIDC}:aud`]: "sts.amazonaws.com", [`${GITHUB_OIDC}:sub`]: `repo:${publisher.repository}:environment:${publisher.environment}` } },
+          { StringEquals: { [`${GITHUB_OIDC}:aud`]: "sts.amazonaws.com", [`${GITHUB_OIDC}:sub`]: `${publisher.repository.subjectPrefix}:environment:${publisher.environment}` } },
           "sts:AssumeRoleWithWebIdentity",
         ),
       });

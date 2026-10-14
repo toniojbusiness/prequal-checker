@@ -77,8 +77,27 @@ export interface CatalogPublishing {
    * environment, with a role that may upload the catalog and sign with the key alone; null where
    * none does yet.
    */
-  publisher: { repository: string; environment: string } | null;
+  publisher: { repository: GitHubRepository; environment: string } | null;
 }
+
+/** A GitHub repository, as its name and as GitHub's OpenID Connect tokens name it in their `sub` claim. */
+export interface GitHubRepository {
+  /** Its owner and name, such as "toniojbusiness/prequal-checker". */
+  name: string;
+  /**
+   * The start of its tokens' `sub` claim, before `:environment:<name>` (GitHub's
+   * `GET repos/{owner}/{repo}/actions/oidc/customization/sub` answers it as `sub_claim_prefix`).
+   * This repository's subjects are immutable: they name the owner and the repository with their
+   * numeric ids too, so a renamed or recreated one with the same name isn't trusted.
+   */
+  subjectPrefix: string;
+}
+
+/** This repository, whose workflows publish the site catalog (.github/workflows/catalog.yml). */
+export const REPOSITORY: GitHubRepository = {
+  name: "toniojbusiness/prequal-checker",
+  subjectPrefix: "repo:toniojbusiness@266634719/prequal-checker@1418142176",
+};
 
 /** The deployer's roles: IAM Identity Center's AdministratorAccess (docs/deployment.md, section 3). */
 const DEPLOYER = ["aws-reserved/sso.amazonaws.com/*AWSReservedSSO_AdministratorAccess_*"];
@@ -129,7 +148,7 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     // A mail.tm mailbox verified in SES, in its sandbox: codes go only to addresses verified there
     // too, such as the dev test accounts' own mailboxes (docs/deployment.md, section 10).
     deviceCodes: { from: "quietharbor@maxxspace.com", fromName: "OneProfile (dev)", identity: "quietharbor@maxxspace.com", sandbox: true },
-    catalog: { signers: DEPLOYER, publisher: { repository: "toniojbusiness/prequal-checker", environment: "dev" } },
+    catalog: { signers: DEPLOYER, publisher: { repository: REPOSITORY, environment: "dev" } },
   },
   staging: {
     name: "staging",
@@ -140,7 +159,8 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     // Set before staging's first deploy: its own address or domain, verified in SES.
     deviceCodes: null,
     // Published from a laptop until launch (step 12), which adds the workflow's staging job:
-    // { repository: "toniojbusiness/prequal-checker", environment: "staging" }.
+    // { repository: REPOSITORY, environment: "staging" }, trusted as the subject
+    // repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:staging.
     catalog: { signers: DEPLOYER, publisher: null },
   },
   prod: {
