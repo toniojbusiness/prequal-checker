@@ -9,7 +9,7 @@ import { parentWatch } from "./parent";
  * to the end.
  */
 function fail(err: unknown): void {
-  console.error("Prequal Checker stopped on an error:", err);
+  console.error("OneProfile stopped on an error:", err);
   app.exit(1);
 }
 
@@ -26,7 +26,7 @@ const parentGone = parentWatch(process.platform, process.ppid, app.isPackaged);
 if (parentGone) {
   setInterval(() => {
     if (!parentGone()) return;
-    console.error("Prequal Checker stopped: the process that started it has exited");
+    console.error("OneProfile stopped: the process that started it has exited");
     app.exit(1);
   }, 1000).unref();
 }

@@ -1,6 +1,6 @@
 # Adding a site
 
-Prequal Checker fills two kinds of site from the user's saved, encrypted profile:
+OneProfile fills two kinds of site from the user's saved, encrypted profile:
 
 - **Prequalifications** (`PrequalAdapter`): soft-pull credit prequalification forms. The run fills
   the form and stops on the final button, which the user clicks. Only a real YOLO run of the

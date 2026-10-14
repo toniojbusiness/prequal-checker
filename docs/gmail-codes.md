@@ -12,7 +12,7 @@ to your mail. Setting it up takes about ten minutes, once.
 
 1. Open <https://console.cloud.google.com/> and sign in with the Gmail account the sign-ups use.
 2. In the project picker at the top, choose **New project**, name it (for example
-   "Prequal Checker") and click **Create**. Make sure the new project is selected.
+   "OneProfile") and click **Create**. Make sure the new project is selected.
 
 ## 2. Enable the Gmail API
 
@@ -23,7 +23,7 @@ to your mail. Setting it up takes about ten minutes, once.
 
 1. Go to **APIs & Services > OAuth consent screen** (in newer consoles, **Google Auth Platform**)
    and click **Get started** if asked.
-2. **App information:** app name "Prequal Checker", and your own address as the user support
+2. **App information:** app name "OneProfile", and your own address as the user support
    email.
 3. **Audience:** choose **External**. Leave the publishing status as **Testing**: don't publish
    the app.
@@ -38,7 +38,7 @@ to your mail. Setting it up takes about ten minutes, once.
 
 1. Go to **APIs & Services > Credentials** (or **Google Auth Platform > Clients**) and choose
    **Create credentials > OAuth client ID** (or **Create client**).
-2. **Application type:** **Desktop app**. Name it "Prequal Checker" and click **Create**.
+2. **Application type:** **Desktop app**. Name it "OneProfile" and click **Create**.
 3. Copy the **Client ID** (it ends in `.apps.googleusercontent.com`) and the **Client secret**
    (it starts with `GOCSPX-`). The secret can be shown again from the client's page.
 

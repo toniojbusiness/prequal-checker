@@ -1,11 +1,12 @@
-# Prequal Checker on Windows
+# OneProfile on Windows
 
 The app runs on Windows 10 and 11 (64-bit) as it does on macOS. What is different there:
 
 - **Your profiles are encrypted with Windows' own key** (DPAPI, tied to your Windows account),
   as the Mac's are with a Keychain key. So the encrypted files can't move from a Mac to a PC: on
   Windows you add your profiles again and connect Gmail again. The app keeps its files in
-  `%APPDATA%\prequal-checker` (on the Mac, `~/Library/Application Support/prequal-checker`).
+  `%APPDATA%\prequal-checker` (on the Mac, `~/Library/Application Support/prequal-checker`), the
+  folder of the app's earlier name, Prequal Checker, so the renamed app keeps what it had.
 - **Site progress starts over** on a new computer: each profile's `site-ledger.json` there is
   new. It holds no secrets, so to carry one profile's progress over, copy the Mac's
   `profiles/<id>/site-ledger.json` into the Windows profile's folder (the one folder in
@@ -27,8 +28,8 @@ npm install
 npm run dist:win
 ```
 
-This builds `release/prequal-checker-<version>-win-x64.zip`, a folder that runs as it is, and
-`release/prequal-checker-<version>-win-x64.exe`, an installer that puts the app in your user's
+This builds `release/OneProfile-<version>-win-x64.zip`, a folder that runs as it is, and
+`release/OneProfile-<version>-win-x64.exe`, an installer that puts the app in your user's
 programs and adds it to the Start menu. Neither is code-signed, so Windows SmartScreen asks first:
 click **More info**, then **Run anyway**.
 
@@ -40,14 +41,14 @@ click **More info**, then **Run anyway**.
    `node_modules`, `dist` and `release` folders. Open **Command Prompt** or **PowerShell** in it.
 3. Run `npm install`. It downloads Electron the first time the app starts.
 4. Run `npm start`. The app opens in front, with a taskbar button. Or, instead of steps 1 to 4,
-   run the installer from `npm run dist:win` (or unzip the zip and run `Prequal Checker.exe`).
+   run the installer from `npm run dist:win` (or unzip the zip and run `OneProfile.exe`).
 5. Add your profile (the profile card), and a second one if you use two.
 6. Connect Gmail: save your Google OAuth client ID and secret, click **Connect**, and finish the
    sign-in in the browser that opens. The app shows the connected address. If Windows Firewall
-   asks about Prequal Checker, **Cancel** is fine: the sign-in only uses this computer's own
+   asks about OneProfile, **Cancel** is fine: the sign-in only uses this computer's own
    address (127.0.0.1).
 7. One test-mode run: close the app, then start it with `npm start -- --test-mode` (the installed
-   app: `"%LOCALAPPDATA%\Programs\prequal-checker\Prequal Checker.exe" --test-mode`). Run one
+   app: `"%LOCALAPPDATA%\Programs\prequal-checker\OneProfile.exe" --test-mode`). Run one
    sign-up from the list: it fills the form and stops on the create button, making no account.
    Then a YOLO run of two or three sign-ups with **Sites at once** set to 2: each runs in a hidden
    window, and the sidebar shows how each ended.
