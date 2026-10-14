@@ -1,13 +1,20 @@
-import { check, type SiteQuestion } from "../../adapters/questions";
+import { check, choice, type SiteQuestion } from "../../adapters/questions";
+import type { NamePrefix } from "../../../shared/types";
 import { waitForBox } from "../../adapters/kit/signupSteps";
 import { fillSteps } from "../../adapters/stepFiller";
 import type { SignupAdapter } from "../../adapters/types";
 
+/** The options the profile's title can be, as a venue's Title list spells them. */
+const TITLES: Partial<Record<NamePrefix, RegExp>> = { mr: /^mr\.$/i, ms: /^ms\.$/i, mrs: /^mrs\.$/i, dr: /^dr\.$/i };
+
 /**
  * A venue's "No, please do not send me ..." and "Don't email me offers ..." boxes say no to its
- * marketing by being ticked, so they are ticked.
+ * marketing by being ticked, so they are ticked. A Title list some venues require (The Grand's,
+ * Hale Centre's) is labelled for a box id it doesn't have ("ca-title::0" for "ca-title"), so it
+ * is known by its name and answered with the profile's title.
  */
 const QUESTIONS: SiteQuestion[] = [
+  { id: "namePrefix", ask: [/::contacts::[^|]*::title\b/], controls: ["select"], answer: (p) => (p.namePrefix && TITLES[p.namePrefix] ? choice(TITLES[p.namePrefix]!) : null) },
   { id: "noMarketing", ask: [/^no,? please do not (send|contact|email|mail)\b/, /^don'?t (call|email|mail|share)\b/], controls: ["checkbox"], answer: () => check() },
 ];
 
