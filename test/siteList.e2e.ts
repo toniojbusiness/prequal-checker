@@ -1,7 +1,7 @@
 // The sidebar's site list at scale, inside Electron: the real renderer, built here, over 1500
 // made-up sites (fixtureSites) and two profiles, its api answered by test/siteListApi.ts. Its
 // categories and menus, search, folding, the keyboard, a run waiting on the user, each profile's
-// marks, how few rows it makes, and how fast it filters.
+// marks, how few rows it makes, and how fast it filters; and the update banner over it all.
 import { app, BrowserWindow } from "electron";
 import { build } from "esbuild";
 import assert from "node:assert/strict";
@@ -164,6 +164,30 @@ app.whenReady().then(async () => {
       const row = await js<{ height: number; waiting: boolean; actions: boolean } | null>(`(() => { const li = document.getElementById("site-${site.id}"); return li && { height: li.offsetHeight, waiting: li.classList.contains("waiting"), actions: !li.querySelector(".site-actions").hidden }; })()`);
       assert.deepEqual(row, { height: 92, waiting: true, actions: true });
       assert.equal(await js(`[...document.querySelectorAll(".site-group")].find((g) => g.textContent.startsWith("Pets")).getAttribute("aria-expanded")`), "true");
+    });
+
+    await check("a new version shows at the top: Restart to update waits for a run, Download opens it, Later hides it", async () => {
+      const banner = () => js<{ hidden: boolean; text: string; act: string; disabled: boolean; top: boolean }>(`(() => { const b = document.getElementById("update"); const act = b.querySelector(".update-act"); return { hidden: b.hidden, text: b.querySelector(".update-text").textContent, act: act.textContent, disabled: act.disabled, top: b.previousElementSibling.classList.contains("brand") }; })()`);
+      const emit = (view: unknown) => js(`window.testHooks.emit("update", ${JSON.stringify(view)}); ${frame}`);
+      assert.equal((await banner()).hidden, true, "nothing while up to date");
+      await emit({ state: "downloading", version: "1.2.0" });
+      assert.equal((await banner()).hidden, true, "nothing while it downloads");
+      await emit({ state: "ready", version: "1.2.0", busy: true });
+      assert.deepEqual(await banner(), { hidden: false, text: "OneProfile 1.2.0 is ready. It can restart to install it once the run going on ends.", act: "Restart to update", disabled: true, top: true });
+      await emit({ state: "ready", version: "1.2.0", busy: false });
+      assert.deepEqual(await banner(), { hidden: false, text: "OneProfile 1.2.0 is ready to install.", act: "Restart to update", disabled: false, top: true });
+      await js(`document.querySelector("#update .update-act").click()`);
+      await emit({ state: "available", version: "1.3.0", url: "https://d111111abcdef8.cloudfront.net/releases/OneProfile-1.3.0-mac-universal.dmg" });
+      assert.deepEqual(await banner(), { hidden: false, text: "A new version is available: OneProfile 1.3.0.", act: "Download", disabled: false, top: true });
+      await js(`document.querySelector("#update .update-act").click()`);
+      assert.deepEqual(await js(`window.testHooks.updateActions()`), ["install", "download"]);
+      await js(`document.querySelector("#update .update-later").click(); ${frame}`);
+      assert.equal((await banner()).hidden, true, "Later hides it");
+      await emit({ state: "available", version: "1.3.0", url: "https://d111111abcdef8.cloudfront.net/releases/OneProfile-1.3.0-mac-universal.dmg" });
+      assert.equal((await banner()).hidden, true, "until a newer version");
+      await emit({ state: "available", version: "1.4.0", url: "https://d111111abcdef8.cloudfront.net/releases/OneProfile-1.4.0-mac-universal.dmg" });
+      assert.equal((await banner()).hidden, false);
+      await emit({ state: "none" });
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });

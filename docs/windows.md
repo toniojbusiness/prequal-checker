@@ -31,7 +31,29 @@ npm run dist:win
 This builds `release/OneProfile-<version>-win-x64.zip`, a folder that runs as it is, and
 `release/OneProfile-<version>-win-x64.exe`, an installer that puts the app in your user's
 programs and adds it to the Start menu. Neither is code-signed, so Windows SmartScreen asks first:
-click **More info**, then **Run anyway**.
+click **More info**, then **Run anyway**. These are for trying the app on a PC: they don't check
+for updates.
+
+## Installing a release, and its updates
+
+Releases for customers are published with `npm run release` (deployment.md, "Publishing a
+release"), and downloaded from the environment's CloudFront address:
+`<DownloadsUrl>/releases/OneProfile-latest-win-x64.exe` always holds the newest installer.
+
+1. Download it. The browser may say the file isn't commonly downloaded: choose **Keep**.
+2. Run it. As it isn't code-signed, SmartScreen shows "Windows protected your PC": click
+   **More info**, then **Run anyway**. It installs for your user alone, with no administrator
+   rights, into `%LOCALAPPDATA%\Programs\prequal-checker`, and opens OneProfile.
+3. From then on the app checks for a new version as it starts and every 4 hours, and downloads it
+   in the background. When one is ready, the sidebar's top says **OneProfile <version> is ready
+   to install** with **Restart to update**: the app closes, installs it and opens again, with
+   your profiles and site outcomes as they were. While a run goes on the button waits for it to
+   end, so no sign-up is cut short; **Later** hides it until the next start, and quitting the app
+   installs the update anyway. SmartScreen doesn't ask again for an update.
+
+The zip's copy shows **A new version is available** with **Download** (the installer) instead,
+as it can't replace itself. Offline, the app goes on as it is and checks again later; each check
+is logged in `%APPDATA%\prequal-checker\logs\updates.log`.
 
 ## First run on a Windows PC
 

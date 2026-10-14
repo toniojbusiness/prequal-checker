@@ -1,15 +1,17 @@
 import { started } from "./startup";
 import { APP_ID, PRODUCT_NAME, STORAGE_NAME } from "./identity";
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, session, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, session, shell, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from "electron";
+import { MacUpdater, NsisUpdater } from "electron-updater";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type BackendStatus, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type BackendStatus, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, sitePlatform } from "./adapters";
 import { Backend } from "./api/backend";
+import { builtBackend } from "./api/config";
 import { followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
@@ -40,6 +42,7 @@ import { announceRunner, liveRunner, runnerView } from "./runnerPresence";
 import { siteFrom } from "./siteBundles";
 import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from "./spool";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
+import { Updates, updateMode } from "./updates";
 import { rememberBounds, savedBounds } from "./window";
 import { MAX_PARALLEL, runQueue, sendersOf, START_SPACING_MS, type Settled } from "./yoloQueue";
 
@@ -232,26 +235,36 @@ function warnUser(message: string): void {
 
 /**
  * Appends a line to logs/errors.log in userData, for finding out later what went wrong: an error
- * the app caught, or one nothing did. It is cut back to its last half once past ERROR_LOG_BYTES.
- * Never a profile value: the lines are the app's own messages and stacks.
+ * the app caught, or one nothing did. Never a profile value: the lines are the app's own messages and stacks.
  */
 function logError(line: string): void {
+  appendLog("errors.log", line);
+}
+
+/** Appends a line to logs/updates.log in userData: each update check, download and failure (updates.ts). */
+function logUpdate(line: string): void {
+  console.log(`UPDATES ${line}`);
+  appendLog("updates.log", line);
+}
+
+/** Appends a line to `name` in userData's logs/, cut back to its last half once past LOG_BYTES. */
+function appendLog(name: string, line: string): void {
   try {
     const dir = path.join(app.getPath("userData"), "logs");
-    const file = path.join(dir, "errors.log");
+    const file = path.join(dir, name);
     mkdirSync(dir, { recursive: true });
-    if (existsSync(file) && statSync(file).size > ERROR_LOG_BYTES) {
-      const kept = readFileSync(file, "utf8").slice(-ERROR_LOG_BYTES / 2);
+    if (existsSync(file) && statSync(file).size > LOG_BYTES) {
+      const kept = readFileSync(file, "utf8").slice(-LOG_BYTES / 2);
       writeAtomic(file, kept.slice(kept.indexOf("\n") + 1));
     }
     appendFileSync(file, `${new Date().toISOString()} ${line.replace(/\n/g, "\n    ")}\n`, { mode: 0o600 });
   } catch (err) {
-    console.error("Could not write the error log", err);
+    console.error(`Could not write logs/${name}`, err);
   }
 }
 
-/** How big logs/errors.log may grow. */
-const ERROR_LOG_BYTES = 1_000_000;
+/** How big a log in logs/ may grow. */
+const LOG_BYTES = 1_000_000;
 
 /** The app's backend (src/main/api/): made when first asked for, as most runs never ask. */
 let backendApi: Backend | null = null;
@@ -1645,6 +1658,19 @@ function registerIpc(): void {
     fromSidebar(event);
     return warnings;
   });
+  ipcMain.handle("update:get", (event): UpdateView => {
+    fromSidebar(event);
+    return updates?.current() ?? { state: "none" };
+  });
+  ipcMain.handle("update:install", (event) => {
+    fromSidebar(event);
+    return updates?.install() ?? false;
+  });
+  ipcMain.on("update:download", (event) => {
+    fromSidebar(event);
+    const view = updates?.current();
+    if (view?.state === "available") void shell.openExternal(view.url);
+  });
   ipcMain.handle("theme:get", (event) => {
     fromSidebar(event);
     return nativeTheme.themeSource;
@@ -2656,12 +2682,51 @@ app.whenReady().then(async () => {
   }
   started();
   // A spool runner using the same browser storage keeps it as it is.
-  tidyNowAndThen(() => !!activeRun || !!sideRuns.size || yoloGoing() || !!health || !!liveRunner(app.getPath("userData")));
+  tidyNowAndThen(runGoingOn);
+  startUpdates();
   // From here on an error nothing caught is logged and shown, and the app goes on: a dialog
   // would sit over a run in progress, and quitting would cut it short.
   process.on("uncaughtException", (err) => caughtLate("uncaught exception", err));
   process.on("unhandledRejection", (err) => caughtLate("unhandled rejection", err));
 });
+
+/** Whether a run goes on: one in the app, or a spool runner sharing its userData. */
+function runGoingOn(): boolean {
+  return !!activeRun || !!sideRuns.size || yoloGoing() || !!health || !!liveRunner(app.getPath("userData"));
+}
+
+/** The app's updates (updates.ts): null while this launch takes none. */
+let updates: Updates | null = null;
+
+/** Checks for updates from here on, as this launch takes them (updateMode). */
+function startUpdates(): void {
+  const built = builtBackend();
+  const mode = updateMode({
+    packaged: app.isPackaged,
+    platform: process.platform,
+    argv: process.argv,
+    env: process.env,
+    scripted: commandLine || background,
+    downloadsUrl: built.state === "configured" ? built.downloadsUrl : undefined,
+    // The installer's copy: its uninstaller beside it, and the update config the release build wrote.
+    installed: process.platform === "win32" && app.isPackaged && existsSync(path.join(path.dirname(process.execPath), `Uninstall ${PRODUCT_NAME}.exe`)) && existsSync(path.join(process.resourcesPath, "app-update.yml")),
+  });
+  if (mode.mode === "off") {
+    console.log(`UPDATES off: ${mode.reason}`);
+    return;
+  }
+  const feed = { provider: "generic", url: mode.feedUrl } as const;
+  const updater = process.platform === "darwin" ? new MacUpdater(feed) : new NsisUpdater(feed);
+  // Its errors come as a line, not a stack: being offline is no surprise.
+  updater.logger = { info: logUpdate, warn: logUpdate, error: (message: unknown) => logUpdate(String(message).split("\n")[0] ?? "") };
+  // PQ_UPDATES=1 from the checkout: electron-updater checks only an installed build otherwise.
+  updater.forceDevUpdateConfig = !app.isPackaged;
+  // The installer is the whole app, never a web installer fetching it.
+  updater.disableWebInstaller = true;
+  updates = new Updates({ mode: mode.mode, feedUrl: mode.feedUrl, updater, busy: runGoingOn, changed: (view) => toSidebar("update:changed", view), log: logUpdate });
+  updates.start();
+  logUpdate(`Updates on (${mode.mode}), from ${mode.feedUrl}, at version ${app.getVersion()}`);
+}
 
 /** An error nothing caught, once the app has started: logged with its stack, and told to the user in a line. */
 function caughtLate(kind: string, err: unknown): void {

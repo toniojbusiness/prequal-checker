@@ -1,0 +1,220 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { backendFor } from "./backend.mjs";
+
+/**
+ * Publishes a release (docs/deployment.md, "Publishing a release"): builds the installers for
+ * PQ_ENV's environment (dev by default) and uploads them, with the update feeds the installed apps
+ * check, to that environment's downloads bucket, which its CloudFront distribution serves.
+ *
+ *   PQ_ENV=dev npm run release [-- --platform win|mac|all] [--version 1.2.3] [--skip-build] [--dry-run]
+ *
+ * --platform   What to build and publish: all (the default on a Mac), win (the default elsewhere, as
+ *              a Mac build needs a Mac) or mac. Each platform's feed is its own, so CI can publish
+ *              each from its own runner.
+ * --version    The version to build, instead of package.json's (a CI release from its tag).
+ * --skip-build Publishes what the last build left in release/<env>/.
+ * --dry-run    Builds and checks, then lists what it would upload, uploading nothing.
+ *
+ * The AWS CLI uploads with the credentials at hand (AWS_PROFILE, or CI's), never the app's: the
+ * app holds none. Each version's files are uploaded before the names that change from release to
+ * release, the feeds last, so an app never reads a feed naming a file not there yet. A version not
+ * higher than the one published is refused: a version's files are never replaced.
+ */
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+const PRODUCT = pkg.productName;
+
+/** What each platform's release is: its electron-builder targets, its files, its feed, and the name that always holds the newest installer. */
+export const PLATFORMS = {
+  win: {
+    feed: "latest.yml",
+    files: (v) => [`${PRODUCT}-${v}-win-x64.exe`, `${PRODUCT}-${v}-win-x64.exe.blockmap`],
+    latest: { from: (v) => `${PRODUCT}-${v}-win-x64.exe`, to: `${PRODUCT}-latest-win-x64.exe` },
+  },
+  mac: {
+    feed: "latest-mac.yml",
+    files: (v) => [`${PRODUCT}-${v}-mac-universal.dmg`, `${PRODUCT}-${v}-mac-universal.dmg.blockmap`, `${PRODUCT}-${v}-mac-universal.zip`, `${PRODUCT}-${v}-mac-universal.zip.blockmap`],
+    latest: { from: (v) => `${PRODUCT}-${v}-mac-universal.dmg`, to: `${PRODUCT}-latest-mac-universal.dmg` },
+  },
+};
+
+/** Where a release's files go in the bucket, and where the app's updater reads them. */
+export const RELEASES = "releases";
+
+/** A version's files are never replaced: cached a year. What changes each release, a minute (lib/distribution.ts caches it no longer). */
+const IMMUTABLE = "public, max-age=31536000, immutable";
+const CHANGING = "public, max-age=60";
+
+const TYPES = { ".exe": "application/vnd.microsoft.portable-executable", ".dmg": "application/x-apple-diskimage", ".zip": "application/zip", ".yml": "text/yaml; charset=utf-8", ".blockmap": "application/octet-stream" };
+
+/** `a` compared with `b`, both MAJOR.MINOR.PATCH with an optional pre-release: below 0, 0 or above 0. */
+export function compareVersions(a, b) {
+  const parse = (v) => {
+    const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(v);
+    if (!match) throw new Error(`"${v}" isn't a version such as 1.2.3`);
+    return { core: match.slice(1, 4).map(Number), pre: match[4] };
+  };
+  const [x, y] = [parse(a), parse(b)];
+  for (let i = 0; i < 3; i++) if (x.core[i] !== y.core[i]) return x.core[i] - y.core[i];
+  if (x.pre === y.pre) return 0;
+  if (x.pre === undefined) return 1;
+  if (y.pre === undefined) return -1;
+  return x.pre < y.pre ? -1 : 1;
+}
+
+/** The version a feed names (electron-builder's latest.yml: `version: 1.2.3` on a line of its own). */
+export function feedVersion(text) {
+  const match = /^version:\s*['"]?([^'"\s]+)['"]?\s*$/m.exec(text);
+  if (!match) throw new Error("The feed names no version");
+  return match[1];
+}
+
+/** The SHA-512 (base64) the feed gives `file`. */
+export function feedSha512(text, file) {
+  const lines = text.split("\n");
+  const at = lines.findIndex((line) => line.trim() === `- url: ${file}`);
+  if (at === -1) return null;
+  for (const line of lines.slice(at + 1)) {
+    if (line.trim().startsWith("- url:")) break;
+    const match = /^\s+sha512:\s*(\S+)\s*$/.exec(line);
+    if (match) return match[1];
+  }
+  return null;
+}
+
+function options(argv) {
+  const value = (flag) => {
+    const index = argv.indexOf(flag);
+    if (index === -1) return undefined;
+    const next = argv[index + 1];
+    if (!next || next.startsWith("--")) throw new Error(`${flag} takes a value`);
+    return next;
+  };
+  const known = new Set(["--platform", "--version", "--skip-build", "--dry-run"]);
+  for (const arg of argv) if (arg.startsWith("--") && !known.has(arg)) throw new Error(`Unknown option ${arg}`);
+  const platform = value("--platform") ?? (process.platform === "darwin" ? "all" : "win");
+  if (!["win", "mac", "all"].includes(platform)) throw new Error(`--platform takes win, mac or all, not "${platform}"`);
+  const platforms = platform === "all" ? ["win", "mac"] : [platform];
+  if (platforms.includes("mac") && process.platform !== "darwin") throw new Error("The Mac build needs a Mac: use --platform win here");
+  const version = value("--version") ?? pkg.version;
+  compareVersions(version, version);
+  return { platforms, version, skipBuild: argv.includes("--skip-build"), dryRun: argv.includes("--dry-run") };
+}
+
+const aws = (...args) => execFileSync("aws", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+
+/** The environment's stack outputs: its bucket, and its distribution's URL. */
+function stackOutputs(env) {
+  let stacks;
+  try {
+    stacks = JSON.parse(aws("cloudformation", "describe-stacks", "--stack-name", `PrequalChecker-${env}`, "--output", "json"));
+  } catch (err) {
+    throw new Error(`Couldn't read PrequalChecker-${env}'s outputs (is it deployed, and are AWS credentials at hand?): ${String(err.stderr || err.message).trim()}`);
+  }
+  const outputs = Object.fromEntries((stacks.Stacks[0]?.Outputs ?? []).map((o) => [o.OutputKey, o.OutputValue]));
+  if (!outputs.DownloadsBucketName || !outputs.DownloadsUrl) throw new Error(`PrequalChecker-${env} has no downloads yet: deploy it (docs/deployment.md)`);
+  return { bucket: outputs.DownloadsBucketName, url: outputs.DownloadsUrl.replace(/\/+$/, "") };
+}
+
+/** The feed published in the bucket, or null before the first release. */
+function publishedFeed(bucket, feed) {
+  try {
+    return aws("s3", "cp", `s3://${bucket}/${RELEASES}/${feed}`, "-");
+  } catch (err) {
+    if (/does not exist|Not Found|404|NoSuchKey/i.test(String(err.stderr))) return null;
+    throw new Error(`Couldn't read the published ${feed}: ${String(err.stderr || err.message).trim()}`);
+  }
+}
+
+async function build(env, platforms, version, downloadsUrl, out) {
+  execFileSync(process.execPath, ["build.mjs"], { cwd: root, stdio: "inherit", env: { ...process.env, PQ_ENV: env } });
+  rmSync(out, { recursive: true, force: true });
+  const { build: electronBuild, Platform, Arch } = await import("electron-builder");
+  const targets = new Map();
+  if (platforms.includes("win")) for (const [k, v] of Platform.WINDOWS.createTarget(["nsis"], Arch.x64)) targets.set(k, v);
+  if (platforms.includes("mac")) for (const [k, v] of Platform.MAC.createTarget(["dmg", "zip"], Arch.universal)) targets.set(k, v);
+  await electronBuild({
+    projectDir: root,
+    targets,
+    publish: "never",
+    config: {
+      ...pkg.build,
+      directories: { output: path.relative(root, out) },
+      // The installed app's update config (app-update.yml), and what writes the feeds: the environment's own releases.
+      publish: [{ provider: "generic", url: `${downloadsUrl}/${RELEASES}` }],
+      extraMetadata: { version },
+    },
+  });
+}
+
+function upload(bucket, file, key, cacheControl, dryRun, disposition) {
+  const type = TYPES[path.extname(key)] ?? "application/octet-stream";
+  const args = ["s3", "cp", file, `s3://${bucket}/${key}`, "--cache-control", cacheControl, "--content-type", type, "--only-show-errors"];
+  if (disposition) args.push("--content-disposition", disposition);
+  console.log(`${dryRun ? "would upload" : "uploading"} ${key} (${(statSync(file).size / 1e6).toFixed(1)} MB, ${cacheControl})`);
+  if (!dryRun) execFileSync("aws", args, { stdio: "inherit" });
+}
+
+async function main() {
+  const env = process.env.PQ_ENV || "dev";
+  const { platforms, version, skipBuild, dryRun } = options(process.argv.slice(2));
+  const { endpoints } = backendFor(env, path.join(root, "config/backend.json"));
+  const downloadsUrl = endpoints?.downloadsUrl;
+  if (!downloadsUrl) throw new Error(`config/backend.json's ${env} entry has no downloadsUrl: deploy ${env} first (docs/deployment.md)`);
+  const stack = stackOutputs(env);
+  if (stack.url !== downloadsUrl) throw new Error(`PrequalChecker-${env}'s DownloadsUrl is ${stack.url}, but config/backend.json says ${downloadsUrl}: run npm run app-config -- ${env} in infra/ and commit it`);
+  console.log(`Releasing ${PRODUCT} ${version} (${platforms.join(", ")}) to ${env}: s3://${stack.bucket}/${RELEASES}/, served at ${downloadsUrl}/${RELEASES}/`);
+
+  for (const platform of platforms) {
+    const published = publishedFeed(stack.bucket, PLATFORMS[platform].feed);
+    const current = published && feedVersion(published);
+    if (current && compareVersions(version, current) <= 0) throw new Error(`${env} already has ${platform} ${current}: release a higher version than that (a version's files are never replaced)`);
+    console.log(`${platform}: ${current ? `${current} is published` : "nothing published yet"}`);
+  }
+
+  const out = path.join(root, "release", env);
+  if (!skipBuild) await build(env, platforms, version, downloadsUrl, out);
+
+  // Every file is there, and each feed names this version, with the SHA-512 of the file built.
+  for (const platform of platforms) {
+    const { feed, files } = PLATFORMS[platform];
+    for (const name of [feed, ...files(version)]) if (!existsSync(path.join(out, name))) throw new Error(`The build made no ${name} in ${path.relative(root, out)}/`);
+    const text = readFileSync(path.join(out, feed), "utf8");
+    if (feedVersion(text) !== version) throw new Error(`${feed} names ${feedVersion(text)}, not ${version}`);
+    for (const name of files(version).filter((f) => !f.endsWith(".blockmap"))) {
+      const sha512 = createHash("sha512").update(readFileSync(path.join(out, name))).digest("base64");
+      if (feedSha512(text, name) !== sha512) throw new Error(`${feed}'s SHA-512 for ${name} isn't the file's`);
+    }
+  }
+
+  // This version's files, then the latest-named copies, then the feeds.
+  for (const platform of platforms) for (const name of PLATFORMS[platform].files(version)) upload(stack.bucket, path.join(out, name), `${RELEASES}/${name}`, IMMUTABLE, dryRun);
+  for (const platform of platforms) {
+    const { from, to } = PLATFORMS[platform].latest;
+    upload(stack.bucket, path.join(out, from(version)), `${RELEASES}/${to}`, CHANGING, dryRun, `attachment; filename="${from(version)}"`);
+  }
+  for (const platform of platforms) upload(stack.bucket, path.join(out, PLATFORMS[platform].feed), `${RELEASES}/${PLATFORMS[platform].feed}`, CHANGING, dryRun);
+  if (dryRun) return;
+
+  // What a customer's app and browser will get, through CloudFront.
+  for (const platform of platforms) {
+    for (const name of [PLATFORMS[platform].files(version)[0], PLATFORMS[platform].latest.to]) {
+      const response = await fetch(`${downloadsUrl}/${RELEASES}/${name}`, { method: "HEAD" });
+      if (!response.ok) throw new Error(`${downloadsUrl}/${RELEASES}/${name} answers ${response.status}`);
+    }
+  }
+  console.log(`Published ${PRODUCT} ${version}. Downloads (within a minute, as CloudFront caches the latest names that long):`);
+  for (const platform of platforms) console.log(`  ${downloadsUrl}/${RELEASES}/${PLATFORMS[platform].latest.to}`);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(`release: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  });
+}

@@ -1,7 +1,8 @@
 # Deploying the backend
 
 How to set up a computer to deploy the backend, deploy each environment, check it, roll it back,
-and move deploys to GitHub Actions so no one's laptop is needed. What is deployed, and why, is in
+publish a release of the app (section 12), and move deploys to GitHub Actions so no one's laptop
+is needed. What is deployed, and why, is in
 [aws-architecture.md](aws-architecture.md).
 
 Everything here is in the repository: the infrastructure (`infra/`, an AWS CDK app), the Lambda
@@ -110,7 +111,8 @@ npm run deploy:prod
 variables.)
 
 **Read the diff before every staging and prod deploy.** Look for `[-]` (deleted) and
-`replace` on the user pool (`UserPool`), its app client, the table (`Table`) or the secret.
+`replace` on the user pool (`UserPool`), its app client, the table (`Table`), the secret or the
+downloads bucket (`DownloadsBucket`, which customers' apps update from).
 A replaced user pool is a new, empty one, and passwords can't be moved: stop and ask before
 deploying any change that replaces it (aws-architecture.md, "Changes that would destroy data").
 
@@ -122,6 +124,8 @@ A first deploy takes a few minutes. Its outputs:
 | `UserPoolId`, `UserPoolClientId`, `Region` | What the app signs in with (Phase 3): public, not secrets |
 | `TableName` | The DynamoDB table |
 | `PaymentWebhookSecretArn` | The secret Stripe's webhook signing secret goes in (Phase 8) |
+| `DownloadsUrl` | Where the installers and update feeds are downloaded from: the CloudFront distribution's own domain (in `config/backend.json`) |
+| `DownloadsBucketName` | The bucket a release uploads them to (section 12) |
 | `Environment` | dev, staging or prod |
 
 ## 6. Check it
@@ -151,10 +155,11 @@ and that environment's entry in `config/backend.json`. Only that entry goes into
 ```sh
 npm start                          # the app, built for dev
 PQ_ENV=staging npm start           # built for staging
-PQ_ENV=prod npm run dist:win       # a release, for customers: prod's entry alone
+PQ_ENV=prod npm run release        # a release, for customers: prod's entry alone (section 12)
 ```
 
-(In Windows PowerShell: `$env:PQ_ENV = "prod"; npm run dist:win`.)
+(In Windows PowerShell: `$env:PQ_ENV = "prod"; npm run release`.) `npm run dist:win` builds the
+Windows installer and zip for trying on a PC; only a release's build checks for updates.
 
 An environment whose entry is `null` (not deployed yet) leaves the app without a backend, which
 it doesn't need yet: it works as it always has.
@@ -183,9 +188,10 @@ anew.
 | `infra/` | `npm run synth -- -c env=<env>` | Writes an environment's CloudFormation template to `cdk.out/` (staging and prod need the account and region, which may be placeholders for a synth) |
 | `infra/` | `npm run diff -- -c env=<env>` | What a deploy would change |
 | `infra/` | `npm run deploy:dev`, `deploy:staging`, `deploy:prod` | Deploys that environment |
-| `infra/` | `npm run destroy:dev` | Deletes the dev stack and its data |
+| `infra/` | `npm run destroy:dev` | Empties dev's downloads bucket, then deletes the dev stack and its data |
 | `infra/` | `npm run app-config -- <env>` | Writes the environment's entry in `config/backend.json` from `cdk-outputs/<env>.json` |
-| root | `npm test` | The app's tests, the API layer's included |
+| root | `npm test` | The app's tests, the API layer's and the updater's included |
+| root | `npm run release` | Builds the installers for `PQ_ENV` and publishes them with the update feeds (section 12) |
 
 A synth needs no AWS credentials: `npm run synth` with no profile synthesizes dev as an
 environment-agnostic template.
@@ -219,8 +225,14 @@ rm ~/whsec.txt
 - **The user pool** has no restore: it is protected by deletion protection and is retained if
   its stack goes. Keep a list of accounts now and then
   (`aws cognito-idp list-users --user-pool-id <UserPoolId>`): user ids and emails, not passwords.
-- **Tearing down**: `npm run destroy:dev` deletes dev and its data. Staging and prod refuse
-  (termination protection), and even with it turned off their table, user pool and secret stay.
+- **A release that turns out wrong**: publish a fixed one with a higher version (section 12).
+  Apps never go back to a lower version, and a version's files are never replaced. Until then,
+  the bucket's versioning keeps the previous feed for 90 days: copying its previous version back
+  (`aws s3api list-object-versions --bucket <DownloadsBucketName> --prefix releases/latest`, then
+  `aws s3api copy-object` with that `VersionId`) stops apps that haven't updated from taking the bad one.
+- **Tearing down**: `npm run destroy:dev` empties dev's downloads bucket and deletes dev and its
+  data. Staging and prod refuse (termination protection), and even with it turned off their table,
+  user pool, secret and downloads bucket stay.
   A stack re-created after that finds the table's name taken: `cdk import` the retained table
   rather than deleting it.
 
@@ -278,6 +290,61 @@ jobs:
 A second workflow can run the tests on every pull request, and deploy dev on every push to the
 default branch.
 
+## 12. Publishing a release
+
+A release is the app built for one environment and uploaded, with the update feeds the installed
+apps check, to that environment's downloads bucket (aws-architecture.md, "Phase 7"). Customers
+download from its CloudFront URL, and their installed apps update from it.
+
+1. Raise `version` in `package.json` (semantic versioning: 1.0.1 for fixes, 1.1.0 for
+   features), commit it, and tag the commit `v<version>`. The script refuses a version not
+   higher than the one published, so a version's files are never replaced.
+2. From a Mac, with the deployer's credentials (section 3), from the checkout's root:
+
+   ```sh
+   export AWS_PROFILE=prequal-main
+   npm ci
+   PQ_ENV=prod npm run release -- --dry-run   # builds and checks, uploading nothing
+   PQ_ENV=prod npm run release -- --skip-build
+   ```
+
+   It builds the Windows installer (NSIS, x64) and the Mac disk image and zip (universal: Apple
+   Silicon and Intel), checks each feed names the version and each file's SHA-512, then uploads to
+   `s3://<DownloadsBucketName>/releases/`: the version's files first, then the latest-named copies,
+   then the feeds, so an app never reads a feed naming a file not there yet. It ends by checking
+   the files answer through CloudFront and printing the download links. `--platform win` or
+   `--platform mac` publishes one (a PC can build only Windows'); `--version 1.2.3` builds that
+   version instead of `package.json`'s (for CI, from the tag).
+3. The links to give customers, which always hold the newest release:
+   `<DownloadsUrl>/releases/OneProfile-latest-win-x64.exe` and
+   `<DownloadsUrl>/releases/OneProfile-latest-mac-universal.dmg`. CloudFront serves the new
+   ones within a minute.
+
+Installed apps check on start (after 10 seconds) and every 4 hours. On Windows the update
+downloads in the background and the sidebar shows **Restart to update** (it waits for a run going
+on to end; quitting installs it too). On a Mac, the sidebar shows **A new version is available**
+with **Download**: the customer opens the disk image and drags OneProfile to Applications,
+replacing the old one, as unsigned Mac apps can't replace themselves. Updates use no AWS
+credentials: the feed and installers are public files behind CloudFront.
+
+Turn updates off for a run with `PQ_UPDATES=0` or `--no-updates`. Command-line, `--isolated` and
+spool runs, `--test-mode` and `npm start` never check; `PQ_UPDATES=1 npm start` checks from the
+checkout (it reports the version in `package.json`). Each check is logged in `logs/updates.log`
+in userData.
+
+**What a customer sees with an unsigned build** (the builds aren't code-signed, the captain's
+decision), to put beside the download links:
+
+- **Windows**: the browser may say the file "isn't commonly downloaded": choose **Keep**. Running
+  it, SmartScreen shows "Windows protected your PC": click **More info**, then **Run anyway**.
+  The installer puts OneProfile in the user's programs and the Start menu, with no administrator
+  rights; updates install without asking again.
+- **macOS**: opening OneProfile the first time says Apple could not verify it is free of
+  malware: click **Done** (not Move to Trash), open **System Settings > Privacy & Security**,
+  scroll to "OneProfile was blocked to protect your Mac", click **Open Anyway** and confirm with
+  the Mac's password. It opens normally from then on, and again after each new version is
+  dragged in (the same steps once more).
+
 ## Deployed so far
 
 **dev**, on 2026-10-14 (UTC), from a laptop with the `prequal-main` profile (IAM Identity Center,
@@ -295,10 +362,10 @@ node scripts/appConfig.ts dev
 without a token 401. `config/backend.json`'s dev entry was written from the outputs and committed;
 the app built for dev (`npm start`) reaches it.
 
-**Dev's next deploy must start afresh.** Since that deploy, the stack is split into a construct
-a feature area (aws-architecture.md, "How `infra/` is laid out"), which moves every resource to a
-new logical id. CloudFormation would create each anew before deleting the old, and the named
-ones (the table, functions, log groups) would collide. Dev holds no customer data, so:
+**Dev was then made afresh** once, as the stack was split into a construct a feature area
+(aws-architecture.md, "How `infra/` is laid out"), which moved every resource to a new logical id.
+CloudFormation would have created each anew before deleting the old, and the named ones (the
+table, functions, log groups) would have collided. Dev holds no customer data, so:
 
 ```sh
 cd infra
@@ -308,7 +375,16 @@ npm run deploy:dev      # writes config/backend.json's new dev entry: commit it
 ```
 
 Staging and prod, deployed after the split, never need this: the table's, user pool's, app
-client's and secret's logical ids are now fixed, whichever construct they sit in.
+client's, secret's and downloads bucket's logical ids are now fixed, whichever construct they sit in.
+
+**dev's downloads** (Phase 7), on 2026-10-14 (UTC): `npm run diff -- -c env=dev` showed only new
+resources (the bucket, its policy, the distribution, its origin access control and cache policy),
+none replaced; `npm run deploy:dev` made them, and `config/backend.json`'s dev entry gained its
+`downloadsUrl`, `https://d1r2n51vn8gbz.cloudfront.net`. Test releases 1.0.0 and then 1.0.1 were
+published to it (`PQ_ENV=dev npm run release`, then `-- --version 1.0.1`); an installed 1.0.0 on a
+Mac showed "A new version is available: OneProfile 1.0.1" with its download, and the Windows
+updater, run on the Mac against the same feed, downloaded the 1.0.1 installer and checked its
+SHA-512.
 
 Staging and prod are not deployed yet. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

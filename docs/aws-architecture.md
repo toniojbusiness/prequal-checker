@@ -6,7 +6,8 @@ page describes what runs in AWS, why, what it costs, and the plan from here. How
 in [deployment.md](deployment.md).
 
 Phases 1 and 2 are in place: the infrastructure (`infra/`), the backend (`backend/`) with
-`GET /health` and a protected `GET /me`, and the app's API layer (`src/main/api/`). Nothing in
+`GET /health` and a protected `GET /me`, and the app's API layer (`src/main/api/`); so are
+Phase 7's installers and updates. Nothing in
 the app is gated yet, and it works as before with no backend configured or reachable.
 
 ## Overview
@@ -28,8 +29,9 @@ Customer's computer                         AWS account (one stack per environme
 +-------------------------------+
 ```
 
-Later phases add S3 with CloudFront for installers and updates (Phase 7) and Stripe calling the
-API's webhook route (Phase 8), sketched below.
+Installers and updates come from a private S3 bucket behind CloudFront (Phase 7, below), which
+the app reads with no credentials. A later phase adds Stripe calling the API's webhook route
+(Phase 8), sketched below.
 
 ## Decisions
 
@@ -93,6 +95,9 @@ pool and the table.
 | CloudWatch log groups | `/aws/lambda/prequal-checker-<env>-<function>`, `/aws/apigateway/prequal-checker-<env>` | Function logs (JSON) and API access logs |
 | CloudWatch alarm | `prequal-checker-<env>-api-5xx` | 5 or more server errors in 5 minutes (staging, prod) |
 | SNS topic | `prequal-checker-<env>-alarms` | Where the alarm goes; an email subscription with `PQ_ALARM_EMAIL` (staging, prod) |
+| S3 bucket | generated (`DownloadsBucketName` output) | Installers and the update feeds (Phase 7): private, public access blocked, versioned (old versions kept 90 days), encrypted (SSE-S3), HTTPS only; retained in staging and prod |
+| CloudFront distribution | its own `*.cloudfront.net` domain (`DownloadsUrl` output) | Serves the bucket over HTTPS only (origin access control: only this distribution may read it), North America and Europe's edges |
+| CloudFront cache policy | `prequal-checker-<env>-latest` | What each release changes (every name with `latest` in it: the feeds, the latest installers), cached a minute; the rest with the managed CachingOptimized policy |
 
 There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the hour.
 
@@ -108,8 +113,11 @@ Dev's resources: the API `prequal-checker-dev`, the functions `prequal-checker-d
 `prequal-checker-dev-me` with their log groups, the user pool `prequal-checker-dev` and its app
 client `prequal-checker-dev-desktop`, the table `prequal-checker-dev`, the access log group
 `/aws/apigateway/prequal-checker-dev`, and the webhook secret (its name is generated:
-`PaymentWebhookSecret...`, tagged `environment=dev`). Its API URL, user pool and app client ids are in
-`config/backend.json`, the one place they are written. The account also has the CDK's
+`PaymentWebhookSecret...`, tagged `environment=dev`), and since 2026-10-14 the downloads bucket
+(`prequalchecker-dev-downloadsbucket-...`) and its CloudFront distribution,
+`https://d1r2n51vn8gbz.cloudfront.net`, which test releases 1.0.0 and 1.0.1 were published to. Its
+API URL, user pool and app client ids and downloads URL are in `config/backend.json`, the one
+place they are written. The account also has the CDK's
 `CDKToolkit` bootstrap stack for us-east-1.
 
 ### How the environments differ
@@ -153,7 +161,7 @@ stack's one line that adds it (`infra/lib/backendStack.ts`):
 | `account.ts` | `Account` | `GET /me` (and `POST /terms`, Phase 3) |
 | `devices.ts` | `Devices` | Devices and the session lease (Phase 5): nothing yet |
 | `sites.ts` | `Sites` | The site catalog and profile claims (Phase 6): nothing yet |
-| `distribution.ts` | `Distribution` | Installers and updates (Phase 7): nothing yet |
+| `distribution.ts` | `Distribution` | Installers and updates (Phase 7): the downloads bucket and its CloudFront distribution |
 | `payments.ts` | `Payments` | Stripe (Phase 8): the webhook secret today |
 | `feature.ts` | `BackendFunction` | A function with its own log group and role, for any feature |
 
@@ -165,9 +173,10 @@ props.data.table.grantReadWriteData(register.role);
 props.api.route("POST", "/devices/register", register.function);
 ```
 
-The table's, user pool's, app client's and secret's CloudFormation logical ids are fixed
-(`Table`, `UserPool`, `DesktopClient`, `PaymentWebhookSecret`), whichever construct they sit in:
-a changed logical id would make CloudFormation create new, empty ones. A test holds them.
+The table's, user pool's, app client's, secret's and downloads bucket's CloudFormation logical
+ids are fixed (`Table`, `UserPool`, `DesktopClient`, `PaymentWebhookSecret`, `DownloadsBucket`),
+whichever construct they sit in: a changed logical id would make CloudFormation create new, empty
+ones. A test holds them.
 
 ## DynamoDB design
 
@@ -369,8 +378,9 @@ The desktop app is untrusted: a customer can read, change or rebuild it. So:
 - **The backend decides.** Every protected route checks the Cognito token (API Gateway's
   authorizer) and reads the account from DynamoDB. What the app shows about the account is a
   display of the backend's answer, not a decision.
-- **The app holds no secret.** It has the API's URL, the user pool id and the app client id,
-  which are public identifiers; the app client has no secret. No AWS credentials, payment keys
+- **The app holds no secret.** It has the API's URL, the user pool id, the app client id and the
+  downloads URL, which are public identifiers; the app client has no secret, and the app checks for
+  updates with no credentials. No AWS credentials, payment keys
   or signing keys are in the app or the repository.
 - **Backend secrets are in Secrets Manager**, read at run time by the one function that needs
   each, granted that secret alone. Today none reads the webhook secret.
@@ -431,13 +441,13 @@ Approximate list prices in us-east-1, for about 100 customers each using the app
 | CloudWatch Logs (a few MB) and 2 alarms ($0.10 each, 10 free) | under $0.30 |
 | SNS email | $0 |
 | CDK bootstrap bucket (asset zips) | under $0.05 |
-| **All three environments** | **about $2** |
+| S3 for installers (about 0.9 GB a release, every version kept; 20 releases about $0.40) and CloudFront (each customer's updates, a few hundred MB a month, and an update check every 4 hours: inside the free 1 TB and 10 million requests a month) | under $0.50 |
+| **All three environments** | **about $2.50** |
 
 Later phases add Amazon SES for Cognito's and the device codes' email (about $0.10 a 1,000
 emails), a domain and hosted zone (about $1.50 a month), a KMS key signing the site catalog ($1 a
 month), the profile fingerprint's secret ($0.40), the session lease's requests (about $1) and
-CloudFront and S3 for the API and installers (within CloudFront's free 1 TB a month): about $6 a
-month in all, $8 with Cognito's Plus plan, inside the $5 to $20 target. The only costs that grow with abuse are API requests and Lambda, which the API's
+CloudFront in front of the API (within CloudFront's free tier): about $6 a month in all, $8 with Cognito's Plus plan, inside the $5 to $20 target. The only costs that grow with abuse are API requests and Lambda, which the API's
 throttle bounds (prod's 20 requests a second, all month, would cost about $60, a level the
 logs would show long before).
 
@@ -511,16 +521,43 @@ site's questions or filling its forms, as that would send the profile off the co
 
 ### Phase 7: distribution and updates
 
-- An S3 bucket (private, versioned) behind CloudFront (origin access control, HTTPS only) for
-  installers and the update feed (`latest.yml`, as electron-updater reads), with
-  `electron-updater` in the app checking it.
+In place, except the release workflow:
+
+- **The bucket and CloudFront** (`infra/lib/distribution.ts`, one an environment): private,
+  versioned and encrypted, read only by its distribution (origin access control), HTTPS only, at
+  CloudFront's own domain (no custom domain, as there is no website). Its layout:
+
+  | Path | What | Cached |
+  | --- | --- | --- |
+  | `releases/latest.yml`, `releases/latest-mac.yml` | The update feeds, as electron-updater reads them | a minute |
+  | `releases/OneProfile-<version>-win-x64.exe`, `-mac-universal.dmg` and `.zip`, and their `.blockmap`s | Each release's installers, never replaced | a year |
+  | `releases/OneProfile-latest-win-x64.exe`, `OneProfile-latest-mac-universal.dmg` | The newest installer under a name that stays, to link to | a minute |
+  | `legal/` | The terms and privacy pages (step 11) | a day |
+
+- **The release script** (`npm run release`, `scripts/release.mjs`) builds the installers for an
+  environment and uploads them with the deployer's own credentials: a version's files first, then
+  the latest-named copies, the feeds last, so no app reads a feed naming a file not there yet.
+  It refuses a version not higher than the one published. How to run it: deployment.md,
+  "Publishing a release".
+- **The app's updater** (`src/main/updates.ts`, electron-updater's generic provider) reads its
+  environment's feed, `<downloadsUrl>/releases/` from `config/backend.json`, with no credentials:
+  on start (after 10 seconds) and every 4 hours. On Windows, installed with the installer, it
+  downloads the update in the background and shows "Restart to update", which waits while a run
+  goes on; quitting installs it too. On a Mac, whose unsigned apps can't update themselves (and
+  from the Windows zip), it shows "A new version is available" with a link to the download.
+  Command-line, `--isolated` and spool runs, `--test-mode`, the checkout's `npm start`, and
+  `PQ_UPDATES=0` or `--no-updates` never check. A failed check is logged (`logs/updates.log` in
+  userData) and tried again at the next one.
 - **Unsigned builds** (the captain's decision). Windows SmartScreen warns about an unrecognized
-  app on download and first run, and macOS refuses an unsigned app until it is allowed in
-  System Settings > Privacy & Security, so the download page should show both steps. Updates are
-  checked by the SHA-512 in `latest.yml`, which catches a damaged download but not a replaced one,
-  so the bucket's write access stays with the release pipeline alone.
-- A GitHub Actions release workflow (deployment.md) that builds and uploads on a tag, so a
-  release never needs anyone's laptop.
+  app on download and first run, and macOS refuses an app from an unidentified developer until
+  it is allowed in System Settings > Privacy & Security (windows.md and deployment.md show both
+  steps). The Mac build is ad-hoc signed (no certificate or key: Apple Silicon runs nothing
+  unsigned at all). Updates are checked by the SHA-512 in the feed, which catches a damaged
+  download but not a replaced one, so the bucket's write access stays with the deployer and the
+  release pipeline alone.
+- **Still to come:** a GitHub Actions release workflow (step 12) that runs the release script on
+  a tag, so a release never needs anyone's laptop. The script takes `--version` and
+  `--platform`, so a Windows and a Mac runner can each publish their own.
 
 ### Phase 8: payments, with Stripe
 

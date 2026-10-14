@@ -911,6 +911,14 @@ fieldset.field legend {
   gap: 8px;
 }
 
+/* A new version of the app, at the top of the sidebar */
+
+.banner.update {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--accent-soft);
+}
+
+
 /* Health check */
 
 .health-state {

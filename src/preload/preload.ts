@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, GmailStatus, HealthView, PanelStatus, ProfileView, RunStatus, SiteRecord, YoloRun } from "../shared/types";
+import type { Api, GmailStatus, HealthView, PanelStatus, ProfileView, RunStatus, SiteRecord, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -73,6 +73,12 @@ const api: Api = {
   onWarning: (callback) => {
     ipcRenderer.on("app:warning", (_event, message: string) => callback(message));
   },
+  getUpdate: () => ipcRenderer.invoke("update:get"),
+  onUpdate: (callback) => {
+    ipcRenderer.on("update:changed", (_event, view: UpdateView) => callback(view));
+  },
+  installUpdate: () => ipcRenderer.invoke("update:install"),
+  downloadUpdate: () => ipcRenderer.send("update:download"),
 };
 
 contextBridge.exposeInMainWorld("api", api);
