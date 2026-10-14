@@ -12,8 +12,9 @@ worked out by the backend; so are Phase 7's installers and updates, Phase 5's de
 plan's computers, the emailed code for a new one, removing one within the month's swaps, which
 signs it out) with the plan's profile limit, and Phase 6's site catalog: a customer build of the
 app carries no site of its own, and runs the signed catalog the backend hands to an account that
-may use the app on one of its computers ("Phase 6, as built"). The owner's internal build carries
-its sites as before, and works as before with no backend configured or reachable.
+may use the app on one of its computers ("Phase 6, as built"); and the owner's account with the
+testers it invites ("The owner and testers, as built"). The owner's internal build carries its sites
+as before, and works as before with no backend configured or reachable.
 
 ## Overview
 
@@ -103,8 +104,10 @@ pool and the table.
 | Lambda function | `prequal-checker-<env>-devicesRemove` | `DELETE /devices/{installationId}`: removes a device within the plan's swaps, and has Cognito forget it |
 | Lambda function | `prequal-checker-<env>-profilesClaim` | `POST /profiles/claim`: claims a person against the plan's |
 | Lambda function | `prequal-checker-<env>-sites` | `GET /sites`: the signed site catalog published now, with a 5-minute link to its script, for an account that may use the app on one of its active devices |
-| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `ConditionCheckItem`, the fingerprint secret, Cognito's `AdminGetUser` and `AdminForgetDevice` on the user pool, and `ses:SendEmail` as the environment's sending identity, from its address alone; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal) |
+| Lambda functions | `prequal-checker-<env>-adminTestersCreate`, `-adminTestersList`, `-adminTestersCancel` | `POST`, `GET` and `DELETE /admin/testers`: the owner invites, lists and cancels testers |
+| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `ConditionCheckItem`, the fingerprint secret, Cognito's `AdminGetUser` and `AdminForgetDevice` on the user pool, and `ses:SendEmail` as the environment's sending identity, from its address alone; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal); `adminTestersCreate` `Query`, `PutItem`, and Cognito's `AdminCreateUser` and `AdminGetUser`; `adminTestersList` `Query` on the table and on GSI1 alone, and `AdminGetUser`; `adminTestersCancel` `Query`, `PutItem`, `UpdateItem` and `AdminGetUser`. No role may change a user's groups or attributes |
 | Cognito user pool | `prequal-checker-<env>` | Customers' accounts: self sign-up, email sign-in, verified email, 12-character passwords with all four character kinds, optional TOTP MFA, every device remembered (device tracking), Essentials plan; its emails from Cognito, or SES per environment |
+| Cognito user pool group | `owners` | The owner's account (unrestricted, never billed), named in its access token's `cognito:groups`; only the admin script puts an account in it |
 | Cognito app client | `prequal-checker-<env>-desktop` | The desktop app: public (no secret), SRP sign-in, refresh tokens 30 days, access and ID tokens 1 hour, 10 minutes for a sign-in's steps, token revocation, no user-existence errors, OAuth off |
 | DynamoDB table | `prequal-checker-<env>` | Accounts, trials, subscriptions, devices (below) |
 | Secrets Manager secret | generated (`FingerprintSecret`) | The key of the backend's HMACs of what the app fingerprints, each with its own prefix: a computer's machine key for its one trial (Phase 4), a profile's fingerprint (Phase 5), and the emailed device codes, kept only as their HMAC. Random, made by Secrets Manager; `me`, `devicesRegister` and `profilesClaim` read it. Kept as the table is, as a new one would make every key in the table mean nothing |
@@ -125,12 +128,12 @@ There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the ho
 
 | Environment | Stack | Deployed | State |
 | --- | --- | --- | --- |
-| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), Phase 6's site catalog (step 5) | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; every other route without a token answers 401; the app signs up, in and out against it, shows the account's trial and plan, registers its computer with the emailed code, lists and removes computers, and claims profiles; a customer build loads its sites from the signed dev catalog `GET /sites` hands it |
+| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), the owner and testers | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; every other route without a token answers 401; the app signs up, in and out against it, shows the account's trial and plan, registers its computer with the emailed code, lists and removes computers, and claims profiles; a customer build loads its sites from the signed dev catalog `GET /sites` hands it; the owner's account (the `owners` group) has no limits and invites, lists and cancels testers |
 | staging | `PrequalChecker-staging` | not yet | |
 | prod | `PrequalChecker-prod` | not yet | |
 
 Dev's resources: the API `prequal-checker-dev`, the functions `prequal-checker-dev-health`,
-`-me`, `-terms`, `-devicesRegister`, `-devicesList`, `-devicesRemove`, `-profilesClaim` and `-sites` with their log groups, the user pool `prequal-checker-dev` and its app
+`-me`, `-terms`, `-devicesRegister`, `-devicesList`, `-devicesRemove`, `-profilesClaim`, `-sites`, `-adminTestersCreate`, `-adminTestersList` and `-adminTestersCancel` with their log groups, the user pool `prequal-checker-dev` with its `owners` group, and its app
 client `prequal-checker-dev-desktop`, the table `prequal-checker-dev`, the access log group
 `/aws/apigateway/prequal-checker-dev`, the webhook and fingerprint secrets (their names are
 generated: `PaymentWebhookSecret...` and `FingerprintSecret...`, tagged `environment=dev`), and since 2026-10-14 the downloads bucket
@@ -183,11 +186,12 @@ stack's one line that adds it (`infra/lib/backendStack.ts`):
 | File | Construct | What it holds |
 | --- | --- | --- |
 | `data.ts` | `Data` | The table, and the fingerprint secret its keys are made with |
-| `auth.ts` | `Auth` | The user pool and the desktop app's client |
+| `auth.ts` | `Auth` | The user pool, the desktop app's client, and the `owners` group |
 | `api.ts` | `Api` | The HTTP API, its stage, access logs, alarm, the Cognito authorizer, and `GET /health`; `route()` adds a feature's route |
 | `account.ts` | `Account` | `GET /me` (the account's state, the trial) and `POST /terms` |
 | `devices.ts` | `Devices` | Devices (Phase 5): register, list, remove; the session lease comes with step 9 |
 | `sites.ts` | `Sites` | The site catalog (Phase 6): its KMS key, bucket, `GET /sites` and the publisher role; and profile claims (Phase 5, of measure 7) |
+| `admin.ts` | `Admin` | The owner's testers: invite, list, cancel (`/admin/testers`) |
 | `distribution.ts` | `Distribution` | Installers and updates (Phase 7): the downloads bucket and its CloudFront distribution |
 | `payments.ts` | `Payments` | Stripe (Phase 8): the webhook secret today |
 | `feature.ts` | `BackendFunction` | A function with its own log group and role, for any feature |
@@ -220,6 +224,8 @@ question is about one account, and a single query on the account's partition ans
 | Subscription | `USER#<sub>` | `SUBSCRIPTION` | | | `provider` (stripe; `admin` for a test's), `providerSubscriptionId`, `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`), `plan`, `currentPeriodEnd`, `cancelAtPeriodEnd`, `pastDueSince` (the first failed payment, which the grace runs from), `lastEventAt` |
 | Plan entitlements | `PLAN#<plan>` | `ENTITLEMENTS` | | | `maxDevices`, `maxProfiles`, `swapsPer30Days`, `trialHours` (Starter: 1, 1, 2, 24; Pro: 2, 2, 2, 24), seeded from `backend/src/lib/plans.ts` the first time a plan is asked for; `updatedBy`, `updatedAt` once changed |
 | Account entitlements | `USER#<sub>` | `ENTITLEMENTS` | | | Overrides of the plan's: any of the above, `grantedBy`, `grantedAt`, `reason` |
+| Tester grant | `USER#<sub>` | `TESTER` | `TESTERS` | `USER#<sub>` | The owner's grant of free Pro-level access: `grantedBy` (the owner's user id), `grantedAt`, `endsAt` (none: until cancelled), `cancelledAt`, `cancelledBy`. Read with the rest of the account at every request |
+| Audit record | `AUDIT` | `<time>#<uuid>` | | | Who changed an account's role, and when: `at`, `actor` (the owner's user id, or the operator's AWS identity for the admin script's), `action` (`tester.invite`, `tester.grant`, `tester.cancel`, `owner.add`, `owner.remove`), `target` (the account's user id), `endsAt`, `invited`. Kept, never changed |
 | Device | `USER#<sub>` | `DEVICE#<installationId>` | `INSTALLATION#<installationId>` | `USER#<sub>` | `status` (`PENDING`, `ACTIVE`, `REMOVED`), `platform`, `appVersion`, `label`, `registeredAt`, `verifiedAt`, `lastSeenAt`, `removedAt`, `cognitoDeviceKey`: the Cognito device (the access token's `device_key`) of the sign-in that registered it, then of the one its code was entered on, the only one that may use it |
 | Device code | `USER#<sub>` | `VERIFY#<installationId>` | | | `codeHash` (the backend's HMAC of the code with the fingerprint secret, never the code), `attempts`, `sentAt`, `sentTo` (masked), `expiresAt` (10 minutes, in seconds: also its time to live) |
 | Device swaps | (no item of their own) | | | | The account's `recentSwaps` holds the limit; each removed `DEVICE#` item, `REMOVED` with its `removedAt`, is the history |
@@ -229,7 +235,7 @@ question is about one account, and a single query on the account's partition ans
 | Webhook event | `WEBHOOK#stripe#<eventId>` | `EVENT` | | | `receivedAt`, `expiresAt` (30 days) |
 
 `<sub>` is the Cognito user id; `<plan>` is `starter` or `pro`. GSI1 holds only the items that
-set `GSI1PK` (devices and accounts with a customer): a sparse index.
+set `GSI1PK` (devices, accounts with a customer, tester grants): a sparse index.
 
 Access patterns:
 
@@ -274,6 +280,11 @@ Access patterns:
     `termsVersion` and `termsAcceptedAt`.
 10. **Recent use, for unusual-use checks**: `Query` on `PK = USER#<sub>` with
     `SK BETWEEN SIGNAL#<a day ago> AND SIGNAL#<now>`.
+12. **The owner's testers**: `Query` on `GSI1` with `GSI1PK = TESTERS`, each grant's account its own
+    key's. A grant and its `AUDIT` record are one `TransactWriteItems`; cancelling is an update on
+    condition that the grant exists and isn't cancelled, with its record, in another.
+13. **The records of role changes**, newest first: `Query` on `PK = AUDIT`, `ScanIndexForward`
+    false (the admin script's `audit`).
 
 Time to live only tidies expired items away (it can lag by hours); every check compares times
 itself (`leaseUntil`, a code's `expiresAt`), so nothing depends on when an item is deleted.
@@ -295,8 +306,12 @@ scheduled job to expire trials.
 | `CANCELLED` | Cancelled, with the paid period not over | yes, until `currentPeriodEnd` |
 | `EXPIRED` | The trial or the paid period is over, or there was neither | no |
 | `DISABLED` | An administrator turned the account off (abuse, a chargeback), or unusual use set it aside for review | no |
+| `OWNER` | The owner's account: its token's `owners` group ("The owner and testers, as built") | yes, with no plan or limits |
+| `TESTER` | A tester's, while the owner's grant runs | yes, as Pro |
 
-`DISABLED` wins over everything, then the subscription, then the trial. `reviewRequired` (from
+`DISABLED` wins over everything, then the owner's account, then a running tester grant, then the
+subscription, then the trial; an account whose tester grant is over, with nothing else, is
+`EXPIRED` (`tester_ended`). `reviewRequired` (from
 unusual use, below) isn't a state: the account keeps its state, and the next device to use it
 must enter an emailed code first.
 
@@ -329,6 +344,7 @@ renderer never calls the API and never sees a token.
 | `sessionService.ts` | The session lease: take, renew, give up (Phase 5). |
 | `sitesService.ts` | A customer build's sites: the signed catalog from `GET /sites`, checked against the build's public key, kept encrypted for a day offline ("Phase 6, as built"). |
 | `profileService.ts` | Profile claims against the plan's limit (Phase 6). |
+| `testerService.ts` | The owner's testers: list, invite, cancel (`/admin/testers`), for the Testers card. |
 | `statusService.ts` | Whether the backend answers, for the status line. |
 | `backend.ts` | Puts them together, made the first time something asks. A new service is a file and a line here. |
 
@@ -472,10 +488,17 @@ The desktop app is untrusted: a customer can read, change or rebuild it. So:
   the fingerprint secret; none reads the webhook secret yet.
 - **Least privilege.** Each function has its own role: its own logs, and only the calls it makes on
   the table, the user pool and SES (the resources table above). Only `devicesRegister` may send
-  email, as the environment's identity and from its address alone; only the device routes may ask
-  the user pool, and only for a user's email and to forget a device. No function can disable an account,
-  grant an override or set a subscription: those are the administrator's script's, run with the
+  email, as the environment's identity and from its address alone; only the device and tester
+  routes may ask the user pool: for a user's email and status, to forget a device, and (the tester
+  invite alone) to make an account. No function can disable an account, grant an override, set a
+  subscription or change a user's groups: those are the administrator's script's, run with the
   operator's own credentials, and (Phase 8) payment status is the webhook's alone.
+- **The owner's role is only the operator's to give.** The owner's account is the user pool's
+  `owners` group, read from the access token's `cognito:groups`, which Cognito signs and the
+  authorizer checks, never from anything the app sends. Only the admin script (`owner`) puts an
+  account in it, with the operator's AWS credentials (prod needs `--yes`), and records it; no
+  function's role has a group call, which a test holds. The owner's routes check the role at every
+  request, after the account's own checks.
 - **Trial and subscription time is the server's**, as above.
 - **Devices are an installation id**, a random UUID the app makes once (`userData/installation.json`),
   bound to the Cognito device of the sign-in its emailed code was entered on. Deleting it makes a
@@ -736,6 +759,7 @@ screenshot in the Light and Dark themes by `--snapshot` (`account-status-*`, `ac
 | `CANCELLED` | "Subscription cancelled": on until `currentPeriodEnd`, no more charges, and Resubscribe |
 | `EXPIRED` | Why, by `reason` (the trial ended and when, the subscription ended and when, this computer had its trial, this computer couldn't be identified, no plan yet), the plans' prices (the terms', `PLAN_PRICES`), and Subscribe |
 | `DISABLED` | "This account is turned off", and where to ask (the terms' contact) |
+| `OWNER`, `TESTER` | A line: "Owner · unrestricted, never billed", "Pro tester · through Nov 30" (its grant's last day) |
 | `device_limit_reached` | "Computer limit reached": the plan and its computers, the list to remove one from with the removals left in 30 days, and on Starter, Upgrade to Pro |
 | `review_required` | "Verify this computer again": unusual use, so this computer needs an emailed code (Email me a code) |
 | `terms_required`, `device_pending`, `device_removed` | The terms' form, the device code's form, and the signed-out notice, as before |
@@ -752,8 +776,51 @@ Gateway and DynamoDB). Offline, the card keeps what the backend said last.
 
 Every Upgrade, Subscribe, Resubscribe and Fix payment button goes to `UpgradeService` in the main
 process, which step 8 fills with Stripe; until then it shows "Subscriptions open soon" in place of
-the button. Admin and tester markers, which the owner's admin step adds to `GET /me` in parallel,
-aren't shown yet.
+the button. The owner's account and a running tester's are a line ("Owner · unrestricted, never
+billed", "Pro tester · through Nov 30"), and a tester's ended grant a panel, "Your tester access has
+ended", with Subscribe ("The owner and testers, as built", below).
+
+### The owner and testers, as built
+
+The captain's added step: an owner's account with unrestricted access, and test accounts for the
+owner's dev testers. Built as agreed, with the decisions called out.
+
+- **The owner's account** is the user pool's `owners` group (`infra/lib/auth.ts`). The backend reads
+  it from the access token's `cognito:groups` claim (`backend/src/lib/roles.ts`; API Gateway hands a
+  list claim to the function as one string, `[owners]`), which only Cognito can put there, so no
+  route or app path can grant it. Confirmed on dev: Cognito puts `cognito:groups` on access tokens,
+  as `["owners"]`. Only the admin script's `owner` command puts an account in the group, with the
+  operator's own AWS credentials, and records it. A change to the group reaches a sign-in at its
+  next token, so within the hour.
+- **Its access** is a state of its own, `OWNER` (`accountState.ts`), over the trial and the
+  subscription; `DISABLED` still wins over it. No trial starts for it; it has no plan, and no limit
+  on computers, removals or people (`NO_LIMITS` in `plans.ts`: each limit null, and every check
+  skips a limit that is null; its computers and people are still counted). It still needs a verified
+  device for every route that does something, so a password alone is never enough, and the session
+  lease's one session at a time (step 9) applies to it as to anyone.
+- **Never billed**: `neverBilled(status)` in `accountState.ts`, true for the owner's account and a
+  running tester's, is the one check Phase 8's checkout and webhook skip them by.
+- **Testers** (`/admin/testers`, `infra/lib/admin.ts`): the owner enters an email in the app's
+  Testers card, which the app shows only when `GET /me` says the account is the owner's. The backend
+  makes the account with Cognito's `AdminCreateUser`, its email verified, and Cognito emails the
+  invite with a temporary password (the user pool's invitation message); the app's sign-in already
+  asks for a new password then. An account already there is made a tester as it is; one invited
+  before and never signed in is invited again. The `TESTER` item, in the tester's own partition and
+  so read at every request, gives Pro's entitlements until its `endsAt` (none: until cancelled) or
+  its cancelling, after which the account is `EXPIRED` (`tester_ended`) at its next request. No
+  trial starts for a tester, then or after. Testers accept the terms like anyone.
+- **Every change is checked and recorded.** The owner's routes refuse any other account
+  (`403 owner_required`) after the account and device checks. Each grant and cancel is written in
+  one transaction with an `AUDIT` item (who, what, when), as is each `owner` change of the admin
+  script. The list reads GSI1 (access pattern 12), which can lag a write by a moment, so the app
+  keeps the row an action answered over the listed one.
+- **Emails stay in Cognito**: the table keeps testers by user id, and the list asks the user pool
+  for each one's email (`AdminGetUser`, one a tester, at the owner's scale).
+- **In dev**, a tester's computer is added with an emailed code like anyone's, and dev's SES sandbox
+  sends codes only to addresses verified in SES (deployment.md, section 10): a dev tester's address
+  is verified there first, or the account is given SES production access.
+
+Cost: three functions within Lambda's free tier and a few table items; nothing bills by the hour.
 
 ### Phase 6: what the backend protects
 

@@ -1,6 +1,7 @@
 import { CfnOutput, Stack, type StackProps, Tags } from "aws-cdk-lib";
 import type { Construct } from "constructs";
 import { Account } from "./account.ts";
+import { Admin } from "./admin.ts";
 import { Api } from "./api.ts";
 import { Auth } from "./auth.ts";
 import type { BackendCode } from "./backendCode.ts";
@@ -42,6 +43,7 @@ export class BackendStack extends Stack {
     new Account(this, "Account", { ...features, downloadsUrl: distribution.url });
     new Devices(this, "Devices", { ...features, auth });
     const sites = new Sites(this, "Sites", features);
+    new Admin(this, "Admin", { ...features, auth });
     const payments = new Payments(this, "Payments", features);
 
     // What the app's config (config/backend.json, made by infra/scripts/appConfig.ts) and an operator need: none of it secret.

@@ -24,7 +24,8 @@ const answers: Record<string, unknown> = {
   "DynamoDB_20120810.GetItem": () => ({ Item: { PK: { S: "USER#user-123" }, SK: { S: "ACCOUNT" }, termsVersion: { S: accepted } } }),
   "DynamoDB_20120810.UpdateItem": () => ({ Attributes: { profileSalt: { S: "salt-of-the-stand-in" } } }),
   "secretsmanager.GetSecretValue": () => ({ ARN: "arn:aws:secretsmanager:us-east-1:000000000000:secret:fp", Name: "fp", SecretString: "f".repeat(64) }),
-  "AWSCognitoIdentityProviderService.AdminGetUser": () => ({ Username: "user-123", UserAttributes: [{ Name: "email", Value: "sam@example.com" }, { Name: "email_verified", Value: "true" }] }),
+  "AWSCognitoIdentityProviderService.AdminGetUser": () => ({ Username: "user-123", UserStatus: "CONFIRMED", UserAttributes: [{ Name: "email", Value: "sam@example.com" }, { Name: "email_verified", Value: "true" }] }),
+  "AWSCognitoIdentityProviderService.AdminCreateUser": () => ({ User: { Username: "7e57e700-0000-4000-8000-000000000001", UserStatus: "FORCE_CHANGE_PASSWORD", Attributes: [{ Name: "sub", Value: "7e57e700-0000-4000-8000-000000000001" }] } }),
   "SESv2.SendEmail": () => ({ MessageId: "m-1" }),
 };
 /** The catalog bucket's current.json, as scripts/catalog.mjs writes it. */

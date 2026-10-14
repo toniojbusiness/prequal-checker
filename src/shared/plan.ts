@@ -17,12 +17,13 @@ const SUBSCRIBE = `Starter is ${PLAN_PRICES.starter} a month for 1 computer and 
 /**
  * What the Account card says about the account, from the backend's answer (PlanView): a panel
  * with a title, what it means and what to do, a time counted down to, and the one button that
- * helps (Upgrade, Subscribe, Resubscribe, Fix payment); or, for a paid plan in good standing, a
- * line ("Pro plan · renews Nov 13"). An explanation only: the backend decides what the account
- * may do, at every request.
+ * helps (Upgrade, Subscribe, Resubscribe, Fix payment); or, for a paid plan in good standing, the
+ * owner's account or a tester's, a line ("Pro plan · renews Nov 13", "Owner · unrestricted, never
+ * billed", "Pro tester · through Nov 30"). An explanation only: the backend decides what the
+ * account may do, at every request.
  */
 export interface PlanStatus {
-  kind: "trial" | "active" | "past-due" | "paused" | "cancelled" | "trial-ended" | "trial-used" | "unidentified" | "no-plan" | "subscription-ended" | "disabled";
+  kind: "trial" | "active" | "past-due" | "paused" | "cancelled" | "trial-ended" | "trial-used" | "unidentified" | "no-plan" | "subscription-ended" | "disabled" | "owner" | "tester" | "tester-ended";
   /** Its colour: info (the trial, a cancelled plan still on), ok (paid), warn (act soon), danger (not usable). */
   tone: "info" | "ok" | "warn" | "danger";
   /** The card's pill. */
@@ -116,11 +117,29 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
       if (view.reason === "computer_unidentified") {
         return { ...expired, kind: "unidentified", title: "Your free trial couldn't start", text: `OneProfile couldn't identify this computer, which the free trial needs. Restart OneProfile to try again, or subscribe: ${SUBSCRIBE}` };
       }
+      if (view.reason === "tester_ended") {
+        return { ...expired, kind: "tester-ended", title: "Your tester access has ended", text: `Thanks for testing OneProfile. To keep using it, subscribe: ${SUBSCRIBE}` };
+      }
       return { ...expired, kind: "no-plan", title: "No plan yet", text: `Subscribe to use OneProfile: ${SUBSCRIBE}` };
     }
     case "DISABLED":
       return { ...base, kind: "disabled", tone: "danger", pill: "Turned off", title: "This account is turned off", text: `OneProfile can't be used with it. If you think that's a mistake, ${SUPPORT}.` };
+    case "OWNER":
+      return { ...base, kind: "owner", tone: "ok", pill: "Owner", title: "Owner", text: "unrestricted, never billed", line: true };
+    case "TESTER":
+      return { ...base, kind: "tester", tone: "ok", pill: "Tester", title: `${name ?? "Pro"} tester`, text: view.testerEndsAt ? `through ${lastDay(view.testerEndsAt, now, format)}` : "no end date", line: true };
   }
+}
+
+/**
+ * The last day an access that ends at `endsAt` covers: "Nov 30" for an end at the first moment of
+ * Dec 1 (as the Testers card sets them), with the year when it isn't `now`'s.
+ */
+export function lastDay(endsAt: string, now: number = Date.now(), format: DateFormat = {}): string {
+  const at = new Date(Date.parse(endsAt) - 1);
+  if (Number.isNaN(at.getTime())) return "its end";
+  const year = (date: Date) => date.toLocaleDateString(format.locale, { year: "numeric", timeZone: format.timeZone });
+  return at.toLocaleDateString(format.locale, { month: "short", day: "numeric", timeZone: format.timeZone, ...(year(at) === year(new Date(now)) ? {} : { year: "numeric" }) });
 }
 
 /** A subscription whose time is over: cancelled, or ended. */

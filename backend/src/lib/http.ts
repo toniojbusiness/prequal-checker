@@ -23,6 +23,11 @@ export function jsonBody(event: { body?: string; isBase64Encoded?: boolean }): R
   }
 }
 
+/** Whether `value` is a time as the API takes them: ISO 8601 in UTC (2026-11-14T00:00:00Z), to the minute or finer. */
+export function isTime(value: unknown): value is string {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/.test(value) && !Number.isNaN(Date.parse(value));
+}
+
 /** The server's time as the API writes times: ISO 8601 in UTC, to the second. */
 export function timestamp(date: Date): string {
   return date.toISOString().replace(/\.\d{3}Z$/, "Z");

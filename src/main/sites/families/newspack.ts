@@ -16,6 +16,30 @@ const beforePage = async ({ cdp }: AdapterContext) => {
   await clickIfShown(cdp, CAMPAIGN_CLOSE, 500);
 };
 
+/** The "Sign in or register" dialog once Newspack has opened it; until then its markup sits in the page unseen. */
+const OPEN_DIALOG = '.newspack-reader-auth-modal[data-state="open"]';
+
+/**
+ * Opens the "Sign in or register" dialog. Its markup is in the page from the start, unseen (its
+ * box takes nothing and its buttons read nothing), and only Newspack's reader script opens it,
+ * which can start 15 seconds or more after the page. A Campaigns prompt (a newsletter or donation
+ * offer) opens as that script starts, while nothing else is open: it is closed, and the dialog
+ * waited for, from #register_modal or else from the header's account link. Once the dialog is
+ * open, Newspack holds every other prompt back.
+ */
+async function openDialog(ctx: AdapterContext): Promise<void> {
+  await ctx.cdp.waitUntil("!!window.newspackReaderActivation?.overlays", 60_000, "the site's reader accounts to start");
+  const deadline = Date.now() + 30_000;
+  let clicked = false;
+  while (!(await ctx.cdp.exists(OPEN_DIALOG))) {
+    if (Date.now() > deadline) throw new Error("The Sign in or register dialog didn't open");
+    if (await clickIfShown(ctx.cdp, CAMPAIGN_CLOSE, 1000)) ctx.log("Closed a Newspack Campaigns prompt");
+    else if (!clicked && Date.now() > deadline - 25_000) clicked = await clickIfShown(ctx.cdp, "a[data-newspack-reader-account-link]", 1000);
+  }
+  // A prompt that opened as the dialog did.
+  if (await clickIfShown(ctx.cdp, CAMPAIGN_CLOSE, 1000)) ctx.log("Closed a Newspack Campaigns prompt");
+}
+
 /**
  * Once the account is sent: the site signs the new reader in, and the header's account links
  * read "My Account". Required where nothing else says the account was made (`must`).
@@ -34,11 +58,10 @@ async function signedIn(ctx: AdapterContext, outcome: FillOutcome, must = false)
 
 /**
  * A news site's own Newspack reader account, one per site (its own WordPress user list): the home
- * page opened at #register_modal opens the "Sign in or register" dialog (Newspack's script opens
- * it for that address; the header's account link opens it too), whose email box and "Continue"
- * register a new email as a reader, and the site then emails a code or link to sign in. Its
- * Google button and the password and code boxes a known email gets stay hidden and are never
- * filled. The form carries reCAPTCHA v3 (invisible, nothing to solve).
+ * page opened at #register_modal opens the "Sign in or register" dialog (openDialog), whose email
+ * box and "Continue" register a new email as a reader, and the site then emails a code or link to
+ * sign in. Its Google button and the password and code boxes a known email gets stay hidden and
+ * are never filled. The form carries reCAPTCHA v3 (invisible, nothing to solve).
  */
 export function newspackSignup(id: string, name: string, host: string, domain: string, category: Category = "entertainment"): SignupAdapter {
   return {
@@ -53,15 +76,7 @@ export function newspackSignup(id: string, name: string, host: string, domain: s
     async fill(ctx) {
       // The dialog's own form, not a registration block in the page that carries the same marking.
       const form = '.newspack-reader-auth-modal form[data-newspack-recaptcha="newspack_register"]';
-      const email = `${form} input[name="npe"]`;
-      // A Newspack Campaigns prompt (a newsletter or donation offer) opens a few seconds after
-      // the page, closing the dialog as it does: it is waited for and closed, and the dialog
-      // opened again from the header's account link.
-      await clickIfShown(ctx.cdp, CAMPAIGN_CLOSE, 8000);
-      if (!(await ctx.cdp.exists(email))) {
-        if (!(await clickIfShown(ctx.cdp, "a[data-newspack-reader-account-link]", 15_000))) throw new Error("The Sign in or register dialog didn't open");
-      }
-      await ctx.cdp.waitFor(email, 15_000);
+      await openDialog(ctx);
       // A site that verifies new readers registers the email on "Continue" itself. Any other only
       // looks the email up there and opens its "Register" dialog over the first ("We'll create a
       // new account for ..."), whose own "Continue" creates the account and signs the reader in.

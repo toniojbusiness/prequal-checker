@@ -1,10 +1,10 @@
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import type { AccountItem, AccountRecord, Accounts } from "./accounts.ts";
-import { type AccessReason, type AccountStatus, accountStatus } from "./accountState.ts";
+import { type AccessReason, type AccountStatus, accountStatus, type StatusInput } from "./accountState.ts";
 import { type Caller, signedIn } from "./caller.ts";
 import { deviceRefusal, removed, standingOf } from "./devices.ts";
 import { json, type Response } from "./http.ts";
-import { type Entitlements, entitlementsOf } from "./plans.ts";
+import { entitlementsOf, type Limits, NO_LIMITS, type PlanId } from "./plans.ts";
 import { CURRENT_TERMS } from "./terms.ts";
 
 /** Whether the account may use the app, and why: GET /me's `account.access`, and what every route that does something checks. */
@@ -29,7 +29,7 @@ export function accessOf(record: Pick<AccountRecord, "account">, status: Account
  * 403 account_disabled, or 403 account_expired with the reason (its trial or paid period over,
  * unpaid past the grace, or no trial to be had).
  */
-export function accountRefusal(record: Pick<AccountRecord, "account" | "trial" | "subscription">, now: Date): Response | null {
+export function accountRefusal(record: StatusInput, now: Date): Response | null {
   const access = accessOf(record, accountStatus(record, now));
   if (access.allowed) return null;
   if (access.reason === "terms_required") return json(403, { error: "terms_required", current: CURRENT_TERMS });
@@ -37,8 +37,19 @@ export function accountRefusal(record: Pick<AccountRecord, "account" | "trial" |
   return json(403, { error: "account_expired", reason: access.reason });
 }
 
-/** No plan, no limits: what an account allowed in without one is given (a subscription's plan no rule knows). */
-const NOTHING: Entitlements = { maxDevices: 0, maxProfiles: 0, swapsPer30Days: 0, trialHours: 0 };
+/** No plan, nothing allowed: what an account allowed in without one is given (a subscription's plan no rule knows). */
+const NOTHING: Limits = { maxDevices: 0, maxProfiles: 0, swapsPer30Days: 0, trialHours: 0 };
+
+/**
+ * What an account in `status` may use: none of it limited for the owner's (roles.ts); otherwise its
+ * plan's entitlements (the PLAN# item `planItem` reads, the account's own `overrides` over them),
+ * a tester's being Pro's; and nothing for an account with no plan.
+ */
+export async function limitsOf(status: Pick<AccountStatus, "role" | "plan">, planItem: (plan: PlanId) => Promise<Record<string, unknown>>, overrides: Record<string, unknown> | null): Promise<Limits> {
+  if (status.role === "owner") return NO_LIMITS;
+  const plan = status.plan;
+  return plan ? entitlementsOf(plan, await planItem(plan), overrides) : NOTHING;
+}
 
 export interface CheckOptions {
   /**
@@ -58,11 +69,13 @@ export interface CheckOptions {
  * installation is an ACTIVE device of the account (deviceRefusal), unless the route takes any.
  * Every route but /health, /me, /terms and the payment webhook is one, so none can be used before
  * the terms are accepted, by an account that is disabled or expired, or from a computer that isn't
- * one of its devices. `limits` is what the account's plan allows it, read once if asked.
+ * one of its devices. The owner's account (the caller's token's group, roles.ts) passes the
+ * account's checks whatever its plan, but still needs the terms and an active device. `limits` is
+ * what the account may use (limitsOf), read once if asked.
  */
 export function checkedAccount<E extends APIGatewayProxyEventV2WithJWTAuthorizer>(
   accounts: () => Accounts,
-  work: (request: { event: E; caller: Caller; account: AccountItem; record: AccountRecord; status: AccountStatus; limits: () => Promise<Entitlements> }) => Response | Promise<Response>,
+  work: (request: { event: E; caller: Caller; account: AccountItem; record: AccountRecord; status: AccountStatus; limits: () => Promise<Limits> }) => Response | Promise<Response>,
   options: CheckOptions = {},
 ) {
   const now = options.now ?? (() => new Date());
@@ -71,11 +84,11 @@ export function checkedAccount<E extends APIGatewayProxyEventV2WithJWTAuthorizer
     const record = await table.record(caller.userId);
     const at = now();
     if (standingOf(record, caller) === "REMOVED") return removed();
-    const refusal = accountRefusal(record, at) ?? (options.device === "any" ? null : deviceRefusal(record, caller));
+    const subject = { ...record, owner: caller.owner };
+    const refusal = accountRefusal(subject, at) ?? (options.device === "any" ? null : deviceRefusal(record, caller));
     if (refusal) return refusal;
-    const status = accountStatus(record, at);
-    let limits: Promise<Entitlements> | undefined;
-    const plan = status.plan;
-    return work({ event, caller, account: record.account as AccountItem, record, status, limits: () => (limits ??= plan ? table.plan(plan).then((item) => entitlementsOf(plan, item, record.entitlements)) : Promise.resolve(NOTHING)) });
+    const status = accountStatus(subject, at);
+    let limits: Promise<Limits> | undefined;
+    return work({ event, caller, account: record.account as AccountItem, record, status, limits: () => (limits ??= limitsOf(status, (plan) => table.plan(plan), record.entitlements)) });
   });
 }

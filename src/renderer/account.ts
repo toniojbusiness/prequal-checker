@@ -23,12 +23,13 @@ type Form = "none" | "sign-in" | "sign-up" | "forgot";
  * backend decides what the account may do, and nothing here gates or unlocks anything. Asked again
  * at each start and sign-in, after a refused request, when the trial or the payment's grace runs
  * out, as the window comes back, and every 15 minutes. Passwords and codes go to the main process
- * as they are submitted, and are never kept here.
+ * as they are submitted, and are never kept here. `onPlan` is told each plan the card learns, null
+ * signed out: the owner's Testers card shows from it.
  */
 /** A status's colour, as the card's pill shows it. */
 const PILL: Record<PlanStatus["tone"], string> = { info: "running", ok: "submitted", warn: "needs-user", danger: "failed" };
 
-export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string): { refresh(): Promise<void> } {
+export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string, onPlan: (plan: PlanView | null) => void = () => undefined): { refresh(): Promise<void> } {
   const pill = card.querySelector<HTMLElement>("#account-state")!;
   const body = card.querySelector<HTMLElement>("#account-body")!;
   const signOut = card.querySelector<HTMLButtonElement>("#account-sign-out")!;
@@ -266,6 +267,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   function showPlan(next: PlanView, ask = ++planAsk): void {
     if (ask !== planAsk) return;
     if (next.state !== "unknown" || !plan) plan = next;
+    onPlan(plan);
     if (view?.email) render();
   }
 
@@ -340,7 +342,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   const platformName = (platform: string) => (platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : platform === "linux" ? "Linux" : "A computer");
   const nameOf = (row: DeviceRow) => row.label || platformName(row.platform);
   const shortDate = (iso: string | null) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : null);
-  const planName = () => (plan?.plan === "pro" ? "Pro plan" : plan?.plan === "starter" ? "Starter plan" : "plan");
+  const planName = () => (plan?.role === "owner" ? "account" : plan?.plan === "pro" ? "Pro plan" : plan?.plan === "starter" ? "Starter plan" : "plan");
   const computers = (n: number) => `${n} computer${n === 1 ? "" : "s"}`;
 
   /** The line under the plan's: this computer among the account's, and Manage, which opens them. */
@@ -353,7 +355,8 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       render();
     });
     manage.setAttribute("aria-expanded", String(managing));
-    return h("p", { className: "account-devices" }, h("span", { textContent: limits ? `This computer · ${limits.used} of ${computers(limits.maxDevices)}` : "This computer is on your account" }), manage);
+    const count = !limits ? "This computer is on your account" : limits.maxDevices === null ? `This computer · ${computers(limits.used)}` : `This computer · ${limits.used} of ${computers(limits.maxDevices)}`;
+    return h("p", { className: "account-devices" }, h("span", { textContent: count }), manage);
   }
 
   /** The account's computers, each but this one with Remove, and what removing one costs. */
@@ -371,9 +374,11 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       return confirming === row.installationId ? [item, removal(row)] : [item];
     });
     const limits = devices.limits;
-    const swaps = !limits ? null : limits.swapsLeft > 0
-      ? `${limits.swapsLeft} of ${limits.swapsPer30Days} removals left in the last 30 days.`
-      : `No removals left in the last 30 days${shortDate(limits.nextSwapAt) ? `: the next is free on ${shortDate(limits.nextSwapAt)}` : ""}.`;
+    const swaps = !limits ? null : limits.swapsLeft === null || limits.swapsPer30Days === null
+      ? "Your account has no limit on computers, removals or people."
+      : limits.swapsLeft > 0
+        ? `${limits.swapsLeft} of ${limits.swapsPer30Days} removals left in the last 30 days.`
+        : `No removals left in the last 30 days${shortDate(limits.nextSwapAt) ? `: the next is free on ${shortDate(limits.nextSwapAt)}` : ""}.`;
     return [h("ul", { className: "devices" }, ...rows.flat()), ...(swaps ? [h("p", { className: "account-line", textContent: swaps })] : [])];
   }
 
@@ -381,7 +386,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   function removal(row: DeviceRow): HTMLElement {
     const name = nameOf(row);
     const limits = devices?.limits;
-    const left = limits ? `Your ${planName()} allows ${limits.swapsPer30Days} removal${limits.swapsPer30Days === 1 ? "" : "s"} every 30 days, and you have ${limits.swapsLeft} left.` : "";
+    const left = limits && limits.swapsPer30Days !== null && limits.swapsLeft !== null ? `Your ${planName()} allows ${limits.swapsPer30Days} removal${limits.swapsPer30Days === 1 ? "" : "s"} every 30 days, and you have ${limits.swapsLeft} left.` : "";
     const message = row.status === "PENDING"
       ? `Remove ${name}? It's waiting for its code, so removing it doesn't count against your removals.`
       : `Remove ${name}? It's signed out of OneProfile at once, and can come back only with a new code we email you. ${left}`;
@@ -477,7 +482,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     if (devices.state === "review") return [reviewPanel()];
     if (devices.state === "limit") {
       const max = devices.limits?.maxDevices;
-      const words = max === undefined ? "All the computers your plan allows are in use." : `Your ${planName()} allows ${computers(max)}, and ${max === 1 ? "it's" : "they're"} in use.`;
+      const words = max === undefined || max === null ? "All the computers your plan allows are in use." : `Your ${planName()} allows ${computers(max)}, and ${max === 1 ? "it's" : "they're"} in use.`;
       // Starter's 1 computer: Pro has 2.
       const more = plan?.plan === "starter" ? [h("div", { className: "account-actions" }, upgradeButton("upgrade", "Upgrade to Pro"))] : [];
       return [panel("warn", "Computer limit reached", null, panelText(`${words} To use OneProfile on this one, remove ${max === 1 ? "it" : "one of them"} below.${more.length ? " Or upgrade to Pro for 2 computers." : ""}`), ...more), ...deviceList()];
@@ -489,8 +494,11 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   /** Whether the profile the last run was for is on the plan: a line, in the warning colour where it isn't. */
   function claimLine(): HTMLElement | null {
     if (!claim) return null;
+    const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
     const text = claim.included
-      ? `${claim.profile}: ${claim.used} of ${claim.max} ${claim.max === 1 ? "person" : "people"} on your plan`
+      ? claim.max === null
+        ? `${claim.profile}: ${people(claim.used)} on your account`
+        : `${claim.profile}: ${claim.used} of ${claim.max} ${claim.max === 1 ? "person" : "people"} on your plan`
       : claim.max === 1
         ? `${claim.profile} isn't covered: your plan's 1 person is another profile`
         : `${claim.profile} isn't covered: your plan's ${claim.max} people are other profiles`;
@@ -554,7 +562,10 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       // Asked again for each account, and once its terms are accepted, which starts a new account's trial.
       const asking = `${view.email}|${view.terms}`;
       if (planFor !== asking) {
-        if (planFor?.split("|")[0] !== view.email) plan = null;
+        if (planFor?.split("|")[0] !== view.email) {
+          plan = null;
+          onPlan(null);
+        }
         planFor = asking;
         if (view.terms !== "required") askPlan();
         if (!upgrade) void api.getUpgrade().then((next) => {
@@ -593,6 +604,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     }
     statusFor = null;
     planFor = null;
+    if (plan) onPlan(null);
     plan = null;
     upgradeSaid = null;
     devicesFor = null;

@@ -2,6 +2,8 @@ import { App } from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { OWNER_GROUP } from "../../backend/src/lib/roles.ts";
+import { Auth } from "../lib/auth.ts";
 import { backendCode } from "../lib/backendCode.ts";
 import { BackendStack } from "../lib/backendStack.ts";
 import { deployTarget, type EnvironmentConfig, ENVIRONMENTS, environmentNamed, environments, type EnvironmentName } from "../lib/environments.ts";
@@ -24,9 +26,9 @@ function synth(name: EnvironmentName, alarmEmail?: string, config: EnvironmentCo
 }
 
 /** Every function, by its name after the environment's prefix. */
-const FUNCTIONS = ["health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "profilesClaim", "sites"];
+const FUNCTIONS = ["health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "profilesClaim", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel"];
 /** Every route. */
-const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /profiles/claim", "GET /sites"];
+const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /profiles/claim", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}"];
 
 const templates = Object.fromEntries(ENVIRONMENTS.map((name) => [name, synth(name)])) as Record<EnvironmentName, Template>;
 
@@ -190,7 +192,25 @@ for (const name of ENVIRONMENTS) {
       { actions: ["s3:ListBucket"], resource: catalog },
     ]);
     assert.ok(!JSON.stringify(Object.values(allowed)).includes("kms:"), "no function may use the catalog key");
+    // The owner's testers: making a tester's account and reading it; GSI1 for the list, alone of the index's uses.
+    const index = { "Fn::Join": ["", [{ "Fn::GetAtt": ["Table", "Arn"] }, "/index/GSI1"]] };
+    assert.deepEqual(calls("adminTestersCreate"), [{ actions: ["dynamodb:PutItem", "dynamodb:Query"], resource: table }, { actions: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser"], resource: pool }]);
+    assert.deepEqual(calls("adminTestersList"), [{ actions: ["dynamodb:Query"], resource: table }, { actions: ["dynamodb:Query"], resource: index }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
+    assert.deepEqual(calls("adminTestersCancel"), [{ actions: ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
     assert.ok(!JSON.stringify(Object.values(allowed)).includes("PaymentWebhookSecret"), "no function reads the webhook secret yet");
+  });
+
+  test(`${name}: the owner's account is the owners group, and no function may change a user's groups or attributes, so nothing in the app or the API can make an owner`, () => {
+    template.hasResourceProperties("AWS::Cognito::UserPoolGroup", { GroupName: OWNER_GROUP, UserPoolId: { Ref: "UserPool" } });
+    template.resourceCountIs("AWS::Cognito::UserPoolGroup", 1);
+    assert.equal(Auth.OWNER_GROUP, OWNER_GROUP, "the backend reads the group the stack makes");
+    const granted = Object.values(permissions(template)).flatMap((statements) => statements.flatMap((st) => st.actions));
+    for (const action of granted) {
+      assert.ok(!/^cognito-idp:(.*Group.*|AdminUpdateUserAttributes|AdminSetUserPassword|AdminConfirmSignUp|AdminEnableUser|AdminDisableUser|AdminDeleteUser|AdminInitiateAuth|AdminRespondToAuthChallenge|\*)$/.test(action), action);
+      assert.ok(!/^(iam|sts):/.test(action), action);
+    }
+    // Only the tester invite may make an account.
+    assert.deepEqual(Object.entries(permissions(template)).filter(([, statements]) => statements.some((st) => st.actions.includes("cognito-idp:AdminCreateUser"))).map(([fn]) => fn), [`prequal-checker-${name}-adminTestersCreate`]);
   });
 
   test(`${name}: a device's code may be emailed only from the environment's sender`, () => {
@@ -209,9 +229,10 @@ for (const name of ENVIRONMENTS) {
     assert.equal(variables("health").TABLE_NAME, undefined);
     // The functions that key what the app fingerprints are told the secret's ARN, never its value.
     for (const fn of ["me", "devicesRegister", "profilesClaim"]) assert.deepEqual(variables(fn).FINGERPRINT_SECRET_ARN, { Ref: "FingerprintSecret" }, fn);
-    for (const fn of ["terms", "devicesList", "devicesRemove"]) assert.equal(variables(fn).FINGERPRINT_SECRET_ARN, undefined, fn);
+    for (const fn of ["terms", "devicesList", "devicesRemove", "adminTestersCreate", "adminTestersList", "adminTestersCancel"]) assert.equal(variables(fn).FINGERPRINT_SECRET_ARN, undefined, fn);
     // The user pool, to the device routes that ask it; the sender, to the one that emails.
-    for (const fn of ["devicesRegister", "devicesRemove"]) assert.deepEqual(variables(fn).USER_POOL_ID, { Ref: "UserPool" }, fn);
+    for (const fn of ["devicesRegister", "devicesRemove", "adminTestersCreate", "adminTestersList", "adminTestersCancel"]) assert.deepEqual(variables(fn).USER_POOL_ID, { Ref: "UserPool" }, fn);
+    for (const fn of ["me", "terms", "devicesList", "profilesClaim"]) assert.equal(variables(fn).USER_POOL_ID, undefined, fn);
     const sender = deployable[name].deviceCodes!;
     assert.deepEqual([variables("devicesRegister").CODE_EMAIL_FROM, variables("devicesRegister").CODE_EMAIL_FROM_NAME], [sender.from, sender.fromName]);
     for (const fn of FUNCTIONS.filter((fn) => fn !== "devicesRegister")) assert.equal(variables(fn).CODE_EMAIL_FROM, undefined, fn);
@@ -469,5 +490,5 @@ test("the table, user pool, app client, secrets, buckets and catalog key keep th
 test("each feature area is its own construct, so each phase changes its own file", () => {
   const app = new App();
   const stack = new BackendStack(app, "Features", { config: environments.dev, code: backendCode() });
-  for (const feature of ["Data", "Auth", "Api", "Account", "Devices", "Sites", "Distribution", "Payments"]) assert.ok(stack.node.tryFindChild(feature), feature);
+  for (const feature of ["Data", "Auth", "Api", "Account", "Devices", "Sites", "Admin", "Distribution", "Payments"]) assert.ok(stack.node.tryFindChild(feature), feature);
 });

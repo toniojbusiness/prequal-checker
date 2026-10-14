@@ -4,7 +4,7 @@ import type { AuthService } from "./authService";
 import { ACCOUNT_STATES, type Me, PLANS } from "./contract";
 
 /** No answer to show: signed out, offline, or a backend that doesn't say. */
-export const UNKNOWN_PLAN: PlanView = { state: "unknown", plan: null, allowed: false, reason: null, trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null };
+export const UNKNOWN_PLAN: PlanView = { state: "unknown", plan: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null };
 
 /**
  * The signed-in account's plan and state, from GET /me. Only a display of the backend's answer:
@@ -30,9 +30,12 @@ export class SubscriptionService {
     if (!account || !(ACCOUNT_STATES as readonly unknown[]).includes(account.state)) return UNKNOWN_PLAN;
     const remaining: unknown = account.trial?.remainingSeconds;
     const reason: unknown = account.access?.reason;
+    const testerEnd: unknown = account.tester?.endsAt;
     return {
       state: account.state as PlanView["state"],
       plan: (PLANS as readonly unknown[]).includes(account.plan) ? (account.plan as PlanView["plan"]) : null,
+      role: account.role === "owner" || account.role === "tester" ? account.role : null,
+      testerEndsAt: typeof testerEnd === "string" && !Number.isNaN(Date.parse(testerEnd)) ? testerEnd : null,
       allowed: account.access?.allowed === true,
       reason: typeof reason === "string" ? reason : null,
       trialEndsAt: typeof remaining === "number" && Number.isFinite(remaining) && remaining >= 0 ? answered + remaining * 1000 : null,

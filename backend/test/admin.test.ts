@@ -11,8 +11,11 @@ import { adminCommand, type AdminDeps, timeOf, UsageError } from "../scripts/adm
 const NOW = new Date("2026-10-14T12:00:00.000Z");
 const USER = { userId: "8f1c2d3e-0000-4000-8000-000000000001", email: "sam@example.com" };
 
-function deps(env: AdminDeps["env"] = "dev", items: Record<string, Record<string, unknown>> = {}) {
+function deps(env: AdminDeps["env"] = "dev", items: Record<string, Record<string, unknown>> = {}, groups: string[] = []) {
   const sent: Array<{ name: string; input: Record<string, unknown> }> = [];
+  /** What the user pool was asked to change: a group joined or left, an account made. */
+  const pool: string[] = [];
+  const made = new Map<string, string>();
   const value: AdminDeps = {
     env,
     tableName: `prequal-checker-${env}`,
@@ -20,20 +23,35 @@ function deps(env: AdminDeps["env"] = "dev", items: Record<string, Record<string
       async send(command: { constructor: { name: string }; input: object }) {
         const input = command.input as Record<string, unknown>;
         sent.push({ name: command.constructor.name, input });
+        if (command.constructor.name === "QueryCommand" && input.ExpressionAttributeValues && (input.ExpressionAttributeValues as Record<string, unknown>)[":audit"]) return { Items: [{ PK: "AUDIT", SK: "2026-10-14T11:00:00Z#a", at: "2026-10-14T11:00:00Z", actor: "owner-id", action: "tester.cancel", target: "t-1" }] };
         if (command.constructor.name === "QueryCommand") return { Items: Object.entries(items).map(([SK, item]) => ({ PK: `USER#${USER.userId}`, SK, ...item })) };
         if (command.constructor.name === "GetCommand") return { Item: { PK: "PLAN#pro", SK: "ENTITLEMENTS", maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 } };
         return {};
       },
     } as AdminDeps["table"],
     async findUser(emailOrId) {
+      if (made.has(emailOrId)) return { userId: made.get(emailOrId)!, email: emailOrId };
       if (emailOrId !== USER.email && emailOrId !== USER.userId) throw new UsageError(`No account ${emailOrId}`);
       return USER;
+    },
+    async groups() {
+      return [...groups];
+    },
+    async setGroup(userId, group, member) {
+      pool.push(`${member ? "add" : "remove"} ${userId} ${group}`);
+      if (member && !groups.includes(group)) groups.push(group);
+      if (!member && groups.includes(group)) groups.splice(groups.indexOf(group), 1);
+    },
+    async createUser(email) {
+      pool.push(`create ${email}`);
+      made.set(email, "9a0b1c2d-0000-4000-8000-000000000009");
+      return { userId: "9a0b1c2d-0000-4000-8000-000000000009", email };
     },
     operator: async () => "arn:aws:sts::000000000000:assumed-role/Admin/operator",
     now: () => NOW,
   };
   const writes = () => sent.filter((call) => !["QueryCommand", "GetCommand"].includes(call.name));
-  return { deps: value, sent, writes };
+  return { deps: value, sent, writes, pool };
 }
 
 const run = (argv: string, context = deps()) => adminCommand(argv.match(/"[^"]*"|\S+/g)!.map((arg) => arg.replace(/^"|"$/g, "")), context.deps);
@@ -41,7 +59,7 @@ const run = (argv: string, context = deps()) => adminCommand(argv.match(/"[^"]*"
 test("show prints the account's state, access, plan and entitlements, and its items", async () => {
   const context = deps("dev", { ACCOUNT: { termsVersion: "2026-10" }, TRIAL: { plan: "pro", startedAt: "2026-10-14T00:00:00Z", endsAt: "2026-10-15T00:00:00Z" } });
   const shown = JSON.parse(await run(`--env dev show ${USER.email}`, context));
-  assert.deepEqual({ ...shown, items: undefined }, { environment: "dev", userId: USER.userId, email: USER.email, state: "TRIAL", access: { allowed: true, reason: "trial" }, plan: "pro", entitlements: { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 }, items: undefined });
+  assert.deepEqual({ ...shown, items: undefined }, { environment: "dev", userId: USER.userId, email: USER.email, state: "TRIAL", access: { allowed: true, reason: "trial" }, role: null, groups: [], plan: "pro", entitlements: { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 }, items: undefined });
   assert.deepEqual(shown.items.trial, { plan: "pro", startedAt: "2026-10-14T00:00:00Z", endsAt: "2026-10-15T00:00:00Z" });
   assert.deepEqual(context.writes(), []);
 });
@@ -144,6 +162,58 @@ test("a command needs an account the user pool has, and nothing unknown", async 
   await assert.rejects(run("--env dev remove sam@example.com"), /No command "remove"/);
   await assert.rejects(run("--env dev show sam@example.com --colour red"), UsageError);
   assert.match(await run("--env dev help"), /^Usage:/);
+});
+
+test("owner puts the account in the owners group, records who did it, and shows it as the owner's, with no limits; --remove takes it back", async () => {
+  const context = deps("dev", { ACCOUNT: { termsVersion: "2026-10" }, TRIAL: { plan: "pro", startedAt: "2026-10-14T00:00:00Z", endsAt: "2026-10-15T00:00:00Z" } });
+  const shown = await run(`--env dev owner ${USER.email}`, context);
+  assert.deepEqual(context.pool, [`add ${USER.userId} owners`]);
+  const record = context.writes()[0];
+  assert.equal(record?.name, "PutCommand");
+  const item = (record?.input as PutCommand["input"]).Item!;
+  assert.equal(item.PK, "AUDIT");
+  assert.match(String(item.SK), /^2026-10-14T12:00:00Z#[0-9a-f-]{36}$/);
+  assert.deepEqual({ ...item, PK: undefined, SK: undefined }, { PK: undefined, SK: undefined, at: "2026-10-14T12:00:00Z", actor: "arn:aws:sts::000000000000:assumed-role/Admin/operator", action: "owner.add", target: USER.userId });
+  assert.equal((record?.input as PutCommand["input"]).ConditionExpression, "attribute_not_exists(PK)");
+  const after = JSON.parse(shown.slice(shown.indexOf("\n") + 1));
+  assert.deepEqual([after.state, after.access, after.role, after.groups, after.plan], ["OWNER", { allowed: true, reason: "owner" }, "owner", ["owners"], null]);
+  assert.deepEqual(after.entitlements, { maxDevices: null, maxProfiles: null, swapsPer30Days: null, trialHours: null });
+  await run(`--env dev owner ${USER.email} --remove`, context);
+  assert.deepEqual(context.pool.at(-1), `remove ${USER.userId} owners`);
+  assert.equal(((context.writes()[1]?.input as PutCommand["input"]).Item as Record<string, unknown>).action, "owner.remove");
+});
+
+test("owner makes no account unless told: --invite makes one for an email that has none, which Cognito emails its temporary password", async () => {
+  const context = deps();
+  await assert.rejects(run("--env dev owner new.owner@example.com", context), /No account new.owner@example.com/);
+  await assert.rejects(run("--env dev owner not-an-email --invite", context), /isn't one/);
+  assert.deepEqual(context.pool, []);
+  await run("--env dev owner New.Owner@Example.com --invite", context);
+  assert.deepEqual(context.pool, ["create new.owner@example.com", "add 9a0b1c2d-0000-4000-8000-000000000009 owners"]);
+  assert.deepEqual(context.writes().length, 1, "the record of it");
+  // In prod, as every change, only with --yes.
+  const prod = deps("prod");
+  await assert.rejects(run(`--env prod owner ${USER.email}`, prod), /add --yes/);
+  assert.deepEqual(prod.pool, []);
+  await run(`--env prod owner ${USER.email} --yes`, prod);
+  assert.deepEqual(prod.pool, [`add ${USER.userId} owners`]);
+});
+
+test("audit lists the latest records of who changed an account's role, newest first", async () => {
+  const context = deps();
+  assert.deepEqual(JSON.parse(await run("--env dev audit --limit 5", context)), [{ at: "2026-10-14T11:00:00Z", actor: "owner-id", action: "tester.cancel", target: "t-1" }]);
+  const query = context.sent.find((call) => call.name === "QueryCommand")?.input;
+  assert.deepEqual([query?.KeyConditionExpression, query?.ScanIndexForward, query?.Limit], ["PK = :audit", false, 5]);
+  await assert.rejects(run("--env dev audit --limit none", context), /whole number/);
+});
+
+test("show says a tester's grant, and its state", async () => {
+  const running = deps("dev", { ACCOUNT: { termsVersion: "2026-10" }, TESTER: { grantedBy: "owner-id", grantedAt: "2026-10-14T00:00:00Z", endsAt: "2026-11-01T00:00:00Z" } });
+  const shown = JSON.parse(await run(`--env dev show ${USER.email}`, running));
+  assert.deepEqual([shown.state, shown.role, shown.plan, shown.entitlements.maxDevices], ["TESTER", "tester", "pro", 2]);
+  assert.deepEqual(shown.items.tester, { grantedBy: "owner-id", grantedAt: "2026-10-14T00:00:00Z", endsAt: "2026-11-01T00:00:00Z" });
+  const ended = JSON.parse(await run(`--env dev show ${USER.email}`, deps("dev", { ACCOUNT: { termsVersion: "2026-10" }, TESTER: { grantedBy: "owner-id", grantedAt: "2026-10-01T00:00:00Z", endsAt: "2026-10-14T00:00:00Z" } })));
+  assert.deepEqual([ended.state, ended.access, ended.role], ["EXPIRED", { allowed: false, reason: "tester_ended" }, null]);
 });
 
 test("a time is ISO 8601 in UTC, now, or a span from now", () => {

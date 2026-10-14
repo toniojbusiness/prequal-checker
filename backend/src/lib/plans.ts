@@ -31,6 +31,18 @@ export const PLAN_DEFAULTS: Readonly<Record<PlanId, Readonly<Entitlements>>> = {
 /** The plan every trial is of. */
 export const TRIAL_PLAN: PlanId = "pro";
 
+/** The plan a tester is given (roles.ts): Pro's entitlements, never billed. */
+export const TESTER_PLAN: PlanId = "pro";
+
+/**
+ * What an account may use: its plan's entitlements, each a whole number, or null for no limit at
+ * all, as the owner's account has (roles.ts). Every check skips a limit that is null.
+ */
+export type Limits = { [Name in keyof Entitlements]: number | null };
+
+/** The owner's: nothing limited, and no trial, as the account has none. */
+export const NO_LIMITS: Readonly<Limits> = { maxDevices: null, maxProfiles: null, swapsPer30Days: null, trialHours: null };
+
 export function isPlan(value: unknown): value is PlanId {
   return typeof value === "string" && (PLANS as readonly string[]).includes(value);
 }

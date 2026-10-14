@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type AuthView, type BackendStatus, type DevicesView, type PlanView, type ProfileClaimView, type SitesView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AuthView, type BackendStatus, type DevicesView, type PlanView, type ProfileClaimView, type SitesView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc } from "./account";
@@ -1583,6 +1583,8 @@ function registerIpc(): void {
     },
     (view) => toSidebar("plan:status", view),
     () => backend().upgrade,
+    () => backend().testers,
+    (view) => toSidebar("testers:status", view),
     accountChanged,
   );
   ipcMain.handle("profile:get", async (event) => {
@@ -2236,7 +2238,7 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   // plan, a payment that failed (in its grace, then paused), cancelled, each way of having ended,
   // and turned off. The buttons say "Subscriptions open soon" until Stripe's checkout is in.
   const hour = 3_600_000;
-  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", allowed: true, reason: "trial", trialEndsAt: Date.now() + 23.5 * hour, trialEnd: new Date(Date.now() + 23.5 * hour).toISOString(), periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view } satisfies PlanView);
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", role: null, testerEndsAt: null, allowed: true, reason: "trial", trialEndsAt: Date.now() + 23.5 * hour, trialEnd: new Date(Date.now() + 23.5 * hour).toISOString(), periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view } satisfies PlanView);
   const paid = { trialEndsAt: null, trialEnd: null } as const;
   plan({});
   await both("account-status-trial");
@@ -2289,10 +2291,67 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-claim");
   ui.send("profiles:claim", { profile: "Sam Jr", included: false, used: 1, max: 1 } satisfies ProfileClaimView);
   await both("account-claim-refused");
+  await snapshotOwner(both, { plan, devices, mac, pc });
   // This computer removed from the account, from another: signed out here, saying why.
   show({ notice: REMOVED_NOTICE, lastEmail: "sam@example.com" });
   await both("account-device-removed");
   show({});
+}
+
+/**
+ * The owner's account: its plan line, its computers with no limit, and the Testers card, which shows
+ * for it alone, in each state as the main process would push it; then a tester's own account. The
+ * snapshot is signed out, so the card's own asks answer nothing, and each state is pushed after them.
+ */
+async function snapshotOwner(
+  both: (name: string) => Promise<void>,
+  given: { plan: (view: Partial<PlanView>) => void; devices: (view: Partial<DevicesView>) => void; mac: DevicesView["devices"][number]; pc: DevicesView["devices"][number] },
+): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = (code: string) => inSnapshotPage(code);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
+  const { plan, devices, mac, pc } = given;
+  const day = 86_400_000;
+  const testers = (view: Partial<TestersView>) => ui.send("testers:status", { state: "ready", testers: [], problem: null, notice: null, ...view } satisfies TestersView);
+  const inTesters = (code: string) => js(`(() => { const card = document.getElementById("testers-card"); ${code} })()`);
+  plan({ state: "OWNER", plan: null, role: "owner", reason: "owner", trialEndsAt: null, trialEnd: null });
+  const third = { ...pc, installationId: "2d7c6a9f-5e3f-4a4b-9cad-9e8f7a6b5c4d", label: "Test Mac mini", platform: "darwin", status: "ACTIVE", lastSeenAt: new Date(Date.now() - 6 * day).toISOString() } as const;
+  devices({ state: "active", devices: [{ ...mac, current: true }, { ...pc, status: "ACTIVE" }, third], limits: { maxDevices: null, used: 3, swapsPer30Days: null, swapsLeft: null, nextSwapAt: null } });
+  ui.send("profiles:claim", { profile: "Sam Sample", included: true, used: 3, max: null } satisfies ProfileClaimView);
+  await settle();
+  testers({});
+  await both("account-owner");
+  await js(`[...document.querySelectorAll("#account-card button")].find((b) => b.textContent === "Manage").click()`);
+  await both("account-owner-devices");
+  await js(`[...document.querySelectorAll("#account-card button")].find((b) => b.textContent === "Done").click()`);
+  const rows: TestersView["testers"] = [
+    { userId: "7e57e700-0000-4000-8000-000000000001", email: "tess.tester@example.com", state: "ACTIVE", signedIn: false, grantedAt: new Date().toISOString(), endsAt: new Date(2026, 11, 1).toISOString(), cancelledAt: null },
+    { userId: "7e57e700-0000-4000-8000-000000000002", email: "ollie.reviewer@example.com", state: "ACTIVE", signedIn: true, grantedAt: new Date(Date.now() - 3 * day).toISOString(), endsAt: null, cancelledAt: null },
+    { userId: "7e57e700-0000-4000-8000-000000000003", email: "a-very-long-address-for-the-list@contractors.example.com", state: "ENDED", signedIn: true, grantedAt: new Date(Date.now() - 20 * day).toISOString(), endsAt: new Date(Date.now() - 2 * day).toISOString(), cancelledAt: null },
+    { userId: "7e57e700-0000-4000-8000-000000000004", email: "mara@example.com", state: "CANCELLED", signedIn: true, grantedAt: new Date(Date.now() - 30 * day).toISOString(), endsAt: null, cancelledAt: new Date(Date.now() - 9 * day).toISOString() },
+  ];
+  await inTesters(`card.querySelector("#testers-manage").click();`);
+  await settle();
+  testers({});
+  await both("testers-empty");
+  testers({ testers: rows, notice: "Invited tess.tester@example.com. They'll get an email with a temporary password." });
+  await both("testers-invited");
+  testers({ testers: rows });
+  await inTesters(`[...card.querySelectorAll(".tester .link")][1].click();`);
+  await both("testers-cancel-confirm");
+  await inTesters(`[...card.querySelectorAll("button")].find((b) => b.textContent === "Keep").click(); const i = card.querySelector("[name=tester-email]"); i.value = "not an email"; card.querySelector("form button[type=submit]").click();`);
+  await both("testers-invite-error");
+  await inTesters(`card.querySelector("#testers-manage").click();`);
+  await both("testers-folded");
+  testers({ state: "offline", testers: [], problem: "Can't reach OneProfile's server. Check your internet connection and try again." });
+  await both("testers-offline");
+  // A tester's own account: Pro through its last day, then over.
+  plan({ state: "TESTER", plan: "pro", role: "tester", reason: "tester", testerEndsAt: new Date(2026, 11, 1).toISOString(), trialEndsAt: null, trialEnd: null });
+  devices({ state: "active", devices: [{ ...mac, current: true }], limits: { maxDevices: 2, used: 1, swapsPer30Days: 2, swapsLeft: 2, nextSwapAt: null } });
+  ui.send("profiles:claim", { profile: "Sam Sample", included: true, used: 1, max: 2 } satisfies ProfileClaimView);
+  await both("account-tester");
+  plan({ state: "EXPIRED", plan: null, role: null, allowed: false, reason: "tester_ended", trialEndsAt: null, trialEnd: null });
+  await both("account-tester-ended");
 }
 
 /**

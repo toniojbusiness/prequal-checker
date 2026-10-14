@@ -1,4 +1,12 @@
-import { AdminGetUserCommand, CognitoIdentityProviderClient, UserNotFoundException } from "@aws-sdk/client-cognito-identity-provider";
+import {
+  AdminAddUserToGroupCommand,
+  AdminCreateUserCommand,
+  AdminGetUserCommand,
+  AdminListGroupsForUserCommand,
+  AdminRemoveUserFromGroupCommand,
+  CognitoIdentityProviderClient,
+  UserNotFoundException,
+} from "@aws-sdk/client-cognito-identity-provider";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts";
@@ -9,7 +17,8 @@ import { adminCommand, ENVIRONMENTS, type EnvironmentName, USAGE, UsageError } f
 
 /**
  * The administrator's script (docs/deployment.md, "Administering accounts"): disables and enables
- * accounts, grants entitlement overrides, changes a plan's limits, and for tests sets an account's
+ * accounts, grants entitlement overrides, changes a plan's limits, makes an account the owner's
+ * (the one way to: no function may change a user's groups), and for tests sets an account's
  * subscription. It runs with the operator's own AWS credentials (AWS_PROFILE), against the
  * environment `--env` names: its table (prequal-checker-<env>) and user pool (config/backend.json).
  *
@@ -43,6 +52,29 @@ try {
         if (err instanceof UserNotFoundException) throw new UsageError(`No account ${emailOrId} in ${String(env)}'s user pool`);
         throw err;
       }
+    },
+    async groups(userId) {
+      const groups: string[] = [];
+      let next: string | undefined;
+      do {
+        const page = await cognito.send(new AdminListGroupsForUserCommand({ UserPoolId: backend.userPoolId, Username: userId, ...(next ? { NextToken: next } : {}) }));
+        groups.push(...(page.Groups ?? []).flatMap((group) => (group.GroupName ? [group.GroupName] : [])));
+        next = page.NextToken;
+      } while (next);
+      return groups;
+    },
+    async setGroup(userId, group, member) {
+      const input = { UserPoolId: backend.userPoolId, Username: userId, GroupName: group };
+      await cognito.send(member ? new AdminAddUserToGroupCommand(input) : new AdminRemoveUserFromGroupCommand(input));
+    },
+    async createUser(email) {
+      // Its email verified: the temporary password goes there, so signing in with it proves the address.
+      const made = await cognito.send(
+        new AdminCreateUserCommand({ UserPoolId: backend.userPoolId, Username: email, UserAttributes: [{ Name: "email", Value: email }, { Name: "email_verified", Value: "true" }], DesiredDeliveryMediums: ["EMAIL"] }),
+      );
+      const sub = made.User?.Attributes?.find((attribute) => attribute.Name === "sub")?.Value ?? made.User?.Username;
+      if (!sub) throw new Error(`The user pool answered no id for ${email}`);
+      return { userId: sub, email };
     },
     operator: () => (operator ??= sts.send(new GetCallerIdentityCommand({})).then(({ Arn }) => Arn ?? "unknown")),
     now: () => new Date(),

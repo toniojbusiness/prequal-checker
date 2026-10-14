@@ -204,7 +204,7 @@ anew.
 | `backend/` | `npm run build` | Bundles each handler in `src/handlers` to `dist/<name>/index.mjs` |
 | `backend/` | `npm run typecheck` | Type-checks the handlers and tests |
 | `backend/` | `npm test` | The handlers' unit tests, the bundles' and the admin script's |
-| `backend/` | `npm run admin -- --env <env> <command>` | Administers accounts: shows, disables and enables one, grants overrides, changes a plan's limits, sets a test subscription (section 14) |
+| `backend/` | `npm run admin -- --env <env> <command>` | Administers accounts: shows, disables and enables one, grants overrides, changes a plan's limits, makes the owner's account, sets a test subscription (section 14) |
 | `infra/` | `npm run build` | Type-checks the CDK app and tests |
 | `infra/` | `npm test` | Synthesizes dev, staging and prod and checks their templates |
 | `infra/` | `npm run synth -- -c env=<env>` | Writes an environment's CloudFormation template to `cdk.out/` (staging and prod need the account and region, which may be placeholders for a synth) |
@@ -445,6 +445,8 @@ npm run admin -- --env prod grant sam@example.com --max-devices 3 --reason "a se
 npm run admin -- --env prod grant sam@example.com --clear --yes
 npm run admin -- --env prod plan starter                          # what Starter allows
 npm run admin -- --env prod plan starter --max-devices 2 --yes    # for every Starter account, at once
+npm run admin -- --env dev owner owner@example.com --invite       # the owner's account, made if there is none
+npm run admin -- --env dev audit                                  # who changed whose role, newest first
 ```
 
 | Command | What it does |
@@ -457,6 +459,14 @@ npm run admin -- --env prod plan starter --max-devices 2 --yes    # for every St
 | `plan <starter\|pro> [the same limits]` | Shows what a plan allows, or changes it for every account on it (its `PLAN#` item) |
 | `subscription <user> --status <ACTIVE\|PAST_DUE\|CANCELLED\|EXPIRED> --plan <starter\|pro> [--period-end <time>] [--past-due-since <time>] [--cancel-at-period-end]` | For tests, in dev and staging only: sets the account's subscription (`provider: admin`). A past due one is past due from now unless told; a cancelled one needs `--period-end` |
 | `subscription <user> --delete` | For tests: removes it |
+| `owner <user> [--invite]` | Makes the account the owner's (the user pool's `owners` group): unrestricted, never billed, and the one that may invite testers in the app (aws-architecture.md, "The owner and testers, as built"). With `--invite`, an email that has no account gets one, its email verified, and Cognito emails it a temporary password; without it, a mistyped address is refused rather than made an owner. Its sign-ins have the role at their next token, within the hour |
+| `owner <user> --remove` | Takes the owner's role back, within the hour |
+| `audit [--limit N]` | The latest records (20 by default) of role changes: each tester invited, granted or cancelled from the app, and each `owner` change, with who made it and when |
+
+`show` also says the account's role (`owner`, `tester` or none), its groups and its tester grant.
+The owner's role is given only here, never by the app or a route; the owner's own account is made
+in each environment with `owner --invite` (prod's at launch), and its testers from the app's
+Testers card.
 
 A `<time>` is ISO 8601 in UTC (`2026-11-14T00:00:00Z`), `now`, or `now` plus or minus days, hours
 or minutes (`now+30d`, `now-73h`). Every change in prod needs `--yes`. Prod's subscriptions are
@@ -703,6 +713,36 @@ backend unreachable (a build pointed at an address that refuses), the copy ran w
 its last authorization moved 25 hours back, no longer; reached again, the sites came back. The
 shared test spool ran `orvis-signup` in test mode from the dev catalog's verified script (the job's
 `sites` folder), done, stopped on its create button.
+
+**dev, the owner and testers**, on 2026-10-14 (UTC), after rebasing onto step 5 and with the diff
+read first: the `owners` user pool group, the three `/admin/testers` functions, their roles, log
+groups and routes new; every function's code updated in place; nothing replaced. It came from
+before the catalog publisher's immutable OIDC subject was merged, so it set that role's trust back
+to the plain `repo:toniojbusiness/prequal-checker:environment:dev` subject until dev's next deploy
+from master puts the immutable one back.
+
+End to end, with test accounts made for it (an ordinary one with an admin-set Pro subscription, a
+test owner, and three testers the owner invited, their mail.tm addresses verified in SES where they
+added a computer) and deleted after, with every item and record they made and their SES identities.
+The ordinary account was refused `403 owner_required` on all three owner routes, with or without
+headers claiming the role; Cognito refused it setting a groups attribute on itself, and adding
+itself to the group without AWS credentials. The admin script's `owner` put the test owner in the
+group: its access token then carried `cognito:groups ["owners"]`, `GET /me` said `OWNER` with every
+limit null, and it added 4 computers (each with its emailed code), claimed 3 people and removed 3
+computers in a row; a computer of it still waiting on its code was refused the owner routes. The
+owner invited a tester from the app's service: Cognito emailed the temporary password, the first
+sign-in asked for a new one, and the tester was `TESTER` on Pro with no trial, added its computer and
+claimed a person. Cancelled, it was refused at its next request (`tester_ended`); granted again, it
+had access back. A tester given an end 150 seconds ahead was refused once it passed. `audit` listed
+each action with who made it, and `owner --remove` took the role from the next sign-in. The app
+built for dev, signed in as the test owner on a new computer, showed "Owner · unrestricted, never
+billed" and the Testers card, invited a tester by email (the invite arrived), listed it and ended its
+access after asking.
+
+The owner's own dev account was then made with `owner <email> --invite`: Cognito emailed it a
+temporary password, and it is in `owners`, waiting on its first sign-in. Device codes in dev reach
+only addresses verified in SES's sandbox (section 10), so its address, and a dev tester's, is
+verified there before a computer is added.
 
 Staging and prod are not deployed yet. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

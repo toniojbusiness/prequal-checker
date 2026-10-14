@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { machineIdOf, machineKeyOf, machineKeyReader, type MachineIdSources } from "../src/main/api/machineKey";
-import { countdown, PLAN_PRICES, planStatus } from "../src/shared/plan";
+import { countdown, lastDay, PLAN_PRICES, planStatus } from "../src/shared/plan";
 import type { PlanView } from "../src/shared/types";
 
 const MAC_ID = "564D8B3C-1A2B-4C3D-9E8F-0123456789AB";
@@ -74,7 +74,7 @@ test("the machine key is read once a process, and again after a read that found 
 });
 
 const NOW = Date.parse("2026-10-14T12:00:00Z");
-const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pro", allowed: true, reason: "trial", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view });
+const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pro", role: null, testerEndsAt: null, allowed: true, reason: "trial", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view });
 const status = (view: Partial<PlanView>, now = NOW) => planStatus(plan(view), now, { locale: "en-US", timeZone: "UTC" });
 
 test("a trial counts down to its end on this computer's clock, says when it ends, and offers Upgrade", () => {
@@ -164,4 +164,18 @@ test("the prices said are the terms of service's, and the contact is theirs", ()
   const terms = readFileSync(`${__dirname}/../legal/terms-of-service.md`, "utf8");
   assert.ok(terms.includes(`| Price | ${PLAN_PRICES.starter} a month | ${PLAN_PRICES.pro} a month |`));
   assert.ok(terms.includes("u/tonioreign"));
+});
+
+test("the owner's account and a running tester's are a line; a tester's ended offers Subscribe", () => {
+  assert.deepEqual(status({ state: "OWNER", plan: null, role: "owner", reason: "owner", trialEndsAt: null }), { kind: "owner", tone: "ok", pill: "Owner", title: "Owner", text: "unrestricted, never billed", until: null, action: null, line: true });
+  const tester = status({ state: "TESTER", role: "tester", reason: "tester", testerEndsAt: "2026-12-01T00:00:00Z" });
+  assert.deepEqual([tester?.kind, tester?.title, tester?.text, tester?.line, tester?.action], ["tester", "Pro tester", "through Nov 30", true, null]);
+  assert.equal(status({ state: "TESTER", role: "tester", reason: "tester" })?.text, "no end date");
+  assert.equal(status({ state: "TESTER", role: "tester", reason: "tester", testerEndsAt: "2027-01-16T00:00:00Z" })?.text, "through Jan 15, 2027");
+  const ended = status({ state: "EXPIRED", plan: null, allowed: false, reason: "tester_ended" });
+  assert.deepEqual([ended?.kind, ended?.tone, ended?.title, ended?.action], ["tester-ended", "warn", "Your tester access has ended", { kind: "subscribe", label: "Subscribe" }]);
+  // The last day an end at the first moment of a day covers is the day before.
+  assert.equal(lastDay("2026-12-01T00:00:00Z", NOW, { locale: "en-US", timeZone: "UTC" }), "Nov 30");
+  assert.equal(lastDay("2026-12-01T05:00:00Z", NOW, { locale: "en-US", timeZone: "America/New_York" }), "Nov 30");
+  assert.equal(lastDay("soon", NOW), "its end");
 });

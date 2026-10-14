@@ -1,6 +1,7 @@
 import type { AccountRecord } from "./accounts.ts";
 import { timestamp } from "./http.ts";
-import { isPlan, type PlanId } from "./plans.ts";
+import { isPlan, type PlanId, TESTER_PLAN } from "./plans.ts";
+import { grantState, type GrantState } from "./roles.ts";
 
 /**
  * An account's state (docs/aws-architecture.md, "Account states"), worked out at each request from
@@ -8,7 +9,7 @@ import { isPlan, type PlanId } from "./plans.ts";
  * and no scheduled job expires anything. Pure: the same items and time always give the same state.
  */
 
-export const ACCOUNT_STATES = ["TRIAL", "ACTIVE", "PAST_DUE", "CANCELLED", "EXPIRED", "DISABLED"] as const;
+export const ACCOUNT_STATES = ["TRIAL", "ACTIVE", "PAST_DUE", "CANCELLED", "EXPIRED", "DISABLED", "OWNER", "TESTER"] as const;
 export type AccountState = (typeof ACCOUNT_STATES)[number];
 
 /**
@@ -22,52 +23,71 @@ export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUSES)[number];
 /** How long a past-due account keeps its access, from the first failed payment. */
 export const PAST_DUE_GRACE_HOURS = 72;
 
-/** Why an account may use the app. */
-export const ALLOWED = ["trial", "subscription_active", "past_due_grace", "cancelled_until_period_end"] as const;
-/** Why it may not: turned off; its trial over, or none to be had on this computer, or the app didn't say which computer it is; neither a trial nor a subscription; unpaid past the grace; its subscription over. */
-export const REFUSED = ["account_disabled", "trial_ended", "trial_used_on_this_computer", "computer_unidentified", "no_trial_or_subscription", "payment_past_due", "subscription_ended"] as const;
+/** Why an account may use the app: the owner's (roles.ts); a tester's; a trial; paid; within a failed payment's grace; cancelled, its period running. */
+export const ALLOWED = ["owner", "tester", "trial", "subscription_active", "past_due_grace", "cancelled_until_period_end"] as const;
+/** Why it may not: turned off; its trial over, or none to be had on this computer, or the app didn't say which computer it is; its tester grant over; neither a trial nor a subscription; unpaid past the grace; its subscription over. */
+export const REFUSED = ["account_disabled", "trial_ended", "trial_used_on_this_computer", "computer_unidentified", "tester_ended", "no_trial_or_subscription", "payment_past_due", "subscription_ended"] as const;
 export type AccessReason = (typeof ALLOWED)[number] | (typeof REFUSED)[number];
 
 /** Why GET /me could start no trial for an account that has none: this computer had one, or the app didn't send which computer it is. */
 export type TrialRefused = "trial_used_on_this_computer" | "computer_unidentified";
 
+/** What the account is beyond a customer (roles.ts): the owner's, a tester's while its grant runs, or neither. Disabled, it still is, though it may do nothing. */
+export type Role = "owner" | "tester" | null;
+
 export interface AccountStatus {
   state: AccountState;
-  /** The plan the subscription is for, or else the trial's; null with neither. */
+  /** A running tester grant's plan (Pro), or the subscription's, or else the trial's; null with none of them, and for the owner's. */
   plan: PlanId | null;
+  role: Role;
   access: { allowed: boolean; reason: AccessReason };
   trial: { plan: PlanId | null; startedAt: string; endsAt: string; remainingSeconds: number } | null;
   subscription: { status: string; plan: PlanId | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null } | null;
+  /** The owner's grant of tester access, running or not, and how it stands; null for an account never made a tester. */
+  tester: { state: GrantState; grantedAt: string; endsAt: string | null; cancelledAt: string | null } | null;
 }
 
+/** What the state is worked out from: the account's items, and whether it is the owner's (its token's group, never the app's word). */
+export type StatusInput = Pick<AccountRecord, "account" | "trial" | "subscription"> & Partial<Pick<AccountRecord, "tester">> & { owner?: boolean; trialRefused?: TrialRefused };
+
 /**
- * The state of the account whose items are `record`, at `now`. DISABLED wins over everything;
+ * The state of the account whose items are `record`, at `now`. DISABLED wins over everything; then
+ * the owner's account is OWNER, whatever else it has; then a running tester grant is TESTER (Pro);
  * then a subscription decides (ACTIVE; PAST_DUE, with access for PAST_DUE_GRACE_HOURS from its
  * `pastDueSince`, then without; CANCELLED, with access until `currentPeriodEnd`, then EXPIRED);
- * then the trial (TRIAL while `endsAt` is ahead, then EXPIRED); an account with neither is
- * EXPIRED. A time that isn't one, or a status no rule knows, gives no access.
+ * then the trial (TRIAL while `endsAt` is ahead, then EXPIRED); an account with none of them is
+ * EXPIRED, `tester_ended` where it had a grant. A time that isn't one, or a status no rule knows,
+ * gives no access.
  */
-export function accountStatus(record: Pick<AccountRecord, "account" | "trial" | "subscription"> & { trialRefused?: TrialRefused }, now: Date): AccountStatus {
+export function accountStatus(record: StatusInput, now: Date): AccountStatus {
   const at = now.getTime();
   const ahead = (time: number) => at < time;
   const { account, trial, subscription } = record;
+  const tester = record.tester ?? null;
+  const grant = tester ? grantState(tester, now) : null;
   const graceEnds = subscription?.status === "PAST_DUE" ? Date.parse(subscription.pastDueSince ?? "") + PAST_DUE_GRACE_HOURS * 3_600_000 : Number.NaN;
 
   let state: AccountState;
   let reason: AccessReason;
   if (account?.disabledAt) [state, reason] = ["DISABLED", "account_disabled"];
+  else if (record.owner === true) [state, reason] = ["OWNER", "owner"];
+  else if (grant === "ACTIVE") [state, reason] = ["TESTER", "tester"];
   else if (subscription) {
     if (subscription.status === "ACTIVE") [state, reason] = ["ACTIVE", "subscription_active"];
     else if (subscription.status === "PAST_DUE") [state, reason] = ["PAST_DUE", ahead(graceEnds) ? "past_due_grace" : "payment_past_due"];
     else if (subscription.status === "CANCELLED" && ahead(Date.parse(subscription.currentPeriodEnd ?? ""))) [state, reason] = ["CANCELLED", "cancelled_until_period_end"];
     else [state, reason] = ["EXPIRED", "subscription_ended"];
-  } else if (trial) [state, reason] = ahead(Date.parse(trial.endsAt)) ? ["TRIAL", "trial"] : ["EXPIRED", "trial_ended"];
+  } else if (trial && ahead(Date.parse(trial.endsAt))) [state, reason] = ["TRIAL", "trial"];
+  else if (tester) [state, reason] = ["EXPIRED", "tester_ended"];
+  else if (trial) [state, reason] = ["EXPIRED", "trial_ended"];
   else [state, reason] = ["EXPIRED", record.trialRefused ?? "no_trial_or_subscription"];
 
   const planOf = (value: unknown) => (isPlan(value) ? value : null);
+  const role: Role = record.owner === true ? "owner" : grant === "ACTIVE" ? "tester" : null;
   return {
     state,
-    plan: subscription ? planOf(subscription.plan) : trial ? planOf(trial.plan) : null,
+    plan: role === "owner" ? null : role === "tester" ? TESTER_PLAN : subscription ? planOf(subscription.plan) : trial ? planOf(trial.plan) : null,
+    role,
     access: { allowed: (ALLOWED as readonly string[]).includes(reason), reason },
     trial: trial
       ? { plan: planOf(trial.plan), startedAt: trial.startedAt, endsAt: trial.endsAt, remainingSeconds: Math.max(0, Math.floor((Date.parse(trial.endsAt) - at) / 1000) || 0) }
@@ -81,5 +101,15 @@ export function accountStatus(record: Pick<AccountRecord, "account" | "trial" | 
           graceEndsAt: Number.isFinite(graceEnds) ? timestamp(new Date(graceEnds)) : null,
         }
       : null,
+    tester: tester && grant ? { state: grant, grantedAt: tester.grantedAt, endsAt: tester.endsAt ?? null, cancelledAt: tester.cancelledAt ?? null } : null,
   };
+}
+
+/**
+ * Whether the account is never billed: the owner's, or a tester's while its grant runs, disabled or
+ * not. Phase 8's checkout and payment webhook ask this, and neither starts a checkout for such an
+ * account nor counts a payment against it. A tester whose grant is over may subscribe like anyone.
+ */
+export function neverBilled(status: Pick<AccountStatus, "role">): boolean {
+  return status.role !== null;
 }

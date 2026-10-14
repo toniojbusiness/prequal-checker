@@ -4,6 +4,7 @@ import { initAccount } from "./account";
 import { initGmail } from "./gmail";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
+import { initTesters } from "./testers";
 import { initUpdates } from "./updates";
 import { tally as joinTally } from "./text";
 import { initVirtualList } from "./virtualList";
@@ -2118,7 +2119,8 @@ async function init(): Promise<void> {
   new ResizeObserver(() => {
     if (panel.open) api.setPanelTop($("panel-head").offsetHeight);
   }).observe($("panel-head"));
-  initAccount(api, h, $("account-card"), cleanIpcError);
+  const testers = initTesters(api, h, $("testers-card"), cleanIpcError);
+  initAccount(api, h, $("account-card"), cleanIpcError, (plan) => testers.show(plan));
   const gmail = initGmail(api, h, $("gmail-card"), cleanIpcError);
   healthCard = initHealth(api, h, $("health-card"), {
     cleanError: cleanIpcError,

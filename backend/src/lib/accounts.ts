@@ -1,5 +1,6 @@
 import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { randomUUID } from "node:crypto";
 import { PLAN_DEFAULTS, type PlanId } from "./plans.ts";
 
 /** An account's ACCOUNT item (docs/aws-architecture.md, "DynamoDB design"), as far as the backend reads it. */
@@ -91,11 +92,49 @@ export interface SubscriptionItem {
   lastEventAt?: string;
 }
 
+/**
+ * The account's TESTER item: the owner's grant of free Pro-level access (roles.ts), until `endsAt`
+ * (none: until cancelled) or `cancelledAt`. In GSI1 under TESTERS, which lists them for the owner.
+ */
+export interface TesterItem {
+  /** The owner's user id. */
+  grantedBy: string;
+  grantedAt: string;
+  endsAt?: string;
+  cancelledAt?: string;
+  /** The owner's user id. */
+  cancelledBy?: string;
+}
+
+/** What the record of an administrative action says was done (an AUDIT item). */
+export const AUDIT_ACTIONS = ["tester.invite", "tester.grant", "tester.cancel", "owner.add", "owner.remove"] as const;
+export type AuditAction = (typeof AUDIT_ACTIONS)[number];
+
+/**
+ * An AUDIT item: who did what to which account, and when, kept as the record of every change to
+ * an account's role, whether the owner's from the app or an operator's with the admin script.
+ */
+export interface AuditEntry {
+  /** The server's time, ISO 8601. */
+  at: string;
+  /** Who: the owner's user id, or the operator's AWS identity (its ARN), for the admin script's. */
+  actor: string;
+  action: AuditAction;
+  /** The account acted on: its user id. */
+  target: string;
+  /** A tester's end, as granted ("none": until cancelled). */
+  endsAt?: string;
+  /** Whether Cognito emailed an invite with a temporary password. */
+  invited?: boolean;
+}
+
 /** Everything about an account the request is authorized with, from one query on its partition. */
 export interface AccountRecord {
   account: AccountItem | null;
   trial: TrialItem | null;
   subscription: SubscriptionItem | null;
+  /** The owner's grant of tester access, running or ended; null for an account never made a tester. */
+  tester: TesterItem | null;
   /** The account's ENTITLEMENTS item: its overrides of the plan's limits, if support granted any. */
   entitlements: Record<string, unknown> | null;
   /** Its DEVICE# items, removed ones too. */
@@ -107,7 +146,7 @@ export interface AccountRecord {
 }
 
 /** The record of an account that has no items. */
-export const EMPTY_RECORD: Readonly<AccountRecord> = { account: null, trial: null, subscription: null, entitlements: null, devices: [], codes: [], profiles: [] };
+export const EMPTY_RECORD: Readonly<AccountRecord> = { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], codes: [], profiles: [] };
 
 /** How a write conditioned on what was read went: made, or not, as something changed since (read again and decide again). */
 export type Written = "written" | "conflict";
@@ -122,7 +161,8 @@ export interface Registration {
   device: DeviceItem;
   /** The device's status before: none (a new installation), or REMOVED (it comes back). */
   was: null | "REMOVED";
-  maxDevices: number;
+  /** The plan's devices; null for no limit (the owner's). */
+  maxDevices: number | null;
   code: CodeItem;
   /** The account's code sends of the last day, with this one. */
   recentCodes: string[];
@@ -194,6 +234,9 @@ export interface TrialStart {
 /** How starting a trial went: started; the account had one already (another request started it); or the computer had one, for another account. */
 export type TrialOutcome = "started" | "exists" | "computer_used";
 
+/** A tester as the owner's list has it: the grant, and whose account it is. */
+export type TesterGrant = TesterItem & { userId: string };
+
 /** The accounts in the table: what the routes read and write of them. */
 export interface Accounts {
   /** The account's ACCOUNT item, read consistently (a write a moment ago is seen), or null before its first write. */
@@ -233,9 +276,19 @@ export interface Accounts {
    * Claims a person (access pattern 9): the PROFILE#<key> item put, if there is none, and one more
    * of the plan's people taken, on condition that fewer than `maxProfiles` are; both or neither.
    */
-  claimProfile(userId: string, claim: { key: string; at: string; installationId: string | null; maxProfiles: number }): Promise<ClaimOutcome>;
+  claimProfile(userId: string, claim: { key: string; at: string; installationId: string | null; maxProfiles: number | null }): Promise<ClaimOutcome>;
   /** The account's profile salt: `salt` kept the first time, the one kept after. Null for an account with no ACCOUNT item. */
   profileSalt(userId: string, salt: string): Promise<string | null>;
+  /**
+   * Makes the account a tester (roles.ts), from `grant.grantedAt` until `grant.endsAt` (none: until
+   * cancelled), replacing any grant it had (a new end, or one cancelled given again), and records
+   * the action: both or neither.
+   */
+  grantTester(userId: string, grant: TesterItem, audit: AuditEntry): Promise<void>;
+  /** Cancels the account's tester grant at `at`, and records it: "conflict" where there is none, or it is cancelled already. */
+  cancelTester(userId: string, cancel: { at: string; by: string }, audit: AuditEntry): Promise<Written>;
+  /** Every tester the owner made, running or ended, from GSI1 (TESTERS): eventually consistent, as an index is. */
+  testers(): Promise<TesterGrant[]>;
 }
 
 /** What the table is sent through: the document client, or a test's stand-in. */
@@ -251,6 +304,11 @@ export const trialComputerKey = (computer: string) => ({ PK: `TRIALCOMPUTER#${co
 export const deviceKey = (userId: string, installationId: string) => ({ PK: userKey(userId), SK: `DEVICE#${installationId}` });
 export const codeKey = (userId: string, installationId: string) => ({ PK: userKey(userId), SK: `VERIFY#${installationId}` });
 export const profileKey = (userId: string, key: string) => ({ PK: userKey(userId), SK: `PROFILE#${key}` });
+export const testerKey = (userId: string) => ({ PK: userKey(userId), SK: "TESTER" });
+/** Every tester, in GSI1: the owner's list. */
+export const TESTERS_INDEX = "TESTERS";
+/** The records of administrative actions: one partition, sorted by time (the id after it keeps two at one second apart). */
+export const auditKey = (entry: Pick<AuditEntry, "at">, id: string) => ({ PK: "AUDIT", SK: `${entry.at}#${id}` });
 
 /** The condition that the account's version is still `version` (an account never changed has none), and the names and values it uses. */
 function versionIs(version: number) {
@@ -267,6 +325,7 @@ export function sortInto(record: AccountRecord, sk: string, item: Record<string,
   if (sk === "ACCOUNT") record.account = item as AccountItem;
   else if (sk === "TRIAL") record.trial = item as unknown as TrialItem;
   else if (sk === "SUBSCRIPTION") record.subscription = item as unknown as SubscriptionItem;
+  else if (sk === "TESTER") record.tester = item as unknown as TesterItem;
   else if (sk === "ENTITLEMENTS") record.entitlements = item;
   // The installation, code and claim are their sort keys': what an item says of itself can't name another.
   else if (sk.startsWith("DEVICE#")) record.devices.push({ ...item, installationId: sk.slice("DEVICE#".length) } as DeviceItem);
@@ -312,7 +371,7 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
   return {
     account,
     async record(userId) {
-      const record: AccountRecord = { account: null, trial: null, subscription: null, entitlements: null, devices: [], codes: [], profiles: [] };
+      const record: AccountRecord = { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], codes: [], profiles: [] };
       let start: Record<string, unknown> | undefined;
       do {
         const page = (await client.send(
@@ -424,9 +483,10 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
                   Key: accountKey(userId),
                   UpdateExpression: "SET activeDevices = if_not_exists(activeDevices, :zero) + :one, recentCodes = :codes, #version = :next",
                   // The plan's limit is the transaction's own condition: two installations registering at once can't both pass it.
-                  ConditionExpression: `attribute_exists(PK) AND ${pinned.condition} AND (attribute_not_exists(activeDevices) OR activeDevices < :max)`,
+                  // With none (the owner's), the devices are still counted, should the account have one later.
+                  ConditionExpression: `attribute_exists(PK) AND ${pinned.condition}${maxDevices === null ? "" : " AND (attribute_not_exists(activeDevices) OR activeDevices < :max)"}`,
                   ExpressionAttributeNames: pinned.names,
-                  ExpressionAttributeValues: { ...pinned.values, ":zero": 0, ":one": 1, ":codes": recentCodes, ":next": version + 1, ":max": maxDevices },
+                  ExpressionAttributeValues: { ...pinned.values, ":zero": 0, ":one": 1, ":codes": recentCodes, ":next": version + 1, ...(maxDevices === null ? {} : { ":max": maxDevices }) },
                 },
               },
             ],
@@ -558,8 +618,8 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
                   TableName: tableName,
                   Key: accountKey(userId),
                   UpdateExpression: "SET activeProfiles = if_not_exists(activeProfiles, :zero) + :one",
-                  ConditionExpression: "attribute_exists(PK) AND (attribute_not_exists(activeProfiles) OR activeProfiles < :max)",
-                  ExpressionAttributeValues: { ":zero": 0, ":one": 1, ":max": maxProfiles },
+                  ConditionExpression: `attribute_exists(PK)${maxProfiles === null ? "" : " AND (attribute_not_exists(activeProfiles) OR activeProfiles < :max)"}`,
+                  ExpressionAttributeValues: { ":zero": 0, ":one": 1, ...(maxProfiles === null ? {} : { ":max": maxProfiles }) },
                 },
               },
             ],
@@ -592,7 +652,59 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         throw err;
       }
     },
+    async grantTester(userId, grant, audit) {
+      await client.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            // In GSI1 under TESTERS: the owner's list (access pattern 12).
+            { Put: { TableName: tableName, Item: { ...testerKey(userId), GSI1PK: TESTERS_INDEX, GSI1SK: userKey(userId), ...grant } } },
+            auditPut(audit),
+          ],
+        }),
+      );
+    },
+    async cancelTester(userId, { at, by }, audit) {
+      return written(
+        client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: testerKey(userId),
+                  UpdateExpression: "SET cancelledAt = :at, cancelledBy = :by",
+                  ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(cancelledAt)",
+                  ExpressionAttributeValues: { ":at": at, ":by": by },
+                },
+              },
+              auditPut(audit),
+            ],
+          }),
+        ),
+      );
+    },
+    async testers() {
+      const found: TesterGrant[] = [];
+      let start: Record<string, unknown> | undefined;
+      do {
+        const page = (await client.send(
+          new QueryCommand({ TableName: tableName, IndexName: "GSI1", KeyConditionExpression: "GSI1PK = :testers", ExpressionAttributeValues: { ":testers": TESTERS_INDEX }, ...(start ? { ExclusiveStartKey: start } : {}) }),
+        )) as { Items?: Record<string, unknown>[]; LastEvaluatedKey?: Record<string, unknown> };
+        for (const item of page.Items ?? []) {
+          const { PK, SK, GSI1PK, GSI1SK, ...grant } = item;
+          // The account is its key's: what an item says of itself can't name another.
+          if (typeof PK === "string" && PK.startsWith("USER#") && SK === "TESTER") found.push({ ...(grant as unknown as TesterItem), userId: PK.slice("USER#".length) });
+        }
+        start = page.LastEvaluatedKey;
+      } while (start);
+      return found;
+    },
   };
+
+  /** The Put of `audit`'s AUDIT item, made once: its key's id keeps it apart from any other. */
+  function auditPut(audit: AuditEntry) {
+    return { Put: { TableName: tableName, Item: { ...auditKey(audit, randomUUID()), ...audit }, ConditionExpression: "attribute_not_exists(PK)" } };
+  }
 }
 
 let fromEnvironment: Accounts | undefined;

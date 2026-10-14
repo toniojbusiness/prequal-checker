@@ -37,6 +37,16 @@
         <div id="account-body" class="account-body"></div>
       </section>
 
+      <!-- The owner's testers: invite by email, list, cancel (testers.ts). Shown only when the backend says the account is the owner's. -->
+      <section class="card folded" id="testers-card" hidden>
+        <div class="card-head">
+          <h2>Testers</h2>
+          <button class="link" id="testers-manage" type="button" aria-expanded="false" aria-controls="testers-body">Manage</button>
+        </div>
+        <p class="testers-summary" id="testers-summary"></p>
+        <div id="testers-body" class="testers-body" hidden></div>
+      </section>
+
       <section class="card" id="profile-card">
         <div class="card-head">
           <h2 id="profile-title">Profile</h2>
