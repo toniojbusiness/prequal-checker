@@ -3,7 +3,7 @@ import { type Mailer, mailerFromEnvironment } from "./email.ts";
 import { log as defaultLog, type Log } from "./log.ts";
 import { type Users, usersFromEnvironment } from "./users.ts";
 
-/** What the device and profile routes are given: the clock, the backend's secret, the mailer and the user pool. Tests give their own. */
+/** What the device, session and profile routes are given: the clock, the backend's secret, the mailer and the user pool. Tests give their own. */
 export interface DeviceRouteOptions {
   /** The server's clock. */
   now?: () => Date;
@@ -19,7 +19,7 @@ export function deviceDeps(options: DeviceRouteOptions) {
   return {
     now: options.now ?? (() => new Date()),
     secret: options.secret ?? (() => fingerprintSecret()),
-    mailer: options.mailer ?? { sendDeviceCode: (to, code, platform) => mailerFromEnvironment().sendDeviceCode(to, code, platform) },
+    mailer: options.mailer ?? { sendDeviceCode: (to, code, platform) => mailerFromEnvironment().sendDeviceCode(to, code, platform), sendTakeoverCode: (to, code, platform) => mailerFromEnvironment().sendTakeoverCode(to, code, platform) },
     users: options.users ?? { verifiedEmail: (username) => usersFromEnvironment().verifiedEmail(username), forgetDevice: (username, key) => usersFromEnvironment().forgetDevice(username, key) },
     log: options.log ?? defaultLog,
   } satisfies Required<DeviceRouteOptions>;

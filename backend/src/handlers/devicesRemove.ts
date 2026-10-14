@@ -11,8 +11,9 @@ import { json, route, timestamp } from "../lib/http.ts";
  * device, within the plan's removals in 30 days (one transaction on the account's version, access
  * pattern 4). An active device's removal is one of them; a pending one's, which never was in use,
  * isn't. It is signed out at once: every route refuses its sign-in (403 device_removed), and
- * Cognito forgets its device, so its refresh token is refused. Removing a removed device again
- * answers as the first time, using nothing.
+ * Cognito forgets its device, so its refresh token is refused; and the session, if it held it, is
+ * free for another computer at once. Removing a removed device again answers as the first time,
+ * using nothing.
  */
 export function removeHandler(accounts: () => Accounts, options: DeviceRouteOptions = {}) {
   const { now, users, log } = deviceDeps(options);
@@ -44,6 +45,8 @@ export function removeHandler(accounts: () => Accounts, options: DeviceRouteOpti
           const from = device.status === "ACTIVE" ? "ACTIVE" : "PENDING";
           if ((await table.removeDevice(caller.userId, { version: Number(current.account?.version ?? 0), installationId: target, from, at: stamp, recentSwaps: swaps })) === "conflict") return "conflict";
           if (device.cognitoDeviceKey) await forget(users, caller.username, device.cognitoDeviceKey, log);
+          // Its lease, if it held the session, conditional on its holding it still: it could renew it no more.
+          if (current.lease?.installationId === target && (await table.releaseLease(caller.userId, target)) === "written") log.info("session released", { removedDevice: true });
           const left = allowed === null ? null : Math.max(0, allowed - swaps.length);
           log.info("device removed", { was: from, swapsLeft: left });
           return json(200, { device: deviceView({ ...device, status: "REMOVED", removedAt: stamp }), swapsLeft: left });

@@ -30,12 +30,13 @@ function memoryStore(objects: Record<string, string> = { [CURRENT_KEY]: SIGNED }
   return { store, objects, reads };
 }
 
-/** An account that may use the app: the current terms accepted, a trial running, and the asking computer one of its active devices. */
+/** An account that may use the app: the current terms accepted, a trial running, and the asking computer one of its active devices, holding the account's session. */
 async function allowedAccount() {
   const memory = memoryAccounts();
   await memory.accounts.acceptTerms("user-123", { version: CURRENT_TERMS, at: "2026-10-14T00:00:00Z", installationId: null, network: null });
   memory.put("USER#user-123", "TRIAL", { plan: "pro", startedAt: "2026-10-14T00:00:00Z", endsAt: "2026-10-15T00:00:00Z" });
   memory.put("USER#user-123", `DEVICE#${INSTALLATION}`, { installationId: INSTALLATION, status: "ACTIVE", cognitoDeviceKey: DEVICE_KEY, platform: "darwin", registeredAt: "2026-10-14T00:00:00Z", verifiedAt: "2026-10-14T00:00:00Z" });
+  memory.put("USER#user-123", "LEASE", { installationId: INSTALLATION, sessionId: "5f0c2a8e-1b3d-4c5e-8f7a-9b0c1d2e3f4a", acquiredAt: "2026-10-14T11:58:00Z", renewedAt: "2026-10-14T11:58:00Z", leaseUntil: "2026-10-14T12:03:00Z", expiresAt: 0 });
   return memory;
 }
 
@@ -145,4 +146,20 @@ test("If-None-Match matches a version's ETag, strong or weak, in a list, or any"
   assert.equal(matches(` W/"${VERSION}" `, VERSION), true);
   assert.equal(matches(`"a", "${VERSION}"`, VERSION), true);
   assert.equal(matches("*", VERSION), true);
+});
+
+test("GET /sites needs the account's session: without it, or with another computer holding it, nothing of the catalog is read", async () => {
+  const memory = await allowedAccount();
+  const { store, reads } = memoryStore();
+  const handler = sitesHandler(() => memory.accounts, () => storeCatalogs(store), NOW);
+  memory.remove("USER#user-123", "LEASE");
+  const none = await handler(fromDevice());
+  assert.deepEqual([none.statusCode, body(none).error], [403, "session_required"]);
+  // Taken over from this computer by another, with an emailed code: it is told so.
+  const other = "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c";
+  memory.put("USER#user-123", `DEVICE#${other}`, { installationId: other, status: "ACTIVE", label: "SAMS-WORK-PC", platform: "win32" });
+  memory.put("USER#user-123", "LEASE", { installationId: other, sessionId: "9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d", acquiredAt: "2026-10-14T11:59:00Z", renewedAt: "2026-10-14T11:59:00Z", leaseUntil: "2026-10-14T12:04:00Z", expiresAt: 0, takenOverFrom: INSTALLATION, takenOverAt: "2026-10-14T11:59:00Z" });
+  const taken = await handler(fromDevice());
+  assert.deepEqual([taken.statusCode, body(taken).error, body(taken).takenBy.label], [409, "session_taken_over", "SAMS-WORK-PC"]);
+  assert.deepEqual(reads, []);
 });

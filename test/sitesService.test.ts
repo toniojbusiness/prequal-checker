@@ -217,6 +217,9 @@ test("the backend refusing the account ends the sites at once, offline or not, u
     [403, "device_pending", "device-code"],
     [403, "device_unregistered", "device"],
     [403, "device_removed", "device"],
+    // Another computer has the account's session (the request was made again once it was asked for).
+    [403, "session_required", "session"],
+    [409, "session_taken_over", "session"],
     [401, "access_token_required", "signed-out"],
   ] as const) {
     backend.state.refuse = { status, error };

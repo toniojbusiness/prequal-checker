@@ -64,15 +64,20 @@ test("show prints the account's state, access, plan and entitlements, and its it
   assert.deepEqual(context.writes(), []);
 });
 
-test("show lists the account's devices, the codes waiting (never their hashes) and its profile claims", async () => {
+test("show lists the account's devices, the codes waiting (never their hashes), its profile claims and its session", async () => {
   const installation = "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b";
   const context = deps("dev", {
     ACCOUNT: { termsVersion: "2026-10", activeDevices: 1 },
     [`DEVICE#${installation}`]: { status: "PENDING", label: "Mac" },
     [`VERIFY#${installation}`]: { codeHash: "secret-hash", attempts: 1, sentAt: "2026-10-14T11:59:00Z", expiresAt: 1_791_993_540 },
     "PROFILE#k1": { claimedAt: "2026-10-14T11:00:00Z" },
+    LEASE: { installationId: installation, sessionId: "s1", leaseUntil: "2026-10-14T12:05:00Z" },
+    [`TAKEOVER#${installation}`]: { codeHash: "takeover-hash", attempts: 0, sentAt: "2026-10-14T11:58:00Z", expiresAt: 1_791_993_480 },
   });
   const shown = JSON.parse(await run(`--env dev show ${USER.email}`, context));
+  assert.deepEqual(shown.items.lease, { installationId: installation, sessionId: "s1", leaseUntil: "2026-10-14T12:05:00Z" });
+  assert.deepEqual(shown.items.takeoverCodes, [{ installationId: installation, attempts: 0, sentAt: "2026-10-14T11:58:00Z", expiresAt: 1_791_993_480 }]);
+  assert.ok(!JSON.stringify(shown).includes("takeover-hash"));
   assert.deepEqual(shown.items.devices, [{ status: "PENDING", label: "Mac", installationId: installation }]);
   assert.deepEqual(shown.items.codes, [{ installationId: installation, attempts: 1, sentAt: "2026-10-14T11:59:00Z", expiresAt: 1_791_993_540 }]);
   assert.deepEqual(shown.items.profiles, [{ claimedAt: "2026-10-14T11:00:00Z", key: "k1" }]);

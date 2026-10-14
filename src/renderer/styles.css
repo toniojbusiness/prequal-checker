@@ -979,6 +979,83 @@ fieldset.field legend {
   font-variant-numeric: tabular-nums;
 }
 
+/* The account's session on another computer, once its screen is closed: in the warning colour, with the link that opens it again. */
+.account-session {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--warn-text);
+}
+
+.account-session span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-session .link {
+  flex: none;
+  margin-left: auto;
+}
+
+/*
+ * "In use on another computer" (session.ts): over the whole window, the app dimmed behind it, a
+ * card in the middle. The site panel, a native view, is hidden while it shows (main.ts).
+ */
+.session-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter: blur(3px);
+}
+
+.session-dialog {
+  display: grid;
+  gap: 12px;
+  width: min(440px, 100%);
+  padding: 22px 22px 18px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 12px 40px var(--shadow), 0 1px 3px var(--shadow);
+}
+
+.session-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.session-title {
+  margin-top: -6px;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.session-text {
+  color: var(--muted);
+}
+
+.session-holder {
+  background: var(--bg);
+}
+
+.session-dialog .account-actions {
+  margin-top: 4px;
+}
+
+.session-sent:empty {
+  display: none;
+}
+
 /* The terms checkbox, its links opening the documents in the browser. */
 .agree {
   display: flex;

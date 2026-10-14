@@ -2401,6 +2401,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
 
   // Each pass either advances a page or waits on the user, so bound passes rather than pages.
   passes: for (let pass = 1; pass <= (rules.maxSteps ?? 15) * 2; pass++) {
+    // The page before was done with, the next not begun: where a run may end without leaving a form half done.
+    ctx.checkpoint?.();
     await handOffIfBlocked(ctx, blockers);
     // Attentive's text-offers frame takes the keyboard focus from the form whenever it opens
     // (La-Z-Boy's, Gap's, a few seconds in): closed before every step, as the sites that open it

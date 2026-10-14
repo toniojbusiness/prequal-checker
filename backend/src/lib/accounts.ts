@@ -1,5 +1,5 @@
 import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { randomUUID } from "node:crypto";
 import { PLAN_DEFAULTS, type PlanId } from "./plans.ts";
 
@@ -58,6 +58,27 @@ export interface CodeItem {
   sentTo?: string;
   /** When it stops being accepted, in seconds since 1970: also the table's time to live. */
   expiresAt: number;
+}
+
+/**
+ * The account's LEASE item: its one session at a time (docs/aws-architecture.md, access pattern 8),
+ * held by one installation until `leaseUntil`, renewed while the app runs. Held past then by none.
+ */
+export interface LeaseItem {
+  installationId: string;
+  /** The holding's id: the same while one installation keeps it, a new one when another takes it. */
+  sessionId: string;
+  /** When this installation took it, ISO 8601. */
+  acquiredAt: string;
+  /** When it was last renewed: when the computer was last seen. */
+  renewedAt: string;
+  /** When it runs out unless renewed, ISO 8601 (the API's format, so its times compare as text). */
+  leaseUntil: string;
+  /** The table's time to live, in seconds since 1970: a day after `leaseUntil`. */
+  expiresAt: number;
+  /** The installation it was taken over from with an emailed code, and when: that one is told so at its next request. */
+  takenOverFrom?: string;
+  takenOverAt?: string;
 }
 
 /** A PROFILE#<key> item: a person the account claimed against its plan's (POST /profiles/claim). */
@@ -141,14 +162,24 @@ export interface AccountRecord {
   entitlements: Record<string, unknown> | null;
   /** Its DEVICE# items, removed ones too. */
   devices: DeviceItem[];
-  /** Its VERIFY# items: the codes emailed and not yet entered. */
+  /** Its VERIFY# items: the codes emailed for new devices and not yet entered. */
   codes: CodeItem[];
   /** Its PROFILE# claims. */
   profiles: ProfileClaimItem[];
+  /** Its LEASE: the session, whoever holds it, or held it last. */
+  lease: LeaseItem | null;
+  /** Its TAKEOVER# items: the codes emailed to move the session to an installation, not yet entered. */
+  takeovers: CodeItem[];
 }
 
 /** The record of an account that has no items. */
-export const EMPTY_RECORD: Readonly<AccountRecord> = { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], codes: [], profiles: [] };
+export const EMPTY_RECORD: Readonly<AccountRecord> = { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], codes: [], profiles: [], lease: null, takeovers: [] };
+
+/** A new record to sort an account's items into. */
+export const emptyRecord = (): AccountRecord => ({ account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], codes: [], profiles: [], lease: null, takeovers: [] });
+
+/** What an emailed code is for: a new device (VERIFY#), or moving the session to an installation (TAKEOVER#). */
+export type CodeKind = "device" | "takeover";
 
 /** How a write conditioned on what was read went: made, or not, as something changed since (read again and decide again). */
 export type Written = "written" | "conflict";
@@ -211,6 +242,27 @@ export interface Removal {
   recentSwaps: string[];
 }
 
+/** A code emailed to move the session to an installation (TAKEOVER#), kept as the account's code sends allow at its `version`. */
+export interface TakeoverCodeSend {
+  version: number;
+  code: CodeItem;
+  recentCodes: string[];
+}
+
+/**
+ * The session moved to the installation whose takeover code was entered rightly: the LEASE put, on
+ * condition that it is still the holding read (`fromSessionId`), or none, or run out; and the code
+ * taken, as read. Both or neither.
+ */
+export interface Takeover {
+  lease: LeaseItem;
+  fromSessionId: string | null;
+  /** The server's time, ISO 8601: a lease run out by then may be taken whoever held it. */
+  now: string;
+  codeHash: string;
+  attempts: number;
+}
+
 /** How a profile claim went: claimed now, claimed before (nothing used), or the plan's people all claimed. */
 export type ClaimOutcome = "claimed" | "exists" | "limit";
 
@@ -266,8 +318,8 @@ export interface Accounts {
   registerDevice(userId: string, registration: Registration): Promise<Written>;
   /** Keeps a new code for a device (CodeSend), replacing any it had. */
   sendCode(userId: string, send: CodeSend): Promise<Written>;
-  /** Counts a wrong code against the device's, only if `attempts` is still what was read. */
-  countAttempt(userId: string, installationId: string, attempts: number): Promise<Written>;
+  /** Counts a wrong code against the installation's code of `kind` (a device's, by default), only if `attempts` is still what was read. */
+  countAttempt(userId: string, installationId: string, attempts: number, kind?: CodeKind): Promise<Written>;
   /** Activates a device whose code was entered rightly (Verification). */
   verifyDevice(userId: string, verification: Verification): Promise<Written>;
   /** An ACTIVE device's details and when it was last seen, while it is still bound to `cognitoDeviceKey`. */
@@ -291,11 +343,22 @@ export interface Accounts {
   cancelTester(userId: string, cancel: { at: string; by: string }, audit: AuditEntry): Promise<Written>;
   /** Every tester the owner made, running or ended, from GSI1 (TESTERS): eventually consistent, as an index is. */
   testers(): Promise<TesterGrant[]>;
+  /**
+   * Takes or renews the session for `lease.installationId` (access pattern 8): the LEASE put on
+   * condition that there is none, it is that installation's, or it ran out by `now`.
+   */
+  putLease(userId: string, lease: LeaseItem, now: string): Promise<Written>;
+  /** Keeps a takeover code for an installation (TakeoverCodeSend), replacing any it had. */
+  sendTakeoverCode(userId: string, send: TakeoverCodeSend): Promise<Written>;
+  /** Moves the session to the installation whose takeover code was entered (Takeover). */
+  takeOver(userId: string, takeover: Takeover): Promise<Written>;
+  /** Gives the session up, if `installationId` holds it: "conflict" when it doesn't. */
+  releaseLease(userId: string, installationId: string): Promise<Written>;
 }
 
 /** What the table is sent through: the document client, or a test's stand-in. */
 export interface Sender {
-  send(command: GetCommand | PutCommand | QueryCommand | TransactWriteCommand | UpdateCommand): Promise<unknown>;
+  send(command: DeleteCommand | GetCommand | PutCommand | QueryCommand | TransactWriteCommand | UpdateCommand): Promise<unknown>;
 }
 
 export const userKey = (userId: string) => `USER#${userId}`;
@@ -306,6 +369,10 @@ export const trialComputerKey = (computer: string) => ({ PK: `TRIALCOMPUTER#${co
 export const deviceKey = (userId: string, installationId: string) => ({ PK: userKey(userId), SK: `DEVICE#${installationId}` });
 export const codeKey = (userId: string, installationId: string) => ({ PK: userKey(userId), SK: `VERIFY#${installationId}` });
 export const profileKey = (userId: string, key: string) => ({ PK: userKey(userId), SK: `PROFILE#${key}` });
+export const leaseKey = (userId: string) => ({ PK: userKey(userId), SK: "LEASE" });
+export const takeoverKey = (userId: string, installationId: string) => ({ PK: userKey(userId), SK: `TAKEOVER#${installationId}` });
+/** The key of an installation's code of `kind`. */
+const codeKeyOf = (kind: CodeKind) => (kind === "takeover" ? takeoverKey : codeKey);
 export const testerKey = (userId: string) => ({ PK: userKey(userId), SK: "TESTER" });
 /** Every tester, in GSI1: the owner's list. */
 export const TESTERS_INDEX = "TESTERS";
@@ -320,7 +387,7 @@ function versionIs(version: number) {
 }
 
 /** An item's attributes with its keys, as the document client takes it. */
-const codeItem = (userId: string, code: CodeItem) => ({ ...codeKey(userId, code.installationId), ...code });
+const codeItem = (userId: string, code: CodeItem, kind: CodeKind = "device") => ({ ...codeKeyOf(kind)(userId, code.installationId), ...code });
 
 /** Files `item`, of sort key `sk`, into its place in `record`; items of other kinds (TERMS#, SIGNAL#) are left out. */
 export function sortInto(record: AccountRecord, sk: string, item: Record<string, unknown>): void {
@@ -333,6 +400,8 @@ export function sortInto(record: AccountRecord, sk: string, item: Record<string,
   else if (sk.startsWith("DEVICE#")) record.devices.push({ ...item, installationId: sk.slice("DEVICE#".length) } as DeviceItem);
   else if (sk.startsWith("VERIFY#")) record.codes.push({ ...item, installationId: sk.slice("VERIFY#".length) } as CodeItem);
   else if (sk.startsWith("PROFILE#")) record.profiles.push({ ...item, key: sk.slice("PROFILE#".length) } as ProfileClaimItem);
+  else if (sk === "LEASE") record.lease = item as unknown as LeaseItem;
+  else if (sk.startsWith("TAKEOVER#")) record.takeovers.push({ ...item, installationId: sk.slice("TAKEOVER#".length) } as CodeItem);
 }
 
 /** `SET #a = :a, ...` for `fields`, with the names and values it uses: every name aliased, as DynamoDB reserves many (status, label). */
@@ -373,7 +442,7 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
   return {
     account,
     async record(userId) {
-      const record: AccountRecord = { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], codes: [], profiles: [] };
+      const record = emptyRecord();
       let start: Record<string, unknown> | undefined;
       do {
         const page = (await client.send(
@@ -519,12 +588,12 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         ),
       );
     },
-    async countAttempt(userId, installationId, attempts) {
+    async countAttempt(userId, installationId, attempts, kind = "device") {
       return written(
         client.send(
           new UpdateCommand({
             TableName: tableName,
-            Key: codeKey(userId, installationId),
+            Key: codeKeyOf(kind)(userId, installationId),
             UpdateExpression: "SET attempts = :next",
             ConditionExpression: "attempts = :seen",
             ExpressionAttributeValues: { ":next": attempts + 1, ":seen": attempts },
@@ -700,6 +769,68 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         start = page.LastEvaluatedKey;
       } while (start);
       return found;
+    },
+    async putLease(userId, lease, now) {
+      // Every process of one installation renews the same lease: each passes this condition, so
+      // none conflicts with another. Another installation's passes only once the lease ran out.
+      return written(
+        client.send(
+          new PutCommand({
+            TableName: tableName,
+            Item: { ...leaseKey(userId), ...lease },
+            ConditionExpression: "attribute_not_exists(PK) OR installationId = :installation OR leaseUntil <= :now",
+            ExpressionAttributeValues: { ":installation": lease.installationId, ":now": now },
+          }),
+        ),
+      );
+    },
+    async sendTakeoverCode(userId, { version, code, recentCodes }) {
+      const pinned = versionIs(version);
+      return written(
+        client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              { Put: { TableName: tableName, Item: codeItem(userId, code, "takeover") } },
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: accountKey(userId),
+                  // The account's code sends, device and takeover codes alike, at its version.
+                  UpdateExpression: "SET recentCodes = :codes, #version = :next",
+                  ConditionExpression: `attribute_exists(PK) AND ${pinned.condition}`,
+                  ExpressionAttributeNames: pinned.names,
+                  ExpressionAttributeValues: { ...pinned.values, ":codes": recentCodes, ":next": version + 1 },
+                },
+              },
+            ],
+          }),
+        ),
+      );
+    },
+    async takeOver(userId, { lease, fromSessionId, now, codeHash, attempts }) {
+      return written(
+        client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Put: {
+                  TableName: tableName,
+                  Item: { ...leaseKey(userId), ...lease },
+                  // The holding the code was asked against (its renewals keep its sessionId), or none left by now.
+                  ConditionExpression: `attribute_not_exists(PK) OR leaseUntil <= :now${fromSessionId ? " OR sessionId = :from" : ""}`,
+                  ExpressionAttributeValues: { ":now": now, ...(fromSessionId ? { ":from": fromSessionId } : {}) },
+                },
+              },
+              { Delete: { TableName: tableName, Key: takeoverKey(userId, lease.installationId), ConditionExpression: "codeHash = :hash AND attempts = :seen", ExpressionAttributeValues: { ":hash": codeHash, ":seen": attempts } } },
+            ],
+          }),
+        ),
+      );
+    },
+    async releaseLease(userId, installationId) {
+      return written(
+        client.send(new DeleteCommand({ TableName: tableName, Key: leaseKey(userId), ConditionExpression: "installationId = :installation", ExpressionAttributeValues: { ":installation": installationId } })),
+      );
     },
   };
 

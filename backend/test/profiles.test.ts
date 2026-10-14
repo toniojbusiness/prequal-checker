@@ -23,6 +23,8 @@ async function account(plan: "starter" | "pro", userId = "user-123") {
   await memory.accounts.acceptTerms(userId, { version: CURRENT_TERMS, at: "2026-10-14T00:00:00Z", installationId: null, network: null });
   memory.put(`USER#${userId}`, "SUBSCRIPTION", { status: "ACTIVE", plan });
   memory.put(`USER#${userId}`, `DEVICE#${INSTALLATION}`, { status: "ACTIVE", cognitoDeviceKey: KEY });
+  // It holds the account's session, which a claim needs.
+  memory.put(`USER#${userId}`, "LEASE", { installationId: INSTALLATION, sessionId: "5f0c2a8e-1b3d-4c5e-8f7a-9b0c1d2e3f4a", acquiredAt: "2026-10-14T11:58:00Z", renewedAt: "2026-10-14T11:58:00Z", leaseUntil: "2026-10-14T12:03:00Z", expiresAt: 0 });
   const claim = claimHandler(() => memory.accounts, { now: () => new Date("2026-10-14T12:00:00Z"), secret: async () => SECRET, log: quiet });
   return { ...memory, claim: (fingerprint: unknown) => claim(signedIn("POST /profiles/claim", { sub: userId, token_use: "access", device_key: KEY }, { headers: { "x-installation-id": INSTALLATION }, body: JSON.stringify({ fingerprint }) })) };
 }

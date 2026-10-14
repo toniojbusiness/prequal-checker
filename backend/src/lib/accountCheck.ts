@@ -5,6 +5,7 @@ import { type Caller, signedIn } from "./caller.ts";
 import { deviceRefusal, removed, standingOf } from "./devices.ts";
 import { json, type Response } from "./http.ts";
 import { entitlementsOf, type Limits, NO_LIMITS, type PlanId } from "./plans.ts";
+import { sessionRefusal } from "./session.ts";
 import { CURRENT_TERMS } from "./terms.ts";
 
 /** Whether the account may use the app, and why: GET /me's `account.access`, and what every route that does something checks. */
@@ -58,6 +59,13 @@ export interface CheckOptions {
    * Either way a sign-in whose device was removed is refused (403 device_removed): it is signed out.
    */
   device?: "active" | "any";
+  /**
+   * Whether the route needs the asking installation to hold the account's session (docs/api-contract.md,
+   * "session"): by default, every route that needs an active device does (403 session_required, or
+   * 409 session_taken_over where another computer took it from this one). The device routes and the
+   * lease's own don't.
+   */
+  session?: boolean;
   /** The server's clock. */
   now?: () => Date;
 }
@@ -66,11 +74,13 @@ export interface CheckOptions {
  * A route that does something: `work`, for a signed-in caller whose account passes the checks at
  * the server's time, with the account's items read for it in one query: first that this sign-in's
  * device wasn't removed (403 device_removed), then the account's (accountRefusal), then that the
- * installation is an ACTIVE device of the account (deviceRefusal), unless the route takes any.
+ * installation is an ACTIVE device of the account (deviceRefusal), unless the route takes any, and
+ * then that it holds the account's session (sessionRefusal), unless the route doesn't need it.
  * Every route but /health, /me, /terms and the payment webhook is one, so none can be used before
- * the terms are accepted, by an account that is disabled or expired, or from a computer that isn't
- * one of its devices. The owner's account (the caller's token's group, roles.ts) passes the
- * account's checks whatever its plan, but still needs the terms and an active device. `limits` is
+ * the terms are accepted, by an account that is disabled or expired, from a computer that isn't
+ * one of its devices, or (but the device and lease routes) from one that doesn't hold the session.
+ * The owner's account (the caller's token's group, roles.ts) passes the
+ * account's checks whatever its plan, but still needs the terms, an active device and the session. `limits` is
  * what the account may use (limitsOf), read once if asked.
  */
 export function checkedAccount<E extends APIGatewayProxyEventV2WithJWTAuthorizer>(
@@ -85,7 +95,8 @@ export function checkedAccount<E extends APIGatewayProxyEventV2WithJWTAuthorizer
     const at = now();
     if (standingOf(record, caller) === "REMOVED") return removed();
     const subject = { ...record, owner: caller.owner };
-    const refusal = accountRefusal(subject, at) ?? (options.device === "any" ? null : deviceRefusal(record, caller));
+    const needsSession = options.session ?? options.device !== "any";
+    const refusal = accountRefusal(subject, at) ?? (options.device === "any" ? null : deviceRefusal(record, caller)) ?? (needsSession ? sessionRefusal(record, caller, at) : null);
     if (refusal) return refusal;
     const status = accountStatus(subject, at);
     let limits: Promise<Limits> | undefined;

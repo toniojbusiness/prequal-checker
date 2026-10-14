@@ -174,12 +174,12 @@ test("removing a computer refused for the limit registers this one again; past t
   assert.deepEqual([next.state, next.notice], ["code", "Removed Sam's MacBook Pro. It's signed out of OneProfile."]);
 });
 
-test("the backend's error fields are kept with its refusal, never its message", async () => {
-  answers = [json(400, { error: "code_invalid", attemptsLeft: 2, message: "words", nested: { no: 1 } })];
+test("the backend's error fields are kept with its refusal, never its message: plain values, and objects of them (a session's heldBy)", async () => {
+  answers = [json(400, { error: "code_invalid", attemptsLeft: 2, message: "words", heldBy: { label: "Mac", since: "2026-10-14T00:00:00Z", deeper: { no: 1 }, list: [1] }, list: ["no"] })];
   const err = await new ApiClient({ baseUrl: base }).post("/devices/register", {}).catch((e: unknown) => e);
   assert.ok(err instanceof ApiError);
   assert.equal(err.code, "code_invalid");
-  assert.deepEqual(err.details, { attemptsLeft: 2 });
+  assert.deepEqual(err.details, { attemptsLeft: 2, heldBy: { label: "Mac", since: "2026-10-14T00:00:00Z" } });
 });
 
 const configured = (): BackendConfig => ({ state: "configured", environment: "dev", apiUrl: base, region: "us-east-1", userPoolId: "us-east-1_Example1", userPoolClientId: "abcdefghijklmnopqrstuvwxyz" });

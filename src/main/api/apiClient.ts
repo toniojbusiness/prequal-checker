@@ -12,6 +12,11 @@
  */
 export type ApiErrorKind = "network" | "timeout" | "aborted" | "http" | "invalid-response";
 
+/** A plain value an error's body answered with. */
+export type Plain = string | number | boolean | null;
+/** One of an error's fields: a plain value, or an object of them (`heldBy`, a session_in_use's computer). */
+export type Detail = Plain | Readonly<Record<string, Plain>>;
+
 export class ApiError extends Error {
   constructor(
     readonly kind: ApiErrorKind,
@@ -23,10 +28,11 @@ export class ApiError extends Error {
     /** How long a 429 or 503 asked to wait (Retry-After), ms. */
     readonly retryAfterMs?: number,
     /**
-     * The other plain values the backend's error answered with, by name: what the refusal is about
-     * (`attemptsLeft`, `maxDevices`, `nextSwapAt`, `retryAt`). Its own fields, never a request's.
+     * The other values the backend's error answered with, by name: what the refusal is about
+     * (`attemptsLeft`, `maxDevices`, `nextSwapAt`, `retryAt`, `heldBy`), plain values or an object of
+     * them. Its own fields, never a request's.
      */
-    readonly details: Readonly<Record<string, string | number | boolean | null>> = {},
+    readonly details: Readonly<Record<string, Detail>> = {},
   ) {
     super(message);
     this.name = "ApiError";
@@ -39,6 +45,8 @@ export interface Answer {
   status: number;
   /** An error's code. */
   code?: string;
+  /** An error's other values (ApiError.details). */
+  details?: Readonly<Record<string, Detail>>;
   /** A success's body, parsed. */
   body?: unknown;
 }
@@ -62,6 +70,13 @@ export interface ApiClientOptions {
   userAgent?: string;
   /** Told of each answer, as it comes, before the request resolves. */
   observe?: (answer: Answer) => void;
+  /**
+   * Takes the account's session for this installation, resolving to whether it holds it now: asked
+   * when a route answers 403 session_required (the session ran out here, or this process never took
+   * it), and the request is made once more if it does. A refused request did nothing, so even a POST
+   * may be made again. Never for the session's own route.
+   */
+  retake?: () => Promise<boolean>;
   fetch?: typeof fetch;
 }
 
@@ -112,6 +127,17 @@ export class ApiClient {
 
   private async send<T>(method: string, path: string, body: unknown, request: RequestOptions, retries: number, etag: string | null = null): Promise<Conditional<T>> {
     if (!path.startsWith("/") || path.startsWith("//")) throw new Error(`An API path starts with a single /, not "${path}"`);
+    try {
+      return await this.tries<T>(method, path, body, request, retries, etag);
+    } catch (err) {
+      const retake = this.options.retake;
+      if (!(err instanceof ApiError && err.code === "session_required" && retake && !path.startsWith("/sessions/"))) throw err;
+      if (!(await retake())) throw err;
+      return this.tries<T>(method, path, body, request, retries, etag);
+    }
+  }
+
+  private async tries<T>(method: string, path: string, body: unknown, request: RequestOptions, retries: number, etag: string | null): Promise<Conditional<T>> {
     const url = `${this.options.baseUrl.replace(/\/+$/, "")}${path}`;
     const base = this.options.retryDelayMs ?? 300;
     for (let attempt = 0; ; attempt++) {
@@ -163,7 +189,7 @@ export class ApiClient {
     }
     if (!response.ok) {
       const { code, details } = errorOf(text);
-      this.options.observe?.({ path, status: response.status, ...(code ? { code } : {}) });
+      this.options.observe?.({ path, status: response.status, ...(code ? { code, details } : {}) });
       throw new ApiError("http", `${what} answered ${response.status}${code ? ` (${code})` : ""}`, response.status, code, retryAfter(response.headers.get("retry-after")), details);
     }
     let parsed: T;
@@ -188,12 +214,22 @@ function reason(err: unknown): string {
   return err instanceof Error && err.name !== "TypeError" ? err.name : "no connection";
 }
 
-/** The backend's error code in an error's body (`{"error":"access_token_required"}`), if it is one, and its other plain values (not its `message`). */
-function errorOf(text: string): { code: string | undefined; details: Record<string, string | number | boolean | null> } {
+/**
+ * The backend's error code in an error's body (`{"error":"access_token_required"}`), if it is one,
+ * and its other values (not its `message`): plain ones, and objects of plain ones, kept to those.
+ */
+function errorOf(text: string): { code: string | undefined; details: Record<string, Detail> } {
+  const plain = (value: unknown): value is Plain => value === null || ["string", "number", "boolean"].includes(typeof value);
   try {
     const { error, message: _, ...rest } = JSON.parse(text) as Record<string, unknown>;
     const code = typeof error === "string" && /^[a-z0-9_]{1,64}$/.test(error) ? error : undefined;
-    const details = Object.fromEntries(Object.entries(rest).filter((entry): entry is [string, string | number | boolean | null] => entry[1] === null || ["string", "number", "boolean"].includes(typeof entry[1])));
+    const details = Object.fromEntries(
+      Object.entries(rest).flatMap(([name, value]): Array<[string, Detail]> => {
+        if (plain(value)) return [[name, value]];
+        if (value && typeof value === "object" && !Array.isArray(value)) return [[name, Object.fromEntries(Object.entries(value).filter((entry): entry is [string, Plain] => plain(entry[1])))]];
+        return [];
+      }),
+    );
     return { code, details: code ? details : {} };
   } catch {
     return { code: undefined, details: {} };

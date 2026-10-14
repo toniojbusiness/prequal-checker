@@ -787,6 +787,40 @@ export interface DeviceRow {
 }
 
 /**
+ * The account's one session at a time, as this computer stands with it (src/main/api/sessionService.ts),
+ * for the "In use on another computer" screen and the Account card: never a token or a code.
+ */
+export interface SessionView {
+  /**
+   * "unknown": not asked yet, signed out, this computer not one of the account's yet, or no answer
+   * (offline); "held": this computer has the session; "elsewhere": another computer has it;
+   * "taken-over": another computer took it from this one, with a code emailed to the account.
+   */
+  state: "unknown" | "held" | "elsewhere" | "taken-over";
+  /** The computer that has it, while another does: its name and platform as it registered, when it took it and was last seen (ISO 8601). */
+  heldBy: SessionHolder | null;
+  /** The code emailed to move the session here, while one is awaited: where it went (masked), and until when. */
+  code: { sentTo: string | null; expiresAt: string | null } | null;
+  /** Whether the in-use screen shows: from when another computer is found to have the session until Cancel. */
+  screen: boolean;
+  /** Why the last ask didn't go through, in words, or null. */
+  problem: string | null;
+  /** What the user should know that their request didn't answer: the session back on this computer. */
+  notice: string | null;
+}
+
+export interface SessionHolder {
+  /** The computer's name, "" for none. */
+  label: string;
+  /** Node's platform name: darwin, win32, linux; "" for none known. */
+  platform: string;
+  /** When it took the session, ISO 8601, or null. */
+  since: string | null;
+  /** When it was last seen, ISO 8601, or null. */
+  lastSeenAt: string | null;
+}
+
+/**
  * Whether the profile a run was started for is one of the plan's people (src/main/api/profileService.ts),
  * as the backend counted it: a display only, which the app doesn't act on yet.
  */
@@ -974,6 +1008,20 @@ export interface Api {
   openAccountDocument(document: AccountDocument): void;
   /** The account as it changes outside a request: a sign-in that ended. */
   onAuth(callback: (view: AuthView) => void): void;
+  /** The account's session as this computer stands with it: here, on another computer, or not known. */
+  getSession(): Promise<SessionView>;
+  /** Emails the account a code to move the session to this computer; resolves once it is sent (or the session was free, and is taken). */
+  takeOverSession(): Promise<SessionView>;
+  /** Emails another code for the takeover. */
+  resendSessionCode(): Promise<SessionView>;
+  /** Enters the takeover's code: the session moves here at once. A wrong one throws, in words. */
+  confirmSession(code: string): Promise<SessionView>;
+  /** Closes the in-use screen (Cancel); it opens again from the Account card. */
+  dismissSession(): Promise<SessionView>;
+  /** Opens the in-use screen again. */
+  showSession(): Promise<SessionView>;
+  /** The session as it changes outside a request: another computer took it. */
+  onSession(callback: (view: SessionView) => void): void;
   /** This computer as one of the signed-in account's devices: registered with the backend if it isn't yet, which emails the account a code for a new one. */
   getDevices(): Promise<DevicesView>;
   /** The emailed code, for this computer. */

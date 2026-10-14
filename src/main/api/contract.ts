@@ -71,6 +71,7 @@ export type ErrorCode =
   | "session_required"
   | "session_in_use"
   | "session_lost"
+  | "session_taken_over"
   | "profile_limit_reached"
   | "owner_required"
   | "tester_not_found"
@@ -108,7 +109,7 @@ export interface Device {
 /** How the owner's grant of tester access stands: running, past its end, or cancelled. */
 export type TesterState = "ACTIVE" | "ENDED" | "CANCELLED";
 
-/** GET /me: `userId` (Phase 1), `terms` (3), `account` and `entitlements` (4), `device` and `profiles` (5), `account.role` and `account.tester` (7b); `session` comes with step 9. */
+/** GET /me: `userId` (Phase 1), `terms` (3), `account` and `entitlements` (4), `device` and `profiles` (5), `account.role` and `account.tester` (7b), `session` (step 9). */
 export interface Me {
   userId: string;
   account?: {
@@ -127,7 +128,8 @@ export interface Me {
   entitlements?: Entitlements | null;
   /** The installation named by X-Installation-Id, for this sign-in: REMOVED means it is signed out. */
   device?: { status: DeviceStatus | "UNREGISTERED"; swapsLeft: number | null };
-  session?: { state: "HELD" | "HELD_ELSEWHERE" | "NONE"; leaseUntil?: string };
+  /** The installation named by X-Installation-Id and the account's session: held here, by another computer (taken over from this one, `takenOver`), or by none. */
+  session?: { state: "HELD" | "HELD_ELSEWHERE" | "NONE"; leaseUntil?: string; heldBy?: SessionHolder; takenOver?: boolean };
   profiles?: { used: number; max: number | null; salt: string };
 }
 
@@ -167,14 +169,44 @@ export interface DeviceRemoved {
   swapsLeft: number | null;
 }
 
-/** POST /sessions/lease: taken (no `sessionId` sent) or renewed. */
+/**
+ * POST /sessions/lease: `{}` takes the session, `sessionId` renews it; `takeOver` asks for the code
+ * that moves it here from another computer, and with `code` moves it; `resend` asks for another.
+ */
+export interface LeaseRequest {
+  sessionId?: string;
+  takeOver?: boolean;
+  code?: string;
+  resend?: boolean;
+}
+
+/** POST /sessions/lease: taken or renewed (200). */
 export interface Lease {
   session: { sessionId: string; leaseUntil: string; renewEverySeconds: number };
 }
 
-/** A 409 session_in_use's body: who holds the session. */
+/** POST /sessions/lease `{takeOver}`'s 202: the code emailed to move the session here, and who has it meanwhile. */
+export interface TakeOverPending {
+  takeOver: { codeSentTo?: string; codeExpiresAt: string };
+  heldBy: SessionHolder;
+}
+
+/** The computer holding the session: its name and platform as it registered, when it took it, and when it was last seen. */
+export interface SessionHolder {
+  label?: string;
+  platform?: string;
+  since: string;
+  lastSeenAt?: string;
+}
+
+/** A 409 session_in_use's (and 410 session_lost's) body: who holds the session. */
 export interface SessionInUse extends ErrorBody {
-  heldBy: { label?: string; platform?: string; since: string };
+  heldBy: SessionHolder;
+}
+
+/** A 409 session_taken_over's body: the computer that took the session from this one, and when. */
+export interface SessionTakenOver extends ErrorBody {
+  takenBy: { label?: string; platform?: string; at: string };
 }
 
 /** GET /sites: the site catalog published now, for an account that may use the app (docs/api-contract.md). */

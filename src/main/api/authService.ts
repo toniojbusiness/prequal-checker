@@ -80,6 +80,8 @@ export interface AuthServiceOptions {
   /** The user pool's API: a stand-in's, in tests. */
   cognito?: Cognito;
   now?: () => number;
+  /** Run as a sign-out begins, while the sign-in still works: the account's session is given up (sessionService.ts). Its failure doesn't stop the sign-out. */
+  beforeSignOut?: () => Promise<void>;
 }
 
 /** A message for the user, from a step they took. */
@@ -301,6 +303,7 @@ export class AuthService {
 
   /** Signs out here, and ends the sign-in with Cognito: its refresh token, and the access tokens it gave, are revoked. */
   async signOut(): Promise<AuthView> {
+    if (this.read().session) await this.options.beforeSignOut?.().catch(() => undefined);
     const session = this.read().session;
     this.flow = null;
     this.agreed = null;

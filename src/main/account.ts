@@ -1,7 +1,8 @@
 import { ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import type { AuthView, DevicesView, PlanView, TestersView, UpgradeAction, UpgradeView } from "../shared/types";
+import type { AuthView, DevicesView, PlanView, SessionView, TestersView, UpgradeAction, UpgradeView } from "../shared/types";
 import type { AuthService } from "./api/authService";
 import type { DeviceService } from "./api/deviceService";
+import type { SessionService } from "./api/sessionService";
 import { type SubscriptionService, UNKNOWN_PLAN } from "./api/subscriptionService";
 import type { TesterService } from "./api/testerService";
 import type { UpgradeService } from "./api/upgradeService";
@@ -118,4 +119,25 @@ export function registerAccountIpc(
     const url = document === "terms" || document === "privacy" ? auth().documentUrl(document) : null;
     if (url) void shell.openExternal(url);
   });
+}
+
+/**
+ * The account's one session at a time (sessionService.ts), for the "In use on another computer"
+ * screen and the Account card, from the sidebar's own page only: the session as this computer
+ * stands with it, "Use it here instead" (the code emailed, then entered), and the screen closed or
+ * opened again. A code crosses from the renderer once, to be used; nothing else is sent to it but
+ * the view. Its changes are pushed to the sidebar by main.ts, which also stops runs as it goes.
+ */
+export function registerSessionIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void, session: () => SessionService): void {
+  const handle = (channel: string, work: (...args: unknown[]) => Promise<SessionView> | SessionView) =>
+    ipcMain.handle(channel, (event, ...args: unknown[]) => {
+      fromSidebar(event);
+      return work(...args);
+    });
+  handle("session:get", () => session().current());
+  handle("session:take-over", () => session().takeOver());
+  handle("session:resend", () => session().resendCode());
+  handle("session:confirm", (code) => session().confirm(text(code)));
+  handle("session:dismiss", () => session().dismiss());
+  handle("session:show", () => session().show());
 }
