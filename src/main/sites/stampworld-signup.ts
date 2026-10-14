@@ -24,7 +24,9 @@ const STATES_LOADED = `document.querySelectorAll("#id_province option").length >
  * (an Individual account) asks the email twice, a username, the country and state (see LOAD_STATES) and the password twice, with the required "I have read and accept
  * Stampworld's Consent Policy" box, ticked, and "Yes - I would like to receive news from
  * StampWorld", left unticked; its "Register" button sends the form by script ("By registering, you
- * agree to our privacy policy and terms and conditions"). The header's sign-in form is never filled.
+ * agree to our privacy policy and terms and conditions"), and the account is activated by the link
+ * it emails ("you will receive an email containing a link to activate your account"), opened from
+ * Gmail. The header's sign-in form is never filled.
  */
 export default {
   kind: "signup",
@@ -33,6 +35,7 @@ export default {
   startUrl: "https://www.stampworld.com/profiles/register/",
   allowedDomains: ["stampworld.com"],
   category: "retail-hobbies",
+  emailed: { from: ["stampworld.com"], link: "stampworld.com" },
   async fill(ctx) {
     const form = 'form[name="registerForm"]';
     await ctx.cdp.waitFor(`${form} #id_confirm_password`, 30_000);
