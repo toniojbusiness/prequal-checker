@@ -22,10 +22,25 @@ export class ApiError extends Error {
     readonly code?: string,
     /** How long a 429 or 503 asked to wait (Retry-After), ms. */
     readonly retryAfterMs?: number,
+    /**
+     * The other plain values the backend's error answered with, by name: what the refusal is about
+     * (`attemptsLeft`, `maxDevices`, `nextSwapAt`, `retryAt`). Its own fields, never a request's.
+     */
+    readonly details: Readonly<Record<string, string | number | boolean | null>> = {},
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+/** What the backend answered a request: its path, status, and the error code or the body, for an observer (Backend's sign-out of a removed device). */
+export interface Answer {
+  path: string;
+  status: number;
+  /** An error's code. */
+  code?: string;
+  /** A success's body, parsed. */
+  body?: unknown;
 }
 
 export interface ApiClientOptions {
@@ -45,6 +60,8 @@ export interface ApiClientOptions {
   retryDelayMs?: number;
   /** Sent as the User-Agent, for the API's access log: the app and its version. */
   userAgent?: string;
+  /** Told of each answer, as it comes, before the request resolves. */
+  observe?: (answer: Answer) => void;
   fetch?: typeof fetch;
 }
 
@@ -126,15 +143,18 @@ export class ApiClient {
       throw failed(err);
     }
     if (!response.ok) {
-      const code = errorCode(text);
-      throw new ApiError("http", `${what} answered ${response.status}${code ? ` (${code})` : ""}`, response.status, code, retryAfter(response.headers.get("retry-after")));
+      const { code, details } = errorOf(text);
+      this.options.observe?.({ path, status: response.status, ...(code ? { code } : {}) });
+      throw new ApiError("http", `${what} answered ${response.status}${code ? ` (${code})` : ""}`, response.status, code, retryAfter(response.headers.get("retry-after")), details);
     }
-    if (!text) return undefined as T;
+    let parsed: T;
     try {
-      return JSON.parse(text) as T;
+      parsed = text ? (JSON.parse(text) as T) : (undefined as T);
     } catch {
       throw new ApiError("invalid-response", `${what} answered ${response.status} with something that isn't JSON`, response.status);
     }
+    this.options.observe?.({ path, status: response.status, body: parsed });
+    return parsed;
   }
 }
 
@@ -149,13 +169,15 @@ function reason(err: unknown): string {
   return err instanceof Error && err.name !== "TypeError" ? err.name : "no connection";
 }
 
-/** The backend's error code in an error's body (`{"error":"access_token_required"}`), if it is one. */
-function errorCode(text: string): string | undefined {
+/** The backend's error code in an error's body (`{"error":"access_token_required"}`), if it is one, and its other plain values (not its `message`). */
+function errorOf(text: string): { code: string | undefined; details: Record<string, string | number | boolean | null> } {
   try {
-    const { error } = JSON.parse(text) as { error?: unknown };
-    return typeof error === "string" && /^[a-z0-9_]{1,64}$/.test(error) ? error : undefined;
+    const { error, message: _, ...rest } = JSON.parse(text) as Record<string, unknown>;
+    const code = typeof error === "string" && /^[a-z0-9_]{1,64}$/.test(error) ? error : undefined;
+    const details = Object.fromEntries(Object.entries(rest).filter((entry): entry is [string, string | number | boolean | null] => entry[1] === null || ["string", "number", "boolean"].includes(typeof entry[1])));
+    return { code, details: code ? details : {} };
   } catch {
-    return undefined;
+    return { code: undefined, details: {} };
   }
 }
 

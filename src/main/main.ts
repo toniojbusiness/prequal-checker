@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type AuthView, type BackendStatus, type PlanView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AuthView, type BackendStatus, type DevicesView, type PlanView, type ProfileClaimView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, sitePlatform } from "./adapters";
 import { registerAccountIpc } from "./account";
@@ -575,6 +575,26 @@ const YOLO_MESSAGE: Record<Exclude<FillOutcome, "final-step" | "review-before-su
 };
 
 /** The saved profile, checked for a run, with --test-email's address in a test run that has one. */
+/**
+ * The profile a run from the sidebar is for, claimed against the plan's people (profileService.ts)
+ * as it starts, the backend's answer shown on the Account card: in the background, as nothing waits
+ * on it yet (enforcing it in runs comes later), so signed out, offline or refused, the run goes on
+ * as ever. Never in command-line, --isolated or spool runs, which don't call the backend.
+ */
+async function claimedForRun(): Promise<Profile> {
+  const profile = await profileForRun();
+  const claim = backend();
+  if (claim.api && claim.auth.signedIn()) {
+    const name = profilesView().profiles.find((entry) => entry.id === profileId())?.name ?? "This profile";
+    void claim.profiles.claimProfile(profile).then(
+      (result) => result && toSidebar("profiles:claim", { profile: name, ...result } satisfies ProfileClaimView),
+      // Not on the card: a computer not added to the account yet, or offline, says so there already.
+      () => undefined,
+    );
+  }
+  return profile;
+}
+
 async function profileForRun(): Promise<Profile> {
   const stored = await loadProfile();
   if (!stored) throw new Error("Save your profile before running a site");
@@ -601,7 +621,7 @@ function canRun(): void {
 async function startRun(siteId: string): Promise<void> {
   canRun();
   const adapter = findAdapter(siteId);
-  const profile = await profileForRun();
+  const profile = await claimedForRun();
   // Run as asked, but said: its code may not come.
   const quota = quotaFor(adapter, profile.email);
   void runSite(adapter, profile, "single", quota.open ? undefined : `${quota.reason.replace(/, so its sites wait until [^.]*\.$/, ".")} Its code may not come.`);
@@ -1195,7 +1215,7 @@ async function planYolo(kind: SiteInfo["kind"]): Promise<YoloPlan> {
  */
 async function startYolo(kind: SiteInfo["kind"], count: number, includeDone: boolean, parallel = 1): Promise<void> {
   canRun();
-  await profileForRun();
+  await claimedForRun();
   const queue = await yoloQueue(kind, includeDone);
   if (queue.length !== count) throw new Error("The list of sites changed. Click YOLO again.");
   if (!queue.length) throw new Error("There are no sites to run");
@@ -1224,7 +1244,7 @@ async function resumeYolo(kind: SiteInfo["kind"], count: number, parallel = 1): 
   if (!run || !left.length) throw new Error("That YOLO run has no sites left to run");
   if (run.test !== trial) throw new Error(run.test ? "That was a test YOLO run: continue it in test mode." : "That YOLO run wasn't a test: continue it outside test mode.");
   if (left.length !== count) throw new Error("That YOLO run changed. Click Continue again.");
-  await profileForRun();
+  await claimedForRun();
   for (const entry of left) {
     Object.assign(entry, { state: "queued", reason: "" });
     delete entry.startedAt;
@@ -1266,7 +1286,7 @@ async function planPass(kind: SiteInfo["kind"], need: Need | null): Promise<Yolo
 /** Validates up front, like startYolo; the pass then runs on as a YOLO run that waits for the user. */
 async function startPass(kind: SiteInfo["kind"], need: Need | null, count: number): Promise<void> {
   canRun();
-  const profile = await profileForRun();
+  const profile = await claimedForRun();
   const queue = passQueue(kind, need, ledger.records(profile.email));
   if (queue.length !== count) throw new Error("The Needs you list changed. Click Go through again.");
   if (!queue.length) throw new Error("No sites need you");
@@ -1520,7 +1540,7 @@ function fromSidebar(event: IpcMainInvokeEvent | IpcMainEvent): void {
 function registerIpc(): void {
   registerProfileIpc();
   registerGmailIpc(fromSidebar, (status) => sidebar.webContents.send("gmail:status", status));
-  registerAccountIpc(fromSidebar, (view) => toSidebar("auth:status", view), () => backend().auth, () => backend().subscription);
+  registerAccountIpc(fromSidebar, (view) => toSidebar("auth:status", view), () => backend().auth, () => backend().subscription, () => backend().device, (view) => toSidebar("devices:status", view));
   ipcMain.handle("profile:get", async (event) => {
     fromSidebar(event);
     const profile = await loadProfile();
@@ -2172,6 +2192,28 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-plan-cancelled");
   plan({ state: "EXPIRED", plan: null, allowed: false, reason: "trial_used_on_this_computer", trialEndsAt: null });
   await both("account-plan-trial-used");
+  // This computer among the account's, as the main process would push it: its code, the plan's
+  // computers all in use, removing one, and in use, with the list opened.
+  plan({});
+  const day = 86_400_000;
+  const mac = { installationId: "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", label: "Sam's MacBook Pro", platform: "darwin", status: "ACTIVE", current: false, lastSeenAt: new Date(Date.now() - 2 * day).toISOString() } as const;
+  const pc = { installationId: "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c", label: "SAMS-WORK-PC", platform: "win32", status: "PENDING", current: false, lastSeenAt: new Date().toISOString() } as const;
+  const devices = (view: Partial<DevicesView>) => ui.send("devices:status", { state: "active", sentTo: null, devices: [], limits: { maxDevices: 2, used: 2, swapsPer30Days: 2, swapsLeft: 1, nextSwapAt: null }, problem: null, notice: null, ...view } satisfies DevicesView);
+  devices({ state: "code", sentTo: "s•••@example.com" });
+  await both("account-device-code");
+  devices({ state: "limit", devices: [mac, pc] });
+  await both("account-device-limit");
+  await js(`[...document.querySelectorAll("#account-card .device .link")][0].click()`);
+  await both("account-device-confirm");
+  devices({ state: "active", devices: [{ ...mac, current: true }, pc], notice: "This computer is added to your account." });
+  await both("account-devices");
+  await click("Manage");
+  await both("account-devices-manage");
+  await click("Done");
+  ui.send("profiles:claim", { profile: "Sam Sample", included: true, used: 1, max: 2 } satisfies ProfileClaimView);
+  await both("account-claim");
+  ui.send("profiles:claim", { profile: "Sam Jr", included: false, used: 1, max: 1 } satisfies ProfileClaimView);
+  await both("account-claim-refused");
   show({});
 }
 

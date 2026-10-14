@@ -62,6 +62,9 @@ export type ErrorCode =
   | "code_invalid"
   | "code_expired"
   | "code_attempts_exceeded"
+  | "code_rate_limited"
+  | "code_not_sent"
+  | "email_unverified"
   | "session_required"
   | "session_in_use"
   | "session_lost"
@@ -91,7 +94,7 @@ export interface Device {
   current?: boolean;
 }
 
-/** GET /me: `userId` (Phase 1), `terms` (3), `account` and `entitlements` (4); the rest comes with Phases 5 and 6. */
+/** GET /me: `userId` (Phase 1), `terms` (3), `account` and `entitlements` (4), `device` and `profiles` (5); `session` comes with step 9. */
 export interface Me {
   userId: string;
   account?: {
@@ -104,7 +107,7 @@ export interface Me {
   terms?: { current: string; accepted: string | null };
   /** What the account's plan allows it; null with no plan. */
   entitlements?: Entitlements | null;
-  /** The installation named by X-Installation-Id. */
+  /** The installation named by X-Installation-Id, for this sign-in: REMOVED means it is signed out. */
   device?: { status: DeviceStatus | "UNREGISTERED"; swapsLeft: number };
   session?: { state: "HELD" | "HELD_ELSEWHERE" | "NONE"; leaseUntil?: string };
   profiles?: { used: number; max: number; salt: string };
@@ -122,18 +125,22 @@ export interface RegisterDevice {
   label?: string;
   /** The code emailed for a new installation, on the second call. */
   code?: string;
+  /** Emails another code, in place of the one still open. */
+  resend?: boolean;
 }
 
 /** POST /devices/register's answer: 202 with `codeSentTo` while the code is awaited, 200 once active. */
 export interface DeviceRegistered {
   device: Device;
   codeSentTo?: string;
+  /** When the code stops being accepted. */
+  codeExpiresAt?: string;
 }
 
 /** GET /devices. */
 export interface DeviceList {
   devices: Device[];
-  limits: { maxDevices: number; swapsPer30Days: number; swapsLeft: number };
+  limits: { maxDevices: number; used?: number; swapsPer30Days: number; swapsLeft: number; nextSwapAt?: string | null };
 }
 
 /** DELETE /devices/{installationId}. */

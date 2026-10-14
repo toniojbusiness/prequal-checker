@@ -8,8 +8,10 @@ in [deployment.md](deployment.md).
 Phases 1 to 4 are in place: the infrastructure (`infra/`), the backend (`backend/`) with
 `GET /health`, `GET /me` and `POST /terms`, the app's API layer (`src/main/api/`), signing in
 to the OneProfile account from the app's Account card, and each account's state, trial and plan,
-worked out by the backend; so are Phase 7's installers and updates. Nothing in the app is gated
-yet, and it works as before with no backend configured or reachable.
+worked out by the backend; so are Phase 7's installers and updates, and Phase 5's devices (each
+plan's computers, the emailed code for a new one, removing one within the month's swaps, which
+signs it out) with the plan's profile limit. Nothing in the app is gated yet, and it works as
+before with no backend configured or reachable.
 
 ## Overview
 
@@ -18,12 +20,13 @@ Customer's computer                         AWS account (one stack per environme
 +-------------------------------+           +--------------------------------------------------+
 | OneProfile (Electron)         |           |  API Gateway HTTP API  ---- JWT authorizer ----+ |
 |                               |  HTTPS    |   GET /health (open)                           | |
-|  main process                 | --------> |   GET /me, POST /terms (Cognito access token)  | |
+|  main process                 | --------> |   GET /me, /terms, /devices, /profiles (token) | |
 |   src/main/api/               |           |        |                                       v |
 |    ApiClient, AuthService,    |           |        v                           Cognito user pool
 |    DeviceService, ... (one    |           |  Lambda functions (Node.js 24, arm64)            |
 |    service a feature)         |           |        |-----> DynamoDB table (accounts)         |
 |                               |           |        |-----> Secrets Manager (fingerprint key)  |
+|                               |           |        |-----> Cognito (devices), SES (codes)     |
 |  profile, SSN, license,       |           |        v                                         |
 |  Gmail tokens, site results:  |           |  CloudWatch Logs, 5xx alarm -> SNS email         |
 |  never leave the computer     |           +--------------------------------------------------+
@@ -89,11 +92,15 @@ pool and the table.
 | Lambda function | `prequal-checker-<env>-health` | `GET /health`: `{"status":"ok","environment":...,"version":...}` |
 | Lambda function | `prequal-checker-<env>-me` | `GET /me`: the signed-in caller, their terms, and their account's state, trial, plan and entitlements; starts the trial |
 | Lambda function | `prequal-checker-<env>-terms` | `POST /terms`: records an acceptance of the terms |
-| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls on the table: `me` `Query`, `GetItem`, `PutItem`, and read the fingerprint secret; `terms` `GetItem`, `PutItem`, `UpdateItem` |
+| Lambda function | `prequal-checker-<env>-devicesRegister` | `POST /devices/register`: registers the installation within the plan's devices, emails a new one's code and checks it |
+| Lambda function | `prequal-checker-<env>-devicesList` | `GET /devices`: the account's devices and what the plan allows |
+| Lambda function | `prequal-checker-<env>-devicesRemove` | `DELETE /devices/{installationId}`: removes a device within the plan's swaps, and has Cognito forget it |
+| Lambda function | `prequal-checker-<env>-profilesClaim` | `POST /profiles/claim`: claims a person against the plan's |
+| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `ConditionCheckItem`, the fingerprint secret, Cognito's `AdminGetUser` and `AdminForgetDevice` on the user pool, and `ses:SendEmail` as the environment's sending identity, from its address alone; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret |
 | Cognito user pool | `prequal-checker-<env>` | Customers' accounts: self sign-up, email sign-in, verified email, 12-character passwords with all four character kinds, optional TOTP MFA, every device remembered (device tracking), Essentials plan; its emails from Cognito, or SES per environment |
 | Cognito app client | `prequal-checker-<env>-desktop` | The desktop app: public (no secret), SRP sign-in, refresh tokens 30 days, access and ID tokens 1 hour, 10 minutes for a sign-in's steps, token revocation, no user-existence errors, OAuth off |
 | DynamoDB table | `prequal-checker-<env>` | Accounts, trials, subscriptions, devices (below) |
-| Secrets Manager secret | generated (`FingerprintSecret`) | The key of the backend's HMACs of what the app fingerprints: a computer's machine key for its one trial (Phase 4), later a profile's (Phase 6). Random, made by Secrets Manager; only `me` reads it. Kept as the table is, as a new one would make every key in the table mean nothing |
+| Secrets Manager secret | generated (`FingerprintSecret`) | The key of the backend's HMACs of what the app fingerprints, each with its own prefix: a computer's machine key for its one trial (Phase 4), a profile's fingerprint (Phase 5), and the emailed device codes, kept only as their HMAC. Random, made by Secrets Manager; `me`, `devicesRegister` and `profilesClaim` read it. Kept as the table is, as a new one would make every key in the table mean nothing |
 | Secrets Manager secret | generated (`PaymentWebhookSecret`) | Stripe's webhook signing secret: a random placeholder until Phase 8; no function reads it yet |
 | CloudWatch log groups | `/aws/lambda/prequal-checker-<env>-<function>`, `/aws/apigateway/prequal-checker-<env>` | Function logs (JSON) and API access logs |
 | CloudWatch alarm | `prequal-checker-<env>-api-5xx` | 5 or more server errors in 5 minutes (staging, prod) |
@@ -108,12 +115,12 @@ There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the ho
 
 | Environment | Stack | Deployed | State |
 | --- | --- | --- | --- |
-| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), Phase 4 | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; `GET /me` and `POST /terms` without a token answer 401; the app signs up, in and out against it, and shows the account's trial and plan |
+| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), Phase 5's devices (step 4) | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; every other route without a token answers 401; the app signs up, in and out against it, shows the account's trial and plan, registers its computer with the emailed code, lists and removes computers, and claims profiles |
 | staging | `PrequalChecker-staging` | not yet | |
 | prod | `PrequalChecker-prod` | not yet | |
 
 Dev's resources: the API `prequal-checker-dev`, the functions `prequal-checker-dev-health`,
-`prequal-checker-dev-me` and `prequal-checker-dev-terms` with their log groups, the user pool `prequal-checker-dev` and its app
+`-me`, `-terms`, `-devicesRegister`, `-devicesList`, `-devicesRemove` and `-profilesClaim` with their log groups, the user pool `prequal-checker-dev` and its app
 client `prequal-checker-dev-desktop`, the table `prequal-checker-dev`, the access log group
 `/aws/apigateway/prequal-checker-dev`, the webhook and fingerprint secrets (their names are
 generated: `PaymentWebhookSecret...` and `FingerprintSecret...`, tagged `environment=dev`), and since 2026-10-14 the downloads bucket
@@ -165,8 +172,8 @@ stack's one line that adds it (`infra/lib/backendStack.ts`):
 | `auth.ts` | `Auth` | The user pool and the desktop app's client |
 | `api.ts` | `Api` | The HTTP API, its stage, access logs, alarm, the Cognito authorizer, and `GET /health`; `route()` adds a feature's route |
 | `account.ts` | `Account` | `GET /me` (the account's state, the trial) and `POST /terms` |
-| `devices.ts` | `Devices` | Devices and the session lease (Phase 5): nothing yet |
-| `sites.ts` | `Sites` | The site catalog and profile claims (Phase 6): nothing yet |
+| `devices.ts` | `Devices` | Devices (Phase 5): register, list, remove; the session lease comes with step 9 |
+| `sites.ts` | `Sites` | Profile claims (Phase 5, of measure 7); the site catalog comes with step 5 |
 | `distribution.ts` | `Distribution` | Installers and updates (Phase 7): the downloads bucket and its CloudFront distribution |
 | `payments.ts` | `Payments` | Stripe (Phase 8): the webhook secret today |
 | `feature.ts` | `BackendFunction` | A function with its own log group and role, for any feature |
@@ -192,15 +199,15 @@ question is about one account, and a single query on the account's partition ans
 
 | Entity | PK | SK | GSI1PK | GSI1SK | Attributes |
 | --- | --- | --- | --- | --- | --- |
-| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` and `activeProfiles` (counters), `recentSwaps` (the last 30 days' device removals' times), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `version`. The plan isn't kept here: it is the subscription's, or the trial's |
+| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` (the `PENDING` and `ACTIVE` devices) and `activeProfiles` (counters), `recentSwaps` (the last 30 days' removals of active devices, their times), `recentCodes` (the last day's device codes emailed, their times), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `version`. The plan isn't kept here: it is the subscription's, or the trial's |
 | Terms acceptance | `USER#<sub>` | `TERMS#<version>` | | | `acceptedAt`, `installationId`, `network`: one an accepted version, kept as the record |
 | Trial | `USER#<sub>` | `TRIAL` | | | `plan` (`pro`), `startedAt`, `endsAt` (the server's times), `installationId` it started on, `computer`: the key of the computer's `TRIALCOMPUTER#` claim |
 | Trial computer | `TRIALCOMPUTER#<key>` | `CLAIM` | | | `userId` (the account whose trial it was), `claimedAt`. `<key>` is the backend's HMAC-SHA256 of the app's machine key with the fingerprint secret, base64url: never the machine id, nor the app's key of it. Kept after an account goes (the privacy policy's trial records) |
 | Subscription | `USER#<sub>` | `SUBSCRIPTION` | | | `provider` (stripe; `admin` for a test's), `providerSubscriptionId`, `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`), `plan`, `currentPeriodEnd`, `cancelAtPeriodEnd`, `pastDueSince` (the first failed payment, which the grace runs from), `lastEventAt` |
 | Plan entitlements | `PLAN#<plan>` | `ENTITLEMENTS` | | | `maxDevices`, `maxProfiles`, `swapsPer30Days`, `trialHours` (Starter: 1, 1, 2, 24; Pro: 2, 2, 2, 24), seeded from `backend/src/lib/plans.ts` the first time a plan is asked for; `updatedBy`, `updatedAt` once changed |
 | Account entitlements | `USER#<sub>` | `ENTITLEMENTS` | | | Overrides of the plan's: any of the above, `grantedBy`, `grantedAt`, `reason` |
-| Device | `USER#<sub>` | `DEVICE#<installationId>` | `INSTALLATION#<installationId>` | `USER#<sub>` | `status` (`PENDING`, `ACTIVE`, `REMOVED`), `platform`, `appVersion`, `label`, `registeredAt`, `verifiedAt`, `lastSeenAt`, `removedAt`, `cognitoDeviceKey` |
-| Device code | `USER#<sub>` | `VERIFY#<installationId>` | | | The emailed code's hash, `attempts`, `expiresAt` (10 minutes) |
+| Device | `USER#<sub>` | `DEVICE#<installationId>` | `INSTALLATION#<installationId>` | `USER#<sub>` | `status` (`PENDING`, `ACTIVE`, `REMOVED`), `platform`, `appVersion`, `label`, `registeredAt`, `verifiedAt`, `lastSeenAt`, `removedAt`, `cognitoDeviceKey`: the Cognito device (the access token's `device_key`) of the sign-in that registered it, then of the one its code was entered on, the only one that may use it |
+| Device code | `USER#<sub>` | `VERIFY#<installationId>` | | | `codeHash` (the backend's HMAC of the code with the fingerprint secret, never the code), `attempts`, `sentAt`, `sentTo` (masked), `expiresAt` (10 minutes, in seconds: also its time to live) |
 | Device swaps | (no item of their own) | | | | The account's `recentSwaps` holds the limit; each removed `DEVICE#` item, `REMOVED` with its `removedAt`, is the history |
 | Session lease | `USER#<sub>` | `LEASE` | | | `installationId`, `sessionId`, `acquiredAt`, `renewedAt`, `leaseUntil`, `expiresAt` |
 | Profile claim | `USER#<sub>` | `PROFILE#<key>` | | | `claimedAt`, `installationId`; `<key>` is the app's fingerprint keyed again with the backend's secret ("Licensing and sharing") |
@@ -223,13 +230,18 @@ Access patterns:
    account fails on its `TRIAL`, and another account's on the computer's claim, so no client can
    restart its trial, and deleting the app's data (a new installation) doesn't get another.
 3. **Registering a device within the plan's limit**: `TransactWriteItems` putting the `DEVICE#`
-   item (`attribute_not_exists`) and adding 1 to the account's `activeDevices` on condition that
-   it is below the limit. Counting with a query and then writing would let two installations
-   registering at once both pass.
+   item (`attribute_not_exists`, or for a removed one coming back, on condition it is `REMOVED`)
+   and its `VERIFY#` code, and adding 1 to the account's `activeDevices` on condition that it is
+   below the limit and that the account's `version` is the one read (with its `recentCodes`).
+   Counting with a query and then writing would let two installations registering at once both
+   pass. A code sent again is a transaction too (the `VERIFY#` put, the account's `recentCodes` at
+   its version, a condition check of the device's status); a wrong code raises `attempts` on
+   condition of the count read; the right one makes the device `ACTIVE` and deletes the code, each
+   on condition of what was read.
 4. **Removing a device, within the month's swaps**: one transaction marking the device
-   `REMOVED`, subtracting 1 from `activeDevices` and appending to `recentSwaps` (pruned to the
-   last 30 days) on condition of the account's `version` and that fewer than the allowed swaps
-   happened in 30 days.
+   `REMOVED` (on condition of its status as read), subtracting 1 from `activeDevices`, setting
+   `recentSwaps` (pruned to the last 30 days, with this removal for an active device) on condition
+   of the account's `version`, so the swaps counted from it are the ones there, and deleting its code.
 5. **Which account an installation is registered to** (support; a second trial from the same
    installation): `Query` on `GSI1` with `GSI1PK = INSTALLATION#<id>`.
 6. **A payment webhook's account**: the provider's checkout carries our user id (Stripe's
@@ -242,7 +254,8 @@ Access patterns:
    none, or it is this installation's, or its `leaseUntil` has passed. Otherwise the app is told
    "in use on another computer".
 9. **Claiming a profile within the plan's limit**: as a device, a transaction putting `PROFILE#`
-   and adding 1 to `activeProfiles` below the limit.
+   (`attribute_not_exists`) and adding 1 to `activeProfiles` below the limit; which of the two
+   failed says whether it was claimed before or the plan's are all claimed.
 11. **Accepting the terms**: a transaction putting `TERMS#<version>` and setting the account's
     `termsVersion` and `termsAcceptedAt`.
 10. **Recent use, for unusual-use checks**: `Query` on `PK = USER#<sub>` with
@@ -429,18 +442,21 @@ The desktop app is untrusted: a customer can read, change or rebuild it. So:
   downloads URL, which are public identifiers; the app client has no secret, and the app checks for
   updates with no credentials. No AWS credentials, payment keys
   or signing keys are in the app or the repository.
-- **Backend secrets are in Secrets Manager**, read at run time by the one function that needs
-  each, granted that secret alone: `GET /me` reads the fingerprint secret; none reads the webhook
-  secret yet.
+- **Backend secrets are in Secrets Manager**, read at run time by the functions that need each,
+  granted that secret alone: `GET /me`, `POST /devices/register` and `POST /profiles/claim` read
+  the fingerprint secret; none reads the webhook secret yet.
 - **Least privilege.** Each function has its own role: its own logs, and only the calls it makes on
-  the table (`Query`, `GetItem` and `PutItem`, and the fingerprint secret, for `GET /me`;
-  `GetItem`, `PutItem` and `UpdateItem` for `POST /terms`). No function can disable an account,
+  the table, the user pool and SES (the resources table above). Only `devicesRegister` may send
+  email, as the environment's identity and from its address alone; only the device routes may ask
+  the user pool, and only for a user's email and to forget a device. No function can disable an account,
   grant an override or set a subscription: those are the administrator's script's, run with the
   operator's own credentials, and (Phase 8) payment status is the webhook's alone.
 - **Trial and subscription time is the server's**, as above.
-- **Devices are an installation id**, a random UUID the app makes once (`userData/installation.json`).
-  Deleting it makes a new device, which counts against the plan's limit until the old one is
-  removed from the account.
+- **Devices are an installation id**, a random UUID the app makes once (`userData/installation.json`),
+  bound to the Cognito device of the sign-in its emailed code was entered on. Deleting it makes a
+  new device, which counts against the plan's limit until the old one is removed from the account;
+  copying it to another computer gives that computer nothing until it enters a code of its own,
+  which signs the first one out.
 - **A trial is once a computer too**, by its machine key (`machineKey.ts`): the OS's machine id,
   keyed on the computer with the app's key and again by the backend with the fingerprint secret,
   which is all that is kept (`TRIALCOMPUTER#`). The id never leaves the computer, and the table
@@ -464,8 +480,9 @@ scope of most financial-privacy obligations.
 
 What the backend holds: in Cognito, the email address, a password verifier and any MFA secret;
 in DynamoDB, the Cognito user id, trial and subscription state, plan, the payment provider's
-customer and subscription ids, each device's installation id, platform, app version and dates,
-and the keyed hash of each computer a trial started on; in CloudWatch, request metadata including source IP addresses and user ids, for as long
+customer and subscription ids, each device's installation id, platform, app version, name, Cognito
+device id and dates, the keyed hashes of each computer a trial started on, of each profile claimed
+and of each device code waiting; in CloudWatch, request metadata including source IP addresses and user ids, for as long
 as the retention above.
 
 ### Changes that would destroy data: run `cdk diff` first
@@ -517,10 +534,10 @@ held back by the backend, never by the app alone. Each measure, how it is built,
 
 | Measure | How | Cost |
 | --- | --- | --- |
-| 1. **A device limit a plan** (Starter 1, Pro 2), an entitlement an account can have changed | The `DEVICE#` items and the `activeDevices` counter, in one transaction with the limit as its condition (access pattern 3); the limit from the plan's entitlements or the account's override | none beyond requests |
+| 1. **A device limit a plan** (Starter 1, Pro 2), an entitlement an account can have changed | The `DEVICE#` items and the `activeDevices` counter, in one transaction with the limit as its condition (access pattern 3); the limit from the plan's entitlements or the account's override. Each device is bound to the Cognito device its code was entered on, so an installation id copied to another computer is that computer's own sign-in, which must enter a code of its own and then replaces the first: one of the plan's devices is one computer | none beyond requests |
 | 2. **Few device swaps** (say 2 removals in 30 days) | The account's `recentSwaps`, checked and appended in the removal's transaction (access pattern 4); support can grant more with an override | none |
 | 3. **One session at a time** | A lease (`LEASE`) the app takes at start and renews every 2 minutes while it runs, for 5 minutes at a time (access pattern 8); held by another installation, the app shows "in use on another computer". A closed or crashed app's lease runs out by itself. Every protected call checks it | about $1 a month at 100 customers (a renewal every 2 minutes, 8 hours a day) |
-| 4. **An emailed code from each new device** | The backend's, not Cognito's: a new installation's device is `PENDING` until the code emailed to the account (SES; its hash kept 10 minutes, 5 attempts) is entered. Cognito's own way would be email MFA required of every account and skipped on remembered devices, and a custom auth challenge needs three Lambda triggers; the backend's is simpler and ties the code to the installation | SES, about $0.10 a 1,000 emails |
+| 4. **An emailed code from each new device** | The backend's, not Cognito's: a new installation's device is `PENDING` until the code emailed to the account (SES; only its HMAC kept, 10 minutes, 5 attempts; one a minute an installation, 10 a day an account) is entered. Cognito's own way would be email MFA required of every account and skipped on remembered devices, and a custom auth challenge needs three Lambda triggers; the backend's is simpler and ties the code to the installation | SES, about $0.10 a 1,000 emails |
 | 5. **Removing a device revokes its sign-in at once** | The device becomes `REMOVED`, and every protected call and lease renewal checks the device, so it is refused at its next request. Cognito's `AdminForgetDevice` also forgets the device its refresh token is bound to (device tracking, Phase 3), which stops it refreshing (confirmed on dev). For a compromised account, `AdminUserGlobalSignOut` ends every sign-in | none |
 | 6. **Unusual use** | Each lease taken and device registered writes a `SIGNAL#` (the installation, a hash of the source network, the country); rules over the last day (distinct devices, networks, countries) set `reviewRequired` (the next device must enter an emailed code) or `DISABLED` for review, with an alarm to the captain. The country comes from CloudFront's viewer headers, so CloudFront goes in front of the API (also the way to AWS WAF if ever needed). Cognito's threat protection (the Plus plan's adaptive authentication: risky sign-ins asked for more, or blocked) adds sign-in risk on top | CloudFront within its free tier; Plus is $0.02 a monthly user with no free tier, about $2 a month at 100 (optional) |
 | 7. **A profile limit a plan** (Starter 1 person, Pro 2) | The app derives a fingerprint of the profile's identity (normalized name, date of birth and SSN) with scrypt and a random salt of the account's, so the same person in two accounts can't be linked, and sends only that; the backend keys it again with a secret of its own (HMAC with the fingerprint secret, made in Phase 4) before storing it as `PROFILE#<key>`, so even the table and the salt together don't let anyone recover or test an identity. Counted against the plan as devices are (access pattern 9). A changed app can send a made-up fingerprint: this holds back sharing by ordinary customers, not a determined one | none beyond the secret already there |
@@ -601,6 +618,77 @@ call the backend, and are unchanged.
   (measure 3).
 - The app registers at sign-in, shows its devices, and lets the customer remove one.
 - Command-line, `--isolated` and spool runs share the app's installation id and session.
+
+### Phase 5, as built (step 4 of the captain's list)
+
+The devices, the swap cap, the emailed code and the profile limit; the session lease is step 9.
+Built as planned, with the differences called out.
+
+Backend (`backend/`):
+
+- **The device check** (`src/lib/devices.ts`, `checkedAccount` in `src/lib/accountCheck.ts`):
+  every route that does something now refuses, first, a sign-in whose device was removed (`403
+  device_removed`), then the account checks, then, unless it is a device route, an installation
+  that isn't an `ACTIVE` device of the account for this sign-in (`403 device_unregistered`,
+  `device_pending`). An installation is bound to the Cognito device of the sign-in its code was
+  entered on (the access token's `device_key`, which Cognito sets and the authorizer checks, so the
+  app can't choose it): the decision the plan's limit needed, as an installation id is only a file
+  that can be copied. Confirmed on dev that the first access token of a new device's sign-in carries
+  its `device_key`.
+- **Registering** (`POST /devices/register`): a new installation (or a removed one signed in anew)
+  is `PENDING`, taking one of the plan's devices in the transaction of access pattern 3, and the
+  account is emailed a 6-digit code (`src/lib/email.ts`, SES v2, plain text) at its verified
+  email in Cognito (`AdminGetUser`, never an address the app sends). The code is kept only as an
+  HMAC with the fingerprint secret: 6 digits hashed plainly could be tried back from the table.
+  It lasts 10 minutes and takes 5 wrong tries. Registering again keeps an open code (the app
+  asks at each start); `resend` sends another, once a minute an installation and 10 a day an
+  account (a script making installation ids can't mail without end). A pending device's removal
+  is free, so the account-wide limit is what bounds it.
+- **Removing** (`DELETE /devices/{installationId}`): access pattern 4 on the account's `version`.
+  An active device's removal is one of the plan's `swapsPer30Days` (the captain's 2 in 30 days);
+  a pending one's isn't, as it never was in use. Then `AdminForgetDevice` on its Cognito device; a
+  failure there is logged, the device check covering it.
+- **Removing a device signs it out.** Its next request on any route answers `403 device_removed`,
+  `GET /me` says its device is `REMOVED`, and its refresh token is refused once Cognito forgot its
+  device (confirmed again on dev, below). Within the access token's hour, only the backend's check
+  stands between it and the API, which is why every route makes it.
+- **Profile claims** (`POST /profiles/claim`, in `sites.ts` as planned): access pattern 9, the
+  fingerprint keyed again with the fingerprint secret, which fits its purpose (it keys what the app
+  fingerprints) and is already retained in staging and prod. `GET /me` makes the account's
+  `profileSalt` (16 random bytes) the first time it is asked once the terms are accepted.
+- **The sending identity** is per environment (`deviceCodes`, `infra/lib/environments.ts`): dev's
+  is an address verified in SES's sandbox, staging's and prod's are none yet, so neither can be
+  deployed (`deviceCodesProblem`): prod's must be its own domain out of the sandbox, set up at
+  launch (step 12), and nothing stands in for it. The function may send as that identity alone, from
+  its address alone (an IAM condition on `ses:FromAddress`). In SES's sandbox (dev) SES also
+  authorizes each send against the recipient's identity, as every recipient there is a verified
+  identity of the account (found on dev's first send), so there the grant is any of the account's
+  identities, still only from the sender's address; out of the sandbox, the sender's identity alone.
+- The administrator's `show` lists the account's devices, its codes waiting (not their hashes)
+  and its profile claims.
+
+App (`src/main/api/`, `src/renderer/account.ts`):
+
+- `DeviceService` registers this installation when the Account card shows a signed-in account
+  with its terms accepted (after each sign-in, and at each start), with its platform, the app's
+  version and the computer's name (macOS's Computer Name, or the host name), and lists the account's
+  computers. The card opens for what this computer needs: the code emailed for it (with **Send a
+  new code**, and each refusal in words), or with the plan's computers all in use, the list to remove
+  one from. Signed in and in use, it folds to "This computer · 1 of 2 computers" with **Manage**,
+  which lists them with **Remove**: it asks first, saying the computer is signed out at once, comes
+  back only with a new code, and how many of the plan's 2 removals in 30 days are left.
+- An answer saying this computer was removed (`403 device_removed` from any route, or `GET /me`'s
+  device `REMOVED`) signs it out here, with "This computer was removed from your OneProfile account,
+  so it's signed out here" (`Backend`'s observer of every answer, `AuthService.removedHere`).
+- `ProfileService` derives a profile's fingerprint (scrypt, N 2^15, of its normalized first and last
+  name, date of birth and SSN, with the account's salt) and claims it as a run from the sidebar
+  starts, in the background; the card shows whether the profile is on the plan ("Sam Sample: 1 of 2
+  people on your plan"). Runs aren't refused yet (steps 5 and 6).
+- Command-line, `--isolated` and spool runs call none of it: they share the app's installation id
+  and sign-in as before and run unchanged.
+
+Cost: SES at $0.10 a 1,000 emails, a few a customer a month; four more functions within Lambda's
+free tier.
 
 ### Phase 6: what the backend protects
 

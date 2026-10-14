@@ -786,6 +786,84 @@ fieldset.field legend {
   color: var(--warn-text);
 }
 
+/* What the card opens for: adding this computer. */
+.account-subhead {
+  font-weight: 600;
+}
+
+/* "This computer · 1 of 2 computers" and Manage, on one line. */
+.account-devices {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.account-devices span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-devices .link {
+  flex: none;
+  margin-left: auto;
+}
+
+/* The account's computers: each on a line with Remove, this one's without. */
+.devices {
+  display: grid;
+  gap: 6px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.device {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+
+.device.current {
+  background: var(--bg);
+}
+
+.device-text {
+  display: grid;
+  min-width: 0;
+}
+
+.device-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+
+.device-detail {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.device .link {
+  flex: none;
+  margin-left: auto;
+}
+
+/* Removing a computer, asked under it: what it does, then Cancel and Remove. */
+.device-confirm {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--danger-soft);
+  line-height: 1.4;
+}
+
 .account-actions {
   display: flex;
   align-items: center;

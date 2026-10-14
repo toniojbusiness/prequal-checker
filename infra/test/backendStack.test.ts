@@ -6,12 +6,27 @@ import { backendCode } from "../lib/backendCode.ts";
 import { BackendStack } from "../lib/backendStack.ts";
 import { deployTarget, type EnvironmentConfig, ENVIRONMENTS, environmentNamed, environments, type EnvironmentName } from "../lib/environments.ts";
 
+/**
+ * Each environment as it is to be deployed: staging and prod with the sending domain for device
+ * codes they are given before their first deploy (until then they refuse, as tested below).
+ */
+const deployable: Record<EnvironmentName, EnvironmentConfig> = {
+  dev: environments.dev,
+  staging: { ...environments.staging, deviceCodes: { from: "no-reply@staging.example.com", fromName: "OneProfile", identity: "staging.example.com" } },
+  prod: { ...environments.prod, deviceCodes: { from: "no-reply@example.com", fromName: "OneProfile", identity: "example.com" } },
+};
+
 /** An environment's stack as a synth without credentials makes it: environment-agnostic. */
-function synth(name: EnvironmentName, alarmEmail?: string, config: EnvironmentConfig = environments[name]): Template {
+function synth(name: EnvironmentName, alarmEmail?: string, config: EnvironmentConfig = deployable[name]): Template {
   const app = new App();
   const stack = new BackendStack(app, `PrequalChecker-${name}`, { config, code: backendCode(), ...(alarmEmail ? { alarmEmail } : {}) });
   return Template.fromStack(stack);
 }
+
+/** Every function, by its name after the environment's prefix. */
+const FUNCTIONS = ["health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "profilesClaim"];
+/** Every route. */
+const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /profiles/claim"];
 
 const templates = Object.fromEntries(ENVIRONMENTS.map((name) => [name, synth(name)])) as Record<EnvironmentName, Template>;
 
@@ -53,25 +68,25 @@ for (const name of ENVIRONMENTS) {
     template.resourceCountIs("AWS::ApiGatewayV2::Api", 1);
     template.resourceCountIs("AWS::ApiGatewayV2::Stage", 1);
     template.resourceCountIs("AWS::ApiGatewayV2::Authorizer", 1);
-    template.resourceCountIs("AWS::Lambda::Function", 3);
+    template.resourceCountIs("AWS::Lambda::Function", FUNCTIONS.length);
     template.resourceCountIs("AWS::SecretsManager::Secret", 2);
     template.hasResourceProperties("AWS::DynamoDB::Table", { TableName: `prequal-checker-${name}` });
     template.hasResourceProperties("AWS::Cognito::UserPool", { UserPoolName: `prequal-checker-${name}` });
     template.hasResourceProperties("AWS::ApiGatewayV2::Api", { Name: `prequal-checker-${name}` });
-    for (const fn of ["health", "me", "terms"]) template.hasResourceProperties("AWS::Lambda::Function", { FunctionName: `prequal-checker-${name}-${fn}` });
+    for (const fn of FUNCTIONS) template.hasResourceProperties("AWS::Lambda::Function", { FunctionName: `prequal-checker-${name}-${fn}` });
     template.hasResourceProperties("AWS::Lambda::Function", { Tags: Match.arrayWith([{ Key: "environment", Value: name }]) });
   });
 
-  test(`${name}: GET /health is open, GET /me and POST /terms take a Cognito token, and nothing else is routed`, () => {
+  test(`${name}: GET /health is open, every other route takes a Cognito token, and nothing else is routed`, () => {
     const health = route(template, "GET /health");
     assert.equal(health.AuthorizationType, "NONE");
     assert.equal(health.AuthorizerId, undefined);
-    for (const key of ["GET /me", "POST /terms"]) {
+    for (const key of ROUTES.filter((key) => key !== "GET /health")) {
       const signedIn = route(template, key);
       assert.equal(signedIn.AuthorizationType, "JWT", key);
       assert.ok(signedIn.AuthorizerId, key);
     }
-    template.resourceCountIs("AWS::ApiGatewayV2::Route", 3);
+    template.resourceCountIs("AWS::ApiGatewayV2::Route", ROUTES.length);
     template.hasResourceProperties("AWS::ApiGatewayV2::Authorizer", {
       AuthorizerType: "JWT",
       IdentitySource: ["$request.header.Authorization"],
@@ -95,7 +110,7 @@ for (const name of ENVIRONMENTS) {
 
   test(`${name}: every log group is kept ${environments[name].logRetention} days`, () => {
     const groups = Object.values(template.findResources("AWS::Logs::LogGroup"));
-    assert.equal(groups.length, 4);
+    assert.equal(groups.length, FUNCTIONS.length + 1, "each function's, and the API's access log");
     for (const group of groups) assert.equal(group.Properties.RetentionInDays, environments[name].logRetention);
     for (const fn of Object.values(template.findResources("AWS::Lambda::Function"))) {
       assert.equal(fn.Properties.LoggingConfig.LogFormat, "JSON");
@@ -114,35 +129,64 @@ for (const name of ENVIRONMENTS) {
     for (const type of types) assert.ok(!/^AWS::(EC2|RDS|EKS|ECS|ElastiCache)::/.test(type), `no ${type}`);
   });
 
-  test(`${name}: each function's role may write its own logs, and make only its own calls on the table`, () => {
+  test(`${name}: each function's role may write its own logs, and make only its own calls on the table, the user pool and SES`, () => {
     for (const role of Object.values(template.findResources("AWS::IAM::Role"))) {
       assert.equal(role.Properties.ManagedPolicyArns, undefined, "no managed policy");
     }
     const allowed = permissions(template);
-    assert.deepEqual(Object.keys(allowed).sort(), ["health", "me", "terms"].map((fn) => `prequal-checker-${name}-${fn}`));
+    assert.deepEqual(Object.keys(allowed).sort(), FUNCTIONS.map((fn) => `prequal-checker-${name}-${fn}`).sort());
     for (const statements of Object.values(allowed)) {
       const logs = statements.filter((st) => st.actions.every((action) => action.startsWith("logs:")));
       assert.deepEqual(logs.map((st) => st.actions), [["logs:CreateLogStream", "logs:PutLogEvents"]]);
       assert.notEqual(logs[0]?.resource, "*");
     }
-    const tableCalls = (fn: string) => allowed[`prequal-checker-${name}-${fn}`]?.filter((st) => !st.actions.every((action) => action.startsWith("logs:")));
+    const calls = (fn: string) => allowed[`prequal-checker-${name}-${fn}`]?.filter((st) => !st.actions.every((action) => action.startsWith("logs:")));
     const table = { "Fn::GetAtt": ["Table", "Arn"] };
-    assert.deepEqual(tableCalls("health"), []);
-    // The table's items alone: not its index, and no scan, batch, update or delete. GET /me also
-    // reads the fingerprint secret, and nothing else does.
+    const pool = { "Fn::GetAtt": ["UserPool", "Arn"] };
+    assert.deepEqual(calls("health"), []);
+    // The table's items alone: not its index, and no scan or batch. The fingerprint secret is read
+    // by the functions that key what the app fingerprints (computers, codes, profiles), and no other.
     const fingerprint = { actions: ["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"], resource: { Ref: "FingerprintSecret" } };
-    assert.deepEqual(tableCalls("me"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"], resource: table }, fingerprint]);
-    assert.deepEqual(tableCalls("terms"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"], resource: table }]);
+    assert.deepEqual(calls("me"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, fingerprint]);
+    assert.deepEqual(calls("terms"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"], resource: table }]);
+    const sender = deployable[name].deviceCodes!;
+    // Out of SES's sandbox, its own identity; in it (dev), any of the account's, as each recipient is one.
+    const ses = { "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, ":ses:", { Ref: "AWS::Region" }, ":", { Ref: "AWS::AccountId" }, `:identity/${sender.sandbox ? "*" : sender.identity}`]] };
+    assert.deepEqual(calls("devicesRegister"), [
+      { actions: ["dynamodb:ConditionCheckItem", "dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table },
+      fingerprint,
+      { actions: ["cognito-idp:AdminForgetDevice", "cognito-idp:AdminGetUser"], resource: pool },
+      { actions: ["ses:SendEmail"], resource: ses },
+    ]);
+    assert.deepEqual(calls("devicesList"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"], resource: table }]);
+    assert.deepEqual(calls("devicesRemove"), [
+      { actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table },
+      { actions: ["cognito-idp:AdminForgetDevice"], resource: pool },
+    ]);
+    assert.deepEqual(calls("profilesClaim"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, fingerprint]);
     assert.ok(!JSON.stringify(Object.values(allowed)).includes("PaymentWebhookSecret"), "no function reads the webhook secret yet");
+  });
+
+  test(`${name}: a device's code may be emailed only from the environment's sender`, () => {
+    type Policy = { Properties: { PolicyDocument: { Statement: Array<{ Action: string | string[]; Condition?: unknown }> } } };
+    const policies = Object.values(template.findResources("AWS::IAM::Policy")) as Policy[];
+    const statements = policies.flatMap((policy) => policy.Properties.PolicyDocument.Statement).filter((st) => [st.Action].flat().includes("ses:SendEmail"));
+    assert.equal(statements.length, 1, "one function sends email");
+    assert.deepEqual(statements[0]?.Condition, { StringEquals: { "ses:FromAddress": deployable[name].deviceCodes!.from } });
   });
 
   test(`${name}: the functions that use the table are told its name, and GET /me where the terms' documents are`, () => {
     const variables = (fn: string) => Object.values(template.findResources("AWS::Lambda::Function")).find((f) => f.Properties.FunctionName === `prequal-checker-${name}-${fn}`)?.Properties.Environment.Variables;
-    for (const fn of ["me", "terms"]) assert.deepEqual(variables(fn).TABLE_NAME, { Ref: "Table" }, fn);
+    for (const fn of FUNCTIONS.filter((fn) => fn !== "health")) assert.deepEqual(variables(fn).TABLE_NAME, { Ref: "Table" }, fn);
     assert.equal(variables("health").TABLE_NAME, undefined);
-    // GET /me keys computers with the fingerprint secret: its ARN, never its value.
-    assert.deepEqual(variables("me").FINGERPRINT_SECRET_ARN, { Ref: "FingerprintSecret" });
-    assert.equal(variables("terms").FINGERPRINT_SECRET_ARN, undefined);
+    // The functions that key what the app fingerprints are told the secret's ARN, never its value.
+    for (const fn of ["me", "devicesRegister", "profilesClaim"]) assert.deepEqual(variables(fn).FINGERPRINT_SECRET_ARN, { Ref: "FingerprintSecret" }, fn);
+    for (const fn of ["terms", "devicesList", "devicesRemove"]) assert.equal(variables(fn).FINGERPRINT_SECRET_ARN, undefined, fn);
+    // The user pool, to the device routes that ask it; the sender, to the one that emails.
+    for (const fn of ["devicesRegister", "devicesRemove"]) assert.deepEqual(variables(fn).USER_POOL_ID, { Ref: "UserPool" }, fn);
+    const sender = deployable[name].deviceCodes!;
+    assert.deepEqual([variables("devicesRegister").CODE_EMAIL_FROM, variables("devicesRegister").CODE_EMAIL_FROM_NAME], [sender.from, sender.fromName]);
+    for (const fn of FUNCTIONS.filter((fn) => fn !== "devicesRegister")) assert.equal(variables(fn).CODE_EMAIL_FROM, undefined, fn);
     // GET /me links the terms' documents, published on the stack's own distribution.
     assert.match(JSON.stringify(variables("me").DOWNLOADS_URL), /https:\/\/.*DistributionCdn.*DomainName/);
     assert.equal(variables("terms").DOWNLOADS_URL, undefined);
@@ -246,8 +290,21 @@ test("prod and staging keep their data: retained table, user pool and secrets, p
   }
 });
 
+test("staging and prod refuse to deploy without a sender for the device codes, and prod's must be its own domain out of SES's sandbox", () => {
+  for (const name of ["staging", "prod"] as const) {
+    assert.equal(environments[name].deviceCodes, null, `${name} names none until launch`);
+    assert.throws(() => synth(name, undefined, environments[name]), /emails each new device's code with Amazon SES, and names no sender/);
+  }
+  assert.throws(() => synth("prod", undefined, { ...deployable.prod, deviceCodes: { from: "me@example.com", identity: "me@example.com" } }), /its own domain/);
+  assert.throws(() => synth("prod", undefined, { ...deployable.prod, deviceCodes: { from: "no-reply@example.com", identity: "example.com", sandbox: true } }), /its own domain/);
+  assert.throws(() => synth("dev", undefined, { ...environments.dev, deviceCodes: { from: "no-reply@other.example", identity: "example.com" } }), /isn't an address of the identity/);
+  // Dev's is an address of its own, verified in SES's sandbox.
+  assert.match(environments.dev.deviceCodes?.from ?? "", /^[^@\s]+@[^@\s]+\.[a-z]+$/);
+  assert.equal(environments.dev.deviceCodes?.identity, environments.dev.deviceCodes?.from);
+});
+
 test("an environment can send the user pool's email from its own domain through SES", () => {
-  const config: EnvironmentConfig = { ...environments.prod, email: { sender: "ses", from: "no-reply@example.com", fromName: "OneProfile", verifiedDomain: "example.com", sesRegion: "us-east-1" } };
+  const config: EnvironmentConfig = { ...deployable.prod, email: { sender: "ses", from: "no-reply@example.com", fromName: "OneProfile", verifiedDomain: "example.com", sesRegion: "us-east-1" } };
   const pool = only(synth("prod", undefined, config), "AWS::Cognito::UserPool").Properties as { EmailConfiguration: Record<string, unknown> };
   assert.equal(pool.EmailConfiguration.EmailSendingAccount, "DEVELOPER");
   assert.equal(pool.EmailConfiguration.From, "OneProfile <no-reply@example.com>");
@@ -257,7 +314,7 @@ test("an environment can send the user pool's email from its own domain through 
 test("prod and staging stacks have termination protection; dev's doesn't", () => {
   const app = new App();
   for (const name of ENVIRONMENTS) {
-    const stack = new BackendStack(app, `Protection-${name}`, { config: environments[name], code: backendCode() });
+    const stack = new BackendStack(app, `Protection-${name}`, { config: deployable[name], code: backendCode() });
     assert.equal(stack.terminationProtection, name !== "dev");
   }
 });

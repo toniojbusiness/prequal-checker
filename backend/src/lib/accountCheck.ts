@@ -2,7 +2,9 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import type { AccountItem, AccountRecord, Accounts } from "./accounts.ts";
 import { type AccessReason, type AccountStatus, accountStatus } from "./accountState.ts";
 import { type Caller, signedIn } from "./caller.ts";
+import { deviceRefusal, removed, standingOf } from "./devices.ts";
 import { json, type Response } from "./http.ts";
+import { type Entitlements, entitlementsOf } from "./plans.ts";
 import { CURRENT_TERMS } from "./terms.ts";
 
 /** Whether the account may use the app, and why: GET /me's `account.access`, and what every route that does something checks. */
@@ -35,20 +37,45 @@ export function accountRefusal(record: Pick<AccountRecord, "account" | "trial" |
   return json(403, { error: "account_expired", reason: access.reason });
 }
 
+/** No plan, no limits: what an account allowed in without one is given (a subscription's plan no rule knows). */
+const NOTHING: Entitlements = { maxDevices: 0, maxProfiles: 0, swapsPer30Days: 0, trialHours: 0 };
+
+export interface CheckOptions {
+  /**
+   * What the route needs of the asking installation (docs/api-contract.md, "active device"): an
+   * ACTIVE device, by default, or any: the device routes, through which a computer becomes one.
+   * Either way a sign-in whose device was removed is refused (403 device_removed): it is signed out.
+   */
+  device?: "active" | "any";
+  /** The server's clock. */
+  now?: () => Date;
+}
+
 /**
- * A route that does something: `work`, for a signed-in caller whose account passes the checks
- * (accountRefusal) at the server's time, with the account's items read for it in one query. Every
- * route but /health, /me, /terms and the payment webhook is one, so none can be used before the
- * terms are accepted, or by an account that is disabled or expired.
+ * A route that does something: `work`, for a signed-in caller whose account passes the checks at
+ * the server's time, with the account's items read for it in one query: first that this sign-in's
+ * device wasn't removed (403 device_removed), then the account's (accountRefusal), then that the
+ * installation is an ACTIVE device of the account (deviceRefusal), unless the route takes any.
+ * Every route but /health, /me, /terms and the payment webhook is one, so none can be used before
+ * the terms are accepted, by an account that is disabled or expired, or from a computer that isn't
+ * one of its devices. `limits` is what the account's plan allows it, read once if asked.
  */
 export function checkedAccount<E extends APIGatewayProxyEventV2WithJWTAuthorizer>(
   accounts: () => Accounts,
-  work: (request: { event: E; caller: Caller; account: AccountItem; record: AccountRecord; status: AccountStatus }) => Response | Promise<Response>,
-  now: () => Date = () => new Date(),
+  work: (request: { event: E; caller: Caller; account: AccountItem; record: AccountRecord; status: AccountStatus; limits: () => Promise<Entitlements> }) => Response | Promise<Response>,
+  options: CheckOptions = {},
 ) {
+  const now = options.now ?? (() => new Date());
   return signedIn<E>(async ({ event, caller }) => {
-    const record = await accounts().record(caller.userId);
+    const table = accounts();
+    const record = await table.record(caller.userId);
     const at = now();
-    return accountRefusal(record, at) ?? work({ event, caller, account: record.account as AccountItem, record, status: accountStatus(record, at) });
+    if (standingOf(record, caller) === "REMOVED") return removed();
+    const refusal = accountRefusal(record, at) ?? (options.device === "any" ? null : deviceRefusal(record, caller));
+    if (refusal) return refusal;
+    const status = accountStatus(record, at);
+    let limits: Promise<Entitlements> | undefined;
+    const plan = status.plan;
+    return work({ event, caller, account: record.account as AccountItem, record, status, limits: () => (limits ??= plan ? table.plan(plan).then((item) => entitlementsOf(plan, item, record.entitlements)) : Promise.resolve(NOTHING)) });
   });
 }

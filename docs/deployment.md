@@ -145,7 +145,8 @@ emailed code, then **Sign in**. In dev an administrator can confirm a test accou
 code (`aws cognito-idp admin-confirm-sign-up --user-pool-id <UserPoolId> --username <email>`), and
 delete it after (`admin-delete-user`).
 
-The functions' logs are in CloudWatch, `/aws/lambda/prequal-checker-<env>-health`, `-me` and `-terms`;
+The functions' logs are in CloudWatch, `/aws/lambda/prequal-checker-<env>-health`, `-me`, `-terms`,
+`-devicesRegister`, `-devicesList`, `-devicesRemove` and `-profilesClaim`;
 the API's access logs in `/aws/apigateway/prequal-checker-<env>`. A Logs Insights query for the
 last day's server errors:
 
@@ -233,6 +234,31 @@ sends them through Amazon SES from the business's own domain:
    and deploy prod (section 5). The user pool is updated in place, not replaced: read the diff.
 
 SES costs about $0.10 a 1,000 emails. Staging can do the same with its own address, or keep Cognito's.
+
+**Each new device's code** is emailed by the backend itself (the `devicesRegister` function), with
+SES, from the environment's `deviceCodes` sender in `infra/lib/environments.ts`; the function may
+send as that identity alone, and from its address alone (in SES's sandbox, where every recipient is
+an identity of the account that SES also authorizes the send against, to any of them, from that
+address alone). There is no other way to send them, so an
+environment without one isn't deployed: the synth stops and says why.
+
+- **dev** sends from `quietharbor@maxxspace.com`, a [mail.tm](https://mail.tm) mailbox (readable
+  through its API), verified in SES as an email address. The account's SES is in its sandbox,
+  where mail goes only to verified addresses: before a dev test account can be sent its code, verify
+  the account's email in SES, and open the link SES emails to it.
+
+  ```sh
+  aws sesv2 create-email-identity --email-identity <test account's email> --profile prequal-main --region us-east-1
+  aws sesv2 get-email-identity --email-identity <test account's email> --profile prequal-main --region us-east-1 --query VerifiedForSendingStatus
+  aws sesv2 delete-email-identity --email-identity <test account's email> --profile prequal-main --region us-east-1   # once done
+  ```
+
+  Without it the registration answers `503 code_not_sent` (the function's log says SES's "Email
+  address is not verified"). The sandbox also allows 200 emails a day, one a second.
+- **staging and prod** name none yet, and so can't be deployed. At launch, with the domain verified
+  and production access granted (steps 1 and 2), set prod's to
+  `{ from: "no-reply@<domain>", fromName: "OneProfile", identity: "<domain>" }` (a domain, out of
+  the sandbox, or the synth refuses), and staging's to its own address or domain, and deploy.
 
 ## 11. Rolling back
 
@@ -400,7 +426,7 @@ npm run admin -- --env prod plan starter --max-devices 2 --yes    # for every St
 
 | Command | What it does |
 | --- | --- |
-| `show <user>` | The account's state, access decision, plan and entitlements, and its items |
+| `show <user>` | The account's state, access decision, plan and entitlements, and its items: its devices, the codes waiting (never their hashes) and its profile claims among them |
 | `disable <user> --reason "<why>"` | Every route refuses the account (`403 account_disabled`) and `GET /me` says `DISABLED`, until it is enabled |
 | `enable <user>` | Turns it back on |
 | `grant <user> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N] [--trial-hours N] --reason "<why>"` | Overrides those of the plan's limits for this account (its `ENTITLEMENTS` item) |
@@ -550,6 +576,34 @@ its end set an hour in the past, answered expired (`trial_ended`); without a mac
 `computer_unidentified`; from a computer that never had a trial, the second got its own. The
 function's log showed every request answered 200. The draft privacy policy, with the trial records,
 was published to dev (`PQ_ENV=dev npm run legal`).
+
+**dev, devices (Phase 5, step 4)**, on 2026-10-14 (UTC), after rebasing onto master and with the
+diff read first: the four device and profile functions, their roles, log groups and routes new;
+`GET /me`'s policy (`UpdateItem`, for the profile salt) and every function's code updated in place;
+nothing replaced. The sending identity, `quietharbor@maxxspace.com`, was verified in SES first.
+Dev's first code showed that SES's sandbox authorizes a send against the recipient's identity too
+("not authorized to perform ses:SendEmail on resource ...identity/<the recipient>"), so a sandboxed
+environment's grant is any identity of the account, from the sender's address alone; and that an
+unused value in a transaction's expression is refused (a pending device's activation sent one,
+which a test now catches for every write). Both were fixed and deployed the same hour.
+
+End to end, with three test accounts made for it (an administrator's `admin-create-user`, their
+mail.tm addresses verified in SES, subscriptions set with the admin script) and deleted after, with
+every item they made and their SES identities: the app's own services (its `Backend`, one userData
+folder a computer) registered computers against dev and read each code from the account's
+mailbox. Starter's first computer waited on its code and was added with it; its second was refused
+(`device_limit_reached`, 1). Pro took 2 and refused a third. Removing one signed it out at its next
+request, with the app's explanation, and its refresh token was then refused by Cognito
+(`NotAuthorizedException`: the removed device forgotten); a slot freed, another computer was added,
+and the third removal in 30 days was refused with the day the next frees up. The removed computer,
+signed in again, was no longer refused as removed and was held to the plan's computers. Wrong codes
+counted down from 4 tries left; after 5, even the right one was refused; a new code within the
+minute was refused; one a minute on came; an expired one (its end moved to a minute ago in the
+table) was refused, and a fresh one added the computer. Starter claimed one person and refused a
+second distinct one, the same one again using nothing; a computer not added couldn't claim; Pro
+claimed two. The same person claimed on the Starter and the Pro account is two unrelated
+`PROFILE#` keys. The app built for dev, run as a second Starter computer, showed the limit and the
+other computer, removed it after its confirmation, took the emailed code, and listed itself.
 
 Staging and prod are not deployed yet. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

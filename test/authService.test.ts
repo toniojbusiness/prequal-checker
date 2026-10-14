@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { ApiClient } from "../src/main/api/apiClient";
-import { AuthService } from "../src/main/api/authService";
+import { AuthService, REMOVED_NOTICE } from "../src/main/api/authService";
 import { Cognito } from "../src/main/api/cognito";
 import type { BackendConfig } from "../src/main/api/config";
 import type { AuthView } from "../src/shared/types";
@@ -294,6 +294,20 @@ test("a sign-in revoked elsewhere, or expired, ends here at its next refresh, an
   assert.equal(told[0]?.email, null);
   assert.equal(told[0]?.notice, "Your sign-in has ended. Sign in again.");
   assert.equal(told[0]?.lastEmail, "sam@example.com");
+});
+
+test("this computer removed from the account (an answer saying so) ends the sign-in here, saying why, and the sidebar is told", async () => {
+  const { auth } = service();
+  await signedUp(auth);
+  const told: AuthView[] = [];
+  auth.onChange((view) => told.push(view));
+  auth.removedHere();
+  assert.equal(auth.signedIn(), false);
+  assert.deepEqual([told.length, told[0]?.email, told[0]?.notice, told[0]?.lastEmail], [1, null, REMOVED_NOTICE, "sam@example.com"]);
+  assert.match(REMOVED_NOTICE, /removed from your OneProfile account/);
+  // Signed out already, it is nothing more.
+  auth.removedHere();
+  assert.equal(told.length, 1);
 });
 
 test("a device Cognito forgot (as removing a device will) can't refresh, and the next sign-in is a new device", async () => {

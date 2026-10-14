@@ -9,15 +9,15 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | Route | Auth | Phase | Construct | App service |
 | --- | --- | --- | --- | --- |
 | `GET /health` | open | 1, built | `api.ts` | `statusService.ts` |
-| `GET /me` | token | 1, built (`userId`; `terms` in 3; `account` and `entitlements` in 4); grows to 6 | `account.ts` | `subscriptionService.ts`, `authService.ts` |
+| `GET /me` | token | 1, built (`userId`; `terms` in 3; `account` and `entitlements` in 4; `device` and `profiles` in 5); `session` in 9 | `account.ts` | `subscriptionService.ts`, `authService.ts`, `profileService.ts` |
 | `POST /terms` | token | 3, built | `account.ts` | `authService.ts` |
-| `POST /devices/register` | token, installation | 5 | `devices.ts` | `deviceService.ts` |
-| `GET /devices` | token | 5 | `devices.ts` | `deviceService.ts` |
-| `DELETE /devices/{installationId}` | token | 5 | `devices.ts` | `deviceService.ts` |
+| `POST /devices/register` | token, installation | 5, built | `devices.ts` | `deviceService.ts` |
+| `GET /devices` | token | 5, built | `devices.ts` | `deviceService.ts` |
+| `DELETE /devices/{installationId}` | token | 5, built | `devices.ts` | `deviceService.ts` |
 | `POST /sessions/lease` | token, active device | 5 | `devices.ts` | `sessionService.ts` |
 | `DELETE /sessions/lease` | token, installation | 5 | `devices.ts` | `sessionService.ts` |
 | `GET /sites` | token, active device, session | 6 | `sites.ts` | `sitesService.ts` |
-| `POST /profiles/claim` | token, active device | 6 | `sites.ts` | `profileService.ts` |
+| `POST /profiles/claim` | token, active device | 6, built with 5 | `sites.ts` | `profileService.ts` |
 | `POST /billing/checkout`, `POST /billing/portal` | token | 8 | `payments.ts` | (Phase 8) |
 | `POST /webhooks/stripe` | Stripe's signature | 8 | `payments.ts` | none: Stripe calls it |
 
@@ -38,7 +38,13 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
     (`src/main/api/machineKey.ts`). GET /me uses it to give a computer one trial; the backend
     keeps only its own HMAC of it (aws-architecture.md, "Phase 4, as built"). A header of any
     other shape is ignored, as if not sent.
-  - *active device*: the installation is a registered, verified (`ACTIVE`) device of the account.
+  - *active device*: the installation is a registered, verified (`ACTIVE`) device of the account,
+    and the request's sign-in is the one its code was entered on: the access token's `device_key`,
+    the Cognito device the app signed in as (every device is remembered, so every sign-in has one).
+    The same installation id from another sign-in (another computer it was copied to, or this one
+    signed in anew as a new Cognito device) is `device_pending` until it enters a code of its own,
+    which then replaces the first. So one of the plan's devices is one computer. Every route but
+    `/health`, `/me`, `/terms`, the device routes themselves and the webhook needs one (`checkedAccount`).
   - *session*: the installation holds the account's session lease.
 - **Account checks**, on every route that does something (all but `/health`, `/me`, `/terms` and
   the webhook; `checkedAccount` in `backend/src/lib/accountCheck.ts` makes a route one): `403
@@ -47,7 +53,10 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
   period over, unpaid past the grace, no trial to be had), `403 review_required` (unusual use: the
   device must be verified again by an emailed code). Built (`accountRefusal`) but for
   `review_required`, which comes with Phase 6's unusual-use checks; they are the same decision as
-  `GET /me`'s `account.access`, made at the server's time.
+  `GET /me`'s `account.access`, made at the server's time. Before them all comes the device's: a
+  sign-in whose device was removed is refused `403 device_removed` on every route, the device
+  routes too. Then, on the routes that need an active device, `403 device_unregistered` or
+  `403 device_pending`.
 - **Errors** answer `{ "error": "<code>", "message": "<words, optional>" }` with the codes below;
   some add fields, as listed. API Gateway's own answers keep its shape: `401
   {"message":"Unauthorized"}`, `404 {"message":"Not Found"}`, `429 {"message":"Too Many Requests"}`
@@ -62,14 +71,15 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | --- | --- | --- |
 | 400 | `bad_request` | A body or parameter isn't what the route takes |
 | 400 | `terms_version_unknown` | `POST /terms` names a version that isn't the current one; `current` |
-| 400 | `code_invalid` | A device code that doesn't match; `attemptsLeft` |
+| 400 | `code_invalid` | A device code that doesn't match; `attemptsLeft` (0: the next try is refused) |
 | 400 | `signature_invalid` | `POST /webhooks/stripe` without Stripe's valid signature |
 | 401 | `access_token_required` | An ID token, or a token without a subject, in place of an access token |
 | 403 | `terms_required` | The current terms aren't accepted; `current` |
 | 403 | `account_disabled`, `account_expired`, `review_required` | The account's state, above; `account_expired` adds `reason` |
-| 403 | `device_unregistered` | The installation isn't one of the account's devices |
-| 403 | `device_pending` | Registered, but its emailed code isn't entered yet |
-| 403 | `device_removed` | The device was removed from the account: its sign-in is over |
+| 403 | `device_unregistered` | The installation isn't one of the account's devices (or sent no `X-Installation-Id`) |
+| 403 | `device_pending` | Registered, but its emailed code isn't entered yet; or an active device asked from another sign-in, which must enter a code of its own |
+| 403 | `device_removed` | The device was removed from the account: this sign-in is over, and the app signs out |
+| 403 | `email_unverified` | The account's email isn't verified, so no code can be sent to it |
 | 403 | `session_required` | The route needs the session, and this installation doesn't hold it |
 | 404 | `device_not_found` | No such device on the account |
 | 409 | `device_limit_reached` | The plan's devices are all in use; `maxDevices` |
@@ -79,7 +89,9 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 410 | `code_expired` | The device code is over 10 minutes old: register again for a new one |
 | 410 | `session_lost` | The lease renewed had run out and another installation took the session |
 | 429 | `code_attempts_exceeded` | 5 wrong codes: register again for a new one |
+| 429 | `code_rate_limited` | Another code was asked for too soon: one a minute an installation, 10 a day an account; `retryAt` |
 | 500 | `internal_error` | Anything else; the details are in the function's log, never in the answer |
+| 503 | `code_not_sent` | The device's code couldn't be emailed: ask again in a minute |
 
 ## Routes
 
@@ -117,8 +129,8 @@ account's items and its own clock (aws-architecture.md, "Account states"):
 }
 ```
 
-Built: `userId`, `terms`, `account` and `entitlements`; `device`, `session` and `profiles` come with
-Phases 5 and 6.
+Built: `userId`, `terms`, `account`, `entitlements`, `device` and `profiles`; `session` comes with
+step 9 (the session lease).
 
 - `terms`: the current version, the one the account accepted (null for none), and where the
   documents are published, under the environment's downloads URL.
@@ -151,9 +163,14 @@ Phases 5 and 6.
   null otherwise). Null otherwise.
 - `entitlements`: what the plan allows the account (the plan's limits with the account's own
   overrides, if support granted any); null with no plan.
-- `device.status` one of `UNREGISTERED`, `PENDING`, `ACTIVE`, `REMOVED`; `session.state` one of
-  `HELD` (by this installation), `HELD_ELSEWHERE`, `NONE`. `profiles.salt` is the account's random
-  salt for profile fingerprints (`POST /profiles/claim`).
+- `device`, with `X-Installation-Id`: how the installation stands for this sign-in ("active device"
+  above), one of `UNREGISTERED` (not a device of the account, or one removed and signed in anew,
+  which may register again), `PENDING` (waiting on its code), `ACTIVE`, `REMOVED` (this sign-in's
+  device was removed: the app signs out); and `swapsLeft`, the plan's removals left in 30 days.
+- `profiles`, once the current terms are accepted: the people claimed (`used`), the plan's (`max`),
+  and the account's random `salt` for profile fingerprints (`POST /profiles/claim`), made the first
+  time it is asked for and the same from then on.
+- `session.state` (step 9) one of `HELD` (by this installation), `HELD_ELSEWHERE`, `NONE`.
 
 **The trial starts here.** The account's first `GET /me` with the current terms accepted, no trial
 or subscription yet, and not disabled, starts a 24-hour trial of Pro (the plan's `trialHours`) on
@@ -182,46 +199,74 @@ Errors: `400 terms_version_unknown` (with `current`), `400 bad_request`.
 
 ### `POST /devices/register`
 
-Token, installation. Registers the installation as a device of the account. A new installation
-first gets an emailed code: the device is `PENDING` until the same call comes again with it.
-Registering an `ACTIVE` device again only updates its `appVersion` and `lastSeenAt`.
+Token, installation, the account checks. Registers the installation as a device of the account,
+within the plan's devices (`maxDevices`: Starter 1, Pro 2). A new installation is `PENDING`, which
+takes one of them, and the account is emailed a code (Amazon SES, to its verified email in Cognito,
+never an address the app sends); the same call with `code` makes it `ACTIVE`. Registering an
+`ACTIVE` device again only updates its `platform`, `appVersion`, `label` and `lastSeenAt`.
 
 ```json
 { "platform": "darwin", "appVersion": "1.4.0", "label": "Sam's MacBook" }
-202 { "device": { "installationId": "…", "status": "PENDING" }, "codeSentTo": "s•••@example.com" }
+202 { "device": { "installationId": "…", "status": "PENDING" }, "codeSentTo": "s•••@example.com", "codeExpiresAt": "2026-10-14T12:10:00Z" }
 
 { "platform": "darwin", "appVersion": "1.4.0", "code": "481503" }
-200 { "device": { "installationId": "…", "status": "ACTIVE", "registeredAt": "…" } }
+200 { "device": { "installationId": "…", "status": "ACTIVE", "registeredAt": "…", "verifiedAt": "…", "lastSeenAt": "…", "label": "Sam's MacBook", "platform": "darwin", "appVersion": "1.4.0" } }
 ```
 
-`platform` is Node's `process.platform`; `label` is the customer's name for it, optional. The code
-is 6 digits, lasts 10 minutes and allows 5 attempts.
+- `platform` is Node's `process.platform` (`[a-z0-9]{1,16}`), `appVersion` the app's (`[0-9A-Za-z.+-]{1,32}`);
+  `label` is the computer's name, optional, kept to 64 characters without control characters.
+- The code is 6 digits, lasts 10 minutes and allows 5 wrong tries; only the backend's HMAC of it,
+  with a secret of its own, is kept. It is emailed from the environment's sending identity
+  (`deviceCodes`, `infra/lib/environments.ts`), plain text, naming the platform alone.
+- Without `code`, a pending device whose code is still open answers 202 again and sends none (the
+  app registers each time it starts); `"resend": true` sends another. A code is sent at most once a
+  minute an installation and 10 times a day an account (`429 code_rate_limited`, `retryAt`).
+- The device is bound to the sign-in its code was entered on (the access token's `device_key`).
+  From another sign-in, an `ACTIVE` device answers 202 too and is sent a code (it takes no other of
+  the plan's devices); entering it binds the device to the new sign-in, and Cognito forgets the old
+  one's device, so only one computer uses it. A token without a `device_key` is `400 bad_request`.
+- A removed installation signed in anew (another Cognito device) registers again, as a new one;
+  from the sign-in that was removed, `403 device_removed`.
+- The limit is the registration's own condition (one `TransactWriteItems`, aws-architecture.md,
+  access pattern 3): two installations registering at once can't both pass it.
 
 Errors: `409 device_limit_reached` (`maxDevices`), `400 code_invalid` (`attemptsLeft`), `410
-code_expired`, `429 code_attempts_exceeded`, the account checks.
+code_expired` (no open code), `429 code_attempts_exceeded`, `429 code_rate_limited` (`retryAt`),
+`503 code_not_sent`, `403 email_unverified`, `403 device_removed`, `400 bad_request`, the account checks.
 
 ### `GET /devices`
 
-Token. The account's devices, the asking one marked `current`, and what the plan allows.
+Token, the account checks. The account's devices in use or waiting on their code (removed ones
+aren't listed), oldest first, the asking one marked `current`, and what the plan allows: its
+devices, how many are taken, its removals in 30 days, how many are left and, with none left, when
+the next frees up. Any installation of the account may ask, so a computer refused for the limit
+can see which to remove.
 
 ```json
 200 {
-  "devices": [{ "installationId": "…", "status": "ACTIVE", "label": "Sam's MacBook", "platform": "darwin", "appVersion": "1.4.0", "registeredAt": "…", "lastSeenAt": "…", "current": true }],
-  "limits": { "maxDevices": 2, "swapsPer30Days": 2, "swapsLeft": 1 }
+  "devices": [{ "installationId": "…", "status": "ACTIVE", "label": "Sam's MacBook", "platform": "darwin", "appVersion": "1.4.0", "registeredAt": "…", "verifiedAt": "…", "lastSeenAt": "…", "current": true }],
+  "limits": { "maxDevices": 2, "used": 1, "swapsPer30Days": 2, "swapsLeft": 1, "nextSwapAt": null }
 }
 ```
 
+Errors: `403 device_removed`, the account checks.
+
 ### `DELETE /devices/{installationId}`
 
-Token. Removes a device, within the plan's removals in 30 days. At once its session lease ends,
-its every request is refused (`403 device_removed`) and Cognito forgets it (the device its refresh
-token is bound to). Removing a removed device again answers as the first time, using no removal.
+Token, the account checks. Removes a device. An `ACTIVE` device's removal is one of the plan's
+`swapsPer30Days` (2) in any 30 days; a `PENDING` one's, which never was in use, isn't. At once its
+every request is refused (`403 device_removed`; its lease too, step 9) and Cognito forgets its
+device (`AdminForgetDevice`), so its refresh token is refused: the app there is signed out at its
+next request. It may come back only by signing in again and entering a new code, within the plan's
+devices. Removing a removed device again answers as the first time, using no removal. One
+transaction on the account's version (access pattern 4).
 
 ```json
 200 { "device": { "installationId": "…", "status": "REMOVED", "removedAt": "…" }, "swapsLeft": 1 }
 ```
 
-Errors: `404 device_not_found`, `409 swap_limit_reached` (`nextSwapAt`).
+Errors: `404 device_not_found`, `409 swap_limit_reached` (`nextSwapAt`: when the oldest removal of
+the 30 days leaves them), `403 device_removed`, the account checks.
 
 ### `POST /sessions/lease`
 
@@ -269,10 +314,14 @@ Errors: `403 session_required`, the device and account checks.
 
 ### `POST /profiles/claim`
 
-Token, active device. Claims a person against the plan's limit (Starter 1, Pro 2). `fingerprint`
-is derived on the computer: scrypt of the profile's normalized identity (name, date of birth,
-SSN) with `GET /me`'s `profiles.salt`, base64url. The backend keys it again with a secret of its
-own before storing it. Claiming one already claimed answers `new: false` and uses nothing.
+Token, active device, the account checks. Claims a person against the plan's limit (Starter 1,
+Pro 2). `fingerprint` is derived on the computer (`src/main/api/profileService.ts`): scrypt (N
+2^15, r 8, p 1, 32 bytes) of the profile's normalized identity (first and last name, letters only
+in lower case without accents; date of birth; SSN's digits) with `GET /me`'s `profiles.salt`,
+base64url (43 characters). The backend keys it again with the fingerprint secret (HMAC-SHA256)
+before storing it as `PROFILE#<key>`, so the same person on another account (another salt) is an
+unrelated key. Claiming one already claimed answers `new: false` and uses nothing. The app claims
+a profile as a run from the sidebar starts, and shows the answer; enforcing it in runs comes later.
 
 ```json
 { "fingerprint": "Jq3v…" }
