@@ -8,14 +8,17 @@ const PASSWORD_RULE = /^.{8,}$/;
 /**
  * Garment Decor (custom screen printing and embroidery on apparel, Montclair, California), on its
  * own site: /signup asks a full name, the email and the password twice; its "Create Account"
- * creates the account. "Continue with Google" is never clicked.
+ * creates the account on Supabase's sign-in service, which emails a link to activate it (from
+ * Supabase's own mail, supabase.io, its link on the store's supabase.co project, sending the
+ * browser back to garmentdecor.com). "Continue with Google" is never clicked.
  */
 export default {
   kind: "signup",
   id: "garmentdecor-signup",
   name: "Garment Decor",
   startUrl: "https://www.garmentdecor.com/signup",
-  allowedDomains: ["garmentdecor.com"],
+  allowedDomains: ["garmentdecor.com", "supabase.co"],
+  emailed: { from: ["supabase.io"], link: "supabase.co", linkPattern: /\/auth\/v1\/verify\b/ },
   category: "retail-apparel",
   async fill(ctx) {
     const form = "form:has(#confirm-password)";
