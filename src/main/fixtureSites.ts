@@ -4,8 +4,9 @@ import type { ProfileProgress, SiteInfo, SiteRecord } from "../shared/types";
 /**
  * Made-up sites for trying the sidebar at scale (`--snapshot --fixture-sites <n>`, and the site
  * list's e2e test): `count` of them across every category, about a third with an account on the
- * profile in use, a few needing it or failed, and the other profile ahead on some. Nothing in it
- * is a real site, address or profile value, and the same count always makes the same fixture.
+ * profile in use, a few needing it or failed, most sign-ups simple (none that needed an emailed
+ * code), and the other profile ahead on some. Nothing in it is a real site, address or profile
+ * value, and the same count always makes the same fixture.
  */
 export interface SiteFixture {
   sites: SiteInfo[];
@@ -55,9 +56,11 @@ export function fixtureSites(count: number): SiteFixture {
     const words = WORDS[category] ?? [category === "finance" ? "Bank" : "Store"];
     const name = `${BRANDS[i % BRANDS.length]} ${words[Math.floor(next() * words.length)]} ${Math.floor(i / BRANDS.length) + 1}`;
     const id = `fixture-${i + 1}${prequal ? "" : "-signup"}`;
-    sites.push({ id, name, kind: prequal ? "prequal" : "signup", domain: `${name.toLowerCase().replace(/[^a-z0-9]+/g, "")}.example`, category });
     const at = new Date(now - Math.floor(next() * 14 * 24) * 3_600_000).toISOString();
     const roll = next();
+    // Most sign-ups are simple; never one that needed an emailed code, nor every fifth.
+    const simple = !prequal && !(roll >= 0.34 && roll < 0.38) && !(roll >= 0.43 && roll < 0.44) && i % 5 !== 0;
+    sites.push({ id, name, kind: prequal ? "prequal" : "signup", domain: `${name.toLowerCase().replace(/[^a-z0-9]+/g, "")}.example`, category, simple });
     if (roll < 0.34) records[id] = prequal ? { state: "submitted", done: true, reason: "Submitted.", at, prequal: { result: "offers", said: "" } } : { state: "submitted", done: true, reason: "Sign-up sent.", at, account: "created", password: "main" };
     else if (roll < 0.38) records[id] = { state: "parked", done: false, reason: "It needs the code the site emailed you.", at, need: "code" };
     else if (roll < 0.40) records[id] = { state: "parked", done: false, reason: "It needs Home park filled in.", at, need: "question" };

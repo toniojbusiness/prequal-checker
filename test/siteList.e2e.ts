@@ -1,7 +1,8 @@
 // The sidebar's site list at scale, inside Electron: the real renderer, built here, over 1500
 // made-up sites (fixtureSites) and two profiles, its api answered by test/siteListApi.ts. Its
 // categories and menus, search, folding, the keyboard, a run waiting on the user, each profile's
-// marks, how few rows it makes, and how fast it filters; and the update banner over it all.
+// marks, how few rows it makes, and how fast it filters; the Simple sign-ups tab and Overview
+// card; and the update banner over it all.
 import { app, BrowserWindow } from "electron";
 import { build } from "esbuild";
 import assert from "node:assert/strict";
@@ -155,6 +156,48 @@ app.whenReady().then(async () => {
       const row = await js<{ height: number; waiting: boolean; actions: boolean } | null>(`(() => { const li = document.getElementById("site-${site.id}"); return li && { height: li.offsetHeight, waiting: li.classList.contains("waiting"), actions: !li.querySelector(".site-actions").hidden }; })()`);
       assert.deepEqual(row, { height: 92, waiting: true, actions: true });
       assert.equal(await js(`[...document.querySelectorAll(".site-group")].find((g) => g.textContent.startsWith("Pets")).getAttribute("aria-expanded")`), "true");
+      // Once the run ends, the row stands where its last run left it again.
+      await js(`window.testHooks.emit("status", { siteId: ${JSON.stringify(site.id)}, state: "cancelled", message: "Stopped." }); ${frame}`);
+    });
+
+    await check("the Simple sign-ups tab lists only the simple sign-ups, and its YOLO plans only them", async () => {
+      const simple = signups.filter((s) => s.simple);
+      assert.ok(simple.length > 0 && simple.length < signups.length, `${simple.length} of ${signups.length}`);
+      const tab = await js<{ hidden: boolean; text: string; label: string | null }>(`(() => { const t = document.getElementById("tab-simple"); return { hidden: t.hidden, text: t.textContent, label: t.getAttribute("aria-label") }; })()`);
+      assert.deepEqual(tab, { hidden: false, text: `Simple${simple.length}`, label: `Simple sign-ups, ${simple.length} sites` });
+      await js(`document.getElementById("tab-simple").click(); ${frame}`);
+      assert.equal(await js(`document.getElementById("tab-simple").getAttribute("aria-selected")`), "true");
+      assert.equal(await chip("all"), simple.length);
+      assert.equal(await chip("needs"), simple.filter((s) => needsYou(records[s.id])).length);
+      const shown = (await rendered()).filter((i) => i.key.startsWith("site:")).map((i) => i.key.slice("site:".length));
+      assert.ok(shown.length > 0 && shown.every((id) => simple.some((s) => s.id === id)), "only simple sign-ups are listed");
+      await js(`document.getElementById("yolo").click()`);
+      for (let waited = 0; (await js<string[]>(`window.testHooks.planned()`)).at(-1) !== "simple"; waited += 50) {
+        if (waited > 5000) throw new Error("YOLO planned no run of the simple sign-ups");
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await js(`document.getElementById("yolo-cancel").click(); document.getElementById("tab-signup").click(); ${frame}`);
+      assert.equal(await chip("all"), signups.length, "they are under Sign-ups too");
+    });
+
+    await check("the overview has a Simple sign-ups card, with its count and a YOLO run of only them", async () => {
+      const simple = signups.filter((s) => s.simple);
+      const card = `[...document.querySelectorAll(".ov-section")].find((c) => c.querySelector("h2")?.textContent === "Simple sign-ups")`;
+      const seen = await js<{ titles: string[]; total: string; hero: string; note: string } | null>(`(() => { const c = ${card}; return c && { titles: [...document.querySelectorAll(".ov-sections > .ov-section h2")].map((h) => h.textContent), total: c.querySelector(".ov-total").textContent, hero: c.querySelector(".ov-hero").textContent, note: c.querySelector(".ov-note").textContent }; })()`);
+      assert.ok(seen, "the overview shows the card");
+      assert.deepEqual(seen.titles, ["Prequalification", "Sign-ups", "Simple sign-ups"]);
+      assert.equal(seen.total, `${simple.length} sites`);
+      assert.equal(seen.hero, `${simple.filter((s) => records[s.id]?.account || records[s.id]?.done).length} of ${simple.length} done`);
+      assert.match(seen.note, /no SSN or other ID, and need no code or link from your email/);
+      const before = (await js<string[]>(`window.testHooks.planned()`)).length;
+      await js(`${card}.querySelector(".ov-actions .yolo").click()`);
+      for (let waited = 0; (await js<string[]>(`window.testHooks.planned()`)).length === before; waited += 50) {
+        if (waited > 5000) throw new Error("The card's YOLO planned no run");
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      assert.equal((await js<string[]>(`window.testHooks.planned()`)).at(-1), "simple");
+      assert.equal(await js(`document.getElementById("tab-simple").getAttribute("aria-selected")`), "true");
+      await js(`document.getElementById("yolo-cancel").click(); document.getElementById("tab-signup").click(); ${frame}`);
     });
 
     await check("a new version shows at the top: Restart to update waits for a run, Download opens it, Later hides it", async () => {

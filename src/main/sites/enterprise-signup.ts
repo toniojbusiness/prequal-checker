@@ -20,9 +20,10 @@ const QUESTIONS: SiteQuestion[] = [
 /**
  * Enterprise Plus, Enterprise Rent-A-Car's free loyalty program (separate from Alamo Insiders):
  * "Enroll to Enterprise Plus" asks first and last name, email twice and password twice, then
- * "Continue" leads to its contact and birth date step, then its driver's license step. Its phone boxes are marked as lists
- * (`role="combobox"`, for the country code beside them) but take the number as typed, so they
- * are filled as plain boxes.
+ * "Continue" leads to its contact and birth date step, then its driver's license step (a
+ * government ID, so not a simple sign-up). Its phone boxes are marked as lists (`role="combobox"`,
+ * for the country code beside them) but take the number as typed, so they are filled as plain
+ * boxes.
  */
 export default {
   kind: "signup",
@@ -31,6 +32,7 @@ export default {
   startUrl: "https://www.enterprise.com/en/enroll.html",
   allowedDomains: ["enterprise.com"],
   category: "travel",
+  asks: ["government-id"],
   async fill(ctx) {
     await waitForBox(ctx, /e-?mail/i);
     return fillSteps(ctx, { next: /^continue$/i, submit: /^(enroll|join|create (my )?account|complete enrollment|submit)$/i, signUp: true, questions: QUESTIONS, maxSteps: 5, async beforePage(c) {

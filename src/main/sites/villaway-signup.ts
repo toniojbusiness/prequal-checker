@@ -5,7 +5,8 @@ import type { SignupAdapter } from "../adapters/types";
 
 /**
  * Villaway's free traveler account (luxury villa rentals): first and last name, email, phone and
- * password twice. "Sign Up" makes it.
+ * password twice. "Sign Up" makes it, and says "Check your inbox and verify your email!": the link
+ * it emails, from a sender not yet known.
  */
 export default {
   kind: "signup",
@@ -14,6 +15,7 @@ export default {
   startUrl: "https://www.villaway.com/register",
   allowedDomains: ["villaway.com"],
   category: "travel",
+  asks: ["emailed-link"],
   async fill(ctx) {
     await clickButtonIfShown(ctx.cdp, /^accept$/i, 6_000);
     await waitForBox(ctx, /e-?mail/i);
