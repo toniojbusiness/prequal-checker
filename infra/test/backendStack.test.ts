@@ -4,12 +4,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { backendCode } from "../lib/backendCode.ts";
 import { BackendStack } from "../lib/backendStack.ts";
-import { deployTarget, ENVIRONMENTS, environmentNamed, environments, type EnvironmentName } from "../lib/environments.ts";
+import { deployTarget, type EnvironmentConfig, ENVIRONMENTS, environmentNamed, environments, type EnvironmentName } from "../lib/environments.ts";
 
 /** An environment's stack as a synth without credentials makes it: environment-agnostic. */
-function synth(name: EnvironmentName, alarmEmail?: string): Template {
+function synth(name: EnvironmentName, alarmEmail?: string, config: EnvironmentConfig = environments[name]): Template {
   const app = new App();
-  const stack = new BackendStack(app, `PrequalChecker-${name}`, { config: environments[name], code: backendCode(), ...(alarmEmail ? { alarmEmail } : {}) });
+  const stack = new BackendStack(app, `PrequalChecker-${name}`, { config, code: backendCode(), ...(alarmEmail ? { alarmEmail } : {}) });
   return Template.fromStack(stack);
 }
 
@@ -20,6 +20,19 @@ function only(template: Template, type: string): { Properties: Record<string, un
   const found = Object.values(template.findResources(type));
   assert.equal(found.length, 1, `one ${type}`);
   return found[0] as ReturnType<typeof only>;
+}
+
+/** What each function's role may do, and on what, by the function's name. */
+function permissions(template: Template): Record<string, Array<{ actions: string[]; resource: unknown }>> {
+  type Policy = { Properties: { Roles: Array<{ Ref: string }>; PolicyDocument: { Statement: Array<{ Action: string | string[]; Resource: unknown }> } } };
+  const policies = Object.values(template.findResources("AWS::IAM::Policy")) as Policy[];
+  const byFunction: Record<string, Array<{ actions: string[]; resource: unknown }>> = {};
+  for (const fn of Object.values(template.findResources("AWS::Lambda::Function"))) {
+    const role = (fn.Properties.Role as { "Fn::GetAtt": [string, string] })["Fn::GetAtt"][0];
+    const statements = policies.filter((p) => p.Properties.Roles.some((r) => r.Ref === role)).flatMap((p) => p.Properties.PolicyDocument.Statement);
+    byFunction[fn.Properties.FunctionName as string] = statements.map((st) => ({ actions: [st.Action].flat().sort(), resource: st.Resource }));
+  }
+  return byFunction;
 }
 
 /** The route `key` ("GET /health") of the API. */
@@ -40,23 +53,25 @@ for (const name of ENVIRONMENTS) {
     template.resourceCountIs("AWS::ApiGatewayV2::Api", 1);
     template.resourceCountIs("AWS::ApiGatewayV2::Stage", 1);
     template.resourceCountIs("AWS::ApiGatewayV2::Authorizer", 1);
-    template.resourceCountIs("AWS::Lambda::Function", 2);
+    template.resourceCountIs("AWS::Lambda::Function", 3);
     template.resourceCountIs("AWS::SecretsManager::Secret", 1);
     template.hasResourceProperties("AWS::DynamoDB::Table", { TableName: `prequal-checker-${name}` });
     template.hasResourceProperties("AWS::Cognito::UserPool", { UserPoolName: `prequal-checker-${name}` });
     template.hasResourceProperties("AWS::ApiGatewayV2::Api", { Name: `prequal-checker-${name}` });
-    for (const fn of ["health", "me"]) template.hasResourceProperties("AWS::Lambda::Function", { FunctionName: `prequal-checker-${name}-${fn}` });
+    for (const fn of ["health", "me", "terms"]) template.hasResourceProperties("AWS::Lambda::Function", { FunctionName: `prequal-checker-${name}-${fn}` });
     template.hasResourceProperties("AWS::Lambda::Function", { Tags: Match.arrayWith([{ Key: "environment", Value: name }]) });
   });
 
-  test(`${name}: GET /health is open, GET /me takes a Cognito token, and nothing else is routed`, () => {
+  test(`${name}: GET /health is open, GET /me and POST /terms take a Cognito token, and nothing else is routed`, () => {
     const health = route(template, "GET /health");
     assert.equal(health.AuthorizationType, "NONE");
     assert.equal(health.AuthorizerId, undefined);
-    const me = route(template, "GET /me");
-    assert.equal(me.AuthorizationType, "JWT");
-    assert.ok(me.AuthorizerId);
-    template.resourceCountIs("AWS::ApiGatewayV2::Route", 2);
+    for (const key of ["GET /me", "POST /terms"]) {
+      const signedIn = route(template, key);
+      assert.equal(signedIn.AuthorizationType, "JWT", key);
+      assert.ok(signedIn.AuthorizerId, key);
+    }
+    template.resourceCountIs("AWS::ApiGatewayV2::Route", 3);
     template.hasResourceProperties("AWS::ApiGatewayV2::Authorizer", {
       AuthorizerType: "JWT",
       IdentitySource: ["$request.header.Authorization"],
@@ -74,11 +89,13 @@ for (const name of ENVIRONMENTS) {
     const format = JSON.parse((stage.Properties.AccessLogSettings as { Format: string }).Format) as Record<string, string>;
     assert.equal(format.requestId, "$context.requestId");
     assert.ok(!Object.values(format).some((value) => /header|body|authorization/i.test(value)), "no header or body in the access log");
+    // API Gateway escapes what a request sent (its user agent), but not its own error messages, whose quotes would break the line's JSON.
+    assert.ok(!Object.values(format).some((value) => /integrationErrorMessage|integration\.error|error\.message/.test(value)), "no unescaped message in the access log");
   });
 
   test(`${name}: every log group is kept ${environments[name].logRetention} days`, () => {
     const groups = Object.values(template.findResources("AWS::Logs::LogGroup"));
-    assert.equal(groups.length, 3);
+    assert.equal(groups.length, 4);
     for (const group of groups) assert.equal(group.Properties.RetentionInDays, environments[name].logRetention);
     for (const fn of Object.values(template.findResources("AWS::Lambda::Function"))) {
       assert.equal(fn.Properties.LoggingConfig.LogFormat, "JSON");
@@ -97,34 +114,60 @@ for (const name of ENVIRONMENTS) {
     for (const type of types) assert.ok(!/^AWS::(EC2|RDS|EKS|ECS|ElastiCache)::/.test(type), `no ${type}`);
   });
 
-  test(`${name}: each function's role may write its own logs and nothing else`, () => {
+  test(`${name}: each function's role may write its own logs, and make only its own calls on the table`, () => {
     for (const role of Object.values(template.findResources("AWS::IAM::Role"))) {
       assert.equal(role.Properties.ManagedPolicyArns, undefined, "no managed policy");
     }
-    const policies = Object.values(template.findResources("AWS::IAM::Policy"));
-    assert.equal(policies.length, 2);
-    for (const policy of policies) {
-      for (const statement of policy.Properties.PolicyDocument.Statement as { Action: string | string[]; Resource: unknown }[]) {
-        const actions = [statement.Action].flat();
-        assert.deepEqual(actions.sort(), ["logs:CreateLogStream", "logs:PutLogEvents"]);
-        assert.notEqual(statement.Resource, "*");
-      }
+    const allowed = permissions(template);
+    assert.deepEqual(Object.keys(allowed).sort(), ["health", "me", "terms"].map((fn) => `prequal-checker-${name}-${fn}`));
+    for (const statements of Object.values(allowed)) {
+      const logs = statements.filter((st) => st.actions.every((action) => action.startsWith("logs:")));
+      assert.deepEqual(logs.map((st) => st.actions), [["logs:CreateLogStream", "logs:PutLogEvents"]]);
+      assert.notEqual(logs[0]?.resource, "*");
     }
+    const tableCalls = (fn: string) => allowed[`prequal-checker-${name}-${fn}`]?.filter((st) => !st.actions.every((action) => action.startsWith("logs:")));
+    const table = { "Fn::GetAtt": ["Table", "Arn"] };
+    assert.deepEqual(tableCalls("health"), []);
+    // The table's items alone: not its index, and no scan, batch or delete.
+    assert.deepEqual(tableCalls("me"), [{ actions: ["dynamodb:GetItem"], resource: table }]);
+    assert.deepEqual(tableCalls("terms"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"], resource: table }]);
     assert.ok(!JSON.stringify(template.toJSON()).includes("secretsmanager:GetSecretValue"), "no function reads the secret yet");
   });
 
-  test(`${name}: the app client is public, signs in with SRP, and has OAuth off`, () => {
+  test(`${name}: the functions that use the table are told its name, and GET /me where the terms' documents are`, () => {
+    const variables = (fn: string) => Object.values(template.findResources("AWS::Lambda::Function")).find((f) => f.Properties.FunctionName === `prequal-checker-${name}-${fn}`)?.Properties.Environment.Variables;
+    for (const fn of ["me", "terms"]) assert.deepEqual(variables(fn).TABLE_NAME, { Ref: "Table" }, fn);
+    assert.equal(variables("health").TABLE_NAME, undefined);
+    // GET /me links the terms' documents, published on the stack's own distribution.
+    assert.match(JSON.stringify(variables("me").DOWNLOADS_URL), /https:\/\/.*DistributionCdn.*DomainName/);
+    assert.equal(variables("terms").DOWNLOADS_URL, undefined);
+  });
+
+  test(`${name}: the app client is public, signs in with SRP, has OAuth off, and gives short-lived tokens it can revoke`, () => {
     const client = only(template, "AWS::Cognito::UserPoolClient").Properties;
     assert.equal(client.GenerateSecret, false);
     assert.deepEqual([...(client.ExplicitAuthFlows as string[])].sort(), ["ALLOW_REFRESH_TOKEN_AUTH", "ALLOW_USER_SRP_AUTH"]);
     assert.equal(client.AllowedOAuthFlowsUserPoolClient, false);
     assert.equal(client.PreventUserExistenceErrors, "ENABLED");
     assert.equal(client.EnableTokenRevocation, true);
-    const pool = only(template, "AWS::Cognito::UserPool").Properties as { Policies: { PasswordPolicy: Record<string, unknown> }; UsernameAttributes: string[]; AdminCreateUserConfig: Record<string, unknown>; UserPoolTier?: string };
+    assert.deepEqual([client.AccessTokenValidity, client.IdTokenValidity, client.RefreshTokenValidity], [60, 60, 43200]);
+    assert.deepEqual(client.TokenValidityUnits, { AccessToken: "minutes", IdToken: "minutes", RefreshToken: "minutes" });
+    assert.equal(client.AuthSessionValidity, 10);
+  });
+
+  test(`${name}: customers sign themselves up with their email, and every device they sign in on is remembered`, () => {
+    const pool = only(template, "AWS::Cognito::UserPool").Properties as Record<string, any>;
     assert.deepEqual(pool.UsernameAttributes, ["email"]);
+    assert.deepEqual(pool.AutoVerifiedAttributes, ["email"]);
     assert.equal(pool.Policies.PasswordPolicy.MinimumLength, 12);
-    assert.equal(pool.AdminCreateUserConfig.AllowAdminCreateUserOnly, true);
+    assert.equal(pool.AdminCreateUserConfig.AllowAdminCreateUserOnly, false);
     assert.equal(pool.UserPoolTier, "ESSENTIALS");
+    assert.deepEqual(pool.DeviceConfiguration, { ChallengeRequiredOnNewDevice: true, DeviceOnlyRememberedOnUserPrompt: false });
+    assert.equal(pool.VerificationMessageTemplate.EmailSubject, "Your OneProfile code");
+    assert.match(pool.VerificationMessageTemplate.EmailMessage, /^Your OneProfile code is \{####\}/);
+    assert.match(pool.AdminCreateUserConfig.InviteMessageTemplate.EmailMessage, /\{username\}.*\{####\}/);
+    assert.ok(!JSON.stringify(pool).includes("Prequal Checker"), "its emails say OneProfile");
+    assert.deepEqual(pool.EmailConfiguration, { EmailSendingAccount: "COGNITO_DEFAULT" });
   });
 
   test(`${name}: the code names no AWS account: a synth without one has none in its template`, () => {
@@ -196,6 +239,14 @@ test("prod and staging keep their data: retained table, user pool and secret, po
     // Customers' installed apps update from it.
     assert.equal(only(template, "AWS::S3::Bucket").DeletionPolicy, "Retain");
   }
+});
+
+test("an environment can send the user pool's email from its own domain through SES", () => {
+  const config: EnvironmentConfig = { ...environments.prod, email: { sender: "ses", from: "no-reply@example.com", fromName: "OneProfile", verifiedDomain: "example.com", sesRegion: "us-east-1" } };
+  const pool = only(synth("prod", undefined, config), "AWS::Cognito::UserPool").Properties as { EmailConfiguration: Record<string, unknown> };
+  assert.equal(pool.EmailConfiguration.EmailSendingAccount, "DEVELOPER");
+  assert.equal(pool.EmailConfiguration.From, "OneProfile <no-reply@example.com>");
+  assert.match(JSON.stringify(pool.EmailConfiguration.SourceArn), /ses:us-east-1:.*identity\/example\.com/);
 });
 
 test("prod and staging stacks have termination protection; dev's doesn't", () => {

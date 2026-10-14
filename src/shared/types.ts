@@ -640,6 +640,38 @@ export type UpdateView =
   | { state: "ready"; version: string; busy: boolean }
   | { state: "available"; version: string; url: string };
 
+/**
+ * The OneProfile account, for the sidebar's Account card (src/main/api/authService.ts): who is signed
+ * in and where a sign-up, sign-in or password reset is. Never a token, a password or a code.
+ */
+export interface AuthView {
+  /** Whether this build has an account service to sign in to (a backend is configured). */
+  available: boolean;
+  /** The signed-in account's email, or null while no one is signed in. */
+  email: string | null;
+  /** The step a flow waits on the user for, if one is under way. */
+  step: AuthStep | null;
+  /** Signed in: whether the current terms are accepted, asked for now ("required"), or not known yet ("unknown"). */
+  terms: "accepted" | "required" | "unknown" | null;
+  /** The email the last flow was for, to fill the sign-in form with. */
+  lastEmail: string | null;
+  /** Something the user should know that no request of theirs answered: an email confirmed, a sign-in that ended. */
+  notice: string | null;
+}
+
+export type AuthStep =
+  /** The code Cognito emailed for a new account; `sentTo` as Cognito masks it (s•••@e•••), or null when not known. */
+  | { kind: "confirm-sign-up"; email: string; sentTo: string | null }
+  /** An account an administrator made: its own password is chosen at the first sign-in. */
+  | { kind: "new-password"; email: string }
+  /** An authenticator app's code, for an account that turned one on. */
+  | { kind: "mfa"; email: string }
+  /** The code emailed for choosing a new password. */
+  | { kind: "reset-password"; email: string; sentTo: string | null };
+
+/** The documents the sign-up's checkbox agrees to, opened in the browser (config/terms.json). */
+export type AccountDocument = "terms" | "privacy";
+
 export interface Api {
   getProfiles(): Promise<ProfilesView>;
   /**
@@ -745,4 +777,32 @@ export interface Api {
   installUpdate(): Promise<boolean>;
   /** Opens the available update's download in the browser. */
   downloadUpdate(): void;
+  /** The OneProfile account; signed in, whether the terms are accepted is asked of the backend once. */
+  getAuth(): Promise<AuthView>;
+  /** Makes an account, `agreed` being the terms checkbox (it must be ticked); Cognito emails its code. */
+  signUp(email: string, password: string, agreed: boolean): Promise<AuthView>;
+  /** Confirms the new account's email with its code: then it signs in. */
+  confirmSignUp(code: string): Promise<AuthView>;
+  /** Emails the step's code again: the new account's, or the password reset's. */
+  resendCode(): Promise<AuthView>;
+  /** Signs in. The password is used for this sign-in only, never kept. */
+  signIn(email: string, password: string): Promise<AuthView>;
+  /** The new-password step's password, for an account an administrator made. */
+  setNewPassword(password: string): Promise<AuthView>;
+  /** The authenticator step's code. */
+  submitMfaCode(code: string): Promise<AuthView>;
+  /** Emails a code for choosing a new password. */
+  forgotPassword(email: string): Promise<AuthView>;
+  /** The reset step's code and new password. */
+  resetPassword(code: string, password: string): Promise<AuthView>;
+  /** Accepts the current terms of service and privacy policy, for the signed-in account. */
+  acceptTerms(): Promise<AuthView>;
+  /** Signs out here, ending the sign-in with Cognito. */
+  signOut(): Promise<AuthView>;
+  /** Ends the step under way, back to signed out. */
+  cancelAuth(): Promise<AuthView>;
+  /** Opens the terms of service or privacy policy in the browser. */
+  openAccountDocument(document: AccountDocument): void;
+  /** The account as it changes outside a request: a sign-in that ended. */
+  onAuth(callback: (view: AuthView) => void): void;
 }

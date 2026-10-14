@@ -12,6 +12,22 @@ export function json(statusCode: number, body: unknown): Response {
   };
 }
 
+/** A request's JSON body, if it has one that is a JSON object; undefined otherwise. */
+export function jsonBody(event: { body?: string; isBase64Encoded?: boolean }): Record<string, unknown> | undefined {
+  if (!event.body) return undefined;
+  try {
+    const value: unknown = JSON.parse(event.isBase64Encoded ? Buffer.from(event.body, "base64").toString("utf8") : event.body);
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The server's time as the API writes times: ISO 8601 in UTC, to the second. */
+export function timestamp(date: Date): string {
+  return date.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
 /** What every API Gateway HTTP API event has: enough to say which request a line is about. */
 interface Request {
   requestContext: { requestId: string; routeKey: string };

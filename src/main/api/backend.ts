@@ -1,3 +1,5 @@
+import path from "node:path";
+import type { Vault } from "../profiles";
 import { ApiClient } from "./apiClient";
 import { AuthService } from "./authService";
 import { type BackendConfig, builtBackend } from "./config";
@@ -9,8 +11,10 @@ import { StatusService } from "./statusService";
 import { SubscriptionService } from "./subscriptionService";
 
 export interface BackendOptions {
-  /** Where the installation id is kept: the app's userData. */
+  /** Where the installation id and the sign-in are kept: the app's real userData, which command-line, --isolated and spool runs share. */
   userData: string;
+  /** What encrypts the sign-in: the OS key (safeStorage), as the profiles' files are. */
+  vault: Vault;
   /** The app's version, in the requests' User-Agent. */
   appVersion: string;
   /** The backend to use: the one the build was made for, by default. */
@@ -27,7 +31,7 @@ export interface BackendOptions {
  */
 export class Backend {
   readonly config: BackendConfig;
-  readonly auth = new AuthService();
+  readonly auth: AuthService;
   /** Null while the build names no backend. */
   readonly api: ApiClient | null;
   readonly subscription: SubscriptionService;
@@ -39,13 +43,15 @@ export class Backend {
 
   constructor(options: BackendOptions) {
     this.config = options.config ?? builtBackend();
+    const userAgent = `OneProfile/${options.appVersion} (${process.platform}; ${process.arch})`;
+    this.auth = new AuthService({ config: this.config, file: path.join(options.userData, "auth.json"), vault: options.vault, api: () => this.api, userAgent });
     this.api =
       this.config.state === "configured"
         ? new ApiClient({
             baseUrl: this.config.apiUrl,
             token: () => this.auth.accessToken(),
             installationId: () => this.device.installationId(),
-            userAgent: `OneProfile/${options.appVersion} (${process.platform}; ${process.arch})`,
+            userAgent,
             ...(options.fetch ? { fetch: options.fetch } : {}),
           })
         : null;

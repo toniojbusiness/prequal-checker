@@ -5,10 +5,10 @@ encrypted there. AWS decides who may use it: sign-in, trials, subscriptions and 
 page describes what runs in AWS, why, what it costs, and the plan from here. How to deploy it is
 in [deployment.md](deployment.md).
 
-Phases 1 and 2 are in place: the infrastructure (`infra/`), the backend (`backend/`) with
-`GET /health` and a protected `GET /me`, and the app's API layer (`src/main/api/`); so are
-Phase 7's installers and updates. Nothing in
-the app is gated yet, and it works as before with no backend configured or reachable.
+Phases 1 to 3 are in place: the infrastructure (`infra/`), the backend (`backend/`) with
+`GET /health`, `GET /me` and `POST /terms`, the app's API layer (`src/main/api/`), and signing in
+to the OneProfile account from the app's Account card; so are Phase 7's installers and updates.
+Nothing in the app is gated yet, and it works as before with no backend configured or reachable.
 
 ## Overview
 
@@ -17,7 +17,7 @@ Customer's computer                         AWS account (one stack per environme
 +-------------------------------+           +--------------------------------------------------+
 | OneProfile (Electron)         |           |  API Gateway HTTP API  ---- JWT authorizer ----+ |
 |                               |  HTTPS    |   GET /health (open)                           | |
-|  main process                 | --------> |   GET /me     (Cognito access token)           | |
+|  main process                 | --------> |   GET /me, POST /terms (Cognito access token)  | |
 |   src/main/api/               |           |        |                                       v |
 |    ApiClient, AuthService,    |           |        v                           Cognito user pool
 |    DeviceService, ... (one    |           |  Lambda functions (Node.js 24, arm64)            |
@@ -62,8 +62,8 @@ These follow the plan, with the differences called out.
 - **Staging keeps its data as prod does** (retained, point-in-time recovery, deletion
   protection), so a change that would replace or delete the table or user pool fails there before
   it reaches prod. Dev is disposable.
-- **Self sign-up is off** until the app can sign up (Phase 3). Until then an administrator makes
-  accounts, so the user pool collects no stray sign-ups before launch.
+- **Self sign-up is on**, as the app signs customers up (Phase 3), the terms accepted with it. An
+  administrator can still make an account; its first sign-in chooses its own password.
 - **The backend bundles itself** (`backend/build.mjs`, esbuild, as the app's own `build.mjs`
   does). The CDK app runs it at every synth, so a deploy never ships an older build than its
   sources.
@@ -86,10 +86,11 @@ pool and the table.
 | API Gateway HTTP API | `prequal-checker-<env>` | The app's API, `$default` stage, auto-deployed |
 | JWT authorizer | `CognitoJwt` | Checks Cognito tokens (issuer, signature, expiry, app client) on every route but `/health` |
 | Lambda function | `prequal-checker-<env>-health` | `GET /health`: `{"status":"ok","environment":...,"version":...}` |
-| Lambda function | `prequal-checker-<env>-me` | `GET /me`: the signed-in caller's user id |
-| IAM role (one a function) | generated | Each function may write its own log group, nothing else |
-| Cognito user pool | `prequal-checker-<env>` | Customers' accounts: email sign-in, verified email, 12-character passwords with all four character kinds, optional TOTP MFA, Essentials plan |
-| Cognito app client | `prequal-checker-<env>-desktop` | The desktop app: public (no secret), SRP sign-in, refresh tokens 30 days, access and ID tokens 1 hour, token revocation, no user-existence errors, OAuth off until Phase 3 |
+| Lambda function | `prequal-checker-<env>-me` | `GET /me`: the signed-in caller's user id and terms |
+| Lambda function | `prequal-checker-<env>-terms` | `POST /terms`: records an acceptance of the terms |
+| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls on the table: `me` `GetItem`; `terms` `GetItem`, `PutItem`, `UpdateItem` |
+| Cognito user pool | `prequal-checker-<env>` | Customers' accounts: self sign-up, email sign-in, verified email, 12-character passwords with all four character kinds, optional TOTP MFA, every device remembered (device tracking), Essentials plan; its emails from Cognito, or SES per environment |
+| Cognito app client | `prequal-checker-<env>-desktop` | The desktop app: public (no secret), SRP sign-in, refresh tokens 30 days, access and ID tokens 1 hour, 10 minutes for a sign-in's steps, token revocation, no user-existence errors, OAuth off |
 | DynamoDB table | `prequal-checker-<env>` | Accounts, trials, subscriptions, devices (below) |
 | Secrets Manager secret | generated | Stripe's webhook signing secret: a random placeholder until Phase 8; no function reads it yet |
 | CloudWatch log groups | `/aws/lambda/prequal-checker-<env>-<function>`, `/aws/apigateway/prequal-checker-<env>` | Function logs (JSON) and API access logs |
@@ -105,12 +106,12 @@ There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the ho
 
 | Environment | Stack | Deployed | State |
 | --- | --- | --- | --- |
-| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), the first deploy | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; `GET /me` without a token answers 401 |
+| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), Phase 3 | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; `GET /me` and `POST /terms` without a token answer 401; the app signs up, in and out against it |
 | staging | `PrequalChecker-staging` | not yet | |
 | prod | `PrequalChecker-prod` | not yet | |
 
-Dev's resources: the API `prequal-checker-dev`, the functions `prequal-checker-dev-health` and
-`prequal-checker-dev-me` with their log groups, the user pool `prequal-checker-dev` and its app
+Dev's resources: the API `prequal-checker-dev`, the functions `prequal-checker-dev-health`,
+`prequal-checker-dev-me` and `prequal-checker-dev-terms` with their log groups, the user pool `prequal-checker-dev` and its app
 client `prequal-checker-dev-desktop`, the table `prequal-checker-dev`, the access log group
 `/aws/apigateway/prequal-checker-dev`, and the webhook secret (its name is generated:
 `PaymentWebhookSecret...`, tagged `environment=dev`), and since 2026-10-14 the downloads bucket
@@ -132,6 +133,7 @@ place they are written. The account also has the CDK's
 | Log retention | 1 week | 1 month | 3 months |
 | API throttle (requests/s, burst) | 5, 10 | 5, 10 | 20, 40 |
 | 5xx alarm | none | yes | yes |
+| The user pool's email | Cognito's own (50 a day) | Cognito's own | Cognito's own until launch, then SES from the sending domain (deployment.md) |
 | Account and region | may come from the CLI's profile | must be named | must be named |
 
 All three can share one AWS account (the business account 976033325938): their names never
@@ -146,8 +148,9 @@ takes only plain fields, and a field named for a credential (token, authorizatio
 secret, cookie, body, SSN, license) is written as `[redacted]` (`backend/src/lib/log.ts`).
 
 The API's access log has a line a request: request id, time, route, status, latency, response
-length, source IP, user agent, the caller's user id and any authorizer or integration error. No
-header, token or body.
+length, source IP, user agent, the caller's user id, any authorizer error and Lambda's status for
+the call. No header, token or body. A function's own error is in its log, not this one: API
+Gateway writes its integration error message unescaped, which would break the line's JSON.
 
 ### How `infra/` is laid out
 
@@ -159,7 +162,7 @@ stack's one line that adds it (`infra/lib/backendStack.ts`):
 | `data.ts` | `Data` | The table |
 | `auth.ts` | `Auth` | The user pool and the desktop app's client |
 | `api.ts` | `Api` | The HTTP API, its stage, access logs, alarm, the Cognito authorizer, and `GET /health`; `route()` adds a feature's route |
-| `account.ts` | `Account` | `GET /me` (and `POST /terms`, Phase 3) |
+| `account.ts` | `Account` | `GET /me` and `POST /terms` |
 | `devices.ts` | `Devices` | Devices and the session lease (Phase 5): nothing yet |
 | `sites.ts` | `Sites` | The site catalog and profile claims (Phase 6): nothing yet |
 | `distribution.ts` | `Distribution` | Installers and updates (Phase 7): the downloads bucket and its CloudFront distribution |
@@ -274,7 +277,10 @@ renderer never calls the API and never sees a token.
 | `config.ts` | The backend the build was made for. `PQ_ENV` when the app is built (dev by default) picks an entry of `config/backend.json`, which `build.mjs` puts in the bundle; the other environments' entries stay out of it. Checked as the app runs: https only (plain http only for this computer, in tests), ids of the right shape. No URL is written anywhere else. |
 | `apiClient.ts` | `fetch` with a time limit (10 s), and up to 2 retries for a GET that failed on something passing (no connection, no answer in time, 429, 502, 503, 504), with a growing wait or the Retry-After; a POST is never retried. Redirects are refused. Errors are typed (`network`, `timeout`, `aborted`, `http` with the status and the backend's error code, `invalid-response`) and never hold a token, the host or a body. It sends the access token as a Bearer `Authorization`, and logs nothing. |
 | `contract.ts` | The requests' and answers' shapes, from [api-contract.md](api-contract.md). |
-| `authService.ts` | Signing in (Phase 3). Until then, no one is and there is no token. |
+| `authService.ts` | Signing in to the OneProfile account ("Signing in" below): the session, its steps, and the access token, refreshed before it expires. |
+| `cognito.ts` | The user pool's API over `fetch` (no AWS credentials: the client's own calls), its errors typed by Cognito's exception name. |
+| `srp.ts` | SRP-6a as Cognito does it, for the password and for a remembered device; tested against vectors from AWS's own client (`test/srp-vectors.json`). |
+| `terms.ts` | The terms' version, from `config/terms.json`, which the backend is built with too, and the documents' links under the build's `downloadsUrl`. |
 | `subscriptionService.ts` | The account's state from `GET /me`; `unknown` while no one is signed in. |
 | `deviceService.ts` | This installation's id: a random UUID made once in `userData/installation.json`, written whole (`files.ts`) with its lock held, as the app, a spool runner and command-line runs share userData. Sent as `X-Installation-Id` with every signed-in request. And the account's devices: register, list, remove (Phase 5). |
 | `sessionService.ts` | The session lease: take, renew, give up (Phase 5). |
@@ -286,11 +292,11 @@ renderer never calls the API and never sees a token.
 `config/backend.json` is written by `infra/scripts/appConfig.ts` from a deploy's outputs
 (deployment.md) and committed; until an environment is deployed its entry is `null`.
 
-The renderer has one read-only call, `backendStatus()` (IPC `backend:status`): the environment
-the app was built for and whether the API answers as it (`online` with its version, `offline`,
-`unconfigured`, or `mismatch` when it answers as another environment), never a URL or a token.
-Nothing calls it at start, and nothing shows it yet: the app has no settings or about area for
-it, and Phase 3's account card is where it belongs.
+The renderer has one read-only call about the backend, `backendStatus()` (IPC `backend:status`):
+the environment the app was built for and whether the API answers as it (`online` with its
+version, `offline`, `unconfigured`, or `mismatch` when it answers as another environment), never
+a URL or a token. The Account card shows it under a signed-in account. Its other calls are the
+account's (`src/main/account.ts`, below).
 
 ## Signing in (Phase 3)
 
@@ -324,51 +330,75 @@ the app's own.
 | Google sign-in or passkeys later | Their own work in the app | A user pool setting |
 | Setup | Self sign-up on | A domain, OAuth on, fixed callback URLs |
 
-### Phase 3, concretely
+### Phase 3, as built
 
-Infrastructure (`infra/`):
+Built as planned here, with the differences called out. Infrastructure (`infra/`):
 
-- Self sign-up on; Cognito's email through Amazon SES in prod (a verified sending domain, and SES
-  production access, as Cognito's own email is limited to 50 a day). Dev keeps Cognito's email.
-- Device tracking on, always remembered, so each device's refresh token is bound to it.
-- `POST /terms` (records an acceptance) and `GET /me` gaining the account's terms: two functions
-  with read and write access to the table, the first use of DynamoDB.
+- Self sign-up on. The user pool's email sender is set per environment (`email` in
+  `infra/lib/environments.ts`): Cognito's own for now everywhere; prod moves to Amazon SES from a
+  verified sending domain before launch, as Cognito's own is limited to 50 emails a day
+  (deployment.md, "Email from your own domain"). The emails say OneProfile.
+- Device tracking on, always remembered (`ChallengeRequiredOnNewDevice` on, so a remembered device
+  proves itself in place of an authenticator code), so each device's refresh token is bound to it.
+  Confirmed on dev: once a device is forgotten (`AdminForgetDevice`), its refresh token is refused
+  ("Invalid Refresh Token"), so removing a device (Phase 5) ends its sign-in.
+- A sign-in's steps (a new password, an authenticator code) may take 10 minutes, not 3.
+- `POST /terms` (records an acceptance) and `GET /me` gaining the account's terms: two functions,
+  the first to use the table, each granted only the calls it makes (`me` reads its item; `terms`
+  also writes).
 
 Backend (`backend/`):
 
-- The current terms version (say `2026-10`) and the documents' URLs, as configuration.
+- The current terms version (`2026-10`) and where the documents are, in `config/terms.json`, the
+  one place they are written: `legal/terms-of-service.html` and `legal/privacy-policy.html` under
+  each environment's downloads URL (its CloudFront distribution, Phase 7), where the documents are
+  published. The backend enforces the version and `GET /me` links the documents (its function is
+  given the distribution's URL); the app links them from its build's `downloadsUrl`.
 - `POST /terms {version}`: with the version current, writes `termsVersion` and `termsAcceptedAt`
   (the server's time) on the account, and an audit item `TERMS#<version>` with the time, the
   installation and the source network. Making the `ACCOUNT` item if it is the first time.
 - `GET /me` returns `terms: { current, accepted }`. Every route that does something refuses with
   `403 terms_required` until the current version is accepted, so a new version is asked for at
-  the next sign-in, however the account was made.
+  the next sign-in, however the account was made: `checkedAccount` (`backend/src/lib/accountCheck.ts`)
+  makes a route one, and later routes use it.
 
 App (`src/main/api/`, `src/renderer/`):
 
 - `cognito.ts`: the user pool's API over `fetch` to `https://cognito-idp.<region>.amazonaws.com/`
   (no AWS credentials: these calls are the client's own): `SignUp`, `ConfirmSignUp`,
   `ResendConfirmationCode`, `InitiateAuth` (`USER_SRP_AUTH`, `REFRESH_TOKEN_AUTH`),
-  `RespondToAuthChallenge` (`PASSWORD_VERIFIER`, `DEVICE_SRP_AUTH`, `NEW_PASSWORD_REQUIRED`,
-  `SOFTWARE_TOKEN_MFA`), `ConfirmDevice`, `ForgotPassword`, `ConfirmForgotPassword`,
-  `RevokeToken`, `GlobalSignOut`.
+  `RespondToAuthChallenge` (`PASSWORD_VERIFIER`, `DEVICE_SRP_AUTH`, `DEVICE_PASSWORD_VERIFIER`,
+  `NEW_PASSWORD_REQUIRED`, `SOFTWARE_TOKEN_MFA`), `ConfirmDevice`, `ForgotPassword`,
+  `ConfirmForgotPassword`, `RevokeToken`. Not `GlobalSignOut`: signing out revokes this sign-in's
+  refresh token alone, and signing out everywhere is an administrator's `AdminUserGlobalSignOut`.
 - `srp.ts`: SRP-6a as Cognito does it (the 3072-bit group, `g = 2`, HKDF for the password key,
   Cognito's timestamp format), tested against fixed vectors.
-- `AuthService`: the session in the main process; the refresh token and device key encrypted with
-  the OS key (`safeStorage`, as Gmail's are) in `userData/auth.json`; the access token refreshed
-  before it expires and sent by the ApiClient as now; sign-out revokes the refresh token.
-- IPC, narrow as now: the sign-in state (the email, signed in or not), sign up, confirm, sign in,
-  reset a password, accept the terms, sign out. A password crosses from the renderer once, to be
-  used; no token ever goes to the renderer.
+- `AuthService`: the session in the main process. The password is used once, for its sign-in's
+  proof, and never kept or logged. The refresh token and the device's key and secret are the only
+  secrets kept: encrypted with the OS key (`safeStorage`, as the profiles' files are) in
+  `userData/auth.json`, under the user pool they belong to, so a dev and a prod build keep their
+  own. The access token is in memory only, refreshed once it has less than 5 minutes left. Sign-out revokes
+  the refresh token and keeps the device, so the next sign-in there proves itself as it. A
+  refresh Cognito refuses (revoked, expired, its device forgotten) ends the sign-in and says so.
+- The terms checkbox at sign-up is accepted with the backend (`POST /terms`) at the account's first
+  sign-in: the account is confirmed by its emailed code, then signed in with its password typed
+  again, as the password isn't kept to sign in by itself. An account that didn't tick it in this
+  app (made by an administrator, or a new version) is asked on the card.
+- IPC, narrow as now (`src/main/account.ts`): the sign-in state (the email, the step under way, the
+  terms), sign up, confirm, send a code again, sign in, a new password, an authenticator code,
+  reset a password, accept the terms, sign out, and open a document in the browser. A password or
+  code crosses from the renderer once, to be used; no token ever goes to the renderer.
 - An **Account** card in the sidebar, in the app's card style, checked in light and dark: signed
   out, **Sign in** and **Create account**; the sign-up form with email, password (the policy
   shown), and the required **I agree to the Terms of Service and Privacy Policy** checkbox with
-  links opening in the browser; the email code; signed in, the email, the backend's status line
-  and **Sign out**. Nothing in the app is gated yet.
+  links opening in the browser; the steps Cognito asks for (the emailed code, with **Send a new
+  code**; a new password; an authenticator code), and **Forgot password?**; signed in, the email,
+  the backend's status line and **Sign out**, and the terms checkbox again while they are to be
+  accepted. Nothing in the app is gated yet. `--snapshot` shoots each state in light and dark.
 - Command-line, `--isolated` and spool runs read the same session from the real userData.
 
-What the captain provides for it: the terms of service and privacy policy, and where they are
-published (their URLs), and a sending domain for SES.
+What the captain provides for it, before launch: the terms of service and privacy policy, and
+published at `<downloadsUrl>/legal/` in each environment, and a sending domain for SES.
 
 Cost: Cognito Essentials is free up to 10,000 monthly users; SES is about $0.10 a 1,000 emails.
 
@@ -385,7 +415,8 @@ The desktop app is untrusted: a customer can read, change or rebuild it. So:
   or signing keys are in the app or the repository.
 - **Backend secrets are in Secrets Manager**, read at run time by the one function that needs
   each, granted that secret alone. Today none reads the webhook secret.
-- **Least privilege.** Each function has its own role. Today each may only write its own logs.
+- **Least privilege.** Each function has its own role: its own logs, and only the calls it makes on
+  the table (`GetItem` for `GET /me`; `GetItem`, `PutItem` and `UpdateItem` for `POST /terms`).
 - **Trial and subscription time is the server's**, as above.
 - **Devices are an installation id**, a random UUID the app makes once (`userData/installation.json`).
   No hardware fingerprinting. Deleting it makes a new device, which counts against the plan's
@@ -463,7 +494,7 @@ held back by the backend, never by the app alone. Each measure, how it is built,
 | 2. **Few device swaps** (say 2 removals in 30 days) | The account's `recentSwaps`, checked and appended in the removal's transaction (access pattern 4); support can grant more with an override | none |
 | 3. **One session at a time** | A lease (`LEASE`) the app takes at start and renews every 2 minutes while it runs, for 5 minutes at a time (access pattern 8); held by another installation, the app shows "in use on another computer". A closed or crashed app's lease runs out by itself. Every protected call checks it | about $1 a month at 100 customers (a renewal every 2 minutes, 8 hours a day) |
 | 4. **An emailed code from each new device** | The backend's, not Cognito's: a new installation's device is `PENDING` until the code emailed to the account (SES; its hash kept 10 minutes, 5 attempts) is entered. Cognito's own way would be email MFA required of every account and skipped on remembered devices, and a custom auth challenge needs three Lambda triggers; the backend's is simpler and ties the code to the installation | SES, about $0.10 a 1,000 emails |
-| 5. **Removing a device revokes its sign-in at once** | The device becomes `REMOVED`, and every protected call and lease renewal checks the device, so it is refused at its next request. Cognito's `AdminForgetDevice` also forgets the device its refresh token is bound to (device tracking, Phase 3; that this stops the token refreshing is to be confirmed then). For a compromised account, `AdminUserGlobalSignOut` ends every sign-in | none |
+| 5. **Removing a device revokes its sign-in at once** | The device becomes `REMOVED`, and every protected call and lease renewal checks the device, so it is refused at its next request. Cognito's `AdminForgetDevice` also forgets the device its refresh token is bound to (device tracking, Phase 3), which stops it refreshing (confirmed on dev). For a compromised account, `AdminUserGlobalSignOut` ends every sign-in | none |
 | 6. **Unusual use** | Each lease taken and device registered writes a `SIGNAL#` (the installation, a hash of the source network, the country); rules over the last day (distinct devices, networks, countries) set `reviewRequired` (the next device must enter an emailed code) or `DISABLED` for review, with an alarm to the captain. The country comes from CloudFront's viewer headers, so CloudFront goes in front of the API (also the way to AWS WAF if ever needed). Cognito's threat protection (the Plus plan's adaptive authentication: risky sign-ins asked for more, or blocked) adds sign-in risk on top | CloudFront within its free tier; Plus is $0.02 a monthly user with no free tier, about $2 a month at 100 (optional) |
 | 7. **A profile limit a plan** (Starter 1 person, Pro 2) | The app derives a fingerprint of the profile's identity (normalized name, date of birth and SSN) with scrypt and a random salt of the account's, so the same person in two accounts can't be linked, and sends only that; the backend keys it again with a secret of its own (HMAC with a key in Secrets Manager) before storing it as `PROFILE#<key>`, so even the table and the salt together don't let anyone recover or test an identity. Counted against the plan as devices are (access pattern 9). A changed app can send a made-up fingerprint: this holds back sharing by ordinary customers, not a determined one | a secret, $0.40 a month an environment |
 

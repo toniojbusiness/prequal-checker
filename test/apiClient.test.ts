@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { after, before, beforeEach, test } from "node:test";
+import { after, afterEach, beforeEach, test } from "node:test";
 import { ApiClient, ApiError } from "../src/main/api/apiClient";
 import { AuthService } from "../src/main/api/authService";
 import { Backend } from "../src/main/api/backend";
@@ -29,27 +29,31 @@ const json = (status: number, value: unknown, headers: Record<string, string> = 
 /** Never answers: the request runs into its time limit. */
 const silent: Handler = () => undefined;
 
-before(async () => {
+// A server of each test's own: a request a test's client gave up on (a timeout) that reaches it
+// late, on a busy computer, never lands in the next test's count.
+beforeEach(async () => {
+  answers = [];
+  seen = [];
   server = createServer((req, res) => {
-    let body = "";
-    req.on("data", (chunk: Buffer) => (body += chunk.toString()));
-    req.on("end", () => {
-      seen.push({ method: req.method ?? "", url: req.url ?? "", headers: req.headers, body });
-      const answer = answers[Math.min(seen.length - 1, answers.length - 1)] ?? json(500, { error: "no_answer" });
-      answer(req, res, body);
-    });
+    const request = { method: req.method ?? "", url: req.url ?? "", headers: req.headers, body: "" };
+    seen.push(request);
+    const answer = answers[Math.min(seen.length - 1, answers.length - 1)] ?? json(500, { error: "no_answer" });
+    req.on("data", (chunk: Buffer) => (request.body += chunk.toString()));
+    req.on("end", () => answer(req, res, request.body));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
-after(() => {
+afterEach(async () => {
   server.closeAllConnections();
-  server.close();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
 });
-beforeEach(() => {
-  answers = [];
-  seen = [];
-});
+
+/** A fetch that counts the requests the client made, as the server may not have read one it gave up on. */
+function counting(): { fetch: typeof fetch; calls: () => number } {
+  let calls = 0;
+  return { fetch: ((input, init) => (calls++, fetch(input, init))) as typeof fetch, calls: () => calls };
+}
 
 const client = (options: Partial<ConstructorParameters<typeof ApiClient>[0]> = {}) => new ApiClient({ baseUrl: base, retryDelayMs: 1, ...options });
 
@@ -100,9 +104,10 @@ test("a GET is tried again after a timeout or a passing error, and answers once 
 
   seen = [];
   answers = [silent];
-  const err = await failure(client({ timeoutMs: 100 }).get("/health", { retries: 1 }));
+  const attempts = counting();
+  const err = await failure(client({ timeoutMs: 100, fetch: attempts.fetch }).get("/health", { retries: 1 }));
   assert.equal(err.kind, "timeout");
-  assert.equal(seen.length, 2);
+  assert.equal(attempts.calls(), 2);
 });
 
 test("a GET is tried at most `retries` times more, and a lasting error is the last one", async () => {
@@ -194,11 +199,27 @@ test("a path must start with a single slash, so no request can be sent to anothe
 
 const configured = (port = base): BackendConfig => ({ state: "configured", environment: "dev", apiUrl: port, region: "us-east-1", userPoolId: "us-east-1_Example1", userPoolClientId: "abcdefghijklmnopqrstuvwxyz" });
 
-/** A Backend whose installation id goes to a temp folder. */
+/** Stands in for the OS key: what it "encrypts" is only marked as such. */
+const vault = { encrypt: (text: string) => Buffer.from(`sealed:${text}`), decrypt: (data: Buffer) => data.toString().replace(/^sealed:/, "") };
+
+/** A Backend whose installation id and sign-in go to a temp folder. */
 function backendWith(config: BackendConfig, fetch?: typeof globalThis.fetch): Backend {
   const userData = mkdtempSync(path.join(tmpdir(), "pq-backend-"));
   after(() => rmSync(userData, { recursive: true, force: true }));
-  return new Backend({ userData, appVersion: "1.0.0", config, ...(fetch ? { fetch } : {}) });
+  return new Backend({ userData, vault, appVersion: "1.0.0", config, ...(fetch ? { fetch } : {}) });
+}
+
+/** An AuthService that says someone is signed in, with "token" for an access token. */
+class SignedIn extends AuthService {
+  constructor() {
+    super({ config: configured(), file: path.join(tmpdir(), "pq-unused-auth.json"), vault });
+  }
+  override signedIn(): boolean {
+    return true;
+  }
+  override async accessToken(): Promise<string | null> {
+    return "token";
+  }
 }
 
 test("with no backend configured, its status says so and nothing is sent anywhere", async () => {
@@ -231,14 +252,6 @@ test("the subscription is unknown while no one is signed in, and asks for nothin
 });
 
 test("signed in, the subscription is GET /me's account state, or unknown where it gives none", async () => {
-  class SignedIn extends AuthService {
-    override signedIn(): boolean {
-      return true;
-    }
-    override async accessToken(): Promise<string | null> {
-      return "token";
-    }
-  }
   const auth = new SignedIn();
   const subscription = new SubscriptionService(client({ token: () => auth.accessToken() }), auth);
   answers = [json(200, { userId: "u", account: { status: "PAST_DUE", plan: "starter" } })];
@@ -252,14 +265,6 @@ test("signed in, the subscription is GET /me's account state, or unknown where i
 });
 
 test("each service calls its route of docs/api-contract.md, signed in with the installation's id", async () => {
-  class SignedIn extends AuthService {
-    override signedIn(): boolean {
-      return true;
-    }
-    override async accessToken(): Promise<string | null> {
-      return "token";
-    }
-  }
   const backend = backendWith(configured());
   Object.defineProperty(backend, "auth", { value: new SignedIn() });
   const id = backend.device.installationId();

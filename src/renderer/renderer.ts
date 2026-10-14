@@ -1,5 +1,6 @@
 import { type Category, CATEGORIES, CATEGORY_ORDER } from "../shared/categories";
 import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { initAccount } from "./account";
 import { initGmail } from "./gmail";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
@@ -2096,6 +2097,7 @@ async function init(): Promise<void> {
   new ResizeObserver(() => {
     if (panel.open) api.setPanelTop($("panel-head").offsetHeight);
   }).observe($("panel-head"));
+  initAccount(api, h, $("account-card"), cleanIpcError);
   const gmail = initGmail(api, h, $("gmail-card"), cleanIpcError);
   healthCard = initHealth(api, h, $("health-card"), {
     cleanError: cleanIpcError,

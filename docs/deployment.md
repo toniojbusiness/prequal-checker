@@ -51,7 +51,7 @@ Once, in the AWS console of account 976033325938, signed in as an administrator:
 2. **Users > Add user**: yourself, with your email. Accept the invitation email and set up MFA.
 3. **Permission sets > Create permission set**: the predefined **AdministratorAccess** (CDK
    deploys create IAM roles). A narrower set can replace it once deploys run from GitHub Actions
-   (section 11).
+   (section 12).
 4. **AWS accounts**: select 976033325938, **Assign users or groups**, choose yourself and the
    permission set.
 5. Note the **AWS access portal URL** on the Identity Center dashboard.
@@ -135,14 +135,21 @@ curl https://<ApiUrl>/health
 # {"status":"ok","environment":"dev","version":"0.1.0"}
 curl -i https://<ApiUrl>/me
 # HTTP/2 401 ... {"message":"Unauthorized"}: the authorizer turns away a request without a token
+curl -i -X POST https://<ApiUrl>/terms
+# HTTP/2 401, the same
 ```
 
-The functions' logs are in CloudWatch, `/aws/lambda/prequal-checker-<env>-health` and `-me`;
+Signing in is checked from the app (`npm start`): **Create account** on the Account card, the
+emailed code, then **Sign in**. In dev an administrator can confirm a test account without its
+code (`aws cognito-idp admin-confirm-sign-up --user-pool-id <UserPoolId> --username <email>`), and
+delete it after (`admin-delete-user`).
+
+The functions' logs are in CloudWatch, `/aws/lambda/prequal-checker-<env>-health`, `-me` and `-terms`;
 the API's access logs in `/aws/apigateway/prequal-checker-<env>`. A Logs Insights query for the
 last day's server errors:
 
 ```
-fields @timestamp, route, status, integrationError
+fields @timestamp, route, status, integrationStatus, userId
 | filter status like /^5/
 | sort @timestamp desc
 ```
@@ -208,7 +215,24 @@ aws secretsmanager put-secret-value --profile prequal-main --secret-id <PaymentW
 rm ~/whsec.txt
 ```
 
-## 10. Rolling back
+## 10. Email from your own domain (before launch)
+
+The user pool's emails (sign-up codes, password resets) come from Cognito's own sender, which needs
+no setup but sends at most 50 a day, from `no-reply@verificationemail.com`. Before launch, prod
+sends them through Amazon SES from the business's own domain:
+
+1. In the SES console (us-east-1): **Identities > Create identity > Domain**, the sending domain,
+   with Easy DKIM; add the DNS records it shows, and a custom MAIL FROM domain. Wait for
+   "Verified".
+2. **Account dashboard > Request production access**, so SES sends to any address, not just
+   verified ones.
+3. In `infra/lib/environments.ts`, set prod's `email` to
+   `{ sender: "ses", from: "no-reply@<domain>", fromName: "OneProfile", verifiedDomain: "<domain>", sesRegion: "us-east-1" }`,
+   and deploy prod (section 5). The user pool is updated in place, not replaced: read the diff.
+
+SES costs about $0.10 a 1,000 emails. Staging can do the same with its own address, or keep Cognito's.
+
+## 11. Rolling back
 
 - **A failed deploy** rolls itself back: CloudFormation returns every resource to what it was.
 - **A deployed change that turns out wrong**: revert the commit and deploy again (or check out the
@@ -237,7 +261,7 @@ rm ~/whsec.txt
   A stack re-created after that finds the table's name taken: `cdk import` the retained table
   rather than deleting it.
 
-## 11. Deploying from GitHub Actions (recommended next)
+## 12. Deploying from GitHub Actions (recommended next)
 
 So that production never needs a laptop, deploys can run in GitHub Actions with OpenID Connect:
 GitHub proves the workflow's identity to AWS, which hands it short-lived credentials. No AWS key
@@ -452,6 +476,18 @@ A later dev deploy that day deleted the downloads bucket and distribution and ma
 dev's `downloadsUrl` is now `https://ds8hgu56nq2pu.cloudfront.net` (`npm run app-config -- dev`
 from the stack's outputs). It holds no release yet; the draft terms and privacy pages, version
 2026-10, were published to it (`PQ_ENV=dev npm run legal`, section 13).
+
+**dev, signing in (Phase 3)**, on 2026-10-14 (UTC), with `npm run diff -- -c env=dev` read first:
+nothing replaced. The user pool and app client were updated in place (self sign-up, device
+tracking, the emails' wording, 10 minutes for a sign-in's steps), `GET /me` given the table, and
+`POST /terms` added with its function. The app signed up, confirmed, signed in (SRP, then as its
+remembered device), refreshed, accepted the terms and signed out against it. Its first deploy came
+from a branch begun before Phase 7's, so it took the downloads bucket and distribution out of the
+stack (the later deploy above): CloudFront's distribution was deleted, and the bucket, which held
+the test releases, was left in the account outside the stack
+(`prequalchecker-dev-downloadsbucket-vczv84xmteyx`; delete it once nothing needs them). Its deploy
+after rebasing onto Phase 7 made them anew; `GET /me` links the terms' documents under the new
+`downloadsUrl`.
 
 Staging and prod are not deployed yet. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

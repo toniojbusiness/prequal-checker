@@ -47,7 +47,9 @@ export class Api extends Construct {
             userAgent: "$context.identity.userAgent",
             userId: "$context.authorizer.claims.sub",
             authorizerError: "$context.authorizer.error",
-            integrationError: "$context.integrationErrorMessage",
+            // Lambda's status for the call; why a function failed is in its own log. Not
+            // $context.integrationErrorMessage: API Gateway writes it unescaped, its quotes breaking the line's JSON.
+            integrationStatus: "$context.integration.status",
           }),
         ),
       },

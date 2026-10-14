@@ -3,7 +3,7 @@
 // send what main would (a run's status) and see what the sidebar asked for (the sites it ran).
 import { contextBridge } from "electron";
 import { fixtureSites } from "../src/main/fixtureSites";
-import type { Api, ProfileView } from "../src/shared/types";
+import type { Api, AuthView, ProfileView } from "../src/shared/types";
 
 const count = Number(process.argv.find((a) => a.startsWith("--fixture-sites="))?.split("=")[1] ?? 1500);
 const { sites, records, other } = fixtureSites(count);
@@ -34,6 +34,10 @@ const profile = {
 
 const profiles = { active: "a", profiles: [{ id: "a", name: "Sam Sample" }, { id: "b", name: "Sam Sample Jr" }] };
 const none = () => {};
+const noAccount: AuthView = { available: false, email: null, step: null, terms: null, lastEmail: null, notice: null };
+const noBackend = async (): Promise<AuthView> => {
+  throw new Error("This build of the app has no account service to sign in to.");
+};
 
 const api: Api = {
   getProfiles: async () => profiles,
@@ -101,6 +105,21 @@ const api: Api = {
     return true;
   },
   downloadUpdate: () => updateActions.push("download"),
+  // No backend, so no account: the Account card stays hidden.
+  getAuth: async () => noAccount,
+  signUp: noBackend,
+  confirmSignUp: noBackend,
+  resendCode: noBackend,
+  signIn: noBackend,
+  setNewPassword: noBackend,
+  submitMfaCode: noBackend,
+  forgotPassword: noBackend,
+  resetPassword: noBackend,
+  acceptTerms: noBackend,
+  signOut: async () => noAccount,
+  cancelAuth: async () => noAccount,
+  openAccountDocument: none,
+  onAuth: on("auth"),
 };
 
 contextBridge.exposeInMainWorld("api", api);

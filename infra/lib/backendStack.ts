@@ -37,10 +37,11 @@ export class BackendStack extends Stack {
     const auth = new Auth(this, "Auth", feature);
     const api = new Api(this, "Api", { ...feature, auth, ...(alarmEmail ? { alarmEmail } : {}) });
     const features = { ...feature, api, data };
-    new Account(this, "Account", features);
+    // Made before the account, which links the terms' documents published on it.
+    const distribution = new Distribution(this, "Distribution", feature);
+    new Account(this, "Account", { ...features, downloadsUrl: distribution.url });
     new Devices(this, "Devices", features);
     new Sites(this, "Sites", features);
-    const distribution = new Distribution(this, "Distribution", feature);
     const payments = new Payments(this, "Payments", features);
 
     // What the app's config (config/backend.json, made by infra/scripts/appConfig.ts) and an operator need: none of it secret.
