@@ -17,7 +17,9 @@ export default {
   category: "services",
   async fill(ctx) {
     const form = "#sb-signup-form";
-    await ctx.cdp.click('a.sign-in-button[data-form="signup"]', 30_000);
+    // The header's "Sign Up" shows only in a wide window; its click handler opens the dialog either way.
+    await ctx.cdp.waitUntil(`document.querySelector('a[data-form="signup"]')`, 30_000, "the Sign Up link");
+    await ctx.cdp.evaluate(`document.querySelector('a.sign-in-button[data-form="signup"]')?.click()`);
     await ctx.cdp.waitFor(`${form} #sb-form-sign-password`, 15_000);
     await ctx.cdp.evaluate(`document.querySelector("${form} .signup-btn")?.setAttribute("role", "button")`);
     // One page, so there is never a button to advance with.
