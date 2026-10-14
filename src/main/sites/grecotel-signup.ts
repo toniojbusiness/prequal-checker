@@ -1,4 +1,5 @@
 import { withPasswordRule } from "../adapters/kit/password";
+import { clickIfShown } from "../adapters/kit/popups";
 import { check, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
@@ -11,9 +12,10 @@ const QUESTIONS: SiteQuestion[] = [{ id: "termsAgreement", ask: [/\bby subscribi
 
 /**
  * Grecotel (hotels and resorts in Greece) and its free Privilege Club, on its own WordPress site:
- * the header's "PRIVILEGE CLUB" dialog shows the log-in form, and its "JOIN NOW" swaps in the
- * join form: the email, first and last name and the password twice, with the club's terms box,
+ * the header's "PRIVILEGE CLUB" slides in a dialog on its log-in form, and its "JOIN NOW" swaps
+ * in the join form (both drawn off screen until then): the email, first and last name and the password twice, with the club's terms box,
  * ticked (by script: a styled stand-in covers it); its "JOIN NOW" creates the membership. The log-in form is never filled.
+ * Cookiebot's banner is answered "Reject non-essential".
  */
 export default {
   kind: "signup",
@@ -24,14 +26,14 @@ export default {
   category: "travel",
   async fill(ctx) {
     const form = "form#registrationForm";
+    // Cookiebot's banner covers the page; "Reject non-essential".
+    await clickIfShown(ctx.cdp, "#CybotCookiebotDialogBodyButtonDecline", 10_000);
     await ctx.cdp.waitUntil(`document.querySelector("${form}")`, 30_000, "the join form");
-    // The dialog's "JOIN NOW" is a span whose click handler opens the join form, shown or not.
-    await ctx.cdp.evaluate(`[...document.querySelectorAll("span.register")].find((s) => /^join now$/i.test(s.textContent.trim()))?.click()`);
-    if (!(await ctx.cdp.exists(`${form} #confirm_password`))) {
-      await ctx.cdp.evaluate(`[...document.querySelectorAll("a, button, span")].find((e) => /^privilege club$/i.test(e.textContent.trim()) && e.getClientRects().length)?.click()`);
-      await ctx.cdp.sleep(1000);
-      await ctx.cdp.evaluate(`[...document.querySelectorAll("span.register")].find((s) => /^join now$/i.test(s.textContent.trim()))?.click()`);
-    }
+    // The header's "PRIVILEGE CLUB" opens the dialog on its log-in form.
+    await ctx.cdp.evaluate(`([...document.querySelectorAll("a, button")].find((e) => /privilege club/i.test(e.textContent) && e.getClientRects().length)?.click(), true)`);
+    await ctx.cdp.sleep(1500);
+    // Its "JOIN NOW" is a span whose click handler swaps in the join form.
+    await ctx.cdp.evaluate(`([...document.querySelectorAll("span.register")].find((s) => /^join now$/i.test(s.textContent.trim()) && s.getClientRects().length)?.click(), true)`);
     await ctx.cdp.waitFor(`${form} #confirm_password`, 15_000);
     // The terms box sits under its styled stand-in, where no click reaches it, so it is ticked by script.
     await ctx.cdp.evaluate(`(() => { const box = document.querySelector("${form} #registerTerms"); if (box && !box.checked) box.click(); return true; })()`);
@@ -46,7 +48,13 @@ export default {
       questions: QUESTIONS,
       // The dialog scrolls inside itself, and its "JOIN NOW" starts below its fold.
       beforePage: async ({ cdp }) => {
-        await cdp.evaluate(`(document.querySelector("${form} button.remote__register")?.scrollIntoView({ block: "center" }), true)`);
+        await cdp.evaluate(`(() => {
+          const buttons = [...document.querySelectorAll("${form} button.remote__register")];
+          // A copy for the other layout, never shown, is set aside so only the shown one is clicked.
+          for (const b of buttons) if (!b.getClientRects().length) b.removeAttribute("type"), b.setAttribute("hidden", "");
+          buttons.find((b) => b.getClientRects().length)?.scrollIntoView({ block: "center" });
+          return true;
+        })()`);
       },
     });
   },
