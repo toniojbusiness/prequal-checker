@@ -686,8 +686,12 @@ export type AuthStep =
  * `state` is "unknown" while no one is signed in or the backend didn't say.
  */
 export interface PlanView {
-  state: "TRIAL" | "ACTIVE" | "PAST_DUE" | "CANCELLED" | "EXPIRED" | "DISABLED" | "unknown";
+  state: "TRIAL" | "ACTIVE" | "PAST_DUE" | "CANCELLED" | "EXPIRED" | "DISABLED" | "OWNER" | "TESTER" | "unknown";
   plan: "starter" | "pro" | null;
+  /** The owner's account (unrestricted, never billed), a tester's while its grant runs, or neither: the backend's to say, from the token's group and the account's items. */
+  role: "owner" | "tester" | null;
+  /** A tester's grant's end, running or over; null with none (until cancelled) or no grant. */
+  testerEndsAt: string | null;
   /** Whether the backend lets the account use the app. */
   allowed: boolean;
   /** Why (docs/api-contract.md, GET /me's `account.access.reason`). */
@@ -735,8 +739,8 @@ export interface DevicesView {
   sentTo: string | null;
   /** The account's computers in use or waiting on a code, this one marked; empty until listed. */
   devices: DeviceRow[];
-  /** What the plan allows: its computers, and its removals in 30 days, with those left and when the next frees up. */
-  limits: { maxDevices: number; used: number; swapsPer30Days: number; swapsLeft: number; nextSwapAt: string | null } | null;
+  /** What the plan allows: its computers, and its removals in 30 days, with those left and when the next frees up; null for no limit (the owner's). */
+  limits: { maxDevices: number | null; used: number; swapsPer30Days: number | null; swapsLeft: number | null; nextSwapAt: string | null } | null;
   /** Why the state isn't known, in words (offline), or null. */
   problem: string | null;
   /** What the user should know that their request didn't answer: a new code on its way, a computer removed. */
@@ -766,9 +770,35 @@ export interface ProfileClaimView {
   profile: string;
   /** Whether it is on the plan: claimed now or before. False: the plan's people are all others. */
   included: boolean;
-  /** The plan's people claimed, and how many it allows. */
+  /** The plan's people claimed, and how many it allows (null: no limit, the owner's). */
   used: number;
-  max: number;
+  max: number | null;
+}
+
+/**
+ * The owner's testers (src/main/api/testerService.ts), for the owner's Testers card: shown only
+ * when the backend says the account is the owner's, and every action decided by it.
+ */
+export interface TestersView {
+  /** "unknown": not asked yet, or not the owner's; "ready": listed; "offline": the backend didn't answer (`problem` says so). */
+  state: "unknown" | "ready" | "offline";
+  testers: TesterRow[];
+  problem: string | null;
+  /** What the owner should know that their request didn't answer: an invite sent, a tester cancelled. */
+  notice: string | null;
+}
+
+/** One of the owner's testers, as the card lists it. */
+export interface TesterRow {
+  userId: string;
+  /** "" for an account no longer in the user pool. */
+  email: string;
+  state: "ACTIVE" | "ENDED" | "CANCELLED";
+  /** Whether they signed in, or still wait on the invite. */
+  signedIn: boolean;
+  grantedAt: string;
+  endsAt: string | null;
+  cancelledAt: string | null;
 }
 
 /** The documents the sign-up's checkbox agrees to, opened in the browser (config/terms.json). */
@@ -931,4 +961,12 @@ export interface Api {
   onDevices(callback: (view: DevicesView) => void): void;
   /** Told whether the profile a run was started for is on the plan. */
   onProfileClaim(callback: (view: ProfileClaimView) => void): void;
+  /** The owner's testers, asked of the backend now: refused there for any account but the owner's. */
+  getTesters(): Promise<TestersView>;
+  /** Invites a tester by email (Cognito emails a temporary password), with free Pro until `endsAt` (an ISO time), or until cancelled with null. */
+  inviteTester(email: string, endsAt: string | null): Promise<TestersView>;
+  /** Cancels a tester: their access ends at their next request. */
+  cancelTester(userId: string): Promise<TestersView>;
+  /** Told of the testers as they change outside a request (signed out, they are forgotten). */
+  onTesters(callback: (view: TestersView) => void): void;
 }

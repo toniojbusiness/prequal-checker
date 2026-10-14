@@ -32,6 +32,7 @@ export function removeHandler(accounts: () => Accounts, options: DeviceRouteOpti
           if (device.status === "REMOVED") return json(200, { device: deviceView(device), swapsLeft: swapsLeft(current.account, allowed, at).left });
           const used = recentSwaps(current.account, at);
           if (device.status === "ACTIVE") {
+            // With no limit (the owner's), left is null: any removal is allowed.
             const { left, nextSwapAt } = swapsLeft(current.account, allowed, at);
             if (left === 0) {
               log.info("swap limit reached", { swapsPer30Days: allowed });
@@ -43,8 +44,9 @@ export function removeHandler(accounts: () => Accounts, options: DeviceRouteOpti
           const from = device.status === "ACTIVE" ? "ACTIVE" : "PENDING";
           if ((await table.removeDevice(caller.userId, { version: Number(current.account?.version ?? 0), installationId: target, from, at: stamp, recentSwaps: swaps })) === "conflict") return "conflict";
           if (device.cognitoDeviceKey) await forget(users, caller.username, device.cognitoDeviceKey, log);
-          log.info("device removed", { was: from, swapsLeft: Math.max(0, allowed - swaps.length) });
-          return json(200, { device: deviceView({ ...device, status: "REMOVED", removedAt: stamp }), swapsLeft: Math.max(0, allowed - swaps.length) });
+          const left = allowed === null ? null : Math.max(0, allowed - swaps.length);
+          log.info("device removed", { was: from, swapsLeft: left });
+          return json(200, { device: deviceView({ ...device, status: "REMOVED", removedAt: stamp }), swapsLeft: left });
         });
       },
       { device: "any", now },

@@ -1,4 +1,4 @@
-import { type AccountItem, type AccountRecord, type Accounts, type CodeItem, sortInto } from "../src/lib/accounts.ts";
+import { type AccountItem, type AccountRecord, type Accounts, type AuditEntry, type CodeItem, sortInto, type TesterGrant, type TesterItem } from "../src/lib/accounts.ts";
 import { PLAN_DEFAULTS } from "../src/lib/plans.ts";
 
 /**
@@ -19,13 +19,15 @@ export function memoryAccounts() {
   /** Hooks a test sets to make a write lose a race: run before the write's conditions are checked. */
   const before: { write?: (name: string) => void } = {};
   const writing = (name: string) => before.write?.(name);
+  /** The AUDIT items, in the order written. */
+  const audits: AuditEntry[] = [];
 
   const accounts: Accounts = {
     async account(userId) {
       return account(userId) ?? null;
     },
     async record(userId) {
-      const record: AccountRecord = { account: null, trial: null, subscription: null, entitlements: null, devices: [], codes: [], profiles: [] };
+      const record: AccountRecord = { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], codes: [], profiles: [] };
       for (const { SK, ...item } of partition(user(userId))) sortInto(record, SK, item);
       return structuredClone(record);
     },
@@ -55,7 +57,7 @@ export function memoryAccounts() {
       const existing = device(userId, installationId);
       if (was === null ? existing : existing?.status !== "REMOVED") return "conflict";
       const found = account(userId);
-      if (!pinned(userId, version) || Number(found?.activeDevices ?? 0) >= maxDevices) return "conflict";
+      if (!pinned(userId, version) || (maxDevices !== null && Number(found?.activeDevices ?? 0) >= maxDevices)) return "conflict";
       items.set(key(user(userId), `DEVICE#${installationId}`), { GSI1PK: `INSTALLATION#${installationId}`, GSI1SK: user(userId), installationId, ...attributes });
       items.set(key(user(userId), `VERIFY#${installationId}`), { ...next });
       put(user(userId), "ACCOUNT", { activeDevices: Number(found?.activeDevices ?? 0) + 1, recentCodes, version: version + 1 });
@@ -105,7 +107,7 @@ export function memoryAccounts() {
       writing("claimProfile");
       if (items.has(key(user(userId), `PROFILE#${claimed}`))) return "exists";
       const found = account(userId);
-      if (!found || Number(found.activeProfiles ?? 0) >= maxProfiles) return "limit";
+      if (!found || (maxProfiles !== null && Number(found.activeProfiles ?? 0) >= maxProfiles)) return "limit";
       items.set(key(user(userId), `PROFILE#${claimed}`), { claimedAt: at, ...(installationId ? { installationId } : {}) });
       put(user(userId), "ACCOUNT", { activeProfiles: Number(found.activeProfiles ?? 0) + 1 });
       return "claimed";
@@ -116,6 +118,30 @@ export function memoryAccounts() {
       if (!found.profileSalt) put(user(userId), "ACCOUNT", { profileSalt: salt });
       return account(userId)?.profileSalt ?? salt;
     },
+    async grantTester(userId, grant, audit) {
+      writing("grantTester");
+      items.set(key(user(userId), "TESTER"), { GSI1PK: "TESTERS", GSI1SK: user(userId), ...grant });
+      audits.push({ ...audit });
+    },
+    async cancelTester(userId, { at, by }, audit) {
+      writing("cancelTester");
+      const found = items.get(key(user(userId), "TESTER"));
+      if (!found || found.cancelledAt) return "conflict";
+      put(user(userId), "TESTER", { cancelledAt: at, cancelledBy: by });
+      audits.push({ ...audit });
+      return "written";
+    },
+    async testers() {
+      const found: TesterGrant[] = [];
+      for (const [k, item] of items) {
+        const [pk, sk] = k.split("|");
+        if (sk === "TESTER" && item.GSI1PK === "TESTERS") {
+          const { GSI1PK, GSI1SK, ...grant } = item;
+          found.push({ ...(structuredClone(grant) as unknown as TesterItem), userId: String(pk).slice("USER#".length) });
+        }
+      }
+      return found;
+    },
   };
   return {
     accounts,
@@ -125,5 +151,6 @@ export function memoryAccounts() {
     remove: (pk: string, sk: string) => void items.delete(key(pk, sk)),
     keys: () => [...items.keys()],
     before,
+    audits,
   };
 }

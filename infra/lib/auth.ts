@@ -1,5 +1,17 @@
 import { Duration } from "aws-cdk-lib";
-import { AccountRecovery, type CfnUserPool, type CfnUserPoolClient, FeaturePlan, Mfa, UserPool, type UserPoolClient, UserPoolClientIdentityProvider, UserPoolEmail, VerificationEmailStyle } from "aws-cdk-lib/aws-cognito";
+import {
+  AccountRecovery,
+  type CfnUserPool,
+  type CfnUserPoolClient,
+  CfnUserPoolGroup,
+  FeaturePlan,
+  Mfa,
+  UserPool,
+  type UserPoolClient,
+  UserPoolClientIdentityProvider,
+  UserPoolEmail,
+  VerificationEmailStyle,
+} from "aws-cdk-lib/aws-cognito";
 import { Construct } from "constructs";
 import type { FeatureProps } from "./feature.ts";
 
@@ -7,8 +19,11 @@ import type { FeatureProps } from "./feature.ts";
  * Signing in: the Cognito user pool of customers' accounts, and the desktop app's client of it. The
  * app is a public client: it holds no secret, as anything in it can be read. Customers sign up and
  * sign in inside the app, through the user pool's API (docs/aws-architecture.md, "Signing in").
+ * And the owners group: the owner's account, unrestricted and never billed (backend/src/lib/roles.ts).
  */
 export class Auth extends Construct {
+  /** The group of the owner's account (backend/src/lib/roles.ts' OWNER_GROUP): only the admin script, with the operator's own credentials, puts an account in it. */
+  static readonly OWNER_GROUP = "owners";
   readonly userPool: UserPool;
   readonly appClient: UserPoolClient;
 
@@ -57,6 +72,13 @@ export class Auth extends Construct {
       accessTokenValidity: Duration.hours(1),
       idTokenValidity: Duration.hours(1),
       refreshTokenValidity: Duration.days(30),
+    });
+    // The owner's account, named in its access token's cognito:groups. No function may add a user
+    // to it (none is granted a group call), so nothing in the app or the API can grant the role.
+    new CfnUserPoolGroup(this, "OwnersGroup", {
+      userPoolId: this.userPool.userPoolId,
+      groupName: Auth.OWNER_GROUP,
+      description: "The owner's account: unrestricted, never billed. Only the admin script puts an account here.",
     });
     // Their logical ids are fixed, apart from where the construct sits: a changed one would make
     // CloudFormation create a new, empty user pool, and passwords can't be moved to it.

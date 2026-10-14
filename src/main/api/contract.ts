@@ -4,8 +4,8 @@
  * later is optional here, and a service reads only what it knows.
  */
 
-/** An account's state, as the backend works it out (docs/aws-architecture.md, "Account states"). */
-export const ACCOUNT_STATES = ["TRIAL", "ACTIVE", "PAST_DUE", "CANCELLED", "EXPIRED", "DISABLED"] as const;
+/** An account's state, as the backend works it out (docs/aws-architecture.md, "Account states"): OWNER and TESTER are the owner's and a tester's (step 7b). */
+export const ACCOUNT_STATES = ["TRIAL", "ACTIVE", "PAST_DUE", "CANCELLED", "EXPIRED", "DISABLED", "OWNER", "TESTER"] as const;
 export type AccountState = (typeof ACCOUNT_STATES)[number];
 
 export const PLANS = ["starter", "pro"] as const;
@@ -17,6 +17,9 @@ export type Plan = (typeof PLANS)[number];
  * the state alone.
  */
 export type AccessReason =
+  | "owner"
+  | "tester"
+  | "tester_ended"
   | "trial"
   | "subscription_active"
   | "past_due_grace"
@@ -30,12 +33,12 @@ export type AccessReason =
   | "payment_past_due"
   | "subscription_ended";
 
-/** What a plan allows. */
+/** What a plan allows; null for no limit at all, as the owner's account has. */
 export interface Entitlements {
-  maxDevices: number;
-  maxProfiles: number;
-  swapsPer30Days: number;
-  trialHours: number;
+  maxDevices: number | null;
+  maxProfiles: number | null;
+  swapsPer30Days: number | null;
+  trialHours: number | null;
 }
 
 /** An error's body: `{ "error": "device_limit_reached", ... }`. */
@@ -69,6 +72,11 @@ export type ErrorCode =
   | "session_in_use"
   | "session_lost"
   | "profile_limit_reached"
+  | "owner_required"
+  | "tester_not_found"
+  | "tester_end_past"
+  | "tester_email_invalid"
+  | "tester_is_owner"
   | "signature_invalid"
   | "catalog_unavailable"
   | "internal_error";
@@ -95,7 +103,10 @@ export interface Device {
   current?: boolean;
 }
 
-/** GET /me: `userId` (Phase 1), `terms` (3), `account` and `entitlements` (4), `device` and `profiles` (5); `session` comes with step 9. */
+/** How the owner's grant of tester access stands: running, past its end, or cancelled. */
+export type TesterState = "ACTIVE" | "ENDED" | "CANCELLED";
+
+/** GET /me: `userId` (Phase 1), `terms` (3), `account` and `entitlements` (4), `device` and `profiles` (5), `account.role` and `account.tester` (7b); `session` comes with step 9. */
 export interface Me {
   userId: string;
   account?: {
@@ -104,14 +115,18 @@ export interface Me {
     access: { allowed: boolean; reason: AccessReason };
     trial: { plan: Plan | null; startedAt: string; endsAt: string; remainingSeconds: number } | null;
     subscription: { status: string; plan: Plan | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null } | null;
+    /** The owner's account, or a tester's while its grant runs; null for a customer's. */
+    role?: "owner" | "tester" | null;
+    /** The owner's grant of tester access, running or over; null for an account never made one. */
+    tester?: { state: TesterState; grantedAt: string; endsAt: string | null; cancelledAt: string | null } | null;
   };
   terms?: { current: string; accepted: string | null };
   /** What the account's plan allows it; null with no plan. */
   entitlements?: Entitlements | null;
   /** The installation named by X-Installation-Id, for this sign-in: REMOVED means it is signed out. */
-  device?: { status: DeviceStatus | "UNREGISTERED"; swapsLeft: number };
+  device?: { status: DeviceStatus | "UNREGISTERED"; swapsLeft: number | null };
   session?: { state: "HELD" | "HELD_ELSEWHERE" | "NONE"; leaseUntil?: string };
-  profiles?: { used: number; max: number; salt: string };
+  profiles?: { used: number; max: number | null; salt: string };
 }
 
 /** POST /terms. */
@@ -138,16 +153,16 @@ export interface DeviceRegistered {
   codeExpiresAt?: string;
 }
 
-/** GET /devices. */
+/** GET /devices: the limits null for none (the owner's account). */
 export interface DeviceList {
   devices: Device[];
-  limits: { maxDevices: number; used?: number; swapsPer30Days: number; swapsLeft: number; nextSwapAt?: string | null };
+  limits: { maxDevices: number | null; used?: number; swapsPer30Days: number | null; swapsLeft: number | null; nextSwapAt?: string | null };
 }
 
 /** DELETE /devices/{installationId}. */
 export interface DeviceRemoved {
   device: Device;
-  swapsLeft: number;
+  swapsLeft: number | null;
 }
 
 /** POST /sessions/lease: taken (no `sessionId` sent) or renewed. */
@@ -190,8 +205,44 @@ export interface SitesAccess {
   offlineUntil: string;
 }
 
-/** POST /profiles/claim. */
+/** POST /profiles/claim: `max` null for no limit (the owner's account). */
 export interface ProfileClaimed {
   profile: { new: boolean };
-  profiles: { used: number; max: number };
+  profiles: { used: number; max: number | null };
+}
+
+/** A tester, as the owner's routes answer it (GET, POST, DELETE /admin/testers). */
+export interface Tester {
+  userId: string;
+  /** From the user pool; null for an account no longer in it. */
+  email: string | null;
+  state: TesterState;
+  /** Whether it has signed in (chosen its own password), or still waits on its invite. */
+  signedIn: boolean;
+  grantedAt: string;
+  endsAt: string | null;
+  cancelledAt: string | null;
+}
+
+/** POST /admin/testers: the owner's alone. */
+export interface InviteTester {
+  email: string;
+  /** When its access ends; none for until cancelled. */
+  endsAt?: string;
+}
+
+/** POST /admin/testers's answer: `invited` when Cognito emailed a temporary password. */
+export interface TesterGranted {
+  tester: Tester;
+  invited: boolean;
+}
+
+/** GET /admin/testers. */
+export interface TesterList {
+  testers: Tester[];
+}
+
+/** DELETE /admin/testers/{userId}. */
+export interface TesterCancelled {
+  tester: Tester;
 }

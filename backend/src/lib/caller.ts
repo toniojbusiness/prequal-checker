@@ -2,6 +2,7 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import { json, type Response } from "./http.ts";
+import { groupsIn, OWNER_GROUP } from "./roles.ts";
 
 /** Who called a protected route, from the token API Gateway's authorizer checked, and from where. */
 export interface Caller {
@@ -21,6 +22,11 @@ export interface Caller {
   deviceKey: string | null;
   /** The user's name in the user pool (its id, as email is an alias), which Cognito's admin calls take. */
   username: string;
+  /**
+   * Whether the account is the owner's (roles.ts): its access token names OWNER_GROUP in
+   * `cognito:groups`, which only the administrator's script can put it in. Never anything the app sends.
+   */
+  owner: boolean;
 }
 
 /** A machine key as the app makes them: an HMAC-SHA256, base64url (computers.ts). */
@@ -49,6 +55,7 @@ export function callerOf(event: APIGatewayProxyEventV2WithJWTAuthorizer): Caller
     machineKey: machineKey && MACHINE_KEY.test(machineKey) ? machineKey : null,
     deviceKey: typeof claims.device_key === "string" && DEVICE_KEY.test(claims.device_key) ? claims.device_key : null,
     username: typeof claims.username === "string" && claims.username ? claims.username : claims.sub,
+    owner: groupsIn(claims["cognito:groups"]).includes(OWNER_GROUP),
   };
 }
 

@@ -59,4 +59,9 @@ export class Data extends Construct {
   grant(grantee: IGrantable, ...actions: `dynamodb:${string}`[]): void {
     grantee.grantPrincipal.addToPrincipalPolicy(new PolicyStatement({ actions, resources: [this.table.tableArn] }));
   }
+
+  /** Lets `grantee` query the table's GSI1 (an item looked up by something other than its owner), and nothing else of it. */
+  grantIndexQuery(grantee: IGrantable): void {
+    grantee.grantPrincipal.addToPrincipalPolicy(new PolicyStatement({ actions: ["dynamodb:Query"], resources: [`${this.table.tableArn}/index/GSI1`] }));
+  }
 }

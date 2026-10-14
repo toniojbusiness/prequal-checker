@@ -5,7 +5,7 @@ import type { Caller } from "../lib/caller.ts";
 import { deviceDeps, type DeviceRouteOptions, forget, settled } from "../lib/deviceRoutes.ts";
 import { CODE_ATTEMPTS, codeItem, codeMatches, codeState, deviceDetails, deviceOf, deviceView, maskedEmail, newCode, nextCodeAt, recentCodes, removed, standingOf } from "../lib/devices.ts";
 import { json, jsonBody, type Response, route, timestamp } from "../lib/http.ts";
-import type { Entitlements } from "../lib/plans.ts";
+import type { Limits } from "../lib/plans.ts";
 
 /**
  * POST /devices/register (docs/api-contract.md), behind the account checks: makes the asking
@@ -73,7 +73,7 @@ export function registerHandler(accounts: () => Accounts, options: DeviceRouteOp
     // Waiting on a code that is still open: it stands, unless another is asked for.
     if (device && standing === "PENDING" && kept && !resend && codeState(kept, at) === "open") return pending(installationId, kept.sentTo, kept.expiresAt);
 
-    if (standing === "UNREGISTERED" && (record.account?.activeDevices ?? 0) >= limits.maxDevices) {
+    if (standing === "UNREGISTERED" && limits.maxDevices !== null && (record.account?.activeDevices ?? 0) >= limits.maxDevices) {
       log.info("device limit reached", { maxDevices: limits.maxDevices });
       return json(409, { error: "device_limit_reached", maxDevices: limits.maxDevices });
     }
@@ -115,7 +115,7 @@ interface Ask {
   details: NonNullable<ReturnType<typeof deviceDetails>>;
   code: string | undefined;
   resend: boolean;
-  limits: Entitlements;
+  limits: Limits;
 }
 
 /** 202: the device waits on the code emailed to `sentTo`, open until `expiresAt` (seconds since 1970). */
