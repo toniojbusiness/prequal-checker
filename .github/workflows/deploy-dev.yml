@@ -2,7 +2,7 @@
 name: Deploy dev
 on:
   push:
-    branches: [master, fm/op12-launch]
+    branches: [master]
   workflow_dispatch:
 permissions:
   id-token: write

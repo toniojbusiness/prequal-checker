@@ -1047,7 +1047,12 @@ one published.
 
 Test release 1.0.0 was published to dev's downloads (`PQ_ENV=dev npm run release`, from a Mac):
 `https://ds8hgu56nq2pu.cloudfront.net/releases/OneProfile-latest-win-x64.exe` and
-`-mac-universal.dmg` answer, with their feeds. The old dev downloads bucket left outside the stack
+`-mac-universal.dmg` answer, with their feeds. Then the release workflow published test release
+1.0.1 to dev from the branch (a temporary trigger, since removed, with `--version 1.0.1`): a Mac
+runner built both platforms, refused nothing, and uploaded them with dev's deployer role (its
+`releases/` grant deployed by GitHub Actions first); both feeds name 1.0.1. Dev's next release
+from the workflow needs `package.json`'s version raised past 1.0.1; staging and prod start at
+1.0.0. The old dev downloads bucket left outside the stack
 (`prequalchecker-dev-downloadsbucket-vczv84xmteyx`) was already gone: the account's buckets are the
 bootstrap's and the dev stack's catalog and downloads buckets alone, and its one CloudFront
 distribution is the stack's.
