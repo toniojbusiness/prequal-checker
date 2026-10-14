@@ -610,8 +610,8 @@ npm run admin -- --env dev audit                                  # who changed 
 
 `show` also says the account's role (`owner`, `tester` or none), its groups and its tester grant.
 The owner's role is given only here, never by the app or a route; the owner's own account is made
-in each environment with `owner --invite` (prod's at launch), and its testers from the app's
-Testers card.
+in each environment with `owner --invite` (prod's at launch), and its testers from the Testers
+panel of the app's Admin view.
 
 **The owner's role and deploys.** The role is membership of the user pool's `owners` group, and a
 group deleted is its members gone: dev's deploy of 2026-10-14 19:28 UTC, from a branch that

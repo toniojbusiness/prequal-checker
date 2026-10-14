@@ -1,6 +1,7 @@
 import { type Category, CATEGORIES, CATEGORY_ORDER } from "../shared/categories";
 import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SiteSection, inSection, sectionKind, SITE_SECTIONS, type SitesView, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { initAccount } from "./account";
+import { type AdminView, initAdmin } from "./admin";
 import { initGmail } from "./gmail";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
@@ -712,6 +713,8 @@ function nameParts(name: string): [string, string] {
 
 /** The Health check card, once made (init). */
 let healthCard: HealthCard | null = null;
+/** The owner's Admin view, once made (init). */
+let adminView: AdminView | null = null;
 
 /** A site runs, or a YOLO run or pass goes on. */
 function siteBusy(): boolean {
@@ -913,13 +916,48 @@ function renderLegend(marks: ReturnType<typeof profileMarks>): void {
 }
 
 const EMPTY_CHIP: Record<Chip, string> = {
-  all: "No sites match.",
+  all: "No sites match these filters.",
   "not-run": "Every site here has been run.",
   needs: "No sites here need you.",
   failed: "No sites here failed.",
   done: "No sites here are done yet.",
   skipped: "No sites here are skipped.",
 };
+
+/** Whether any of the list's filters leaves sites out: the search, a chip, the category or the profiles menu. */
+function filtered(): boolean {
+  return !!filterText() || chip !== "all" || categoryFilter !== "all" || accountFilter !== "all";
+}
+
+/** Every filter back to all, the search emptied: the section's whole list. */
+function clearFilters(): void {
+  ($("site-filter") as HTMLInputElement).value = "";
+  chip = "all";
+  categoryFilter = "all";
+  accountFilter = "all";
+  renderSites();
+  $("site-filter").focus();
+}
+
+/**
+ * In the list's place while it has no rows: why (no sites yet, or their catalog not loaded; or
+ * nothing the filters let through, naming a search), and Show all sites where filters left them out.
+ */
+function renderEmpty(shownCount: number): void {
+  const empty = $("sites-empty");
+  empty.hidden = !!shownCount;
+  if (shownCount) return;
+  const text = filterText();
+  const why = !sites.length ? (sitesSource.message ?? "No sites yet.")
+    : text ? `No sites match “${($("site-filter") as HTMLInputElement).value.trim()}”${chip !== "all" || categoryFilter !== "all" || accountFilter !== "all" ? " with these filters" : ""}.`
+    : chip === "all" || !passing("chip").length ? "No sites match these filters." : EMPTY_CHIP[chip];
+  const signature = JSON.stringify([why, sites.length && filtered()]);
+  if (empty.dataset.signature === signature) return;
+  empty.dataset.signature = signature;
+  const clear = h("button", { className: "link", type: "button", textContent: "Show all sites" });
+  clear.addEventListener("click", clearFilters);
+  empty.replaceChildren(h("p", { textContent: why }), ...(sites.length && filtered() ? [clear] : []));
+}
 
 // The list itself: a row per site, under a heading per category, made only while in view
 
@@ -1140,9 +1178,7 @@ function renderSites(): void {
   renderAccountsMenu(passing("accounts"));
   renderChips(passing("chip"));
   const shown = passing();
-  const empty = $("sites-empty");
-  empty.hidden = !!shown.length;
-  empty.textContent = !sites.length ? (sitesSource.message ?? "No sites yet.") : chip === "all" || !passing("chip").length ? "No sites match." : EMPTY_CHIP[chip];
+  renderEmpty(shown.length);
   $("sites-scroll").hidden = !shown.length;
   rowWhy = why;
   siteList.setItems(listItems(shown));
@@ -1153,6 +1189,7 @@ function renderSites(): void {
     renderPanel();
     renderOverview();
     healthCard?.render();
+    adminView?.render();
   });
   switcher?.render();
 }
@@ -1560,7 +1597,8 @@ function renderYolo(): void {
     if (reason || time) children.push(h("p", { className: "yolo-reason" }, ...(time ? [h("time", { textContent: time })] : []), ...(time && reason ? [" · "] : []), reason));
     return h("li", { className: "yolo-site" }, ...children);
   };
-  // Folded by default, as the site list shows each site's outcome too.
+  // Folded by default, as the site list shows each site's outcome too; a run of no sites has none to list.
+  $("yolo-details").hidden = !run.sites.length;
   $("yolo-details-summary").textContent = `All ${run.sites.length} sites`;
   // In queue order: the sites that need you are listed by what for under Needs you. Made only
   // while unfolded: a run of every sign-up has a thousand and more.
@@ -1588,7 +1626,10 @@ function renderPanel(): void {
   const head = $("panel-head");
   const site = sites.find((s) => s.id === panel.siteId);
   head.hidden = !panel.open || !site;
-  $("overview").hidden = !head.hidden;
+  // With no site page in the panel, the stage has the overview, or the owner's Admin view while open.
+  const admin = !!adminView?.isOpen();
+  $("overview").hidden = !head.hidden || admin;
+  $("admin").hidden = !head.hidden || !admin;
   if (!site) return;
   const { state, className, label } = siteState(site.id);
   const live = states.get(site.id);
@@ -1918,10 +1959,8 @@ const MAC = navigator.userAgent.includes("Mac");
 const KEYS = { mod: MAC ? "⌘" : "Ctrl+", enter: "↵" };
 
 function initKeys(): void {
-  $("keys").replaceChildren(
-    ...[[`${KEYS.mod}F`, "find"], ["↑↓", "move"], [KEYS.enter, "run"]].flatMap(([key, what], i) => [...(i ? [" "] : []), h("kbd", { textContent: key! }), ` ${what}`]),
-  );
-  $("keys").title = `${KEYS.mod}F finds a site. Up and down arrows move through the list. Enter runs the selected site. ${KEYS.mod}Enter continues a run waiting on you. Esc closes a confirmation.`;
+  $("keys").textContent = `${KEYS.mod}F`;
+  $("site-filter").title = `${KEYS.mod}F finds a site. Up and down arrows move through the list. Enter runs the selected site. ${KEYS.mod}Enter continues a run waiting on you. Esc closes a confirmation.`;
   const filter = $("site-filter") as HTMLInputElement;
   const find = () => {
     filter.focus();
@@ -1963,6 +2002,8 @@ function initKeys(): void {
 /** The Activity lines shown until "Show all" is clicked (styles.css's .log:not(.all)), and kept at most. */
 const LOG_SHOWN = 8;
 const LOG_KEPT = 500;
+/** What Activity says before anything has happened. */
+const LOG_EMPTY = "Nothing yet. What each run does is listed here as it goes.";
 
 /** Newest first, the last few shown whole: no inner scroller cuts a line in half. */
 function addLog(message: string, failed = false): void {
@@ -1977,7 +2018,7 @@ function addLog(message: string, failed = false): void {
 /** Empties the Activity log: what it said was of another profile's runs. */
 function clearLog(): void {
   $("log").classList.remove("all");
-  $("log").replaceChildren(h("li", { className: "log-empty", textContent: "Nothing yet." }));
+  $("log").replaceChildren(h("li", { className: "log-empty", textContent: LOG_EMPTY }));
   renderLogMore();
 }
 
@@ -2101,7 +2142,7 @@ async function init(): Promise<void> {
   initKeys();
   const theme = $("theme") as HTMLSelectElement;
   theme.addEventListener("change", () => void api.setTheme(theme.value as Theme));
-  $("log").append(h("li", { className: "log-empty", textContent: "Nothing yet." }));
+  $("log").append(h("li", { className: "log-empty", textContent: LOG_EMPTY }));
   $("log-more").addEventListener("click", () => {
     $("log").classList.toggle("all");
     renderLogMore();
@@ -2120,8 +2161,22 @@ async function init(): Promise<void> {
   new ResizeObserver(() => {
     if (panel.open) api.setPanelTop($("panel-head").offsetHeight);
   }).observe($("panel-head"));
-  const testers = initTesters(api, h, $("testers-card"), cleanIpcError);
-  initAccount(api, h, $("account-card"), cleanIpcError, (plan) => testers.show(plan));
+  const testers = initTesters(api, h, $("testers-card"), cleanIpcError, () => adminView?.render());
+  adminView = initAdmin(h, $("admin"), $("admin-open") as HTMLButtonElement, [testers.panel], {
+    // A run's page holds the panel until the run ends; any other the panel hides, as Close does.
+    why: () => {
+      const live = panel.siteId ? states.get(panel.siteId) : undefined;
+      return panel.open && (live === "running" || live === "needs-user") ? "Opens once the run in the site panel ends" : "";
+    },
+    freeStage: () => {
+      if (panel.open) api.closePanel();
+    },
+    changed: () => renderSites(),
+  });
+  initAccount(api, h, $("account-card"), cleanIpcError, (plan) => {
+    testers.show(plan);
+    adminView?.show(plan);
+  });
   initSession(api, h, $("session-screen"), cleanIpcError);
   const gmail = initGmail(api, h, $("gmail-card"), cleanIpcError);
   healthCard = initHealth(api, h, $("health-card"), {

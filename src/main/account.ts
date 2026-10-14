@@ -23,9 +23,9 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
  * The plan as the backend says it after a refused request is pushed too. And the Subscribe, Upgrade,
  * Resubscribe, Fix payment and Manage buttons, which all lead to UpgradeService: Stripe's pages, in
  * the browser. `changed` hears every account view, answered or pushed: a sign-in, a sign-out, the
- * terms accepted. And the owner's testers, for the Testers card the sidebar shows only when the
- * backend says the account is the owner's: the backend refuses them for any other, whatever the
- * sidebar asks.
+ * terms accepted. And the owner's testers, for the Admin view's Testers panel, which the sidebar
+ * offers only when the backend says the account is the owner's: the backend refuses them for any
+ * other, whatever the sidebar asks.
  */
 export function registerAccountIpc(
   fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void,

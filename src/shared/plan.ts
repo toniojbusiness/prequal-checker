@@ -146,7 +146,7 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
 
 /**
  * The last day an access that ends at `endsAt` covers: "Nov 30" for an end at the first moment of
- * Dec 1 (as the Testers card sets them), with the year when it isn't `now`'s.
+ * Dec 1 (as the Admin view's Testers panel sets them), with the year when it isn't `now`'s.
  */
 export function lastDay(endsAt: string, now: number = Date.now(), format: DateFormat = {}): string {
   const at = new Date(Date.parse(endsAt) - 1);

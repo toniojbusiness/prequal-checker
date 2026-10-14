@@ -378,7 +378,7 @@ renderer never calls the API and never sees a token.
 | `sessionService.ts` | The session lease (Phase 5, step 9): taken once this computer is one of the account's (at start and after a sign-in), renewed every `renewEverySeconds` (2 minutes) and kept through a moment offline, given up as the app quits or signs out; another computer's said with which it is, and "Use it here instead" with its emailed code. Any process of the installation takes it the first time a route needs it. |
 | `sitesService.ts` | A customer build's sites: the signed catalog from `GET /sites`, checked against the build's public key, kept encrypted for a day offline ("Phase 6, as built"). |
 | `profileService.ts` | Profile claims against the plan's limit (Phase 6). |
-| `testerService.ts` | The owner's testers: list, invite, cancel (`/admin/testers`), for the Testers card. |
+| `testerService.ts` | The owner's testers: list, invite, cancel (`/admin/testers`), for the Admin view's Testers panel. |
 | `statusService.ts` | Whether the backend answers, for the status line. |
 | `backend.ts` | Puts them together, made the first time something asks. A new service is a file and a line here. |
 
@@ -849,8 +849,8 @@ owner's dev testers. Built as agreed, with the decisions called out.
   running tester's, is the one check Phase 8's checkout refuses them by (`403 billing_exempt`). The
   webhook writes a tester's subscription (one it had as a customer) as Stripe says, as the `TESTER`
   state wins over it while the grant runs, so no payment counts against it.
-- **Testers** (`/admin/testers`, `infra/lib/admin.ts`): the owner enters an email in the app's
-  Testers card, which the app shows only when `GET /me` says the account is the owner's. The backend
+- **Testers** (`/admin/testers`, `infra/lib/admin.ts`): the owner enters an email in the Testers
+  panel of the app's Admin view, which the app offers only when `GET /me` says the account is the owner's. The backend
   makes the account with Cognito's `AdminCreateUser`, its email verified, and Cognito emails the
   invite with a temporary password (the user pool's invitation message); the app's sign-in already
   asks for a new password then. An account already there is made a tester as it is; one invited
