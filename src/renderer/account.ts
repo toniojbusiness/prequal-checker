@@ -27,7 +27,7 @@ type Form = "none" | "sign-in" | "sign-up" | "forgot";
  * account's session and its screen is closed, a line says which, with the link that opens the
  * screen again (session.ts). Passwords and codes go to the main process as they are submitted, and
  * are never kept here. `onPlan` is told each plan the card learns, null
- * signed out: the owner's Testers card shows from it.
+ * signed out: the owner's Admin view (admin.ts) is offered from it.
  */
 /** A status's colour, as the card's pill shows it. */
 const PILL: Record<PlanStatus["tone"], string> = { info: "running", ok: "submitted", warn: "needs-user", danger: "failed" };

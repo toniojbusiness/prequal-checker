@@ -2134,7 +2134,7 @@ async function snapshotUi(dir: string): Promise<void> {
   await inSnapshotPage(`document.getElementById("tab-signup").click()`);
   await shot("6-signups");
   // Gmail's card, its states shown as the main process would push them; nothing is saved.
-  await inSnapshotPage(`document.querySelector(".sidebar").scrollTop = 0; document.querySelector("#gmail-card .gmail-actions button").click()`);
+  await inSnapshotPage(`document.getElementById("gmail-card").scrollIntoView({ block: "start" }); document.querySelector("#gmail-card .gmail-actions button").click()`);
   await shot("7-gmail-setup");
   await inSnapshotPage(`document.querySelector("#gmail-card .guide .gmail-actions .link").click()`);
   const gmail = { clientId: "123456789012-example.apps.googleusercontent.com", connected: false, account: null, connecting: false };
@@ -2261,7 +2261,10 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   ui.send("ledger:update", signup.id, { state: "submitted", done: true, reason: "Sample account created", at: at(5), account: "created", password: "long-special" } satisfies SiteRecord);
   await js(`(() => { document.getElementById("tab-signup").click(); const f = document.getElementById("site-filter"); f.value = ${JSON.stringify(signup.name)}; f.dispatchEvent(new Event("input")); document.getElementById("sites-card").scrollIntoView({ block: "start" }); })()`);
   await both("signup-password");
-  await js(`(() => { const f = document.getElementById("site-filter"); f.value = ""; f.dispatchEvent(new Event("input")); })()`);
+  // A search that matches nothing: the list says so, and Show all sites clears it.
+  await js(`(() => { const f = document.getElementById("site-filter"); f.value = "zzzz"; f.dispatchEvent(new Event("input")); })()`);
+  await both("sites-no-match");
+  await js(`document.querySelector("#sites-empty .link").click()`);
   await snapshotGmailGuide(both);
 }
 
@@ -2275,7 +2278,7 @@ async function snapshotGmailGuide(both: (name: string) => Promise<void>): Promis
   const next = () => js(`document.querySelector("#gmail-card .guide > .gmail-actions .primary").click()`);
   const none = { clientId: "", connected: false, account: null, connecting: false };
   ui.send("gmail:status", none);
-  await js(`document.querySelector(".sidebar").scrollTop = 0`);
+  await js(`document.getElementById("gmail-card").scrollIntoView({ block: "start" })`);
   await both("gmail-card-setup");
   await js(`document.querySelector("#gmail-card .gmail-actions .primary").click()`);
   const steps = ["welcome", "project", "gmail-api", "consent-screen", "test-users", "scopes", "new-client"];
@@ -2409,9 +2412,10 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
 }
 
 /**
- * The owner's account: its plan line, its computers with no limit, and the Testers card, which shows
- * for it alone, in each state as the main process would push it; then a tester's own account. The
- * snapshot is signed out, so the card's own asks answer nothing, and each state is pushed after them.
+ * The owner's account: its plan line, its computers with no limit, and the Admin view, which the
+ * sidebar offers it alone, with its Testers panel in each state as the main process would push it,
+ * at the narrowest window too; then a tester's own account. The snapshot is signed out, so the
+ * panel's own asks answer nothing, and each state is pushed after them.
  */
 async function snapshotOwner(
   both: (name: string) => Promise<void>,
@@ -2440,21 +2444,27 @@ async function snapshotOwner(
     { userId: "7e57e700-0000-4000-8000-000000000003", email: "a-very-long-address-for-the-list@contractors.example.com", state: "ENDED", signedIn: true, grantedAt: new Date(Date.now() - 20 * day).toISOString(), endsAt: new Date(Date.now() - 2 * day).toISOString(), cancelledAt: null },
     { userId: "7e57e700-0000-4000-8000-000000000004", email: "mara@example.com", state: "CANCELLED", signedIn: true, grantedAt: new Date(Date.now() - 30 * day).toISOString(), endsAt: null, cancelledAt: new Date(Date.now() - 9 * day).toISOString() },
   ];
-  await inTesters(`card.querySelector("#testers-manage").click();`);
+  await js(`document.getElementById("admin-open").click()`);
   await settle();
+  testers({ state: "unknown" });
+  await both("admin-testers-loading");
   testers({});
-  await both("testers-empty");
+  await both("admin-testers-empty");
   testers({ testers: rows, notice: "Invited tess.tester@example.com. They'll get an email with a temporary password." });
-  await both("testers-invited");
+  await both("admin-testers-invited");
   testers({ testers: rows });
   await inTesters(`[...card.querySelectorAll(".tester .link")][1].click();`);
-  await both("testers-cancel-confirm");
+  await both("admin-testers-cancel-confirm");
   await inTesters(`[...card.querySelectorAll("button")].find((b) => b.textContent === "Keep").click(); const i = card.querySelector("[name=tester-email]"); i.value = "not an email"; card.querySelector("form button[type=submit]").click();`);
-  await both("testers-invite-error");
-  await inTesters(`card.querySelector("#testers-manage").click();`);
-  await both("testers-folded");
+  await both("admin-testers-invite-error");
+  const bounds = sidebar.getBounds();
+  sidebar.setBounds({ ...bounds, width: sidebar.getMinimumSize()[0]! });
+  await both("admin-testers-narrow");
+  sidebar.setBounds(bounds);
   testers({ state: "offline", testers: [], problem: "Can't reach OneProfile's server. Check your internet connection and try again." });
-  await both("testers-offline");
+  await both("admin-testers-offline");
+  await js(`document.getElementById("admin-close").click()`);
+  await both("admin-closed");
   // A tester's own account: Pro through its last day, then over.
   plan({ state: "TESTER", plan: "pro", role: "tester", reason: "tester", testerEndsAt: new Date(2026, 11, 1).toISOString(), trialEndsAt: null, trialEnd: null });
   devices({ state: "active", devices: [{ ...mac, current: true }], limits: { maxDevices: 2, used: 1, swapsPer30Days: 2, swapsLeft: 2, nextSwapAt: null } });

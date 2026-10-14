@@ -7,9 +7,15 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
+    <!--
+      The sidebar, in the order it is used: the account and the profile, then the sites to run and
+      what their runs need, then setting up Gmail and the weekly health check, then Activity.
+    -->
     <aside class="sidebar">
       <header class="brand">
         <h1>OneProfile</h1>
+        <!-- The owner's Admin view, in the overview's place (admin.ts); offered only when the backend says the account is the owner's. -->
+        <button class="admin-open" id="admin-open" type="button" aria-pressed="false" aria-controls="admin" hidden>Admin</button>
         <select class="theme" id="theme" aria-label="Theme" title="Theme">
           <option value="system">System</option>
           <option value="light">Light</option>
@@ -37,16 +43,6 @@
         <div id="account-body" class="account-body"></div>
       </section>
 
-      <!-- The owner's testers: invite by email, list, cancel (testers.ts). Shown only when the backend says the account is the owner's. -->
-      <section class="card folded" id="testers-card" hidden>
-        <div class="card-head">
-          <h2>Testers</h2>
-          <button class="link" id="testers-manage" type="button" aria-expanded="false" aria-controls="testers-body">Manage</button>
-        </div>
-        <p class="testers-summary" id="testers-summary"></p>
-        <div id="testers-body" class="testers-body" hidden></div>
-      </section>
-
       <section class="card" id="profile-card">
         <div class="card-head">
           <h2 id="profile-title">Profile</h2>
@@ -68,40 +64,9 @@
         <form id="profile-form" class="profile-form" hidden novalidate></form>
       </section>
 
-      <section class="card" id="gmail-card">
-        <div class="card-head">
-          <h2>Gmail codes</h2>
-          <span class="pill" id="gmail-state">Not connected</span>
-          <button class="link" id="gmail-manage" type="button" hidden aria-expanded="false" aria-controls="gmail-body">Manage</button>
-        </div>
-        <p class="gmail-account" id="gmail-account" hidden></p>
-        <div id="gmail-body" class="gmail-body"></div>
-      </section>
-
-      <!-- Every site once in test mode, a few at a time: which changed or show bot checks (health.ts). -->
-      <section class="card" id="health-card">
-        <div class="card-head">
-          <h2>Health check</h2>
-          <span class="pill health-state" id="health-state" hidden></span>
-          <button class="link danger" id="health-stop" type="button" hidden>Stop</button>
-          <button class="link" id="health-run" type="button">Run check</button>
-        </div>
-        <p class="health-summary" id="health-summary"></p>
-        <div class="banner confirm" id="health-confirm" hidden>
-          <p id="health-confirm-message"></p>
-          <div class="banner-actions">
-            <button class="secondary" id="health-cancel" type="button">Cancel</button>
-            <button class="primary" id="health-go" type="button">Start</button>
-          </div>
-        </div>
-        <div class="banner yolo-wait" id="health-wait" hidden></div>
-        <div id="health-results" class="health-results"></div>
-      </section>
-
       <section class="card sites-card" id="sites-card">
         <div class="card-head">
           <h2>Sites</h2>
-          <p class="keys" id="keys" aria-hidden="true"></p>
         </div>
         <div class="sites-bar">
           <div class="tabs" role="tablist" aria-label="Kind of site">
@@ -111,7 +76,11 @@
             <button class="tab" id="tab-quote" type="button" role="tab" aria-selected="false" aria-controls="sites" hidden>Quotes</button>
           </div>
           <div class="site-tools">
-            <input class="filter" id="site-filter" type="search" placeholder="Filter sites" aria-label="Filter sites" aria-keyshortcuts="Meta+F Control+F" autocomplete="off" />
+            <!-- The search box, its shortcut shown in it until something is typed (initKeys). -->
+            <div class="filter-box">
+              <input class="filter" id="site-filter" type="search" placeholder="Filter sites" aria-label="Filter sites" aria-keyshortcuts="Meta+F Control+F" autocomplete="off" />
+              <kbd class="filter-key" id="keys" aria-hidden="true"></kbd>
+            </div>
             <button class="secondary yolo" id="yolo" type="button">YOLO</button>
           </div>
           <div class="chips" id="chips" role="group" aria-label="Show sites"></div>
@@ -148,7 +117,7 @@
         <div class="sites-scroll" id="sites-scroll">
           <ul id="sites" class="sites" role="tabpanel" aria-label="Sites"></ul>
         </div>
-        <p class="sites-empty" id="sites-empty" hidden></p>
+        <div class="sites-empty" id="sites-empty" hidden></div>
       </section>
 
       <section class="card" id="needs-card" hidden>
@@ -185,6 +154,36 @@
         </details>
       </section>
 
+      <section class="card" id="gmail-card">
+        <div class="card-head">
+          <h2>Gmail codes</h2>
+          <span class="pill" id="gmail-state">Not connected</span>
+          <button class="link" id="gmail-manage" type="button" hidden aria-expanded="false" aria-controls="gmail-body">Manage</button>
+        </div>
+        <p class="gmail-account" id="gmail-account" hidden></p>
+        <div id="gmail-body" class="gmail-body"></div>
+      </section>
+
+      <!-- Every site once in test mode, a few at a time: which changed or show bot checks (health.ts). -->
+      <section class="card" id="health-card">
+        <div class="card-head">
+          <h2>Health check</h2>
+          <span class="pill health-state" id="health-state" hidden></span>
+          <button class="link danger" id="health-stop" type="button" hidden>Stop</button>
+          <button class="link" id="health-run" type="button">Run check</button>
+        </div>
+        <p class="health-summary" id="health-summary"></p>
+        <div class="banner confirm" id="health-confirm" hidden>
+          <p id="health-confirm-message"></p>
+          <div class="banner-actions">
+            <button class="secondary" id="health-cancel" type="button">Cancel</button>
+            <button class="primary" id="health-go" type="button">Start</button>
+          </div>
+        </div>
+        <div class="banner yolo-wait" id="health-wait" hidden></div>
+        <div id="health-results" class="health-results"></div>
+      </section>
+
       <section class="card log-card">
         <div class="card-head">
           <h2>Activity</h2>
@@ -202,7 +201,7 @@
           <p class="panel-meta" id="panel-meta"></p>
         </div>
         <div class="panel-actions">
-          <button class="secondary" id="panel-reload" type="button" title="Loads the site's page in the panel again, for a check or page that got stuck" hidden>Reload</button>
+          <button class="link" id="panel-reload" type="button" title="Loads the site's page in the panel again, for a check or page that got stuck" hidden>Reload page</button>
           <button class="secondary" id="panel-skip" type="button" hidden>Skip</button>
           <button class="primary" id="panel-continue" type="button" aria-keyshortcuts="Meta+Enter Control+Enter" hidden>Continue</button>
           <button class="link" id="panel-yolo-stop" type="button" hidden>Stop after this site</button>
@@ -212,6 +211,31 @@
         <p class="panel-message" id="panel-message" hidden></p>
       </header>
       <div class="overview" id="overview"></div>
+
+      <!-- The owner's Admin view, in the overview's place while open: a panel per area, chosen in its nav (admin.ts). -->
+      <div class="admin" id="admin" hidden>
+        <header class="admin-head">
+          <div>
+            <h1 id="admin-title" tabindex="-1">Admin</h1>
+            <p>The owner's tools. OneProfile's server checks every action against your account.</p>
+          </div>
+          <button class="secondary" id="admin-close" type="button">Back to overview</button>
+        </header>
+        <div class="admin-body">
+          <nav class="admin-nav" id="admin-nav" aria-label="Admin sections"></nav>
+          <div class="admin-panels">
+            <!-- The owner's testers: invite by email, list, end access (testers.ts). -->
+            <section class="admin-panel" id="testers-card" aria-labelledby="testers-title" hidden>
+              <header class="admin-panel-head">
+                <h2 id="testers-title">Testers</h2>
+                <p class="testers-summary" id="testers-summary" role="status"></p>
+              </header>
+              <p class="admin-panel-intro">Give someone free Pro access while they test OneProfile. They get an email with a temporary password, and you can end their access at any time.</p>
+              <div id="testers-body" class="testers-body"></div>
+            </section>
+          </div>
+        </div>
+      </div>
     </main>
 
     <!-- Over the whole window while another computer has the account's session (session.ts); the site panel is hidden under it. -->
