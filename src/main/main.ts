@@ -7,12 +7,14 @@ import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type AuthView, type BackendStatus, type PlanView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AuthView, type BackendStatus, type DevicesView, type PlanView, type ProfileClaimView, type SitesView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type TestersView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
-import { adapters, findAdapter, isAllowedUrl, sitePlatform } from "./adapters";
+import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc } from "./account";
+import { REMOVED_NOTICE } from "./api/authService";
 import { Backend } from "./api/backend";
 import { builtBackend } from "./api/config";
+import { BUILD } from "./buildMode";
 import { followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
@@ -107,13 +109,16 @@ const testEmail = (() => {
  * --create-accounts and never with a test flag. Status lines go to stdout, profile values and
  * emails redacted.
  */
-const realYoloIds = (() => {
+const realYolo = (() => {
   const value = option("--yolo");
   if (value === undefined) return undefined;
   if (trial) throw new Error("--yolo is a real run: it can't go with --test-run, --test-yolo or --test-mode");
   if (!process.argv.includes("--create-accounts")) throw new Error("--yolo creates real accounts and submits soft-pull prequalifications: add --create-accounts to run it");
-  return isKind(value) ? adapters.filter((a) => (a.kind ?? "prequal") === value).map((a) => a.id) : value.split(",").filter(Boolean);
+  return value;
 })();
+
+/** --yolo's sites: its section's, once the sites are there (a customer build's come from its catalog, see sitesFor), or the ones it names. */
+let realYoloIds = realYolo === undefined ? undefined : isKind(realYolo) ? [] : realYolo.split(",").filter(Boolean);
 
 /**
  * `--health-check [<site>,<site>...]`: a health check (healthRunner.ts) clicked through the
@@ -170,7 +175,14 @@ function cliLog(line: string): void {
 }
 
 /** The sites a command-line YOLO run takes, test or real: a section's run of them leaves the rest out. */
-const cliYoloIds = testYoloIds ?? realYoloIds;
+let cliYoloIds = testYoloIds ?? realYoloIds;
+
+/** --yolo's section, once the sites are there. */
+function takeYoloSection(): void {
+  if (realYolo === undefined || !isKind(realYolo)) return;
+  realYoloIds = adapters.filter((a) => (a.kind ?? "prequal") === realYolo).map((a) => a.id);
+  cliYoloIds = testYoloIds ?? realYoloIds;
+}
 
 /** `--gap <s>` (90 by default for --yolo, none for --test-yolo): how long a command-line YOLO run waits between sites. */
 const cliGapMs = (() => {
@@ -274,7 +286,16 @@ const LOG_BYTES = 1_000_000;
  */
 let backendApi: Backend | null = null;
 function backend(): Backend {
-  backendApi ??= new Backend({ userData: accountUserData, vault, appVersion: app.getVersion() });
+  backendApi ??= new Backend({
+    userData: accountUserData,
+    vault,
+    appVersion: app.getVersion(),
+    // A site catalog that wasn't taken, and why: printed, and kept in the error log.
+    log: (line) => {
+      console.log(line);
+      logError(line);
+    },
+  });
   return backendApi;
 }
 
@@ -575,6 +596,26 @@ const YOLO_MESSAGE: Record<Exclude<FillOutcome, "final-step" | "review-before-su
 };
 
 /** The saved profile, checked for a run, with --test-email's address in a test run that has one. */
+/**
+ * The profile a run from the sidebar is for, claimed against the plan's people (profileService.ts)
+ * as it starts, the backend's answer shown on the Account card: in the background, as nothing waits
+ * on it yet (enforcing it in runs comes later), so signed out, offline or refused, the run goes on
+ * as ever. Never in command-line, --isolated or spool runs, which don't call the backend.
+ */
+async function claimedForRun(): Promise<Profile> {
+  const profile = await profileForRun();
+  const claim = backend();
+  if (claim.api && claim.auth.signedIn()) {
+    const name = profilesView().profiles.find((entry) => entry.id === profileId())?.name ?? "This profile";
+    void claim.profiles.claimProfile(profile).then(
+      (result) => result && toSidebar("profiles:claim", { profile: name, ...result } satisfies ProfileClaimView),
+      // Not on the card: a computer not added to the account yet, or offline, says so there already.
+      () => undefined,
+    );
+  }
+  return profile;
+}
+
 async function profileForRun(): Promise<Profile> {
   const stored = await loadProfile();
   if (!stored) throw new Error("Save your profile before running a site");
@@ -601,7 +642,7 @@ function canRun(): void {
 async function startRun(siteId: string): Promise<void> {
   canRun();
   const adapter = findAdapter(siteId);
-  const profile = await profileForRun();
+  const profile = await claimedForRun();
   // Run as asked, but said: its code may not come.
   const quota = quotaFor(adapter, profile.email);
   void runSite(adapter, profile, "single", quota.open ? undefined : `${quota.reason.replace(/, so its sites wait until [^.]*\.$/, ".")} Its code may not come.`);
@@ -1195,7 +1236,7 @@ async function planYolo(kind: SiteInfo["kind"]): Promise<YoloPlan> {
  */
 async function startYolo(kind: SiteInfo["kind"], count: number, includeDone: boolean, parallel = 1): Promise<void> {
   canRun();
-  await profileForRun();
+  await claimedForRun();
   const queue = await yoloQueue(kind, includeDone);
   if (queue.length !== count) throw new Error("The list of sites changed. Click YOLO again.");
   if (!queue.length) throw new Error("There are no sites to run");
@@ -1224,7 +1265,7 @@ async function resumeYolo(kind: SiteInfo["kind"], count: number, parallel = 1): 
   if (!run || !left.length) throw new Error("That YOLO run has no sites left to run");
   if (run.test !== trial) throw new Error(run.test ? "That was a test YOLO run: continue it in test mode." : "That YOLO run wasn't a test: continue it outside test mode.");
   if (left.length !== count) throw new Error("That YOLO run changed. Click Continue again.");
-  await profileForRun();
+  await claimedForRun();
   for (const entry of left) {
     Object.assign(entry, { state: "queued", reason: "" });
     delete entry.startedAt;
@@ -1266,7 +1307,7 @@ async function planPass(kind: SiteInfo["kind"], need: Need | null): Promise<Yolo
 /** Validates up front, like startYolo; the pass then runs on as a YOLO run that waits for the user. */
 async function startPass(kind: SiteInfo["kind"], need: Need | null, count: number): Promise<void> {
   canRun();
-  const profile = await profileForRun();
+  const profile = await claimedForRun();
   const queue = passQueue(kind, need, ledger.records(profile.email));
   if (queue.length !== count) throw new Error("The Needs you list changed. Click Go through again.");
   if (!queue.length) throw new Error("No sites need you");
@@ -1520,7 +1561,22 @@ function fromSidebar(event: IpcMainInvokeEvent | IpcMainEvent): void {
 function registerIpc(): void {
   registerProfileIpc();
   registerGmailIpc(fromSidebar, (status) => sidebar.webContents.send("gmail:status", status));
-  registerAccountIpc(fromSidebar, (view) => toSidebar("auth:status", view), () => backend().auth, () => backend().subscription);
+  registerAccountIpc(
+    fromSidebar,
+    (view) => toSidebar("auth:status", view),
+    () => backend().auth,
+    () => backend().subscription,
+    () => backend().device,
+    (view) => {
+      toSidebar("devices:status", view);
+      devicesChanged(view);
+    },
+    (view) => toSidebar("plan:status", view),
+    () => backend().upgrade,
+    () => backend().testers,
+    (view) => toSidebar("testers:status", view),
+    accountChanged,
+  );
   ipcMain.handle("profile:get", async (event) => {
     fromSidebar(event);
     const profile = await loadProfile();
@@ -1539,6 +1595,10 @@ function registerIpc(): void {
     fromSidebar(event);
     if (fixture) return fixture.sites;
     return adapters.map((a): SiteInfo => ({ id: a.id, name: a.name, kind: a.kind ?? "prequal", domain: domainOf(a.startUrl), category: siteCategory(a, domainOf(a.startUrl)) }));
+  });
+  ipcMain.handle("sites:status", (event): SitesView => {
+    fromSidebar(event);
+    return sitesView();
   });
   ipcMain.handle("sites:run", async (event, siteId: string) => {
     fromSidebar(event);
@@ -2160,19 +2220,124 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-terms");
   show({ email: "sam@example.com", terms: "accepted" });
   await both("account-signed-in");
-  // The plan's line in each state, as GET /me would say it.
-  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", allowed: true, reason: "trial", trialEndsAt: Date.now() + 23.5 * 3_600_000, periodEnd: null, ...view } satisfies PlanView);
+  // The account's status in each state, as GET /me would say it: the trial counted down, a paid
+  // plan, a payment that failed (in its grace, then paused), cancelled, each way of having ended,
+  // and turned off. The buttons say "Subscriptions open soon" until Stripe's checkout is in.
+  const hour = 3_600_000;
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", role: null, testerEndsAt: null, allowed: true, reason: "trial", trialEndsAt: Date.now() + 23.5 * hour, trialEnd: new Date(Date.now() + 23.5 * hour).toISOString(), periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view } satisfies PlanView);
+  const paid = { trialEndsAt: null, trialEnd: null } as const;
   plan({});
-  await both("account-plan-trial");
-  plan({ state: "ACTIVE", plan: "starter", reason: "subscription_active", trialEndsAt: null });
-  await both("account-plan-active");
-  plan({ state: "PAST_DUE", allowed: false, reason: "payment_past_due", trialEndsAt: null });
-  await both("account-plan-past-due");
-  plan({ state: "CANCELLED", reason: "cancelled_until_period_end", trialEndsAt: null, periodEnd: "2026-11-13T00:00:00Z" });
-  await both("account-plan-cancelled");
-  plan({ state: "EXPIRED", plan: null, allowed: false, reason: "trial_used_on_this_computer", trialEndsAt: null });
-  await both("account-plan-trial-used");
+  await both("account-status-trial");
+  plan({ trialEndsAt: Date.now() + 0.4 * hour });
+  await both("account-status-trial-last-hour");
+  plan({ ...paid, state: "ACTIVE", plan: "starter", reason: "subscription_active", periodEnd: new Date(Date.now() + 20 * 24 * hour).toISOString() });
+  await both("account-status-active");
+  plan({ ...paid, state: "PAST_DUE", reason: "past_due_grace", periodEnd: new Date(Date.now() - hour).toISOString(), graceEndsAt: new Date(Date.now() + 52 * hour).toISOString() });
+  await both("account-status-past-due");
+  plan({ ...paid, state: "PAST_DUE", allowed: false, reason: "payment_past_due", graceEndsAt: new Date(Date.now() - hour).toISOString() });
+  await both("account-status-paused");
+  plan({ ...paid, state: "CANCELLED", reason: "cancelled_until_period_end", periodEnd: new Date(Date.now() + 12 * 24 * hour).toISOString(), cancelAtPeriodEnd: true });
+  await both("account-status-cancelled");
+  plan({ state: "EXPIRED", allowed: false, reason: "trial_ended", trialEndsAt: 0, trialEnd: new Date(Date.now() - 5 * hour).toISOString() });
+  await both("account-status-trial-ended");
+  plan({ ...paid, state: "EXPIRED", allowed: false, reason: "subscription_ended", periodEnd: new Date(Date.now() - 3 * 24 * hour).toISOString() });
+  await both("account-status-subscription-ended");
+  plan({ ...paid, state: "EXPIRED", plan: null, allowed: false, reason: "trial_used_on_this_computer" });
+  await both("account-status-trial-used");
+  plan({ ...paid, state: "EXPIRED", plan: null, allowed: false, reason: "computer_unidentified" });
+  await both("account-status-unidentified");
+  plan({ ...paid, state: "DISABLED", plan: null, allowed: false, reason: "account_disabled" });
+  await both("account-status-disabled");
+  // This computer among the account's, as the main process would push it: its code, the plan's
+  // computers all in use, removing one, and in use, with the list opened.
+  plan({});
+  const day = 86_400_000;
+  const mac = { installationId: "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", label: "Sam's MacBook Pro", platform: "darwin", status: "ACTIVE", current: false, lastSeenAt: new Date(Date.now() - 2 * day).toISOString() } as const;
+  const pc = { installationId: "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c", label: "SAMS-WORK-PC", platform: "win32", status: "PENDING", current: false, lastSeenAt: new Date().toISOString() } as const;
+  const devices = (view: Partial<DevicesView>) => ui.send("devices:status", { state: "active", sentTo: null, devices: [], limits: { maxDevices: 2, used: 2, swapsPer30Days: 2, swapsLeft: 1, nextSwapAt: null }, problem: null, notice: null, ...view } satisfies DevicesView);
+  devices({ state: "code", sentTo: "s•••@example.com" });
+  await both("account-device-code");
+  devices({ state: "limit", devices: [mac, pc] });
+  await both("account-device-limit");
+  plan({ ...paid, state: "ACTIVE", plan: "starter", reason: "subscription_active", periodEnd: new Date(Date.now() + 20 * 24 * hour).toISOString() });
+  devices({ state: "limit", devices: [mac], limits: { maxDevices: 1, used: 1, swapsPer30Days: 2, swapsLeft: 0, nextSwapAt: new Date(Date.now() + 9 * 24 * hour).toISOString() } });
+  await both("account-device-limit-starter");
+  plan({});
+  devices({ state: "review" });
+  await both("account-device-review");
+  devices({ state: "limit", devices: [mac, pc] });
+  await js(`[...document.querySelectorAll("#account-card .device .link")][0].click()`);
+  await both("account-device-confirm");
+  devices({ state: "active", devices: [{ ...mac, current: true }, pc], notice: "This computer is added to your account." });
+  await both("account-devices");
+  await click("Manage");
+  await both("account-devices-manage");
+  await click("Done");
+  ui.send("profiles:claim", { profile: "Sam Sample", included: true, used: 1, max: 2 } satisfies ProfileClaimView);
+  await both("account-claim");
+  ui.send("profiles:claim", { profile: "Sam Jr", included: false, used: 1, max: 1 } satisfies ProfileClaimView);
+  await both("account-claim-refused");
+  await snapshotOwner(both, { plan, devices, mac, pc });
+  // This computer removed from the account, from another: signed out here, saying why.
+  show({ notice: REMOVED_NOTICE, lastEmail: "sam@example.com" });
+  await both("account-device-removed");
   show({});
+}
+
+/**
+ * The owner's account: its plan line, its computers with no limit, and the Testers card, which shows
+ * for it alone, in each state as the main process would push it; then a tester's own account. The
+ * snapshot is signed out, so the card's own asks answer nothing, and each state is pushed after them.
+ */
+async function snapshotOwner(
+  both: (name: string) => Promise<void>,
+  given: { plan: (view: Partial<PlanView>) => void; devices: (view: Partial<DevicesView>) => void; mac: DevicesView["devices"][number]; pc: DevicesView["devices"][number] },
+): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = (code: string) => inSnapshotPage(code);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
+  const { plan, devices, mac, pc } = given;
+  const day = 86_400_000;
+  const testers = (view: Partial<TestersView>) => ui.send("testers:status", { state: "ready", testers: [], problem: null, notice: null, ...view } satisfies TestersView);
+  const inTesters = (code: string) => js(`(() => { const card = document.getElementById("testers-card"); ${code} })()`);
+  plan({ state: "OWNER", plan: null, role: "owner", reason: "owner", trialEndsAt: null, trialEnd: null });
+  const third = { ...pc, installationId: "2d7c6a9f-5e3f-4a4b-9cad-9e8f7a6b5c4d", label: "Test Mac mini", platform: "darwin", status: "ACTIVE", lastSeenAt: new Date(Date.now() - 6 * day).toISOString() } as const;
+  devices({ state: "active", devices: [{ ...mac, current: true }, { ...pc, status: "ACTIVE" }, third], limits: { maxDevices: null, used: 3, swapsPer30Days: null, swapsLeft: null, nextSwapAt: null } });
+  ui.send("profiles:claim", { profile: "Sam Sample", included: true, used: 3, max: null } satisfies ProfileClaimView);
+  await settle();
+  testers({});
+  await both("account-owner");
+  await js(`[...document.querySelectorAll("#account-card button")].find((b) => b.textContent === "Manage").click()`);
+  await both("account-owner-devices");
+  await js(`[...document.querySelectorAll("#account-card button")].find((b) => b.textContent === "Done").click()`);
+  const rows: TestersView["testers"] = [
+    { userId: "7e57e700-0000-4000-8000-000000000001", email: "tess.tester@example.com", state: "ACTIVE", signedIn: false, grantedAt: new Date().toISOString(), endsAt: new Date(2026, 11, 1).toISOString(), cancelledAt: null },
+    { userId: "7e57e700-0000-4000-8000-000000000002", email: "ollie.reviewer@example.com", state: "ACTIVE", signedIn: true, grantedAt: new Date(Date.now() - 3 * day).toISOString(), endsAt: null, cancelledAt: null },
+    { userId: "7e57e700-0000-4000-8000-000000000003", email: "a-very-long-address-for-the-list@contractors.example.com", state: "ENDED", signedIn: true, grantedAt: new Date(Date.now() - 20 * day).toISOString(), endsAt: new Date(Date.now() - 2 * day).toISOString(), cancelledAt: null },
+    { userId: "7e57e700-0000-4000-8000-000000000004", email: "mara@example.com", state: "CANCELLED", signedIn: true, grantedAt: new Date(Date.now() - 30 * day).toISOString(), endsAt: null, cancelledAt: new Date(Date.now() - 9 * day).toISOString() },
+  ];
+  await inTesters(`card.querySelector("#testers-manage").click();`);
+  await settle();
+  testers({});
+  await both("testers-empty");
+  testers({ testers: rows, notice: "Invited tess.tester@example.com. They'll get an email with a temporary password." });
+  await both("testers-invited");
+  testers({ testers: rows });
+  await inTesters(`[...card.querySelectorAll(".tester .link")][1].click();`);
+  await both("testers-cancel-confirm");
+  await inTesters(`[...card.querySelectorAll("button")].find((b) => b.textContent === "Keep").click(); const i = card.querySelector("[name=tester-email]"); i.value = "not an email"; card.querySelector("form button[type=submit]").click();`);
+  await both("testers-invite-error");
+  await inTesters(`card.querySelector("#testers-manage").click();`);
+  await both("testers-folded");
+  testers({ state: "offline", testers: [], problem: "Can't reach OneProfile's server. Check your internet connection and try again." });
+  await both("testers-offline");
+  // A tester's own account: Pro through its last day, then over.
+  plan({ state: "TESTER", plan: "pro", role: "tester", reason: "tester", testerEndsAt: new Date(2026, 11, 1).toISOString(), trialEndsAt: null, trialEnd: null });
+  devices({ state: "active", devices: [{ ...mac, current: true }], limits: { maxDevices: 2, used: 1, swapsPer30Days: 2, swapsLeft: 2, nextSwapAt: null } });
+  ui.send("profiles:claim", { profile: "Sam Sample", included: true, used: 1, max: 2 } satisfies ProfileClaimView);
+  await both("account-tester");
+  plan({ state: "EXPIRED", plan: null, role: null, allowed: false, reason: "tester_ended", trialEndsAt: null, trialEnd: null });
+  await both("account-tester-ended");
 }
 
 /**
@@ -2565,6 +2730,81 @@ function tidyNowAndThen(busy: () => boolean): void {
   setInterval(tidy, 6 * 60 * 60_000).unref();
 }
 
+// A customer build's sites (buildMode.ts)
+
+/**
+ * Whether this build's sites come from the backend's signed catalog (api/sitesService.ts): a
+ * customer build's, which has none of its own. An internal build runs its own and never asks.
+ */
+const catalogBuild = BUILD === "customer";
+
+/** No sites: a customer build's, while it has no catalog it may use. */
+const NO_SITES: SiteRegistry = { siteFiles: [], siteFamilies: {} };
+
+/** Where the site list comes from, for the sidebar: never a catalog's code. */
+function sitesView(): SitesView {
+  if (!catalogBuild) return { source: "bundled", state: "ready", message: null };
+  const { state } = backend().sites.current();
+  return { source: "catalog", state: state.state, message: state.state === "unavailable" ? state.message : state.state === "loading" ? "Loading the sites..." : null };
+}
+
+/**
+ * A customer build's sites from now on: the catalog's while it may be used, none otherwise, the
+ * sidebar told each time they change. Resolves once the backend answered (or couldn't be reached).
+ */
+function watchCatalog(): Promise<SitesView> {
+  const sites = backend().sites;
+  let running: SiteRegistry | null = null;
+  let told = "";
+  let said = "";
+  sites.onChange((state, registry) => {
+    const replaced = registry !== running;
+    if (replaced) {
+      running = registry;
+      useSites(registry ?? NO_SITES);
+    }
+    const view = sitesView();
+    const line = state.state === "ready" ? `${state.sites} sites, catalog ${state.version}${state.offline ? `, offline until ${state.usableUntil}` : ""}` : `${state.state}${view.message ? `: ${view.message}` : ""}`;
+    if (line !== said) console.log(`SITES ${(said = line)}`);
+    // A new catalog changes the list whether or not its state reads the same.
+    if (!replaced && JSON.stringify(view) === told) return;
+    told = JSON.stringify(view);
+    toSidebar("sites:changed", view);
+  });
+  return sites.start().then(() => sitesView());
+}
+
+/** The account the sites were last asked for, by its email and terms: "" signed out, null before the first. */
+let accountSeen: string | null = null;
+
+/** A customer build asks for the catalog again when someone signs in or accepts the terms, and has none once they sign out. */
+function accountChanged(view: AuthView): void {
+  if (!catalogBuild) return;
+  // Terms the app didn't know yet become known after the start's own check: only their acceptance asks again.
+  const key = view.email ? `${view.email} ${view.terms === "required" ? "terms required" : ""}` : "";
+  const first = accountSeen === null;
+  if (key === accountSeen) return;
+  accountSeen = key;
+  // The first view is the one the app started with, which the start's own check already asks for.
+  if (first) return;
+  if (view.email) void backend().sites.refresh();
+  else backend().sites.signedOut();
+}
+
+/** This computer's standing with the account the sites were last asked for. */
+let deviceSeen: DevicesView["state"] | null = null;
+
+/**
+ * A customer build without its sites asks for the catalog again as this computer's standing with
+ * the account changes: registered and waiting on its emailed code (which the list then says to
+ * enter), or an active device once it is entered.
+ */
+function devicesChanged(view: DevicesView): void {
+  if (!catalogBuild || view.state === deviceSeen) return;
+  deviceSeen = view.state;
+  if ((view.state === "active" || view.state === "code") && backend().sites.current().state.state !== "ready") void backend().sites.refresh();
+}
+
 // Spool runners (spool.ts)
 
 /** The spool runner going on, if any. */
@@ -2660,6 +2900,12 @@ function openSavedProfiles(): boolean {
 }
 
 app.whenReady().then(async () => {
+  if (catalogBuild) {
+    const ready = watchCatalog();
+    // A command-line run takes the sites there are once the backend answered; the app lists them as they come.
+    if ((commandLine && !process.argv.includes("--snapshot")) || process.argv.includes("--list-sites")) await ready;
+  }
+  takeYoloSection();
   if (process.argv.includes("--list-sites")) {
     // For scripts/test-sites.mjs: every site, what a test run of it does outside the app, and the
     // platform it runs on (scripts/platforms.mjs counts them).

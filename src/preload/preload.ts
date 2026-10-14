@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileView, RunStatus, SiteRecord, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileView, RunStatus, SiteRecord, SitesView, TestersView, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -14,6 +14,10 @@ const api: Api = {
     ipcRenderer.on("profile:update", (_event, profile: ProfileView) => callback(profile));
   },
   listSites: () => ipcRenderer.invoke("sites:list"),
+  sitesStatus: () => ipcRenderer.invoke("sites:status"),
+  onSites: (callback) => {
+    ipcRenderer.on("sites:changed", (_event, view: SitesView) => callback(view));
+  },
   runSite: (siteId) => ipcRenderer.invoke("sites:run", siteId),
   currentRun: () => ipcRenderer.invoke("run:current"),
   resume: () => ipcRenderer.send("run:resume"),
@@ -75,6 +79,8 @@ const api: Api = {
   onPlan: (callback) => {
     ipcRenderer.on("plan:status", (_event, view: PlanView) => callback(view));
   },
+  getUpgrade: () => ipcRenderer.invoke("upgrade:get"),
+  startUpgrade: (action) => ipcRenderer.invoke("upgrade:start", action),
   signUp: (email, password, agreed) => ipcRenderer.invoke("auth:sign-up", email, password, agreed),
   confirmSignUp: (code) => ipcRenderer.invoke("auth:confirm", code),
   resendCode: () => ipcRenderer.invoke("auth:resend"),
@@ -89,6 +95,22 @@ const api: Api = {
   openAccountDocument: (document) => ipcRenderer.send("auth:open", document),
   onAuth: (callback) => {
     ipcRenderer.on("auth:status", (_event, view: AuthView) => callback(view));
+  },
+  getDevices: () => ipcRenderer.invoke("devices:get"),
+  verifyDevice: (code) => ipcRenderer.invoke("devices:verify", code),
+  resendDeviceCode: () => ipcRenderer.invoke("devices:resend"),
+  removeDevice: (installationId) => ipcRenderer.invoke("devices:remove", installationId),
+  onDevices: (callback) => {
+    ipcRenderer.on("devices:status", (_event, view: DevicesView) => callback(view));
+  },
+  onProfileClaim: (callback) => {
+    ipcRenderer.on("profiles:claim", (_event, view: ProfileClaimView) => callback(view));
+  },
+  getTesters: () => ipcRenderer.invoke("testers:get"),
+  inviteTester: (email, endsAt) => ipcRenderer.invoke("testers:invite", email, endsAt),
+  cancelTester: (userId) => ipcRenderer.invoke("testers:cancel", userId),
+  onTesters: (callback) => {
+    ipcRenderer.on("testers:status", (_event, view: TestersView) => callback(view));
   },
   onWarning: (callback) => {
     ipcRenderer.on("app:warning", (_event, message: string) => callback(message));

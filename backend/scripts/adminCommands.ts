@@ -1,10 +1,13 @@
 import { DeleteCommand, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
-import { accessOf } from "../src/lib/accountCheck.ts";
-import { accountKey, planKey, type Sender, tableAccounts, userKey } from "../src/lib/accounts.ts";
+import { accessOf, limitsOf } from "../src/lib/accountCheck.ts";
+import { accountKey, type AuditAction, type AuditEntry, auditKey, planKey, type Sender, tableAccounts, userKey } from "../src/lib/accounts.ts";
 import { accountStatus, SUBSCRIPTION_STATUSES } from "../src/lib/accountState.ts";
 import { timestamp } from "../src/lib/http.ts";
-import { ENTITLEMENT_NAMES, type Entitlements, entitlementsOf, isPlan, PLAN_DEFAULTS, PLANS, type PlanId } from "../src/lib/plans.ts";
+import { ENTITLEMENT_NAMES, type Entitlements, entitlementsOf, isPlan, PLAN_DEFAULTS, PLANS } from "../src/lib/plans.ts";
+import { OWNER_GROUP } from "../src/lib/roles.ts";
+import { emailOf } from "../src/lib/testers.ts";
 
 /**
  * The administrator's commands on accounts (docs/deployment.md, "Administering accounts"), run
@@ -29,6 +32,11 @@ export const USAGE = `Usage: npm run admin -- --env <dev|staging|prod> <command>
       [--period-end <time>] [--past-due-since <time>] [--cancel-at-period-end]
                                        For tests (dev and staging only): sets the account's subscription
   subscription <user> --delete         For tests: removes it
+  owner <user> [--invite]              Makes the account the owner's: unrestricted, never billed (the
+                                       user pool's "owners" group). --invite first makes the account
+                                       of an email that has none: Cognito emails it a temporary password
+  owner <user> --remove                Takes the owner's role back
+  audit [--limit N]                    The latest records of who changed an account's role (20 by default)
 
 <user> is the account's email or its user id. A <time> is ISO 8601 (2026-11-14T00:00:00Z), now,
 or now plus or minus days, hours or minutes: now+30d, now-73h, now+90m. In prod, a change also
@@ -39,8 +47,14 @@ export interface AdminDeps {
   env: EnvironmentName;
   tableName: string;
   table: Sender & { send(command: GetCommand | PutCommand | QueryCommand | UpdateCommand | DeleteCommand): Promise<unknown> };
-  /** The account an email or user id names, from the user pool; throws for none. */
+  /** The account an email or user id names, from the user pool; throws for none (a UsageError). */
   findUser(emailOrId: string): Promise<{ userId: string; email: string | null }>;
+  /** The user pool's groups the account is in. */
+  groups(userId: string): Promise<string[]>;
+  /** Puts the account in the user pool's group `group`, or (`member` false) takes it out. */
+  setGroup(userId: string, group: string, member: boolean): Promise<void>;
+  /** Makes an account for `email`, its email verified, and has Cognito email it an invite with a temporary password. */
+  createUser(email: string): Promise<{ userId: string; email: string }>;
   /** Who runs the command: their AWS identity's ARN, written with each change. */
   operator(): Promise<string>;
   now(): Date;
@@ -79,6 +93,9 @@ export async function adminCommand(argv: string[], deps: AdminDeps): Promise<str
         "past-due-since": { type: "string" },
         "cancel-at-period-end": { type: "boolean" },
         delete: { type: "boolean" },
+        invite: { type: "boolean" },
+        remove: { type: "boolean" },
+        limit: { type: "string" },
         clear: { type: "boolean" },
         yes: { type: "boolean" },
         ...Object.fromEntries(Object.values(ENTITLEMENT_FLAGS).map((flag) => [flag, { type: "string" as const }])),
@@ -221,6 +238,30 @@ export async function adminCommand(argv: string[], deps: AdminDeps): Promise<str
       await table.send(new PutCommand({ TableName: tableName, Item: item }));
       return `Set ${label(found)}'s subscription: ${status} ${plan}.\n${await show(deps, found)}`;
     }
+    case "owner": {
+      changing();
+      let found;
+      try {
+        found = await user();
+      } catch (err) {
+        // Only on the operator's word: a mistyped address would otherwise be made an account, and the owner's.
+        if (!(err instanceof UsageError) || !flags.invite || flags.remove) throw err;
+        const email = emailOf(target);
+        if (!email) throw new UsageError(`--invite makes an account for an email, and "${String(target)}" isn't one`);
+        found = await deps.createUser(email);
+      }
+      const member = !flags.remove;
+      await deps.setGroup(found.userId, OWNER_GROUP, member);
+      await audit(deps, { at: timestamp(now), actor: await deps.operator(), action: member ? "owner.add" : "owner.remove", target: found.userId });
+      // A sign-in keeps its token's groups until the token's hour is up: the next refresh has the change.
+      return `${member ? `Made ${label(found)} the owner's account` : `Took the owner's role from ${label(found)}`}; its sign-ins have it within the hour.\n${await show(deps, found)}`;
+    }
+    case "audit": {
+      const given = text("limit") ?? "20";
+      if (!/^\d+$/.test(given) || Number(given) < 1) throw new UsageError(`--limit takes a whole number of 1 or more, not "${given}"`);
+      const { Items } = (await table.send(new QueryCommand({ TableName: tableName, KeyConditionExpression: "PK = :audit", ExpressionAttributeValues: { ":audit": "AUDIT" }, ScanIndexForward: false, Limit: Number(given) }))) as { Items?: Record<string, unknown>[] };
+      return JSON.stringify((Items ?? []).map(({ PK, SK, ...entry }) => entry), null, 2);
+    }
     case undefined:
     case "help":
       return USAGE;
@@ -230,15 +271,21 @@ export async function adminCommand(argv: string[], deps: AdminDeps): Promise<str
 }
 
 const label = (user: { userId: string; email: string | null }) => (user.email ? `${user.email} (${user.userId})` : user.userId);
+
+/** Records an administrative action (an AUDIT item, docs/aws-architecture.md), once. */
+async function audit(deps: AdminDeps, entry: AuditEntry & { action: AuditAction }): Promise<void> {
+  await deps.table.send(new PutCommand({ TableName: deps.tableName, Item: { ...auditKey(entry, randomUUID()), ...entry }, ConditionExpression: "attribute_not_exists(PK)" }));
+}
 const describe = (set: Partial<Entitlements>) => Object.entries(set).map(([name, value]) => `${name} ${value}`).join(", ");
 
-/** The account's items, its state and access now, and what its plan allows it. */
+/** The account's items, its state and access now, its role, and what it may use. */
 async function show(deps: AdminDeps, user: { userId: string; email: string | null }): Promise<string> {
   const accounts = tableAccounts(deps.tableName, deps.table);
   const record = await accounts.record(user.userId);
-  const status = accountStatus(record, deps.now());
-  const plan: PlanId | null = status.plan;
-  const entitlements = plan ? entitlementsOf(plan, await accounts.plan(plan), record.entitlements) : null;
+  const groups = await deps.groups(user.userId);
+  const status = accountStatus({ ...record, owner: groups.includes(OWNER_GROUP) }, deps.now());
+  const plan = status.plan;
+  const entitlements = plan || status.role === "owner" ? await limitsOf(status, (named) => accounts.plan(named), record.entitlements) : null;
   const strip = (item: object | null) => (item ? Object.fromEntries(Object.entries(item).filter(([name]) => name !== "PK" && name !== "SK")) : null);
   return JSON.stringify(
     {
@@ -247,9 +294,21 @@ async function show(deps: AdminDeps, user: { userId: string; email: string | nul
       email: user.email,
       state: status.state,
       access: accessOf(record, status),
+      role: status.role,
+      groups,
       plan,
       entitlements,
-      items: { account: strip(record.account), trial: strip(record.trial), subscription: strip(record.subscription), entitlements: strip(record.entitlements) },
+      items: {
+        account: strip(record.account),
+        trial: strip(record.trial),
+        subscription: strip(record.subscription),
+        tester: strip(record.tester),
+        entitlements: strip(record.entitlements),
+        devices: record.devices.map((device) => strip(device)),
+        // A code's hash says nothing, but is the code's: only that one is waiting, and until when.
+        codes: record.codes.map(({ installationId, attempts, sentAt, expiresAt }) => ({ installationId, attempts, sentAt, expiresAt })),
+        profiles: record.profiles.map((profile) => strip(profile)),
+      },
     },
     null,
     2,

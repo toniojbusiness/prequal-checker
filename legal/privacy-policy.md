@@ -47,18 +47,18 @@ To run your account and keep each plan to its limits, our servers (on Amazon Web
 | What | Details | Why |
 | --- | --- | --- |
 | Your sign-in | Your email address, a password verifier (not your password itself: the app proves it without sending it), and your authenticator app's secret if you turn on two-step sign-in, held by Amazon Cognito | To let you sign in and to email you |
-| Your account | An account id, when it was made, your plan and any limits we changed for your account, your subscription's status and period, whether the account is suspended and why, and Stripe's ids for your customer record and subscription | To give you what your plan includes |
-| Your computers | For each installation of the app: a random id the app makes when installed, its operating system, app version, an optional name you give it, and when it was added, confirmed, last used and removed. And which computer holds your account's one session | To keep plans to their number of computers and sessions, and to let you see and remove them |
+| Your account | An account id, when it was made, your plan and any limits we changed for your account, your subscription's status and period, whether the account is suspended and why, any free tester access we gave you (when, until when, and whether it was ended), our records of who changed your account's access and when, and Stripe's ids for your customer record and subscription | To give you what your plan includes, and to keep a record of access we give |
+| Your computers | For each installation of the app: a random id the app makes when installed, its operating system, app version, the computer's name (as its owner named it, such as "Sam's MacBook Pro", shown in the app's list of your computers), Amazon Cognito's id of the sign-in device it is used with, and when it was added, confirmed, last used and removed; and when computers were removed, for each plan's removals in 30 days. And which computer holds your account's one session | To keep plans to their number of computers and sessions, to sign out a computer you remove, and to let you see and remove them |
 | Trial records | Your trial's start and end and the installation it started on, and for each computer a trial was used on, a code made from that computer's hardware identifier (its hardware UUID on a Mac, its machine GUID on Windows). The app scrambles the identifier on your computer, in a way that can't be reversed, before sending it with your requests; our servers scramble it again with a secret key of ours and keep only that result, with which account's trial it was. It can't be turned back into the identifier, or matched to a computer without our key, and we never receive the identifier itself | To give each account, and each computer, one free trial, even if the app is reinstalled |
 | Profile count | For each person's profile, a fingerprint made on your computer from the person's name, date of birth and Social Security number, scrambled with a random value of your account's (a "salt") in a way that can't be reversed, and scrambled again on our servers with a secret key of ours. It can't be turned back into the person's details, compared across accounts, or used to check whether someone is a customer | To keep plans to their number of people |
 | Terms acceptance | The version of the Terms and this policy you accepted, the time, the installation, and a one-way hash of the network you were on (your IP address's network block, not the address) | As our record that you agreed |
 | Security signals | When your account starts a session or adds a computer: the installation, a one-way hash of your network block, and your country | To detect a shared or misused account |
-| Codes we email you | A one-way hash of each code we send to confirm a new computer, and the attempts made | To confirm the computer is yours |
+| Codes we email you | A one-way hash of each code we send to confirm a new computer (made with a secret key of ours, so the code can't be worked out from it), the attempts made, and when codes were sent | To confirm the computer is yours, and to limit how many codes are sent |
 | Request logs | For each request the app makes to our servers: the time, what was asked, the result, your IP address, the app's user agent, and your account id. Never your password, tokens or what the request carried | To operate, secure and fix the Service |
 
-We get this information from you (your email address and the names you choose), from the app on your computer (the rest), and from Stripe (your subscription's status).
+We get this information from you (your email address and the names you choose), from the app on your computer (the rest), from Stripe (your subscription's status), and from us (any tester access we give you).
 
-**Downloads and updates.** The app and its updates are downloaded from our content delivery network (Amazon CloudFront), which receives your IP address and the file requested in order to deliver it. We haven't turned on logs of these downloads. These policy pages are served the same way, and set no cookies.
+**Downloads and updates.** The app and its updates are downloaded from our content delivery network (Amazon CloudFront), and, while you are signed in, the sites the app runs from our storage (Amazon S3); each receives your IP address and the file requested in order to deliver it. We haven't turned on logs of these downloads. These policy pages are served by CloudFront too, and set no cookies.
 
 ## 5. Payments
 
@@ -96,7 +96,7 @@ Our servers are in the United States (Amazon Web Services' US East region). The 
 | Your account, plan, subscription, computers and profile fingerprints | While your account exists, then deleted within 45 days of your request to close it |
 | Terms acceptances, billing ids, and trial records (which account and computers have had a trial) | Up to 3 years after your account closes, to resolve disputes, keep one trial per computer, and meet legal obligations |
 | Security signals | 30 days |
-| Emailed code hashes | 10 minutes (deleted soon after) |
+| Emailed code hashes | 10 minutes (deleted soon after); when codes were sent, a day |
 | Request logs | About 90 days |
 | Backups | Deleted data can stay in our database's backups for up to 35 days more |
 

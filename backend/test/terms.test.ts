@@ -1,5 +1,5 @@
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import type { GetCommand, PutCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import type { GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import terms from "../../config/terms.json" with { type: "json" };
@@ -76,7 +76,7 @@ test("an installation id that isn't one the app makes isn't kept", async () => {
 });
 
 test("in the table, an acceptance is one transaction: the record and the account, each written only if this version isn't accepted yet", async () => {
-  const sent: Array<GetCommand | PutCommand | QueryCommand | TransactWriteCommand> = [];
+  const sent: Array<GetCommand | PutCommand | QueryCommand | TransactWriteCommand | UpdateCommand> = [];
   const accounts = tableAccounts("prequal-checker-test", {
     async send(command) {
       sent.push(command);
@@ -94,7 +94,7 @@ test("in the table, an acceptance is one transaction: the record and the account
 });
 
 test("in the table, a version accepted before is read back rather than written again", async () => {
-  const sent: Array<GetCommand | PutCommand | QueryCommand | TransactWriteCommand> = [];
+  const sent: Array<GetCommand | PutCommand | QueryCommand | TransactWriteCommand | UpdateCommand> = [];
   const accounts = tableAccounts("prequal-checker-test", {
     async send(command) {
       sent.push(command);

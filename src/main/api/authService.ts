@@ -29,6 +29,9 @@ import { documentUrl, TERMS } from "./terms";
 /** How long before an access token expires it is refreshed. */
 const REFRESH_MARGIN_MS = 5 * 60_000;
 
+/** What the card says once this computer was removed from the account (docs/api-contract.md, DELETE /devices/{installationId}). */
+export const REMOVED_NOTICE = "This computer was removed from your OneProfile account, so it's signed out here. Sign in again to use it: we'll email you a code to add it back.";
+
 /** This computer, as Cognito remembers it for an account. */
 interface StoredDevice {
   /** The account's USER_ID_FOR_SRP, which the device's sign-in names. */
@@ -105,6 +108,11 @@ export class AuthService {
   /** Whether someone is signed in here. */
   signedIn(): boolean {
     return !!this.read().session;
+  }
+
+  /** The signed-in account's user id (its access token's subject), or null while no one is signed in. */
+  userId(): string | null {
+    return this.read().session?.userId || null;
   }
 
   /** An access token for the API, fresh, or null while no one is signed in. */
@@ -311,6 +319,26 @@ export class AuthService {
     return this.view();
   }
 
+  /**
+   * This computer was removed from the account (an answer of 403 device_removed, or GET /me's
+   * device REMOVED): its sign-in is over, and ends here too, saying why. Cognito forgot its device,
+   * so the next sign-in here is a new device's, with a code of its own.
+   */
+  removedHere(): void {
+    const session = this.read().session;
+    if (session) this.endSession(session.refreshToken, REMOVED_NOTICE);
+  }
+
+  /**
+   * A request was refused for the terms (403 terms_required): newer ones came out since they were
+   * asked. They are asked again, and the card asks for them once the backend says.
+   */
+  termsRefused(): void {
+    if (!this.read().session) return;
+    this.terms = null;
+    this.current();
+  }
+
   /** Ends the step under way. */
   cancel(): AuthView {
     this.flow = null;
@@ -430,7 +458,8 @@ export class AuthService {
       this.access = { token: result.AccessToken, expiresAt: this.now() + result.ExpiresIn * 1000, refreshToken: session.refreshToken };
       return result.AccessToken;
     } catch (err) {
-      // Revoked (signed out elsewhere), expired after 30 days, or its device forgotten: this sign-in is over.
+      // Revoked (signed out elsewhere), expired after 30 days, or its device forgotten (this computer
+      // removed from the account): this sign-in is over.
       if (!(err instanceof CognitoError) || err.code !== "NotAuthorizedException") throw err;
       this.endSession(session.refreshToken, "Your sign-in has ended. Sign in again.");
       return null;

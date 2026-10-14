@@ -44,6 +44,28 @@ workers can add sites in parallel without merge conflicts.
 `node build.mjs`, `npm run typecheck` and `npm test` all run it first, so a new file is picked up
 by the next build. The app lists prequalifications first, then sign-ups, each alphabetical by name.
 
+### How a site reaches the app
+
+There are two builds of the app (`PQ_BUILD`, `build.mjs`):
+
+- **Internal**, what `node build.mjs` builds, and every command on this page uses: every site file
+  in the app, and `dist/sites.js` for a spool runner of another checkout. The owner's runs, the
+  spool runners (which build master) and the workers adding sites all run it, as before.
+- **Customer**, `PQ_BUILD=customer node build.mjs`, what `npm run release` builds: no site file at
+  all. Its sites come from the backend's site catalog (`GET /sites`): the same bundle as
+  `dist/sites.js`, signed with the environment's KMS key, which the app checks before it runs a line
+  of it, for a signed-in account that may use the app on one of its computers
+  (aws-architecture.md, "Phase 6, as built"). The release refuses a build with a site in it.
+
+So a new or fixed site reaches customers once its file is merged to master: the GitHub workflow
+(`.github/workflows/catalog.yml`) publishes the catalog on every push to master, and signed-in
+apps take it within 30 minutes. Nothing in a site file changes for it, and nothing needs
+remembering. To publish by hand, or to a stage the workflow doesn't yet: `PQ_ENV=dev npm run
+catalog` (deployment.md, "Publishing the site catalog"). A site's code reaches customers with the
+engine code it imports (`adapters/`, `kit/`, `families/`), so an engine change that an older app
+can't run raises the catalog's format (`CATALOG_FORMAT` in `src/main/catalog.ts`), which is engine
+work.
+
 ## What a site task may touch
 
 A site task creates or modifies only:

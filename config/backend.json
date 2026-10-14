@@ -5,7 +5,8 @@
     "region": "us-east-1",
     "userPoolId": "us-east-1_5CLIhRILV",
     "userPoolClientId": "4b82tmi9gidhjc2quibgkhfpqh",
-    "downloadsUrl": "https://ds8hgu56nq2pu.cloudfront.net"
+    "downloadsUrl": "https://ds8hgu56nq2pu.cloudfront.net",
+    "catalogPublicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAx3Z0tx83Fb+FZeZhQDF3y8kwBPO32Icv2Eu7xlMSLnREqI1cJc5U/O1JgOs+GjCc5sK65KeiKYXaMewkKPJ9w=="
   },
   "staging": null,
   "prod": null

@@ -2,8 +2,8 @@
 
 How to set up a computer to deploy the backend, deploy each environment, check it, roll it back,
 publish a release of the app (section 12) and the terms of service and privacy policy (section 13),
-administer accounts (section 14), and move deploys to GitHub Actions so no one's laptop is needed
-(section 15). What is deployed, and why, is in
+administer accounts (section 14), move deploys to GitHub Actions so no one's laptop is needed
+(section 15), and publish the site catalog (section 16). What is deployed, and why, is in
 [aws-architecture.md](aws-architecture.md).
 
 Everything here is in the repository: the infrastructure (`infra/`, an AWS CDK app), the Lambda
@@ -127,6 +127,8 @@ A first deploy takes a few minutes. Its outputs:
 | `PaymentWebhookSecretArn` | The secret Stripe's webhook signing secret goes in (Phase 8) |
 | `DownloadsUrl` | Where the installers and update feeds are downloaded from: the CloudFront distribution's own domain (in `config/backend.json`) |
 | `DownloadsBucketName` | The bucket a release uploads them to (section 12) |
+| `CatalogBucketName`, `CatalogKeyArn` | The site catalog's bucket and its signing key (section 16); the key's public key goes in `config/backend.json` |
+| `CatalogPublisherRoleArn` | The role the publishing workflow signs and uploads the catalog with (section 16), where the environment has one (dev) |
 | `Environment` | dev, staging or prod |
 
 ## 6. Check it
@@ -145,7 +147,8 @@ emailed code, then **Sign in**. In dev an administrator can confirm a test accou
 code (`aws cognito-idp admin-confirm-sign-up --user-pool-id <UserPoolId> --username <email>`), and
 delete it after (`admin-delete-user`).
 
-The functions' logs are in CloudWatch, `/aws/lambda/prequal-checker-<env>-health`, `-me` and `-terms`;
+The functions' logs are in CloudWatch, `/aws/lambda/prequal-checker-<env>-health`, `-me`, `-terms`,
+`-devicesRegister`, `-devicesList`, `-devicesRemove` and `-profilesClaim`;
 the API's access logs in `/aws/apigateway/prequal-checker-<env>`. A Logs Insights query for the
 last day's server errors:
 
@@ -169,6 +172,14 @@ PQ_ENV=prod npm run release        # a release, for customers: prod's entry alon
 (In Windows PowerShell: `$env:PQ_ENV = "prod"; npm run release`.) `npm run dist:win` builds the
 Windows installer and zip for trying on a PC; only a release's build checks for updates.
 
+`PQ_BUILD` picks which app is built (aws-architecture.md, "Phase 6, as built"): `internal`, the
+default, carries every site of `src/main/sites/`, for the owner's own runs, the spool runners and
+the workers adding sites (`npm start`, `npm run dist:win` and every command of adding-a-site.md
+build it); `customer` carries none, and loads its sites from the environment's signed catalog
+(section 16) once a customer signs in on one of their computers. `npm run release` always builds
+customer. To try a customer build from the checkout: `PQ_BUILD=customer node build.mjs && npx
+electron .` (it needs the environment's catalog published, and an account and computer it may use).
+
 An environment whose entry is `null` (not deployed yet) leaves the app without a backend, which
 it doesn't need yet: it works as it always has.
 
@@ -178,8 +189,10 @@ environment's entry after each deploy.
 It is committed. The app's build reads it, so a fresh clone, a new laptop or a CI release must
 build the same app from the same commit without asking AWS anything. Nothing in it is secret: the
 API URL, user pool id and app client id are public identifiers that every copy of the app carries
-(the app client has no secret), and what does need protecting (AWS credentials, the webhook
-secret) is never in it. To write it again from the last deploy's outputs, run
+(the app client has no secret), and so is the catalog key's public key (`catalogPublicKey`), which
+`app-config` reads from KMS with the deployer's credentials (no output can carry it); what does
+need protecting (AWS credentials, the webhook secret, the catalog key's private key, which never
+leaves KMS) is never in it. To write it again from the last deploy's outputs, run
 `npm run app-config -- <env>` in `infra/`; on a laptop with no `cdk-outputs/`, `npm run deploy:<env>`
 with no changes writes them again. The entry only changes when an environment's stack is made
 anew.
@@ -191,16 +204,17 @@ anew.
 | `backend/` | `npm run build` | Bundles each handler in `src/handlers` to `dist/<name>/index.mjs` |
 | `backend/` | `npm run typecheck` | Type-checks the handlers and tests |
 | `backend/` | `npm test` | The handlers' unit tests, the bundles' and the admin script's |
-| `backend/` | `npm run admin -- --env <env> <command>` | Administers accounts: shows, disables and enables one, grants overrides, changes a plan's limits, sets a test subscription (section 14) |
+| `backend/` | `npm run admin -- --env <env> <command>` | Administers accounts: shows, disables and enables one, grants overrides, changes a plan's limits, makes the owner's account, sets a test subscription (section 14) |
 | `infra/` | `npm run build` | Type-checks the CDK app and tests |
 | `infra/` | `npm test` | Synthesizes dev, staging and prod and checks their templates |
 | `infra/` | `npm run synth -- -c env=<env>` | Writes an environment's CloudFormation template to `cdk.out/` (staging and prod need the account and region, which may be placeholders for a synth) |
 | `infra/` | `npm run diff -- -c env=<env>` | What a deploy would change |
 | `infra/` | `npm run deploy:dev`, `deploy:staging`, `deploy:prod` | Deploys that environment |
-| `infra/` | `npm run destroy:dev` | Empties dev's downloads bucket, then deletes the dev stack and its data |
-| `infra/` | `npm run app-config -- <env>` | Writes the environment's entry in `config/backend.json` from `cdk-outputs/<env>.json` |
+| `infra/` | `npm run destroy:dev` | Empties dev's downloads and catalog buckets, then deletes the dev stack and its data |
+| `infra/` | `npm run app-config -- <env>` | Writes the environment's entry in `config/backend.json` from `cdk-outputs/<env>.json`, and the catalog key's public key from KMS |
 | root | `npm test` | The app's tests, the API layer's and the updater's included |
-| root | `npm run release` | Builds the installers for `PQ_ENV` and publishes them with the update feeds (section 12) |
+| root | `npm run release` | Builds the customer app's installers for `PQ_ENV`, refusing one with a site in it, and publishes them with the update feeds (section 12) |
+| root | `npm run catalog` | Builds the site catalog, signs it with `PQ_ENV`'s key and publishes it, unless it is the one published (section 16) |
 | root | `npm run legal` | Renders the terms of service and privacy policy and publishes them for `PQ_ENV` (section 13) |
 
 A synth needs no AWS credentials: `npm run synth` with no profile synthesizes dev as an
@@ -234,6 +248,31 @@ sends them through Amazon SES from the business's own domain:
 
 SES costs about $0.10 a 1,000 emails. Staging can do the same with its own address, or keep Cognito's.
 
+**Each new device's code** is emailed by the backend itself (the `devicesRegister` function), with
+SES, from the environment's `deviceCodes` sender in `infra/lib/environments.ts`; the function may
+send as that identity alone, and from its address alone (in SES's sandbox, where every recipient is
+an identity of the account that SES also authorizes the send against, to any of them, from that
+address alone). There is no other way to send them, so an
+environment without one isn't deployed: the synth stops and says why.
+
+- **dev** sends from `quietharbor@maxxspace.com`, a [mail.tm](https://mail.tm) mailbox (readable
+  through its API), verified in SES as an email address. The account's SES is in its sandbox,
+  where mail goes only to verified addresses: before a dev test account can be sent its code, verify
+  the account's email in SES, and open the link SES emails to it.
+
+  ```sh
+  aws sesv2 create-email-identity --email-identity <test account's email> --profile prequal-main --region us-east-1
+  aws sesv2 get-email-identity --email-identity <test account's email> --profile prequal-main --region us-east-1 --query VerifiedForSendingStatus
+  aws sesv2 delete-email-identity --email-identity <test account's email> --profile prequal-main --region us-east-1   # once done
+  ```
+
+  Without it the registration answers `503 code_not_sent` (the function's log says SES's "Email
+  address is not verified"). The sandbox also allows 200 emails a day, one a second.
+- **staging and prod** name none yet, and so can't be deployed. At launch, with the domain verified
+  and production access granted (steps 1 and 2), set prod's to
+  `{ from: "no-reply@<domain>", fromName: "OneProfile", identity: "<domain>" }` (a domain, out of
+  the sandbox, or the synth refuses), and staging's to its own address or domain, and deploy.
+
 ## 11. Rolling back
 
 - **A failed deploy** rolls itself back: CloudFormation returns every resource to what it was.
@@ -257,9 +296,14 @@ SES costs about $0.10 a 1,000 emails. Staging can do the same with its own addre
   the bucket's versioning keeps the previous feed for 90 days: copying its previous version back
   (`aws s3api list-object-versions --bucket <DownloadsBucketName> --prefix releases/latest`, then
   `aws s3api copy-object` with that `VersionId`) stops apps that haven't updated from taking the bad one.
-- **Tearing down**: `npm run destroy:dev` empties dev's downloads bucket and deletes dev and its
-  data. Staging and prod refuse (termination protection), and even with it turned off their table,
-  user pool, secret and downloads bucket stay.
+- **A site catalog that turns out wrong**: publish one from the last good commit
+  (`git checkout <commit> && PQ_ENV=<env> npm run catalog -- --force`). It is a new version, built
+  now, which signed-in apps take within 30 minutes. Copying an older `current.json` back would not
+  do: an app refuses a catalog older than the one it has.
+- **Tearing down**: `npm run destroy:dev` empties dev's downloads and catalog buckets and deletes dev
+  and its data; its catalog key is deleted 7 days later. Staging and prod refuse (termination
+  protection), and even with it turned off their table, user pool, secret, buckets and catalog key
+  stay.
   A stack re-created after that finds the table's name taken: `cdk import` the retained table
   rather than deleting it.
 
@@ -281,8 +325,13 @@ download from its CloudFront URL, and their installed apps update from it.
    PQ_ENV=prod npm run release -- --skip-build
    ```
 
-   It builds the Windows installer (NSIS, x64) and the Mac disk image and zip (universal: Apple
-   Silicon and Intel), checks each feed names the version and each file's SHA-512, then uploads to
+   It builds the customer app (`PQ_BUILD=customer`: no site in it; its sites come from the
+   environment's signed catalog, section 16), and refuses to go on if the build holds a site
+   recipe anyway: a sites bundle, a source map naming a site file, or a script with a site's start
+   page in it, in `dist/` before it is packaged and in each packaged app's `app.asar` after, with
+   `--skip-build` too. It builds the Windows installer (NSIS, x64) and the Mac disk image and zip
+   (universal: Apple Silicon and Intel), checks each feed names the version and each file's
+   SHA-512, then uploads to
    `s3://<DownloadsBucketName>/releases/`: the version's files first, then the latest-named copies,
    then the feeds, so an app never reads a feed naming a file not there yet. It ends by checking
    the files answer through CloudFront and printing the download links. `--platform win` or
@@ -396,11 +445,13 @@ npm run admin -- --env prod grant sam@example.com --max-devices 3 --reason "a se
 npm run admin -- --env prod grant sam@example.com --clear --yes
 npm run admin -- --env prod plan starter                          # what Starter allows
 npm run admin -- --env prod plan starter --max-devices 2 --yes    # for every Starter account, at once
+npm run admin -- --env dev owner owner@example.com --invite       # the owner's account, made if there is none
+npm run admin -- --env dev audit                                  # who changed whose role, newest first
 ```
 
 | Command | What it does |
 | --- | --- |
-| `show <user>` | The account's state, access decision, plan and entitlements, and its items |
+| `show <user>` | The account's state, access decision, plan and entitlements, and its items: its devices, the codes waiting (never their hashes) and its profile claims among them |
 | `disable <user> --reason "<why>"` | Every route refuses the account (`403 account_disabled`) and `GET /me` says `DISABLED`, until it is enabled |
 | `enable <user>` | Turns it back on |
 | `grant <user> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N] [--trial-hours N] --reason "<why>"` | Overrides those of the plan's limits for this account (its `ENTITLEMENTS` item) |
@@ -408,6 +459,14 @@ npm run admin -- --env prod plan starter --max-devices 2 --yes    # for every St
 | `plan <starter\|pro> [the same limits]` | Shows what a plan allows, or changes it for every account on it (its `PLAN#` item) |
 | `subscription <user> --status <ACTIVE\|PAST_DUE\|CANCELLED\|EXPIRED> --plan <starter\|pro> [--period-end <time>] [--past-due-since <time>] [--cancel-at-period-end]` | For tests, in dev and staging only: sets the account's subscription (`provider: admin`). A past due one is past due from now unless told; a cancelled one needs `--period-end` |
 | `subscription <user> --delete` | For tests: removes it |
+| `owner <user> [--invite]` | Makes the account the owner's (the user pool's `owners` group): unrestricted, never billed, and the one that may invite testers in the app (aws-architecture.md, "The owner and testers, as built"). With `--invite`, an email that has no account gets one, its email verified, and Cognito emails it a temporary password; without it, a mistyped address is refused rather than made an owner. Its sign-ins have the role at their next token, within the hour |
+| `owner <user> --remove` | Takes the owner's role back, within the hour |
+| `audit [--limit N]` | The latest records (20 by default) of role changes: each tester invited, granted or cancelled from the app, and each `owner` change, with who made it and when |
+
+`show` also says the account's role (`owner`, `tester` or none), its groups and its tester grant.
+The owner's role is given only here, never by the app or a route; the owner's own account is made
+in each environment with `owner --invite` (prod's at launch), and its testers from the app's
+Testers card.
 
 A `<time>` is ISO 8601 in UTC (`2026-11-14T00:00:00Z`), `now`, or `now` plus or minus days, hours
 or minutes (`now+30d`, `now-73h`). Every change in prod needs `--yes`. Prod's subscriptions are
@@ -423,10 +482,22 @@ is ever stored in GitHub.
 Once, in the AWS account (a small CDK stack can own these later):
 
 1. **IAM > Identity providers > Add provider**: OpenID Connect, provider URL
-   `https://token.actions.githubusercontent.com`, audience `sts.amazonaws.com`.
+   `https://token.actions.githubusercontent.com`, audience `sts.amazonaws.com`. Done for
+   976033325938 on 2026-10-14, for the site catalog's publisher (section 16):
+
+   ```sh
+   aws iam create-open-id-connect-provider --profile prequal-main --url https://token.actions.githubusercontent.com --client-id-list sts.amazonaws.com --tags Key=app,Value=prequal-checker
+   ```
+
+   It is the account's, shared by every environment's roles, so no stack owns it: deleting dev
+   leaves it.
 2. A role per environment, such as `prequal-checker-deploy-prod`, trusted by that provider with
    the conditions `token.actions.githubusercontent.com:aud` = `sts.amazonaws.com` and
-   `token.actions.githubusercontent.com:sub` = `repo:toniojbusiness/prequal-checker:environment:prod`.
+   `token.actions.githubusercontent.com:sub` =
+   `repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:prod`. This repository's
+   OIDC subjects are immutable: they name the owner and the repository with their numeric ids
+   (`gh api repos/toniojbusiness/prequal-checker/actions/oidc/customization/sub` answers the
+   prefix), so a role trusting `repo:toniojbusiness/prequal-checker:...` is never assumed.
    Its only permission: `sts:AssumeRole` on the CDK bootstrap roles
    (`arn:aws:iam::976033325938:role/cdk-hnb659fds-*`), through which CDK deploys.
 
@@ -467,6 +538,45 @@ jobs:
 
 A second workflow can run the tests on every pull request, and deploy dev on every push to the
 default branch.
+
+## 16. Publishing the site catalog
+
+A customer build carries no site: it runs the environment's site catalog, which `GET /sites` hands
+to a signed-in account that may use the app on one of its computers (aws-architecture.md, "Phase 6,
+as built"). `npm run catalog` (`scripts/catalog.mjs`) builds it from the checkout's
+`src/main/sites/` (the bundle `node build.mjs` writes as `dist/sites.js`, the site files checked as
+the build checks them), signs its manifest with the environment's KMS key, checks the signature
+with the app's own check against `config/backend.json`'s `catalogPublicKey`, and uploads the
+version's script and signed manifest, then `catalog/current.json`, which names the one handed out.
+A catalog whose script is the one published is not published again.
+
+```sh
+PQ_ENV=dev npm run catalog -- --dry-run   # builds it into release/catalog/dev/, touching no AWS
+PQ_ENV=dev npm run catalog                # signs and publishes it (the deployer's credentials)
+PQ_ENV=dev npm run catalog -- --force     # a new version even of the same script (a rollback)
+```
+
+Only the deployer (IAM Identity Center's AdministratorAccess roles, `catalog.signers` in
+`infra/lib/environments.ts`) and the environment's publisher role may sign: the key's policy names
+them, and no function may use the key. Signed-in apps take a new catalog at their next check: at
+the start, at a sign-in, and every 30 minutes.
+
+**Automatically, on every push to master** (`.github/workflows/catalog.yml`), for dev: GitHub's
+OpenID Connect token is traded for the publisher role `prequal-checker-dev-catalog-publisher`
+(`CatalogPublisherRoleArn`), made by the stack and trusted only for this repository's jobs in its
+GitHub environment `dev`, which may upload a catalog, sign one and read its stack's outputs. No AWS
+key is stored in GitHub. It needs, once, the account's GitHub OIDC provider (section 15, done for
+976033325938) and, in GitHub's **Settings > Environments > dev**, the variables
+`CATALOG_PUBLISHER_ROLE_ARN` (the output) and `AWS_REGION` (`us-east-1`). The workflow can also be
+run by hand from the Actions tab (`workflow_dispatch`).
+
+**Staging and prod, at launch (step 12)**: set the environment's `catalog.publisher` in
+`infra/lib/environments.ts` (`{ repository: REPOSITORY, environment: "prod" }`, trusted as the
+subject `repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:prod`), deploy it (its publisher role and the key's policy naming it are added; read the diff), make the
+GitHub environment (prod with a required reviewer) with the two variables, and add its job to the
+workflow, as dev's is. Until then, publish them from a laptop as above. Each environment's catalog
+must be published before its first customer build is released: until one is, `GET /sites` answers
+`503 catalog_unavailable`, and the app has no sites.
 
 ## Deployed so far
 
@@ -550,6 +660,89 @@ its end set an hour in the past, answered expired (`trial_ended`); without a mac
 `computer_unidentified`; from a computer that never had a trial, the second got its own. The
 function's log showed every request answered 200. The draft privacy policy, with the trial records,
 was published to dev (`PQ_ENV=dev npm run legal`).
+
+**dev, devices (Phase 5, step 4)**, on 2026-10-14 (UTC), after rebasing onto master and with the
+diff read first: the four device and profile functions, their roles, log groups and routes new;
+`GET /me`'s policy (`UpdateItem`, for the profile salt) and every function's code updated in place;
+nothing replaced. The sending identity, `quietharbor@maxxspace.com`, was verified in SES first.
+Dev's first code showed that SES's sandbox authorizes a send against the recipient's identity too
+("not authorized to perform ses:SendEmail on resource ...identity/<the recipient>"), so a sandboxed
+environment's grant is any identity of the account, from the sender's address alone; and that an
+unused value in a transaction's expression is refused (a pending device's activation sent one,
+which a test now catches for every write). Both were fixed and deployed the same hour.
+
+End to end, with three test accounts made for it (an administrator's `admin-create-user`, their
+mail.tm addresses verified in SES, subscriptions set with the admin script) and deleted after, with
+every item they made and their SES identities: the app's own services (its `Backend`, one userData
+folder a computer) registered computers against dev and read each code from the account's
+mailbox. Starter's first computer waited on its code and was added with it; its second was refused
+(`device_limit_reached`, 1). Pro took 2 and refused a third. Removing one signed it out at its next
+request, with the app's explanation, and its refresh token was then refused by Cognito
+(`NotAuthorizedException`: the removed device forgotten); a slot freed, another computer was added,
+and the third removal in 30 days was refused with the day the next frees up. The removed computer,
+signed in again, was no longer refused as removed and was held to the plan's computers. Wrong codes
+counted down from 4 tries left; after 5, even the right one was refused; a new code within the
+minute was refused; one a minute on came; an expired one (its end moved to a minute ago in the
+table) was refused, and a fresh one added the computer. Starter claimed one person and refused a
+second distinct one, the same one again using nothing; a computer not added couldn't claim; Pro
+claimed two. The same person claimed on the Starter and the Pro account is two unrelated
+`PROFILE#` keys. The app built for dev, run as a second Starter computer, showed the limit and the
+other computer, removed it after its confirmation, took the emailed code, and listed itself.
+
+**dev, the site catalog (Phase 6, step 5)**, on 2026-10-14 (UTC), from the branch rebased onto
+Phase 5's devices, with `npm run diff -- -c env=dev` read first: only new resources (the catalog's
+KMS key and alias, its bucket and bucket policy, `GET /sites`' function, role, log group, route and
+integration, the publisher role and its policy) and three outputs; nothing changed or replaced.
+GitHub's OIDC provider was made once first (section 15). `npm run app-config -- dev` wrote dev's
+`catalogPublicKey`; `PQ_ENV=dev npm run catalog` published dev's first catalog
+(`20261014T164148Z-efaeb03955e5`: 951 sites, 0.87 MB), and again said "Unchanged" with nothing new.
+End to end, with one test account made for it (an administrator's `admin-create-user`, its mail.tm
+address verified in SES) and deleted after with its SES identity, mailbox and every item it made,
+and the customer build (`PQ_BUILD=customer`) run in its own home folders with a mock keychain:
+signed out, the list said to sign in; signed in, to accept the terms (`403 terms_required`); with
+them accepted, that this computer wasn't set up (`device_pending`); with its emailed code entered,
+it downloaded the catalog through `GET /sites`' link, checked it and listed its 951 sites, kept
+encrypted (`userData/catalog/`). A changed site file (a site's name), published with
+`npm run catalog`, reached the app at its next start, and the file restored and published again
+reached the running app; an unchanged catalog was answered 304 and not downloaded. A catalog in
+the bucket signed by another key was refused, by the app with a copy (kept, and the refusal logged)
+and by a second computer of the account without one (no sites, saying why), and none of its code
+ran. The account disabled, and then given an expired subscription with the admin script, was
+refused at once (`account_disabled`, `account_expired`), its copy no longer used. With the
+backend unreachable (a build pointed at an address that refuses), the copy ran within the day and,
+its last authorization moved 25 hours back, no longer; reached again, the sites came back. The
+shared test spool ran `orvis-signup` in test mode from the dev catalog's verified script (the job's
+`sites` folder), done, stopped on its create button.
+
+**dev, the owner and testers**, on 2026-10-14 (UTC), after rebasing onto step 5 and with the diff
+read first: the `owners` user pool group, the three `/admin/testers` functions, their roles, log
+groups and routes new; every function's code updated in place; nothing replaced. It came from
+before the catalog publisher's immutable OIDC subject was merged, so it set that role's trust back
+to the plain `repo:toniojbusiness/prequal-checker:environment:dev` subject until dev's next deploy
+from master puts the immutable one back.
+
+End to end, with test accounts made for it (an ordinary one with an admin-set Pro subscription, a
+test owner, and three testers the owner invited, their mail.tm addresses verified in SES where they
+added a computer) and deleted after, with every item and record they made and their SES identities.
+The ordinary account was refused `403 owner_required` on all three owner routes, with or without
+headers claiming the role; Cognito refused it setting a groups attribute on itself, and adding
+itself to the group without AWS credentials. The admin script's `owner` put the test owner in the
+group: its access token then carried `cognito:groups ["owners"]`, `GET /me` said `OWNER` with every
+limit null, and it added 4 computers (each with its emailed code), claimed 3 people and removed 3
+computers in a row; a computer of it still waiting on its code was refused the owner routes. The
+owner invited a tester from the app's service: Cognito emailed the temporary password, the first
+sign-in asked for a new one, and the tester was `TESTER` on Pro with no trial, added its computer and
+claimed a person. Cancelled, it was refused at its next request (`tester_ended`); granted again, it
+had access back. A tester given an end 150 seconds ahead was refused once it passed. `audit` listed
+each action with who made it, and `owner --remove` took the role from the next sign-in. The app
+built for dev, signed in as the test owner on a new computer, showed "Owner · unrestricted, never
+billed" and the Testers card, invited a tester by email (the invite arrived), listed it and ended its
+access after asking.
+
+The owner's own dev account was then made with `owner <email> --invite`: Cognito emailed it a
+temporary password, and it is in `owners`, waiting on its first sign-in. Device codes in dev reach
+only addresses verified in SES's sandbox (section 10), so its address, and a dev tester's, is
+verified there before a computer is added.
 
 Staging and prod are not deployed yet. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

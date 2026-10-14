@@ -1,9 +1,10 @@
 import { type Category, CATEGORIES, CATEGORY_ORDER } from "../shared/categories";
-import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SitesView, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { initAccount } from "./account";
 import { initGmail } from "./gmail";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
+import { initTesters } from "./testers";
 import { initUpdates } from "./updates";
 import { tally as joinTally } from "./text";
 import { initVirtualList } from "./virtualList";
@@ -628,6 +629,8 @@ function cleanIpcError(err: unknown): string {
 // Sites and runs
 
 let sites: SiteInfo[] = [];
+/** Where the sites come from, and why there are none where there are none: a customer build's catalog not loaded yet, or not to be had. */
+let sitesSource: SitesView = { source: "bundled", state: "ready", message: null };
 /** Each site's live run state, as main last sent it. */
 const states = new Map<string, RunState>();
 /** Each site's last status message this session, as main last sent it. */
@@ -796,6 +799,12 @@ const folded: Record<SiteInfo["kind"], Set<Category>> = { prequal: new Set(), si
 
 /** Each site's searchable text: its name, domain and category, lower case. */
 const searchText = new Map<string, string>();
+
+/** searchText for the sites there are now. */
+function indexSites(): void {
+  searchText.clear();
+  for (const site of sites) searchText.set(site.id, `${site.name} ${site.domain} ${CATEGORIES[site.category].name} ${CATEGORIES[site.category].group}`.toLowerCase());
+}
 
 function filterText(): string {
   return ($("site-filter") as HTMLInputElement).value.trim().toLowerCase();
@@ -1125,7 +1134,7 @@ function renderSites(): void {
   const shown = passing();
   const empty = $("sites-empty");
   empty.hidden = !!shown.length;
-  empty.textContent = !sites.length ? "No sites yet." : chip === "all" || !passing("chip").length ? "No sites match." : EMPTY_CHIP[chip];
+  empty.textContent = !sites.length ? (sitesSource.message ?? "No sites yet.") : chip === "all" || !passing("chip").length ? "No sites match." : EMPTY_CHIP[chip];
   $("sites-scroll").hidden = !shown.length;
   rowWhy = why;
   siteList.setItems(listItems(shown));
@@ -2097,7 +2106,8 @@ async function init(): Promise<void> {
   new ResizeObserver(() => {
     if (panel.open) api.setPanelTop($("panel-head").offsetHeight);
   }).observe($("panel-head"));
-  initAccount(api, h, $("account-card"), cleanIpcError);
+  const testers = initTesters(api, h, $("testers-card"), cleanIpcError);
+  initAccount(api, h, $("account-card"), cleanIpcError, (plan) => testers.show(plan));
   const gmail = initGmail(api, h, $("gmail-card"), cleanIpcError);
   healthCard = initHealth(api, h, $("health-card"), {
     cleanError: cleanIpcError,
@@ -2114,12 +2124,21 @@ async function init(): Promise<void> {
   let ledger: Record<string, SiteRecord>;
   let runs: YoloRun[];
   let profiles: ProfilesView;
-  [profiles, , sites, runs, ledger, theme.value, current, panel] = await Promise.all([
-    api.getProfiles(), readProfile(), orElse(api.listSites(), [], "The sites"), orElse(api.lastYoloRuns(), [], "The last YOLO runs"),
+  [profiles, , sites, sitesSource, runs, ledger, theme.value, current, panel] = await Promise.all([
+    api.getProfiles(), readProfile(), orElse(api.listSites(), [], "The sites"), orElse(api.sitesStatus(), sitesSource, "Where the sites come from"), orElse(api.lastYoloRuns(), [], "The last YOLO runs"),
     orElse(api.siteLedger(), {}, "The sites' outcomes"), orElse(api.getTheme(), "system", "The theme"), orElse(api.currentRun(), null, "The run going on"), orElse(api.panel(), panel, "The panel"),
   ]);
   records = new Map(Object.entries(ledger));
-  for (const site of sites) searchText.set(site.id, `${site.name} ${site.domain} ${CATEGORIES[site.category].name} ${CATEGORIES[site.category].group}`.toLowerCase());
+  indexSites();
+  // A customer build's catalog, as it loads, changes or can no longer be used: the list as it is now.
+  api.onSites((view) => {
+    sitesSource = view;
+    void orElse(api.listSites(), [], "The sites").then((list) => {
+      sites = list;
+      indexSites();
+      renderSites();
+    });
+  });
   profileList = profiles;
   await orElse(loadProgress(), undefined, "The other profiles' progress");
   // A command-line run or the background runner may have recorded outcomes meanwhile, of this

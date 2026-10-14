@@ -14,20 +14,40 @@ const BACKEND = path.resolve(import.meta.dirname, "..");
 const sent: Array<{ target: string; body: Record<string, unknown> }> = [];
 /** The terms the stand-in's account accepted. */
 let accepted = "2025-01";
-/** What the stand-in answers each call: the account's partition, no PLAN# item yet, the fingerprint secret, and an empty success for a write. */
+/** More of the account's partition than its ACCOUNT item: a subscription, a device. */
+let more: Record<string, unknown>[] = [];
+const INSTALLATION = "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b";
+const DEVICE_KEY = "us-east-1_aaaaaaaa-0000-4000-8000-000000000001";
+/** What the stand-in answers each call: the account's partition, no PLAN# item yet, the fingerprint secret, the user pool's user, and an empty success for a write. */
 const answers: Record<string, unknown> = {
-  "DynamoDB_20120810.Query": () => ({ Items: [{ PK: { S: "USER#user-123" }, SK: { S: "ACCOUNT" }, termsVersion: { S: accepted } }], Count: 1 }),
+  "DynamoDB_20120810.Query": () => ({ Items: [{ PK: { S: "USER#user-123" }, SK: { S: "ACCOUNT" }, termsVersion: { S: accepted }, version: { N: "1" } }, ...more], Count: 1 + more.length }),
   "DynamoDB_20120810.GetItem": () => ({ Item: { PK: { S: "USER#user-123" }, SK: { S: "ACCOUNT" }, termsVersion: { S: accepted } } }),
+  "DynamoDB_20120810.UpdateItem": () => ({ Attributes: { profileSalt: { S: "salt-of-the-stand-in" } } }),
   "secretsmanager.GetSecretValue": () => ({ ARN: "arn:aws:secretsmanager:us-east-1:000000000000:secret:fp", Name: "fp", SecretString: "f".repeat(64) }),
+  "AWSCognitoIdentityProviderService.AdminGetUser": () => ({ Username: "user-123", UserStatus: "CONFIRMED", UserAttributes: [{ Name: "email", Value: "sam@example.com" }, { Name: "email_verified", Value: "true" }] }),
+  "AWSCognitoIdentityProviderService.AdminCreateUser": () => ({ User: { Username: "7e57e700-0000-4000-8000-000000000001", UserStatus: "FORCE_CHANGE_PASSWORD", Attributes: [{ Name: "sub", Value: "7e57e700-0000-4000-8000-000000000001" }] } }),
+  "SESv2.SendEmail": () => ({ MessageId: "m-1" }),
 };
+/** The catalog bucket's current.json, as scripts/catalog.mjs writes it. */
+const CATALOG_VERSION = "20261014T110000Z-3fa9c2b41d07";
+const CURRENT = JSON.stringify({ manifest: JSON.stringify({ format: 1, version: CATALOG_VERSION, environment: "dev", builtAt: "2026-10-14T11:00:00Z", sha256: `3fa9c2b41d07${"0".repeat(52)}`, size: 812345, sites: 952 }), signature: "MEUCIQDr0dwL4bS3+Q==" });
 const server = createServer((req, res) => {
   let body = "";
   req.on("data", (chunk: Buffer) => (body += chunk.toString()));
   req.on("end", () => {
-    const target = String(req.headers["x-amz-target"] ?? "");
+    // S3, path style on a loopback address: the catalog's current.json.
+    if (req.method === "GET" && req.url?.startsWith("/prequal-checker-test-catalog/")) {
+      sent.push({ target: `s3:GetObject ${req.url.split("?")[0]}`, body: {} });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(CURRENT);
+      return;
+    }
+    // SES's v2 API is REST: its call is its path.
+    const target = req.url === "/v2/email/outbound-emails" ? "SESv2.SendEmail" : String(req.headers["x-amz-target"] ?? "");
     const parsed = JSON.parse(body || "{}") as Record<string, unknown>;
     sent.push({ target, body: parsed });
-    res.writeHead(200, { "content-type": target.startsWith("secretsmanager.") ? "application/x-amz-json-1.1" : "application/x-amz-json-1.0" });
+    const type = target.startsWith("DynamoDB") ? "application/x-amz-json-1.0" : target.startsWith("SESv2") ? "application/json" : "application/x-amz-json-1.1";
+    res.writeHead(200, { "content-type": type });
     // GetItem of a PLAN# item: there is none yet, so the bundle seeds it.
     const plan = target.endsWith("GetItem") && JSON.stringify(parsed.Key).includes("PLAN#");
     res.end(JSON.stringify(plan ? {} : ((answers[target] as (() => unknown) | undefined)?.() ?? {})));
@@ -49,7 +69,14 @@ before(async () => {
     AWS_SECRET_ACCESS_KEY: "test",
     AWS_ENDPOINT_URL_DYNAMODB: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     AWS_ENDPOINT_URL_SECRETS_MANAGER: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    AWS_ENDPOINT_URL_COGNITO_IDENTITY_PROVIDER: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    AWS_ENDPOINT_URL_SESV2: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    AWS_ENDPOINT_URL_S3: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    CATALOG_BUCKET: "prequal-checker-test-catalog",
     FINGERPRINT_SECRET_ARN: "arn:aws:secretsmanager:us-east-1:000000000000:secret:fp",
+    USER_POOL_ID: "us-east-1_Example1",
+    CODE_EMAIL_FROM: "no-reply@example.com",
+    CODE_EMAIL_FROM_NAME: "OneProfile",
   });
 });
 after(() => {
@@ -82,8 +109,9 @@ test("the bundled GET /me starts a trial: the plan seeded, the secret read from 
     assert.deepEqual(answer.entitlements, { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 });
     assert.deepEqual(
       sent.map((call) => call.target),
-      ["DynamoDB_20120810.Query", "DynamoDB_20120810.GetItem", "DynamoDB_20120810.PutItem", "secretsmanager.GetSecretValue", "DynamoDB_20120810.TransactWriteItems"],
+      ["DynamoDB_20120810.Query", "DynamoDB_20120810.GetItem", "DynamoDB_20120810.PutItem", "secretsmanager.GetSecretValue", "DynamoDB_20120810.TransactWriteItems", "DynamoDB_20120810.UpdateItem"],
     );
+    assert.equal(answer.profiles.salt, "salt-of-the-stand-in");
     assert.ok(!JSON.stringify(sent).includes(machineKey), "the machine key itself is never written");
   } finally {
     accepted = "2025-01";
@@ -96,10 +124,103 @@ test("the bundled POST /terms writes its transaction through the SDK it carries"
   assert.equal(sent.at(-1)?.target, "DynamoDB_20120810.TransactWriteItems");
 });
 
+/** A signed-in request from the stand-in's installation, on its Cognito device. */
+const fromDevice = (routeKey: string, request: { body?: string } = {}) =>
+  signedIn(routeKey, { sub: "user-123", token_use: "access", username: "user-123", device_key: DEVICE_KEY }, { ...request, headers: { "x-installation-id": INSTALLATION } });
+
+test("the bundled POST /devices/register asks the user pool for the email, writes the device's transaction and emails its code through SES, from the address it is given", async () => {
+  accepted = "2026-10";
+  more = [{ PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "pro" } }];
+  sent.length = 0;
+  try {
+    const response = await (await bundled("devicesRegister"))(fromDevice("POST /devices/register", { body: JSON.stringify({ platform: "darwin", appVersion: "1.4.0", label: "Mac" }) }));
+    assert.equal(response.statusCode, 202, response.body);
+    assert.deepEqual(
+      sent.map((call) => call.target),
+      ["DynamoDB_20120810.Query", "DynamoDB_20120810.GetItem", "DynamoDB_20120810.PutItem", "AWSCognitoIdentityProviderService.AdminGetUser", "secretsmanager.GetSecretValue", "DynamoDB_20120810.TransactWriteItems", "SESv2.SendEmail"],
+    );
+    assert.deepEqual(sent[3]?.body, { UserPoolId: "us-east-1_Example1", Username: "user-123" });
+    const email = sent[6]?.body as { FromEmailAddress: string; Destination: { ToAddresses: string[] }; Content: { Simple: { Subject: { Data: string } } } };
+    assert.equal(email.FromEmailAddress, '"OneProfile" <no-reply@example.com>');
+    assert.deepEqual(email.Destination.ToAddresses, ["sam@example.com"]);
+    const code = /code: (\d{6})$/.exec(email.Content.Simple.Subject.Data)?.[1];
+    assert.ok(code && !JSON.stringify(sent[5]?.body).includes(code), "the code is emailed, never written");
+  } finally {
+    accepted = "2025-01";
+    more = [];
+  }
+});
+
+test("the bundled DELETE /devices/{id} removes the device in a transaction and has Cognito forget it", async () => {
+  accepted = "2026-10";
+  const other = "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c";
+  more = [
+    { PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "pro" } },
+    { PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${other}` }, status: { S: "ACTIVE" }, cognitoDeviceKey: { S: "us-east-1_bbbbbbbb-0000-4000-8000-000000000002" } },
+  ];
+  sent.length = 0;
+  try {
+    const response = await (await bundled("devicesRemove"))({ ...fromDevice("DELETE /devices/{installationId}"), pathParameters: { installationId: other } });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.Query", "DynamoDB_20120810.GetItem", "DynamoDB_20120810.PutItem", "DynamoDB_20120810.TransactWriteItems", "AWSCognitoIdentityProviderService.AdminForgetDevice"]);
+    assert.deepEqual(sent[4]?.body, { UserPoolId: "us-east-1_Example1", Username: "user-123", DeviceKey: "us-east-1_bbbbbbbb-0000-4000-8000-000000000002" });
+  } finally {
+    accepted = "2025-01";
+    more = [];
+  }
+});
+
+test("the bundled GET /devices and POST /profiles/claim answer through the SDKs they carry", async () => {
+  accepted = "2026-10";
+  more = [
+    { PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "starter" } },
+    { PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${INSTALLATION}` }, status: { S: "ACTIVE" }, cognitoDeviceKey: { S: DEVICE_KEY } },
+  ];
+  sent.length = 0;
+  try {
+    const listed = await (await bundled("devicesList"))(fromDevice("GET /devices"));
+    assert.equal(listed.statusCode, 200, listed.body);
+    assert.deepEqual(JSON.parse(listed.body ?? "").devices.map((device: { current: boolean }) => device.current), [true]);
+    const claimed = await (await bundled("profilesClaim"))(fromDevice("POST /profiles/claim", { body: JSON.stringify({ fingerprint: "S".repeat(43) }) }));
+    assert.equal(claimed.statusCode, 200, claimed.body);
+    assert.equal(sent.at(-1)?.target, "DynamoDB_20120810.TransactWriteItems");
+    assert.ok(!JSON.stringify(sent).includes("S".repeat(43)), "the fingerprint itself is never written");
+  } finally {
+    accepted = "2025-01";
+    more = [];
+  }
+});
+
+test("the bundled GET /sites reads the catalog's current.json from S3 and signs a link to its script, through the SDK it carries", async () => {
+  accepted = "2026-10";
+  sent.length = 0;
+  try {
+    // Not an active device of the account: answered as the account checks answer it, before S3 is asked.
+    more = [{ PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "pro" } }];
+    const refused = await (await bundled("sites"))(fromDevice("GET /sites"));
+    assert.equal(refused.statusCode, 403, refused.body);
+    assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.Query"]);
+    more.push({ PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${INSTALLATION}` }, status: { S: "ACTIVE" }, cognitoDeviceKey: { S: DEVICE_KEY } });
+    sent.length = 0;
+    const response = await (await bundled("sites"))(fromDevice("GET /sites"));
+    assert.equal(response.statusCode, 200, response.body);
+    const { catalog } = JSON.parse(response.body ?? "");
+    assert.equal(catalog.version, CATALOG_VERSION);
+    const link = new URL(catalog.url);
+    assert.equal(link.pathname, `/prequal-checker-test-catalog/catalog/${CATALOG_VERSION}/sites.js`);
+    assert.equal(link.searchParams.get("X-Amz-Expires"), "300");
+    assert.ok(link.searchParams.get("X-Amz-Signature"));
+    assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.Query", "s3:GetObject /prequal-checker-test-catalog/catalog/current.json"]);
+  } finally {
+    accepted = "2025-01";
+    more = [];
+  }
+});
+
 test("the bundled GET /health answers, and each bundle logs its requests", async () => {
   assert.equal((await (await bundled("health"))({ requestContext: { requestId: "r", routeKey: "GET /health" } })).statusCode, 200);
   assert.deepEqual(
     logged.flatMap((line) => (line as { route?: string }).route ?? []),
-    ["GET /me", "GET /me", "POST /terms", "GET /health"],
+    ["GET /me", "GET /me", "POST /terms", "POST /devices/register", "DELETE /devices/{installationId}", "GET /devices", "POST /profiles/claim", "GET /sites", "GET /sites", "GET /health"],
   );
 });

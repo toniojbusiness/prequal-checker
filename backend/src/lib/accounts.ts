@@ -1,5 +1,6 @@
 import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { randomUUID } from "node:crypto";
 import { PLAN_DEFAULTS, type PlanId } from "./plans.ts";
 
 /** An account's ACCOUNT item (docs/aws-architecture.md, "DynamoDB design"), as far as the backend reads it. */
@@ -10,6 +11,59 @@ export interface AccountItem {
   /** Set by an administrator (the admin script): the account may do nothing until it is cleared. */
   disabledAt?: string;
   disabledReason?: string;
+  /** The devices that hold one of the plan's: PENDING and ACTIVE ones. */
+  activeDevices?: number;
+  /** The people (PROFILE# claims) the account has. */
+  activeProfiles?: number;
+  /** When each device removal of the last 30 days was made, ISO 8601: the swaps used. */
+  recentSwaps?: string[];
+  /** When each device code of the last day was emailed, ISO 8601. */
+  recentCodes?: string[];
+  /** The random salt the app derives its profile fingerprints with (POST /profiles/claim), base64url. */
+  profileSalt?: string;
+  /** Raised by every change that decides on what the item said: a write conditioned on it fails if another came between. */
+  version?: number;
+}
+
+export const DEVICE_STATUSES = ["PENDING", "ACTIVE", "REMOVED"] as const;
+export type DeviceStatus = (typeof DEVICE_STATUSES)[number];
+
+/** A DEVICE#<installationId> item: an installation of the app on the account, and the Cognito device its sign-in is bound to. */
+export interface DeviceItem {
+  installationId: string;
+  status: DeviceStatus;
+  platform?: string;
+  appVersion?: string;
+  /** The customer's name for it: the computer's name. */
+  label?: string;
+  registeredAt?: string;
+  verifiedAt?: string;
+  lastSeenAt?: string;
+  removedAt?: string;
+  /** The Cognito device (the access token's device_key) whose sign-in its code was entered on: the only one that may use it. */
+  cognitoDeviceKey?: string;
+}
+
+/** A VERIFY#<installationId> item: the code emailed for an installation, kept only as its hash. */
+export interface CodeItem {
+  installationId: string;
+  /** The backend's HMAC of the code (devices.ts), never the code. */
+  codeHash: string;
+  /** Wrong codes entered against it. */
+  attempts: number;
+  sentAt: string;
+  /** Where it was emailed, masked as the answers show it (s•••@example.com). */
+  sentTo?: string;
+  /** When it stops being accepted, in seconds since 1970: also the table's time to live. */
+  expiresAt: number;
+}
+
+/** A PROFILE#<key> item: a person the account claimed against its plan's (POST /profiles/claim). */
+export interface ProfileClaimItem {
+  /** The backend's HMAC of the app's fingerprint of the person (profiles.ts). */
+  key: string;
+  claimedAt: string;
+  installationId?: string;
 }
 
 /** The account's one trial, started by the server at its first GET /me with the current terms accepted. */
@@ -38,14 +92,125 @@ export interface SubscriptionItem {
   lastEventAt?: string;
 }
 
+/**
+ * The account's TESTER item: the owner's grant of free Pro-level access (roles.ts), until `endsAt`
+ * (none: until cancelled) or `cancelledAt`. In GSI1 under TESTERS, which lists them for the owner.
+ */
+export interface TesterItem {
+  /** The owner's user id. */
+  grantedBy: string;
+  grantedAt: string;
+  endsAt?: string;
+  cancelledAt?: string;
+  /** The owner's user id. */
+  cancelledBy?: string;
+}
+
+/** What the record of an administrative action says was done (an AUDIT item). */
+export const AUDIT_ACTIONS = ["tester.invite", "tester.grant", "tester.cancel", "owner.add", "owner.remove"] as const;
+export type AuditAction = (typeof AUDIT_ACTIONS)[number];
+
+/**
+ * An AUDIT item: who did what to which account, and when, kept as the record of every change to
+ * an account's role, whether the owner's from the app or an operator's with the admin script.
+ */
+export interface AuditEntry {
+  /** The server's time, ISO 8601. */
+  at: string;
+  /** Who: the owner's user id, or the operator's AWS identity (its ARN), for the admin script's. */
+  actor: string;
+  action: AuditAction;
+  /** The account acted on: its user id. */
+  target: string;
+  /** A tester's end, as granted ("none": until cancelled). */
+  endsAt?: string;
+  /** Whether Cognito emailed an invite with a temporary password. */
+  invited?: boolean;
+}
+
 /** Everything about an account the request is authorized with, from one query on its partition. */
 export interface AccountRecord {
   account: AccountItem | null;
   trial: TrialItem | null;
   subscription: SubscriptionItem | null;
+  /** The owner's grant of tester access, running or ended; null for an account never made a tester. */
+  tester: TesterItem | null;
   /** The account's ENTITLEMENTS item: its overrides of the plan's limits, if support granted any. */
   entitlements: Record<string, unknown> | null;
+  /** Its DEVICE# items, removed ones too. */
+  devices: DeviceItem[];
+  /** Its VERIFY# items: the codes emailed and not yet entered. */
+  codes: CodeItem[];
+  /** Its PROFILE# claims. */
+  profiles: ProfileClaimItem[];
 }
+
+/** The record of an account that has no items. */
+export const EMPTY_RECORD: Readonly<AccountRecord> = { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], codes: [], profiles: [] };
+
+/** How a write conditioned on what was read went: made, or not, as something changed since (read again and decide again). */
+export type Written = "written" | "conflict";
+
+/**
+ * A device registering, as one transaction (access pattern 3): the DEVICE# item put (new, or a
+ * removed one coming back), its code kept, and on the account one more of the plan's devices taken,
+ * on condition that fewer than `maxDevices` are, and that its `version` is still the one decided on.
+ */
+export interface Registration {
+  version: number;
+  device: DeviceItem;
+  /** The device's status before: none (a new installation), or REMOVED (it comes back). */
+  was: null | "REMOVED";
+  /** The plan's devices; null for no limit (the owner's). */
+  maxDevices: number | null;
+  code: CodeItem;
+  /** The account's code sends of the last day, with this one. */
+  recentCodes: string[];
+}
+
+/** A new code for a device that waits on one (PENDING), or an active one asking again from another sign-in: the device's status must still be `status`. */
+export interface CodeSend {
+  version: number;
+  status: "PENDING" | "ACTIVE";
+  code: CodeItem;
+  recentCodes: string[];
+}
+
+/** A code entered rightly: the device becomes ACTIVE, bound to `cognitoDeviceKey`, and the code goes, both only if neither changed since. */
+export interface Verification {
+  installationId: string;
+  /** The device's status and Cognito device before (ACTIVE: another sign-in's, which this one replaces). */
+  from: { status: "PENDING" | "ACTIVE"; cognitoDeviceKey: string | null };
+  cognitoDeviceKey: string;
+  /** The code's hash and attempts as read. */
+  codeHash: string;
+  attempts: number;
+  at: string;
+  details: DeviceDetails;
+}
+
+/** What a device says of itself each time it registers. */
+export interface DeviceDetails {
+  platform: string;
+  appVersion: string;
+  label?: string;
+}
+
+/**
+ * A device removed (access pattern 4): REMOVED with the time, its code gone, and on the account one
+ * fewer of the plan's devices and `recentSwaps` as given (the last 30 days' removals, with this one
+ * for an ACTIVE device), on condition that its `version` is still the one decided on.
+ */
+export interface Removal {
+  version: number;
+  installationId: string;
+  from: "PENDING" | "ACTIVE";
+  at: string;
+  recentSwaps: string[];
+}
+
+/** How a profile claim went: claimed now, claimed before (nothing used), or the plan's people all claimed. */
+export type ClaimOutcome = "claimed" | "exists" | "limit";
 
 /** A terms acceptance, as POST /terms records it. */
 export interface Acceptance {
@@ -68,6 +233,9 @@ export interface TrialStart {
 
 /** How starting a trial went: started; the account had one already (another request started it); or the computer had one, for another account. */
 export type TrialOutcome = "started" | "exists" | "computer_used";
+
+/** A tester as the owner's list has it: the grant, and whose account it is. */
+export type TesterGrant = TesterItem & { userId: string };
 
 /** The accounts in the table: what the routes read and write of them. */
 export interface Accounts {
@@ -92,11 +260,40 @@ export interface Accounts {
    * first acceptance's time.
    */
   acceptTerms(userId: string, acceptance: Acceptance): Promise<string>;
+  /** Registers a device within the plan's limit (Registration). */
+  registerDevice(userId: string, registration: Registration): Promise<Written>;
+  /** Keeps a new code for a device (CodeSend), replacing any it had. */
+  sendCode(userId: string, send: CodeSend): Promise<Written>;
+  /** Counts a wrong code against the device's, only if `attempts` is still what was read. */
+  countAttempt(userId: string, installationId: string, attempts: number): Promise<Written>;
+  /** Activates a device whose code was entered rightly (Verification). */
+  verifyDevice(userId: string, verification: Verification): Promise<Written>;
+  /** An ACTIVE device's details and when it was last seen, while it is still bound to `cognitoDeviceKey`. */
+  touchDevice(userId: string, installationId: string, change: { cognitoDeviceKey: string; at: string; details: DeviceDetails }): Promise<Written>;
+  /** Removes a device (Removal). */
+  removeDevice(userId: string, removal: Removal): Promise<Written>;
+  /**
+   * Claims a person (access pattern 9): the PROFILE#<key> item put, if there is none, and one more
+   * of the plan's people taken, on condition that fewer than `maxProfiles` are; both or neither.
+   */
+  claimProfile(userId: string, claim: { key: string; at: string; installationId: string | null; maxProfiles: number | null }): Promise<ClaimOutcome>;
+  /** The account's profile salt: `salt` kept the first time, the one kept after. Null for an account with no ACCOUNT item. */
+  profileSalt(userId: string, salt: string): Promise<string | null>;
+  /**
+   * Makes the account a tester (roles.ts), from `grant.grantedAt` until `grant.endsAt` (none: until
+   * cancelled), replacing any grant it had (a new end, or one cancelled given again), and records
+   * the action: both or neither.
+   */
+  grantTester(userId: string, grant: TesterItem, audit: AuditEntry): Promise<void>;
+  /** Cancels the account's tester grant at `at`, and records it: "conflict" where there is none, or it is cancelled already. */
+  cancelTester(userId: string, cancel: { at: string; by: string }, audit: AuditEntry): Promise<Written>;
+  /** Every tester the owner made, running or ended, from GSI1 (TESTERS): eventually consistent, as an index is. */
+  testers(): Promise<TesterGrant[]>;
 }
 
 /** What the table is sent through: the document client, or a test's stand-in. */
 export interface Sender {
-  send(command: GetCommand | PutCommand | QueryCommand | TransactWriteCommand): Promise<unknown>;
+  send(command: GetCommand | PutCommand | QueryCommand | TransactWriteCommand | UpdateCommand): Promise<unknown>;
 }
 
 export const userKey = (userId: string) => `USER#${userId}`;
@@ -104,6 +301,59 @@ export const accountKey = (userId: string) => ({ PK: userKey(userId), SK: "ACCOU
 export const planKey = (plan: PlanId) => ({ PK: `PLAN#${plan}`, SK: "ENTITLEMENTS" });
 /** A computer's trial claim: keyed by the backend's own HMAC of the app's machine key (computers.ts), never the machine's id. */
 export const trialComputerKey = (computer: string) => ({ PK: `TRIALCOMPUTER#${computer}`, SK: "CLAIM" });
+export const deviceKey = (userId: string, installationId: string) => ({ PK: userKey(userId), SK: `DEVICE#${installationId}` });
+export const codeKey = (userId: string, installationId: string) => ({ PK: userKey(userId), SK: `VERIFY#${installationId}` });
+export const profileKey = (userId: string, key: string) => ({ PK: userKey(userId), SK: `PROFILE#${key}` });
+export const testerKey = (userId: string) => ({ PK: userKey(userId), SK: "TESTER" });
+/** Every tester, in GSI1: the owner's list. */
+export const TESTERS_INDEX = "TESTERS";
+/** The records of administrative actions: one partition, sorted by time (the id after it keeps two at one second apart). */
+export const auditKey = (entry: Pick<AuditEntry, "at">, id: string) => ({ PK: "AUDIT", SK: `${entry.at}#${id}` });
+
+/** The condition that the account's version is still `version` (an account never changed has none), and the names and values it uses. */
+function versionIs(version: number) {
+  return version === 0
+    ? { condition: "attribute_not_exists(#version)", names: { "#version": "version" }, values: {} }
+    : { condition: "#version = :version", names: { "#version": "version" }, values: { ":version": version } };
+}
+
+/** An item's attributes with its keys, as the document client takes it. */
+const codeItem = (userId: string, code: CodeItem) => ({ ...codeKey(userId, code.installationId), ...code });
+
+/** Files `item`, of sort key `sk`, into its place in `record`; items of other kinds (TERMS#, SIGNAL#) are left out. */
+export function sortInto(record: AccountRecord, sk: string, item: Record<string, unknown>): void {
+  if (sk === "ACCOUNT") record.account = item as AccountItem;
+  else if (sk === "TRIAL") record.trial = item as unknown as TrialItem;
+  else if (sk === "SUBSCRIPTION") record.subscription = item as unknown as SubscriptionItem;
+  else if (sk === "TESTER") record.tester = item as unknown as TesterItem;
+  else if (sk === "ENTITLEMENTS") record.entitlements = item;
+  // The installation, code and claim are their sort keys': what an item says of itself can't name another.
+  else if (sk.startsWith("DEVICE#")) record.devices.push({ ...item, installationId: sk.slice("DEVICE#".length) } as DeviceItem);
+  else if (sk.startsWith("VERIFY#")) record.codes.push({ ...item, installationId: sk.slice("VERIFY#".length) } as CodeItem);
+  else if (sk.startsWith("PROFILE#")) record.profiles.push({ ...item, key: sk.slice("PROFILE#".length) } as ProfileClaimItem);
+}
+
+/** `SET #a = :a, ...` for `fields`, with the names and values it uses: every name aliased, as DynamoDB reserves many (status, label). */
+function setting(fields: Record<string, unknown>) {
+  const names = Object.keys(fields).filter((name) => fields[name] !== undefined);
+  return {
+    expression: names.map((name) => `#${name} = :${name}`).join(", "),
+    names: Object.fromEntries(names.map((name) => [`#${name}`, name])),
+    values: Object.fromEntries(names.map((name) => [`:${name}`, fields[name]])),
+  };
+}
+
+/** A conditional write's outcome: made, or "conflict" where a condition failed or another transaction was on the same items. */
+async function written(write: Promise<unknown>): Promise<Written> {
+  try {
+    await write;
+    return "written";
+  } catch (err) {
+    if ((err as { name?: string }).name === "ConditionalCheckFailedException") return "conflict";
+    if (err instanceof TransactionCanceledException && err.CancellationReasons?.some((reason) => reason.Code === "ConditionalCheckFailed" || reason.Code === "TransactionConflict")) return "conflict";
+    throw err;
+  }
+}
 
 /** Whether `err` is a transaction cancelled for a condition that failed (at `index`, or any). */
 function conditionFailed(err: unknown, index?: number): boolean {
@@ -121,18 +371,13 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
   return {
     account,
     async record(userId) {
-      const record: AccountRecord = { account: null, trial: null, subscription: null, entitlements: null };
+      const record: AccountRecord = { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], codes: [], profiles: [] };
       let start: Record<string, unknown> | undefined;
       do {
         const page = (await client.send(
           new QueryCommand({ TableName: tableName, KeyConditionExpression: "PK = :pk", ExpressionAttributeValues: { ":pk": userKey(userId) }, ConsistentRead: true, ...(start ? { ExclusiveStartKey: start } : {}) }),
         )) as { Items?: Record<string, unknown>[]; LastEvaluatedKey?: Record<string, unknown> };
-        for (const item of page.Items ?? []) {
-          if (item.SK === "ACCOUNT") record.account = item as AccountItem;
-          else if (item.SK === "TRIAL") record.trial = item as unknown as TrialItem;
-          else if (item.SK === "SUBSCRIPTION") record.subscription = item as unknown as SubscriptionItem;
-          else if (item.SK === "ENTITLEMENTS") record.entitlements = item;
-        }
+        for (const item of page.Items ?? []) sortInto(record, String(item.SK), item);
         start = page.LastEvaluatedKey;
       } while (start);
       return record;
@@ -214,7 +459,252 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         return current.termsAcceptedAt;
       }
     },
+    async registerDevice(userId, { version, device, was, maxDevices, code, recentCodes }) {
+      const pinned = versionIs(version);
+      const { installationId, ...attributes } = device;
+      return written(
+        client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Put: {
+                  TableName: tableName,
+                  // In GSI1 by its installation: which account an installation is on (access pattern 5).
+                  Item: { ...deviceKey(userId, installationId), GSI1PK: `INSTALLATION#${installationId}`, GSI1SK: userKey(userId), installationId, ...attributes },
+                  ...(was === null
+                    ? { ConditionExpression: "attribute_not_exists(PK)" }
+                    : { ConditionExpression: "#status = :removed", ExpressionAttributeNames: { "#status": "status" }, ExpressionAttributeValues: { ":removed": "REMOVED" } }),
+                },
+              },
+              { Put: { TableName: tableName, Item: codeItem(userId, code) } },
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: accountKey(userId),
+                  UpdateExpression: "SET activeDevices = if_not_exists(activeDevices, :zero) + :one, recentCodes = :codes, #version = :next",
+                  // The plan's limit is the transaction's own condition: two installations registering at once can't both pass it.
+                  // With none (the owner's), the devices are still counted, should the account have one later.
+                  ConditionExpression: `attribute_exists(PK) AND ${pinned.condition}${maxDevices === null ? "" : " AND (attribute_not_exists(activeDevices) OR activeDevices < :max)"}`,
+                  ExpressionAttributeNames: pinned.names,
+                  ExpressionAttributeValues: { ...pinned.values, ":zero": 0, ":one": 1, ":codes": recentCodes, ":next": version + 1, ...(maxDevices === null ? {} : { ":max": maxDevices }) },
+                },
+              },
+            ],
+          }),
+        ),
+      );
+    },
+    async sendCode(userId, { version, status, code, recentCodes }) {
+      const pinned = versionIs(version);
+      return written(
+        client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              { ConditionCheck: { TableName: tableName, Key: deviceKey(userId, code.installationId), ConditionExpression: "#status = :status", ExpressionAttributeNames: { "#status": "status" }, ExpressionAttributeValues: { ":status": status } } },
+              { Put: { TableName: tableName, Item: codeItem(userId, code) } },
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: accountKey(userId),
+                  UpdateExpression: "SET recentCodes = :codes, #version = :next",
+                  ConditionExpression: `attribute_exists(PK) AND ${pinned.condition}`,
+                  ExpressionAttributeNames: pinned.names,
+                  ExpressionAttributeValues: { ...pinned.values, ":codes": recentCodes, ":next": version + 1 },
+                },
+              },
+            ],
+          }),
+        ),
+      );
+    },
+    async countAttempt(userId, installationId, attempts) {
+      return written(
+        client.send(
+          new UpdateCommand({
+            TableName: tableName,
+            Key: codeKey(userId, installationId),
+            UpdateExpression: "SET attempts = :next",
+            ConditionExpression: "attempts = :seen",
+            ExpressionAttributeValues: { ":next": attempts + 1, ":seen": attempts },
+          }),
+        ),
+      );
+    },
+    async verifyDevice(userId, { installationId, from, cognitoDeviceKey, codeHash, attempts, at, details }) {
+      const set = setting({ status: "ACTIVE", cognitoDeviceKey, verifiedAt: at, lastSeenAt: at, ...details });
+      const condition =
+        from.status === "PENDING" ? "#status = :pending" : from.cognitoDeviceKey === null ? "#status = :active AND attribute_not_exists(#cognitoDeviceKey)" : "#status = :active AND #cognitoDeviceKey = :previous";
+      return written(
+        client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: deviceKey(userId, installationId),
+                  UpdateExpression: `SET ${set.expression}`,
+                  ConditionExpression: condition,
+                  ExpressionAttributeNames: set.names,
+                  // Only the values the condition names: DynamoDB refuses one it doesn't use.
+                  ExpressionAttributeValues: {
+                    ...set.values,
+                    ...(from.status === "PENDING" ? { ":pending": "PENDING" } : { ":active": "ACTIVE", ...(from.cognitoDeviceKey ? { ":previous": from.cognitoDeviceKey } : {}) }),
+                  },
+                },
+              },
+              // The code entered is the one read, with no wrong attempt counted since.
+              { Delete: { TableName: tableName, Key: codeKey(userId, installationId), ConditionExpression: "codeHash = :hash AND attempts = :seen", ExpressionAttributeValues: { ":hash": codeHash, ":seen": attempts } } },
+            ],
+          }),
+        ),
+      );
+    },
+    async touchDevice(userId, installationId, { cognitoDeviceKey, at, details }) {
+      const set = setting({ lastSeenAt: at, ...details });
+      return written(
+        client.send(
+          new UpdateCommand({
+            TableName: tableName,
+            Key: deviceKey(userId, installationId),
+            UpdateExpression: `SET ${set.expression}`,
+            ConditionExpression: "#status = :active AND #cognitoDeviceKey = :key",
+            ExpressionAttributeNames: { ...set.names, "#status": "status", "#cognitoDeviceKey": "cognitoDeviceKey" },
+            ExpressionAttributeValues: { ...set.values, ":active": "ACTIVE", ":key": cognitoDeviceKey },
+          }),
+        ),
+      );
+    },
+    async removeDevice(userId, { version, installationId, from, at, recentSwaps }) {
+      const pinned = versionIs(version);
+      return written(
+        client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: deviceKey(userId, installationId),
+                  UpdateExpression: "SET #status = :removed, removedAt = :at",
+                  ConditionExpression: "#status = :from",
+                  ExpressionAttributeNames: { "#status": "status" },
+                  ExpressionAttributeValues: { ":removed": "REMOVED", ":at": at, ":from": from },
+                },
+              },
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: accountKey(userId),
+                  UpdateExpression: "SET activeDevices = activeDevices - :one, recentSwaps = :swaps, #version = :next",
+                  // The swaps left were counted from `recentSwaps` as of this version: none since.
+                  ConditionExpression: `attribute_exists(PK) AND ${pinned.condition} AND activeDevices >= :one`,
+                  ExpressionAttributeNames: pinned.names,
+                  ExpressionAttributeValues: { ...pinned.values, ":one": 1, ":swaps": recentSwaps, ":next": version + 1 },
+                },
+              },
+              { Delete: { TableName: tableName, Key: codeKey(userId, installationId) } },
+            ],
+          }),
+        ),
+      );
+    },
+    async claimProfile(userId, { key, at, installationId, maxProfiles }) {
+      try {
+        await client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              { Put: { TableName: tableName, Item: { ...profileKey(userId, key), claimedAt: at, ...(installationId ? { installationId } : {}) }, ConditionExpression: "attribute_not_exists(PK)" } },
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: accountKey(userId),
+                  UpdateExpression: "SET activeProfiles = if_not_exists(activeProfiles, :zero) + :one",
+                  ConditionExpression: `attribute_exists(PK)${maxProfiles === null ? "" : " AND (attribute_not_exists(activeProfiles) OR activeProfiles < :max)"}`,
+                  ExpressionAttributeValues: { ":zero": 0, ":one": 1, ...(maxProfiles === null ? {} : { ":max": maxProfiles }) },
+                },
+              },
+            ],
+          }),
+        );
+        return "claimed";
+      } catch (err) {
+        if (conditionFailed(err, 0)) return "exists";
+        if (conditionFailed(err, 1)) return "limit";
+        // Two claims at once: the caller asks again, and the other's claim answers.
+        if (err instanceof TransactionCanceledException && err.CancellationReasons?.some((reason) => reason.Code === "TransactionConflict")) return "exists";
+        throw err;
+      }
+    },
+    async profileSalt(userId, salt) {
+      try {
+        const { Attributes } = (await client.send(
+          new UpdateCommand({
+            TableName: tableName,
+            Key: accountKey(userId),
+            UpdateExpression: "SET profileSalt = if_not_exists(profileSalt, :salt)",
+            ConditionExpression: "attribute_exists(PK)",
+            ExpressionAttributeValues: { ":salt": salt },
+            ReturnValues: "UPDATED_NEW",
+          }),
+        )) as { Attributes?: { profileSalt?: string } };
+        return Attributes?.profileSalt ?? salt;
+      } catch (err) {
+        if ((err as { name?: string }).name === "ConditionalCheckFailedException") return null;
+        throw err;
+      }
+    },
+    async grantTester(userId, grant, audit) {
+      await client.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            // In GSI1 under TESTERS: the owner's list (access pattern 12).
+            { Put: { TableName: tableName, Item: { ...testerKey(userId), GSI1PK: TESTERS_INDEX, GSI1SK: userKey(userId), ...grant } } },
+            auditPut(audit),
+          ],
+        }),
+      );
+    },
+    async cancelTester(userId, { at, by }, audit) {
+      return written(
+        client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: testerKey(userId),
+                  UpdateExpression: "SET cancelledAt = :at, cancelledBy = :by",
+                  ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(cancelledAt)",
+                  ExpressionAttributeValues: { ":at": at, ":by": by },
+                },
+              },
+              auditPut(audit),
+            ],
+          }),
+        ),
+      );
+    },
+    async testers() {
+      const found: TesterGrant[] = [];
+      let start: Record<string, unknown> | undefined;
+      do {
+        const page = (await client.send(
+          new QueryCommand({ TableName: tableName, IndexName: "GSI1", KeyConditionExpression: "GSI1PK = :testers", ExpressionAttributeValues: { ":testers": TESTERS_INDEX }, ...(start ? { ExclusiveStartKey: start } : {}) }),
+        )) as { Items?: Record<string, unknown>[]; LastEvaluatedKey?: Record<string, unknown> };
+        for (const item of page.Items ?? []) {
+          const { PK, SK, GSI1PK, GSI1SK, ...grant } = item;
+          // The account is its key's: what an item says of itself can't name another.
+          if (typeof PK === "string" && PK.startsWith("USER#") && SK === "TESTER") found.push({ ...(grant as unknown as TesterItem), userId: PK.slice("USER#".length) });
+        }
+        start = page.LastEvaluatedKey;
+      } while (start);
+      return found;
+    },
   };
+
+  /** The Put of `audit`'s AUDIT item, made once: its key's id keeps it apart from any other. */
+  function auditPut(audit: AuditEntry) {
+    return { Put: { TableName: tableName, Item: { ...auditKey(audit, randomUUID()), ...audit }, ConditionExpression: "attribute_not_exists(PK)" } };
+  }
 }
 
 let fromEnvironment: Accounts | undefined;

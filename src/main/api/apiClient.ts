@@ -22,10 +22,25 @@ export class ApiError extends Error {
     readonly code?: string,
     /** How long a 429 or 503 asked to wait (Retry-After), ms. */
     readonly retryAfterMs?: number,
+    /**
+     * The other plain values the backend's error answered with, by name: what the refusal is about
+     * (`attemptsLeft`, `maxDevices`, `nextSwapAt`, `retryAt`). Its own fields, never a request's.
+     */
+    readonly details: Readonly<Record<string, string | number | boolean | null>> = {},
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+/** What the backend answered a request: its path, status, and the error code or the body, for an observer (Backend's sign-out of a removed device). */
+export interface Answer {
+  path: string;
+  status: number;
+  /** An error's code. */
+  code?: string;
+  /** A success's body, parsed. */
+  body?: unknown;
 }
 
 export interface ApiClientOptions {
@@ -45,6 +60,8 @@ export interface ApiClientOptions {
   retryDelayMs?: number;
   /** Sent as the User-Agent, for the API's access log: the app and its version. */
   userAgent?: string;
+  /** Told of each answer, as it comes, before the request resolves. */
+  observe?: (answer: Answer) => void;
   fetch?: typeof fetch;
 }
 
@@ -54,6 +71,12 @@ export interface RequestOptions {
   /** For a GET: how many times it is tried again, in place of the client's. */
   retries?: number;
 }
+
+/**
+ * A conditional GET's answer (getIfChanged): the JSON, or nothing where the backend said the
+ * caller's copy is current (304), with the headers either way.
+ */
+export type Conditional<T> = { notModified: false; body: T; headers: Headers } | { notModified: true; headers: Headers };
 
 /** Statuses that say a moment's trouble: worth a GET's retry. */
 const PASSING = new Set([429, 502, 503, 504]);
@@ -65,27 +88,35 @@ export class ApiClient {
   constructor(private readonly options: ApiClientOptions) {}
 
   /** GET `path` (such as "/health"): its JSON, tried again where it failed on something passing. */
-  get<T>(path: string, request: RequestOptions = {}): Promise<T> {
-    return this.send<T>("GET", path, undefined, request, request.retries ?? this.options.retries ?? 2);
+  async get<T>(path: string, request: RequestOptions = {}): Promise<T> {
+    return ((await this.send<T>("GET", path, undefined, request, request.retries ?? this.options.retries ?? 2)) as { body: T }).body;
+  }
+
+  /**
+   * GET `path` as `get` does, sending `If-None-Match: <etag>` where the caller has a copy (`etag`,
+   * the ETag it came with): its JSON and headers, or `notModified` where the backend answered 304.
+   */
+  getIfChanged<T>(path: string, etag: string | null, request: RequestOptions = {}): Promise<Conditional<T>> {
+    return this.send<T>("GET", path, undefined, request, request.retries ?? this.options.retries ?? 2, etag);
   }
 
   /** POST `body` as JSON to `path`: its JSON answer. Never tried again. */
-  post<T>(path: string, body: unknown, request: Omit<RequestOptions, "retries"> = {}): Promise<T> {
-    return this.send<T>("POST", path, body, request, 0);
+  async post<T>(path: string, body: unknown, request: Omit<RequestOptions, "retries"> = {}): Promise<T> {
+    return ((await this.send<T>("POST", path, body, request, 0)) as { body: T }).body;
   }
 
   /** DELETE `path`: its JSON answer, if any. Never tried again. */
-  delete<T>(path: string, request: Omit<RequestOptions, "retries"> = {}): Promise<T> {
-    return this.send<T>("DELETE", path, undefined, request, 0);
+  async delete<T>(path: string, request: Omit<RequestOptions, "retries"> = {}): Promise<T> {
+    return ((await this.send<T>("DELETE", path, undefined, request, 0)) as { body: T }).body;
   }
 
-  private async send<T>(method: string, path: string, body: unknown, request: RequestOptions, retries: number): Promise<T> {
+  private async send<T>(method: string, path: string, body: unknown, request: RequestOptions, retries: number, etag: string | null = null): Promise<Conditional<T>> {
     if (!path.startsWith("/") || path.startsWith("//")) throw new Error(`An API path starts with a single /, not "${path}"`);
     const url = `${this.options.baseUrl.replace(/\/+$/, "")}${path}`;
     const base = this.options.retryDelayMs ?? 300;
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.once<T>(method, path, url, body, request);
+        return await this.once<T>(method, path, url, body, request, etag);
       } catch (err) {
         if (!(err instanceof ApiError) || attempt >= retries || !passing(err)) throw err;
         if ((err.retryAfterMs ?? 0) > MAX_RETRY_AFTER_MS) throw err;
@@ -94,7 +125,7 @@ export class ApiClient {
     }
   }
 
-  private async once<T>(method: string, path: string, url: string, body: unknown, request: RequestOptions): Promise<T> {
+  private async once<T>(method: string, path: string, url: string, body: unknown, request: RequestOptions, etag: string | null): Promise<Conditional<T>> {
     const what = `${method} ${path}`;
     const timeoutMs = request.timeoutMs ?? this.options.timeoutMs ?? 10_000;
     const timeout = AbortSignal.timeout(timeoutMs);
@@ -115,6 +146,7 @@ export class ApiClient {
       if (machine) headers["x-machine-key"] = machine;
     }
     if (body !== undefined) headers["content-type"] = "application/json";
+    if (etag) headers["if-none-match"] = etag;
 
     let response: Response;
     let text: string;
@@ -125,16 +157,23 @@ export class ApiClient {
     } catch (err) {
       throw failed(err);
     }
-    if (!response.ok) {
-      const code = errorCode(text);
-      throw new ApiError("http", `${what} answered ${response.status}${code ? ` (${code})` : ""}`, response.status, code, retryAfter(response.headers.get("retry-after")));
+    if (etag && response.status === 304) {
+      this.options.observe?.({ path, status: 304 });
+      return { notModified: true, headers: response.headers };
     }
-    if (!text) return undefined as T;
+    if (!response.ok) {
+      const { code, details } = errorOf(text);
+      this.options.observe?.({ path, status: response.status, ...(code ? { code } : {}) });
+      throw new ApiError("http", `${what} answered ${response.status}${code ? ` (${code})` : ""}`, response.status, code, retryAfter(response.headers.get("retry-after")), details);
+    }
+    let parsed: T;
     try {
-      return JSON.parse(text) as T;
+      parsed = text ? (JSON.parse(text) as T) : (undefined as T);
     } catch {
       throw new ApiError("invalid-response", `${what} answered ${response.status} with something that isn't JSON`, response.status);
     }
+    this.options.observe?.({ path, status: response.status, body: parsed });
+    return { notModified: false, body: parsed, headers: response.headers };
   }
 }
 
@@ -149,13 +188,15 @@ function reason(err: unknown): string {
   return err instanceof Error && err.name !== "TypeError" ? err.name : "no connection";
 }
 
-/** The backend's error code in an error's body (`{"error":"access_token_required"}`), if it is one. */
-function errorCode(text: string): string | undefined {
+/** The backend's error code in an error's body (`{"error":"access_token_required"}`), if it is one, and its other plain values (not its `message`). */
+function errorOf(text: string): { code: string | undefined; details: Record<string, string | number | boolean | null> } {
   try {
-    const { error } = JSON.parse(text) as { error?: unknown };
-    return typeof error === "string" && /^[a-z0-9_]{1,64}$/.test(error) ? error : undefined;
+    const { error, message: _, ...rest } = JSON.parse(text) as Record<string, unknown>;
+    const code = typeof error === "string" && /^[a-z0-9_]{1,64}$/.test(error) ? error : undefined;
+    const details = Object.fromEntries(Object.entries(rest).filter((entry): entry is [string, string | number | boolean | null] => entry[1] === null || ["string", "number", "boolean"].includes(typeof entry[1])));
+    return { code, details: code ? details : {} };
   } catch {
-    return undefined;
+    return { code: undefined, details: {} };
   }
 }
 

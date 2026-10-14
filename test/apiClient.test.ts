@@ -13,6 +13,8 @@ import { AuthService } from "../src/main/api/authService";
 import { Backend } from "../src/main/api/backend";
 import type { BackendConfig } from "../src/main/api/config";
 import { SubscriptionService, UNKNOWN_PLAN } from "../src/main/api/subscriptionService";
+import { UpgradeService } from "../src/main/api/upgradeService";
+import type { PlanView } from "../src/shared/types";
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: string) => void;
 
@@ -197,7 +199,15 @@ test("a path must start with a single slash, so no request can be sent to anothe
   assert.equal(seen.length, 0);
 });
 
-const configured = (port = base): BackendConfig => ({ state: "configured", environment: "dev", apiUrl: port, region: "us-east-1", userPoolId: "us-east-1_Example1", userPoolClientId: "abcdefghijklmnopqrstuvwxyz" });
+const configured = (port = base): BackendConfig => ({
+  state: "configured",
+  environment: "dev",
+  apiUrl: port,
+  region: "us-east-1",
+  userPoolId: "us-east-1_Example1",
+  userPoolClientId: "abcdefghijklmnopqrstuvwxyz",
+  catalogPublicKey: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE".padEnd(124, "A"),
+});
 
 /** Stands in for the OS key: what it "encrypts" is only marked as such. */
 const vault = { encrypt: (text: string) => Buffer.from(`sealed:${text}`), decrypt: (data: Buffer) => data.toString().replace(/^sealed:/, "") };
@@ -222,6 +232,9 @@ class SignedIn extends AuthService {
   }
   override async accessToken(): Promise<string | null> {
     return "token";
+  }
+  override userId(): string | null {
+    return "user-123";
   }
 }
 
@@ -260,18 +273,49 @@ test("signed in, the subscription is GET /me's account: its state, plan, access 
   const trial = { plan: "pro", startedAt: "2026-10-14T00:00:00Z", endsAt: "2026-10-15T00:00:00Z", remainingSeconds: 82_800 };
   answers = [json(200, { userId: "u", account: { state: "TRIAL", plan: "pro", access: { allowed: true, reason: "trial" }, trial, subscription: null }, entitlements: { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 } })];
   // The trial's end on this computer's clock: the answer's time and the seconds left, whatever the backend's clock says it is.
-  assert.deepEqual(await subscription.current(), { state: "TRIAL", plan: "pro", allowed: true, reason: "trial", trialEndsAt: 1_791_892_800_000 + 82_800_000, periodEnd: null });
+  assert.deepEqual(await subscription.current(), { state: "TRIAL", plan: "pro", role: null, testerEndsAt: null, allowed: true, reason: "trial", trialEndsAt: 1_791_892_800_000 + 82_800_000, trialEnd: "2026-10-15T00:00:00Z", periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null });
   assert.equal(seen[0]?.url, "/me");
   assert.equal(seen[0]?.headers.authorization, "Bearer token");
   const cancelled = { status: "CANCELLED", plan: "starter", currentPeriodEnd: "2026-11-13T00:00:00Z", cancelAtPeriodEnd: true, graceEndsAt: null };
   answers = [json(200, { userId: "u", account: { state: "CANCELLED", plan: "starter", access: { allowed: true, reason: "cancelled_until_period_end" }, trial: null, subscription: cancelled } })];
-  assert.deepEqual(await subscription.current(), { state: "CANCELLED", plan: "starter", allowed: true, reason: "cancelled_until_period_end", trialEndsAt: null, periodEnd: "2026-11-13T00:00:00Z" });
-  answers = [json(200, { userId: "u", account: { state: "EXPIRED", plan: "enterprise", access: { allowed: "yes", reason: 7 }, trial: { remainingSeconds: -5 } } })];
-  assert.deepEqual(await subscription.current(), { state: "EXPIRED", plan: null, allowed: false, reason: null, trialEndsAt: null, periodEnd: null }, "nothing it doesn't understand");
+  assert.deepEqual(await subscription.current(), { state: "CANCELLED", plan: "starter", role: null, testerEndsAt: null, allowed: true, reason: "cancelled_until_period_end", trialEndsAt: null, trialEnd: null, periodEnd: "2026-11-13T00:00:00Z", cancelAtPeriodEnd: true, graceEndsAt: null });
+  const pastDue = { status: "PAST_DUE", plan: "pro", currentPeriodEnd: "2026-10-14T00:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: "2026-10-16T09:00:00Z" };
+  answers = [json(200, { userId: "u", account: { state: "PAST_DUE", plan: "pro", access: { allowed: true, reason: "past_due_grace" }, trial: null, subscription: pastDue } })];
+  assert.deepEqual(await subscription.current(), { state: "PAST_DUE", plan: "pro", role: null, testerEndsAt: null, allowed: true, reason: "past_due_grace", trialEndsAt: null, trialEnd: null, periodEnd: "2026-10-14T00:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: "2026-10-16T09:00:00Z" });
+  answers = [json(200, { userId: "u", account: { state: "EXPIRED", plan: "enterprise", access: { allowed: "yes", reason: 7 }, trial: { remainingSeconds: -5, endsAt: "yesterday" }, subscription: { cancelAtPeriodEnd: "yes", graceEndsAt: 5 } } })];
+  assert.deepEqual(await subscription.current(), { state: "EXPIRED", plan: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null }, "nothing it doesn't understand");
+  // The owner's account and a tester's, as GET /me says them.
+  answers = [json(200, { userId: "u", account: { state: "OWNER", plan: null, access: { allowed: true, reason: "owner" }, trial: null, subscription: null, role: "owner", tester: null }, entitlements: { maxDevices: null, maxProfiles: null, swapsPer30Days: null, trialHours: null } })];
+  assert.deepEqual(await subscription.current(), { state: "OWNER", plan: null, role: "owner", testerEndsAt: null, allowed: true, reason: "owner", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null });
+  const grant = { state: "ACTIVE", grantedAt: "2026-10-14T00:00:00Z", endsAt: "2026-12-01T05:00:00Z", cancelledAt: null };
+  answers = [json(200, { userId: "u", account: { state: "TESTER", plan: "pro", access: { allowed: true, reason: "tester" }, trial: null, subscription: null, role: "tester", tester: grant } })];
+  assert.deepEqual(await subscription.current(), { state: "TESTER", plan: "pro", role: "tester", testerEndsAt: "2026-12-01T05:00:00Z", allowed: true, reason: "tester", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null });
+  answers = [json(200, { userId: "u", account: { state: "EXPIRED", plan: null, access: { allowed: false, reason: "tester_ended" }, role: "admin", tester: { ...grant, state: "ENDED", endsAt: "soon" } } })];
+  assert.deepEqual(await subscription.current(), { state: "EXPIRED", plan: null, role: null, testerEndsAt: null, allowed: false, reason: "tester_ended", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null }, "a role it doesn't know is none");
   answers = [json(200, { userId: "u" })];
   assert.deepEqual(await subscription.current(), UNKNOWN_PLAN);
   answers = [json(200, { userId: "u", account: { state: "PAID" } })];
   assert.deepEqual(await subscription.current(), UNKNOWN_PLAN);
+});
+
+test("a refresh asks GET /me once however often it is asked meanwhile, tells its listeners, and offline tells nothing", async () => {
+  const subscription = new SubscriptionService(client({ token: async () => "token" }), new SignedIn());
+  const told: PlanView[] = [];
+  subscription.onChange((view) => told.push(view));
+  answers = [json(200, { userId: "u", account: { state: "DISABLED", plan: null, access: { allowed: false, reason: "account_disabled" }, trial: null, subscription: null } })];
+  await Promise.all([subscription.refresh(), subscription.refresh()]);
+  assert.equal(seen.length, 1);
+  assert.deepEqual(told.map((view) => view.state), ["DISABLED"]);
+  answers = [json(503, {})];
+  await subscription.refresh();
+  assert.equal(told.length, 1);
+});
+
+test("the buttons that subscribe lead to one place, which says subscriptions open soon until Stripe's checkout is in", async () => {
+  const upgrade = new UpgradeService();
+  assert.deepEqual(upgrade.view(), { open: false, message: "Subscriptions open soon" });
+  for (const action of ["subscribe", "upgrade", "resubscribe", "fix-payment"] as const) assert.deepEqual(await upgrade.start(action), { open: false, message: "Subscriptions open soon" });
+  assert.equal(seen.length, 0, "nothing is asked of the backend");
 });
 
 test("each service calls its route of docs/api-contract.md, signed in with the installation's id", async () => {
@@ -285,7 +329,7 @@ test("each service calls its route of docs/api-contract.md, signed in with the i
   await backend.session.lease();
   await backend.session.lease("s-1");
   await backend.session.release();
-  await backend.sites.catalog();
+  await backend.sites.refresh();
   await backend.profiles.claim("fp");
   assert.deepEqual(
     seen.map((r) => `${r.method} ${r.url} ${r.body}`),

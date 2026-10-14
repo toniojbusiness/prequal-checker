@@ -629,6 +629,17 @@ export interface BackendStatus {
 }
 
 /**
+ * Where the site list comes from, for the sidebar: an internal build's own sites ("bundled"), or a
+ * customer build's signed catalog from the backend (src/main/api/sitesService.ts), which is being
+ * loaded, ready, or not to be had now, with why in a sentence (`message`). Never a catalog's code.
+ */
+export interface SitesView {
+  source: "bundled" | "catalog";
+  state: "ready" | "loading" | "unavailable";
+  message: string | null;
+}
+
+/**
  * Where the app's update stands (src/main/updates.ts): nothing to show (none: up to date, still
  * checking, or updates off), one downloading, one downloaded and ready to install on a restart
  * (Windows; `busy` while a run goes on, which the restart would cut short), or one to download by
@@ -675,16 +686,119 @@ export type AuthStep =
  * `state` is "unknown" while no one is signed in or the backend didn't say.
  */
 export interface PlanView {
-  state: "TRIAL" | "ACTIVE" | "PAST_DUE" | "CANCELLED" | "EXPIRED" | "DISABLED" | "unknown";
+  state: "TRIAL" | "ACTIVE" | "PAST_DUE" | "CANCELLED" | "EXPIRED" | "DISABLED" | "OWNER" | "TESTER" | "unknown";
   plan: "starter" | "pro" | null;
+  /** The owner's account (unrestricted, never billed), a tester's while its grant runs, or neither: the backend's to say, from the token's group and the account's items. */
+  role: "owner" | "tester" | null;
+  /** A tester's grant's end, running or over; null with none (until cancelled) or no grant. */
+  testerEndsAt: string | null;
   /** Whether the backend lets the account use the app. */
   allowed: boolean;
   /** Why (docs/api-contract.md, GET /me's `account.access.reason`). */
   reason: string | null;
   /** When the trial ends, on this computer's clock: the time of the answer and the seconds it said were left. */
   trialEndsAt: number | null;
-  /** When a cancelled subscription's paid period ends. */
+  /** When the trial ends or ended, as the backend said it (ISO 8601): for saying when an ended trial ended. */
+  trialEnd: string | null;
+  /** When the subscription's paid period ends (ISO 8601): its renewal, or a cancelled one's end. */
   periodEnd: string | null;
+  /** Whether the subscription ends at its period's end rather than renewing. */
+  cancelAtPeriodEnd: boolean;
+  /** A past-due subscription's end of grace (ISO 8601): 3 days from the first failed payment. */
+  graceEndsAt: string | null;
+}
+
+/**
+ * What an Upgrade, Subscribe, Resubscribe or Fix payment button asks for (src/main/api/upgradeService.ts):
+ * a plan bought, Pro in place of the trial or Starter, a cancelled subscription kept, or the card changed.
+ */
+export type UpgradeAction = "subscribe" | "upgrade" | "resubscribe" | "fix-payment";
+
+/** Whether those buttons can do anything yet: until subscriptions open, they show `message` in their place. */
+export interface UpgradeView {
+  open: boolean;
+  /** What is shown in their place, or what happened: "Subscriptions open soon". */
+  message: string | null;
+}
+
+/**
+ * This computer as one of the signed-in account's devices (src/main/api/deviceService.ts), for the
+ * Account card: never a token or a code.
+ */
+export interface DevicesView {
+  /**
+   * "unknown": not asked yet, signed out, or the backend didn't answer (`problem` says so);
+   * "active": this computer is one of the account's devices; "code": it waits on the code emailed
+   * to the account; "limit": the plan's computers are all in use, so it can't be added until one is
+   * removed; "review": unusual use set the account aside, so this computer must be verified again
+   * with an emailed code; "unavailable": the account can't add a computer now (its terms, or its
+   * plan's state, which the card says).
+   */
+  state: "unknown" | "active" | "code" | "limit" | "review" | "unavailable";
+  /** Where the code was emailed, masked (s•••@example.com), while one is awaited. */
+  sentTo: string | null;
+  /** The account's computers in use or waiting on a code, this one marked; empty until listed. */
+  devices: DeviceRow[];
+  /** What the plan allows: its computers, and its removals in 30 days, with those left and when the next frees up; null for no limit (the owner's). */
+  limits: { maxDevices: number | null; used: number; swapsPer30Days: number | null; swapsLeft: number | null; nextSwapAt: string | null } | null;
+  /** Why the state isn't known, in words (offline), or null. */
+  problem: string | null;
+  /** What the user should know that their request didn't answer: a new code on its way, a computer removed. */
+  notice: string | null;
+}
+
+/** One of the account's computers, as the Account card lists it. */
+export interface DeviceRow {
+  installationId: string;
+  /** The computer's name, as it gave it when it registered; "" for none. */
+  label: string;
+  /** Node's platform name: darwin, win32, linux. */
+  platform: string;
+  status: "ACTIVE" | "PENDING";
+  /** Whether it is this computer. */
+  current: boolean;
+  /** When it last registered (the app does as it starts), ISO 8601. */
+  lastSeenAt: string | null;
+}
+
+/**
+ * Whether the profile a run was started for is one of the plan's people (src/main/api/profileService.ts),
+ * as the backend counted it: a display only, which the app doesn't act on yet.
+ */
+export interface ProfileClaimView {
+  /** The profile's name in the app. */
+  profile: string;
+  /** Whether it is on the plan: claimed now or before. False: the plan's people are all others. */
+  included: boolean;
+  /** The plan's people claimed, and how many it allows (null: no limit, the owner's). */
+  used: number;
+  max: number | null;
+}
+
+/**
+ * The owner's testers (src/main/api/testerService.ts), for the owner's Testers card: shown only
+ * when the backend says the account is the owner's, and every action decided by it.
+ */
+export interface TestersView {
+  /** "unknown": not asked yet, or not the owner's; "ready": listed; "offline": the backend didn't answer (`problem` says so). */
+  state: "unknown" | "ready" | "offline";
+  testers: TesterRow[];
+  problem: string | null;
+  /** What the owner should know that their request didn't answer: an invite sent, a tester cancelled. */
+  notice: string | null;
+}
+
+/** One of the owner's testers, as the card lists it. */
+export interface TesterRow {
+  userId: string;
+  /** "" for an account no longer in the user pool. */
+  email: string;
+  state: "ACTIVE" | "ENDED" | "CANCELLED";
+  /** Whether they signed in, or still wait on the invite. */
+  signedIn: boolean;
+  grantedAt: string;
+  endsAt: string | null;
+  cancelledAt: string | null;
 }
 
 /** The documents the sign-up's checkbox agrees to, opened in the browser (config/terms.json). */
@@ -713,6 +827,10 @@ export interface Api {
   /** The saved profile as it changes outside the editor: a run added or turned down a site question. */
   onProfile(callback: (profile: ProfileView) => void): void;
   listSites(): Promise<SiteInfo[]>;
+  /** Where the site list comes from, and why it is empty where it is. */
+  sitesStatus(): Promise<SitesView>;
+  /** The site list changed (a customer build's catalog loaded, replaced or gone): ask for it again. */
+  onSites(callback: (view: SitesView) => void): void;
   runSite(siteId: string): Promise<void>;
   /** The run going on's latest status, or null for none. */
   currentRun(): Promise<RunStatus | null>;
@@ -799,8 +917,12 @@ export interface Api {
   getAuth(): Promise<AuthView>;
   /** The signed-in account's plan and state, asked of the backend now ("unknown" signed out or offline). */
   getPlan(): Promise<PlanView>;
-  /** Told of a plan the main process learned of without being asked. */
+  /** Told of a plan the main process learned of without being asked: asked again after a request was refused. */
   onPlan(callback: (view: PlanView) => void): void;
+  /** Whether the Upgrade, Subscribe and Fix payment buttons can do anything yet. */
+  getUpgrade(): Promise<UpgradeView>;
+  /** What such a button asks for: opens it in the browser, once subscriptions open. */
+  startUpgrade(action: UpgradeAction): Promise<UpgradeView>;
   /** Makes an account, `agreed` being the terms checkbox (it must be ticked); Cognito emails its code. */
   signUp(email: string, password: string, agreed: boolean): Promise<AuthView>;
   /** Confirms the new account's email with its code: then it signs in. */
@@ -827,4 +949,24 @@ export interface Api {
   openAccountDocument(document: AccountDocument): void;
   /** The account as it changes outside a request: a sign-in that ended. */
   onAuth(callback: (view: AuthView) => void): void;
+  /** This computer as one of the signed-in account's devices: registered with the backend if it isn't yet, which emails the account a code for a new one. */
+  getDevices(): Promise<DevicesView>;
+  /** The emailed code, for this computer. */
+  verifyDevice(code: string): Promise<DevicesView>;
+  /** Emails this computer's code again. */
+  resendDeviceCode(): Promise<DevicesView>;
+  /** Removes one of the account's computers, which signs it out; within the plan's removals in 30 days. */
+  removeDevice(installationId: string): Promise<DevicesView>;
+  /** Told of the devices as they change outside a request. */
+  onDevices(callback: (view: DevicesView) => void): void;
+  /** Told whether the profile a run was started for is on the plan. */
+  onProfileClaim(callback: (view: ProfileClaimView) => void): void;
+  /** The owner's testers, asked of the backend now: refused there for any account but the owner's. */
+  getTesters(): Promise<TestersView>;
+  /** Invites a tester by email (Cognito emails a temporary password), with free Pro until `endsAt` (an ISO time), or until cancelled with null. */
+  inviteTester(email: string, endsAt: string | null): Promise<TestersView>;
+  /** Cancels a tester: their access ends at their next request. */
+  cancelTester(userId: string): Promise<TestersView>;
+  /** Told of the testers as they change outside a request (signed out, they are forgotten). */
+  onTesters(callback: (view: TestersView) => void): void;
 }

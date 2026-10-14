@@ -1,6 +1,6 @@
 import { PASSWORD_POLICY, passwordProblem } from "../shared/password";
-import { planLine } from "../shared/plan";
-import type { AccountDocument, Api, AuthView, BackendStatus, PlanView } from "../shared/types";
+import { countdown, type PlanStatus, planStatus } from "../shared/plan";
+import type { AccountDocument, Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, UpgradeAction, UpgradeView } from "../shared/types";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
@@ -12,11 +12,24 @@ type Form = "none" | "sign-in" | "sign-up" | "forgot";
  * Sign in and Create account, and their forms: the sign-up's with the password policy and the
  * required terms checkbox, whose documents open in the browser; then the steps Cognito asks for
  * (the emailed code, a new password, an authenticator code). Signed in, it folds to the account's
- * email, a line with its plan and state ("Pro trial - 23 h left"), and the backend's status line,
- * with Sign out. Nothing in the app waits on it yet. Passwords and codes go to the main process as
- * they are submitted, and are never kept here.
+ * email, its status (the trial with its time left, counted down, or "Pro plan · renews Nov 13"),
+ * this computer among the account's ("This computer · 1 of 2 computers", Manage), and the backend's
+ * status line, with Sign out. It opens for what the account or this computer needs: a payment that
+ * failed, a trial or plan that ended, an account turned off (each with what it means, and the one
+ * button that helps); the code emailed to add this computer, or, with the plan's computers all in
+ * use, the list to remove one from (removing asks first, saying what it does).
+ *
+ * All of it only explains what the backend answered (GET /me, and the refusals it pushes): the
+ * backend decides what the account may do, and nothing here gates or unlocks anything. Asked again
+ * at each start and sign-in, after a refused request, when the trial or the payment's grace runs
+ * out, as the window comes back, and every 15 minutes. Passwords and codes go to the main process
+ * as they are submitted, and are never kept here. `onPlan` is told each plan the card learns, null
+ * signed out: the owner's Testers card shows from it.
  */
-export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string): { refresh(): Promise<void> } {
+/** A status's colour, as the card's pill shows it. */
+const PILL: Record<PlanStatus["tone"], string> = { info: "running", ok: "submitted", warn: "needs-user", danger: "failed" };
+
+export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string, onPlan: (plan: PlanView | null) => void = () => undefined): { refresh(): Promise<void> } {
   const pill = card.querySelector<HTMLElement>("#account-state")!;
   const body = card.querySelector<HTMLElement>("#account-body")!;
   const signOut = card.querySelector<HTMLButtonElement>("#account-sign-out")!;
@@ -30,8 +43,22 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   let plan: PlanView | null = null;
   let planFor: string | null = null;
   let planAsk = 0;
-  /** The trial end the backend was asked about again, once it passed. */
+  let planAskedAt = 0;
+  /** The end (a trial's, a grace's) the backend was asked about again, once it passed. */
   let endAsked: number | null = null;
+  /** Whether the Upgrade, Subscribe and Fix payment buttons can do anything yet, and what one said when pressed. */
+  let upgrade: UpgradeView | null = null;
+  let upgradeSaid: string | null = null;
+  /** This computer among the account's, for the account it was asked for; asks numbered as the plan's are. */
+  let devices: DevicesView | null = null;
+  let devicesFor: string | null = null;
+  let devicesAsk = 0;
+  let devicesAskedAt = 0;
+  /** The account's computers opened (Manage), and the one whose removal is being confirmed. */
+  let managing = false;
+  let confirming: string | null = null;
+  /** Whether the profile the last run was for is on the plan, as the backend said. */
+  let claim: ProfileClaimView | null = null;
 
   const note = (text: string) => h("p", { className: "account-note", textContent: text });
   const button = (className: string, text: string, onClick: () => void) => {
@@ -229,20 +256,253 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     return el;
   }
 
-  /** Asks the backend for the plan, for the card's line. */
+  /** Asks the backend for the plan, for the card's status. */
   function askPlan(): void {
     const ask = ++planAsk;
-    void api.getPlan().then((next) => {
-      if (ask !== planAsk) return;
-      plan = next;
-      if (view?.email) render();
+    planAskedAt = Date.now();
+    void api.getPlan().then((next) => showPlan(next, ask));
+  }
+
+  /** The plan as the backend said it; offline ("unknown" for an account it said something of), what it said last stands. */
+  function showPlan(next: PlanView, ask = ++planAsk): void {
+    if (ask !== planAsk) return;
+    if (next.state !== "unknown" || !plan) plan = next;
+    onPlan(plan);
+    if (view?.email) render();
+  }
+
+  /** The account's status: null until the backend says, or while the terms are to accept. */
+  function accountStatus(): PlanStatus | null {
+    return plan && planStatus(plan);
+  }
+
+  /** The panel's parts: a title with the time left, what it means, and what to do. */
+  function panel(tone: PlanStatus["tone"], title: string, until: number | null, ...rest: HTMLElement[]): HTMLElement {
+    const left = until === null ? [] : [h("span", { className: "status-left", textContent: countdown(until) })];
+    if (left[0]) left[0].dataset.until = String(until);
+    return h("div", { className: `status ${tone}` }, h("div", { className: "status-head" }, h("p", { className: "status-title", textContent: title }), ...left), ...rest);
+  }
+  const panelText = (text: string) => h("p", { className: "status-text", textContent: text });
+
+  /** The account's status: a line in the folded card for a paid plan, or a panel saying what it means and what to do. */
+  function statusElement(screen: PlanStatus): HTMLElement {
+    if (screen.line) return h("p", { className: "account-plan", textContent: `${screen.title} · ${screen.text}` });
+    return panel(screen.tone, screen.title, screen.until, panelText(screen.text), ...(screen.action ? [h("div", { className: "account-actions" }, upgradeButton(screen.action.kind, screen.action.label))] : []));
+  }
+
+  /**
+   * An Upgrade, Subscribe, Resubscribe or Fix payment button, which all lead to the main process's
+   * UpgradeService; until subscriptions open, what it says in its place ("Subscriptions open soon").
+   */
+  function upgradeButton(action: UpgradeAction, label: string): HTMLElement {
+    if (!upgrade?.open) return h("span", { className: "status-soon", textContent: upgrade?.message ?? "Subscriptions open soon" });
+    const b = button("primary", label, () => {
+      b.disabled = true;
+      api.startUpgrade(action).then(
+        (next) => {
+          upgrade = next;
+          upgradeSaid = next.message;
+          render();
+        },
+        (err) => {
+          upgradeSaid = cleanError(err);
+          render();
+        },
+      );
+    });
+    return b;
+  }
+
+  /** Asks the main process for this computer among the account's, registering it with the backend if it isn't yet. */
+  function askDevices(): void {
+    const ask = ++devicesAsk;
+    devicesAskedAt = Date.now();
+    void api.getDevices().then((next) => {
+      if (ask !== devicesAsk) return;
+      showDevices(next);
     });
   }
 
-  /** The account's plan and state, in a line: null until the backend says, or while the terms are to accept. */
-  function planElement(): HTMLElement | null {
-    const line = plan && planLine(plan);
-    return line ? h("p", { className: `account-plan${line.allowed ? "" : " refused"}`, textContent: line.text }) : null;
+  function showDevices(next: DevicesView): void {
+    devicesAsk++;
+    devices = next;
+    // What happened is said for a while, then the card goes back to how it stands.
+    if (next.notice) {
+      setTimeout(() => {
+        if (devices !== next) return;
+        devices = { ...next, notice: null };
+        if (view?.email) render();
+      }, 10_000);
+    }
+    if (next.state !== "active") managing = false;
+    if (confirming && !next.devices.some((device) => device.installationId === confirming)) confirming = null;
+    if (view?.email) render();
+  }
+
+  const platformName = (platform: string) => (platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : platform === "linux" ? "Linux" : "A computer");
+  const nameOf = (row: DeviceRow) => row.label || platformName(row.platform);
+  const shortDate = (iso: string | null) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : null);
+  const planName = () => (plan?.role === "owner" ? "account" : plan?.plan === "pro" ? "Pro plan" : plan?.plan === "starter" ? "Starter plan" : "plan");
+  const computers = (n: number) => `${n} computer${n === 1 ? "" : "s"}`;
+
+  /** The line under the plan's: this computer among the account's, and Manage, which opens them. */
+  function devicesLine(): HTMLElement | null {
+    if (devices?.state !== "active") return devices?.problem ? h("p", { className: "account-line offline", textContent: devices.problem }) : null;
+    const limits = devices.limits;
+    const manage = button("link", managing ? "Done" : "Manage", () => {
+      managing = !managing;
+      confirming = null;
+      render();
+    });
+    manage.setAttribute("aria-expanded", String(managing));
+    const count = !limits ? "This computer is on your account" : limits.maxDevices === null ? `This computer · ${computers(limits.used)}` : `This computer · ${limits.used} of ${computers(limits.maxDevices)}`;
+    return h("p", { className: "account-devices" }, h("span", { textContent: count }), manage);
+  }
+
+  /** The account's computers, each but this one with Remove, and what removing one costs. */
+  function deviceList(): HTMLElement[] {
+    if (!devices) return [];
+    const rows = devices.devices.map((row) => {
+      const detail = row.status === "PENDING" ? "waiting for its code" : row.current ? "this computer" : (shortDate(row.lastSeenAt) ? `last used ${shortDate(row.lastSeenAt)}` : "in use");
+      const item = h(
+        "li",
+        { className: "device" },
+        h("span", { className: "device-text" }, h("span", { className: "device-name", textContent: nameOf(row), title: nameOf(row) }), h("span", { className: "device-detail", textContent: `${platformName(row.platform)} · ${detail}` })),
+        ...(row.current || confirming === row.installationId ? [] : [button("link danger", "Remove", () => { confirming = row.installationId; render(); })]),
+      );
+      if (row.current) item.classList.add("current");
+      return confirming === row.installationId ? [item, removal(row)] : [item];
+    });
+    const limits = devices.limits;
+    const swaps = !limits ? null : limits.swapsLeft === null || limits.swapsPer30Days === null
+      ? "Your account has no limit on computers, removals or people."
+      : limits.swapsLeft > 0
+        ? `${limits.swapsLeft} of ${limits.swapsPer30Days} removals left in the last 30 days.`
+        : `No removals left in the last 30 days${shortDate(limits.nextSwapAt) ? `: the next is free on ${shortDate(limits.nextSwapAt)}` : ""}.`;
+    return [h("ul", { className: "devices" }, ...rows.flat()), ...(swaps ? [h("p", { className: "account-line", textContent: swaps })] : [])];
+  }
+
+  /** Asks before `row` is removed, saying what it does: signed out at once, back only with a new code, and one of the plan's removals. */
+  function removal(row: DeviceRow): HTMLElement {
+    const name = nameOf(row);
+    const limits = devices?.limits;
+    const left = limits && limits.swapsPer30Days !== null && limits.swapsLeft !== null ? `Your ${planName()} allows ${limits.swapsPer30Days} removal${limits.swapsPer30Days === 1 ? "" : "s"} every 30 days, and you have ${limits.swapsLeft} left.` : "";
+    const message = row.status === "PENDING"
+      ? `Remove ${name}? It's waiting for its code, so removing it doesn't count against your removals.`
+      : `Remove ${name}? It's signed out of OneProfile at once, and can come back only with a new code we email you. ${left}`;
+    const problem = h("div", { className: "form-error", role: "alert", hidden: true });
+    const back = button("secondary", "Cancel", () => { confirming = null; render(); });
+    const go = h("button", { className: "secondary danger", type: "button", textContent: "Remove" });
+    go.addEventListener("click", () => {
+      go.disabled = true;
+      back.disabled = true;
+      api.removeDevice(row.installationId).then(
+        (next) => {
+          confirming = null;
+          showDevices(next);
+        },
+        (err) => {
+          go.disabled = false;
+          back.disabled = false;
+          problem.hidden = false;
+          problem.textContent = cleanError(err);
+        },
+      );
+    });
+    return h("li", { className: "device-confirm", role: "group", ariaLabel: `Remove ${name}` }, h("p", { textContent: message.trim() }), problem, h("div", { className: "account-actions" }, back, go));
+  }
+
+  /** The emailed code that adds this computer to the account, with Send a new code. */
+  function deviceCodeForm(): HTMLElement {
+    const input = codeInput();
+    const submit = h("button", { className: "primary", type: "submit", textContent: "Add this computer" });
+    const problem = h("div", { className: "form-error", role: "alert", hidden: !devices?.problem, textContent: devices?.problem ?? "" });
+    const say = (text: string | null) => {
+      problem.hidden = !text;
+      problem.textContent = text ?? "";
+    };
+    const resend = button("link", "Send a new code", () => {
+      resend.disabled = true;
+      api.resendDeviceCode().then(showDevices, (err) => {
+        resend.disabled = false;
+        say(cleanError(err));
+      });
+    });
+    const to = devices?.sentTo ? `We emailed a code to ${devices.sentTo}` : "We email a code to your account's address";
+    const el = h(
+      "form",
+      { className: "account-form", noValidate: true },
+      h("p", { className: "account-subhead", textContent: "Add this computer" }),
+      note(`${to} to add this computer to your account. Enter it to use OneProfile here.`),
+      field("Code", input),
+      h("p", { className: "account-resend" }, resend),
+      problem,
+      h("div", { className: "account-actions" }, submit),
+    );
+    el.addEventListener("submit", (event) => {
+      event.preventDefault();
+      body.querySelector(".account-notice")?.remove();
+      const code = input.value.trim();
+      if (!/^\d{6}$/.test(code)) return say("Enter the 6-digit code from the email.");
+      say(null);
+      submit.disabled = true;
+      submit.textContent = "Adding…";
+      api.verifyDevice(code).then(showDevices, (err) => {
+        submit.disabled = false;
+        submit.textContent = "Add this computer";
+        say(cleanError(err));
+        input.select();
+      });
+    });
+    return el;
+  }
+
+  /**
+   * Unusual use set the account aside for review: this computer is verified again with a code
+   * emailed to the account, which Email me a code asks for (the code's form then shows).
+   */
+  function reviewPanel(): HTMLElement {
+    const problem = h("div", { className: "form-error", role: "alert", hidden: !devices?.problem, textContent: devices?.problem ?? "" });
+    const send = h("button", { className: "primary", type: "button", textContent: "Email me a code" });
+    send.addEventListener("click", () => {
+      send.disabled = true;
+      api.resendDeviceCode().then(showDevices, (err) => {
+        send.disabled = false;
+        problem.hidden = false;
+        problem.textContent = cleanError(err);
+      });
+    });
+    return panel("warn", "Verify this computer again", null, panelText("We noticed unusual use of your account. To keep it safe, this computer needs a code we email you before it's used again."), problem, h("div", { className: "account-actions" }, send));
+  }
+
+  /** What this computer needs of the card, for a signed-in account: its code, or a computer removed for it; or the line and, managing, the list. */
+  function deviceParts(): HTMLElement[] {
+    if (!devices) return [];
+    if (devices.state === "code") return [deviceCodeForm()];
+    if (devices.state === "review") return [reviewPanel()];
+    if (devices.state === "limit") {
+      const max = devices.limits?.maxDevices;
+      const words = max === undefined || max === null ? "All the computers your plan allows are in use." : `Your ${planName()} allows ${computers(max)}, and ${max === 1 ? "it's" : "they're"} in use.`;
+      // Starter's 1 computer: Pro has 2.
+      const more = plan?.plan === "starter" ? [h("div", { className: "account-actions" }, upgradeButton("upgrade", "Upgrade to Pro"))] : [];
+      return [panel("warn", "Computer limit reached", null, panelText(`${words} To use OneProfile on this one, remove ${max === 1 ? "it" : "one of them"} below.${more.length ? " Or upgrade to Pro for 2 computers." : ""}`), ...more), ...deviceList()];
+    }
+    const line = devicesLine();
+    return [...(line ? [line] : []), ...(managing ? deviceList() : [])];
+  }
+
+  /** Whether the profile the last run was for is on the plan: a line, in the warning colour where it isn't. */
+  function claimLine(): HTMLElement | null {
+    if (!claim) return null;
+    const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
+    const text = claim.included
+      ? claim.max === null
+        ? `${claim.profile}: ${people(claim.used)} on your account`
+        : `${claim.profile}: ${claim.used} of ${claim.max} ${claim.max === 1 ? "person" : "people"} on your plan`
+      : claim.max === 1
+        ? `${claim.profile} isn't covered: your plan's 1 person is another profile`
+        : `${claim.profile} isn't covered: your plan's ${claim.max} people are other profiles`;
+    return h("p", { className: `account-plan${claim.included ? "" : " refused"}`, textContent: text });
   }
 
   /** The backend's line under a signed-in account: whether it answers, and for a test build, which it is. */
@@ -263,10 +523,19 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
 
   function renderPill(): void {
     if (!view) return;
+    const screen = view.email && view.terms !== "required" ? accountStatus() : null;
     const [text, kind] = view.email
       ? view.terms === "required"
         ? ["Terms to accept", "needs-user"]
-        : ["Signed in", "submitted"]
+        : devices?.state === "code"
+          ? ["Code needed", "needs-user"]
+          : devices?.state === "limit"
+            ? ["Computer limit", "needs-user"]
+            : devices?.state === "review"
+              ? ["Verify again", "needs-user"]
+              : screen
+                ? [screen.pill, PILL[screen.tone]]
+                : ["Signed in", "submitted"]
       : view.step?.kind === "confirm-sign-up"
         ? ["Confirm email", "needs-user"]
         : view.step
@@ -283,18 +552,46 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     const signedIn = !!view.email;
     signOut.hidden = !signedIn;
     const notice = view.notice ? [h("p", { className: "account-notice", role: "status", textContent: view.notice })] : [];
-    const folded = signedIn && view.terms !== "required";
+    // Open for what the account or this computer needs: a plan to act on, its code, a computer to remove; and while managing them.
+    const needsDevice = signedIn && (devices?.state === "code" || devices?.state === "limit" || devices?.state === "review" || managing);
+    const screen = signedIn && view.terms !== "required" ? accountStatus() : null;
+    const needsPlan = !!screen && !screen.line && screen.kind !== "trial";
+    const folded = signedIn && view.terms !== "required" && !needsDevice && !needsPlan;
     card.classList.toggle("folded", folded);
     if (signedIn) {
       // Asked again for each account, and once its terms are accepted, which starts a new account's trial.
       const asking = `${view.email}|${view.terms}`;
       if (planFor !== asking) {
-        if (planFor?.split("|")[0] !== view.email) plan = null;
+        if (planFor?.split("|")[0] !== view.email) {
+          plan = null;
+          onPlan(null);
+        }
         planFor = asking;
         if (view.terms !== "required") askPlan();
+        if (!upgrade) void api.getUpgrade().then((next) => {
+          upgrade = next;
+          if (view?.email) render();
+        });
       }
-      const line = planElement();
-      body.replaceChildren(h("p", { className: "account-email", textContent: view.email ?? "", title: view.email ?? "" }), ...(line ? [line] : []), statusLine(), ...notice, ...(view.terms === "required" ? [termsForm()] : []));
+      // This computer is registered once the terms are accepted (every device route needs them), for each account.
+      if (view.terms === "accepted" && devicesFor !== view.email) {
+        devicesFor = view.email;
+        devices = null;
+        claim = null;
+        askDevices();
+      }
+      const claimed = claimLine();
+      body.replaceChildren(
+        h("p", { className: "account-email", textContent: view.email ?? "", title: view.email ?? "" }),
+        ...(screen ? [statusElement(screen)] : []),
+        ...(upgradeSaid ? [h("p", { className: "account-line", role: "status", textContent: upgradeSaid })] : []),
+        ...(view.terms === "accepted" ? deviceParts() : []),
+        ...(claimed ? [claimed] : []),
+        statusLine(),
+        ...(view.terms === "accepted" && devices?.notice ? [h("p", { className: "account-notice", role: "status", textContent: devices.notice })] : []),
+        ...notice,
+        ...(view.terms === "required" ? [termsForm()] : []),
+      );
       if (statusFor !== view.email) {
         statusFor = view.email;
         status = null;
@@ -307,7 +604,14 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     }
     statusFor = null;
     planFor = null;
+    if (plan) onPlan(null);
     plan = null;
+    upgradeSaid = null;
+    devicesFor = null;
+    devices = null;
+    managing = false;
+    confirming = null;
+    claim = null;
     const step = stepFormFor(view);
     if (step) {
       body.replaceChildren(...notice, step);
@@ -360,22 +664,36 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     void act(() => api.signOut(), () => (form = "none")).finally(() => (signOut.disabled = false));
   });
   api.onAuth(show);
-  api.onPlan((next) => {
-    planAsk++;
-    plan = next;
+  // The plan as the backend said it after a request was refused (403 account_expired, say).
+  api.onPlan((next) => showPlan(next));
+  api.onDevices((next) => {
+    // Another account's, or none: signed out, the card is shown anew from the account's view.
+    if (view?.email && devicesFor === view.email) showDevices(next);
+  });
+  // Asked again as the window comes back, at most every 5 minutes (or at once after a failed ask):
+  // a computer removed from the account meanwhile is signed out then, not at the next restart.
+  window.addEventListener("focus", () => {
+    if (view?.email && view.terms !== "required" && Date.now() - planAskedAt > 5 * 60_000) askPlan();
+    if (!view?.email || view.terms !== "accepted" || devicesFor !== view.email) return;
+    if (devices?.state === "code" || devices?.state === "limit") return;
+    if (devices?.state === "unknown" || Date.now() - devicesAskedAt > 5 * 60_000) askDevices();
+  });
+  api.onProfileClaim((next) => {
+    claim = next;
     if (view?.email) render();
   });
-  // The trial's time left, kept current; once it is up, the backend is asked again for what it is now.
+  // The time left (the trial's, the payment's grace) counted down; once it is up, or every 15
+  // minutes, the backend is asked again what the account is now.
   setInterval(() => {
-    if (!view?.email || plan?.state !== "TRIAL") return;
-    if (plan.trialEndsAt !== null && plan.trialEndsAt <= Date.now() && endAsked !== plan.trialEndsAt) {
-      endAsked = plan.trialEndsAt;
+    if (!view?.email || view.terms === "required") return;
+    const now = Date.now();
+    for (const left of body.querySelectorAll<HTMLElement>("[data-until]")) left.textContent = countdown(Number(left.dataset.until), now);
+    const end = plan?.state === "TRIAL" ? plan.trialEndsAt : plan?.state === "PAST_DUE" && plan.graceEndsAt ? Date.parse(plan.graceEndsAt) : plan?.state === "CANCELLED" && plan.periodEnd ? Date.parse(plan.periodEnd) : null;
+    if (end !== null && end <= now && endAsked !== end) {
+      endAsked = end;
       askPlan();
-    }
-    const line = planLine(plan);
-    const shown = body.querySelector(".account-plan");
-    if (line && shown) shown.textContent = line.text;
-  }, 60_000);
+    } else if (now - planAskedAt > 15 * 60_000) askPlan();
+  }, 1000);
   const refresh = async () => {
     try {
       show(await api.getAuth());

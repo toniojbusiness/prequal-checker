@@ -1,12 +1,14 @@
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
-import { accessOf } from "../lib/accountCheck.ts";
+import { accessOf, limitsOf } from "../lib/accountCheck.ts";
 import { type AccountRecord, type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
 import { accountStatus, type TrialRefused } from "../lib/accountState.ts";
 import { type Caller, signedIn } from "../lib/caller.ts";
 import { computerKeyFromEnvironment } from "../lib/computers.ts";
+import { standingOf, swapsLeft } from "../lib/devices.ts";
 import { json, route, timestamp } from "../lib/http.ts";
 import { log as defaultLog, type Log } from "../lib/log.ts";
 import { entitlementsOf, type PlanId, TRIAL_PLAN } from "../lib/plans.ts";
+import { newProfileSalt } from "../lib/profiles.ts";
 import { CURRENT_TERMS, termsOf } from "../lib/terms.ts";
 
 export interface MeOptions {
@@ -25,7 +27,13 @@ export interface MeOptions {
  *
  * The account's first GET /me with the current terms accepted starts its trial, on the server's
  * clock: once an account, and once a computer (the app's X-Machine-Key), whichever account it is
- * signed in to.
+ * signed in to. With the terms accepted it also says how the asking installation stands as a device
+ * (`device`, with X-Installation-Id: REMOVED tells the app it is signed out), and the account's
+ * people with the salt their fingerprints are derived with (`profiles`, the salt made the first time).
+ *
+ * It says whether the account is the owner's or a tester's (`account.role`, `account.tester`,
+ * roles.ts), from the token's group and the account's own items, never from the app: neither starts
+ * a trial, and the owner's has no limits (null).
  */
 export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
   const now = options.now ?? (() => new Date());
@@ -41,22 +49,32 @@ export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
 
       let record = await table.record(caller.userId);
       let trialRefused: TrialRefused | undefined;
-      if (trialDue(record)) ({ record, trialRefused } = await startTrial(table, caller, record, at, planItem, computerKey, log));
+      if (trialDue(record, caller)) ({ record, trialRefused } = await startTrial(table, caller, record, at, planItem, computerKey, log));
 
-      const status = accountStatus({ ...record, ...(trialRefused ? { trialRefused } : {}) }, at);
+      const status = accountStatus({ ...record, owner: caller.owner, ...(trialRefused ? { trialRefused } : {}) }, at);
+      const entitlements = status.role === "owner" || status.plan ? await limitsOf(status, planItem, record.entitlements) : null;
+      const standing = standingOf(record, caller);
+      const accepted = record.account?.termsVersion === CURRENT_TERMS;
+      const salt = accepted ? (record.account?.profileSalt ?? (await table.profileSalt(caller.userId, newProfileSalt()))) : null;
       return json(200, {
         userId: caller.userId,
         terms: termsOf(record.account?.termsVersion),
-        account: { state: status.state, plan: status.plan, access: accessOf(record, status), trial: status.trial, subscription: status.subscription },
-        entitlements: status.plan ? entitlementsOf(status.plan, await planItem(status.plan), record.entitlements) : null,
+        account: { state: status.state, plan: status.plan, access: accessOf(record, status), trial: status.trial, subscription: status.subscription, role: status.role, tester: status.tester },
+        entitlements,
+        ...(standing ? { device: { status: standing, swapsLeft: swapsLeft(record.account, entitlements ? entitlements.swapsPer30Days : 0, at).left } } : {}),
+        ...(salt ? { profiles: { used: Number(record.account?.activeProfiles ?? 0), max: entitlements ? entitlements.maxProfiles : 0, salt } } : {}),
       });
     }),
   );
 }
 
-/** Whether the account is to get its trial now: the current terms accepted, never a trial or a subscription, and not disabled. */
-function trialDue(record: AccountRecord): boolean {
-  return record.account?.termsVersion === CURRENT_TERMS && !record.account.disabledAt && !record.trial && !record.subscription;
+/**
+ * Whether the account is to get its trial now: the current terms accepted, never a trial or a
+ * subscription, not disabled, and neither the owner's nor ever a tester's (whose access isn't a
+ * customer's: a grant ended is over, not a trial's start).
+ */
+function trialDue(record: AccountRecord, caller: Caller): boolean {
+  return record.account?.termsVersion === CURRENT_TERMS && !record.account.disabledAt && !record.trial && !record.subscription && !record.tester && !caller.owner;
 }
 
 /**

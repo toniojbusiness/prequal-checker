@@ -14,7 +14,7 @@ const claims = { sub: "user-123", token_use: "access" };
 test("a route that does something answers 403 terms_required until the current terms are accepted", async () => {
   const { accounts, put } = memoryAccounts();
   let ran = 0;
-  const handler = route(checkedAccount(() => accounts, () => (ran++, json(200, { ok: true })), NOW));
+  const handler = route(checkedAccount(() => accounts, () => (ran++, json(200, { ok: true })), { now: NOW, device: "any" }));
   const refused = await handler(signedIn("POST /devices/register", claims));
   assert.equal(refused.statusCode, 403);
   assert.deepEqual(body(refused), { error: "terms_required", current: CURRENT_TERMS });
@@ -41,7 +41,7 @@ test("a route's work is given the caller, the account it was checked with and it
   const { accounts, put } = memoryAccounts();
   await accounts.acceptTerms("user-123", { version: CURRENT_TERMS, at: "2026-10-14T00:00:00Z", installationId: null, network: null });
   put("USER#user-123", "SUBSCRIPTION", { status: "ACTIVE", plan: "starter" });
-  const handler = route(checkedAccount(() => accounts, ({ caller, account, status }) => json(200, { userId: caller.userId, accepted: account.termsAcceptedAt, state: status.state, plan: status.plan }), NOW));
+  const handler = route(checkedAccount(() => accounts, ({ caller, account, status }) => json(200, { userId: caller.userId, accepted: account.termsAcceptedAt, state: status.state, plan: status.plan }), { now: NOW, device: "any" }));
   assert.deepEqual(body(await handler(signedIn("GET /devices", claims))), { userId: "user-123", accepted: "2026-10-14T00:00:00Z", state: "ACTIVE", plan: "starter" });
 });
 
@@ -71,7 +71,7 @@ test("every later route refuses a disabled account (403 account_disabled) and an
   await accounts.acceptTerms("user-123", { version: CURRENT_TERMS, at: "2026-10-14T00:00:00Z", installationId: null, network: null });
   put("USER#user-123", "ACCOUNT", { disabledAt: "2026-10-14T01:00:00Z" });
   let ran = 0;
-  const response = await route(checkedAccount(() => accounts, () => (ran++, json(200, {})), NOW))(signedIn("GET /devices", claims));
+  const response = await route(checkedAccount(() => accounts, () => (ran++, json(200, {})), { now: NOW }))(signedIn("GET /devices", claims));
   assert.deepEqual([response.statusCode, body(response), ran], [403, { error: "account_disabled" }, 0]);
 });
 

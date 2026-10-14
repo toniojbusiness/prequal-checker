@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AccountRecord } from "../src/lib/accounts.ts";
-import { ACCOUNT_STATES, ALLOWED, accountStatus, PAST_DUE_GRACE_HOURS, REFUSED, type TrialRefused } from "../src/lib/accountState.ts";
+import { ACCOUNT_STATES, ALLOWED, accountStatus, neverBilled, PAST_DUE_GRACE_HOURS, REFUSED, type TrialRefused } from "../src/lib/accountState.ts";
 
 // The account-state rules (docs/aws-architecture.md, "Account states"), at each boundary, with the
 // clock given: the same items at a millisecond either side of a boundary fall either side of it.
@@ -12,10 +12,11 @@ const SECOND = 1000;
 const HOUR = 3_600_000;
 const GRACE = PAST_DUE_GRACE_HOURS * HOUR;
 
-type Items = Partial<Pick<AccountRecord, "account" | "trial" | "subscription">> & { trialRefused?: TrialRefused };
+type Items = Partial<Pick<AccountRecord, "account" | "trial" | "subscription" | "tester">> & { trialRefused?: TrialRefused; owner?: boolean };
 const accepted = { termsVersion: "2026-10", createdAt: ms(-48 * HOUR) };
 const trial = (endsAt: string, plan = "pro") => ({ plan, startedAt: ms(-HOUR), endsAt });
 const subscription = (status: string, extra: Record<string, unknown> = {}) => ({ status, plan: "starter", currentPeriodEnd: ms(20 * 24 * HOUR), ...extra });
+const tester = (endsAt?: string, extra: Record<string, unknown> = {}) => ({ grantedBy: "owner-id", grantedAt: ms(-24 * HOUR), ...(endsAt === undefined ? {} : { endsAt }), ...extra });
 const status = (items: Items, now = NOW) => accountStatus({ account: null, trial: null, subscription: null, ...items }, now);
 
 const cases: Array<[string, Items, string, string]> = [
@@ -62,6 +63,25 @@ const cases: Array<[string, Items, string, string]> = [
   ["disabled during a trial", { account: { ...accepted, disabledAt: ms(-HOUR) }, trial: trial(ms(HOUR)) }, "DISABLED", "account_disabled"],
   ["disabled with an active subscription", { account: { ...accepted, disabledAt: ms(-HOUR), disabledReason: "chargeback" }, subscription: subscription("ACTIVE") }, "DISABLED", "account_disabled"],
   ["disabled within a past-due grace", { account: { ...accepted, disabledAt: ms(-HOUR) }, subscription: subscription("PAST_DUE", { pastDueSince: ms(0) }) }, "DISABLED", "account_disabled"],
+
+  // The owner's account: OWNER, over a trial, a subscription and a grant; only DISABLED wins over it.
+  ["the owner's, with nothing else", { account: accepted, owner: true }, "OWNER", "owner"],
+  ["the owner's, with a trial over and a subscription ended", { account: accepted, owner: true, trial: trial(ms(-HOUR)), subscription: subscription("EXPIRED") }, "OWNER", "owner"],
+  ["the owner's, past due for a week", { account: accepted, owner: true, subscription: subscription("PAST_DUE", { pastDueSince: ms(-7 * 24 * HOUR) }) }, "OWNER", "owner"],
+  ["the owner's, with a tester grant ended", { account: accepted, owner: true, tester: tester(ms(-HOUR)) }, "OWNER", "owner"],
+  ["the owner's, disabled", { account: { ...accepted, disabledAt: ms(-HOUR) }, owner: true }, "DISABLED", "account_disabled"],
+
+  // A tester: TESTER while its grant runs, over a subscription and a trial; then what else it has.
+  ["a tester with no end", { account: accepted, tester: tester() }, "TESTER", "tester"],
+  ["a tester a millisecond from its end", { account: accepted, tester: tester(ms(1)) }, "TESTER", "tester"],
+  ["a tester over an expired subscription", { account: accepted, tester: tester(ms(HOUR)), subscription: subscription("EXPIRED") }, "TESTER", "tester"],
+  ["a tester at its end", { account: accepted, tester: tester(ms(0)) }, "EXPIRED", "tester_ended"],
+  ["a tester past its end, its trial long over", { account: accepted, tester: tester(ms(-HOUR)), trial: trial(ms(-2 * HOUR)) }, "EXPIRED", "tester_ended"],
+  ["a tester whose end isn't a time", { account: accepted, tester: tester("soon") }, "EXPIRED", "tester_ended"],
+  ["a tester cancelled, its end ahead", { account: accepted, tester: tester(ms(HOUR), { cancelledAt: ms(-SECOND) }) }, "EXPIRED", "tester_ended"],
+  ["a tester cancelled who subscribed", { account: accepted, tester: tester(undefined, { cancelledAt: ms(-HOUR) }), subscription: subscription("ACTIVE") }, "ACTIVE", "subscription_active"],
+  ["a tester ended, within a trial it had", { account: accepted, tester: tester(ms(-HOUR)), trial: trial(ms(HOUR)) }, "TRIAL", "trial"],
+  ["a tester, disabled", { account: { ...accepted, disabledAt: ms(-HOUR) }, tester: tester() }, "DISABLED", "account_disabled"],
 ];
 
 for (const [name, items, state, reason] of cases) {
@@ -79,9 +99,32 @@ test("every state and every reason is reached by a case above, and each reason a
   assert.equal([...ALLOWED].filter((reason) => (REFUSED as readonly string[]).includes(reason)).length, 0);
 });
 
-test("only the trial, an active subscription, a past-due grace and a cancelled period still to run may use the app", () => {
+test("only the owner's, a running tester grant, the trial, an active subscription, a past-due grace and a cancelled period still to run may use the app", () => {
   const allowed = cases.filter(([, items]) => status(items).access.allowed).map(([, , state]) => state);
-  assert.deepEqual(new Set(allowed), new Set(["TRIAL", "ACTIVE", "PAST_DUE", "CANCELLED"]));
+  assert.deepEqual(new Set(allowed), new Set(["OWNER", "TESTER", "TRIAL", "ACTIVE", "PAST_DUE", "CANCELLED"]));
+});
+
+test("the role is the owner's or a running tester's, and their plan none and Pro; the grant is answered as it stands", () => {
+  const owner = status({ account: accepted, owner: true, subscription: subscription("ACTIVE") });
+  assert.deepEqual([owner.role, owner.plan], ["owner", null]);
+  const running = status({ account: accepted, tester: tester(ms(HOUR)), subscription: subscription("ACTIVE") });
+  assert.deepEqual([running.role, running.plan], ["tester", "pro"]);
+  assert.deepEqual(running.tester, { state: "ACTIVE", grantedAt: ms(-24 * HOUR), endsAt: ms(HOUR), cancelledAt: null });
+  const ended = status({ account: accepted, tester: tester(ms(-HOUR)) });
+  assert.deepEqual([ended.role, ended.plan, ended.tester?.state], [null, null, "ENDED"]);
+  assert.equal(status({ account: accepted, tester: tester(undefined, { cancelledAt: ms(-HOUR) }) }).tester?.state, "CANCELLED");
+  assert.equal(status({ account: accepted, owner: false, tester: null }).role, null, "a customer's has none");
+  assert.equal(status({ account: accepted }).tester, null);
+});
+
+test("the owner's account and a running tester's are never billed; a tester's ended, or a customer's, is", () => {
+  assert.equal(neverBilled(status({ account: accepted, owner: true })), true);
+  assert.equal(neverBilled(status({ account: accepted, tester: tester(ms(HOUR)) })), true);
+  assert.equal(neverBilled(status({ account: accepted, tester: tester(ms(-HOUR)) })), false);
+  assert.equal(neverBilled(status({ account: accepted, subscription: subscription("ACTIVE") })), false);
+  assert.equal(neverBilled(status({ account: accepted, trial: trial(ms(HOUR)) })), false);
+  assert.equal(neverBilled(status({ account: { ...accepted, disabledAt: ms(0) }, owner: true })), true, "disabled, it is still the owner's");
+  assert.deepEqual([status({ account: { ...accepted, disabledAt: ms(0) }, tester: tester() }).role, status({ account: { ...accepted, disabledAt: ms(0) }, tester: tester() }).access.allowed], ["tester", false]);
 });
 
 test("the same items move from one state to the next as the server's clock does, and only with it", () => {

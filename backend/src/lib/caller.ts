@@ -2,6 +2,7 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import { json, type Response } from "./http.ts";
+import { groupsIn, OWNER_GROUP } from "./roles.ts";
 
 /** Who called a protected route, from the token API Gateway's authorizer checked, and from where. */
 export interface Caller {
@@ -13,13 +14,29 @@ export interface Caller {
   network: string | null;
   /** The app's X-Machine-Key, an HMAC of the computer's machine id made on it (computers.ts), where it has a machine key's shape; null otherwise. */
   machineKey: string | null;
+  /**
+   * The Cognito device the sign-in is on: the access token's device_key, which Cognito sets for the
+   * device the app proved itself as (every device is remembered, so every sign-in has one); null in
+   * a token without one.
+   */
+  deviceKey: string | null;
+  /** The user's name in the user pool (its id, as email is an alias), which Cognito's admin calls take. */
+  username: string;
+  /**
+   * Whether the account is the owner's (roles.ts): its access token names OWNER_GROUP in
+   * `cognito:groups`, which only the administrator's script can put it in. Never anything the app sends.
+   */
+  owner: boolean;
 }
 
 /** A machine key as the app makes them: an HMAC-SHA256, base64url (computers.ts). */
 export const MACHINE_KEY = /^[A-Za-z0-9_-]{43}$/;
 
+/** A Cognito device key: the user pool's region, an underscore and a UUID. */
+const DEVICE_KEY = /^[a-z]{2}(-[a-z]+)+-\d+_[0-9a-f-]{36}$/;
+
 /** A random (version 4) UUID, as the app's installation ids are. */
-const INSTALLATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const INSTALLATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /**
  * The caller of a route behind the API's Cognito JWT authorizer, which has already checked the
@@ -36,6 +53,9 @@ export function callerOf(event: APIGatewayProxyEventV2WithJWTAuthorizer): Caller
     installationId: installation && INSTALLATION_ID.test(installation) ? installation : null,
     network: networkOf(event.requestContext.http?.sourceIp),
     machineKey: machineKey && MACHINE_KEY.test(machineKey) ? machineKey : null,
+    deviceKey: typeof claims.device_key === "string" && DEVICE_KEY.test(claims.device_key) ? claims.device_key : null,
+    username: typeof claims.username === "string" && claims.username ? claims.username : claims.sub,
+    owner: groupsIn(claims["cognito:groups"]).includes(OWNER_GROUP),
   };
 }
 
