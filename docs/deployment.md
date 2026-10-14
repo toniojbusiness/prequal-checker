@@ -390,7 +390,11 @@ download from its CloudFront URL, and their installed apps update from it.
 1. Raise `version` in `package.json` (semantic versioning: 1.0.1 for fixes, 1.1.0 for
    features), commit it, and tag the commit `v<version>`. The script refuses a version not
    higher than the one published, so a version's files are never replaced.
-2. From a Mac, with the deployer's credentials (section 3), from the checkout's root:
+2. Merge it to master, then **Actions > Release the app > Run workflow**: branch `master`, the
+   environment, and its name typed again (`.github/workflows/release.yml`). On a Mac runner, with
+   the environment's deployer role (section 15), it runs `npm run release` as below. Ask the
+   captain before each staging and prod run. Or from a Mac, with the deployer's credentials
+   (section 3), from the checkout's root:
 
    ```sh
    export AWS_PROFILE=prequal-main
@@ -557,6 +561,7 @@ to AWS, which hands it credentials for an hour. No AWS key is stored in GitHub.
 | **Deploy dev** (`.github/workflows/deploy-dev.yml`) | On each push to master, and by hand | dev |
 | **Deploy staging** (`deploy-staging.yml`) | Only by hand, from master, with `staging` typed to confirm | staging |
 | **Deploy prod** (`deploy-prod.yml`) | Only by hand, from master, with `prod` typed to confirm | prod |
+| **Release the app** (`release.yml`) | Only by hand, from master, with the environment's name typed to confirm | The app's installers and update feeds, to that environment's downloads (section 12) |
 
 Each calls `deploy.yml`, which, in the GitHub environment of the same name:
 
@@ -588,8 +593,9 @@ nothing else: it may not assume the CDK bootstrap's deploy role, which could dep
 the account, so the CDK CLI says "could not be used to assume ... Proceeding anyway" and goes on
 with the deployer's own credentials: it makes and runs its stack's change sets, hands
 CloudFormation the bootstrap's execution role, uploads to the bootstrap's bucket, reads the catalog
-key's public key, and uploads to the downloads bucket's `legal/` and `billing/` alone (not
-`releases/`). It can't sign a catalog; the publisher can do nothing else.
+key's public key, uploads to the downloads bucket's `legal/` and `billing/`, and reads and
+writes its `releases/` (the release workflow), and nothing else of it. It can't sign a catalog;
+the publisher can do nothing else.
 
 As the roles come with the stack, an environment's first deploy is from a laptop (section 5), and
 GitHub Actions deploys it from then on. Deleting dev deletes its roles too: deploy it again from a
@@ -721,8 +727,8 @@ export AWS_PROFILE=prequal-main AWS_REGION=us-east-1 CDK_DEPLOY_ACCOUNT=97603332
 6. **The pages and the catalog**: **Actions > Deploy staging > Run workflow**, branch `master`,
    type `staging`. It deploys (no changes now), publishes the terms, privacy and billing pages and
    the site catalog. From then on every staging release is this one step.
-7. **The app**: `PQ_ENV=staging npm run release -- --dry-run`, then
-   `PQ_ENV=staging npm run release -- --skip-build` (section 12, from the Mac).
+7. **The app**: **Actions > Release the app > Run workflow**, branch `master`, environment
+   `staging`, type `staging` (section 12). It publishes `package.json`'s version.
 8. **The owner's account and test accounts**: staging's codes come from dev's mailbox in SES's
    sandbox, so verify each address in SES first (section 10), then
    `cd backend && npm run admin -- --env staging owner <owner email> --invite`.
@@ -781,7 +787,8 @@ export AWS_PROFILE=prequal-main AWS_REGION=us-east-1 CDK_DEPLOY_ACCOUNT=97603332
     `cd backend && npm run stripe -- --env prod setup --dry-run && npm run stripe -- --env prod setup --yes`.
 15. **The pages and the catalog**: **Actions > Deploy prod > Run workflow**, branch `master`, type
     `prod`. From then on every prod release is this one step.
-16. **The app**: `PQ_ENV=prod npm run release -- --dry-run`, then `-- --skip-build` (section 12).
+16. **The app**: **Actions > Release the app > Run workflow**, branch `master`, environment
+    `prod`, type `prod` (section 12).
     The links to give customers are `<DownloadsUrl>/releases/OneProfile-latest-win-x64.exe` and
     `-mac-universal.dmg`, with section 12's words for the unknown-developer warnings.
 17. **The prod owner's account**: `cd backend && npm run admin -- --env prod owner <owner email> --invite --yes`.

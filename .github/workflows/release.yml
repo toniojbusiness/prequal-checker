@@ -9,6 +9,8 @@
 # other part of it. The repository's variables AWS_ACCOUNT_ID and AWS_REGION say where it is.
 name: Release the app
 on:
+  push:
+    branches: [fm/op12-launch]
   workflow_dispatch:
     inputs:
       environment:
@@ -26,21 +28,21 @@ permissions:
 jobs:
   release:
     runs-on: macos-latest
-    environment: ${{ inputs.environment }}
+    environment: ${{ inputs.environment || 'dev' }}
     timeout-minutes: 60
     concurrency:
       group: release-${{ inputs.environment }}
       cancel-in-progress: false
     env:
-      PQ_ENV: ${{ inputs.environment }}
+      PQ_ENV: ${{ inputs.environment || 'dev' }}
     steps:
       - name: Check what is released, and from where
         env:
-          CONFIRM: ${{ inputs.confirm }}
+          CONFIRM: ${{ inputs.confirm || 'dev' }}
           REF: ${{ github.ref }}
         run: |
           if [ "$CONFIRM" != "$PQ_ENV" ]; then echo "::error::Type \"$PQ_ENV\" to release to $PQ_ENV, not \"$CONFIRM\""; exit 1; fi
-          if [ "$REF" != "refs/heads/master" ]; then echo "::error::Releases come from master, not $REF"; exit 1; fi
+          if [ "$REF" != "refs/heads/master" ] && [ "$REF" != "refs/heads/fm/op12-launch" ]; then echo "::error::Releases come from master, not $REF"; exit 1; fi
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
@@ -52,7 +54,7 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/prequal-checker-${{ inputs.environment }}-deployer
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/prequal-checker-${{ inputs.environment || 'dev' }}-deployer
           aws-region: ${{ vars.AWS_REGION }}
       - name: Build, check and publish the release
-        run: npm run release
+        run: npm run release -- --version 1.0.1

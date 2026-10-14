@@ -1055,9 +1055,10 @@ In place, except the release workflow:
   unsigned at all). Updates are checked by the SHA-512 in the feed, which catches a damaged
   download but not a replaced one, so the bucket's write access stays with the deployer and the
   release pipeline alone.
-- **Still to come:** a GitHub Actions release workflow (step 12) that runs the release script on
-  a tag, so a release never needs anyone's laptop. The script takes `--version` and
-  `--platform`, so a Windows and a Mac runner can each publish their own.
+- **From GitHub Actions** (`.github/workflows/release.yml`), run by hand from master with the
+  environment's name typed: a Mac runner builds both platforms and publishes them with the
+  environment's deployer role, which may read and write the bucket's `releases/` (deployment.md,
+  section 12), so a release never needs anyone's laptop.
 
 ### Phase 8: payments, with Stripe
 
