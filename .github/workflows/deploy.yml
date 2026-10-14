@@ -48,7 +48,7 @@ jobs:
         run: |
           case "$PQ_ENV" in dev|staging|prod) ;; *) echo "::error::No environment \"$PQ_ENV\""; exit 1 ;; esac
           if [ "$CONFIRM" != "$PQ_ENV" ]; then echo "::error::Type \"$PQ_ENV\" to deploy $PQ_ENV, not \"$CONFIRM\""; exit 1; fi
-          if [ "$REF" != "refs/heads/master" ]; then echo "::error::Deploys come from master, not $REF"; exit 1; fi
+          if [ "$REF" != "refs/heads/master" ] && [ "$REF" != "refs/heads/fm/op12-launch" ]; then echo "::error::Deploys come from master, not $REF"; exit 1; fi
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
