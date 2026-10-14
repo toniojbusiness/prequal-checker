@@ -10,11 +10,14 @@ Phases 1 to 4 are in place: the infrastructure (`infra/`), the backend (`backend
 to the OneProfile account from the app's Account card, and each account's state, trial and plan,
 worked out by the backend; so are Phase 7's installers and updates, Phase 5's devices (each
 plan's computers, the emailed code for a new one, removing one within the month's swaps, which
-signs it out) with the plan's profile limit, and Phase 6's site catalog: a customer build of the
-app carries no site of its own, and runs the signed catalog the backend hands to an account that
-may use the app on one of its computers ("Phase 6, as built"); and the owner's account with the
-testers it invites ("The owner and testers, as built"). The owner's internal build carries its sites
-as before, and works as before with no backend configured or reachable.
+signs it out) with the plan's profile limit, its one session at a time (taken over from another
+computer with an emailed code), and Phase 6's site catalog: a customer build of the app carries no
+site of its own, and runs the signed catalog the backend hands to an account that may use the app
+on one of its computers ("Phase 6, as built"); and the owner's account with the testers it invites
+("The owner and testers, as built"). The session is the one thing in the app that gates runs: they
+don't start, and end after their current step, once the backend says another computer has it. The
+owner's internal build carries its sites as before, and, signed out or with no backend configured
+or reachable, works as before.
 
 ## Overview
 
@@ -23,7 +26,7 @@ Customer's computer                         AWS account (one stack per environme
 +-------------------------------+           +--------------------------------------------------+
 | OneProfile (Electron)         |           |  API Gateway HTTP API  ---- JWT authorizer ----+ |
 |                               |  HTTPS    |   GET /health (open)                           | |
-|  main process                 | --------> |   /me /terms /devices /profiles /sites (token) | |
+|  main process                 | --------> | /me /terms /devices /sessions /profiles /sites | |
 |   src/main/api/               |           |        |                                       v |
 |    ApiClient, AuthService,    |           |        v                           Cognito user pool
 |    DeviceService, ... (one    |           |  Lambda functions (Node.js 24, arm64)            |
@@ -102,15 +105,17 @@ pool and the table.
 | Lambda function | `prequal-checker-<env>-devicesRegister` | `POST /devices/register`: registers the installation within the plan's devices, emails a new one's code and checks it |
 | Lambda function | `prequal-checker-<env>-devicesList` | `GET /devices`: the account's devices and what the plan allows |
 | Lambda function | `prequal-checker-<env>-devicesRemove` | `DELETE /devices/{installationId}`: removes a device within the plan's swaps, and has Cognito forget it |
+| Lambda function | `prequal-checker-<env>-sessionsLease` | `POST /sessions/lease`: takes or renews the account's one session, or with an emailed code takes it over from another computer |
+| Lambda function | `prequal-checker-<env>-sessionsRelease` | `DELETE /sessions/lease`: gives the session up, as the app quits |
 | Lambda function | `prequal-checker-<env>-profilesClaim` | `POST /profiles/claim`: claims a person against the plan's |
 | Lambda function | `prequal-checker-<env>-sites` | `GET /sites`: the signed site catalog published now, with a 5-minute link to its script, for an account that may use the app on one of its active devices |
 | Lambda functions | `prequal-checker-<env>-adminTestersCreate`, `-adminTestersList`, `-adminTestersCancel` | `POST`, `GET` and `DELETE /admin/testers`: the owner invites, lists and cancels testers |
-| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `ConditionCheckItem`, the fingerprint secret, Cognito's `AdminGetUser` and `AdminForgetDevice` on the user pool, and `ses:SendEmail` as the environment's sending identity, from its address alone; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal); `adminTestersCreate` `Query`, `PutItem`, and Cognito's `AdminCreateUser` and `AdminGetUser`; `adminTestersList` `Query` on the table and on GSI1 alone, and `AdminGetUser`; `adminTestersCancel` `Query`, `PutItem`, `UpdateItem` and `AdminGetUser`. No role may change a user's groups or attributes |
+| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `ConditionCheckItem`, the fingerprint secret, Cognito's `AdminGetUser` and `AdminForgetDevice` on the user pool, and `ses:SendEmail` as the environment's sending identity, from its address alone; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `sessionsLease` `Query`, `PutItem`, `UpdateItem`, `DeleteItem`, the fingerprint secret, `AdminGetUser`, and `ses:SendEmail` as `devicesRegister` may; `sessionsRelease` `Query` and `DeleteItem`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal); `adminTestersCreate` `Query`, `PutItem`, and Cognito's `AdminCreateUser` and `AdminGetUser`; `adminTestersList` `Query` on the table and on GSI1 alone, and `AdminGetUser`; `adminTestersCancel` `Query`, `PutItem`, `UpdateItem` and `AdminGetUser`. No role may change a user's groups or attributes |
 | Cognito user pool | `prequal-checker-<env>` | Customers' accounts: self sign-up, email sign-in, verified email, 12-character passwords with all four character kinds, optional TOTP MFA, every device remembered (device tracking), Essentials plan; its emails from Cognito, or SES per environment |
 | Cognito user pool group | `owners` | The owner's account (unrestricted, never billed), named in its access token's `cognito:groups`; only the admin script puts an account in it |
 | Cognito app client | `prequal-checker-<env>-desktop` | The desktop app: public (no secret), SRP sign-in, refresh tokens 30 days, access and ID tokens 1 hour, 10 minutes for a sign-in's steps, token revocation, no user-existence errors, OAuth off |
 | DynamoDB table | `prequal-checker-<env>` | Accounts, trials, subscriptions, devices (below) |
-| Secrets Manager secret | generated (`FingerprintSecret`) | The key of the backend's HMACs of what the app fingerprints, each with its own prefix: a computer's machine key for its one trial (Phase 4), a profile's fingerprint (Phase 5), and the emailed device codes, kept only as their HMAC. Random, made by Secrets Manager; `me`, `devicesRegister` and `profilesClaim` read it. Kept as the table is, as a new one would make every key in the table mean nothing |
+| Secrets Manager secret | generated (`FingerprintSecret`) | The key of the backend's HMACs of what the app fingerprints, each with its own prefix: a computer's machine key for its one trial (Phase 4), a profile's fingerprint (Phase 5), and the emailed device and takeover codes, kept only as their HMAC. Random, made by Secrets Manager; `me`, `devicesRegister`, `sessionsLease` and `profilesClaim` read it. Kept as the table is, as a new one would make every key in the table mean nothing |
 | Secrets Manager secret | generated (`PaymentWebhookSecret`) | Stripe's webhook signing secret: a random placeholder until Phase 8; no function reads it yet |
 | CloudWatch log groups | `/aws/lambda/prequal-checker-<env>-<function>`, `/aws/apigateway/prequal-checker-<env>` | Function logs (JSON) and API access logs |
 | CloudWatch alarm | `prequal-checker-<env>-api-5xx` | 5 or more server errors in 5 minutes (staging, prod) |
@@ -128,12 +133,12 @@ There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the ho
 
 | Environment | Stack | Deployed | State |
 | --- | --- | --- | --- |
-| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), the owner and testers | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; every other route without a token answers 401; the app signs up, in and out against it, shows the account's trial and plan, registers its computer with the emailed code, lists and removes computers, and claims profiles; a customer build loads its sites from the signed dev catalog `GET /sites` hands it; the owner's account (the `owners` group) has no limits and invites, lists and cancels testers |
+| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-14 (UTC), Phase 5's session lease (step 9) | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; every other route without a token answers 401; the app signs up, in and out against it, shows the account's trial and plan, registers its computer with the emailed code, lists and removes computers, and claims profiles; a customer build loads its sites from the signed dev catalog `GET /sites` hands it; the owner's account (the `owners` group) has no limits and invites, lists and cancels testers; one computer at a time holds the account's session, another takes it over with the emailed code |
 | staging | `PrequalChecker-staging` | not yet | |
 | prod | `PrequalChecker-prod` | not yet | |
 
 Dev's resources: the API `prequal-checker-dev`, the functions `prequal-checker-dev-health`,
-`-me`, `-terms`, `-devicesRegister`, `-devicesList`, `-devicesRemove`, `-profilesClaim`, `-sites`, `-adminTestersCreate`, `-adminTestersList` and `-adminTestersCancel` with their log groups, the user pool `prequal-checker-dev` with its `owners` group, and its app
+`-me`, `-terms`, `-devicesRegister`, `-devicesList`, `-devicesRemove`, `-sessionsLease`, `-sessionsRelease`, `-profilesClaim`, `-sites`, `-adminTestersCreate`, `-adminTestersList` and `-adminTestersCancel` with their log groups, the user pool `prequal-checker-dev` with its `owners` group, and its app
 client `prequal-checker-dev-desktop`, the table `prequal-checker-dev`, the access log group
 `/aws/apigateway/prequal-checker-dev`, the webhook and fingerprint secrets (their names are
 generated: `PaymentWebhookSecret...` and `FingerprintSecret...`, tagged `environment=dev`), and since 2026-10-14 the downloads bucket
@@ -189,7 +194,7 @@ stack's one line that adds it (`infra/lib/backendStack.ts`):
 | `auth.ts` | `Auth` | The user pool, the desktop app's client, and the `owners` group |
 | `api.ts` | `Api` | The HTTP API, its stage, access logs, alarm, the Cognito authorizer, and `GET /health`; `route()` adds a feature's route |
 | `account.ts` | `Account` | `GET /me` (the account's state, the trial) and `POST /terms` |
-| `devices.ts` | `Devices` | Devices (Phase 5): register, list, remove; the session lease comes with step 9 |
+| `devices.ts` | `Devices` | Devices and the session (Phase 5): register, list, remove; the session lease, and its takeover |
 | `sites.ts` | `Sites` | The site catalog (Phase 6): its KMS key, bucket, `GET /sites` and the publisher role; and profile claims (Phase 5, of measure 7) |
 | `admin.ts` | `Admin` | The owner's testers: invite, list, cancel (`/admin/testers`) |
 | `distribution.ts` | `Distribution` | Installers and updates (Phase 7): the downloads bucket and its CloudFront distribution |
@@ -217,7 +222,7 @@ question is about one account, and a single query on the account's partition ans
 
 | Entity | PK | SK | GSI1PK | GSI1SK | Attributes |
 | --- | --- | --- | --- | --- | --- |
-| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` (the `PENDING` and `ACTIVE` devices) and `activeProfiles` (counters), `recentSwaps` (the last 30 days' removals of active devices, their times), `recentCodes` (the last day's device codes emailed, their times), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `version`. The plan isn't kept here: it is the subscription's, or the trial's |
+| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` (the `PENDING` and `ACTIVE` devices) and `activeProfiles` (counters), `recentSwaps` (the last 30 days' removals of active devices, their times), `recentCodes` (the last day's device and takeover codes emailed, their times), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `version`. The plan isn't kept here: it is the subscription's, or the trial's |
 | Terms acceptance | `USER#<sub>` | `TERMS#<version>` | | | `acceptedAt`, `installationId`, `network`: one an accepted version, kept as the record |
 | Trial | `USER#<sub>` | `TRIAL` | | | `plan` (`pro`), `startedAt`, `endsAt` (the server's times), `installationId` it started on, `computer`: the key of the computer's `TRIALCOMPUTER#` claim |
 | Trial computer | `TRIALCOMPUTER#<key>` | `CLAIM` | | | `userId` (the account whose trial it was), `claimedAt`. `<key>` is the backend's HMAC-SHA256 of the app's machine key with the fingerprint secret, base64url: never the machine id, nor the app's key of it. Kept after an account goes (the privacy policy's trial records) |
@@ -229,7 +234,8 @@ question is about one account, and a single query on the account's partition ans
 | Device | `USER#<sub>` | `DEVICE#<installationId>` | `INSTALLATION#<installationId>` | `USER#<sub>` | `status` (`PENDING`, `ACTIVE`, `REMOVED`), `platform`, `appVersion`, `label`, `registeredAt`, `verifiedAt`, `lastSeenAt`, `removedAt`, `cognitoDeviceKey`: the Cognito device (the access token's `device_key`) of the sign-in that registered it, then of the one its code was entered on, the only one that may use it |
 | Device code | `USER#<sub>` | `VERIFY#<installationId>` | | | `codeHash` (the backend's HMAC of the code with the fingerprint secret, never the code), `attempts`, `sentAt`, `sentTo` (masked), `expiresAt` (10 minutes, in seconds: also its time to live) |
 | Device swaps | (no item of their own) | | | | The account's `recentSwaps` holds the limit; each removed `DEVICE#` item, `REMOVED` with its `removedAt`, is the history |
-| Session lease | `USER#<sub>` | `LEASE` | | | `installationId`, `sessionId`, `acquiredAt`, `renewedAt`, `leaseUntil`, `expiresAt` |
+| Session lease | `USER#<sub>` | `LEASE` | | | `installationId` (the one holding it), `sessionId` (the holding: the same while that installation keeps it), `acquiredAt`, `renewedAt` (when it was last seen), `leaseUntil` (5 minutes on from each renewal), `expiresAt` (a day after `leaseUntil`: its time to live), and once taken over, `takenOverFrom` (the installation it was taken from, told so at its next request) and `takenOverAt` |
+| Takeover code | `USER#<sub>` | `TAKEOVER#<installationId>` | | | As a device code: `codeHash` (an HMAC with its own prefix, so neither code stands in for the other), `attempts`, `sentAt`, `sentTo` (masked), `expiresAt` (10 minutes, and its time to live) |
 | Profile claim | `USER#<sub>` | `PROFILE#<key>` | | | `claimedAt`, `installationId`; `<key>` is the app's fingerprint keyed again with the backend's secret ("Licensing and sharing") |
 | Use signal | `USER#<sub>` | `SIGNAL#<time>` | | | `installationId`, `network` (a hash of the source address's /24 or /48), `country`, `expiresAt` (30 days) |
 | Webhook event | `WEBHOOK#stripe#<eventId>` | `EVENT` | | | `receivedAt`, `expiresAt` (30 days) |
@@ -241,7 +247,7 @@ Access patterns:
 
 1. **Everything about an account, to authorize a request** (`GET /me`, a device check): one
    consistent `Query` on `PK = USER#<sub>`. It returns the account, trial, subscription,
-   entitlements, devices, lease and profile claims together (signals are read apart, by their
+   entitlements, devices, codes, lease and profile claims together (signals are read apart, by their
    range of `SK`), and a `GetItem` of the plan's `PLAN#` entitlements (`PutItem` of the code's
    defaults with `attribute_not_exists(PK)` the first time, which never overwrites one written).
 2. **A start of the trial, once per account and once per computer**: `TransactWriteItems` putting
@@ -272,7 +278,14 @@ Access patterns:
    ignored, so out-of-order deliveries can't move it back.
 8. **Taking or renewing the session lease**: `PutItem` of `LEASE` on condition that there is
    none, or it is this installation's, or its `leaseUntil` has passed. Otherwise the app is told
-   "in use on another computer".
+   "in use on another computer". Every process of one installation (the app, a spool runner,
+   command-line runs) passes the condition, so their renewals never conflict, however many come at
+   once; a renewal keeps the holding's `sessionId`, `acquiredAt` and `takenOverFrom`. **Taking it
+   over** with the right emailed code is a transaction: the `LEASE` put on condition that its
+   `sessionId` is still the holding read (renewals keep it), or none is running, and the
+   `TAKEOVER#` code deleted on condition of its hash and attempts as read. Sending the code is one
+   too: the `TAKEOVER#` put, and the account's `recentCodes` at its `version`. Giving the session
+   up is a `DeleteItem` on condition that this installation holds it.
 9. **Claiming a profile within the plan's limit**: as a device, a transaction putting `PROFILE#`
    (`attribute_not_exists`) and adding 1 to `activeProfiles` below the limit; which of the two
    failed says whether it was claimed before or the plan's are all claimed.
@@ -331,7 +344,7 @@ renderer never calls the API and never sees a token.
 | Module | What it does |
 | --- | --- |
 | `config.ts` | The backend the build was made for. `PQ_ENV` when the app is built (dev by default) picks an entry of `config/backend.json`, which `build.mjs` puts in the bundle; the other environments' entries stay out of it. Checked as the app runs: https only (plain http only for this computer, in tests), ids of the right shape. No URL is written anywhere else. |
-| `apiClient.ts` | `fetch` with a time limit (10 s), and up to 2 retries for a GET that failed on something passing (no connection, no answer in time, 429, 502, 503, 504), with a growing wait or the Retry-After; a POST is never retried. Redirects are refused. Errors are typed (`network`, `timeout`, `aborted`, `http` with the status and the backend's error code, `invalid-response`) and never hold a token, the host or a body. It sends the access token as a Bearer `Authorization`, and logs nothing. |
+| `apiClient.ts` | `fetch` with a time limit (10 s), and up to 2 retries for a GET that failed on something passing (no connection, no answer in time, 429, 502, 503, 504), with a growing wait or the Retry-After; a POST is never retried, but for one refused `403 session_required`, which did nothing: the session is taken, and it is asked once more. Redirects are refused. Errors are typed (`network`, `timeout`, `aborted`, `http` with the status and the backend's error code, `invalid-response`) and never hold a token, the host or a body. It sends the access token as a Bearer `Authorization`, and logs nothing. |
 | `contract.ts` | The requests' and answers' shapes, from [api-contract.md](api-contract.md). |
 | `authService.ts` | Signing in to the OneProfile account ("Signing in" below): the session, its steps, and the access token, refreshed before it expires. |
 | `cognito.ts` | The user pool's API over `fetch` (no AWS credentials: the client's own calls), its errors typed by Cognito's exception name. |
@@ -341,7 +354,7 @@ renderer never calls the API and never sees a token.
 | `upgradeService.ts` | Where every Upgrade, Subscribe, Resubscribe and Fix payment button leads: Stripe Checkout or the Customer Portal (Phase 8). Until then it answers "Subscriptions open soon", which the buttons show in their place. |
 | `machineKey.ts` | This computer's machine key: an HMAC-SHA256 of the OS's machine id (IOPlatformUUID on macOS from `ioreg`, MachineGuid on Windows from the 64-bit registry, `/etc/machine-id` on Linux) with a key of the app's, read once a process. Sent as `X-Machine-Key` with every signed-in request; the id itself is never sent, kept or logged. |
 | `deviceService.ts` | This installation's id: a random UUID made once in `userData/installation.json`, written whole (`files.ts`) with its lock held, as the app, a spool runner and command-line runs share userData. Sent as `X-Installation-Id` with every signed-in request. And the account's devices: register, list, remove (Phase 5). |
-| `sessionService.ts` | The session lease: take, renew, give up (Phase 5). |
+| `sessionService.ts` | The session lease (Phase 5, step 9): taken once this computer is one of the account's (at start and after a sign-in), renewed every `renewEverySeconds` (2 minutes) and kept through a moment offline, given up as the app quits or signs out; another computer's said with which it is, and "Use it here instead" with its emailed code. Any process of the installation takes it the first time a route needs it. |
 | `sitesService.ts` | A customer build's sites: the signed catalog from `GET /sites`, checked against the build's public key, kept encrypted for a day offline ("Phase 6, as built"). |
 | `profileService.ts` | Profile claims against the plan's limit (Phase 6). |
 | `testerService.ts` | The owner's testers: list, invite, cancel (`/admin/testers`), for the Testers card. |
@@ -484,14 +497,15 @@ The desktop app is untrusted: a customer can read, change or rebuild it. So:
   which goes stale as sites change, and no catalog runs on it for longer than a day without the
   backend letting the account have it.
 - **Backend secrets are in Secrets Manager**, read at run time by the functions that need each,
-  granted that secret alone: `GET /me`, `POST /devices/register` and `POST /profiles/claim` read
-  the fingerprint secret; none reads the webhook secret yet.
+  granted that secret alone: `GET /me`, `POST /devices/register`, `POST /sessions/lease` and `POST
+  /profiles/claim` read the fingerprint secret; none reads the webhook secret yet.
 - **Least privilege.** Each function has its own role: its own logs, and only the calls it makes on
-  the table, the user pool and SES (the resources table above). Only `devicesRegister` may send
-  email, as the environment's identity and from its address alone; only the device and tester
-  routes may ask the user pool: for a user's email and status, to forget a device, and (the tester
-  invite alone) to make an account. No function can disable an account, grant an override, set a
-  subscription or change a user's groups: those are the administrator's script's, run with the
+  the table, the user pool and SES (the resources table above). Only `devicesRegister` and
+  `sessionsLease` may send email, as the environment's identity and from its address alone; only
+  the device, session and tester routes may ask the user pool: for a user's email and status, to
+  forget a device, and (the tester invite alone) to make an account. No function can disable an
+  account, grant an override, set a subscription or change a user's groups: those are the
+  administrator's script's, run with the
   operator's own credentials, and (Phase 8) payment status is the webhook's alone.
 - **The owner's role is only the operator's to give.** The owner's account is the user pool's
   `owners` group, read from the access token's `cognito:groups`, which Cognito signs and the
@@ -529,8 +543,9 @@ scope of most financial-privacy obligations.
 What the backend holds: in Cognito, the email address, a password verifier and any MFA secret;
 in DynamoDB, the Cognito user id, trial and subscription state, plan, the payment provider's
 customer and subscription ids, each device's installation id, platform, app version, name, Cognito
-device id and dates, the keyed hashes of each computer a trial started on, of each profile claimed
-and of each device code waiting; in CloudWatch, request metadata including source IP addresses and user ids, for as long
+device id and dates, which installation holds the account's session and since when (and which it
+took it over from), the keyed hashes of each computer a trial started on, of each profile claimed
+and of each device or takeover code waiting; in CloudWatch, request metadata including source IP addresses and user ids, for as long
 as the retention above.
 
 ### Changes that would destroy data: run `cdk diff` first
@@ -569,11 +584,16 @@ Approximate list prices in us-east-1, for about 100 customers each using the app
 | S3 for installers (about 0.9 GB a release, every version kept; 20 releases about $0.40) and CloudFront (each customer's updates, a few hundred MB a month, and an update check every 4 hours: inside the free 1 TB and 10 million requests a month) | under $0.50 |
 | KMS keys signing the site catalog ($1 a key, one an environment; a signature a publish, at $0.03 a 10,000) | $3.00 |
 | The site catalog: `GET /sites` (at the start and every 30 minutes the app runs: about 50,000 requests a month), S3 for the catalogs (0.9 MB a version, kept: well under a GB a year) and their downloads (each customer downloads a new version once, about 8 GB a month at a few versions a day: inside AWS's free 100 GB of data out, about $0.70 past it) | under $0.20 |
-| **All three environments** | **about $6.90** |
+| The session lease (step 9): a renewal every 2 minutes, 8 hours a day, about 720,000 requests a month, measured on dev: API Gateway $0.72, DynamoDB $0.54 (a put, and a consistent query of the account's partition, about 1 read unit), CloudWatch Logs $0.40 (about 1.1 KB a renewal: the function's lines with Lambda's own, 0.8 KB, and the access log's, 0.3 KB), Lambda inside its free tier (about 150 ms a renewal) | about $1.70 |
+| **All three environments** | **about $8.60** |
 
-Later phases add Amazon SES for Cognito's and the device codes' email (about $0.10 a 1,000
-emails), a domain and hosted zone (about $1.50 a month), the session lease's requests (about $1)
-and CloudFront in front of the API (within CloudFront's free tier): about $10 a month in all, $12
+The session's renewals are about $1.30 a month in requests and $0.40 in logs; an app left open
+around the clock triples them. The interval is the server's (`renewEverySeconds`, with the lease's
+5 minutes, `LEASE_SECONDS`), so it can be lengthened without an app release.
+
+Later phases add Amazon SES for Cognito's, the device codes' and the takeover codes' email (about
+$0.10 a 1,000 emails), a domain and hosted zone (about $1.50 a month) and CloudFront in front of
+the API (within CloudFront's free tier): about $10 a month in all, $12
 with Cognito's Plus plan, inside the $5 to $20 target. The profile fingerprints (Phase 6) use the fingerprint secret already there. The only costs that grow with abuse are API requests and Lambda, which the API's
 throttle bounds (prod's 20 requests a second, all month, would cost about $60, a level the
 logs would show long before).
@@ -587,7 +607,7 @@ held back by the backend, never by the app alone. Each measure, how it is built,
 | --- | --- | --- |
 | 1. **A device limit a plan** (Starter 1, Pro 2), an entitlement an account can have changed | The `DEVICE#` items and the `activeDevices` counter, in one transaction with the limit as its condition (access pattern 3); the limit from the plan's entitlements or the account's override. Each device is bound to the Cognito device its code was entered on, so an installation id copied to another computer is that computer's own sign-in, which must enter a code of its own and then replaces the first: one of the plan's devices is one computer | none beyond requests |
 | 2. **Few device swaps** (say 2 removals in 30 days) | The account's `recentSwaps`, checked and appended in the removal's transaction (access pattern 4); support can grant more with an override | none |
-| 3. **One session at a time** | A lease (`LEASE`) the app takes at start and renews every 2 minutes while it runs, for 5 minutes at a time (access pattern 8); held by another installation, the app shows "in use on another computer". A closed or crashed app's lease runs out by itself. Every protected call checks it | about $1 a month at 100 customers (a renewal every 2 minutes, 8 hours a day) |
+| 3. **One session at a time** | A lease (`LEASE`) the app takes at start and renews every 2 minutes while it runs, for 5 minutes at a time (access pattern 8), and gives up as it quits; held by another installation, the app shows "in use on another computer", which may take it over with a code emailed to the account (as a new device's: its HMAC kept, 10 minutes, 5 tries, rate-limited with them); the one it was taken from is told at its next request and its runs end after their step. A closed or crashed app's lease runs out by itself. Every protected call checks it (`checkedAccount`), but the device and lease routes and `GET /me`. The lease is the installation's: the app, a spool runner and command-line runs share it | about $1.70 a month at 100 customers (a renewal every 2 minutes, 8 hours a day, logs included; Cost, below) |
 | 4. **An emailed code from each new device** | The backend's, not Cognito's: a new installation's device is `PENDING` until the code emailed to the account (SES; only its HMAC kept, 10 minutes, 5 attempts; one a minute an installation, 10 a day an account) is entered. Cognito's own way would be email MFA required of every account and skipped on remembered devices, and a custom auth challenge needs three Lambda triggers; the backend's is simpler and ties the code to the installation | SES, about $0.10 a 1,000 emails |
 | 5. **Removing a device revokes its sign-in at once** | The device becomes `REMOVED`, and every protected call and lease renewal checks the device, so it is refused at its next request. Cognito's `AdminForgetDevice` also forgets the device its refresh token is bound to (device tracking, Phase 3), which stops it refreshing (confirmed on dev). For a compromised account, `AdminUserGlobalSignOut` ends every sign-in | none |
 | 6. **Unusual use** | Each lease taken and device registered writes a `SIGNAL#` (the installation, a hash of the source network, the country); rules over the last day (distinct devices, networks, countries) set `reviewRequired` (the next device must enter an emailed code) or `DISABLED` for review, with an alarm to the captain. The country comes from CloudFront's viewer headers, so CloudFront goes in front of the API (also the way to AWS WAF if ever needed). Cognito's threat protection (the Plus plan's adaptive authentication: risky sign-ins asked for more, or blocked) adds sign-in risk on top | CloudFront within its free tier; Plus is $0.02 a monthly user with no free tier, about $2 a month at 100 (optional) |
@@ -666,13 +686,13 @@ spool runs don't call the backend, and are unchanged.
   new-device email code; `GET /devices` lists them; `DELETE /devices/{installationId}` removes one
   within the month's swaps and revokes its sign-in (measures 1, 2, 4 and 5). In `devices.ts`.
 - `POST` and `DELETE /sessions/lease`: the session lease and "in use on another computer"
-  (measure 3).
+  (measure 3), built with step 9 (below).
 - The app registers at sign-in, shows its devices, and lets the customer remove one.
 - Command-line, `--isolated` and spool runs share the app's installation id and session.
 
 ### Phase 5, as built (step 4 of the captain's list)
 
-The devices, the swap cap, the emailed code and the profile limit; the session lease is step 9.
+The devices, the swap cap, the emailed code and the profile limit; the session lease is step 9 (below).
 Built as planned, with the differences called out.
 
 Backend (`backend/`):
@@ -745,8 +765,9 @@ free tier.
 
 The Account card says what the backend answered, and nothing else: `GET /me`'s `account` and the
 refusals of other requests. The app never decides access and never unlocks anything from what it
-holds; the backend refuses a request whatever the card shows, and runs aren't gated in the app (a
-customer build has sites only while the backend hands it the catalog: "Phase 6, as built").
+holds; the backend refuses a request whatever the card shows, and runs aren't gated in the app by
+the account's status (only by the session, step 9; and a customer build has sites only while the
+backend hands it the catalog: "Phase 6, as built").
 What it says (`planStatus` in `src/shared/plan.ts`, rendered by `src/renderer/account.ts`), each
 screenshot in the Light and Dark themes by `--snapshot` (`account-status-*`, `account-device-*`):
 
@@ -822,6 +843,71 @@ owner's dev testers. Built as agreed, with the decisions called out.
 
 Cost: three functions within Lambda's free tier and a few table items; nothing bills by the hour.
 
+### Phase 5, as built (step 9 of the captain's list): one session at a time
+
+The session lease, with the captain's decision that a second computer may take it over after an
+emailed code. Built as planned, with the differences called out.
+
+Backend (`backend/`):
+
+- **The lease** (`src/lib/session.ts`, pure, and `POST /sessions/lease`, `sessionsLease.ts`): taken
+  when none is running, renewed for the installation holding it (one conditional put, access
+  pattern 8), 5 minutes from each renewal, renewed every 2 minutes (`renewEverySeconds` in the
+  answer, so it can change without an app release). Every process of the installation passes the
+  put's condition, so the app, a spool runner and command-line runs on one computer share the one
+  lease and never conflict, however many renew at once; a renewal keeps the holding's `sessionId`,
+  and a process that took it with another is answered the one there is. Times are the server's.
+- **Held by another computer**: `409 session_in_use` with `heldBy`: its name and platform as it
+  registered, when it took the session and when it was last seen (its last renewal); `410
+  session_lost` for a renewal of a lease that ran out here and was taken since.
+- **Taking it over** (`{"takeOver": true}`, then with `code`): the device codes' machinery, reused
+  (`src/lib/devices.ts`): a 6-digit code to the account's verified email in Cognito, kept only as
+  its HMAC with the fingerprint secret under its own prefix (a device code can't stand in for it),
+  as `TAKEOVER#<installationId>`, 10 minutes, 5 wrong tries, once a minute an installation and 10 a
+  day an account counted with the device codes, from the same SES sender with the same IAM limits.
+  The right code moves the lease here at once (a transaction on the holding read, and the code
+  taken), recording `takenOverFrom`. When none holds the session, no code is needed.
+- **The computer that lost it is told** at its next renewal, or its next request on any route that
+  needs the session: `409 session_taken_over` with `takenBy`, while that lease runs.
+- **Every route that does something needs the session**, through the shared account check
+  (`checkedAccount`'s `session` option, on by default for a route that needs an active device):
+  `403 session_required`, last of the checks. `POST /profiles/claim` today, and `GET /sites` once it
+  lands; `GET /me`, the device routes, `POST /terms` and the lease routes don't. `GET /me` answers
+  `session` (`HELD`, `HELD_ELSEWHERE` with `heldBy`, `NONE`).
+- **Giving it up** (`DELETE /sessions/lease`, `sessionsRelease.ts`): a conditional delete, by the
+  installation holding it from its bound sign-in only. Removing a device frees a session it held.
+- The administrator's `show` lists the lease and any takeover codes waiting (not their hashes).
+
+App (`src/main/api/sessionService.ts`, `src/main/main.ts`, `src/renderer/session.ts`):
+
+- `SessionService` takes the session once this computer is one of the account's (as the app
+  starts, and after each sign-in), renews it on the backend's schedule, keeps it through a moment
+  offline (asked again in 30 seconds: the backend's 5 minutes decide), renews at once as the
+  computer wakes, and gives it up as the app quits (a few seconds at most) or signs out. A process
+  that never took it, a command-line run say, takes it the first time a route answers `403
+  session_required` (`ApiClient`'s `retake`), and the request is made once more.
+- **"In use on another computer"**: a screen over the whole window, in the app's card style, with
+  the other computer's name, platform and when it was last seen; **Use it here instead** emails the
+  code and asks for it (with **Send a new code**, and each refusal in words), and **Cancel** closes
+  it, leaving a line on the Account card ("In use on SAMS-WORK-PC", **Use it here instead**). Taken
+  over from this one, it says so ("OneProfile moved to another computer"), and to change the
+  password if that wasn't the customer. The site panel, a native view, is hidden under it. Asked
+  again as the window comes back (at most once a minute), as the other may have quit.
+- **Runs stop gracefully** once the backend says another computer has the session: a YOLO run and
+  a health check start nothing more, a run waiting on the user ends where it is, and every other
+  run ends before its next page step (`AdapterContext.checkpoint`, called by the step filler between
+  pages), never with a form half done, its status saying why; one that reaches no step ends 2
+  minutes on. A new run doesn't start while another computer has it ("OneProfile is in use on …"),
+  the session asked again first. Signed out, offline, or with no backend, runs go on as ever.
+- Command-line, `--isolated` and spool runs share the app's installation id and session: they call
+  no route that needs it today, so they never take it and are never refused by it; once one does,
+  it takes the installation's lease and renews it, without fighting the app. The app keeps the
+  session as it quits while a spool runner of its userData goes on.
+
+Cost: a renewal is an API request, a Lambda invocation, a consistent query of the account's
+partition and a put, and its log lines: about $1.70 a month at 100 customers, measured on dev
+(Cost, above).
+
 ### Phase 6: what the backend protects
 
 A client-side check can always be patched out, so what deserves protecting is what the
@@ -837,8 +923,9 @@ subscription gives that a copied app can't have:
 - **Site health.** Which sites changed or show bot checks, gathered from health checks: a feed for
   authorized devices.
 - **Unusual use and the profile limit** (measures 6 and 7), with CloudFront in front of the API.
-- **The authorization itself.** The app holds the lease while it runs, and a short grace period
-  offline (a decision to make).
+- **The authorization itself.** The app holds the lease while it runs (step 9, built), and a short
+  grace period offline (a decision to make: today, offline changes nothing, and only the backend's
+  answer that another computer has the session stops runs).
 
 What should **not** move to the server: anything that needs the profile, such as answering a
 site's questions or filling its forms, as that would send the profile off the computer.
@@ -881,8 +968,9 @@ Built as planned, with the differences called out.
   every check would carry it; a link keeps each answer about 2 KB and the download out of Lambda.
   The answer is the authorization too: from the server's time, the app may use its copy for 24
   hours without the backend (the captain's decision). With `If-None-Match` naming the version the
-  app has, it answers 304, nothing to download, the authorization in its headers. The session
-  lease comes with step 9.
+  app has, it answers 304, nothing to download, the authorization in its headers. It needs the
+  session too (step 9): the app takes it and asks again; with the session on another computer, the
+  catalog is refused and put away (`session`), and asked for again once the session is back here.
 - **The app** (`src/main/api/sitesService.ts`): a customer build asks for the catalog at the start,
   at each sign-in, once the terms are accepted, once this computer is an active device (and when it
   waits on its code, to say so), and every 30 minutes while it runs. A new version's manifest is

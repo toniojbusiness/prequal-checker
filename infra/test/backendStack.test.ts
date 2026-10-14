@@ -26,9 +26,9 @@ function synth(name: EnvironmentName, alarmEmail?: string, config: EnvironmentCo
 }
 
 /** Every function, by its name after the environment's prefix. */
-const FUNCTIONS = ["health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "profilesClaim", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel"];
+const FUNCTIONS = ["health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "sessionsLease", "sessionsRelease", "profilesClaim", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel"];
 /** Every route. */
-const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /profiles/claim", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}"];
+const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}"];
 
 const templates = Object.fromEntries(ENVIRONMENTS.map((name) => [name, synth(name)])) as Record<EnvironmentName, Template>;
 
@@ -182,6 +182,14 @@ for (const name of ENVIRONMENTS) {
       { actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table },
       { actions: ["cognito-idp:AdminForgetDevice"], resource: pool },
     ]);
+    // The session: a put and the takeover code's writes, no plan read; the release a delete alone.
+    assert.deepEqual(calls("sessionsLease"), [
+      { actions: ["dynamodb:DeleteItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table },
+      fingerprint,
+      { actions: ["cognito-idp:AdminGetUser"], resource: pool },
+      { actions: ["ses:SendEmail"], resource: ses },
+    ]);
+    assert.deepEqual(calls("sessionsRelease"), [{ actions: ["dynamodb:DeleteItem", "dynamodb:Query"], resource: table }]);
     assert.deepEqual(calls("profilesClaim"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, fingerprint]);
     // GET /sites reads the account's partition and the catalog's objects, and lists the bucket (so
     // a catalog not published yet is a 404, not a refusal): it can't write a catalog, nor sign one.
@@ -213,12 +221,12 @@ for (const name of ENVIRONMENTS) {
     assert.deepEqual(Object.entries(permissions(template)).filter(([, statements]) => statements.some((st) => st.actions.includes("cognito-idp:AdminCreateUser"))).map(([fn]) => fn), [`prequal-checker-${name}-adminTestersCreate`]);
   });
 
-  test(`${name}: a device's code may be emailed only from the environment's sender`, () => {
+  test(`${name}: a device's or a takeover's code may be emailed only from the environment's sender`, () => {
     type Policy = { Properties: { PolicyDocument: { Statement: Array<{ Action: string | string[]; Condition?: unknown }> } } };
     const policies = Object.values(template.findResources("AWS::IAM::Policy")) as Policy[];
     const statements = policies.flatMap((policy) => policy.Properties.PolicyDocument.Statement).filter((st) => [st.Action].flat().includes("ses:SendEmail"));
-    assert.equal(statements.length, 1, "one function sends email");
-    assert.deepEqual(statements[0]?.Condition, { StringEquals: { "ses:FromAddress": deployable[name].deviceCodes!.from } });
+    assert.equal(statements.length, 2, "two functions send email: the device codes' and the takeover codes'");
+    for (const statement of statements) assert.deepEqual(statement.Condition, { StringEquals: { "ses:FromAddress": deployable[name].deviceCodes!.from } });
   });
 
   test(`${name}: the functions that use the table are told its name, and GET /me where the terms' documents are`, () => {
@@ -228,14 +236,14 @@ for (const name of ENVIRONMENTS) {
     assert.equal(variables("me").CATALOG_BUCKET, undefined);
     assert.equal(variables("health").TABLE_NAME, undefined);
     // The functions that key what the app fingerprints are told the secret's ARN, never its value.
-    for (const fn of ["me", "devicesRegister", "profilesClaim"]) assert.deepEqual(variables(fn).FINGERPRINT_SECRET_ARN, { Ref: "FingerprintSecret" }, fn);
-    for (const fn of ["terms", "devicesList", "devicesRemove", "adminTestersCreate", "adminTestersList", "adminTestersCancel"]) assert.equal(variables(fn).FINGERPRINT_SECRET_ARN, undefined, fn);
-    // The user pool, to the device routes that ask it; the sender, to the one that emails.
-    for (const fn of ["devicesRegister", "devicesRemove", "adminTestersCreate", "adminTestersList", "adminTestersCancel"]) assert.deepEqual(variables(fn).USER_POOL_ID, { Ref: "UserPool" }, fn);
-    for (const fn of ["me", "terms", "devicesList", "profilesClaim"]) assert.equal(variables(fn).USER_POOL_ID, undefined, fn);
+    for (const fn of ["me", "devicesRegister", "sessionsLease", "profilesClaim"]) assert.deepEqual(variables(fn).FINGERPRINT_SECRET_ARN, { Ref: "FingerprintSecret" }, fn);
+    for (const fn of ["terms", "devicesList", "devicesRemove", "sessionsRelease", "adminTestersCreate", "adminTestersList", "adminTestersCancel"]) assert.equal(variables(fn).FINGERPRINT_SECRET_ARN, undefined, fn);
+    // The user pool, to the device, session and owner routes that ask it; the sender, to the ones that email.
+    for (const fn of ["devicesRegister", "devicesRemove", "sessionsLease", "adminTestersCreate", "adminTestersList", "adminTestersCancel"]) assert.deepEqual(variables(fn).USER_POOL_ID, { Ref: "UserPool" }, fn);
+    for (const fn of ["me", "terms", "devicesList", "sessionsRelease", "profilesClaim"]) assert.equal(variables(fn).USER_POOL_ID, undefined, fn);
     const sender = deployable[name].deviceCodes!;
-    assert.deepEqual([variables("devicesRegister").CODE_EMAIL_FROM, variables("devicesRegister").CODE_EMAIL_FROM_NAME], [sender.from, sender.fromName]);
-    for (const fn of FUNCTIONS.filter((fn) => fn !== "devicesRegister")) assert.equal(variables(fn).CODE_EMAIL_FROM, undefined, fn);
+    for (const fn of ["devicesRegister", "sessionsLease"]) assert.deepEqual([variables(fn).CODE_EMAIL_FROM, variables(fn).CODE_EMAIL_FROM_NAME], [sender.from, sender.fromName], fn);
+    for (const fn of FUNCTIONS.filter((fn) => fn !== "devicesRegister" && fn !== "sessionsLease")) assert.equal(variables(fn).CODE_EMAIL_FROM, undefined, fn);
     // GET /me links the terms' documents, published on the stack's own distribution.
     assert.match(JSON.stringify(variables("me").DOWNLOADS_URL), /https:\/\/.*DistributionCdn.*DomainName/);
     assert.equal(variables("terms").DOWNLOADS_URL, undefined);

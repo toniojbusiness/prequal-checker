@@ -1,5 +1,5 @@
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import type { GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import type { DeleteCommand, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { GetSecretValueCommand } from "@aws-sdk/client-secrets-manager";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -9,7 +9,7 @@ import { computerKeyOf, fingerprintSecret } from "../src/lib/computers.ts";
 // The access layer's calls on DynamoDB (docs/aws-architecture.md, "DynamoDB design"), as the
 // document client is sent them, and the backend's key of a computer.
 
-type Command = GetCommand | PutCommand | QueryCommand | TransactWriteCommand | UpdateCommand;
+type Command = DeleteCommand | GetCommand | PutCommand | QueryCommand | TransactWriteCommand | UpdateCommand;
 
 /** A table that answers each command with `answer`'s value, keeping what it was sent. */
 function table(answer: (command: Command) => unknown = () => ({})) {
@@ -42,6 +42,8 @@ test("an account's record is one consistent query on its partition, every page o
     devices: [],
     codes: [],
     profiles: [],
+    lease: null,
+    takeovers: [],
   });
   assert.deepEqual(
     sent.map((command) => command.input),
@@ -53,7 +55,7 @@ test("an account's record is one consistent query on its partition, every page o
 });
 
 test("a new account's record is empty", async () => {
-  assert.deepEqual(await table(() => ({ Items: [] })).accounts.record("u"), { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], codes: [], profiles: [] });
+  assert.deepEqual(await table(() => ({ Items: [] })).accounts.record("u"), { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], codes: [], profiles: [], lease: null, takeovers: [] });
 });
 
 test("a plan's entitlements are its PLAN# item, read as it is", async () => {
@@ -293,6 +295,46 @@ test("the profile salt is set only if there is none, on an account that exists",
   assert.equal(await none.accounts.profileSalt("u", "new"), null);
 });
 
+const LEASE = { installationId: DEVICE.installationId, sessionId: "5f0c2a8e-1b3d-4c5e-8f7a-9b0c1d2e3f4a", acquiredAt: "2026-10-14T12:00:00Z", renewedAt: "2026-10-14T12:00:00Z", leaseUntil: "2026-10-14T12:05:00Z", expiresAt: 1_792_000_000 };
+
+test("the session lease is one conditional put: none, this installation's, or run out; a takeover also takes its code as read; a release only the holder's", async () => {
+  const { sent, accounts } = table();
+  assert.equal(await accounts.putLease("u", LEASE, "2026-10-14T12:00:00Z"), "written");
+  const put = sent[0] as PutCommand;
+  assert.deepEqual(put.input, {
+    TableName: "prequal-checker-test",
+    Item: { PK: "USER#u", SK: "LEASE", ...LEASE },
+    ConditionExpression: "attribute_not_exists(PK) OR installationId = :installation OR leaseUntil <= :now",
+    ExpressionAttributeValues: { ":installation": DEVICE.installationId, ":now": "2026-10-14T12:00:00Z" },
+  });
+  await accounts.takeOver("u", { lease: { ...LEASE, takenOverFrom: "other" }, fromSessionId: "held", now: "2026-10-14T12:00:00Z", codeHash: "h", attempts: 1 });
+  const [lease, code] = (sent[1] as TransactWriteCommand).input.TransactItems ?? [];
+  assert.equal(lease?.Put?.ConditionExpression, "attribute_not_exists(PK) OR leaseUntil <= :now OR sessionId = :from");
+  assert.deepEqual(lease?.Put?.Item?.takenOverFrom, "other");
+  assert.deepEqual(code?.Delete?.Key, { PK: "USER#u", SK: `TAKEOVER#${DEVICE.installationId}` });
+  assert.equal(code?.Delete?.ConditionExpression, "codeHash = :hash AND attempts = :seen");
+  await accounts.sendTakeoverCode("u", { version: 2, code: CODE, recentCodes: ["t"] });
+  const [kept, account] = (sent[2] as TransactWriteCommand).input.TransactItems ?? [];
+  assert.deepEqual(kept?.Put?.Item?.SK, `TAKEOVER#${DEVICE.installationId}`);
+  assert.equal(account?.Update?.ConditionExpression, "attribute_exists(PK) AND #version = :version");
+  await accounts.releaseLease("u", DEVICE.installationId);
+  assert.deepEqual((sent[3] as DeleteCommand).input, { TableName: "prequal-checker-test", Key: { PK: "USER#u", SK: "LEASE" }, ConditionExpression: "installationId = :installation", ExpressionAttributeValues: { ":installation": DEVICE.installationId } });
+  // Another installation's lease, still running: the put loses, and says so.
+  const held = table(() => {
+    throw Object.assign(new Error("failed"), { name: "ConditionalCheckFailedException" });
+  });
+  assert.equal(await held.accounts.putLease("u", LEASE, "2026-10-14T12:00:00Z"), "conflict");
+  assert.equal(await held.accounts.releaseLease("u", DEVICE.installationId), "conflict");
+});
+
+test("an account's lease and takeover codes are sorted into its record", async () => {
+  const { accounts } = table(() => ({ Items: [{ PK: "USER#u", SK: "LEASE", ...LEASE }, { PK: "USER#u", SK: `TAKEOVER#${DEVICE.installationId}`, ...CODE, installationId: "another" }] }));
+  const record = await accounts.record("u");
+  assert.equal(record.lease?.sessionId, LEASE.sessionId);
+  assert.deepEqual(record.takeovers.map((code) => code.installationId), [DEVICE.installationId]);
+  assert.deepEqual(record.codes, []);
+});
+
 test("every write names in its expressions each name and value it is sent, as DynamoDB refuses one unused", async () => {
   const { sent, accounts } = table(() => ({ Attributes: { profileSalt: "s" } }));
   const details = { platform: "darwin", appVersion: "1.4.0", label: "Mac" };
@@ -310,6 +352,11 @@ test("every write names in its expressions each name and value it is sent, as Dy
   await accounts.profileSalt("u", "s");
   await accounts.grantTester("u", { grantedBy: "o", grantedAt: "t" }, { at: "t", actor: "o", action: "tester.invite", target: "u" });
   await accounts.cancelTester("u", { at: "t", by: "o" }, { at: "t", actor: "o", action: "tester.cancel", target: "u" });
+  await accounts.putLease("u", LEASE, "2026-10-14T12:00:00Z");
+  await accounts.sendTakeoverCode("u", { version: 3, code: CODE, recentCodes: [] });
+  await accounts.countAttempt("u", DEVICE.installationId, 0, "takeover");
+  for (const fromSessionId of ["s", null]) await accounts.takeOver("u", { lease: LEASE, fromSessionId, now: "t", codeHash: "h", attempts: 0 });
+  await accounts.releaseLease("u", DEVICE.installationId);
   type Write = { UpdateExpression?: string; ConditionExpression?: string; ExpressionAttributeNames?: Record<string, string>; ExpressionAttributeValues?: Record<string, unknown> };
   const writes = sent.flatMap((command): Write[] => {
     const input = command.input as Write & { TransactItems?: Array<Record<string, Write | undefined>> };

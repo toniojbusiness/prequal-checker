@@ -220,8 +220,8 @@ function rowOf(device: Device): DeviceRow[] {
   return [{ installationId: device.installationId, label: typeof device.label === "string" ? device.label : "", platform: typeof device.platform === "string" ? device.platform : "", status: device.status, current: device.current === true, lastSeenAt: typeof device.lastSeenAt === "string" ? device.lastSeenAt : null }];
 }
 
-/** A code's refusal, in words. */
-function codeProblem(err: unknown): string {
+/** A code's refusal, in words: a device's, or a session takeover's, which are refused alike. */
+export function codeProblem(err: unknown): string {
   if (err instanceof ApiError && err.kind === "http") {
     if (err.code === "code_invalid") {
       const left = Number(err.details.attemptsLeft);
@@ -234,14 +234,15 @@ function codeProblem(err: unknown): string {
   return problemOf(err);
 }
 
-function problemOf(err: unknown): string {
+/** A request's refusal, in words, where no more particular words fit. */
+export function problemOf(err: unknown): string {
   if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) return "Can't reach OneProfile's server. Check your internet connection and try again.";
   if (err instanceof ApiError && err.code === "device_removed") return "This computer was removed from your account.";
   return "That didn't work. Try again in a moment.";
 }
 
 /** A time the backend gave, as the user reads it: the time today, or the day and time. */
-function when(value: unknown): string {
+export function when(value: unknown): string {
   const at = typeof value === "string" ? new Date(value) : null;
   if (!at || Number.isNaN(at.getTime())) return "a little later";
   const time = at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });

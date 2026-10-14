@@ -58,6 +58,8 @@ async function setUp() {
   for (const userId of [OWNER, CUSTOMER]) {
     await memory.accounts.acceptTerms(userId, { version: CURRENT_TERMS, at: "2026-10-14T00:00:00Z", installationId: null, network: null });
     memory.put(`USER#${userId}`, `DEVICE#${INSTALLATION}`, { installationId: INSTALLATION, status: "ACTIVE", cognitoDeviceKey: KEY });
+    // Holding its session, which every route that does something needs, the owner's routes too.
+    memory.put(`USER#${userId}`, "LEASE", { installationId: INSTALLATION, sessionId: "5f0c2a8e-1b3d-4c5e-8f7a-9b0c1d2e3f4a", acquiredAt: "2026-10-14T00:00:00Z", renewedAt: "2026-10-14T00:00:00Z", leaseUntil: "2100-01-01T00:00:00Z", expiresAt: 0 });
   }
   memory.put(`USER#${CUSTOMER}`, "SUBSCRIPTION", { status: "ACTIVE", plan: "pro" });
   let clock = new Date("2026-10-14T12:00:00Z");
@@ -98,6 +100,7 @@ test("every owner route refuses any account but the owner's (403 owner_required)
   await t.accounts.acceptTerms(TESTER, { version: CURRENT_TERMS, at: "2026-10-14T00:00:00Z", installationId: null, network: null });
   t.put(`USER#${TESTER}`, `DEVICE#${INSTALLATION}`, { installationId: INSTALLATION, status: "ACTIVE", cognitoDeviceKey: KEY });
   t.put(`USER#${TESTER}`, "TESTER", { grantedBy: OWNER, grantedAt: "2026-10-14T00:00:00Z" });
+  t.put(`USER#${TESTER}`, "LEASE", { installationId: INSTALLATION, sessionId: "5f0c2a8e-1b3d-4c5e-8f7a-9b0c1d2e3f4a", acquiredAt: "2026-10-14T00:00:00Z", renewedAt: "2026-10-14T00:00:00Z", leaseUntil: "2100-01-01T00:00:00Z", expiresAt: 0 });
   const before = t.keys().length;
   for (const asker of [t.as(CUSTOMER), t.as(CUSTOMER, { groups: "[testers admins]" }), t.as(TESTER)]) {
     for (const response of [await asker.create({ email: "new@example.com" }), await asker.list(), await asker.cancel(TESTER)]) {
@@ -110,6 +113,14 @@ test("every owner route refuses any account but the owner's (403 owner_required)
   assert.equal(t.keys().length, before);
   assert.deepEqual(t.audits, []);
   assert.equal(t.item(`USER#${TESTER}`, "TESTER")?.cancelledAt, undefined);
+});
+
+test("the owner's routes need the account's session too, as anyone's", async () => {
+  const t = await setUp();
+  t.remove(`USER#${OWNER}`, "LEASE");
+  assert.equal(body(await t.owner.list()).error, "session_required");
+  assert.equal(body(await t.owner.create({ email: "new@example.com" })).error, "session_required");
+  assert.deepEqual(t.invites, []);
 });
 
 test("the owner's account still needs the terms, a verified computer and not to be disabled", async () => {

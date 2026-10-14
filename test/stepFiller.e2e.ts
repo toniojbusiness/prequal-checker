@@ -171,6 +171,23 @@ app.whenReady().then(async () => {
     assert.equal((await cdp.evaluate<Record<string, unknown>>(READ_FORM)).education, null);
   });
 
+  await check("ends between page steps when the run must stop, never part way through a page", async () => {
+    await cdp.goto(fixture);
+    // Another computer took the session as the third page was being filled: the run ends before the fourth.
+    const stop = new Error("Stopped: another computer has the session");
+    let passes = 0;
+    const stopping: AdapterContext = { ...ctx, checkpoint: () => {
+      if (++passes > 3) throw stop;
+    } };
+    await assert.rejects(fillSteps(stopping, RULES), (err) => err === stop);
+    const values = await cdp.evaluate<Record<string, unknown>>(READ_FORM);
+    assert.deepEqual(
+      { progress: values.progress, fn: values.fn, ln: values.ln, a1: values.a1, em: values.em, ph: values.ph, submitted: values.submitted },
+      { progress: "4 of 10", fn: "Zelinda", ln: "Quarrington", a1: "1 Main St, Seattle, WA 98101, USA", em: "", ph: "", submitted: false },
+      "the pages before were filled and moved on from; the fourth wasn't begun",
+    );
+  });
+
   await check("recorded page shapes contain no personal data", async () => {
     const recorded = JSON.stringify(shapes);
     assert.ok(shapes.length >= 10, `expected a shape per page, got ${shapes.length}`);

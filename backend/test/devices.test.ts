@@ -5,6 +5,7 @@ import { registerHandler } from "../src/handlers/devicesRegister.ts";
 import { removeHandler } from "../src/handlers/devicesRemove.ts";
 import { meHandler } from "../src/handlers/me.ts";
 import { claimHandler } from "../src/handlers/profilesClaim.ts";
+import { leaseHandler } from "../src/handlers/sessionsLease.ts";
 import { checkedAccount } from "../src/lib/accountCheck.ts";
 import type { DeviceRouteOptions } from "../src/lib/deviceRoutes.ts";
 import { codeHash, maskedEmail, nextCodeAt, standingOf, swapsLeft } from "../src/lib/devices.ts";
@@ -50,6 +51,9 @@ async function setUp(plan: "starter" | "pro" = "starter") {
         if (failMail) throw new Error("MessageRejected: Email address is not verified");
         sent.push({ to, code, platform });
       },
+      async sendTakeoverCode() {
+        throw new Error("the device routes send no takeover code");
+      },
     },
     users: { verifiedEmail: async () => "sam@example.com", forgetDevice: async (username, deviceKey) => void forgotten.push({ username, deviceKey }) },
     log: quiet,
@@ -58,6 +62,7 @@ async function setUp(plan: "starter" | "pro" = "starter") {
   const list = listHandler(() => memory.accounts, () => clock);
   const remove = removeHandler(() => memory.accounts, options);
   const claim = claimHandler(() => memory.accounts, options);
+  const lease = leaseHandler(() => memory.accounts, options);
   const me = meHandler(() => memory.accounts, { now: () => clock, computerKey: async () => "k", log: quiet });
   const from = (installation: string | null, deviceKey: string | null, owner = false) => ({
     claims: { sub: USER, token_use: "access", username: USER, ...(deviceKey ? { device_key: deviceKey } : {}), ...(owner ? { "cognito:groups": "[owners]" } : {}) },
@@ -71,6 +76,7 @@ async function setUp(plan: "starter" | "pro" = "starter") {
       list: () => list(signedIn("GET /devices", claims, { headers })),
       remove: (target: string) => remove({ ...signedIn("DELETE /devices/{installationId}", claims, { headers }), pathParameters: { installationId: target } }),
       claim: (fingerprint: string) => claim(signedIn("POST /profiles/claim", claims, { headers, body: JSON.stringify({ fingerprint }) })),
+      lease: () => lease(signedIn("POST /sessions/lease", claims, { headers, body: "{}" })),
       me: () => me(signedIn("GET /me", claims, { headers })),
     };
   };
@@ -243,8 +249,11 @@ test("every later route needs an active device: unregistered, pending, and a req
   const pending = await t.as(A, KEY_A).claim(fingerprint);
   assert.deepEqual([pending.statusCode, body(pending).error], [403, "device_pending"]);
   await t.as(A, KEY_A).register({ code: t.sent[0]?.code });
+  // Active, it needs the session too, which it takes.
+  assert.deepEqual(body(await t.as(A, KEY_A).claim(fingerprint)).error, "session_required");
+  assert.equal((await t.as(A, KEY_A).lease()).statusCode, 200);
   assert.equal((await t.as(A, KEY_A).claim(fingerprint)).statusCode, 200);
-  // And a route made with checkedAccount needs one by default.
+  // And a route made with checkedAccount needs one by default, and the session.
   let ran = 0;
   const later = route(checkedAccount(() => t.accounts, () => (ran++, json(200, {})), { now: t.now }));
   assert.equal((await later(signedIn("GET /sites", { sub: USER, token_use: "access", device_key: KEY_B }, { headers: { "x-installation-id": B } }))).statusCode, 403);
@@ -324,6 +333,7 @@ test("removing a pending device uses no swap, and signs out the sign-in that reg
 test("an installation id copied to another computer is that computer's own sign-in: it must enter a code, which signs the first one out", async () => {
   const t = await setUp("starter");
   await t.activate(A, KEY_A);
+  await t.as(A, KEY_A).lease();
   const copy = t.as(A, KEY_OTHER);
   assert.deepEqual(body(await copy.claim("f".repeat(43))).error, "device_pending");
   assert.deepEqual(body(await copy.me()).device.status, "PENDING");
@@ -439,7 +449,8 @@ test("the owner's account has no computer, removal or people limits, but each co
     const removed = await devices[0]!.remove(target);
     assert.deepEqual([removed.statusCode, body(removed).swapsLeft], [200, null], removed.body);
   }
-  // Three people, more than any plan's.
+  // Three people, more than any plan's, from the computer holding the session, as anyone's.
+  assert.equal((await devices[0]!.lease()).statusCode, 200);
   for (const [i, fingerprint] of ["P".repeat(43), "Q".repeat(43), "R".repeat(43)].entries()) {
     const claimed = await devices[0]!.claim(fingerprint);
     assert.equal(claimed.statusCode, 200, claimed.body);

@@ -308,6 +308,9 @@ async function show(deps: AdminDeps, user: { userId: string; email: string | nul
         // A code's hash says nothing, but is the code's: only that one is waiting, and until when.
         codes: record.codes.map(({ installationId, attempts, sentAt, expiresAt }) => ({ installationId, attempts, sentAt, expiresAt })),
         profiles: record.profiles.map((profile) => strip(profile)),
+        // The session: which installation holds it (or last held it) and until when.
+        lease: strip(record.lease),
+        takeoverCodes: record.takeovers.map(({ installationId, attempts, sentAt, expiresAt }) => ({ installationId, attempts, sentAt, expiresAt })),
       },
     },
     null,

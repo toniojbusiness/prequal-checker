@@ -1,6 +1,7 @@
 import { PASSWORD_POLICY, passwordProblem } from "../shared/password";
 import { countdown, type PlanStatus, planStatus } from "../shared/plan";
-import type { AccountDocument, Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, UpgradeAction, UpgradeView } from "../shared/types";
+import type { AccountDocument, Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, SessionView, UpgradeAction, UpgradeView } from "../shared/types";
+import { computerName } from "./session";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
@@ -22,8 +23,10 @@ type Form = "none" | "sign-in" | "sign-up" | "forgot";
  * All of it only explains what the backend answered (GET /me, and the refusals it pushes): the
  * backend decides what the account may do, and nothing here gates or unlocks anything. Asked again
  * at each start and sign-in, after a refused request, when the trial or the payment's grace runs
- * out, as the window comes back, and every 15 minutes. Passwords and codes go to the main process
- * as they are submitted, and are never kept here. `onPlan` is told each plan the card learns, null
+ * out, as the window comes back, and every 15 minutes. While another computer has the
+ * account's session and its screen is closed, a line says which, with the link that opens the
+ * screen again (session.ts). Passwords and codes go to the main process as they are submitted, and
+ * are never kept here. `onPlan` is told each plan the card learns, null
  * signed out: the owner's Testers card shows from it.
  */
 /** A status's colour, as the card's pill shows it. */
@@ -59,6 +62,9 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   let confirming: string | null = null;
   /** Whether the profile the last run was for is on the plan, as the backend said. */
   let claim: ProfileClaimView | null = null;
+  /** The account's session as this computer stands with it, and the notice it last showed, said once. */
+  let session: SessionView | null = null;
+  let sessionNotice: string | null = null;
 
   const note = (text: string) => h("p", { className: "account-note", textContent: text });
   const button = (className: string, text: string, onClick: () => void) => {
@@ -491,6 +497,15 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     return [...(line ? [line] : []), ...(managing ? deviceList() : [])];
   }
 
+  const sessionElsewhere = () => session?.state === "elsewhere" || session?.state === "taken-over";
+
+  /** The session on another computer, its screen closed: which, and Use it here instead, which opens the screen again. */
+  function sessionLine(): HTMLElement | null {
+    if (!sessionElsewhere() || session?.screen) return null;
+    const words = session?.state === "taken-over" ? `Moved to ${computerName(session)}` : `In use on ${computerName(session!)}`;
+    return h("p", { className: "account-session" }, h("span", { textContent: words, title: words }), button("link", "Use it here instead", () => void api.showSession()));
+  }
+
   /** Whether the profile the last run was for is on the plan: a line, in the warning colour where it isn't. */
   function claimLine(): HTMLElement | null {
     if (!claim) return null;
@@ -527,6 +542,8 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     const [text, kind] = view.email
       ? view.terms === "required"
         ? ["Terms to accept", "needs-user"]
+        : sessionElsewhere()
+          ? ["In use elsewhere", "needs-user"]
         : devices?.state === "code"
           ? ["Code needed", "needs-user"]
           : devices?.state === "limit"
@@ -581,14 +598,17 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         askDevices();
       }
       const claimed = claimLine();
+      const elsewhere = view.terms === "accepted" ? sessionLine() : null;
       body.replaceChildren(
         h("p", { className: "account-email", textContent: view.email ?? "", title: view.email ?? "" }),
         ...(screen ? [statusElement(screen)] : []),
         ...(upgradeSaid ? [h("p", { className: "account-line", role: "status", textContent: upgradeSaid })] : []),
         ...(view.terms === "accepted" ? deviceParts() : []),
+        ...(elsewhere ? [elsewhere] : []),
         ...(claimed ? [claimed] : []),
         statusLine(),
         ...(view.terms === "accepted" && devices?.notice ? [h("p", { className: "account-notice", role: "status", textContent: devices.notice })] : []),
+        ...(view.terms === "accepted" && sessionNotice ? [h("p", { className: "account-notice", role: "status", textContent: sessionNotice })] : []),
         ...notice,
         ...(view.terms === "required" ? [termsForm()] : []),
       );
@@ -678,6 +698,23 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     if (devices?.state === "code" || devices?.state === "limit") return;
     if (devices?.state === "unknown" || Date.now() - devicesAskedAt > 5 * 60_000) askDevices();
   });
+  // The session's changes: the line while it is elsewhere, and once it is back here, a notice for a while.
+  const showSession = (next: SessionView) => {
+    if (next.notice && next.notice !== session?.notice) {
+      const said = next.notice;
+      sessionNotice = said;
+      setTimeout(() => {
+        if (sessionNotice !== said) return;
+        sessionNotice = null;
+        if (view?.email) render();
+      }, 10_000);
+    }
+    if (next.state !== "held") sessionNotice = null;
+    session = next;
+    if (view?.email) render();
+  };
+  api.onSession(showSession);
+  void api.getSession().then(showSession, () => undefined);
   api.onProfileClaim((next) => {
     claim = next;
     if (view?.email) render();

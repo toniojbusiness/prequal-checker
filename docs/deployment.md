@@ -148,7 +148,7 @@ code (`aws cognito-idp admin-confirm-sign-up --user-pool-id <UserPoolId> --usern
 delete it after (`admin-delete-user`).
 
 The functions' logs are in CloudWatch, `/aws/lambda/prequal-checker-<env>-health`, `-me`, `-terms`,
-`-devicesRegister`, `-devicesList`, `-devicesRemove` and `-profilesClaim`;
+`-devicesRegister`, `-devicesList`, `-devicesRemove`, `-sessionsLease`, `-sessionsRelease` and `-profilesClaim`;
 the API's access logs in `/aws/apigateway/prequal-checker-<env>`. A Logs Insights query for the
 last day's server errors:
 
@@ -248,8 +248,9 @@ sends them through Amazon SES from the business's own domain:
 
 SES costs about $0.10 a 1,000 emails. Staging can do the same with its own address, or keep Cognito's.
 
-**Each new device's code** is emailed by the backend itself (the `devicesRegister` function), with
-SES, from the environment's `deviceCodes` sender in `infra/lib/environments.ts`; the function may
+**Each new device's code**, and each code that moves the account's session to another computer,
+is emailed by the backend itself (the `devicesRegister` and `sessionsLease` functions), with
+SES, from the environment's `deviceCodes` sender in `infra/lib/environments.ts`; the functions may
 send as that identity alone, and from its address alone (in SES's sandbox, where every recipient is
 an identity of the account that SES also authorizes the send against, to any of them, from that
 address alone). There is no other way to send them, so an

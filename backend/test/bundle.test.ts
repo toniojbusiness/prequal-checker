@@ -175,6 +175,8 @@ test("the bundled GET /devices and POST /profiles/claim answer through the SDKs 
   more = [
     { PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "starter" } },
     { PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${INSTALLATION}` }, status: { S: "ACTIVE" }, cognitoDeviceKey: { S: DEVICE_KEY } },
+    // The session, which a claim needs, held by this installation.
+    { PK: { S: "USER#user-123" }, SK: { S: "LEASE" }, installationId: { S: INSTALLATION }, sessionId: { S: "5f0c2a8e-1b3d-4c5e-8f7a-9b0c1d2e3f4a" }, leaseUntil: { S: "2100-01-01T00:00:00Z" } },
   ];
   sent.length = 0;
   try {
@@ -201,6 +203,8 @@ test("the bundled GET /sites reads the catalog's current.json from S3 and signs 
     assert.equal(refused.statusCode, 403, refused.body);
     assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.Query"]);
     more.push({ PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${INSTALLATION}` }, status: { S: "ACTIVE" }, cognitoDeviceKey: { S: DEVICE_KEY } });
+    // The session, which GET /sites needs, held by this installation.
+    more.push({ PK: { S: "USER#user-123" }, SK: { S: "LEASE" }, installationId: { S: INSTALLATION }, sessionId: { S: "5f0c2a8e-1b3d-4c5e-8f7a-9b0c1d2e3f4a" }, leaseUntil: { S: "2100-01-01T00:00:00Z" } });
     sent.length = 0;
     const response = await (await bundled("sites"))(fromDevice("GET /sites"));
     assert.equal(response.statusCode, 200, response.body);
@@ -217,10 +221,44 @@ test("the bundled GET /sites reads the catalog's current.json from S3 and signs 
   }
 });
 
+test("the bundled POST /sessions/lease takes the session with one conditional put, and emails a takeover's code through SES; DELETE gives it up", async () => {
+  accepted = "2026-10";
+  const device = { PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${INSTALLATION}` }, status: { S: "ACTIVE" }, platform: { S: "darwin" }, cognitoDeviceKey: { S: DEVICE_KEY } };
+  more = [{ PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "pro" } }, device];
+  sent.length = 0;
+  try {
+    const taken = await (await bundled("sessionsLease"))(fromDevice("POST /sessions/lease", { body: "{}" }));
+    assert.equal(taken.statusCode, 200, taken.body);
+    assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.Query", "DynamoDB_20120810.PutItem"]);
+    assert.match(String(sent[1]?.body.ConditionExpression), /installationId = :installation OR leaseUntil <= :now/);
+    // Held by another computer: a takeover's code.
+    more = [...more, { PK: { S: "USER#user-123" }, SK: { S: "LEASE" }, installationId: { S: "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c" }, sessionId: { S: "5f0c2a8e-1b3d-4c5e-8f7a-9b0c1d2e3f4a" }, acquiredAt: { S: "2026-10-14T00:00:00Z" }, renewedAt: { S: "2026-10-14T00:00:00Z" }, leaseUntil: { S: "2100-01-01T00:00:00Z" } }];
+    sent.length = 0;
+    const asked = await (await bundled("sessionsLease"))(fromDevice("POST /sessions/lease", { body: JSON.stringify({ takeOver: true }) }));
+    assert.equal(asked.statusCode, 202, asked.body);
+    assert.deepEqual(
+      sent.map((call) => call.target),
+      ["DynamoDB_20120810.Query", "AWSCognitoIdentityProviderService.AdminGetUser", "secretsmanager.GetSecretValue", "DynamoDB_20120810.TransactWriteItems", "SESv2.SendEmail"],
+    );
+    const email = sent[4]?.body as { FromEmailAddress: string; Content: { Simple: { Subject: { Data: string }; Body: { Text: { Data: string } } } } };
+    assert.equal(email.FromEmailAddress, '"OneProfile" <no-reply@example.com>');
+    assert.match(email.Content.Simple.Body.Text.Data, /\(macOS\) is \d{6}\./);
+    // Given up by this installation, which holds the session again.
+    more = [more[0]!, device, { ...(more[2] as Record<string, unknown>), installationId: { S: INSTALLATION } }];
+    sent.length = 0;
+    const released = await (await bundled("sessionsRelease"))(fromDevice("DELETE /sessions/lease"));
+    assert.equal(released.statusCode, 204, released.body);
+    assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.Query", "DynamoDB_20120810.DeleteItem"]);
+  } finally {
+    accepted = "2025-01";
+    more = [];
+  }
+});
+
 test("the bundled GET /health answers, and each bundle logs its requests", async () => {
   assert.equal((await (await bundled("health"))({ requestContext: { requestId: "r", routeKey: "GET /health" } })).statusCode, 200);
   assert.deepEqual(
     logged.flatMap((line) => (line as { route?: string }).route ?? []),
-    ["GET /me", "GET /me", "POST /terms", "POST /devices/register", "DELETE /devices/{installationId}", "GET /devices", "POST /profiles/claim", "GET /sites", "GET /sites", "GET /health"],
+    ["GET /me", "GET /me", "POST /terms", "POST /devices/register", "DELETE /devices/{installationId}", "GET /devices", "POST /profiles/claim", "GET /sites", "GET /sites", "POST /sessions/lease", "POST /sessions/lease", "DELETE /sessions/lease", "GET /health"],
   );
 });

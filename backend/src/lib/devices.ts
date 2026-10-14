@@ -1,5 +1,5 @@
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
-import type { AccountItem, AccountRecord, CodeItem, DeviceItem } from "./accounts.ts";
+import type { AccountItem, AccountRecord, CodeItem, CodeKind, DeviceItem } from "./accounts.ts";
 import type { Caller } from "./caller.ts";
 import { json, timestamp, type Response } from "./http.ts";
 
@@ -107,17 +107,18 @@ export function newCode(): string {
 }
 
 /**
- * What is kept of `code`: the backend's HMAC of it with its secret, for this account and
- * installation alone. A code is 6 digits, so a plain hash could be reversed from the table by
- * trying each; without the secret, the table says nothing of it.
+ * What is kept of `code`: the backend's HMAC of it with its secret, for this account, installation
+ * and purpose alone (a new device's code, or a takeover's, which can't stand in for each other). A
+ * code is 6 digits, so a plain hash could be reversed from the table by trying each; without the
+ * secret, the table says nothing of it.
  */
-export function codeHash(secret: string, userId: string, installationId: string, code: string): string {
-  return createHmac("sha256", secret).update(`device-code:${userId}:${installationId}:${code}`).digest("base64url");
+export function codeHash(secret: string, userId: string, installationId: string, code: string, kind: CodeKind = "device"): string {
+  return createHmac("sha256", secret).update(`${kind === "takeover" ? "session" : "device"}-code:${userId}:${installationId}:${code}`).digest("base64url");
 }
 
-/** Whether `code` is the one `item` keeps, compared in constant time. */
-export function codeMatches(secret: string, userId: string, item: CodeItem, code: string): boolean {
-  const given = Buffer.from(codeHash(secret, userId, item.installationId, code));
+/** Whether `code` is the one `item` keeps, of `kind`, compared in constant time. */
+export function codeMatches(secret: string, userId: string, item: CodeItem, code: string, kind: CodeKind = "device"): boolean {
+  const given = Buffer.from(codeHash(secret, userId, item.installationId, code, kind));
   const kept = Buffer.from(item.codeHash);
   return given.length === kept.length && timingSafeEqual(given, kept);
 }
@@ -130,18 +131,19 @@ export function codeState(item: CodeItem | undefined, now: Date): "none" | "expi
   return "open";
 }
 
-/** A new code's item: its hash, no attempts, and its end CODE_MINUTES from now (also its time to live). */
-export function codeItem(secret: string, userId: string, installationId: string, code: string, sentTo: string, now: Date): CodeItem {
-  return { installationId, codeHash: codeHash(secret, userId, installationId, code), attempts: 0, sentAt: timestamp(now), sentTo, expiresAt: Math.floor(now.getTime() / 1000) + CODE_MINUTES * 60 };
+/** A new code's item, of `kind`: its hash, no attempts, and its end CODE_MINUTES from now (also its time to live). */
+export function codeItem(secret: string, userId: string, installationId: string, code: string, sentTo: string, now: Date, kind: CodeKind = "device"): CodeItem {
+  return { installationId, codeHash: codeHash(secret, userId, installationId, code, kind), attempts: 0, sentAt: timestamp(now), sentTo, expiresAt: Math.floor(now.getTime() / 1000) + CODE_MINUTES * 60 };
 }
 
 /**
  * When another code may be sent for `installationId`, or null for now: RESEND_SECONDS after its
- * last, and while the account has had fewer than CODES_PER_DAY in a day.
+ * last, a new device's or a takeover's, and while the account has had fewer than CODES_PER_DAY in a
+ * day, of either.
  */
-export function nextCodeAt(record: Pick<AccountRecord, "account" | "codes">, installationId: string, now: Date): string | null {
-  const last = record.codes.find((code) => code.installationId === installationId);
-  const lastAt = Date.parse(last?.sentAt ?? "");
+export function nextCodeAt(record: Pick<AccountRecord, "account" | "codes"> & Partial<Pick<AccountRecord, "takeovers">>, installationId: string, now: Date): string | null {
+  const sentAts = [...record.codes, ...(record.takeovers ?? [])].filter((code) => code.installationId === installationId).map((code) => Date.parse(code.sentAt ?? "")).filter(Number.isFinite);
+  const lastAt = sentAts.length ? Math.max(...sentAts) : Number.NaN;
   const perInstallation = Number.isFinite(lastAt) && now.getTime() < lastAt + RESEND_SECONDS * 1000 ? lastAt + RESEND_SECONDS * 1000 : 0;
   const sent = recentCodes(record.account, now);
   const perAccount = sent.length >= CODES_PER_DAY ? Date.parse(sent[sent.length - CODES_PER_DAY] ?? "") + DAY_MS : 0;

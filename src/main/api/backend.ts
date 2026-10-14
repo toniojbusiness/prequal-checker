@@ -44,7 +44,9 @@ export interface BackendOptions {
  * device REMOVED) signs it out here, whichever service asked. Any other refusal of the account
  * (its terms, its state, this computer waiting on a code or set aside for review) asks the backend
  * again what the account is, so the Account card says it: the card only explains the backend's
- * answers, and never decides or unlocks anything itself.
+ * answers, and never decides or unlocks anything itself. One that says another computer took
+ * the account's session over (409 session_taken_over) tells the session; a route that needs the
+ * session (403 session_required) has it taken, and is asked again.
  */
 export class Backend {
   readonly config: BackendConfig;
@@ -63,7 +65,7 @@ export class Backend {
   constructor(options: BackendOptions) {
     this.config = options.config ?? builtBackend();
     const userAgent = `OneProfile/${options.appVersion} (${process.platform}; ${process.arch})`;
-    this.auth = new AuthService({ config: this.config, file: path.join(options.userData, "auth.json"), vault: options.vault, api: () => this.api, userAgent });
+    this.auth = new AuthService({ config: this.config, file: path.join(options.userData, "auth.json"), vault: options.vault, api: () => this.api, userAgent, beforeSignOut: () => this.session.end() });
     this.api =
       this.config.state === "configured"
         ? new ApiClient({
@@ -72,24 +74,31 @@ export class Backend {
             installationId: () => this.device.installationId(),
             machineKey: options.machineKey ?? machineKeyReader(),
             userAgent,
-            observe: ({ path, code, body }) => {
+            observe: (answer) => {
+              const { path, code, body } = answer;
               if (code === "device_removed" || (path === "/me" && (body as Me | undefined)?.device?.status === "REMOVED")) this.auth.removedHere();
               else if (code) this.refused(path, code);
+              this.session.observe(answer);
             },
+            retake: () => this.session.ensure(),
             ...(options.fetch ? { fetch: options.fetch } : {}),
           })
         : null;
     this.subscription = new SubscriptionService(this.api, this.auth);
     this.device = new DeviceService(options.userData, this.api, { signedIn: () => this.auth.signedIn(), appVersion: options.appVersion, ...(options.computerName ? { label: options.computerName } : {}) });
     this.testers = new TesterService(this.api, () => this.auth.signedIn());
-    // Signed out, however (here, elsewhere, or removed), the devices and testers known are another account's.
+    this.session = new SessionService(this.api, { signedIn: () => this.auth.signedIn() });
+    // Signed out, however (here, elsewhere, or removed), the devices, testers and session known are another account's.
     this.auth.onChange((view) => {
-      if (!view.email) {
-        this.device.reset();
-        this.testers.reset();
-      }
+      if (view.email) return;
+      this.device.reset();
+      this.testers.reset();
+      this.session.reset();
     });
-    this.session = new SessionService(this.api);
+    // The session is taken once this computer is one of the account's: as the app starts, and after a sign-in.
+    this.device.onChange((view) => {
+      if (view.state === "active") void this.session.start();
+    });
     this.sites = new SitesService({
       api: this.api,
       config: this.config,

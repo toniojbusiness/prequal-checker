@@ -1,4 +1,4 @@
-import { type AccountItem, type AccountRecord, type Accounts, type AuditEntry, type CodeItem, sortInto, type TesterGrant, type TesterItem } from "../src/lib/accounts.ts";
+import { type AccountItem, type Accounts, type AuditEntry, type CodeItem, emptyRecord, type LeaseItem, sortInto, type TesterGrant, type TesterItem } from "../src/lib/accounts.ts";
 import { PLAN_DEFAULTS } from "../src/lib/plans.ts";
 
 /**
@@ -13,7 +13,8 @@ export function memoryAccounts() {
   const user = (userId: string) => `USER#${userId}`;
   const account = (userId: string) => items.get(key(user(userId), "ACCOUNT")) as (AccountItem & Record<string, unknown>) | undefined;
   const device = (userId: string, id: string) => items.get(key(user(userId), `DEVICE#${id}`));
-  const code = (userId: string, id: string) => items.get(key(user(userId), `VERIFY#${id}`)) as CodeItem | undefined;
+  const code = (userId: string, id: string, kind: "device" | "takeover" = "device") => items.get(key(user(userId), `${kind === "takeover" ? "TAKEOVER" : "VERIFY"}#${id}`)) as CodeItem | undefined;
+  const lease = (userId: string) => items.get(key(user(userId), "LEASE")) as LeaseItem | undefined;
   const pinned = (userId: string, version: number) => Number(account(userId)?.version ?? 0) === version && !!account(userId);
   const put = (pk: string, sk: string, item: Record<string, unknown>) => void items.set(key(pk, sk), { ...items.get(key(pk, sk)), ...item });
   /** Hooks a test sets to make a write lose a race: run before the write's conditions are checked. */
@@ -27,7 +28,7 @@ export function memoryAccounts() {
       return account(userId) ?? null;
     },
     async record(userId) {
-      const record: AccountRecord = { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], codes: [], profiles: [] };
+      const record = emptyRecord();
       for (const { SK, ...item } of partition(user(userId))) sortInto(record, SK, item);
       return structuredClone(record);
     },
@@ -70,11 +71,11 @@ export function memoryAccounts() {
       put(user(userId), "ACCOUNT", { recentCodes, version: version + 1 });
       return "written";
     },
-    async countAttempt(userId, installationId, attempts) {
+    async countAttempt(userId, installationId, attempts, kind = "device") {
       writing("countAttempt");
-      const found = code(userId, installationId);
+      const found = code(userId, installationId, kind);
       if (!found || found.attempts !== attempts) return "conflict";
-      put(user(userId), `VERIFY#${installationId}`, { attempts: attempts + 1 });
+      put(user(userId), `${kind === "takeover" ? "TAKEOVER" : "VERIFY"}#${installationId}`, { attempts: attempts + 1 });
       return "written";
     },
     async verifyDevice(userId, { installationId, from, cognitoDeviceKey, codeHash, attempts, at, details }) {
@@ -141,6 +142,36 @@ export function memoryAccounts() {
         }
       }
       return found;
+    },
+    async putLease(userId, next, now) {
+      writing("putLease");
+      const found = lease(userId);
+      if (found && found.installationId !== next.installationId && found.leaseUntil > now) return "conflict";
+      items.set(key(user(userId), "LEASE"), { ...next });
+      return "written";
+    },
+    async sendTakeoverCode(userId, { version, code: next, recentCodes }) {
+      writing("sendTakeoverCode");
+      if (!pinned(userId, version)) return "conflict";
+      items.set(key(user(userId), `TAKEOVER#${next.installationId}`), { ...next });
+      put(user(userId), "ACCOUNT", { recentCodes, version: version + 1 });
+      return "written";
+    },
+    async takeOver(userId, { lease: next, fromSessionId, now, codeHash, attempts }) {
+      writing("takeOver");
+      const found = lease(userId);
+      const kept = code(userId, next.installationId, "takeover");
+      if (found && found.leaseUntil > now && found.sessionId !== fromSessionId) return "conflict";
+      if (kept?.codeHash !== codeHash || kept.attempts !== attempts) return "conflict";
+      items.set(key(user(userId), "LEASE"), { ...next });
+      items.delete(key(user(userId), `TAKEOVER#${next.installationId}`));
+      return "written";
+    },
+    async releaseLease(userId, installationId) {
+      writing("releaseLease");
+      if (lease(userId)?.installationId !== installationId) return "conflict";
+      items.delete(key(user(userId), "LEASE"));
+      return "written";
     },
   };
   return {

@@ -1,16 +1,16 @@
 import { started } from "./startup";
 import { APP_ID, PRODUCT_NAME, STORAGE_NAME } from "./identity";
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, session, shell, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, safeStorage, session, shell, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from "electron";
 import { MacUpdater, NsisUpdater } from "electron-updater";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type AuthView, type BackendStatus, type DevicesView, type PlanView, type ProfileClaimView, type SitesView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SiteInfo, type SiteRecord, type TestersView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AuthView, type BackendStatus, type DevicesView, type PlanView, type ProfileClaimView, type SitesView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, type SiteInfo, type SiteRecord, type TestersView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
-import { registerAccountIpc } from "./account";
+import { registerAccountIpc, registerSessionIpc } from "./account";
 import { REMOVED_NOTICE } from "./api/authService";
 import { Backend } from "./api/backend";
 import { builtBackend } from "./api/config";
@@ -281,21 +281,25 @@ const LOG_BYTES = 1_000_000;
 
 /**
  * The app's backend (src/main/api/): made when first asked for, as most runs never ask. Its
- * sign-in and installation id are the real userData's (accountUserData), which command-line,
- * --isolated and spool runs share with the app.
+ * sign-in, installation id and session are the real userData's (accountUserData), which
+ * command-line, --isolated and spool runs share with the app. In the app, the account's session is
+ * followed (followSession): runs stop once another computer has it.
  */
 let backendApi: Backend | null = null;
 function backend(): Backend {
-  backendApi ??= new Backend({
-    userData: accountUserData,
-    vault,
-    appVersion: app.getVersion(),
-    // A site catalog that wasn't taken, and why: printed, and kept in the error log.
-    log: (line) => {
-      console.log(line);
-      logError(line);
-    },
-  });
+  if (!backendApi) {
+    backendApi = new Backend({
+      userData: accountUserData,
+      vault,
+      appVersion: app.getVersion(),
+      // A site catalog that wasn't taken, and why: printed, and kept in the error log.
+      log: (line) => {
+        console.log(line);
+        logError(line);
+      },
+    });
+    if (!commandLine) backendApi.session.onChange(followSession);
+  }
   return backendApi;
 }
 
@@ -430,6 +434,8 @@ let endYoloWait: (() => void) | null = null;
 let notice: Notification | null = null;
 /** The site panel: the site whose page it holds, and whether it shows (see PanelStatus). */
 let panel: PanelStatus = { siteId: null, open: false };
+/** Whether the "In use on another computer" screen covers the window: the panel, a native view over the page, is hidden under it. */
+let covered = false;
 /** Where the panel starts down the stage, below the sidebar page's header strip over it (panel:top). */
 let panelTop = 56;
 
@@ -462,6 +468,10 @@ function createWindow(): void {
 
   createSiteView();
   sidebar.on("resize", layout);
+  // The account's session: asked again as the window comes back, where another computer had it (it
+  // may have quit), and renewed as the computer wakes, its timer long overdue.
+  sidebar.on("focus", () => backendApi?.session.retry());
+  powerMonitor.on("resume", () => backendApi?.session.renewNow());
 }
 
 /** The site panel, in the browser storage of the profile in use: cookies and sign-ins are its own. */
@@ -521,10 +531,10 @@ function toSidebar(channel: string, ...args: unknown[]): void {
   if (sidebar && !sidebar.isDestroyed() && !sidebar.webContents.isDestroyed()) sidebar.webContents.send(channel, ...args);
 }
 
-/** Shows or hides the panel, holding this site's page, and tells the sidebar. */
+/** Shows or hides the panel, holding this site's page, and tells the sidebar. Under the in-use screen it stays hidden. */
 function setPanel(next: PanelStatus): void {
   panel = next;
-  if (site.webContents && !site.webContents.isDestroyed()) site.setVisible(next.open);
+  if (site.webContents && !site.webContents.isDestroyed()) site.setVisible(next.open && !covered);
   toSidebar("panel:status", panel);
 }
 
@@ -638,9 +648,91 @@ function canRun(): void {
   if (health) throw new Error("A health check is running. Wait for it to end, or stop it.");
 }
 
+/**
+ * Why runs here must end at their next page step, while another computer has the account's
+ * session (docs/aws-architecture.md, "Licensing and sharing", measure 3): null while they may go on.
+ * Only the backend's answer sets it: signed out, offline, or with no backend, runs go on as ever.
+ */
+let sessionEnded: string | null = null;
+/** The session's state as last followed. */
+let sessionSeen: SessionView["state"] | null = null;
+/** Ends what runs on past their next page step, a while after the session went elsewhere. */
+let sessionBackstop: NodeJS.Timeout | null = null;
+/** How long a run may take to reach its next page step once the session went elsewhere, ms. */
+const SESSION_STOP_MS = 120_000;
+
+/** A computer's name, for a sentence: its own, or its platform's ("a Mac"). */
+function computerOf(view: SessionView): string {
+  const holder = view.heldBy;
+  if (holder?.label) return holder.label;
+  return holder?.platform === "darwin" ? "a Mac" : holder?.platform === "win32" ? "a Windows computer" : "another computer";
+}
+
+/**
+ * The app's side of the session, at each change: the sidebar told; the panel hidden under the
+ * in-use screen; and once another computer has the session, runs end gracefully: the YOLO run and
+ * health check start nothing more, a run waiting on the user ends where it is, and every other run
+ * ends before its next page step (AdapterContext.checkpoint), never with a form half done. One that
+ * reaches none ends SESSION_STOP_MS on.
+ */
+function followSession(view: SessionView): void {
+  toSidebar("session:status", view);
+  // A customer build's sites, put away while another computer had the session, come back with it.
+  const before = sessionSeen;
+  sessionSeen = view.state;
+  if (catalogBuild && view.state === "held" && before !== "held" && backend().sites.current().state.state !== "ready") void backend().sites.refresh();
+  const elsewhere = view.state === "elsewhere" || view.state === "taken-over";
+  const cover = elsewhere && view.screen;
+  if (cover !== covered) {
+    covered = cover;
+    if (site?.webContents && !site.webContents.isDestroyed()) site.setVisible(panel.open && !covered);
+  }
+  const was = sessionEnded;
+  sessionEnded = elsewhere
+    ? view.state === "taken-over"
+      ? `Stopped: ${computerOf(view)} took over your OneProfile session, so runs on this computer ended after their last step.`
+      : `Stopped: OneProfile is in use on ${computerOf(view)}, so runs on this computer ended after their last step.`
+    : null;
+  if (!sessionEnded) {
+    if (sessionBackstop) clearTimeout(sessionBackstop);
+    sessionBackstop = null;
+    return;
+  }
+  if (was) return;
+  const message = sessionEnded;
+  const runs = [...sideRuns, ...(activeRun ? [activeRun] : [])];
+  if (!runs.length && !yoloGoing() && !health) return;
+  console.log(`SESSION ${message}`);
+  stopYolo();
+  stopHealth();
+  // A run waiting on the user isn't filling anything: it ends now.
+  for (const run of runs) if (run.resume) run.controller.abort(new SessionEnded(message));
+  sessionBackstop = setTimeout(() => {
+    sessionBackstop = null;
+    for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) run.controller.abort(new SessionEnded(message));
+  }, SESSION_STOP_MS);
+}
+
+/**
+ * Throws why no run may start here: another computer has the account's session, as the backend
+ * said. It is asked again first, as the other may have quit; still elsewhere, the in-use screen
+ * opens again. Signed out, offline, or with no backend, runs start as ever.
+ */
+async function sessionForRun(): Promise<void> {
+  const session = backendApi?.api && backendApi.auth.signedIn() ? backendApi.session : null;
+  if (!session) return;
+  const at = session.current().state;
+  if (at !== "elsewhere" && at !== "taken-over") return;
+  const view = await session.take();
+  if (view.state !== "elsewhere" && view.state !== "taken-over") return;
+  session.show();
+  throw new Error(`OneProfile is in use on ${computerOf(view)}. To run sites here, choose Use it here instead.`);
+}
+
 /** Validates up front so the caller sees setup errors; progress then streams as status events. */
 async function startRun(siteId: string): Promise<void> {
   canRun();
+  await sessionForRun();
   const adapter = findAdapter(siteId);
   const profile = await claimedForRun();
   // Run as asked, but said: its code may not come.
@@ -709,6 +801,9 @@ interface RunResult {
 
 /** A parked run's hand-off: the run ends there rather than waiting for the user. */
 class Parked extends Error {}
+
+/** A run ended between its page steps, as another computer has the account's session (followSession). */
+class SessionEnded extends Error {}
 
 /**
  * How a run goes: on its own, the user watching ("single"); in a YOLO run, set aside at a
@@ -839,6 +934,13 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
       password = variant;
     },
     log: (message) => status("running", message),
+    // Between page steps: another computer has the account's session, so the run ends here, before
+    // the next page is filled, never with a form half done.
+    checkpoint: () => {
+      if (!sessionEnded) return;
+      run.controller.abort(new SessionEnded(sessionEnded));
+      throw signal.reason;
+    },
     // Never in a test run or test YOLO run: a code typed there would create the account.
     email: adapter.emailed && !trial ? watchedReader(gmailReader(adapter, { signal, startedAt: Date.now(), log: (message) => status("running", message) }), codeAsked) : undefined,
     handOff: async (reason) => {
@@ -929,6 +1031,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
   } catch (err) {
     const code = (err as { code?: unknown } | null)?.code;
     if (signal.reason instanceof Parked) status("parked", signal.reason.message);
+    else if (signal.reason instanceof SessionEnded) status("cancelled", signal.reason.message);
     else if (limit?.passed()) status("failed", (signal.reason as Error).message);
     else if (signal.aborted) status("cancelled", "Stopped");
     else {
@@ -1236,6 +1339,7 @@ async function planYolo(kind: SiteInfo["kind"]): Promise<YoloPlan> {
  */
 async function startYolo(kind: SiteInfo["kind"], count: number, includeDone: boolean, parallel = 1): Promise<void> {
   canRun();
+  await sessionForRun();
   await claimedForRun();
   const queue = await yoloQueue(kind, includeDone);
   if (queue.length !== count) throw new Error("The list of sites changed. Click YOLO again.");
@@ -1265,6 +1369,7 @@ async function resumeYolo(kind: SiteInfo["kind"], count: number, parallel = 1): 
   if (!run || !left.length) throw new Error("That YOLO run has no sites left to run");
   if (run.test !== trial) throw new Error(run.test ? "That was a test YOLO run: continue it in test mode." : "That YOLO run wasn't a test: continue it outside test mode.");
   if (left.length !== count) throw new Error("That YOLO run changed. Click Continue again.");
+  await sessionForRun();
   await claimedForRun();
   for (const entry of left) {
     Object.assign(entry, { state: "queued", reason: "" });
@@ -1307,6 +1412,7 @@ async function planPass(kind: SiteInfo["kind"], need: Need | null): Promise<Yolo
 /** Validates up front, like startYolo; the pass then runs on as a YOLO run that waits for the user. */
 async function startPass(kind: SiteInfo["kind"], need: Need | null, count: number): Promise<void> {
   canRun();
+  await sessionForRun();
   const profile = await claimedForRun();
   const queue = passQueue(kind, need, ledger.records(profile.email));
   if (queue.length !== count) throw new Error("The Needs you list changed. Click Go through again.");
@@ -1417,6 +1523,7 @@ function planHealth(): HealthPlan {
  */
 async function startHealth(count: number): Promise<void> {
   canRun();
+  await sessionForRun();
   const profile = { ...(await profileForRun()), email: HEALTH_EMAIL };
   const sites = healthSites();
   if (sites.length !== count) throw new Error("The list of sites changed. Click Run check again.");
@@ -1577,6 +1684,7 @@ function registerIpc(): void {
     (view) => toSidebar("testers:status", view),
     accountChanged,
   );
+  registerSessionIpc(fromSidebar, () => backend().session);
   ipcMain.handle("profile:get", async (event) => {
     fromSidebar(event);
     const profile = await loadProfile();
@@ -2273,6 +2381,7 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await click("Manage");
   await both("account-devices-manage");
   await click("Done");
+  await snapshotSession(both);
   ui.send("profiles:claim", { profile: "Sam Sample", included: true, used: 1, max: 2 } satisfies ProfileClaimView);
   await both("account-claim");
   ui.send("profiles:claim", { profile: "Sam Jr", included: false, used: 1, max: 1 } satisfies ProfileClaimView);
@@ -2338,6 +2447,37 @@ async function snapshotOwner(
   await both("account-tester");
   plan({ state: "EXPIRED", plan: null, role: null, allowed: false, reason: "tester_ended", trialEndsAt: null, trialEnd: null });
   await both("account-tester-ended");
+}
+
+/**
+ * The "In use on another computer" screen and the Account card's line for it, as the main process
+ * would push the session: another computer has it, its code asked for and checked here, the screen
+ * closed, taken over from this one, and back here. Nothing is sent: the code's own check is shown.
+ */
+async function snapshotSession(both: (name: string) => Promise<void>): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = (code: string) => inSnapshotPage(code);
+  const minute = 60_000;
+  const heldBy = { label: "SAMS-WORK-PC", platform: "win32", since: new Date(Date.now() - 95 * minute).toISOString(), lastSeenAt: new Date(Date.now() - minute).toISOString() };
+  const session = (view: Partial<SessionView>) => ui.send("session:status", { state: "elsewhere", heldBy, code: null, screen: true, problem: null, notice: null, ...view } satisfies SessionView);
+  ui.send("devices:status", { state: "active", sentTo: null, devices: [], limits: { maxDevices: 2, used: 2, swapsPer30Days: 2, swapsLeft: 2, nextSwapAt: null }, problem: null, notice: null } satisfies DevicesView);
+  session({});
+  await both("session-in-use");
+  // The code emailed: its step, as the screen opens on an open code.
+  session({ screen: false });
+  session({ code: { sentTo: "s•••@example.com", expiresAt: new Date(Date.now() + 10 * minute).toISOString() } });
+  await both("session-code");
+  await js(`(() => { const i = document.querySelector("#session-screen [name=code]"); i.value = "4815"; document.querySelector("#session-screen form").requestSubmit(); })()`);
+  await both("session-code-error");
+  session({ screen: false });
+  await both("session-closed");
+  session({ state: "taken-over", heldBy: { label: "Sam's MacBook Pro", platform: "darwin", since: new Date(Date.now() - 2 * minute).toISOString(), lastSeenAt: null }, screen: true });
+  await both("session-taken-over");
+  session({ state: "taken-over", heldBy: { label: "Sam's MacBook Pro", platform: "darwin", since: new Date(Date.now() - 2 * minute).toISOString(), lastSeenAt: null }, screen: false });
+  await both("session-taken-over-closed");
+  session({ state: "held", heldBy: null, screen: false, notice: "OneProfile is in use on this computer now." });
+  await both("session-back-here");
+  session({ state: "unknown", heldBy: null, screen: false });
 }
 
 /**
@@ -3080,7 +3220,10 @@ app.on("before-quit", (event) => {
     spool.drain();
     return;
   }
-  if (quitWhenSettled || (!yoloGoing() && !activeRun && !sideRuns.size)) return;
+  if (quitWhenSettled || (!yoloGoing() && !activeRun && !sideRuns.size)) {
+    giveUpSession(event);
+    return;
+  }
   event.preventDefault();
   quitWhenSettled = true;
   console.log("Quitting: stopping the run going on first");
@@ -3091,5 +3234,19 @@ app.on("before-quit", (event) => {
   // A second on, so a command-line run, which polls, prints its summary first.
   void Promise.race([settled, new Promise((resolve) => setTimeout(resolve, 15_000))]).then(() => setTimeout(() => app.quit(), 1000));
 });
+/**
+ * The account's session, given up as the app quits, so another computer can take it at once: a few
+ * seconds at most, then the app quits whatever came of it. Kept while a spool runner of this
+ * userData goes on, as the session is the installation's, which it shares (it lapses by itself
+ * otherwise, 5 minutes after its last renewal).
+ */
+let sessionGivenUp = false;
+function giveUpSession(event: { preventDefault(): void }): void {
+  if (sessionGivenUp || !backendApi?.session.holds() || liveRunner(app.getPath("userData"))) return;
+  sessionGivenUp = true;
+  event.preventDefault();
+  void backendApi.session.end().finally(() => app.quit());
+}
+
 // Node's own handling of these ends the process at once; they quit the app instead, as above.
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => app.quit());

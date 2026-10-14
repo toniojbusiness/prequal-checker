@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileView, RunStatus, SiteRecord, SitesView, TestersView, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileView, RunStatus, SessionView, SiteRecord, SitesView, TestersView, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -95,6 +95,15 @@ const api: Api = {
   openAccountDocument: (document) => ipcRenderer.send("auth:open", document),
   onAuth: (callback) => {
     ipcRenderer.on("auth:status", (_event, view: AuthView) => callback(view));
+  },
+  getSession: () => ipcRenderer.invoke("session:get"),
+  takeOverSession: () => ipcRenderer.invoke("session:take-over"),
+  resendSessionCode: () => ipcRenderer.invoke("session:resend"),
+  confirmSession: (code) => ipcRenderer.invoke("session:confirm", code),
+  dismissSession: () => ipcRenderer.invoke("session:dismiss"),
+  showSession: () => ipcRenderer.invoke("session:show"),
+  onSession: (callback) => {
+    ipcRenderer.on("session:status", (_event, view: SessionView) => callback(view));
   },
   getDevices: () => ipcRenderer.invoke("devices:get"),
   verifyDevice: (code) => ipcRenderer.invoke("devices:verify", code),

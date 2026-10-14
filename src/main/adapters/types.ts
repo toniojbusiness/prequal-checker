@@ -13,6 +13,11 @@ export interface AdapterContext {
   log(message: string): void;
   /** Pauses the run until the user finishes something in the site panel and clicks Continue. */
   handOff(reason: string): Promise<void>;
+  /**
+   * Called between page steps, before the next page is filled: throws to end the run there, where
+   * it must stop (another computer took the account's session), so a form is never left half done.
+   */
+  checkpoint?(): void;
   /** Saves a page's structure (never its values) for building test fixtures. */
   recordPage?(shape: PageShape): void;
   /**

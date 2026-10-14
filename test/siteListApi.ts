@@ -146,6 +146,19 @@ const api: Api = {
     throw new Error("This build of the app has no account service.");
   },
   onTesters: on("testers"),
+  getSession: async () => ({ state: "unknown", heldBy: null, code: null, screen: false, problem: null, notice: null }),
+  takeOverSession: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  resendSessionCode: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  confirmSession: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  dismissSession: async () => ({ state: "unknown", heldBy: null, code: null, screen: false, problem: null, notice: null }),
+  showSession: async () => ({ state: "unknown", heldBy: null, code: null, screen: false, problem: null, notice: null }),
+  onSession: on("session"),
 };
 
 contextBridge.exposeInMainWorld("api", api);

@@ -327,7 +327,7 @@ test("each service calls its route of docs/api-contract.md, signed in with the i
   await backend.device.list();
   await backend.device.remove("a b/c");
   await backend.session.lease();
-  await backend.session.lease("s-1");
+  await backend.session.lease({ sessionId: "s-1" });
   await backend.session.release();
   await backend.sites.refresh();
   await backend.profiles.claim("fp");

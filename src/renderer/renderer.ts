@@ -5,6 +5,7 @@ import { initGmail } from "./gmail";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
 import { initTesters } from "./testers";
+import { initSession } from "./session";
 import { initUpdates } from "./updates";
 import { tally as joinTally } from "./text";
 import { initVirtualList } from "./virtualList";
@@ -2108,6 +2109,7 @@ async function init(): Promise<void> {
   }).observe($("panel-head"));
   const testers = initTesters(api, h, $("testers-card"), cleanIpcError);
   initAccount(api, h, $("account-card"), cleanIpcError, (plan) => testers.show(plan));
+  initSession(api, h, $("session-screen"), cleanIpcError);
   const gmail = initGmail(api, h, $("gmail-card"), cleanIpcError);
   healthCard = initHealth(api, h, $("health-card"), {
     cleanError: cleanIpcError,
