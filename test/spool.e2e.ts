@@ -15,6 +15,7 @@ import { hiddenLane } from "../src/main/lanes";
 import { addProfile, openProfiles, profileDir, profilePartition, withProfile, type Vault } from "../src/main/profiles";
 import { PACE, Spool, type SpoolJob, type SpoolResult } from "../src/main/spool";
 import { testProfile } from "./profile";
+import { check, finish } from "./e2eChecks";
 
 keepInBackground();
 
@@ -33,16 +34,6 @@ const SITES: Adapter[] = ["alpha", "bravo", "charlie", "delta", "echo"].map((id)
 
 const vault: Vault = { encrypt: (text) => Buffer.from(text, "utf8"), decrypt: (data) => data.toString("utf8") };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const results: Array<[string, string | null]> = [];
-async function check(name: string, body: () => Promise<void>): Promise<void> {
-  try {
-    await body();
-    results.push([name, null]);
-  } catch (err) {
-    results.push([name, err instanceof Error ? err.stack ?? err.message : String(err)]);
-  }
-}
 
 /** Drops a job into the spool as a worker does: written whole, then renamed in. */
 function submit(dir: string, task: string, profile: string, site: string): string {
@@ -315,6 +306,5 @@ app.whenReady().then(async () => {
     }
   });
 
-  for (const [name, error] of results) console.log(`${error ? "FAIL" : "PASS"} ${name}${error ? `\n  ${error}` : ""}`);
-  app.exit(results.some(([, e]) => e) ? 1 : 0);
+  finish();
 });

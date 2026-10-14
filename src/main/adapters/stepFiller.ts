@@ -159,6 +159,15 @@ const EXISTING_ACCOUNT = /\bsign in to your account\b|\bwelcome back\b|\bchoose 
 const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) (e-?mail( address)?|user ?id|username) )?already exists\b|\be-?mail( address)?( you( have)? entered)? (is )?already (registered|in use|taken)\b|\bthat e-?mail( address)? is already in use\b|\balready (been )?registered with (another|an) account\b|\bfound an online account with this e-?mail\b|\balready associated with (another|an) (online )?account\b|\bassociated with an existing account\b|\ba user with this (\w+ )?e-?mail( address)? already exists\b|\be-?mail( address)? has already been (taken|registered|used)\b|\balready an account associated with (this|that|your) e-?mail\b|\b(a )?user already exists with (this|that|the|the given) (username (and|or) )?e-?mail\b|\be-?mail( address)? already exists\b|\b(customer|user|member|account) with (the same|this|that) e-?mail( address)? already exists\b|\balready associated with this (studio|location|club|gym|store)\b/i;
 
 /**
+ * Sign-ups only: how many clicks on a create button the site may answer by keeping its create page
+ * showing (the button still there, at the same address) before the run fails rather than click it
+ * again. Each try the run makes on its own past the first (the next saved password, a form drawn
+ * anew filled again, a username the site suggests) is made once, but a form that a site draws anew
+ * with each click, its boxes' ids new and empty (React's useId), reads as new each time.
+ */
+const CREATE_TRIES = 3;
+
+/**
  * Sign-ups only: a message the site newly shows once its create button is clicked that says the
  * account was made, where its form stays showing (Bulk Reef Supply: "Thank you for registering
  * with Bulk Reef Supply.", AccuRadio: "Success! Sign up complete. Welcome!", Parking Access:
@@ -2366,6 +2375,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
   let refilledAt: string | null = null;
   /** How many answers the run has given on every page so far (see nothingFilled). */
   let filledInRun = 0;
+  /** How many create clicks the site has answered by keeping its create page showing (CREATE_TRIES). */
+  let createStayed = 0;
   /**
    * Once per run, on a sign-up without a declared password rule: goes on with the next saved
    * password that fits the rule the site states as it turns the typed one down. True if there is one.
@@ -2560,6 +2571,9 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         continue;
       }
       if (!ctx.allowSubmit) return "final-step";
+      if (createStayed >= CREATE_TRIES) {
+        throw new Error(`The site kept showing its create page after ${CREATE_TRIES} clicks on "${create.text}", so the account wasn't made`);
+      }
       ctx.log(`Page ${page}: everything is filled, clicking "${create.text}"`);
       const sentAt = Date.now();
       const alertsBefore = await alertsNow(ctx);
@@ -2568,6 +2582,10 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // Sites often challenge the click itself (a CAPTCHA or a code), or refuse it with an error.
       await handOffIfBlocked(ctx, blockers);
       const after = await scanPage(ctx.cdp, form);
+      // The page stayed: its create button still shows, at the same address, though its fields can
+      // have changed with it (MOD Pizza's and Pei Wei's "Required" drawn into a label). No send.
+      const stayed = after.buttons.some((b) => isSubmit(b, after)) && (after.signature === scan.signature || after.url === scan.url);
+      if (stayed) createStayed++;
       // A bot manager can answer the click with its block page (Dillard's "Access Denied"): the
       // account isn't made.
       if (await ctx.cdp.evaluate<boolean>(`/^(access denied|403 forbidden|forbidden)\\b/i.test(document.title.trim())`)) {
@@ -2583,9 +2601,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
           if (tryNextPassword(await siteMessage(ctx, field, redact))) continue passes;
         }
       }
-      // The page stayed: its create button still shows, at the same address, though its fields can
-      // have changed with it (MOD Pizza's and Pei Wei's "Required" drawn into a label). No send.
-      if (after.buttons.some((b) => isSubmit(b, after)) && (after.signature === scan.signature || after.url === scan.url)) {
+      if (stayed) {
         // What the site's own requests got back: the reply to the form says why it stayed (an
         // invalid field, a failed CAPTCHA), or that nothing failed at all.
         const answer = await repliesSince(ctx, sentAt, redact);

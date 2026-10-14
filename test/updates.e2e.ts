@@ -16,6 +16,7 @@ import path from "node:path";
 import type { UpdateView } from "../src/shared/types";
 import { Updates } from "../src/main/updates";
 import { keepInBackground } from "../src/main/background";
+import { check, finish } from "./e2eChecks";
 
 // Never in front of what the user is doing, nor in the Dock (background.ts).
 keepInBackground();
@@ -47,16 +48,6 @@ const server = createServer((req, res) => {
     res.writeHead(404).end();
   }
 });
-
-const results: Array<[string, string | null]> = [];
-async function check(name: string, body: () => Promise<void>): Promise<void> {
-  try {
-    await body();
-    results.push([name, null]);
-  } catch (err) {
-    results.push([name, err instanceof Error ? err.stack ?? err.message : String(err)]);
-  }
-}
 
 /** Resolves once `views` has one that `done` takes, or fails after 20 s. */
 async function until(views: UpdateView[], done: (view: UpdateView) => boolean): Promise<UpdateView> {
@@ -173,6 +164,5 @@ app.whenReady().then(async () => {
     rmSync(dir, { recursive: true, force: true });
     rmSync(cacheDir, { recursive: true, force: true });
   }
-  for (const [name, error] of results) console.log(`${error ? "FAIL" : "PASS"} ${name}${error ? `\n  ${error}` : ""}`);
-  app.exit(results.some(([, e]) => e) ? 1 : 0);
+  finish();
 });

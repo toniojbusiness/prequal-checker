@@ -11,6 +11,7 @@ import { runQueue } from "../src/main/yoloQueue";
 import type { YoloRun } from "../src/shared/types";
 import { testProfile } from "./profile";
 import { keepInBackground } from "../src/main/background";
+import { check, finish } from "./e2eChecks";
 
 // Never in front of what the user is doing, nor in the Dock (background.ts).
 keepInBackground();
@@ -30,16 +31,6 @@ const form = (title: string) => page(title, `
 
 const PARTITION = "lanes-e2e";
 const allowed = (_site: Pick<Adapter, "allowedDomains">, url: string) => url.startsWith("data:");
-
-const results: Array<[string, string | null]> = [];
-async function check(name: string, body: () => Promise<void>): Promise<void> {
-  try {
-    await body();
-    results.push([name, null]);
-  } catch (err) {
-    results.push([name, err instanceof Error ? err.stack ?? err.message : String(err)]);
-  }
-}
 
 app.on("window-all-closed", () => {});
 
@@ -104,6 +95,5 @@ app.whenReady().then(async () => {
     }
   });
 
-  for (const [name, error] of results) console.log(`${error ? "FAIL" : "PASS"} ${name}${error ? `\n  ${error}` : ""}`);
-  app.exit(results.some(([, e]) => e) ? 1 : 0);
+  finish();
 });
