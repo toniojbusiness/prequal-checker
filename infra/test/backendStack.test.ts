@@ -54,7 +54,7 @@ for (const name of ENVIRONMENTS) {
     template.resourceCountIs("AWS::ApiGatewayV2::Stage", 1);
     template.resourceCountIs("AWS::ApiGatewayV2::Authorizer", 1);
     template.resourceCountIs("AWS::Lambda::Function", 3);
-    template.resourceCountIs("AWS::SecretsManager::Secret", 1);
+    template.resourceCountIs("AWS::SecretsManager::Secret", 2);
     template.hasResourceProperties("AWS::DynamoDB::Table", { TableName: `prequal-checker-${name}` });
     template.hasResourceProperties("AWS::Cognito::UserPool", { UserPoolName: `prequal-checker-${name}` });
     template.hasResourceProperties("AWS::ApiGatewayV2::Api", { Name: `prequal-checker-${name}` });
@@ -128,16 +128,21 @@ for (const name of ENVIRONMENTS) {
     const tableCalls = (fn: string) => allowed[`prequal-checker-${name}-${fn}`]?.filter((st) => !st.actions.every((action) => action.startsWith("logs:")));
     const table = { "Fn::GetAtt": ["Table", "Arn"] };
     assert.deepEqual(tableCalls("health"), []);
-    // The table's items alone: not its index, and no scan, batch or delete.
-    assert.deepEqual(tableCalls("me"), [{ actions: ["dynamodb:GetItem"], resource: table }]);
+    // The table's items alone: not its index, and no scan, batch, update or delete. GET /me also
+    // reads the fingerprint secret, and nothing else does.
+    const fingerprint = { actions: ["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"], resource: { Ref: "FingerprintSecret" } };
+    assert.deepEqual(tableCalls("me"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"], resource: table }, fingerprint]);
     assert.deepEqual(tableCalls("terms"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"], resource: table }]);
-    assert.ok(!JSON.stringify(template.toJSON()).includes("secretsmanager:GetSecretValue"), "no function reads the secret yet");
+    assert.ok(!JSON.stringify(Object.values(allowed)).includes("PaymentWebhookSecret"), "no function reads the webhook secret yet");
   });
 
   test(`${name}: the functions that use the table are told its name, and GET /me where the terms' documents are`, () => {
     const variables = (fn: string) => Object.values(template.findResources("AWS::Lambda::Function")).find((f) => f.Properties.FunctionName === `prequal-checker-${name}-${fn}`)?.Properties.Environment.Variables;
     for (const fn of ["me", "terms"]) assert.deepEqual(variables(fn).TABLE_NAME, { Ref: "Table" }, fn);
     assert.equal(variables("health").TABLE_NAME, undefined);
+    // GET /me keys computers with the fingerprint secret: its ARN, never its value.
+    assert.deepEqual(variables("me").FINGERPRINT_SECRET_ARN, { Ref: "FingerprintSecret" });
+    assert.equal(variables("terms").FINGERPRINT_SECRET_ARN, undefined);
     // GET /me links the terms' documents, published on the stack's own distribution.
     assert.match(JSON.stringify(variables("me").DOWNLOADS_URL), /https:\/\/.*DistributionCdn.*DomainName/);
     assert.equal(variables("terms").DOWNLOADS_URL, undefined);
@@ -223,7 +228,7 @@ for (const name of ENVIRONMENTS) {
   });
 }
 
-test("prod and staging keep their data: retained table, user pool and secret, point-in-time recovery, deletion protection", () => {
+test("prod and staging keep their data: retained table, user pool and secrets, point-in-time recovery, deletion protection", () => {
   for (const name of ["prod", "staging"] as const) {
     const template = templates[name];
     const table = only(template, "AWS::DynamoDB::Table");
@@ -235,7 +240,7 @@ test("prod and staging keep their data: retained table, user pool and secret, po
     assert.equal(pool.DeletionPolicy, "Retain");
     assert.equal(pool.UpdateReplacePolicy, "Retain");
     assert.equal(pool.Properties.DeletionProtection, "ACTIVE");
-    assert.equal(only(template, "AWS::SecretsManager::Secret").DeletionPolicy, "Retain");
+    for (const secret of Object.values(template.findResources("AWS::SecretsManager::Secret"))) assert.equal(secret.DeletionPolicy, "Retain");
     // Customers' installed apps update from it.
     assert.equal(only(template, "AWS::S3::Bucket").DeletionPolicy, "Retain");
   }
@@ -266,6 +271,7 @@ test("dev's data goes with its stack", () => {
   assert.equal(pool.DeletionPolicy, "Delete");
   assert.equal(pool.Properties.DeletionProtection, "INACTIVE");
   assert.equal(only(template, "AWS::S3::Bucket").DeletionPolicy, "Delete");
+  for (const secret of Object.values(template.findResources("AWS::SecretsManager::Secret"))) assert.equal(secret.DeletionPolicy, "Delete");
 });
 
 test("the table is on demand, keyed PK and SK, with GSI1", () => {
@@ -303,7 +309,7 @@ test("staging and prod deploy only where they name their account and region", ()
   assert.throws(() => deployTarget(environments.prod, { account: "123456789012", region: "useast1" }), /region/);
 });
 
-test("the table, user pool, app client, secret and downloads bucket keep their logical ids, wherever their constructs sit", () => {
+test("the table, user pool, app client, secrets and downloads bucket keep their logical ids, wherever their constructs sit", () => {
   // A changed logical id makes CloudFormation create a new, empty resource in its place.
   for (const name of ENVIRONMENTS) {
     const resources = templates[name].toJSON().Resources as Record<string, { Type: string }>;
@@ -311,6 +317,7 @@ test("the table, user pool, app client, secret and downloads bucket keep their l
     assert.equal(resources.UserPool?.Type, "AWS::Cognito::UserPool");
     assert.equal(resources.DesktopClient?.Type, "AWS::Cognito::UserPoolClient");
     assert.equal(resources.PaymentWebhookSecret?.Type, "AWS::SecretsManager::Secret");
+    assert.equal(resources.FingerprintSecret?.Type, "AWS::SecretsManager::Secret");
     assert.equal(resources.DownloadsBucket?.Type, "AWS::S3::Bucket");
   }
 });

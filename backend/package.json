@@ -10,9 +10,12 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc -p .",
-    "test": "node --test \"test/**/*.test.ts\""
+    "test": "node --test \"test/**/*.test.ts\"",
+    "admin": "node scripts/admin.ts"
   },
   "devDependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "^3.1151.0",
+    "@aws-sdk/client-sts": "^3.1151.0",
     "@types/aws-lambda": "^8.10.164",
     "@types/node": "^24.19.2",
     "esbuild": "^0.28.2",
@@ -20,6 +23,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1151.0",
+    "@aws-sdk/client-secrets-manager": "^3.1151.0",
     "@aws-sdk/lib-dynamodb": "^3.1151.0"
   }
 }

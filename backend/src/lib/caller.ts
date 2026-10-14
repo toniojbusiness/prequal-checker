@@ -11,7 +11,12 @@ export interface Caller {
   installationId: string | null;
   /** A hash of the network the request came from (networkOf), never the address itself. */
   network: string | null;
+  /** The app's X-Machine-Key, an HMAC of the computer's machine id made on it (computers.ts), where it has a machine key's shape; null otherwise. */
+  machineKey: string | null;
 }
+
+/** A machine key as the app makes them: an HMAC-SHA256, base64url (computers.ts). */
+export const MACHINE_KEY = /^[A-Za-z0-9_-]{43}$/;
 
 /** A random (version 4) UUID, as the app's installation ids are. */
 const INSTALLATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -25,10 +30,12 @@ export function callerOf(event: APIGatewayProxyEventV2WithJWTAuthorizer): Caller
   const claims = event.requestContext.authorizer?.jwt?.claims ?? {};
   if (claims.token_use !== "access" || typeof claims.sub !== "string" || !claims.sub) return json(401, { error: "access_token_required" });
   const installation = event.headers?.["x-installation-id"]?.toLowerCase();
+  const machineKey = event.headers?.["x-machine-key"];
   return {
     userId: claims.sub,
     installationId: installation && INSTALLATION_ID.test(installation) ? installation : null,
     network: networkOf(event.requestContext.http?.sourceIp),
+    machineKey: machineKey && MACHINE_KEY.test(machineKey) ? machineKey : null,
   };
 }
 

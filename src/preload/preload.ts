@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, GmailStatus, HealthView, PanelStatus, ProfileView, RunStatus, SiteRecord, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileView, RunStatus, SiteRecord, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -71,6 +71,10 @@ const api: Api = {
   background: () => ipcRenderer.invoke("background:get"),
   backendStatus: () => ipcRenderer.invoke("backend:status"),
   getAuth: () => ipcRenderer.invoke("auth:get"),
+  getPlan: () => ipcRenderer.invoke("plan:get"),
+  onPlan: (callback) => {
+    ipcRenderer.on("plan:status", (_event, view: PlanView) => callback(view));
+  },
   signUp: (email, password, agreed) => ipcRenderer.invoke("auth:sign-up", email, password, agreed),
   confirmSignUp: (code) => ipcRenderer.invoke("auth:confirm", code),
   resendCode: () => ipcRenderer.invoke("auth:resend"),

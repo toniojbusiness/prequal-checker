@@ -1,0 +1,153 @@
+import type { DeleteCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import { test } from "node:test";
+import { adminCommand, type AdminDeps, timeOf, UsageError } from "../scripts/adminCommands.ts";
+
+// The administrator's script's commands, against a table that keeps what it is sent: what each
+// writes, what it refuses, and what it shows.
+
+const NOW = new Date("2026-10-14T12:00:00.000Z");
+const USER = { userId: "8f1c2d3e-0000-4000-8000-000000000001", email: "sam@example.com" };
+
+function deps(env: AdminDeps["env"] = "dev", items: Record<string, Record<string, unknown>> = {}) {
+  const sent: Array<{ name: string; input: Record<string, unknown> }> = [];
+  const value: AdminDeps = {
+    env,
+    tableName: `prequal-checker-${env}`,
+    table: {
+      async send(command: { constructor: { name: string }; input: object }) {
+        const input = command.input as Record<string, unknown>;
+        sent.push({ name: command.constructor.name, input });
+        if (command.constructor.name === "QueryCommand") return { Items: Object.entries(items).map(([SK, item]) => ({ PK: `USER#${USER.userId}`, SK, ...item })) };
+        if (command.constructor.name === "GetCommand") return { Item: { PK: "PLAN#pro", SK: "ENTITLEMENTS", maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 } };
+        return {};
+      },
+    } as AdminDeps["table"],
+    async findUser(emailOrId) {
+      if (emailOrId !== USER.email && emailOrId !== USER.userId) throw new UsageError(`No account ${emailOrId}`);
+      return USER;
+    },
+    operator: async () => "arn:aws:sts::000000000000:assumed-role/Admin/operator",
+    now: () => NOW,
+  };
+  const writes = () => sent.filter((call) => !["QueryCommand", "GetCommand"].includes(call.name));
+  return { deps: value, sent, writes };
+}
+
+const run = (argv: string, context = deps()) => adminCommand(argv.match(/"[^"]*"|\S+/g)!.map((arg) => arg.replace(/^"|"$/g, "")), context.deps);
+
+test("show prints the account's state, access, plan and entitlements, and its items", async () => {
+  const context = deps("dev", { ACCOUNT: { termsVersion: "2026-10" }, TRIAL: { plan: "pro", startedAt: "2026-10-14T00:00:00Z", endsAt: "2026-10-15T00:00:00Z" } });
+  const shown = JSON.parse(await run(`--env dev show ${USER.email}`, context));
+  assert.deepEqual({ ...shown, items: undefined }, { environment: "dev", userId: USER.userId, email: USER.email, state: "TRIAL", access: { allowed: true, reason: "trial" }, plan: "pro", entitlements: { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 }, items: undefined });
+  assert.deepEqual(shown.items.trial, { plan: "pro", startedAt: "2026-10-14T00:00:00Z", endsAt: "2026-10-15T00:00:00Z" });
+  assert.deepEqual(context.writes(), []);
+});
+
+test("disable keeps why, when and by whom on the account; enable clears it", async () => {
+  const context = deps();
+  await run(`--env dev disable ${USER.userId} --reason "chargeback on 2026-10-13"`, context);
+  const disable = { input: context.writes()[0]?.input as UpdateCommand["input"] };
+  assert.deepEqual(disable.input.Key, { PK: `USER#${USER.userId}`, SK: "ACCOUNT" });
+  assert.match(disable.input.UpdateExpression ?? "", /^SET disabledAt = :at, disabledReason = :reason, disabledBy = :by/);
+  assert.deepEqual(disable.input.ExpressionAttributeValues, { ":at": "2026-10-14T12:00:00Z", ":reason": "chargeback on 2026-10-13", ":by": "arn:aws:sts::000000000000:assumed-role/Admin/operator", ":one": 1 });
+  await run(`--env dev enable ${USER.email}`, context);
+  const enable = context.writes()[1]?.input as UpdateCommand["input"];
+  assert.match(enable.UpdateExpression ?? "", /^REMOVE disabledAt, disabledReason, disabledBy /);
+  assert.equal(enable.ConditionExpression, "attribute_exists(PK)");
+  await assert.rejects(run(`--env dev disable ${USER.email}`), /needs --reason/);
+});
+
+test("grant overrides the named limits on the account, with why and by whom; --clear removes the overrides", async () => {
+  const context = deps();
+  await run(`--env dev grant ${USER.email} --max-devices 3 --trial-hours 48 --reason "a second laptop"`, context);
+  const grant = context.writes()[0]?.input as UpdateCommand["input"];
+  assert.deepEqual(grant.Key, { PK: `USER#${USER.userId}`, SK: "ENTITLEMENTS" });
+  assert.deepEqual(grant.ExpressionAttributeValues, { ":maxDevices": 3, ":trialHours": 48, ":grantedBy": "arn:aws:sts::000000000000:assumed-role/Admin/operator", ":grantedAt": "2026-10-14T12:00:00Z", ":reason": "a second laptop" });
+  await run(`--env dev grant ${USER.email} --clear`, context);
+  assert.deepEqual(context.writes()[1], { name: "DeleteCommand", input: { TableName: "prequal-checker-dev", Key: { PK: `USER#${USER.userId}`, SK: "ENTITLEMENTS" } } satisfies DeleteCommand["input"] });
+  await assert.rejects(run(`--env dev grant ${USER.email} --reason why`), /at least one of --max-devices/);
+  await assert.rejects(run(`--env dev grant ${USER.email} --max-devices two --reason why`), /whole number/);
+  await assert.rejects(run(`--env dev grant ${USER.email} --max-devices 3`), /needs --reason/);
+});
+
+test("plan shows what a plan allows, and changes the limits named, leaving the others or seeding them from the defaults", async () => {
+  const context = deps();
+  assert.match(await run("--env dev plan pro", context), /^pro: \{"maxDevices":2,"maxProfiles":2,"swapsPer30Days":2,"trialHours":24\}$/);
+  assert.deepEqual(context.writes(), []);
+  await run("--env dev plan starter --max-devices 2", context);
+  const change = context.writes()[0]?.input as UpdateCommand["input"];
+  assert.deepEqual(change.Key, { PK: "PLAN#starter", SK: "ENTITLEMENTS" });
+  assert.match(change.UpdateExpression ?? "", /^SET #maxDevices = :maxDevices, #maxProfiles = if_not_exists\(#maxProfiles, :maxProfiles\)/);
+  assert.equal((change.ExpressionAttributeValues as Record<string, unknown>)[":maxProfiles"], 1, "Starter's default");
+  await assert.rejects(run("--env dev plan gold"), /starter or pro/);
+});
+
+test("subscription sets a test subscription in dev and staging, with times given or relative to now", async () => {
+  const context = deps("staging");
+  await run(`--env staging subscription ${USER.email} --status PAST_DUE --plan starter --past-due-since now-73h`, context);
+  assert.deepEqual((context.writes()[0]?.input as PutCommand["input"]).Item, {
+    PK: `USER#${USER.userId}`,
+    SK: "SUBSCRIPTION",
+    provider: "admin",
+    status: "PAST_DUE",
+    plan: "starter",
+    currentPeriodEnd: "2026-11-13T12:00:00Z",
+    cancelAtPeriodEnd: false,
+    pastDueSince: "2026-10-11T11:00:00Z",
+    lastEventAt: "2026-10-14T12:00:00Z",
+    setBy: "arn:aws:sts::000000000000:assumed-role/Admin/operator",
+  });
+  await run(`--env staging subscription ${USER.email} --status PAST_DUE --plan pro`, context);
+  assert.equal((context.writes()[1]?.input as PutCommand["input"]).Item?.pastDueSince, "2026-10-14T12:00:00Z", "past due from now, unless told");
+  await run(`--env staging subscription ${USER.email} --status CANCELLED --plan pro --period-end 2026-10-01T00:00:00Z`, context);
+  assert.deepEqual([(context.writes()[2]?.input as PutCommand["input"]).Item?.currentPeriodEnd, (context.writes()[2]?.input as PutCommand["input"]).Item?.cancelAtPeriodEnd], ["2026-10-01T00:00:00Z", true]);
+  await run(`--env staging subscription ${USER.email} --delete`, context);
+  assert.equal(context.writes()[3]?.name, "DeleteCommand");
+  await assert.rejects(run(`--env dev subscription ${USER.email} --status CANCELLED --plan pro`), /needs --period-end/);
+  await assert.rejects(run(`--env dev subscription ${USER.email} --status PAID --plan pro`), /ACTIVE, PAST_DUE, CANCELLED, EXPIRED/);
+  await assert.rejects(run(`--env dev subscription ${USER.email} --status ACTIVE --plan gold`), /starter or pro/);
+});
+
+test("in prod, subscriptions are the payment provider's alone, and every change needs --yes", async () => {
+  const context = deps("prod");
+  await assert.rejects(run(`--env prod subscription ${USER.email} --status ACTIVE --plan pro --yes`, context), /webhook alone/);
+  await assert.rejects(run(`--env prod disable ${USER.email} --reason abuse`, context), /add --yes/);
+  await assert.rejects(run(`--env prod grant ${USER.email} --max-devices 3 --reason why`, context), /add --yes/);
+  await assert.rejects(run("--env prod plan pro --max-devices 3", context), /add --yes/);
+  assert.deepEqual(context.writes(), []);
+  await run(`--env prod disable ${USER.email} --reason abuse --yes`, context);
+  assert.equal(context.writes().length, 1);
+  await run(`--env prod show ${USER.email}`, context);
+});
+
+test("a command needs an account the user pool has, and nothing unknown", async () => {
+  await assert.rejects(run("--env dev show nobody@example.com"), /No account nobody@example.com/);
+  await assert.rejects(run("--env dev show"), /needs the account's email or user id/);
+  await assert.rejects(run("--env dev remove sam@example.com"), /No command "remove"/);
+  await assert.rejects(run("--env dev show sam@example.com --colour red"), UsageError);
+  assert.match(await run("--env dev help"), /^Usage:/);
+});
+
+test("a time is ISO 8601 in UTC, now, or a span from now", () => {
+  assert.equal(timeOf("now", NOW), "2026-10-14T12:00:00Z");
+  assert.equal(timeOf("now+30d", NOW), "2026-11-13T12:00:00Z");
+  assert.equal(timeOf("now-73h", NOW), "2026-10-11T11:00:00Z");
+  assert.equal(timeOf("now+90m", NOW), "2026-10-14T13:30:00Z");
+  assert.equal(timeOf("2026-11-14T00:00:00Z", NOW), "2026-11-14T00:00:00Z");
+  assert.equal(timeOf("2026-11-14T00:00:00.500Z", NOW), "2026-11-14T00:00:00Z");
+  for (const bad of ["tomorrow", "2026-11-14", "2026-11-14T00:00:00+02:00", "now+3w", "+30d", "2026-13-01T00:00:00Z"]) assert.throws(() => timeOf(bad, NOW), UsageError, bad);
+});
+
+test("the script itself takes --env and the command from its command line, and says how it is used", () => {
+  const run = (...args: string[]) => spawnSync(process.execPath, ["scripts/admin.ts", ...args], { cwd: path.resolve(import.meta.dirname, ".."), encoding: "utf8", env: { ...process.env, AWS_PROFILE: "", AWS_ACCESS_KEY_ID: "", AWS_SECRET_ACCESS_KEY: "" } });
+  const help = run("--env", "dev", "help");
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /^Usage: npm run admin/);
+  const wrong = run("--env", "production", "help");
+  assert.equal(wrong.status, 2);
+  assert.match(wrong.stderr, /^--env takes one of dev, staging, prod/);
+  assert.equal(run("help").status, 2, "no --env");
+});

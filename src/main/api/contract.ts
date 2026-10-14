@@ -8,6 +8,36 @@
 export const ACCOUNT_STATES = ["TRIAL", "ACTIVE", "PAST_DUE", "CANCELLED", "EXPIRED", "DISABLED"] as const;
 export type AccountState = (typeof ACCOUNT_STATES)[number];
 
+export const PLANS = ["starter", "pro"] as const;
+export type Plan = (typeof PLANS)[number];
+
+/**
+ * Why the account may use the app, or may not: GET /me's `account.access.reason`, and an
+ * `account_expired` refusal's `reason`. New reasons may come: one the app doesn't know is shown as
+ * the state alone.
+ */
+export type AccessReason =
+  | "trial"
+  | "subscription_active"
+  | "past_due_grace"
+  | "cancelled_until_period_end"
+  | "terms_required"
+  | "account_disabled"
+  | "trial_ended"
+  | "trial_used_on_this_computer"
+  | "computer_unidentified"
+  | "no_trial_or_subscription"
+  | "payment_past_due"
+  | "subscription_ended";
+
+/** What a plan allows. */
+export interface Entitlements {
+  maxDevices: number;
+  maxProfiles: number;
+  swapsPer30Days: number;
+  trialHours: number;
+}
+
 /** An error's body: `{ "error": "device_limit_reached", ... }`. */
 export interface ErrorBody {
   error: ErrorCode;
@@ -61,12 +91,19 @@ export interface Device {
   current?: boolean;
 }
 
-/** GET /me. Today only `userId`; the rest comes with Phases 3 to 6. */
+/** GET /me: `userId` (Phase 1), `terms` (3), `account` and `entitlements` (4); the rest comes with Phases 5 and 6. */
 export interface Me {
   userId: string;
-  account?: { status?: AccountState; plan?: string; trialEndsAt?: string | null; currentPeriodEnd?: string | null; reviewRequired?: boolean };
+  account?: {
+    state: AccountState;
+    plan: Plan | null;
+    access: { allowed: boolean; reason: AccessReason };
+    trial: { plan: Plan | null; startedAt: string; endsAt: string; remainingSeconds: number } | null;
+    subscription: { status: string; plan: Plan | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null } | null;
+  };
   terms?: { current: string; accepted: string | null };
-  entitlements?: { maxDevices: number; maxProfiles: number; swapsPer30Days: number };
+  /** What the account's plan allows it; null with no plan. */
+  entitlements?: Entitlements | null;
   /** The installation named by X-Installation-Id. */
   device?: { status: DeviceStatus | "UNREGISTERED"; swapsLeft: number };
   session?: { state: "HELD" | "HELD_ELSEWHERE" | "NONE"; leaseUntil?: string };
