@@ -1,9 +1,19 @@
-import { leave, type SiteQuestion } from "../adapters/questions";
+import { leave, QUESTIONS as GLOBAL_QUESTIONS, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
-/** The optional "Recovery Phone", left empty: an account needs none. */
-const QUESTIONS: SiteQuestion[] = [{ id: "recoveryPhone", ask: [/recovery phone/], controls: ["text"], answer: () => leave() }];
+const globalQuestion = (id: string) => GLOBAL_QUESTIONS.find((q) => q.id === id)!;
+
+/**
+ * The form's labels sit in table cells, not <label>s, so its boxes are known by their names alone:
+ * "Username" (login), "Country/Region" (country_id), and the optional "Recovery Phone" (phone),
+ * left empty: an account needs none.
+ */
+const QUESTIONS: SiteQuestion[] = [
+  { ...globalQuestion("username"), ask: [/^login$/] },
+  { ...globalQuestion("country"), ask: [/^country_id$/] },
+  { id: "recoveryPhone", ask: [/^phone$/], controls: ["text"], answer: () => leave() },
+];
 
 /**
  * Traxsource (electronic and dance music download store, New Jersey), on its own site: /signup is
