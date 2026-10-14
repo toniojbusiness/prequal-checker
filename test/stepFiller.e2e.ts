@@ -1185,6 +1185,49 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate("pw.value"), "correct horse battery");
   });
 
+  await check("never stops a test run on an email-first create step it filled nothing on, its form read as a sign-in form (Trust & Will)", async () => {
+    // Trust & Will (recorded live, Oct 2026): "Your email" and "Continue", with the password box
+    // the form shows next already in it, hidden, marked as a saved one: the form reads as a sign-in
+    // form, so nothing on the page is the sign-up's to fill.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<h1>Create Your Account</h1><form action="javascript:void(0)">
+      <label for="em">Your email</label><input id="em" type="email" name="email">
+      <input id="pw" type="password" autocomplete="current-password" hidden>
+      <button type="button" onclick="window.clicked = (window.clicked || 0) + 1">Continue</button></form>`));
+    const reasons: string[] = [];
+    const testRun = { ...ctx, profile: signupProfile, handOff: async (reason: string) => { reasons.push(reason); throw new Error("handed off"); } };
+    await assert.rejects(fillSteps(testRun, { next: /(?!)/, submit: /^continue$/i, signUp: true, maxSteps: 2 }), /handed off/);
+    assert.deepEqual(reasons, [`Nothing on this page was filled: "Your email" is in a form that reads as a sign-in form (it has a box for an existing account's password), which a sign-up never fills. Fill it in the panel, then click Continue in the sidebar.`]);
+    assert.deepEqual(await cdp.evaluate("({ em: em.value, clicked: window.clicked ?? 0 })"), { em: "", clicked: 0 });
+  });
+
+  await check("never clicks Next on an email-first step it filled nothing on, its form read as a sign-in form (JamBase)", async () => {
+    // JamBase (recorded live, Oct 2026): "Email *" (user_login) and "Continue", whose form holds the
+    // password box a known email gets, hidden; here its Continue opens the create step whatever
+    // was typed, which a test run would otherwise fill and stop on, the email never typed.
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form id="f" action="javascript:void(0)"><h1>Join / Log In</h1>
+      <label for="em">Email *</label><input id="em" name="user_login" required>
+      <input id="pw" type="password" name="user_pass" autocomplete="current-password" hidden>
+      <button type="button" id="go">Continue</button></form>
+      <script>go.onclick = () => { window.sent = em.value; document.body.innerHTML = '<form action="javascript:void(0)"><p>Let\\'s create your account to get started.</p>'
+        + '<label for="fn">First name</label><input id="fn" required><label for="ln">Last name</label><input id="ln" required>'
+        + '<label for="np">Password</label><input id="np" type="password" autocomplete="new-password" required><button type="button">Create account</button></form>'; };</script>`));
+    const reasons: string[] = [];
+    const testRun = { ...ctx, profile: signupProfile, handOff: async (reason: string) => { reasons.push(reason); throw new Error("handed off"); } };
+    await assert.rejects(fillSteps(testRun, { next: /^continue$/i, submit: /^create account$/i, signUp: true, maxSteps: 3 }), /handed off/);
+    assert.deepEqual(reasons, [`Nothing on this page was filled: "Email" is in a form that reads as a sign-in form (it has a box for an existing account's password), which a sign-up never fills. Fill it in the panel, then click Continue in the sidebar.`]);
+    assert.equal(await cdp.evaluate("window.sent ?? null"), null);
+  });
+
+  await check("never stops a test run on a create step when the run filled nothing at all, its boxes none the profile answers", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<h1>Sign up</h1><form action="javascript:void(0)">
+      <label for="q">Favorite band</label><input id="q" name="favorite">
+      <button type="button">Create account</button></form>`));
+    const reasons: string[] = [];
+    const testRun = { ...ctx, profile: signupProfile, handOff: async (reason: string) => { reasons.push(reason); throw new Error("handed off"); } };
+    await assert.rejects(fillSteps(testRun, SIGNUP_RULES), /handed off/);
+    assert.deepEqual(reasons, [`Nothing on this page was filled: none of its boxes ("Favorite band") is one your profile answers. Fill it in the panel, then click Continue in the sidebar.`]);
+  });
+
   await check("hands a refused sign-up back to the user instead of calling it sent", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(
       'f.addEventListener("submit", () => { window.created++;',
@@ -2798,6 +2841,107 @@ app.whenReady().then(async () => {
     const email = { kind: "code" as const, read: async () => ({ found: "482913" }) };
     await handOffIfBlocked({ ...ctx, email, handOff: async (reason: string) => void reasons.push(reason) }, [{ selector: "[data-access-gateway-email-confirmation]", what: "the code Example emailed you", emailed: true }]);
     assert.equal(await cdp.evaluate("window.sent"), "482913");
+  });
+
+  /**
+   * A create form whose button opens the site's code step at the same address (Musely's, recorded
+   * live in Oct 2026: "Continue" then a code it emails): `step` is the code step's markup, whose
+   * script calls `verified()` once the code is sent, and `account` what that shows.
+   */
+  const codeStepSignup = (step: string) => `<h1>Sign up</h1><form id="f" action="javascript:void(0)">
+      <label for="fn">First name</label><input id="fn" required><label for="ln">Last name</label><input id="ln" required>
+      <label for="em">Email</label><input id="em" type="email" required>
+      <label for="pw">Password</label><input id="pw" type="password" autocomplete="new-password" required>
+      <label for="pw2">Confirm password</label><input id="pw2" type="password" autocomplete="new-password" required>
+      <button type="button" id="go">Continue</button></form>
+      <script>
+        const verified = () => { window.verified = code.value; document.body.innerHTML = '<h1>Welcome to your account</h1><a href="#">Your skin profile</a>'; };
+        go.onclick = () => { document.body.innerHTML = ${JSON.stringify(step)}; for (const s of document.body.querySelectorAll("script")) { const n = document.createElement("script"); n.textContent = s.textContent; s.replaceWith(n); } };
+      </script>`;
+  const CODE_STEP_RULES: StepRules = { next: /(?!)/, submit: /^continue$/i, signUp: true, maxSteps: 3 };
+
+  await check("sends an emailed code typed into a code step of its own with its form's button, and counts it sent once the step goes (Musely)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(codeStepSignup(`<form action="javascript:void(0)" onsubmit="verified()">
+      <p>We emailed you a code.</p><label for="code">Verification code</label><input id="code" autocomplete="one-time-code"><button>Verify</button></form>`)));
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, read: async () => ({ found: "482913" }) };
+    const run = { ...ctx, profile: signupProfile, allowSubmit: true, email, handOff: async (reason: string) => { reasons.push(reason); throw new Error("handed off"); } };
+    assert.equal(await fillSteps(run, CODE_STEP_RULES), "submitted");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.verified"), "482913");
+  });
+
+  await check("sends an emailed code typed into a code step with no button by pressing Enter (Musely)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(codeStepSignup(`<form action="javascript:void(0)" onsubmit="verified()">
+      <p>We emailed you a code.</p><label for="code">Verification code</label><input id="code" autocomplete="one-time-code"></form>`)));
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, read: async () => ({ found: "482913" }) };
+    const run = { ...ctx, profile: signupProfile, allowSubmit: true, email, handOff: async (reason: string) => { reasons.push(reason); throw new Error("handed off"); } };
+    assert.equal(await fillSteps(run, CODE_STEP_RULES), "submitted");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.verified"), "482913");
+  });
+
+  await check("never calls a sign-up sent while its code step stays, the code typed and sent (Musely)", async () => {
+    // Its Verify does nothing the run can see: the page stays on the code step, with no account.
+    await cdp.goto("data:text/html," + encodeURIComponent(codeStepSignup(`<form action="javascript:void(0)" onsubmit="window.tries = (window.tries || 0) + 1">
+      <p>We emailed you a code.</p><label for="code">Verification code</label><input id="code" autocomplete="one-time-code"><button>Verify</button></form>`)));
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, read: async () => ({ found: "482913" }) };
+    const run = { ...ctx, profile: signupProfile, allowSubmit: true, email, handOff: async (reason: string) => { reasons.push(reason); throw new Error("handed off"); } };
+    await assert.rejects(fillSteps(run, CODE_STEP_RULES), /handed off/);
+    assert.deepEqual(reasons, ["I typed the code from your email and sent it, but the site still shows its code step, so the account isn't made. The site is asking for a verification code. Complete it in the panel, then click Continue in the sidebar."]);
+    assert.deepEqual(await cdp.evaluate("({ tries: window.tries, verified: window.verified ?? null })"), { tries: 1, verified: null });
+    // Where the user said they were done but the step still shows (or no code was typed at all), it
+    // isn't sent either: the run fails, saying so.
+    await cdp.goto("data:text/html," + encodeURIComponent(codeStepSignup(`<form action="javascript:void(0)">
+      <p>We emailed you a code.</p><label for="code">Verification code</label><input id="code" autocomplete="one-time-code"><button>Verify</button></form>`)));
+    reasons.length = 0;
+    const attended = { ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => { reasons.push(reason); await cdp.fill("#code", "000000"); } };
+    await assert.rejects(fillSteps(attended, CODE_STEP_RULES), /^Error: The site still shows its code step, so the account wasn't made$/);
+    assert.equal(reasons.length, 2);
+    assert.equal(reasons[1], "The site still shows its code step, so the account isn't made until its code is sent. Send it with the site's button in the panel, then click Continue in the sidebar.");
+  });
+
+  await check("types an emailed code into a box of the create form itself and goes on filling it, its create button sending the code (Nike)", async () => {
+    // Nike's join form shows its emailed code's box among the boxes it still asks for: the code goes
+    // in with the rest, by "Create Account".
+    await cdp.goto("data:text/html," + encodeURIComponent(`<h1>Now let's make you a Member.</h1><form id="f" action="javascript:void(0)">
+      <label for="code">Code</label><input id="code" name="verificationCode" autocomplete="one-time-code">
+      <label for="fn">First name</label><input id="fn" required><label for="ln">Last name</label><input id="ln" required>
+      <label for="pw">Password</label><input id="pw" type="password" autocomplete="new-password" required>
+      <button type="button" id="go">Create Account</button></form>
+      <script>go.onclick = () => { window.sent = { code: code.value, fn: fn.value }; document.body.innerHTML = "<h1>Welcome</h1>"; };</script>`));
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, read: async () => ({ found: "48291375" }) };
+    const run = { ...ctx, profile: signupProfile, allowSubmit: true, email, handOff: async (reason: string) => { reasons.push(reason); throw new Error("handed off"); } };
+    assert.equal(await fillSteps(run, SIGNUP_RULES), "submitted");
+    assert.deepEqual(reasons, []);
+    assert.deepEqual(await cdp.evaluate("window.sent"), { code: "48291375", fn: testProfile.firstName });
+  });
+
+  await check("verifies an emailed code with the site's declared button, the code's box and button then gone, and goes on to create (Azure AD B2C: MSC, Costco)", async () => {
+    // Azure AD B2C's email verification: "Send verification code", then the code box and "Verify
+    // code", both hidden once the code is verified ("E-mail address verified. You can now continue.").
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form id="f" action="javascript:void(0)">
+      <label for="email">Email Address</label><input id="email" type="email" required>
+      <button type="button" id="send">Send verification code</button>
+      <div id="ver" hidden><label for="vc">Verification code</label><input id="vc" autocomplete="one-time-code"><button type="button" id="verify">Verify code</button></div>
+      <p id="ok" hidden>E-mail address verified. You can now continue.</p>
+      <label for="np">New Password</label><input id="np" type="password" autocomplete="new-password" required>
+      <label for="cp">Confirm New Password</label><input id="cp" type="password" autocomplete="new-password" required>
+      <button type="button" id="create">Create</button></form>
+      <script>
+        send.onclick = () => { ver.hidden = false; send.hidden = true; };
+        verify.onclick = () => { if (vc.value === "604918") { window.verified = true; ver.hidden = true; ok.hidden = false; } };
+        create.onclick = () => { window.created = window.verified === true; document.body.innerHTML = "<h1>Welcome</h1>"; };
+      </script>`));
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, confirm: /^verify code$/i, read: async () => ({ found: "604918" }) };
+    const run = { ...ctx, profile: signupProfile, allowSubmit: true, email, handOff: async (reason: string) => { reasons.push(reason); throw new Error("handed off"); } };
+    assert.equal(await fillSteps(run, { next: /^send verification code$/i, submit: /^create$/i, signUp: true, maxSteps: 3 }), "submitted");
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.created"), true);
   });
 
   await check("tells a web component's host of a dropdown picked and a box typed in its shadow root, as a person's input does (American Airlines)", async () => {

@@ -130,6 +130,13 @@ sends a typed code in where nothing else clicks it; `linkPattern` picks a link t
 wording ("verify", "confirm", "activate") misses. Leave the declaration off when the sender isn't
 known: the step then goes to the user as before.
 
+A code step of its own (not a code box among a create form's other boxes, which goes in with
+them) that still shows a moment after the code is typed is sent with its form's button ("Verify",
+"Submit", "Continue"), else with Enter in the box. The code counts as taken only once the step has
+gone: its box gone or locked, and no code box left on screen. A box holding the typed code is no
+sign of that. A step that stays goes to the user, and a sign-up whose code step still shows after
+its create button is never counted as sent unless the page says the account is made.
+
 ## How many codes a platform sends
 
 A platform can stop emailing an address codes after a few: Shopify sends one address about five

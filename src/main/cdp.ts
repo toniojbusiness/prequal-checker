@@ -454,6 +454,18 @@ export class Cdp {
   }
 
   /**
+   * Presses Enter on whatever has focus as a keyboard sends it, its carriage return included, so
+   * a box in a form sends the form, as a person's Enter does (press("Enter") sends the key alone,
+   * which no form takes for a submit).
+   */
+  async pressEnter(): Promise<void> {
+    this.signal.throwIfAborted();
+    const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: KEY_CODES.Enter };
+    await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", ...key, text: "\r", unmodifiedText: "\r" });
+    await this.contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+  }
+
+  /**
    * Presses Enter to choose a highlighted option, with the page's form submission blocked
    * meanwhile: in a field that doesn't handle Enter itself, it would submit the form.
    */
