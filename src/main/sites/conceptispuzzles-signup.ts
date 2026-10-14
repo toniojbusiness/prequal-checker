@@ -5,13 +5,15 @@ import type { SignupAdapter } from "../adapters/types";
 const globalQuestion = (id: string) => GLOBAL_QUESTIONS.find((q) => q.id === id)!;
 
 /**
- * The form's labels sit in table cells and its boxes are named by XML paths ("...member/genealogy/
- * @username", "...text[@name="country"]"), so they are known by those names; its terms box's
- * label isn't tied to it, so it is known by its name, "terms".
+ * The form's labels sit in table cells, so its boxes are known by their names: XML paths
+ * ("...member/genealogy/@username", "...text[@name="country"]") and "retype" with a number; its
+ * terms box's label isn't tied to it, so it is known by its name, "terms".
  */
 const QUESTIONS: SiteQuestion[] = [
   { ...globalQuestion("username"), ask: [/%40username\b/] },
   { ...globalQuestion("country"), ask: [/%22country%22/] },
+  // "Retype", the password again, named "retype" and a number.
+  { ...globalQuestion("accountPassword"), ask: [/^retype\d*\b/] },
   { id: "termsAgreement", ask: [/^terms\b/], controls: ["checkbox"], answer: () => check() },
 ];
 
