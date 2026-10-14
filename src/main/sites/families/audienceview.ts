@@ -1,6 +1,4 @@
 import { check, type SiteQuestion } from "../../adapters/questions";
-import { withPasswordRule } from "../../adapters/kit/password";
-import type { PasswordRule } from "../../adapters/passwords";
 import { waitForBox } from "../../adapters/kit/signupSteps";
 import { fillSteps } from "../../adapters/stepFiller";
 import type { SignupAdapter } from "../../adapters/types";
@@ -19,17 +17,9 @@ const QUESTIONS: SiteQuestion[] = [
  * email, a street address, city, state, country and ZIP, and the password twice (9 or more
  * characters), with contact preference boxes. Its `doWork::WScustomer::insert` button ("Continue",
  * or "Proceed to Checkout" or "Continue to Checkout" at some venues) saves the account, with an
- * empty cart, so nothing is bought. A venue whose rules turn a password down with no reason given
- * declares them (`password`).
+ * empty cart, so nothing is bought.
  */
-export function audienceviewSignup(
-  id: string,
-  name: string,
-  host: string,
-  domain: string,
-  submit = /^continue$/i,
-  password?: { rule: PasswordRule; takes: string },
-): SignupAdapter {
+export function audienceviewSignup(id: string, name: string, host: string, domain: string, submit = /^continue$/i): SignupAdapter {
   return {
     kind: "signup",
     id,
@@ -38,10 +28,9 @@ export function audienceviewSignup(
     allowedDomains: [domain],
     category: "entertainment",
     async fill(ctx) {
-      const run = password ? withPasswordRule(ctx, password.rule, password.takes) : ctx;
-      await waitForBox(run, /e-?mail/i);
+      await waitForBox(ctx, /e-?mail/i);
       // One page, so there is never a button to advance with.
-      return fillSteps(run, { next: /(?!)/, submit, signUp: true, maxSteps: 2, questions: QUESTIONS });
+      return fillSteps(ctx, { next: /(?!)/, submit, signUp: true, maxSteps: 2, questions: QUESTIONS });
     },
   };
 }
