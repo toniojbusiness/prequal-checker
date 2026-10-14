@@ -25,23 +25,21 @@ const docs = legal(`(l) => l.renderAll()`) as Doc[];
 const terms = docs.find((d) => d.name === "terms-of-service")!;
 const privacy = docs.find((d) => d.name === "privacy-policy")!;
 
-test("both documents are version 2026-10, the version the sign-up records, and drafts marked as such", () => {
+test("both documents are version 2026-10, the version the sign-up records, final and effective 2026-10-14", () => {
   assert.deepEqual(docs.map((d) => d.name), ["terms-of-service", "privacy-policy"]);
   for (const doc of docs) {
     assert.equal(doc.meta.version, "2026-10");
-    assert.equal(doc.meta.status, "draft");
-    assert.match(doc.html, /Draft for review/);
-    assert.match(doc.html, /<title>[^<]+\(draft\) - OneProfile<\/title>/);
-    assert.match(doc.html, /Version 2026-10\. Effective <mark class="placeholder">\[EFFECTIVE DATE\]<\/mark>/);
+    assert.equal(doc.meta.status, "final");
+    assert.equal(doc.meta.effective, "2026-10-14");
+    assert.doesNotMatch(doc.html, /Draft for review|\(draft\)/);
+    assert.match(doc.html, /Version 2026-10\. Effective 2026-10-14/);
   }
 });
 
-test("the placeholders left are the owner's facts, each highlighted", () => {
-  assert.deepEqual(new Set(terms.placeholders), new Set(["LEGAL ENTITY NAME", "ENTITY TYPE AND STATE OF FORMATION", "CONTACT EMAIL", "MAILING ADDRESS", "GOVERNING LAW STATE", "VENUE COUNTY", "REFUND POLICY CHOICE", "EFFECTIVE DATE"]));
-  assert.deepEqual(new Set(privacy.placeholders), new Set(["LEGAL ENTITY NAME", "CONTACT EMAIL", "MAILING ADDRESS", "EFFECTIVE DATE"]));
+test("no placeholder is left", () => {
   for (const doc of docs) {
-    const text = doc.html.replace(/<mark class="placeholder">\[[^\]]*\]<\/mark>/g, "");
-    assert.doesNotMatch(text, /\[[A-Z][A-Z ]+[\]:]/, `${doc.name} has a placeholder left unhighlighted`);
+    assert.deepEqual(doc.placeholders, [], doc.name);
+    assert.doesNotMatch(doc.html, /\[[A-Z][A-Z ]+[\]:]/, `${doc.name} has a placeholder left`);
   }
 });
 
@@ -88,9 +86,11 @@ test("they go up as each version's copy first, then the names the app links to, 
 });
 
 test("prod takes only final documents, and a final document can't hold a placeholder", () => {
-  assert.equal(legal(`(l) => { l.checkPublishable("dev", l.renderAll()); l.checkPublishable("staging", l.renderAll()); return true; }`), true);
-  assert.throws(() => legal(`(l) => l.checkPublishable("prod", l.renderAll())`), /prod takes final documents only/);
   const final = (body: string) => `---\\ntitle: Terms of Service\\nversion: 2026-10\\neffective: 2026-11-01\\nstatus: final\\n---\\n${body}\\n`;
+  const draft = `[l.render("terms-of-service", "${final("Write to [CONTACT EMAIL].").replace("status: final", "status: draft")}")]`;
+  assert.equal(legal(`(l) => { for (const env of ["dev", "staging", "prod"]) l.checkPublishable(env, l.renderAll()); return true; }`), true);
+  assert.equal(legal(`(l) => { l.checkPublishable("dev", ${draft}); l.checkPublishable("staging", ${draft}); return true; }`), true);
+  assert.throws(() => legal(`(l) => l.checkPublishable("prod", ${draft})`), /prod takes final documents only/);
   assert.equal(legal(`(l) => l.render("terms-of-service", "${final("Write to us at help@example.com.")}").placeholders.length`), 0);
   assert.throws(() => legal(`(l) => l.render("terms-of-service", "${final("Write to [CONTACT EMAIL].")}")`), /final but still has placeholders: CONTACT EMAIL/);
 });
