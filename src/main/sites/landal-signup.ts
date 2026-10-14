@@ -4,11 +4,12 @@ import type { SignupAdapter } from "../adapters/types";
 
 /**
  * Landal GreenParks (holiday parks in the Netherlands, Belgium, Germany, Austria, the UK and
- * more), on its own site's web components: /my-account/register asks the email and a password,
- * the gender (Man, Woman or No choice), first name, an optional name prefix (left empty), last
- * name and the password again, with an opt-in box (left unticked) and the conditions box,
- * ticked; the form's create button creates the account. Roompot's site shows the same form for
- * the same account, so only Landal is a site.
+ * more), on its own site's web components: /my-account/register asks the email first ("Next"),
+ * then the password, the gender (Man, Woman or No choice), first name, an optional name prefix
+ * (left empty), last name and the password again, with an opt-in box (left unticked) and the
+ * conditions box, ticked; the form's create button creates the account. The footer's newsletter
+ * box is outside the form and never filled. Its cookie banner is answered "Reject all cookies".
+ * Roompot's site shows the same form for the same account, so only Landal is a site.
  */
 export default {
   kind: "signup",
@@ -18,10 +19,10 @@ export default {
   allowedDomains: ["landal.com"],
   category: "travel",
   async fill(ctx) {
-    // Its cookie banner's buttons can be gone again by the time they are clicked.
-    await declineCookies(ctx.cdp).catch(() => undefined);
-    await ctx.cdp.waitFor('input[slot="new-password"]', 30_000);
-    // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^(create (an |my )?account|register|sign up)$/i, signUp: true, maxSteps: 2 });
+    // The register component, which holds its boxes as slotted children.
+    const form = '*:has(> input[slot="username"])';
+    await declineCookies(ctx.cdp, { reject: /^reject all cookies$/i });
+    await ctx.cdp.waitFor('input[slot="username"]', 30_000);
+    return fillSteps(ctx, { next: /^next$/i, submit: /^(create (an |my )?account|register|sign up)$/i, signUp: true, form, maxSteps: 4 });
   },
 } satisfies SignupAdapter;
