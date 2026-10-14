@@ -63,7 +63,7 @@ export class Api extends Construct {
     topic.addSubscription(new EmailSubscription(config.alarmEmail));
     const alarm = new Alarm(this, "ServerErrorAlarm", {
       alarmName: `${prefix}-api-5xx`,
-      alarmDescription: "The API answered 5 or more server errors in 5 minutes (CI test)",
+      alarmDescription: "The API answered 5 or more server errors in 5 minutes",
       metric: this.httpApi.metricServerError({ period: Duration.minutes(5), statistic: "Sum" }),
       threshold: 5,
       evaluationPeriods: 1,
