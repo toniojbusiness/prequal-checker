@@ -394,6 +394,20 @@ test("signed in, the account is shown at once, and whether the terms are accepte
   assert.equal(fake.apiCalls.length, asked);
 });
 
+test("a request refused for the terms (403 terms_required) asks for them again, and the sidebar is told what the backend says", async () => {
+  const { auth } = service();
+  await signedUp(auth);
+  assert.equal(auth.current().terms, "accepted");
+  // Newer terms came out since: the backend says this account accepted another version.
+  const user = fake.users.get("sam@example.com");
+  if (user) user.termsAccepted = "2026-01";
+  const asked = fake.apiCalls.length;
+  const told = nextChange(auth);
+  auth.termsRefused();
+  assert.equal((await told).terms, "required");
+  assert.deepEqual(fake.apiCalls.slice(asked), ["GET /me"]);
+});
+
 test("with the backend out of reach the terms aren't known, and are asked again the next time", async () => {
   const { auth } = service();
   await signedUp(auth);

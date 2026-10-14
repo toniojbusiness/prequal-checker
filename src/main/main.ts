@@ -11,6 +11,7 @@ import { type AuthView, type BackendStatus, type DevicesView, type PlanView, typ
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, sitePlatform } from "./adapters";
 import { registerAccountIpc } from "./account";
+import { REMOVED_NOTICE } from "./api/authService";
 import { Backend } from "./api/backend";
 import { builtBackend } from "./api/config";
 import { followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
@@ -1540,7 +1541,7 @@ function fromSidebar(event: IpcMainInvokeEvent | IpcMainEvent): void {
 function registerIpc(): void {
   registerProfileIpc();
   registerGmailIpc(fromSidebar, (status) => sidebar.webContents.send("gmail:status", status));
-  registerAccountIpc(fromSidebar, (view) => toSidebar("auth:status", view), () => backend().auth, () => backend().subscription, () => backend().device, (view) => toSidebar("devices:status", view));
+  registerAccountIpc(fromSidebar, (view) => toSidebar("auth:status", view), () => backend().auth, () => backend().subscription, () => backend().device, (view) => toSidebar("devices:status", view), (view) => toSidebar("plan:status", view), () => backend().upgrade);
   ipcMain.handle("profile:get", async (event) => {
     fromSidebar(event);
     const profile = await loadProfile();
@@ -2180,18 +2181,34 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-terms");
   show({ email: "sam@example.com", terms: "accepted" });
   await both("account-signed-in");
-  // The plan's line in each state, as GET /me would say it.
-  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", allowed: true, reason: "trial", trialEndsAt: Date.now() + 23.5 * 3_600_000, periodEnd: null, ...view } satisfies PlanView);
+  // The account's status in each state, as GET /me would say it: the trial counted down, a paid
+  // plan, a payment that failed (in its grace, then paused), cancelled, each way of having ended,
+  // and turned off. The buttons say "Subscriptions open soon" until Stripe's checkout is in.
+  const hour = 3_600_000;
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", allowed: true, reason: "trial", trialEndsAt: Date.now() + 23.5 * hour, trialEnd: new Date(Date.now() + 23.5 * hour).toISOString(), periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view } satisfies PlanView);
+  const paid = { trialEndsAt: null, trialEnd: null } as const;
   plan({});
-  await both("account-plan-trial");
-  plan({ state: "ACTIVE", plan: "starter", reason: "subscription_active", trialEndsAt: null });
-  await both("account-plan-active");
-  plan({ state: "PAST_DUE", allowed: false, reason: "payment_past_due", trialEndsAt: null });
-  await both("account-plan-past-due");
-  plan({ state: "CANCELLED", reason: "cancelled_until_period_end", trialEndsAt: null, periodEnd: "2026-11-13T00:00:00Z" });
-  await both("account-plan-cancelled");
-  plan({ state: "EXPIRED", plan: null, allowed: false, reason: "trial_used_on_this_computer", trialEndsAt: null });
-  await both("account-plan-trial-used");
+  await both("account-status-trial");
+  plan({ trialEndsAt: Date.now() + 0.4 * hour });
+  await both("account-status-trial-last-hour");
+  plan({ ...paid, state: "ACTIVE", plan: "starter", reason: "subscription_active", periodEnd: new Date(Date.now() + 20 * 24 * hour).toISOString() });
+  await both("account-status-active");
+  plan({ ...paid, state: "PAST_DUE", reason: "past_due_grace", periodEnd: new Date(Date.now() - hour).toISOString(), graceEndsAt: new Date(Date.now() + 52 * hour).toISOString() });
+  await both("account-status-past-due");
+  plan({ ...paid, state: "PAST_DUE", allowed: false, reason: "payment_past_due", graceEndsAt: new Date(Date.now() - hour).toISOString() });
+  await both("account-status-paused");
+  plan({ ...paid, state: "CANCELLED", reason: "cancelled_until_period_end", periodEnd: new Date(Date.now() + 12 * 24 * hour).toISOString(), cancelAtPeriodEnd: true });
+  await both("account-status-cancelled");
+  plan({ state: "EXPIRED", allowed: false, reason: "trial_ended", trialEndsAt: 0, trialEnd: new Date(Date.now() - 5 * hour).toISOString() });
+  await both("account-status-trial-ended");
+  plan({ ...paid, state: "EXPIRED", allowed: false, reason: "subscription_ended", periodEnd: new Date(Date.now() - 3 * 24 * hour).toISOString() });
+  await both("account-status-subscription-ended");
+  plan({ ...paid, state: "EXPIRED", plan: null, allowed: false, reason: "trial_used_on_this_computer" });
+  await both("account-status-trial-used");
+  plan({ ...paid, state: "EXPIRED", plan: null, allowed: false, reason: "computer_unidentified" });
+  await both("account-status-unidentified");
+  plan({ ...paid, state: "DISABLED", plan: null, allowed: false, reason: "account_disabled" });
+  await both("account-status-disabled");
   // This computer among the account's, as the main process would push it: its code, the plan's
   // computers all in use, removing one, and in use, with the list opened.
   plan({});
@@ -2203,6 +2220,13 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-device-code");
   devices({ state: "limit", devices: [mac, pc] });
   await both("account-device-limit");
+  plan({ ...paid, state: "ACTIVE", plan: "starter", reason: "subscription_active", periodEnd: new Date(Date.now() + 20 * 24 * hour).toISOString() });
+  devices({ state: "limit", devices: [mac], limits: { maxDevices: 1, used: 1, swapsPer30Days: 2, swapsLeft: 0, nextSwapAt: new Date(Date.now() + 9 * 24 * hour).toISOString() } });
+  await both("account-device-limit-starter");
+  plan({});
+  devices({ state: "review" });
+  await both("account-device-review");
+  devices({ state: "limit", devices: [mac, pc] });
   await js(`[...document.querySelectorAll("#account-card .device .link")][0].click()`);
   await both("account-device-confirm");
   devices({ state: "active", devices: [{ ...mac, current: true }, pc], notice: "This computer is added to your account." });
@@ -2214,6 +2238,9 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-claim");
   ui.send("profiles:claim", { profile: "Sam Jr", included: false, used: 1, max: 1 } satisfies ProfileClaimView);
   await both("account-claim-refused");
+  // This computer removed from the account, from another: signed out here, saying why.
+  show({ notice: REMOVED_NOTICE, lastEmail: "sam@example.com" });
+  await both("account-device-removed");
   show({});
 }
 

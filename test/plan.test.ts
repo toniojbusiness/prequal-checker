@@ -1,9 +1,10 @@
 // The account's plan in the app: this computer's machine key, which the backend tells one
-// computer's trial from another's by, and the Account card's line about the plan.
+// computer's trial from another's by, and what the Account card says of the plan's state.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { machineIdOf, machineKeyOf, machineKeyReader, type MachineIdSources } from "../src/main/api/machineKey";
-import { planLine } from "../src/shared/plan";
+import { countdown, PLAN_PRICES, planStatus } from "../src/shared/plan";
 import type { PlanView } from "../src/shared/types";
 
 const MAC_ID = "564D8B3C-1A2B-4C3D-9E8F-0123456789AB";
@@ -73,28 +74,94 @@ test("the machine key is read once a process, and again after a read that found 
 });
 
 const NOW = Date.parse("2026-10-14T12:00:00Z");
-const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pro", allowed: true, reason: "trial", trialEndsAt: null, periodEnd: null, ...view });
-const line = (view: Partial<PlanView>, now = NOW) => planLine(plan(view), now);
+const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pro", allowed: true, reason: "trial", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view });
+const status = (view: Partial<PlanView>, now = NOW) => planStatus(plan(view), now, { locale: "en-US", timeZone: "UTC" });
 
-test("the card's line: the plan and its state in a few words, the trial's time left in whole hours", () => {
-  assert.deepEqual(line({ trialEndsAt: NOW + 86_399_000 }), { text: "Pro trial - 23 h left", allowed: true });
-  assert.equal(line({ trialEndsAt: NOW + 3_600_000 })?.text, "Pro trial - 1 h left");
-  assert.equal(line({ trialEndsAt: NOW + 3_599_000 })?.text, "Pro trial - 60 min left");
-  assert.equal(line({ trialEndsAt: NOW + 30_000 })?.text, "Pro trial - 1 min left");
-  assert.equal(line({ trialEndsAt: NOW })?.text, "Pro trial - ending");
-  assert.equal(line({ trialEndsAt: null })?.text, "Pro trial");
-  assert.deepEqual(line({ state: "ACTIVE", plan: "starter", reason: "subscription_active" }), { text: "Starter - active", allowed: true });
-  assert.equal(line({ state: "PAST_DUE", reason: "past_due_grace" })?.text, "Pro - payment past due");
-  assert.deepEqual(line({ state: "PAST_DUE", allowed: false, reason: "payment_past_due" }), { text: "Pro - payment past due, paused", allowed: false });
-  assert.equal(line({ state: "CANCELLED", reason: "cancelled_until_period_end", periodEnd: "2026-11-13T00:00:00Z" })?.text, "Pro - cancelled, ends Nov 13");
-  assert.equal(line({ state: "CANCELLED", plan: null, periodEnd: null })?.text, "Cancelled");
-  assert.deepEqual(line({ state: "EXPIRED", allowed: false, reason: "trial_ended" }), { text: "Expired", allowed: false });
-  assert.equal(line({ state: "EXPIRED", plan: null, allowed: false, reason: "trial_used_on_this_computer" })?.text, "Expired - this computer already had a free trial");
-  assert.equal(line({ state: "EXPIRED", plan: null, allowed: false, reason: "computer_unidentified" })?.text, "Expired - this computer couldn't be identified");
-  assert.deepEqual(line({ state: "DISABLED", allowed: false, reason: "account_disabled" }), { text: "Disabled", allowed: false });
+test("a trial counts down to its end on this computer's clock, says when it ends, and offers Upgrade", () => {
+  const trial = status({ trialEndsAt: NOW + 86_399_000, trialEnd: "2026-10-15T11:59:59Z" });
+  assert.equal(trial?.kind, "trial");
+  assert.equal(trial?.tone, "info");
+  assert.equal(trial?.title, "Pro trial");
+  assert.equal(trial?.text, "All of Pro, free until Oct 15 at 11:59 AM. Upgrade to keep using it after that.");
+  assert.equal(trial?.until, NOW + 86_399_000);
+  assert.deepEqual(trial?.action, { kind: "upgrade", label: "Upgrade" });
+  assert.equal(trial?.line, false);
+  assert.equal(status({})?.text, "All of Pro, free for now. Upgrade to keep using it after that.", "no end given");
 });
 
-test("no line before the backend says, or while the terms are to be accepted", () => {
-  assert.equal(line({ state: "unknown", plan: null, reason: null }), null);
-  assert.equal(line({ state: "EXPIRED", plan: null, allowed: false, reason: "terms_required" }), null);
+test("the countdown: days and hours, hours and minutes, minutes and seconds, then ending", () => {
+  assert.equal(countdown(NOW + 2 * 86_400_000 + 5 * 3_600_000, NOW), "2 days 5 h left");
+  assert.equal(countdown(NOW + 86_400_000, NOW), "1 day left");
+  assert.equal(countdown(NOW + 86_399_000, NOW), "23 h 59 min left");
+  assert.equal(countdown(NOW + 3_600_000, NOW), "1 h 0 min left");
+  assert.equal(countdown(NOW + 3_599_000, NOW), "59 min 59 s left");
+  assert.equal(countdown(NOW + 65_000, NOW), "1 min 05 s left");
+  assert.equal(countdown(NOW + 400, NOW), "1 s left");
+  assert.equal(countdown(NOW, NOW), "Ending now");
+  assert.equal(countdown(NOW - 5000, NOW), "Ending now");
+});
+
+test("a paid plan is a line: its renewal", () => {
+  assert.deepEqual(status({ state: "ACTIVE", plan: "starter", reason: "subscription_active", periodEnd: "2026-11-13T00:00:00Z" }), { kind: "active", tone: "ok", pill: "Signed in", title: "Starter plan", text: "renews Nov 13", until: null, action: null, line: true });
+  assert.equal(status({ state: "ACTIVE", reason: "subscription_active" })?.text, "active");
+});
+
+test("a payment that failed: its grace counted down with Fix payment, then paused", () => {
+  const due = status({ state: "PAST_DUE", reason: "past_due_grace", graceEndsAt: "2026-10-16T18:30:00Z" });
+  assert.equal(due?.kind, "past-due");
+  assert.equal(due?.tone, "warn");
+  assert.equal(due?.pill, "Payment issue");
+  assert.equal(due?.title, "Payment didn't go through");
+  assert.equal(due?.text, "We couldn't take this month's payment for Pro. OneProfile keeps working until Oct 16 at 6:30 PM while you update your payment method.");
+  assert.equal(due?.until, Date.parse("2026-10-16T18:30:00Z"));
+  assert.deepEqual(due?.action, { kind: "fix-payment", label: "Fix payment" });
+  const paused = status({ state: "PAST_DUE", allowed: false, reason: "payment_past_due" });
+  assert.equal(paused?.kind, "paused");
+  assert.equal(paused?.tone, "danger");
+  assert.equal(paused?.title, "Pro is paused");
+  assert.match(paused?.text ?? "", /more than 3 days late/);
+  assert.deepEqual(paused?.action, { kind: "fix-payment", label: "Fix payment" });
+});
+
+test("cancelled: on until its period's end, with Resubscribe; then ended, with Subscribe", () => {
+  const cancelled = status({ state: "CANCELLED", plan: "starter", reason: "cancelled_until_period_end", periodEnd: "2026-11-13T00:00:00Z", cancelAtPeriodEnd: true });
+  assert.equal(cancelled?.kind, "cancelled");
+  assert.equal(cancelled?.text, "Starter stays on until Nov 13, and you won't be charged again. Resubscribe to keep it after that.");
+  assert.deepEqual(cancelled?.action, { kind: "resubscribe", label: "Resubscribe" });
+  const ended = status({ state: "EXPIRED", allowed: false, reason: "subscription_ended", periodEnd: "2026-10-01T00:00:00Z" });
+  assert.equal(ended?.kind, "subscription-ended");
+  assert.equal(ended?.title, "Your subscription has ended");
+  assert.match(ended?.text ?? "", /^Pro ended on Oct 1\. Subscribe again/);
+  assert.deepEqual(ended?.action, { kind: "subscribe", label: "Subscribe" });
+});
+
+test("expired: each way of having no plan says why, what subscribing costs, and offers Subscribe", () => {
+  const ended = status({ state: "EXPIRED", allowed: false, reason: "trial_ended", trialEnd: "2026-10-14T07:00:00Z" });
+  assert.equal(ended?.title, "Your free trial has ended");
+  assert.equal(ended?.text, "It ended on Oct 14 at 7:00 AM. Subscribe to keep using OneProfile: Starter is $39.99 a month for 1 computer and 1 person, Pro $59.95 a month for 2 of each.");
+  assert.equal(ended?.pill, "Expired");
+  assert.deepEqual(ended?.action, { kind: "subscribe", label: "Subscribe" });
+  assert.equal(status({ state: "EXPIRED", plan: null, allowed: false, reason: "trial_used_on_this_computer" })?.title, "No free trial on this computer");
+  assert.equal(status({ state: "EXPIRED", plan: null, allowed: false, reason: "computer_unidentified" })?.title, "Your free trial couldn't start");
+  assert.equal(status({ state: "EXPIRED", plan: null, allowed: false, reason: "no_trial_or_subscription" })?.title, "No plan yet");
+  assert.equal(status({ state: "EXPIRED", plan: null, allowed: false, reason: "a_new_reason" })?.title, "No plan yet", "a reason the app doesn't know: the state alone");
+});
+
+test("turned off: what it means and where to ask, with no button", () => {
+  const off = status({ state: "DISABLED", plan: null, allowed: false, reason: "account_disabled" });
+  assert.equal(off?.kind, "disabled");
+  assert.equal(off?.tone, "danger");
+  assert.equal(off?.text, "OneProfile can't be used with it. If you think that's a mistake, message us on Reddit: u/tonioreign.");
+  assert.equal(off?.action, null);
+});
+
+test("nothing before the backend says, or while the terms are to be accepted", () => {
+  assert.equal(status({ state: "unknown", plan: null, reason: null }), null);
+  assert.equal(status({ state: "EXPIRED", plan: null, allowed: false, reason: "terms_required" }), null);
+});
+
+test("the prices said are the terms of service's, and the contact is theirs", () => {
+  const terms = readFileSync(`${__dirname}/../legal/terms-of-service.md`, "utf8");
+  assert.ok(terms.includes(`| Price | ${PLAN_PRICES.starter} a month | ${PLAN_PRICES.pro} a month |`));
+  assert.ok(terms.includes("u/tonioreign"));
 });

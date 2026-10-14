@@ -185,6 +185,8 @@ export class DeviceService {
   private async refused(err: unknown): Promise<DevicesView> {
     if (err instanceof ApiError && err.kind === "http") {
       if (err.code === "device_limit_reached") return this.listed({ state: "limit" });
+      // Unusual use set the account aside: this computer is verified again with an emailed code (Send a code).
+      if (err.code === "review_required") return { ...UNKNOWN_DEVICES, state: "review" };
       if (err.code === "terms_required" || err.code === "account_disabled" || err.code === "account_expired" || err.code === "email_unverified") return { ...UNKNOWN_DEVICES, state: "unavailable" };
       // Its sign-in is over: the Backend signs it out here.
       if (err.code === "device_removed") return UNKNOWN_DEVICES;

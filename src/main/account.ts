@@ -1,8 +1,11 @@
 import { ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import type { AuthView, DevicesView, PlanView } from "../shared/types";
+import type { AuthView, DevicesView, PlanView, UpgradeAction, UpgradeView } from "../shared/types";
 import type { AuthService } from "./api/authService";
 import type { DeviceService } from "./api/deviceService";
 import { type SubscriptionService, UNKNOWN_PLAN } from "./api/subscriptionService";
+import type { UpgradeService } from "./api/upgradeService";
+
+const UPGRADE_ACTIONS: readonly UpgradeAction[] = ["subscribe", "upgrade", "resubscribe", "fix-payment"];
 
 /** A value the renderer sent, as the text it should be: anything else is empty. */
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -15,6 +18,8 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
  * when the card shows a signed-in account: "unknown" offline, as nothing waits on it. And this
  * computer as one of the account's devices, registered when the card shows a signed-in account
  * with its terms accepted: the emailed code for a new one, the account's computers, removing one.
+ * The plan as the backend says it after a refused request is pushed too. And the Upgrade, Subscribe
+ * and Fix payment buttons, which all lead to UpgradeService.
  */
 export function registerAccountIpc(
   fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void,
@@ -23,6 +28,8 @@ export function registerAccountIpc(
   subscription: () => SubscriptionService,
   devices: () => DeviceService,
   sendDevices: (view: DevicesView) => void,
+  sendPlan: (view: PlanView) => void,
+  upgrade: () => UpgradeService,
 ): void {
   let watching = false;
   const handle = (channel: string, work: (...args: unknown[]) => Promise<AuthView> | AuthView) =>
@@ -46,8 +53,13 @@ export function registerAccountIpc(
   handle("auth:accept-terms", () => auth().acceptTerms());
   handle("auth:sign-out", () => auth().signOut());
   handle("auth:cancel", () => auth().cancel());
+  let watchingPlan = false;
   ipcMain.handle("plan:get", (event): Promise<PlanView> => {
     fromSidebar(event);
+    if (!watchingPlan) {
+      watchingPlan = true;
+      subscription().onChange(sendPlan);
+    }
     return subscription()
       .current({ timeoutMs: 5000, retries: 1 })
       .catch(() => UNKNOWN_PLAN);
@@ -66,6 +78,14 @@ export function registerAccountIpc(
   device("devices:verify", (code) => devices().verify(text(code)));
   device("devices:resend", () => devices().resend());
   device("devices:remove", (installationId) => devices().removeComputer(text(installationId)));
+  ipcMain.handle("upgrade:get", (event): UpgradeView => {
+    fromSidebar(event);
+    return upgrade().view();
+  });
+  ipcMain.handle("upgrade:start", (event, action: unknown): Promise<UpgradeView> => {
+    fromSidebar(event);
+    return UPGRADE_ACTIONS.includes(action as UpgradeAction) ? upgrade().start(action as UpgradeAction) : Promise.resolve(upgrade().view());
+  });
   ipcMain.on("auth:open", (event, document: unknown) => {
     fromSidebar(event);
     const url = document === "terms" || document === "privacy" ? auth().documentUrl(document) : null;

@@ -107,7 +107,9 @@ const api: Api = {
   downloadUpdate: () => updateActions.push("download"),
   // No backend, so no account: the Account card stays hidden.
   getAuth: async () => noAccount,
-  getPlan: async () => ({ state: "unknown", plan: null, allowed: false, reason: null, trialEndsAt: null, periodEnd: null }),
+  getPlan: async () => ({ state: "unknown", plan: null, allowed: false, reason: null, trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null }),
+  getUpgrade: async () => ({ open: false, message: "Subscriptions open soon" }),
+  startUpgrade: async () => ({ open: false, message: "Subscriptions open soon" }),
   signUp: noBackend,
   confirmSignUp: noBackend,
   resendCode: noBackend,

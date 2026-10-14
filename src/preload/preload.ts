@@ -75,6 +75,8 @@ const api: Api = {
   onPlan: (callback) => {
     ipcRenderer.on("plan:status", (_event, view: PlanView) => callback(view));
   },
+  getUpgrade: () => ipcRenderer.invoke("upgrade:get"),
+  startUpgrade: (action) => ipcRenderer.invoke("upgrade:start", action),
   signUp: (email, password, agreed) => ipcRenderer.invoke("auth:sign-up", email, password, agreed),
   confirmSignUp: (code) => ipcRenderer.invoke("auth:confirm", code),
   resendCode: () => ipcRenderer.invoke("auth:resend"),

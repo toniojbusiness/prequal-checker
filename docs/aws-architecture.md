@@ -308,7 +308,8 @@ renderer never calls the API and never sees a token.
 | `cognito.ts` | The user pool's API over `fetch` (no AWS credentials: the client's own calls), its errors typed by Cognito's exception name. |
 | `srp.ts` | SRP-6a as Cognito does it, for the password and for a remembered device; tested against vectors from AWS's own client (`test/srp-vectors.json`). |
 | `terms.ts` | The terms' version, from `config/terms.json`, which the backend is built with too, and the documents' links under the build's `downloadsUrl`. |
-| `subscriptionService.ts` | The account's state, plan and access from `GET /me`, for the Account card's line ("Pro trial - 23 h left"); `unknown` while no one is signed in or offline. |
+| `subscriptionService.ts` | The account's state, plan and access from `GET /me`, for the Account card's status screens ("The account's status screens" below); `unknown` while no one is signed in or offline. Asked again (`refresh`) after a request is refused for the account. |
+| `upgradeService.ts` | Where every Upgrade, Subscribe, Resubscribe and Fix payment button leads: Stripe Checkout or the Customer Portal (Phase 8). Until then it answers "Subscriptions open soon", which the buttons show in their place. |
 | `machineKey.ts` | This computer's machine key: an HMAC-SHA256 of the OS's machine id (IOPlatformUUID on macOS from `ioreg`, MachineGuid on Windows from the 64-bit registry, `/etc/machine-id` on Linux) with a key of the app's, read once a process. Sent as `X-Machine-Key` with every signed-in request; the id itself is never sent, kept or logged. |
 | `deviceService.ts` | This installation's id: a random UUID made once in `userData/installation.json`, written whole (`files.ts`) with its lock held, as the app, a spool runner and command-line runs share userData. Sent as `X-Installation-Id` with every signed-in request. And the account's devices: register, list, remove (Phase 5). |
 | `sessionService.ts` | The session lease: take, renew, give up (Phase 5). |
@@ -324,8 +325,9 @@ The renderer has one read-only call about the backend, `backendStatus()` (IPC `b
 the environment the app was built for and whether the API answers as it (`online` with its
 version, `offline`, `unconfigured`, or `mismatch` when it answers as another environment), never
 a URL or a token. The Account card shows it under a signed-in account. Its other calls are the
-account's (`src/main/account.ts`, below), and `getPlan()` (IPC `plan:get`), the account's state
-and plan from `SubscriptionService`, for the card's line.
+account's (`src/main/account.ts`, below), `getPlan()` (IPC `plan:get`, and `plan:status` pushed
+after a refusal), the account's state and plan from `SubscriptionService`, for the card's status,
+and `getUpgrade()` and `startUpgrade(action)` (IPC `upgrade:get`, `upgrade:start`), `UpgradeService`'s.
 
 ## Signing in (Phase 3)
 
@@ -606,8 +608,8 @@ App: `SubscriptionService` reads the new fields, and the Account card shows the 
 in one line under the account's email ("Pro trial - 23 h left", "Starter - active", "Pro - payment
 past due", "Pro - cancelled, ends Nov 13", "Expired", "Disabled"), asked of the backend when the
 card shows a signed-in account and again once its terms are accepted. Nothing is gated: the status
-screens come later (step 6 of the captain's list). Command-line, `--isolated` and spool runs don't
-call the backend, and are unchanged.
+screens came with step 6 ("The account's status screens", below). Command-line, `--isolated` and
+spool runs don't call the backend, and are unchanged.
 
 ### Phase 5: devices and the session
 
@@ -689,6 +691,42 @@ App (`src/main/api/`, `src/renderer/account.ts`):
 
 Cost: SES at $0.10 a 1,000 emails, a few a customer a month; four more functions within Lambda's
 free tier.
+
+### The account's status screens (step 6 of the captain's list)
+
+The Account card says what the backend answered, and nothing else: `GET /me`'s `account` and the
+refusals of other requests. The app never decides access and never unlocks anything from what it
+holds; the backend refuses a request whatever the card shows, and runs aren't gated in the app.
+What it says (`planStatus` in `src/shared/plan.ts`, rendered by `src/renderer/account.ts`), each
+screenshot in the Light and Dark themes by `--snapshot` (`account-status-*`, `account-device-*`):
+
+| Answer | The card |
+| --- | --- |
+| `TRIAL` | A panel: "Pro trial", the time left counted down each second from `remainingSeconds` (on this computer's clock, so a wrong clock doesn't change it), when it ends (`endsAt`), and Upgrade |
+| `ACTIVE` | A line: "Pro plan · renews Nov 13" (`currentPeriodEnd`) |
+| `PAST_DUE`, `past_due_grace` | "Payment didn't go through": what happened, the grace counted down to `graceEndsAt`, and Fix payment |
+| `PAST_DUE`, `payment_past_due` | "Pro is paused", and Fix payment |
+| `CANCELLED` | "Subscription cancelled": on until `currentPeriodEnd`, no more charges, and Resubscribe |
+| `EXPIRED` | Why, by `reason` (the trial ended and when, the subscription ended and when, this computer had its trial, this computer couldn't be identified, no plan yet), the plans' prices (the terms', `PLAN_PRICES`), and Subscribe |
+| `DISABLED` | "This account is turned off", and where to ask (the terms' contact) |
+| `device_limit_reached` | "Computer limit reached": the plan and its computers, the list to remove one from with the removals left in 30 days, and on Starter, Upgrade to Pro |
+| `review_required` | "Verify this computer again": unusual use, so this computer needs an emailed code (Email me a code) |
+| `terms_required`, `device_pending`, `device_removed` | The terms' form, the device code's form, and the signed-out notice, as before |
+
+The card's pill says the state too ("Trial", "Payment issue", "Paused", "Cancelled", "Expired",
+"Turned off"). The plan is asked of the backend at each start and sign-in, after a refused request
+(`Backend` sees every answer: `403 terms_required`, `account_disabled` or `account_expired` asks
+`GET /me` again and pushes it to the card, the terms are asked for again on the first; `403
+review_required`, `device_pending` or `device_unregistered` from a route other than the device
+routes registers this computer again, whose answer the card shows), when the trial, the grace or
+a cancelled period runs out, when the window comes back after 5 minutes, and every 15 minutes
+(at 100 users, about 300,000 `GET /me` a month: well within Lambda's free tier and under $1 of API
+Gateway and DynamoDB). Offline, the card keeps what the backend said last.
+
+Every Upgrade, Subscribe, Resubscribe and Fix payment button goes to `UpgradeService` in the main
+process, which step 8 fills with Stripe; until then it shows "Subscriptions open soon" in place of
+the button. Admin and tester markers, which the owner's admin step adds to `GET /me` in parallel,
+aren't shown yet.
 
 ### Phase 6: what the backend protects
 
