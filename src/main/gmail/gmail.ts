@@ -99,6 +99,12 @@ const accessTokens = new Map<string, { token: string; expires: number }>();
 let signIn: { cancel(): void } | null = null;
 let notify: (status: GmailStatus) => void = () => undefined;
 
+/** Signed out of OneProfile: a Gmail sign-in under way ends, and no profile's access token stays in memory. */
+export function forgetGmail(): void {
+  signIn?.cancel();
+  accessTokens.clear();
+}
+
 /** Whether a sign-in is waiting on Google: the profile in use can't change until it ends. */
 export function gmailSigningIn(): boolean {
   return !!signIn;

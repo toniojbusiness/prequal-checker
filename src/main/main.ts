@@ -8,10 +8,11 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type AuthView, type BackendStatus, type DevicesView, type PlanView, type ProfileClaimView, type SitesView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AuthView, type BackendStatus, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type SitesView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerSessionIpc } from "./account";
+import { LOCKED, UNREACHABLE } from "./api/accessGate";
 import { REMOVED_NOTICE } from "./api/authService";
 import { Backend } from "./api/backend";
 import { builtBackend } from "./api/config";
@@ -30,7 +31,7 @@ import { withSitePassword } from "./adapters/passwords";
 import { HOLDS_VALUE, redactor, siteSays } from "./adapters/redact";
 import { scanPage, waitForSettledPage, type FillOutcome } from "./adapters/stepFiller";
 import { clickButtonIfShown } from "./adapters/kit/popups";
-import { copyGmailClient, countMessagesFrom, gmailReader, newestUnsubscribeLink, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
+import { copyGmailClient, countMessagesFrom, forgetGmail, gmailReader, newestUnsubscribeLink, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
 import { hiddenLane, type Lane } from "./lanes";
 import { isDone, isSkipped, lastRecordsIn, SiteLedger } from "./ledger";
 import { fixtureSites } from "./fixtureSites";
@@ -41,7 +42,7 @@ import { pageAddress, watchReplies } from "./siteReplies";
 import { firstPartyOnlyRefusal, readBlockedHosts, registrableDomain, RequestFilter } from "./requestFilter";
 import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 import { endRunFolder, makeRunFolder, sweepRunFolders } from "./isolated";
-import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesView, profileStore, renameProfile, switchProfile, VAULT_UNAVAILABLE, withProfile, type Vault } from "./profiles";
+import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesAccount, profilesView, profileStore, renameProfile, switchProfile, useAccount, VAULT_UNAVAILABLE, withProfile, type Vault } from "./profiles";
 import { KEEP, pruneUserData, sizeOfAsync } from "./retention";
 import { announceRunner, liveRunner, runnerView } from "./runnerPresence";
 import { siteFrom } from "./siteBundles";
@@ -230,6 +231,13 @@ const fixture = (() => {
   if (!(Number.isInteger(count) && count > 0)) throw new Error(`--fixture-sites takes a number of sites, not "${value}"`);
   return fixtureSites(count);
 })();
+
+/** --snapshot's own gate, as it shows each screen: open on a made-up account of its temp userData, which no backend knows. */
+let snapshotGate: GateView | null = process.argv.includes("--snapshot") ? { state: "open", offline: false, problem: null } : null;
+/** The account the app is open for, its profiles in use; null while it is shut and the window shows the sign-in screen alone. */
+let openFor: string | null = null;
+/** The gate the sidebar was last told. */
+let gateTold = "";
 
 /** What went wrong this session, for the sidebar's Activity: a save that failed, a record that couldn't be read. */
 const warnings: string[] = [];
@@ -477,11 +485,11 @@ function createWindow(): void {
   powerMonitor.on("resume", () => backendApi?.session.renewNow());
 }
 
-/** The site panel, in the browser storage of the profile in use: cookies and sign-ins are its own. */
+/** The site panel, in the browser storage of the profile in use: cookies and sign-ins are its own. Signed out, an empty one kept in memory. */
 function createSiteView(): void {
   site = new WebContentsView({
     webPreferences: {
-      partition: profilePartition(),
+      partition: profilesAccount() ? profilePartition() : "signed-out",
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -526,11 +534,16 @@ function layout(): void {
   site.setBounds({ x: SIDEBAR_WIDTH, y: panelTop, width: width - SIDEBAR_WIDTH, height: Math.max(0, height - panelTop) });
 }
 
+/** What the sign-in screen and the steps after it are told while the app is shut (appOpen): never an account's data. */
+const SHUT_CHANNELS = new Set(["gate:status", "auth:status", "plan:status", "session:status", "devices:status", "update:changed"]);
+
 /**
  * Tells the sidebar, while it is there: a run still settling as the app quits (SIGTERM, see
- * before-quit) outlives its window, whose contents are destroyed by then.
+ * before-quit) outlives its window, whose contents are destroyed by then. While the app is shut
+ * (signed out), only what the sign-in screen shows goes.
  */
 function toSidebar(channel: string, ...args: unknown[]): void {
+  if (!SHUT_CHANNELS.has(channel) && !appOpen()) return;
   if (sidebar && !sidebar.isDestroyed() && !sidebar.webContents.isDestroyed()) sidebar.webContents.send(channel, ...args);
 }
 
@@ -1670,11 +1683,11 @@ async function removeProfile(id: string): Promise<ProfilesView & { notice?: stri
 
 function registerProfileIpc(): void {
   ipcMain.handle("profiles:get", (event): ProfilesView => {
-    fromSidebar(event);
+    fromApp(event);
     return profilesView();
   });
   ipcMain.handle("profiles:switch", (event, id: unknown): ProfilesView => {
-    fromSidebar(event);
+    fromApp(event);
     if (typeof id !== "string") throw new Error("Bad profile request");
     if (id !== profileId()) {
       canChangeProfile();
@@ -1684,7 +1697,7 @@ function registerProfileIpc(): void {
     return profilesView();
   });
   ipcMain.handle("profiles:add", (event, name: unknown, copy: unknown): ProfilesView => {
-    fromSidebar(event);
+    fromApp(event);
     if (typeof name !== "string" || typeof copy !== "boolean") throw new Error("Bad profile request");
     canChangeProfile();
     // Each profile connects its own Gmail, with the same client to start with.
@@ -1693,13 +1706,13 @@ function registerProfileIpc(): void {
     return profilesView();
   });
   ipcMain.handle("profiles:rename", (event, id: unknown, name: unknown): ProfilesView => {
-    fromSidebar(event);
+    fromApp(event);
     if (typeof id !== "string" || typeof name !== "string") throw new Error("Bad profile request");
     renameProfile(id, name);
     return profilesView();
   });
   ipcMain.handle("profiles:delete", (event, id: unknown) => {
-    fromSidebar(event);
+    fromApp(event);
     if (typeof id !== "string") throw new Error("Bad profile request");
     return removeProfile(id);
   });
@@ -1710,9 +1723,23 @@ function fromSidebar(event: IpcMainInvokeEvent | IpcMainEvent): void {
   if (event.sender !== sidebar.webContents) throw new Error("IPC from untrusted sender");
 }
 
+/** The sidebar's own page, with the app open (appOpen): an account's profiles, sites, runs, Activity and Gmail are refused to it otherwise. */
+function fromApp(event: IpcMainInvokeEvent | IpcMainEvent): void {
+  fromSidebar(event);
+  syncGate();
+  if (!appOpen()) throw new Error(LOCKED);
+}
+
+/** The same for a message that asks for no answer: one sent while the app is shut does nothing. */
+function appEvent(event: IpcMainEvent): boolean {
+  fromSidebar(event);
+  syncGate();
+  return appOpen();
+}
+
 function registerIpc(): void {
   registerProfileIpc();
-  registerGmailIpc(fromSidebar, (status) => sidebar.webContents.send("gmail:status", status));
+  registerGmailIpc(fromApp, (status) => toSidebar("gmail:status", status));
   registerAccountIpc(
     fromSidebar,
     (view) => toSidebar("auth:status", view),
@@ -1728,55 +1755,74 @@ function registerIpc(): void {
     () => backend().testers,
     (view) => toSidebar("testers:status", view),
     accountChanged,
+    // Signing out shuts the app: not while a run fills a page.
+    () => {
+      if (activeRun || sideRuns.size || yoloGoing() || health) throw new Error("A site is running. Wait for it to end, or stop it, to sign out.");
+    },
   );
   registerSessionIpc(fromSidebar, () => backend().session);
-  ipcMain.handle("profile:get", async (event) => {
+  // The gate, which the sign-in screen and the steps after it show: never an account's data.
+  ipcMain.handle("gate:get", (event): GateView => {
     fromSidebar(event);
+    return syncGate();
+  });
+  ipcMain.handle("gate:check", async (event): Promise<GateView> => {
+    fromSidebar(event);
+    if (!snapshotGate) await backend().gate.check();
+    return syncGate();
+  });
+  ipcMain.handle("gate:continue", (event): GateView => {
+    fromSidebar(event);
+    if (!snapshotGate) backend().gate.continue();
+    return syncGate();
+  });
+  ipcMain.handle("profile:get", async (event) => {
+    fromApp(event);
     const profile = await loadProfile();
     return profile && profileView(profile);
   });
   ipcMain.handle("profile:save", async (event, input: ProfileInput) => {
-    fromSidebar(event);
+    fromApp(event);
     return profileView(await saveProfile(input));
   });
   ipcMain.handle("profile:reveal", async (event, field: Revealable) => {
-    fromSidebar(event);
+    fromApp(event);
     if (!(REVEALABLE as readonly string[]).includes(field)) throw new Error("Not a value the editor can show");
     return (await loadProfile())?.[field] ?? "";
   });
   ipcMain.handle("sites:list", (event) => {
-    fromSidebar(event);
+    fromApp(event);
     if (fixture) return fixture.sites;
     return adapters.map((a): SiteInfo => ({ id: a.id, name: a.name, kind: a.kind ?? "prequal", domain: domainOf(a.startUrl), category: siteCategory(a, domainOf(a.startUrl)), simple: isSimpleSignup(a) }));
   });
   ipcMain.handle("sites:status", (event): SitesView => {
-    fromSidebar(event);
+    fromApp(event);
     return sitesView();
   });
   ipcMain.handle("sites:run", async (event, siteId: string) => {
-    fromSidebar(event);
+    fromApp(event);
     await oneStart(() => startRun(siteId));
   });
   // A sidebar loaded again mid-run (a reload) shows the run's banner and Stop again from this.
   ipcMain.handle("run:current", (event): RunStatus | null => {
-    fromSidebar(event);
+    fromApp(event);
     return activeRun?.status ?? null;
   });
   ipcMain.on("run:resume", (event) => {
-    fromSidebar(event);
+    if (!appEvent(event)) return;
     activeRun?.resume?.("continue");
   });
   ipcMain.on("run:skip", (event) => {
-    fromSidebar(event);
+    if (!appEvent(event)) return;
     activeRun?.resume?.("skip");
   });
   // Only while the run waits on the user: a reload mid-fill would pull the page from under it.
   ipcMain.on("run:reload", (event) => {
-    fromSidebar(event);
+    if (!appEvent(event)) return;
     if (activeRun?.resume) site.webContents.reload();
   });
   ipcMain.on("run:cancel", (event) => {
-    fromSidebar(event);
+    if (!appEvent(event)) return;
     // Stopping a YOLO run's site stops the queue too, and the sites it runs beside it.
     stopYolo();
     for (const run of sideRuns) run.controller.abort(new Error("Cancelled"));
@@ -1785,50 +1831,50 @@ function registerIpc(): void {
     site.webContents.stop();
   });
   ipcMain.handle("yolo:plan", async (event, section: unknown) => {
-    fromSidebar(event);
+    fromApp(event);
     if (!isSection(section)) throw new Error(`Unknown section of sites "${section}"`);
     return planYolo(section);
   });
   ipcMain.handle("yolo:start", async (event, section: unknown, count: unknown, includeDone: unknown, parallel: unknown = 1) => {
-    fromSidebar(event);
+    fromApp(event);
     if (!isSection(section) || typeof count !== "number" || typeof includeDone !== "boolean" || !isParallel(parallel)) throw new Error("Bad YOLO request");
     await oneStart(() => startYolo(section, count, includeDone, parallel));
   });
   ipcMain.handle("yolo:resume", async (event, section: unknown, count: unknown, parallel: unknown = 1) => {
-    fromSidebar(event);
+    fromApp(event);
     if (!isSection(section) || typeof count !== "number" || !isParallel(parallel)) throw new Error("Bad YOLO request");
     await oneStart(() => resumeYolo(section, count, parallel));
   });
   ipcMain.handle("yolo:plan-pass", async (event, section: unknown, need: unknown) => {
-    fromSidebar(event);
+    fromApp(event);
     if (!isSection(section) || !isNeedOrAll(need)) throw new Error("Bad Needs you request");
     return planPass(section, need);
   });
   ipcMain.handle("yolo:pass", async (event, section: unknown, need: unknown, count: unknown) => {
-    fromSidebar(event);
+    fromApp(event);
     if (!isSection(section) || !isNeedOrAll(need) || typeof count !== "number") throw new Error("Bad Needs you request");
     await oneStart(() => startPass(section, need, count));
   });
   ipcMain.on("yolo:stop", (event) => {
-    fromSidebar(event);
+    if (!appEvent(event)) return;
     stopYolo();
   });
   ipcMain.on("yolo:end-wait", (event) => {
-    fromSidebar(event);
+    if (!appEvent(event)) return;
     endYoloWait?.();
   });
   ipcMain.handle("yolo:last", (event): YoloRun[] => {
-    fromSidebar(event);
+    fromApp(event);
     const runs = savedYoloRuns();
     if (yolo && !yolo.attended) runs[yolo.kind] = yolo;
     return [...Object.values(runs), ...(yolo?.attended ? [yolo] : [])];
   });
   ipcMain.handle("ledger:get", async (event) => {
-    fromSidebar(event);
+    fromApp(event);
     return activeRecords();
   });
   ipcMain.handle("ledger:profiles", async (event): Promise<ProfileProgress[]> => {
-    fromSidebar(event);
+    fromApp(event);
     const { active, profiles } = profilesView();
     const mine = await activeRecords();
     // A fixture's other profile is the first one not in use.
@@ -1837,16 +1883,16 @@ function registerIpc(): void {
     return profiles.map(({ id, name }) => ({ id, name, ...(id === active ? progressOf(mine) : theirs(id)) }));
   });
   ipcMain.handle("panel:get", (event): PanelStatus => {
-    fromSidebar(event);
+    fromApp(event);
     return panel;
   });
   ipcMain.on("panel:open", (event) => {
-    fromSidebar(event);
+    if (!appEvent(event)) return;
     if (panel.siteId) setPanel({ ...panel, open: true });
   });
   // Not while a run fills the page, so the user sees what it does.
   ipcMain.on("panel:close", (event) => {
-    fromSidebar(event);
+    if (!appEvent(event)) return;
     if (!activeRun) setPanel({ ...panel, open: false });
   });
   ipcMain.on("panel:top", (event, top: unknown) => {
@@ -1856,24 +1902,24 @@ function registerIpc(): void {
     layout();
   });
   ipcMain.handle("health:get", (event) => {
-    fromSidebar(event);
+    fromApp(event);
     return healthStore.view(health?.check ?? null);
   });
   ipcMain.handle("health:plan", (event) => {
-    fromSidebar(event);
+    fromApp(event);
     return planHealth();
   });
   ipcMain.handle("health:start", async (event, count: unknown) => {
-    fromSidebar(event);
+    fromApp(event);
     if (typeof count !== "number") throw new Error("Bad health check request");
     await startHealth(count);
   });
   ipcMain.on("health:stop", (event) => {
-    fromSidebar(event);
+    if (!appEvent(event)) return;
     stopHealth();
   });
   ipcMain.handle("background:get", (event) => {
-    fromSidebar(event);
+    fromApp(event);
     return runnerView(app.getPath("userData"));
   });
   ipcMain.handle("backend:status", (event): Promise<BackendStatus> => {
@@ -1881,7 +1927,7 @@ function registerIpc(): void {
     return backend().status.check();
   });
   ipcMain.handle("app:warnings", (event) => {
-    fromSidebar(event);
+    fromApp(event);
     return warnings;
   });
   ipcMain.handle("update:get", (event): UpdateView => {
@@ -2343,36 +2389,17 @@ async function snapshotGmailGuide(both: (name: string) => Promise<void>): Promis
 }
 
 /**
- * The Account card in each of its states: its forms opened as a user opens them, and Cognito's
- * steps and the signed-in account as the main process would push them. The snapshot's own userData
- * is signed out, so nothing is sent but the forms' own checks.
+ * The sign-in screen (snapshotGateScreens), then the Account card in each of its states, the
+ * signed-in account as the main process would push it. The snapshot's own userData is signed out,
+ * so nothing is sent but the forms' own checks.
  */
 async function snapshotAccount(both: (name: string) => Promise<void>): Promise<void> {
   const ui = sidebar.webContents;
   const js = (code: string) => inSnapshotPage(code);
   const show = (view: Partial<AuthView>) => ui.send("auth:status", { available: true, email: null, step: null, terms: null, lastEmail: null, notice: null, ...view } satisfies AuthView);
   const click = (text: string) => js(`[...document.querySelectorAll("#account-card button")].find((b) => b.textContent === ${JSON.stringify(text)}).click()`);
-  const type = (name: string, value: string) => js(`(() => { const i = document.querySelector("#account-card [name=${name}]"); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event("input")); })()`);
   await js(`document.querySelector(".sidebar").scrollTop = 0`);
-  show({});
-  await both("account-signed-out");
-  await click("Sign in");
-  await type("email", "sam@example.com");
-  await both("account-sign-in");
-  await click("Cancel");
-  await click("Create account");
-  await type("email", "sam@example.com");
-  await type("password", "short");
-  await click("Create account");
-  await both("account-sign-up-error");
-  show({ step: { kind: "reset-password", email: "sam@example.com", sentTo: "s***@e***" } });
-  await both("account-reset");
-  show({ step: { kind: "new-password", email: "sam@example.com" } });
-  await both("account-new-password");
-  show({ step: { kind: "mfa", email: "sam@example.com" } });
-  await both("account-mfa");
-  show({ email: "sam@example.com", terms: "required" });
-  await both("account-terms");
+  await snapshotGateScreens(both, show);
   show({ email: "sam@example.com", terms: "accepted" });
   await both("account-signed-in");
   // The account's status in each state, as GET /me would say it: the trial counted down, a paid
@@ -2436,10 +2463,62 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   ui.send("profiles:claim", { profile: "Sam Jr", included: false, used: 1, max: 1 } satisfies ProfileClaimView);
   await both("account-claim-refused");
   await snapshotOwner(both, { plan, devices, mac, pc });
-  // This computer removed from the account, from another: signed out here, saying why.
-  show({ notice: REMOVED_NOTICE, lastEmail: "sam@example.com" });
-  await both("account-device-removed");
+}
+
+/**
+ * The sign-in screen (gate.ts) in each of its states: its forms opened as a user opens them, with
+ * their own checks' problems, and Cognito's steps, the backend asked, the terms, the plan step and
+ * a new account's trial as the main process would push them. Nothing is sent: the views only go to
+ * the window, while the snapshot's own gate stays open.
+ */
+async function snapshotGateScreens(both: (name: string) => Promise<void>, show: (view: Partial<AuthView>) => void): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = (code: string) => inSnapshotPage(code);
+  const gate = (view: Partial<GateView>) => ui.send("gate:status", { state: "signed-out", offline: false, problem: null, ...view } satisfies GateView);
+  const click = (text: string) => js(`[...document.querySelectorAll("#gate button")].find((b) => b.textContent === ${JSON.stringify(text)} && b.getClientRects().length).click()`);
+  const type = (name: string, value: string) => js(`(() => { const i = document.querySelector("#gate [name=${name}]"); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event("input")); })()`);
+  const hour = 3_600_000;
   show({});
+  gate({});
+  await both("gate-sign-in");
+  await type("email", "sam@example.com");
+  await click("Sign in");
+  await both("gate-sign-in-error");
+  await click("Forgot password?");
+  await both("gate-forgot");
+  await click("Back to sign in");
+  await click("Create account");
+  await type("email", "sam@example.com");
+  await type("password", "short");
+  await js(`document.querySelector("#gate button[type=submit]").click()`);
+  await both("gate-sign-up-error");
+  show({ step: { kind: "reset-password", email: "sam@example.com", sentTo: "s***@e***" } });
+  await both("gate-reset");
+  show({ step: { kind: "new-password", email: "sam@example.com" } });
+  await both("gate-new-password");
+  show({ step: { kind: "mfa", email: "sam@example.com" } });
+  await both("gate-mfa");
+  show({ notice: REMOVED_NOTICE, lastEmail: "sam@example.com" });
+  await both("gate-device-removed");
+  show({ email: "sam@example.com", terms: "unknown" });
+  gate({ state: "checking" });
+  await both("gate-checking");
+  gate({ state: "checking", problem: UNREACHABLE });
+  await both("gate-unreachable");
+  show({ email: "sam@example.com", terms: "required" });
+  gate({ state: "terms" });
+  await both("gate-terms");
+  show({ email: "sam@example.com", terms: "accepted" });
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialEndsAt: Date.now() + 23.5 * hour, trialEnd: new Date(Date.now() + 23.5 * hour).toISOString(), periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view } satisfies PlanView);
+  gate({ state: "welcome" });
+  plan({});
+  await both("gate-welcome-trial");
+  gate({ state: "plan" });
+  plan({ state: "EXPIRED", allowed: false, reason: "trial_ended", trialEndsAt: 0, trialEnd: new Date(Date.now() - 5 * hour).toISOString() });
+  await both("gate-plan-trial-ended");
+  plan({ state: "PAST_DUE", allowed: false, reason: "payment_past_due", trialEndsAt: null, trialEnd: null, graceEndsAt: new Date(Date.now() - hour).toISOString() });
+  await both("gate-plan-paused");
+  gate({ state: "open" });
 }
 
 /**
@@ -2972,9 +3051,12 @@ function watchCatalog(): Promise<SitesView> {
 /** The account the sites were last asked for, by its email and terms: "" signed out, null before the first. */
 let accountSeen: string | null = null;
 
-/** A customer build asks for the catalog again when someone signs in or accepts the terms, and has none once they sign out. */
+/**
+ * Someone signed in or out, or accepted the terms: the gate asks the backend about the account
+ * (followGate opens or shuts the app on its answer), and a customer build asks for the catalog
+ * again, or has none once they sign out.
+ */
 function accountChanged(view: AuthView): void {
-  if (!catalogBuild) return;
   // Terms the app didn't know yet become known after the start's own check: only their acceptance asks again.
   const key = view.email ? `${view.email} ${view.terms === "required" ? "terms required" : ""}` : "";
   const first = accountSeen === null;
@@ -2982,8 +3064,102 @@ function accountChanged(view: AuthView): void {
   accountSeen = key;
   // The first view is the one the app started with, which the start's own check already asks for.
   if (first) return;
+  if (!snapshotGate) backend().gate.authChanged();
+  if (!catalogBuild) return;
   if (view.email) void backend().sites.refresh();
   else backend().sites.signedOut();
+}
+
+// The gate the app opens through (api/accessGate.ts)
+
+/** The gate now: the backend's (an account signed in, let in within the last day), or a snapshot's. */
+function gateNow(): GateView {
+  return snapshotGate ?? backend().gate.view();
+}
+
+/** Whether the app is open: the account's profiles, sites, runs, Activity and Gmail may be shown and answered. */
+function appOpen(): boolean {
+  return openFor !== null;
+}
+
+/** The gate now, followed: what the window is told and allowed is never more than it says. */
+function syncGate(): GateView {
+  const view = gateNow();
+  followGate(view);
+  return view;
+}
+
+/**
+ * The app's side of the gate, at each change: opened, the signed-in account's profiles are the
+ * ones in use (profiles.ts useAccount), its active one or --profile's, and the panel is made again
+ * in its browser storage; shut (signed out, the account not let in, the offline day over), shutApp
+ * forgets the account's data and the sidebar's page loads again, holding none of it. The sidebar
+ * is told either way.
+ */
+function followGate(view: GateView): void {
+  const owner = view.state !== "open" ? null : snapshotGate ? "snapshot" : backend().auth.userId();
+  const was = openFor;
+  if (owner !== was) {
+    if (was) shutApp();
+    if (owner) {
+      try {
+        useAccount(owner, profileName);
+      } catch (err) {
+        // --profile names none of this account's: its active one.
+        warnUser(err instanceof Error ? err.message : String(err));
+        useAccount(owner);
+      }
+      openFor = owner;
+      ledger.forget();
+      if (site) profileChanged();
+    }
+    console.log(`GATE ${owner ? "open" : `shut (${view.state})`}`);
+  }
+  const told = JSON.stringify(view);
+  if (told !== gateTold) {
+    gateTold = told;
+    toSidebar("gate:status", view);
+  }
+  // Its page loads again, so nothing of the account stays in the window's memory either.
+  if (was && owner !== was && sidebar && !sidebar.isDestroyed()) sidebar.webContents.reload();
+}
+
+/**
+ * Shuts the app: every run, YOLO run and health check stops, the panel is made again empty in a
+ * browser storage of its own, and what this process held of the account (its profile in use, its
+ * ledger and Gmail tokens read, the Activity's warnings) is forgotten. Its files stay on disk, as
+ * they are, for its next sign-in.
+ */
+function shutApp(): void {
+  openFor = null;
+  stopYolo();
+  stopHealth();
+  for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) run.controller.abort(new Error("Stopped: signed out of OneProfile"));
+  if (site?.webContents && !site.webContents.isDestroyed()) site.webContents.stop();
+  useAccount(null);
+  ledger.forget();
+  forgetGmail();
+  warnings.length = 0;
+  if (site) profileChanged();
+}
+
+/** Why a command-line run or a spool job reads no profile: the gate shut, in words. */
+function shutReason(view: GateView): string {
+  if (view.state === "signed-out") return "No OneProfile account is signed in on this computer, so no profile is read. Sign in in the app, then run this again.";
+  if (view.state === "checking") return view.problem ?? UNREACHABLE;
+  if (view.state === "terms") return "The OneProfile account signed in here has new terms to accept, so no profile is read. Open the app to accept them, then run this again.";
+  return "The OneProfile account signed in here can't use OneProfile now (its trial or plan has ended), so no profile is read. Open the app to see why.";
+}
+
+/** Throws why a profile may not be read now, for a spool job: and follows a sign-in of another account meanwhile. */
+function spoolAccount(): void {
+  const view = backend().gate.view();
+  if (view.state !== "open") throw new Error(shutReason(view));
+  const owner = backend().auth.userId();
+  if (owner && owner !== profilesAccount()) {
+    useAccount(owner);
+    openFor = owner;
+  }
 }
 
 /** This computer's standing with the account the sites were last asked for. */
@@ -3037,6 +3213,8 @@ async function runSpool(dir: string): Promise<void> {
     mode: trial ? "test" : "create-accounts",
     rules: { ...PACE, parallel: spoolParallel },
     resolve: async (job): Promise<SpoolEntry> => {
+      // Only for the account signed in here, let in by the backend within the day: refused otherwise, saying why.
+      spoolAccount();
       const adapter = spoolAdapter(job);
       const { email } = await withProfile(job.profile, profileForRun);
       return { job, platform: sitePlatform(adapter), senders: sendersOf(adapter), email };
@@ -3044,6 +3222,7 @@ async function runSpool(dir: string): Promise<void> {
     quota: (platform, email, pending) => quotas.state(platform, email, Date.now(), pending),
     run: (entry, say, files) => {
       const evidence: string[] = [];
+      spoolAccount();
       return spoolJob.run({ say, evidence, screenshot: files.screenshot }, () => withProfile(entry.job.profile, async () => {
         const adapter = spoolAdapter(entry.job);
         const profile = await profileForRun();
@@ -3080,10 +3259,33 @@ async function runSpool(dir: string): Promise<void> {
 /** Started for a command-line run rather than to be used: what goes wrong is printed, not shown in a dialog. */
 const commandLine = cliYoloIds !== undefined || healthIds !== undefined || testRun || spoolDir !== undefined || ["--snapshot", "--count-emails", "--unsubscribe", "--explore", "--dump-site", "--skip-site", "--unskip-site"].some((flag) => process.argv.includes(flag));
 
+/**
+ * A command-line run's account: the one signed in to the app on this computer, as its session lease
+ * is (the sign-in and the backend's last answer are the installation's, in the real userData), its
+ * profiles then in use (--profile's, or its active one). No account signed in, or one the backend
+ * didn't let in within the day (asked again past it), the run reads no profile and ends, saying why.
+ */
+async function openAccount(): Promise<boolean> {
+  const view = await backend().gate.check(true);
+  const owner = backend().auth.userId();
+  if (view.state === "open" && owner) {
+    try {
+      useAccount(owner, profileName);
+      openFor = owner;
+      return true;
+    } catch (err) {
+      console.error(`${PRODUCT_NAME} couldn't open the saved profiles: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  } else console.error(`${PRODUCT_NAME}: ${shutReason(view)}`);
+  app.exit(1);
+  return false;
+}
+
 /** Opens the saved profiles (profiles.ts), migrating an older version's one, or ends the app saying why it can't. */
 function openSavedProfiles(): boolean {
   try {
-    const notice = openProfiles(app.getPath("userData"), vault, profileName);
+    // No account's profiles yet: the gate's (followGate, openAccount).
+    const notice = openProfiles(app.getPath("userData"), vault, null);
     if (notice) warnUser(notice);
     return true;
   } catch (err) {
@@ -3110,6 +3312,17 @@ app.whenReady().then(async () => {
     return;
   }
   if (!openSavedProfiles()) return;
+  const snapshotting = process.argv.includes("--snapshot");
+  if (commandLine && !snapshotting) {
+    if (!(await openAccount())) return;
+  } else if (snapshotting) {
+    followGate(snapshotGate!);
+  } else {
+    // The app: open where the backend let the account in within the day, and asked again now.
+    backend().gate.onChange(followGate);
+    followGate(backend().gate.view());
+    void backend().gate.check();
+  }
   registerIpc();
   loadTheme();
   setMenu();

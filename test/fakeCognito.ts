@@ -1,6 +1,9 @@
 // A stand-in for Cognito's user pool API and the backend's GET /me and POST /terms, on a loopback
-// port, for authService.test.ts. Its SRP is the server's side for real: it keeps only verifiers,
-// and checks every password and device proof it is sent, so a wrong proof fails as Cognito's would.
+// port, for authService.test.ts, and for the real app in signinGate.e2e.ts: the few other routes
+// a signed-in app asks for as it opens (GET /health, the device's registration and list, the
+// session's lease) answer as the backend would for a computer that is the account's. Its SRP is
+// the server's side for real: it keeps only verifiers, and checks every password and device proof
+// it is sent, so a wrong proof fails as Cognito's would.
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -26,7 +29,20 @@ interface User {
   mfa: boolean;
   devices: Map<string, { groupKey: string; secret?: Verifier }>;
   termsAccepted: string | null;
+  /** GET /me's `account`, once the terms are accepted: a trial, unless a test says otherwise. */
+  account?: Record<string, unknown>;
 }
+
+/** GET /me's `account` for a trial just started, as the backend answers it. */
+export const TRIAL_ACCOUNT = {
+  state: "TRIAL",
+  plan: "pro",
+  access: { allowed: true, reason: "trial" },
+  trial: { plan: "pro", startedAt: "2026-10-14T01:30:00Z", endsAt: "2099-01-01T00:00:00Z", remainingSeconds: 86_000 },
+  subscription: null,
+  role: null,
+  tester: null,
+};
 
 /** A sign-in under way: the server's secret b, its B, and what it waits for next. */
 interface Pending {
@@ -110,7 +126,7 @@ export class FakeCognito {
 
   private answer(req: IncomingMessage, res: ServerResponse, text: string): void {
     const send = (status: number, value: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
-    if (req.url === "/me" || req.url === "/terms") return this.api(req, text, send);
+    if (!req.headers["x-amz-target"]) return this.api(req, text, send);
     const operation = String(req.headers["x-amz-target"] ?? "").replace("AWSCognitoIdentityProviderService.", "");
     const body = JSON.parse(text || "{}") as Record<string, unknown>;
     this.calls.push({ operation, body });
@@ -129,6 +145,7 @@ export class FakeCognito {
 
   private api(req: IncomingMessage, text: string, send: (status: number, value: unknown) => void): void {
     this.apiCalls.push(`${req.method} ${req.url}${text ? ` ${text}` : ""}`);
+    if (req.url === "/health") return send(200, { status: "ok", environment: "dev", version: "test" });
     const username = this.accessTokens.get(String(req.headers.authorization ?? "").replace(/^Bearer /, ""));
     const user = [...this.users.values()].find((u) => u.username === username);
     if (!user) return send(401, { message: "Unauthorized" });
@@ -138,7 +155,18 @@ export class FakeCognito {
       user.termsAccepted = version;
       return send(200, { terms: { current: TERMS_VERSION, accepted: version, acceptedAt: "2026-10-14T01:30:00Z" } });
     }
-    send(200, { userId: user.username, terms: { current: TERMS_VERSION, accepted: user.termsAccepted } });
+    if (req.url === "/me") {
+      const accepted = user.termsAccepted === TERMS_VERSION;
+      const account = accepted ? (user.account ?? TRIAL_ACCOUNT) : { ...TRIAL_ACCOUNT, state: "TRIAL", access: { allowed: false, reason: "terms_required" }, trial: null };
+      return send(200, { userId: user.username, terms: { current: TERMS_VERSION, accepted: user.termsAccepted }, account, device: { status: "ACTIVE", swapsLeft: 2 }, profiles: { used: 0, max: 2, salt: "test-salt" } });
+    }
+    const installationId = String(req.headers["x-installation-id"] ?? "");
+    const device = { installationId, status: "ACTIVE", label: "Test Mac", platform: "darwin", current: true, lastSeenAt: "2026-10-14T01:30:00Z" };
+    if (req.method === "POST" && req.url === "/devices/register") return send(200, { device });
+    if (req.method === "GET" && req.url === "/devices") return send(200, { devices: [device], limits: { maxDevices: 2, used: 1, swapsPer30Days: 2, swapsLeft: 2, nextSwapAt: null } });
+    if (req.method === "POST" && req.url === "/sessions/lease") return send(200, { session: { sessionId: `session-${user.username}`, leaseUntil: "2099-01-01T00:00:00Z", renewEverySeconds: 120 } });
+    if (req.method === "DELETE" && req.url === "/sessions/lease") return send(204, {});
+    send(404, { error: "not_found", message: `The stand-in doesn't answer ${req.method} ${req.url}` });
   }
 
   private operation(operation: string, body: Record<string, unknown>): unknown {

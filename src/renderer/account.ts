@@ -1,34 +1,27 @@
-import { PASSWORD_POLICY, passwordProblem } from "../shared/password";
 import { countdown, type PlanAction, type PlanStatus, planStatus, SWITCH_ACTIONS } from "../shared/plan";
-import type { AccountDocument, Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, SessionView, UpgradeView } from "../shared/types";
+import type { Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, SessionView, UpgradeView } from "../shared/types";
 import { computerName } from "./session";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
-/** The signed-out card's form, when it shows one: its own state, as a step of the main process's isn't under way. */
-type Form = "none" | "sign-in" | "sign-up" | "forgot";
-
 /**
- * The Account card: the OneProfile account (docs/aws-architecture.md, "Signing in"). Signed out,
- * Sign in and Create account, and their forms: the sign-up's with the password policy and the
- * required terms checkbox, whose documents open in the browser (a new account is signed in to at
- * once: no code is emailed); then the steps Cognito asks for (a new password, an authenticator
- * code, a forgotten password's emailed code). Signed in, it folds to the account's
- * email, its status (the trial with its time left, counted down, or "Pro plan · renews Nov 13"),
- * this computer among the account's ("This computer · 1 of 2 computers", Manage), and the backend's
- * status line, with Sign out. It opens for what the account or this computer needs: a payment that
+ * The Account card: the OneProfile account signed in (docs/aws-architecture.md, "Signing in"); the
+ * window shows the sign-in screen in the app's place while no one is, and while the terms are to
+ * accept (gate.ts). It folds to the account's email, its status (the trial with its time left,
+ * counted down, or "Pro plan · renews Nov 13"), this computer among the account's ("This computer ·
+ * 1 of 2 computers", Manage), and the backend's status line, with Sign out. It opens for what the account or this computer needs: a payment that
  * failed, a trial or plan that ended, an account turned off (each with what it means, and the one
  * button that helps); with the plan's computers all in use, the list to remove one from (removing
  * asks first, saying what it does).
  *
  * All of it only explains what the backend answered (GET /me, and the refusals it pushes): the
- * backend decides what the account may do, and nothing here gates or unlocks anything. Asked again
+ * backend decides what the account may do, and nothing here gates or unlocks anything (the gate's
+ * own answers come from the same GET /me: accessGate.ts). Asked again
  * at each start and sign-in, after a refused request, when the trial or the payment's grace runs
  * out, as the window comes back, and every 15 minutes. While another computer has the
  * account's session and its screen is closed, a line says which, with the link that opens the
- * screen again (session.ts). Passwords and codes go to the main process as they are submitted, and
- * are never kept here. `onPlan` is told each plan the card learns, null
- * signed out: the owner's Admin view (admin.ts) is offered from it.
+ * screen again (session.ts). `onPlan` is told each plan the card learns, null signed out: the
+ * owner's Admin view (admin.ts) is offered from it.
  */
 /** A status's colour, as the card's pill shows it. */
 const PILL: Record<PlanStatus["tone"], string> = { info: "running", ok: "submitted", warn: "needs-user", danger: "failed" };
@@ -38,9 +31,6 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   const body = card.querySelector<HTMLElement>("#account-body")!;
   const signOut = card.querySelector<HTMLButtonElement>("#account-sign-out")!;
   let view: AuthView | null = null;
-  let form: Form = "none";
-  /** What the user typed that isn't secret, kept across a re-render: the email. Never a password or a code. */
-  let email = "";
   let status: BackendStatus | null = null;
   let statusFor: string | null = null;
   /** The plan as the backend last said it, for the account and terms it was asked with; each ask or push numbered, so a late answer can't replace a newer one. */
@@ -67,64 +57,12 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   let session: SessionView | null = null;
   let sessionNotice: string | null = null;
 
-  const note = (text: string) => h("p", { className: "account-note", textContent: text });
   const button = (className: string, text: string, onClick: () => void) => {
     const b = h("button", { className, type: "button", textContent: text });
     b.addEventListener("click", onClick);
     return b;
   };
-  const field = (label: string, input: HTMLInputElement, hint?: string) => h("label", { className: "field wide" }, h("span", { textContent: label }), input, ...(hint ? [h("span", { className: "field-hint", textContent: hint })] : []));
-  const emailInput = () => h("input", { name: "email", type: "email", value: email, autocomplete: "username", spellcheck: false, required: true });
-  const passwordInput = (fresh: boolean) => h("input", { name: "password", type: "password", autocomplete: fresh ? "new-password" : "current-password", required: true });
-  const codeInput = () => h("input", { name: "code", className: "code-input", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, pattern: "[0-9]{6}", placeholder: "6-digit code", required: true });
-  const doc = (document: AccountDocument, text: string) => button("link", text, () => api.openAccountDocument(document));
-  const agreement = () => {
-    const box = h("input", { type: "checkbox", name: "agree" });
-    return { box, label: h("label", { className: "agree" }, box, h("span", {}, "I agree to the ", doc("terms", "Terms of Service"), " and ", doc("privacy", "Privacy Policy"))) };
-  };
-
-  /**
-   * A form that sends `submit`'s request: its button busy meanwhile, a problem shown under it.
-   * `check` says what is missing before anything is sent.
-   */
-  function stepForm(parts: { fields: HTMLElement[]; submit: string; busy: string; side?: HTMLElement; check?: () => string | null; send: () => Promise<AuthView>; done?: (next: AuthView) => void; failed?: () => void }): HTMLFormElement {
-    const submit = h("button", { className: "primary", type: "submit", textContent: parts.submit });
-    const problem = h("div", { className: "form-error", role: "alert", hidden: true });
-    const cancel = button("secondary", "Cancel", () => void act(() => api.cancelAuth(), () => (form = "none")));
-    const el = h("form", { className: "account-form", noValidate: true }, ...parts.fields, problem, h("div", { className: "account-actions" }, ...(parts.side ? [parts.side] : []), cancel, submit));
-    el.addEventListener("submit", (event) => {
-      event.preventDefault();
-      // What the last step said ("A new code is on its way") is over once the user goes on.
-      for (const notice of body.querySelectorAll(".account-notice, .account-act-error")) notice.remove();
-      const missing = parts.check?.() ?? null;
-      problem.hidden = !missing;
-      problem.textContent = missing ?? "";
-      if (missing) return;
-      submit.disabled = true;
-      cancel.disabled = true;
-      submit.textContent = parts.busy;
-      pill.textContent = parts.busy.replace(/…$/, "");
-      pill.className = "pill running";
-      parts.send().then(
-        (next) => {
-          parts.done?.(next);
-          show(next);
-        },
-        (err) => {
-          submit.disabled = false;
-          cancel.disabled = false;
-          submit.textContent = parts.submit;
-          problem.hidden = false;
-          problem.textContent = cleanError(err);
-          parts.failed?.();
-          renderPill();
-        },
-      );
-    });
-    return el;
-  }
-
-  /** Runs a request that needs no form (resend, sign out), showing its problem at the card's end. */
+  /** Runs a request that needs no form (sign out), showing its problem at the card's end. */
   async function act(work: () => Promise<AuthView>, done?: (next: AuthView) => void): Promise<void> {
     body.querySelector(".account-act-error")?.remove();
     try {
@@ -134,120 +72,6 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     } catch (err) {
       body.append(h("div", { className: "form-error account-act-error", role: "alert", textContent: cleanError(err) }));
     }
-  }
-
-  const emailOf = (el: HTMLFormElement) => (email = (el.elements.namedItem("email") as HTMLInputElement).value.trim());
-  const valueOf = (el: HTMLFormElement, name: string) => (el.elements.namedItem(name) as HTMLInputElement).value;
-
-  function signInForm(): HTMLElement {
-    const fields = [field("Email", emailInput()), field("Password", passwordInput(false))];
-    const el: HTMLFormElement = stepForm({
-      fields,
-      submit: "Sign in",
-      busy: "Signing in…",
-      side: button("link", "Forgot password?", () => {
-        emailOf(el);
-        form = "forgot";
-        render();
-      }),
-      check: () => (!emailOf(el) ? "Enter your email address." : !valueOf(el, "password") ? "Enter your password." : null),
-      send: () => api.signIn(email, valueOf(el, "password")),
-      done: () => (form = "none"),
-      // A wrong password is typed again, from empty.
-      failed: () => {
-        const password = el.elements.namedItem("password") as HTMLInputElement;
-        password.value = "";
-        password.focus();
-      },
-    });
-    return el;
-  }
-
-  function signUpForm(): HTMLElement {
-    const { box, label } = agreement();
-    const el: HTMLFormElement = stepForm({
-      fields: [field("Email", emailInput()), field("Password", passwordInput(true), PASSWORD_POLICY), label],
-      submit: "Create account",
-      busy: "Creating account…",
-      check: () => (!emailOf(el) ? "Enter your email address." : (passwordProblem(valueOf(el, "password")) ?? (box.checked ? null : "Tick the box to agree to the Terms of Service and Privacy Policy."))),
-      send: () => api.signUp(email, valueOf(el, "password"), box.checked),
-      done: () => (form = "none"),
-    });
-    return el;
-  }
-
-  function forgotForm(): HTMLElement {
-    const el: HTMLFormElement = stepForm({
-      fields: [note("We'll email you a code for choosing a new password."), field("Email", emailInput())],
-      submit: "Send code",
-      busy: "Sending…",
-      check: () => (!emailOf(el) ? "Enter your email address." : null),
-      send: () => api.forgotPassword(email),
-      done: () => (form = "none"),
-    });
-    return el;
-  }
-
-  const sentTo = (to: string | null) => (to ? `We emailed a code to ${to}.` : "We emailed you a code.");
-  /** The code's field, with the link that emails it again under it. */
-  const codeField = () => [field("Code", codeInput()), h("p", { className: "account-resend" }, button("link", "Send a new code", () => void act(() => api.resendCode())))];
-
-  function stepFormFor(current: AuthView): HTMLElement | null {
-    const step = current.step;
-    if (!step) return null;
-    let el: HTMLFormElement;
-    if (step.kind === "reset-password") {
-      el = stepForm({
-        fields: [note(`${sentTo(step.sentTo)} Enter it and choose a new password.`), ...codeField(), field("New password", passwordInput(true), PASSWORD_POLICY)],
-        submit: "Save password",
-        busy: "Saving…",
-        check: () => (/^\d{6}$/.test(valueOf(el, "code").trim()) ? passwordProblem(valueOf(el, "password")) : "Enter the 6-digit code from the email."),
-        send: () => api.resetPassword(valueOf(el, "code").trim(), valueOf(el, "password")),
-        done: () => {
-          email = step.email;
-          form = "sign-in";
-        },
-      });
-    } else if (step.kind === "new-password") {
-      el = stepForm({
-        fields: [note(`Choose your own password for ${step.email}.`), field("New password", passwordInput(true), PASSWORD_POLICY)],
-        submit: "Save password",
-        busy: "Saving…",
-        check: () => passwordProblem(valueOf(el, "password")),
-        send: () => api.setNewPassword(valueOf(el, "password")),
-      });
-    } else {
-      el = stepForm({
-        fields: [note("Enter the 6-digit code from your authenticator app."), field("Code", codeInput())],
-        submit: "Verify",
-        busy: "Verifying…",
-        check: () => (/^\d{6}$/.test(valueOf(el, "code").trim()) ? null : "Enter the 6-digit code from your authenticator app."),
-        send: () => api.submitMfaCode(valueOf(el, "code").trim()),
-      });
-    }
-    return el;
-  }
-
-  function termsForm(): HTMLElement {
-    const { box, label } = agreement();
-    const submit = h("button", { className: "primary", type: "submit", textContent: "Continue" });
-    const problem = h("div", { className: "form-error", role: "alert", hidden: true });
-    const el = h("form", { className: "account-form", noValidate: true }, note("To go on, agree to the Terms of Service and Privacy Policy."), label, problem, h("div", { className: "account-actions" }, submit));
-    el.addEventListener("submit", (event) => {
-      event.preventDefault();
-      if (!box.checked) {
-        problem.hidden = false;
-        problem.textContent = "Tick the box to agree to the Terms of Service and Privacy Policy.";
-        return;
-      }
-      submit.disabled = true;
-      api.acceptTerms().then(show, (err) => {
-        submit.disabled = false;
-        problem.hidden = false;
-        problem.textContent = cleanError(err);
-      });
-    });
-    return el;
   }
 
   /** Asks the backend for the plan, for the card's status. */
@@ -500,16 +324,14 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
             : screen
               ? [screen.pill, PILL[screen.tone]]
               : ["Signed in", "submitted"]
-      : view.step
-        ? [view.step.kind === "reset-password" ? "New password" : "Signing in", "running"]
-        : ["Not signed in", ""];
+      : ["Not signed in", ""];
     pill.textContent = text;
     pill.className = `pill ${kind}`;
   }
 
   function render(): void {
     if (!view) return;
-    card.hidden = !view.available;
+    card.hidden = !view.available || !view.email;
     renderPill();
     const signedIn = !!view.email;
     signOut.hidden = !signedIn;
@@ -555,7 +377,6 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         ...(view.terms === "accepted" && devices?.notice ? [h("p", { className: "account-notice", role: "status", textContent: devices.notice })] : []),
         ...(view.terms === "accepted" && sessionNotice ? [h("p", { className: "account-notice", role: "status", textContent: sessionNotice })] : []),
         ...notice,
-        ...(view.terms === "required" ? [termsForm()] : []),
       );
       if (statusFor !== view.email) {
         statusFor = view.email;
@@ -567,6 +388,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       }
       return;
     }
+    // Signed out, the window shows the sign-in screen (gate.ts) and loads again: nothing of the account is kept.
     statusFor = null;
     planFor = null;
     if (plan) onPlan(null);
@@ -577,56 +399,17 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     managing = false;
     confirming = null;
     claim = null;
-    const step = stepFormFor(view);
-    if (step) {
-      body.replaceChildren(...notice, step);
-    } else if (form === "sign-in") {
-      body.replaceChildren(...notice, signInForm());
-    } else if (form === "sign-up") {
-      body.replaceChildren(signUpForm());
-    } else if (form === "forgot") {
-      body.replaceChildren(forgotForm());
-    } else {
-      body.replaceChildren(
-        ...notice,
-        note("Sign in or create your OneProfile account."),
-        h(
-          "div",
-          { className: "account-actions" },
-          button("secondary", "Create account", () => {
-            form = "sign-up";
-            render();
-            focusFirst();
-          }),
-          button("primary", "Sign in", () => {
-            form = "sign-in";
-            render();
-            focusFirst();
-          }),
-        ),
-      );
-    }
-  }
-
-  /** The first field still empty, where the user goes on typing. */
-  function focusFirst(): void {
-    const empty = [...body.querySelectorAll<HTMLInputElement>("input:not([type=checkbox])")].find((input) => !input.value);
-    (empty ?? body.querySelector<HTMLInputElement>("input"))?.focus();
+    body.replaceChildren(...notice);
   }
 
   function show(next: AuthView): void {
-    const changedStep = next.step?.kind !== view?.step?.kind || !!next.email !== !!view?.email;
-    // A step under way, or a sign-in, replaces the form the card had open.
-    if (next.step || next.email) form = "none";
     view = next;
-    if (next.lastEmail && !email) email = next.lastEmail;
     render();
-    if (changedStep) focusFirst();
   }
 
   signOut.addEventListener("click", () => {
     signOut.disabled = true;
-    void act(() => api.signOut(), () => (form = "none")).finally(() => (signOut.disabled = false));
+    void act(() => api.signOut()).finally(() => (signOut.disabled = false));
   });
   api.onAuth(show);
   // The plan as the backend said it after a request was refused (403 account_expired, say).

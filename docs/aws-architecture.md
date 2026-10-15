@@ -7,7 +7,7 @@ in [deployment.md](deployment.md).
 
 Phases 1 to 4 are in place: the infrastructure (`infra/`), the backend (`backend/`) with
 `GET /health`, `GET /me` and `POST /terms`, the app's API layer (`src/main/api/`), signing in
-to the OneProfile account from the app's Account card, and each account's state, trial and plan,
+to the OneProfile account from the app's sign-in screen, and each account's state, trial and plan,
 worked out by the backend; so are Phase 7's installers and updates, Phase 5's devices (each
 plan's computers, each added by signing in on it, removing one within the month's swaps, which
 signs it out) with the plan's profile limit, its one session at a time (taken over from another
@@ -15,10 +15,11 @@ of its computers), Phase 6's site catalog: a customer build of the app carries n
 site of its own, and runs the signed catalog the backend hands to an account that may use the app
 on one of its computers ("Phase 6, as built"); the owner's account with the testers it invites
 ("The owner and testers, as built"); and Phase 8's payments with Stripe (Checkout to subscribe, the
-customer portal to manage, and the signed webhook that alone writes a subscription). The session is
-the one thing in the app that gates runs: they don't start, and end after their current step, once
-the backend says another computer has it. The owner's internal build carries its sites as before,
-and, signed out or with no backend configured or reachable, works as before.
+customer portal to manage, and the signed webhook that alone writes a subscription). The app opens
+only to an account signed in that the backend let in within the last day, and shows a computer's
+profiles only to the account they belong to ("The sign-in screen and whose profiles", below); once
+open, the session is what gates runs: they don't start, and end after their current step, once the
+backend says another computer has it. The owner's internal build carries its sites as before.
 
 ## Overview
 
@@ -377,7 +378,8 @@ renderer never calls the API and never sees a token.
 | `cognito.ts` | The user pool's API over `fetch` (no AWS credentials: the client's own calls), its errors typed by Cognito's exception name. |
 | `srp.ts` | SRP-6a as Cognito does it, for the password and for a remembered device; tested against vectors from AWS's own client (`test/srp-vectors.json`). |
 | `terms.ts` | The terms' version, from `config/terms.json`, which the backend is built with too, and the documents' links under the build's `downloadsUrl`. |
-| `subscriptionService.ts` | The account's state, plan and access from `GET /me`, for the Account card's status screens ("The account's status screens" below); `unknown` while no one is signed in or offline. Asked again (`refresh`) after a request is refused for the account. |
+| `subscriptionService.ts` | The account's state, plan and access from `GET /me`, for the Account card's status screens ("The account's status screens" below) and the access gate, which hears every answer; `unknown` while no one is signed in or offline. Asked again (`refresh`) after a request is refused for the account. |
+| `accessGate.ts` | Whether the app opens: an account signed in that `GET /me` let in (a trial, a plan, the owner's or a tester's) within the last day, kept for the installation in `userData/access-check.bin` ("The sign-in screen and whose profiles" below). |
 | `upgradeService.ts` | Where every Subscribe, Upgrade, Resubscribe, Fix payment and Manage button leads (Phase 8): `POST /billing/checkout` or `/billing/portal`, the page it answers opened in the system's browser, then `GET /me` asked again every few seconds for a while (and as the window comes back) until the plan changes. A build with no backend says "Subscriptions open soon" in their place. |
 | `machineKey.ts` | This computer's machine key: an HMAC-SHA256 of the OS's machine id (IOPlatformUUID on macOS from `ioreg`, MachineGuid on Windows from the 64-bit registry, `/etc/machine-id` on Linux) with a key of the app's, read once a process. Sent as `X-Machine-Key` with every signed-in request; the id itself is never sent, kept or logged. |
 | `deviceService.ts` | This installation's id: a random UUID made once in `userData/installation.json`, written whole (`files.ts`) with its lock held, as the app, a spool runner and command-line runs share userData. Sent as `X-Installation-Id` with every signed-in request. And the account's devices: register, list, remove (Phase 5). |
@@ -800,10 +802,10 @@ Cost: four more functions within Lambda's free tier.
 ### The account's status screens (step 6 of the captain's list)
 
 The Account card says what the backend answered, and nothing else: `GET /me`'s `account` and the
-refusals of other requests. The app never decides access and never unlocks anything from what it
-holds; the backend refuses a request whatever the card shows, and runs aren't gated in the app by
-the account's status (only by the session, step 9; and a customer build has sites only while the
-backend hands it the catalog: "Phase 6, as built").
+refusals of other requests. The backend refuses a request whatever the card shows. The app opens
+only while the backend's last answer lets the account in (the sign-in screen's plan step otherwise,
+"The sign-in screen and whose profiles" below); once open, runs are gated by the session (step 9),
+and a customer build has sites only while the backend hands it the catalog ("Phase 6, as built").
 What it says (`planStatus` in `src/shared/plan.ts`, rendered by `src/renderer/account.ts`), each
 screenshot in the Light and Dark themes by `--snapshot` (`account-status-*`, `account-device-*`):
 
@@ -836,6 +838,44 @@ the main process, which opens Stripe's pages (step 8, "Phase 8, as built" below)
 account and a running tester's are a line ("Owner · unrestricted, never billed", "Pro tester ·
 through Nov 30") with no billing button, and a tester's ended grant a panel, "Your tester access has
 ended", with either plan's button ("The owner and testers, as built", below).
+
+### The sign-in screen and whose profiles
+
+The captain's ask (2026-10-14): signed out, the app showed the saved profile (name, address, SSN
+ending), the sites and the Overview, as the profiles are encrypted with the computer's own key and
+open without the account. Now:
+
+- **The window opens to a sign-in screen** (`src/renderer/gate.ts`): OneProfile's mark, name and
+  line, Sign in (Forgot password under it), Create account (the password's rules and the terms
+  checkbox with its documents), and Cognito's steps, each problem in words. Signed in, what the
+  account needs first: the backend asked ("Checking your account…"), the terms to accept, or the
+  plan step, its status and the buttons to Stripe's pages, with Check again, where the account may
+  not use the app now; an account made here sees its trial first, with the plans, and **Start
+  using OneProfile**. Then the app. Signing out shows the screen again. Each screen is shot in
+  Light and Dark by `--snapshot` (`gate-*`).
+- **Enforced in the main process** (`AccessGate`, `src/main/main.ts` `followGate`): until it is
+  open, every IPC call for a profile, the sites, runs, YOLO runs, the ledger, the health check,
+  Activity, the background runner or Gmail is refused ("Sign in to your OneProfile account
+  first."), and nothing of them is pushed to the window. It opens on `GET /me`'s
+  `access.allowed`, whoever asked it; an answer that lets the account in is kept, encrypted, in
+  `userData/access-check.bin` with when it came, and lets it in for a day without asking again (the
+  catalog's offline day). Past it, the backend is asked; unreachable, the screen says so, with Try
+  again. An answer that doesn't let it in (the trial or plan over, a payment late, turned off,
+  terms to accept) shuts the app at once. Shut, runs stop, the panel is made again empty, the
+  account's profile, ledger and Gmail tokens are forgotten, and the window's page loads again, so
+  it holds none of it. The encrypted files stay on disk.
+- **Each profile is its account's** (`src/main/profiles.ts`): `profiles.bin` names the account
+  (Cognito user id) each profile belongs to on this computer, and each account's active one. An
+  account sees only its own; one with none here gets an empty "Profile 1". Profiles of no account
+  (made before this, or listed again from their folders) are claimed by the first account to sign
+  in here.
+- **Command-line runs and spool runners** use the installation's sign-in and the backend's last
+  answer, as they use its session lease: `--test-run`, `--isolated`, `--test-mode`, `--yolo`,
+  `--yolo-spool` and the rest open the signed-in account's profiles, asking `GET /me` only past
+  the day. With no account signed in, or one the backend doesn't let in, they read no profile and
+  end, saying why; a spool runner refuses each job so. `--snapshot` keeps its own made-up account.
+- It is a display of the backend's decision, like the card: every request is still the backend's
+  to allow.
 
 ### The owner and testers, as built
 

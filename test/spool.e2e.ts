@@ -17,6 +17,9 @@ import { PACE, Spool, type SpoolJob, type SpoolResult } from "../src/main/spool"
 import { testProfile } from "./profile";
 import { check, finish } from "./e2eChecks";
 
+/** The OneProfile account whose profiles these are (its Cognito user id). */
+const ACCOUNT = "account-sam";
+
 keepInBackground();
 
 const page = (title: string, body: string) => "data:text/html," + encodeURIComponent(`<!doctype html><title>${title}</title>${body}`);
@@ -53,7 +56,7 @@ app.whenReady().then(async () => {
     const dir = path.join(root, "spool");
     let stop: (() => Promise<void>) | null = null;
     try {
-      openProfiles(userData, vault);
+      openProfiles(userData, vault, ACCOUNT);
       // The process's own profile is now Junior: each job's run is in its own profile whatever it is.
       addProfile("Junior", false);
       const sr = withProfile("Profile 1", () => ({ dir: profileDir(), partition: profilePartition() }));

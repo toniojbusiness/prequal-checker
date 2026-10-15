@@ -27,6 +27,11 @@ export class SiteLedger {
 
   constructor(private readonly test: boolean, private readonly dir: () => string, private readonly warn: (message: string) => void = () => undefined) {}
 
+  /** Drops the ledger read: signed out, nothing of the account's outcomes stays in memory. */
+  forget(): void {
+    this.cache = null;
+  }
+
   private file(): string {
     return path.join(this.dir(), this.test ? "site-ledger-test.json" : "site-ledger.json");
   }

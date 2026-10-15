@@ -7,12 +7,14 @@ import { ACCOUNT_STATES, type Me, PLANS } from "./contract";
 export const UNKNOWN_PLAN: PlanView = { state: "unknown", plan: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null };
 
 /**
- * The signed-in account's plan and state, from GET /me. Only a display of the backend's answer:
- * what the app may do is the backend's to decide, for every request, and nothing in the app waits
- * on it or unlocks anything by it.
+ * The signed-in account's plan and state, from GET /me. A display of the backend's answer: what
+ * the app may do is the backend's to decide, for every request. The window opens to the app only
+ * while the last answer says the account may use it (accessGate.ts), which keeps a computer's
+ * profiles from showing to an account that can't, and unlocks nothing the backend would refuse.
  */
 export class SubscriptionService {
   private readonly listeners = new Set<(view: PlanView) => void>();
+  private readonly answers = new Set<(view: PlanView, userId: string) => void>();
   private refreshing: Promise<void> | null = null;
   /** What GET /me said last; "unknown" until it answered, and again once signed out. */
   private said: PlanView = UNKNOWN_PLAN;
@@ -26,8 +28,15 @@ export class SubscriptionService {
   /** The account as GET /me says it now; "unknown" signed out, or where the answer doesn't say. A request that fails rejects. */
   async current(request: RequestOptions = {}): Promise<PlanView> {
     if (!this.api || !this.auth.signedIn()) return (this.said = UNKNOWN_PLAN);
-    this.said = viewOf(await this.api.get<Me | undefined>("/me", request), this.now());
+    const me = await this.api.get<Me | undefined>("/me", request);
+    this.said = viewOf(me, this.now());
+    for (const listener of this.answers) listener(this.said, typeof me?.userId === "string" ? me.userId : "");
     return this.said;
+  }
+
+  /** Tells `listener` of every answer GET /me gave, whoever asked: the access gate keeps the last (accessGate.ts). */
+  onAnswer(listener: (view: PlanView, userId: string) => void): void {
+    this.answers.add(listener);
   }
 
   /** The account as GET /me said it last, without asking: "unknown" before an answer, and signed out. */

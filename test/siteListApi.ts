@@ -153,6 +153,11 @@ const api: Api = {
   dismissSession: async () => ({ state: "unknown", heldBy: null, screen: false, problem: null, notice: null }),
   showSession: async () => ({ state: "unknown", heldBy: null, screen: false, problem: null, notice: null }),
   onSession: on("session"),
+  // Signed in, as the app is once it opens: the sidebar shows the sites.
+  getGate: async () => ({ state: "open", offline: false, problem: null }),
+  onGate: on("gate"),
+  checkGate: async () => ({ state: "open", offline: false, problem: null }),
+  continueGate: async () => ({ state: "open", offline: false, problem: null }),
 };
 
 contextBridge.exposeInMainWorld("api", api);

@@ -149,7 +149,7 @@ curl -i -X POST https://<ApiUrl>/terms
 # HTTP/2 401, the same
 ```
 
-Signing in is checked from the app (`npm start`): **Create account** on the Account card, which
+Signing in is checked from the app (`npm start`): **Create account** on the sign-in screen, which
 signs in at once (no code is emailed: the pre sign-up trigger checks the address, section 10). A
 test account is deleted after with `aws cognito-idp admin-delete-user --user-pool-id <UserPoolId> --username <email>`.
 

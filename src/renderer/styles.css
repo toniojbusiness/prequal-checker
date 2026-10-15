@@ -812,18 +812,13 @@ fieldset.field legend {
   margin-left: auto;
 }
 
-.account-body,
-.account-form {
+.account-body {
   display: grid;
   gap: 10px;
 }
 
 #account-card.folded .account-body {
   gap: 2px;
-}
-
-.account-note {
-  color: var(--muted);
 }
 
 /* What happened that no form shows: an email confirmed, a sign-in that ended. */
@@ -1091,12 +1086,6 @@ fieldset.field legend {
   white-space: nowrap;
 }
 
-/* Under a code's field, close to it. */
-.account-resend {
-  margin-top: -4px;
-  font-size: var(--text-sm);
-}
-
 /* The digits typed spaced out, for reading them against the email; the placeholder as any other. */
 .code-input:not(:placeholder-shown) {
   letter-spacing: 0.12em;
@@ -1174,6 +1163,195 @@ fieldset.field legend {
 
 .session-dialog .account-actions {
   margin-top: var(--space-1);
+}
+
+/*
+ * The sign-in screen (gate.ts): the whole window until an account may use the app, the sidebar and
+ * stage hidden behind it. OneProfile's mark, name and line, then one panel (a dialog's radius and
+ * shadow, as the in-use screen's) with the form or step, and the terms' line under it.
+ */
+.gate {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+  padding: var(--space-10) var(--space-6);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.gate-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  width: min(440px, 100%);
+}
+
+.gate-brand {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  text-align: center;
+}
+
+.gate-logo {
+  width: 52px;
+  height: 52px;
+  margin-bottom: var(--space-1);
+}
+
+.gate-logo-tile {
+  fill: var(--accent-bg);
+}
+
+.gate-logo-mark {
+  fill: var(--on-accent);
+}
+
+.gate-logo-line {
+  fill: none;
+  stroke: var(--on-accent);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.gate-name {
+  font-size: var(--text-hero);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+
+.gate-tagline {
+  font-size: var(--text-lg);
+  color: var(--muted);
+}
+
+.gate-panel {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: 0 12px 40px var(--shadow), 0 1px 3px var(--shadow);
+}
+
+.gate-form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.gate-title {
+  font-size: var(--text-3xl);
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.gate-text {
+  color: var(--muted);
+}
+
+/* Fields on the screen are a size up from the sidebar's: the one thing to do here. */
+.gate .field input {
+  height: 36px;
+  padding: 0 10px;
+  font-size: var(--text-lg);
+  font-weight: 500;
+}
+
+.gate .field span:first-child {
+  font-size: var(--text-md);
+}
+
+.gate .field-hint {
+  font-weight: 400;
+}
+
+.gate-submit {
+  width: 100%;
+  height: 36px;
+  font-size: var(--text-lg);
+}
+
+.gate-aside {
+  margin-top: calc(-1 * var(--space-2));
+  text-align: right;
+  font-size: var(--text-md);
+}
+
+.gate-resend {
+  margin-top: calc(-1 * var(--space-3));
+  font-size: var(--text-sm);
+}
+
+.gate-switch {
+  text-align: center;
+  color: var(--muted);
+}
+
+.gate-switch .link {
+  font: inherit;
+  font-weight: 550;
+}
+
+/* What happened that no form shows: a password changed, a sign-in that ended. */
+.gate-notice {
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+
+/* The signed-in account over what it needs first, with Sign out. */
+.gate-account {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.gate-email {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.gate-account .link {
+  flex: none;
+  margin-left: auto;
+}
+
+/* The plans to choose between, each with its price, a full-width row each. */
+.gate-plans {
+  display: grid;
+  gap: var(--space-2);
+}
+
+/* A plan's price and what it covers may take two lines: the button grows rather than the panel. */
+.gate-plan {
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding: 7px 14px;
+  white-space: normal;
+  line-height: 1.35;
+}
+
+.gate-terms {
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.gate-terms .link {
+  font: inherit;
+  font-weight: 550;
 }
 
 /* The terms checkbox, its links opening the documents in the browser. */

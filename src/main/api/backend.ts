@@ -1,6 +1,7 @@
 import path from "node:path";
 import { registryOf } from "../catalog";
 import type { Vault } from "../profiles";
+import { AccessGate } from "./accessGate";
 import { ApiClient } from "./apiClient";
 import { AuthService } from "./authService";
 import { type BackendConfig, builtBackend } from "./config";
@@ -39,9 +40,9 @@ export interface BackendOptions {
 /**
  * The app's backend (docs/aws-architecture.md) and every part of the app that talks to it, a
  * service a file: signing in, the subscription, this installation and the account's devices, the
- * session, the site catalog, profiles, OneProfile Run's runs, the owner's testers, and the status line. Nothing here
- * runs until asked: the app starts and works as it always has, with no backend configured or none
- * reachable, and nothing it does yet depends on one.
+ * session, the site catalog, profiles, OneProfile Run's runs, the owner's testers, the status line,
+ * and the gate the app opens through (accessGate.ts): an account signed in, that the backend let in
+ * within the last day. Nothing here runs until asked.
  *
  * Any answer that says this computer was removed from the account (403 device_removed, or GET /me's
  * device REMOVED) signs it out here, whichever service asked. Any other refusal of the account
@@ -57,6 +58,8 @@ export class Backend {
   /** Null while the build names no backend. */
   readonly api: ApiClient | null;
   readonly subscription: SubscriptionService;
+  /** Whether the app opens: an account signed in that the backend let in within the last day. */
+  readonly gate: AccessGate;
   readonly device: DeviceService;
   readonly session: SessionService;
   readonly sites: SitesService;
@@ -89,6 +92,7 @@ export class Backend {
           })
         : null;
     this.subscription = new SubscriptionService(this.api, this.auth);
+    this.gate = new AccessGate({ auth: this.auth, subscription: this.subscription, config: this.config, file: path.join(options.userData, "access-check.bin"), vault: options.vault });
     this.device = new DeviceService(options.userData, this.api, { signedIn: () => this.auth.signedIn(), appVersion: options.appVersion, ...(options.computerName ? { label: options.computerName } : {}) });
     this.testers = new TesterService(this.api, () => this.auth.signedIn());
     this.session = new SessionService(this.api, { signedIn: () => this.auth.signedIn() });
