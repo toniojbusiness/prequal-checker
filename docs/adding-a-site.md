@@ -583,6 +583,16 @@ userData folder.
    shows where filling starts. A hard-pull-only, invitation-only or no-prequal product gets no
    adapter. Where the final step words its soft pull in a way the global wording misses, a phrase
    of it in `softPullPhrases` lets a YOLO run submit it.
+   **Before a new prequalification's first real run**, read its test-mode run: every page's title
+   and the final step's disclosure, up to the button the run stops on. The site must call the check
+   a pre-qualification or pre-approval, never an application, and must say that it won't affect
+   the credit score. Its final button must be the pre-qualification button ("See if I
+   pre-qualify", "Check my rate"), not "Apply" or "Submit application". If any page is titled
+   "Apply ..." or the like, or the final disclosure can't be read without submitting, the site
+   gets no real run: record it as skipped, with the title or the missing disclosure as evidence.
+   A partner card's pre-approval page reached through an in-store or partner-location address can
+   answer as an application ("Your application is complete") even where its start page says "no
+   risk to your credit score" (the Bass Pro Shops CLUB Card, removed).
 5. **Sign-ups are free accounts only.** Never start a paid membership, subscription, card
    application or purchase. Brands sharing one account system get one adapter whose name lists
    them all, since signing up on one creates the account on all.
