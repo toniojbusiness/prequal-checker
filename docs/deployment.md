@@ -696,8 +696,12 @@ email OneProfile sends is a forgotten password's code, from Cognito's own sender
 1. **GitHub environments take deploys from master alone**, once the plan enforces it. On GitHub's
    free plan this private repository's branch policies are not enforced: staging's, turned on with
    no branch in it, still let the Deploy staging workflow run from master on 2026-10-15, and the
-   workflows' own check (from master, the name typed) is what refuses another branch. With GitHub
-   Pro, the policies below hold; `dev` takes any branch until this:
+   workflows' own check (from master, the name typed) is what refuses another branch. That check
+   is in the workflow files themselves, so it only refuses running master's workflows from another
+   branch: a branch that changes a workflow, or adds one, can run a job in any environment and get
+   that environment's AWS roles, until the roles' trust also names master's ref (GitHub's OIDC
+   subject customization, free on any plan). With GitHub Pro, the policies below hold; `dev` takes
+   any branch until this:
 
    ```sh
    R=repos/toniojbusiness/prequal-checker
