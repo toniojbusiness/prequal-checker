@@ -1,4 +1,5 @@
 import { text, type SiteQuestion } from "../adapters/questions";
+import { declineCookies } from "../adapters/kit/cookieBanner";
 import { clickIfShown } from "../adapters/kit/popups";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
@@ -21,7 +22,8 @@ const MARK_SHOWN_FORM = `(() => {
  * /registration/'s "Create a store account" asks the full name (see QUESTIONS), the email and the
  * password twice, with the required "Accept Terms & Conditions, Privacy Policy and Cookies Policy"
  * box, ticked; "Create account" creates the account (see MARK_SHOWN_FORM). Focusing the footer's
- * newsletter box opens a newsletter overlay, closed if it shows.
+ * newsletter box opens a newsletter overlay, closed if it shows. Its Cookiebot banner covers the
+ * terms box, so it is declined first.
  */
 export default {
   kind: "signup",
@@ -32,6 +34,7 @@ export default {
   category: "retail-hobbies",
   async fill(ctx) {
     await ctx.cdp.waitFor("input#user_confirm_password", 30_000);
+    await declineCookies(ctx.cdp, { timeoutMs: 10_000 });
     await ctx.cdp.waitUntil(MARK_SHOWN_FORM, 15_000);
     const form = "form[data-pq-form]";
     // One page, so there is never a button to advance with.
