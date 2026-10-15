@@ -1,7 +1,7 @@
-# Temporary (fm/pq-security-decisions): checks the repository's Actions policy (actions pinned to a
-# commit, GitHub's own and aws-actions/* alone) on the shape the deploy workflows have, and prints
-# the claims of a reusable workflow's OIDC token, never the token itself. No AWS call. Its branch
-# is deleted after the run.
+# Temporary (fm/pq-security-decisions): from this branch, in the GitHub environment dev, asks STS for
+# each of dev's GitHub roles with this job's OIDC token, expecting each refused now that their trust
+# names master's ref. Prints only STS's answer (on a success, the assumed role's ARN alone, never
+# credentials). Its branch is deleted after the run.
 name: OIDC probe
 on:
   push:
@@ -10,5 +10,21 @@ permissions:
   id-token: write
   contents: read
 jobs:
-  reusable:
-    uses: ./.github/workflows/oidc-probe-reusable.yml
+  probe:
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - name: Ask STS for dev's roles from this branch
+        env:
+          ACCOUNT: ${{ vars.AWS_ACCOUNT_ID }}
+        run: |
+          token=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
+          admitted=0
+          for role in deployer catalog-publisher releaser; do
+            if out=$(aws sts assume-role-with-web-identity --region us-east-1 --role-arn "arn:aws:iam::$ACCOUNT:role/prequal-checker-dev-$role" --role-session-name oidc-probe --web-identity-token "$token" --query AssumedRoleUser.Arn --output text 2>&1); then
+              echo "ADMITTED $role: $out"; admitted=1
+            else
+              echo "REFUSED $role: $(echo "$out" | tr '\n' ' ')"
+            fi
+          done
+          exit $admitted
