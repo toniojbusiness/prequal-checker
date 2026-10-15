@@ -1,13 +1,14 @@
 import { clipboard, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import type { AuthView, DevicesView, PlanView, SessionView, TestersView, UpgradeAction, UpgradeView } from "../shared/types";
+import type { AuthView, DevicesView, PlanView, RunPaymentView, SessionView, TestersView, UpgradeAction, UpgradeView } from "../shared/types";
 import type { AuthService } from "./api/authService";
 import type { DeviceService } from "./api/deviceService";
+import type { RunService } from "./api/runService";
 import type { SessionService } from "./api/sessionService";
 import { type SubscriptionService, UNKNOWN_PLAN } from "./api/subscriptionService";
 import type { TesterService } from "./api/testerService";
 import type { UpgradeService } from "./api/upgradeService";
 
-const UPGRADE_ACTIONS: readonly UpgradeAction[] = ["subscribe", "switch", "resubscribe", "fix-payment", "manage"];
+const UPGRADE_ACTIONS: readonly UpgradeAction[] = ["subscribe", "switch", "resubscribe", "fix-payment", "manage", "update-card", "confirm-payment"];
 
 /** A value the renderer sent, as the text it should be: anything else is empty. */
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -21,8 +22,8 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
  * computer as one of the account's devices, registered when the card shows a signed-in account
  * with its terms accepted, within the plan's computers: the account's computers, removing one.
  * The plan as the backend says it after a refused request is pushed too. And the Subscribe, Switch,
- * Resubscribe, Fix payment and Manage buttons, which all lead to UpgradeService: Stripe's pages, in
- * the browser. `changed` hears every account view, answered or pushed: a sign-in, a sign-out, the
+ * Resubscribe, Fix payment, Manage, Update card and Confirm payment buttons, which all lead to
+ * UpgradeService: Stripe's pages, in the browser. `changed` hears every account view, answered or pushed: a sign-in, a sign-out, the
  * terms accepted; `canSignOut` throws why signing out must wait (a run going on). And the owner's testers, for the Admin view's Testers panel, which the sidebar
  * offers only when the backend says the account is the owner's: the backend refuses them for any
  * other, whatever the sidebar asks.
@@ -146,4 +147,20 @@ export function registerSessionIpc(fromSidebar: (event: IpcMainInvokeEvent | Ipc
   handle("session:take-over", () => session().takeOver());
   handle("session:dismiss", () => session().dismiss());
   handle("session:show", () => session().show());
+}
+
+/**
+ * Why the last OneProfile Run run couldn't be paid for (RunService.payment), for the Account card's
+ * panel: asked from the sidebar's own page only, and each change pushed (`send`) once asked.
+ */
+export function registerRunPaymentIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void, runs: () => RunService, send: (view: RunPaymentView | null) => void): void {
+  let watching = false;
+  ipcMain.handle("runs:payment", (event): RunPaymentView | null => {
+    fromSidebar(event);
+    if (!watching) {
+      watching = true;
+      runs().onPayment(send);
+    }
+    return runs().payment();
+  });
 }

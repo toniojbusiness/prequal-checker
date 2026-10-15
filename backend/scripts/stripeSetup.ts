@@ -1,44 +1,39 @@
 import type Stripe from "stripe";
-import { PLAN_PRICES_CENTS, PRICE_LOOKUP_KEYS, RUN_METER_EVENT, WEBHOOK_EVENTS } from "../src/lib/payments.ts";
-import { METERED_PLAN, PLANS, type PlanId } from "../src/lib/plans.ts";
+import { PLAN_PRICES_CENTS, PRICE_LOOKUP_KEYS, PRICED_PLANS, RUN_PRODUCT, WEBHOOK_EVENTS } from "../src/lib/payments.ts";
+import { PLANS, type PlanId } from "../src/lib/plans.ts";
 import { PORTAL_METADATA_KEY, PORTAL_SETTINGS, STRIPE_API_VERSION } from "../src/lib/stripe.ts";
 
 /**
  * Sets up an environment's Stripe account (docs/deployment.md, section 9), from an operator's
  * computer with their own AWS credentials, the account's secret key read from Secrets Manager:
- * the plans' products and prices (found by lookup key, never by id): Pro's monthly, and Run's per
- * run, on a meter of runs that the backend sends each run to (POST /runs); the products of plans
- * retired (Starter) archived with their prices, never deleted, as they have history; the customer
- * portal's settings; and the webhook endpoint for the environment's API, whose signing secret goes
- * in the stack's PaymentWebhookSecret. Run again, it changes only what differs: a new price for a
- * plan whose price changed (its lookup key moved to it, the old one archived), the portal's
- * settings, the endpoint's events; and it makes the endpoint anew, with a new secret, only where
- * asked or where the stack's secret isn't one of Stripe's.
+ * the plans' products (Pro's with its monthly price, found by lookup key, never by id; Run's with
+ * none, as each run is charged its amount as it starts, POST /runs); what plans no longer use
+ * archived, never deleted, as it has history (Starter's product and prices, Run's metered price,
+ * and the meter of runs it billed by, turned off), and in dev and staging the subscriptions still
+ * on Run's metered price cancelled; the customer portal's settings; and the webhook endpoint for
+ * the environment's API, whose signing secret goes in the stack's PaymentWebhookSecret. Run again,
+ * it changes only what differs: a new price for a plan whose price changed (its lookup key moved
+ * to it, the old one archived), the portal's settings, the endpoint's events; and it makes the
+ * endpoint anew, with a new secret, only where asked or where the stack's secret isn't one of Stripe's.
  */
 
 /** Each plan's product, by an id of ours. */
 export const PRODUCTS: Readonly<Record<PlanId, { id: string; name: string; description: string; unitLabel?: string }>> = {
   pro: { id: "oneprofile-pro", name: "OneProfile Pro", description: "2 computers and 2 people, billed monthly" },
-  // Its unit, as Checkout, invoices and receipts name it: "$9.99 per run".
-  run: { id: "oneprofile-run", name: "OneProfile Run", description: "1 computer and any number of profiles, billed by the run", unitLabel: "run" },
+  // Its unit, as the page where a customer confirms a run's payment names it: "1 run".
+  run: { id: RUN_PRODUCT, name: "OneProfile Run", description: `1 computer and any number of profiles, ${dollars(PLAN_PRICES_CENTS.run)} per profile per run, charged when the run starts`, unitLabel: "run" },
 };
 
 /** The products of plans there are no more, archived with their prices: kept, as subscriptions and invoices refer to them. */
 export const RETIRED_PRODUCTS: readonly string[] = ["oneprofile-starter"];
 
-/** Run's meter: each run's event counts its value (1), summed over the billing period, for the customer it names. */
-export const RUN_METER = {
-  display_name: "OneProfile runs",
-  event_name: RUN_METER_EVENT,
-  default_aggregation: { formula: "sum" as const },
-  customer_mapping: { type: "by_id" as const, event_payload_key: "stripe_customer_id" },
-  value_settings: { event_payload_key: "value" },
-};
+/** The meter Run's runs were once billed by, at the month's end: turned off, as each run is now charged as it starts. */
+export const RETIRED_METER_EVENT = "oneprofile_run";
 
 /** What the setup works with: the account's API, the stack's outputs, and the webhook's secret. */
 export interface SetupDeps {
   env: "dev" | "staging" | "prod";
-  stripe: Pick<Stripe, "products" | "prices" | "billingPortal" | "webhookEndpoints" | "billing">;
+  stripe: Pick<Stripe, "products" | "prices" | "billingPortal" | "webhookEndpoints" | "billing" | "subscriptions">;
   /** Whether the key is a live one (sk_live_, rk_live_): only prod's may be, with --live. */
   live: boolean;
   /** The stack's API base URL and downloads URL. */
@@ -65,39 +60,29 @@ export async function setUpStripe(deps: SetupDeps, options: SetupOptions = {}): 
     say(`${dry ? "would " : ""}${what}`);
     return dry ? null : work();
   };
+  const retrieved = (id: string) =>
+    stripe.products.retrieve(id).catch((err: unknown) => {
+      if ((err as { code?: string }).code === "resource_missing") return null;
+      throw err;
+    });
   if (deps.live && deps.env !== "prod") throw new Error(`${deps.env} takes a Stripe test key: live keys are for prod alone, at launch`);
   say(`Stripe ${deps.live ? "LIVE" : "test"} mode, ${deps.env}, API ${STRIPE_API_VERSION}`);
-
-  // Run's meter, by its event's name: one a Stripe account, as every run's event goes to it.
-  const meters = (await stripe.billing.meters.list({ limit: 100 })).data.filter((meter) => meter.event_name === RUN_METER_EVENT);
-  let meter = meters.find((found) => found.status === "active") ?? null;
-  if (meter) {
-    if (meter.default_aggregation.formula !== RUN_METER.default_aggregation.formula || meter.customer_mapping.event_payload_key !== RUN_METER.customer_mapping.event_payload_key || meter.value_settings.event_payload_key !== RUN_METER.value_settings.event_payload_key) {
-      throw new Error(`Meter ${meter.id} (${RUN_METER_EVENT}) doesn't count runs as the backend sends them, and a meter's settings can't change: deactivate it in Stripe's Dashboard and run this again`);
-    }
-    say(`meter ${RUN_METER_EVENT}: ${meter.id}`);
-  } else if (meters[0]) {
-    const inactive = meters[0];
-    meter = await act(`reactivate meter ${RUN_METER_EVENT} (${inactive.id})`, () => stripe.billing.meters.reactivate(inactive.id));
-  } else meter = await act(`create meter ${RUN_METER_EVENT}`, () => stripe.billing.meters.create(RUN_METER));
 
   for (const plan of PLANS) {
     const product = PRODUCTS[plan];
     const wanted = { name: product.name, description: product.description, metadata: { plan }, ...(product.unitLabel ? { unit_label: product.unitLabel } : {}) };
-    const existing = await stripe.products.retrieve(product.id).catch((err: unknown) => {
-      if ((err as { code?: string }).code === "resource_missing") return null;
-      throw err;
-    });
+    const existing = await retrieved(product.id);
     if (!existing) await act(`create product ${product.id}`, () => stripe.products.create({ id: product.id, ...wanted }));
     else if (existing.name !== wanted.name || existing.description !== wanted.description || existing.metadata?.plan !== plan || (existing.unit_label ?? undefined) !== product.unitLabel || !existing.active) {
       await act(`update product ${product.id}`, () => stripe.products.update(product.id, { ...wanted, active: true }));
     } else say(`product ${product.id}: as it should be`);
+  }
 
+  for (const plan of PRICED_PLANS) {
+    const product = PRODUCTS[plan];
     const lookupKey = PRICE_LOOKUP_KEYS[plan];
     const [current] = (await stripe.prices.list({ lookup_keys: [lookupKey], limit: 1 })).data;
     const amount = PLAN_PRICES_CENTS[plan];
-    const metered = plan === METERED_PLAN;
-    const per = metered ? "a run, billed monthly" : "a month";
     const recurring = current?.recurring;
     const right =
       current &&
@@ -105,37 +90,45 @@ export async function setUpStripe(deps: SetupDeps, options: SetupOptions = {}): 
       current.currency === "usd" &&
       recurring?.interval === "month" &&
       recurring.interval_count === 1 &&
-      recurring.usage_type === (metered ? "metered" : "licensed") &&
-      (!metered || (!!meter && recurring.meter === meter.id)) &&
+      recurring.usage_type === "licensed" &&
       current.active &&
       (typeof current.product === "string" ? current.product : current.product.id) === product.id;
     if (right) {
-      say(`price ${lookupKey}: ${current.id}, $${(amount / 100).toFixed(2)} ${per}`);
+      say(`price ${lookupKey}: ${current.id}, ${dollars(amount)} a month`);
       continue;
     }
     // A price's amount can't change: a new one takes the lookup key, and the old one is archived.
-    await act(`create price ${lookupKey}: $${(amount / 100).toFixed(2)} ${per}${current ? `, in place of ${current.id}` : ""}`, () =>
+    await act(`create price ${lookupKey}: ${dollars(amount)} a month${current ? `, in place of ${current.id}` : ""}`, () =>
       stripe.prices.create({
         product: product.id,
         currency: "usd",
         unit_amount: amount,
-        // Run's: the runs the meter counted in the month, invoiced at its end.
-        recurring: { interval: "month", interval_count: 1, ...(metered ? { usage_type: "metered" as const, meter: meter?.id ?? "" } : {}) },
+        recurring: { interval: "month", interval_count: 1 },
         lookup_key: lookupKey,
         transfer_lookup_key: true,
         metadata: { plan },
-        nickname: `${product.name}, ${metered ? "per run" : "monthly"}`,
+        nickname: `${product.name}, monthly`,
       }),
     );
     if (current?.active) await act(`archive price ${current.id}`, () => stripe.prices.update(current.id, { active: false }));
   }
 
+  // Run's product keeps no price: its metered one archived, and in dev and staging the subscriptions still on it cancelled.
+  const runPrices = (await stripe.prices.list({ product: RUN_PRODUCT, limit: 100 })).data;
+  for (const price of runPrices) {
+    const live = (await stripe.subscriptions.list({ price: price.id, status: "all", limit: 100 })).data.filter((subscription) => !["canceled", "incomplete_expired"].includes(subscription.status));
+    if (live.length && deps.env === "prod") throw new Error(`${live.length} subscription${live.length === 1 ? " is" : "s are"} on Run's retired price ${price.id}: move ${live.length === 1 ? "it" : "them"} by hand first`);
+    for (const subscription of live) await act(`cancel subscription ${subscription.id} on Run's retired price ${price.id}`, () => stripe.subscriptions.cancel(subscription.id, { prorate: false, invoice_now: false }));
+    if (price.active) await act(`archive price ${price.id} (${price.lookup_key ?? RUN_PRODUCT})`, () => stripe.prices.update(price.id, { active: false }));
+  }
+  if (!runPrices.length || runPrices.every((price) => !price.active)) say(`product ${RUN_PRODUCT}: no active price, as it should be`);
+  for (const meter of (await stripe.billing.meters.list({ limit: 100 })).data.filter((found) => found.event_name === RETIRED_METER_EVENT && found.status === "active")) {
+    await act(`deactivate meter ${RETIRED_METER_EVENT} (${meter.id})`, () => stripe.billing.meters.deactivate(meter.id));
+  }
+
   // Plans there are no more: no one may buy them again, and what they billed stays as it was.
   for (const id of RETIRED_PRODUCTS) {
-    const retired = await stripe.products.retrieve(id).catch((err: unknown) => {
-      if ((err as { code?: string }).code === "resource_missing") return null;
-      throw err;
-    });
+    const retired = await retrieved(id);
     for (const price of retired ? (await stripe.prices.list({ product: id, active: true, limit: 100 })).data : []) {
       await act(`archive price ${price.id} (${price.lookup_key ?? id})`, () => stripe.prices.update(price.id, { active: false }));
     }
@@ -143,8 +136,8 @@ export async function setUpStripe(deps: SetupDeps, options: SetupOptions = {}): 
     else say(`product ${id}: ${retired ? "archived" : "none"}, as it should be`);
   }
 
-  // The portal: the card, the invoices and cancelling. No move between the plans: Stripe's portal
-  // can't move a subscription to or from Run's price billed by use, so the app's Switch opens a checkout.
+  // The portal: the card, the invoices and cancelling Pro. No move between the plans: Run has no
+  // subscription to move to, so the app's Switch opens a checkout.
   const configurations = await stripe.billingPortal.configurations.list({ limit: 100 });
   const wantedPortal = {
     name: "OneProfile: your subscription",
@@ -154,7 +147,7 @@ export async function setUpStripe(deps: SetupDeps, options: SetupOptions = {}): 
       customer_update: { enabled: false },
       invoice_history: { enabled: true },
       payment_method_update: { enabled: true },
-      // At the period's end: the terms keep access until the period ends, and refund nothing; Run's last runs are invoiced then.
+      // At the period's end: the terms keep access until the period ends, and refund nothing.
       subscription_cancel: { enabled: true, mode: "at_period_end" as const, proration_behavior: "none" as const, cancellation_reason: { enabled: true, options: ["too_expensive", "missing_features", "switched_service", "unused", "other"] as Array<"too_expensive" | "missing_features" | "switched_service" | "unused" | "other"> } },
       // Off, with no products left listed: Stripe checks those of the plans before, Starter's archived price among them.
       subscription_update: { enabled: false, default_allowed_updates: "" as const, products: "" as const },
@@ -198,4 +191,9 @@ export async function setUpStripe(deps: SetupDeps, options: SetupOptions = {}): 
   });
   if (endpoint) await act(`delete webhook endpoint ${endpoint.id}`, () => stripe.webhookEndpoints.del(endpoint.id));
   return { webhookEndpoint: made?.id ?? null };
+}
+
+/** `cents` in dollars: "$19.95". */
+function dollars(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
 }

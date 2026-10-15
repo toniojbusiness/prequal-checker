@@ -121,19 +121,22 @@ pool and the table.
 | Lambda function | `prequal-checker-<env>-sites` | `GET /sites`: the signed site catalog published now, with a 5-minute link to its script, for an account that may use the app on one of its active devices |
 | Lambda functions | `prequal-checker-<env>-adminTestersCreate`, `-adminTestersList`, `-adminTestersCancel` | `POST`, `GET` and `DELETE /admin/testers`: the owner invites, lists and cancels testers |
 | Lambda function | `prequal-checker-<env>-billingCheckout` | `POST /billing/checkout`: a Stripe Checkout page for a plan, or the customer portal for a subscription on (25 seconds, for Stripe's calls) |
-| Lambda function | `prequal-checker-<env>-runsStart` | `POST /runs`: a run starting; on OneProfile Run, told to Stripe once and counted, unless a retry |
+| Lambda function | `prequal-checker-<env>-runsStart` | `POST /runs`: a run starting; on OneProfile Run, charged once on the saved card before it starts, unless a retry (25 seconds) |
+| Lambda functions | `prequal-checker-<env>-runsBegin`, `-runsRefund` | `POST /runs/{runId}/begin` and `/refund`: a charged run's first site starting, after which it is never refunded; or its failure to start, refunded at once (the refund's 25 seconds) |
+| Lambda function | `prequal-checker-<env>-runsSweep` | Every hour (an EventBridge rule, `rate(1 hour)`, tried twice more on a failure): refunds each charged OneProfile Run run whose first site never started within its day (5 minutes, up to 100 runs a sweep) |
 | Lambda function | `prequal-checker-<env>-billingPortal` | `POST /billing/portal`: Stripe's customer portal for the account (25 seconds) |
 | Lambda function | `prequal-checker-<env>-stripeWebhook` | `POST /webhooks/stripe`, open: Stripe's signed events, the only writer of a subscription (25 seconds) |
-| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `preSignUp` none (it asks DNS alone); `postConfirmation` `UpdateItem` on the table and Cognito's `AdminUserGlobalSignOut` on the user pool (in a policy of its own, as the pool names the function); `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret; `trialSignups` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, and Cognito's `AdminForgetDevice` on the user pool; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `sessionsLease` `Query` and `PutItem`; `sessionsRelease` `Query` and `DeleteItem`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal); `adminTestersCreate` `Query`, `PutItem`, and Cognito's `AdminCreateUser` (with a temporary password, no email) and `AdminGetUser`; `adminTestersList` `Query` on the table and on GSI1 alone, and `AdminGetUser`; `adminTestersCancel` `Query`, `PutItem`, `UpdateItem` and `AdminGetUser`; `billingCheckout` `Query`, `GetItem`, `PutItem`, `UpdateItem`, Stripe's key and `AdminGetUser`; `billingPortal` `Query` and Stripe's key; `runsStart` `Query`, `GetItem`, `PutItem`, `UpdateItem` and Stripe's key; `stripeWebhook` `GetItem`, `PutItem`, `UpdateItem`, `Query` on GSI1 alone, Stripe's key and the webhook secret. No role may change a user's groups, attributes or password, and none may send email or call SES |
+| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `preSignUp` none (it asks DNS alone); `postConfirmation` `UpdateItem` on the table and Cognito's `AdminUserGlobalSignOut` on the user pool (in a policy of its own, as the pool names the function); `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret; `trialSignups` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, and Cognito's `AdminForgetDevice` on the user pool; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `sessionsLease` `Query` and `PutItem`; `sessionsRelease` `Query` and `DeleteItem`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal); `adminTestersCreate` `Query`, `PutItem`, and Cognito's `AdminCreateUser` (with a temporary password, no email) and `AdminGetUser`; `adminTestersList` `Query` on the table and on GSI1 alone, and `AdminGetUser`; `adminTestersCancel` `Query`, `PutItem`, `UpdateItem` and `AdminGetUser`; `billingCheckout` `Query`, `GetItem`, `PutItem`, `UpdateItem`, Stripe's key and `AdminGetUser`; `billingPortal` `Query` and Stripe's key; `runsStart` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and Stripe's key; `runsBegin` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and nothing of Stripe's; `runsRefund` and `runsSweep` `Query`, `GetItem`, `UpdateItem`, `DeleteItem` and Stripe's key; `stripeWebhook` `GetItem`, `PutItem`, `UpdateItem`, `Query` on GSI1 alone, Stripe's key and the webhook secret. No role may change a user's groups, attributes or password, and none may send email or call SES |
 | Cognito user pool | `prequal-checker-<env>` | Customers' accounts: self sign-up, confirmed at once by the pre sign-up trigger, email sign-in, verified email, 12-character passwords with all four character kinds, optional TOTP MFA, every device remembered (device tracking), Essentials plan; its one email, a forgotten password's code, from Cognito's own sender in every environment |
 | Cognito user pool group | `owners` | The owner's account (unrestricted, never billed), named in its access token's `cognito:groups`; only the admin script puts an account in it |
 | Cognito app client | `prequal-checker-<env>-desktop` | The desktop app: public (no secret), SRP sign-in, refresh tokens 30 days, access and ID tokens 1 hour, 10 minutes for a sign-in's steps, token revocation, no user-existence errors, OAuth off |
 | DynamoDB table | `prequal-checker-<env>` | Accounts, trials, subscriptions, devices (below) |
 | Secrets Manager secret | generated (`FingerprintSecret`) | The key of the backend's HMACs of what the app fingerprints, each with its own prefix: a computer's machine key for its one trial (Phase 4), and a profile's fingerprint (Phase 5). Random, made by Secrets Manager; `me` and `profilesClaim` read it. Kept as the table is, as a new one would make every key in the table mean nothing |
 | Secrets Manager secret | generated (`PaymentWebhookSecret`) | The Stripe webhook endpoint's signing secret (`whsec_...`), which the setup script puts in it (a random placeholder before, which no signature matches); `stripeWebhook` alone reads it. Its properties never change, so no deploy generates a new value over Stripe's |
-| Secrets Manager secret | `prequal-checker/<env>/stripe-secret-key` (`StripeSecretKeyName` output): the owner's, not the stack's | The environment's Stripe secret key (a test key in dev and staging); the three payment functions alone read it |
+| Secrets Manager secret | `prequal-checker/<env>/stripe-secret-key` (`StripeSecretKeyName` output): the owner's, not the stack's | The environment's Stripe secret key (a test key in dev and staging); the payment functions alone read it (not `runsBegin`) |
 | CloudWatch log groups | `/aws/lambda/prequal-checker-<env>-<function>`, `/aws/apigateway/prequal-checker-<env>` | Function logs (JSON) and API access logs |
 | CloudWatch alarm | `prequal-checker-<env>-api-5xx` | 5 or more server errors in 5 minutes, in every environment |
+| CloudWatch alarm | `prequal-checker-<env>-runs-sweep-errors` | The runs sweep failed in an hour (a run it couldn't settle: a refund may be owed; its log says which) |
 | SNS topic | `prequal-checker-<env>-alarms` | Where the alarm goes: an email subscription for `toniojbusiness@gmail.com` (`ALARM_EMAIL` in `infra/lib/environments.ts`), confirmed once from the email AWS sends |
 | S3 bucket | generated (`DownloadsBucketName` output) | Installers and the update feeds (Phase 7): private, public access blocked, versioned (old versions kept 90 days), encrypted (SSE-S3), HTTPS only; retained in staging and prod |
 | CloudFront distribution | its own `*.cloudfront.net` domain (`DownloadsUrl` output) | Serves the bucket over HTTPS only (origin access control: only this distribution may read it), North America and Europe's edges |
@@ -248,7 +251,7 @@ question is about one account, and a single query on the account's partition ans
 | Trial | `USER#<sub>` | `TRIAL` | | | `plan` (`pro`), `startedAt` (the server's time), `signups` (30), `signupsUsed`, `usedUpAt` (when its last was taken), `profile` (the code of the one profile it is for, set by its first sign-up), `installationId` it started on, `computer`: the key of the computer's `TRIALCOMPUTER#` claim. One from the 24-hour trial before (`endsAt`, no `signups`) is a trial of 30, none taken: its `endsAt` is read by nothing |
 | Trial sign-up | `RUNS#<sub>` | `TRIALSIGNUP#<site>` | | | A sign-up the trial took (`POST /trial/signups`): `profile`, `takenAt`. `<site>` is the app's code of the profile and the site (opaque, as a run's), so running it again takes none. In the runs partition, which the account's query never reads |
 | Trial computer | `TRIALCOMPUTER#<key>` | `CLAIM` | | | `userId` (the account whose trial it was), `claimedAt`. `<key>` is the backend's HMAC-SHA256 of the app's machine key with the fingerprint secret, base64url: never the machine id, nor the app's key of it. Kept after an account goes (the privacy policy's trial records) |
-| Subscription | `USER#<sub>` | `SUBSCRIPTION` | | | `provider` (stripe; `admin` for a test's), `providerSubscriptionId`, `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`), `plan`, `currentPeriodEnd`, `cancelAtPeriodEnd`, `pastDueSince` (the first failed payment, which the grace runs from), `lastEventAt` |
+| Subscription | `USER#<sub>` | `SUBSCRIPTION` | | | `provider` (stripe; `admin` for a test's), `providerSubscriptionId`, `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`), `plan`, `currentPeriodEnd`, `cancelAtPeriodEnd`, `pastDueSince` (the first failed payment, which the grace runs from), `followedBy` (`run`, for a Pro the account moved to Run from: Run's from its end), `lastEventAt`. OneProfile Run's is a card saved and no subscription: `ACTIVE`, `plan` `run`, no `providerSubscriptionId` |
 | Plan entitlements | `PLAN#<plan>` | `ENTITLEMENTS` | | | `maxDevices`, `maxProfiles`, `swapsPer30Days` (Pro: 2, 2, 2; Run: 1, null for any number, 2), seeded from `backend/src/lib/plans.ts` the first time a plan is asked for; `updatedBy`, `updatedAt` once changed. A `PLAN#starter` item from before stays, read by nothing, as does a `trialHours` from the 24-hour trial |
 | Account entitlements | `USER#<sub>` | `ENTITLEMENTS` | | | Overrides of the plan's: any of the above, `grantedBy`, `grantedAt`, `reason` |
 | Tester grant | `USER#<sub>` | `TESTER` | `TESTERS` | `USER#<sub>` | The owner's grant of free Pro-level access: `grantedBy` (the owner's user id), `grantedAt`, `endsAt` (none: until cancelled), `cancelledAt`, `cancelledBy`. Read with the rest of the account at every request |
@@ -259,9 +262,10 @@ question is about one account, and a single query on the account's partition ans
 | Profile claim | `USER#<sub>` | `PROFILE#<key>` | | | `claimedAt`, `installationId`; `<key>` is the app's fingerprint keyed again with the backend's secret ("Licensing and sharing") |
 | Use signal | `USER#<sub>` | `SIGNAL#<time>` | | | `installationId`, `network` (a hash of the source address's /24 or /48), `country`, `expiresAt` (30 days) |
 | Webhook event | `WEBHOOK#stripe#<eventId>` | `EVENT` | | | `created` (Stripe's time of it), `receivedAt`, `expiresAt` (30 days) |
-| Run usage | `USER#<sub>` | `USAGE` | | | OneProfile Run's billed runs of the subscription's period: `periodEnd` (its `currentPeriodEnd` as the runs were counted), `runs`, `lastRunAt`. Read with the account (access pattern 1), for `GET /me`'s count |
-| Run | `RUNS#<sub>` | `RUN#<runId>` | | | A run a Run account started (`POST /runs`): `kind` (`yolo` or `site`), `startedAt` (the server's time of its first request, the time Stripe is told), `state` (`pending` until Stripe has it, `billed`, or `retry`), `retryOf` (the billed run a retry is part of), `billedAt`, `expiresAt` (400 days). A partition of its own, so the account's query never reads the runs |
-| Run's cover | `RUNS#<sub>` | `COVER#<startedAt>#<runId>` | | | What a billed run covers for 24 hours, as the app's codes (opaque: HMACs with a key that never leaves the computer): `kind`, `profile`, and for a site run alone `site`; a pass covers every start of its profile, a site alone that site. `expiresAt` (48 hours) |
+| Run usage | `USER#<sub>` | `USAGE` | | | OneProfile Run's runs of the calendar month (UTC) that were charged and began: `periodEnd` (the first moment of the next month), `runs`, `lastRunAt`. Read with the account (access pattern 1), for `GET /me`'s count |
+| Run | `RUNS#<sub>` | `RUN#<runId>` | | | A run a Run account started (`POST /runs`): `kind` (`yolo` or `site`), `startedAt` (the server's time of its first request: its 24 hours start then), `state` (`charging`, `confirming` (its bank asked the customer to confirm), `paid`, `begun`, `declined`, `refunding`, `refunded`, `abandoned`, or `retry`), `retryOf` (the charged run a retry is part of), `amountCents`, `paymentIntentId`, `confirmation` (Stripe's page for the bank's confirmation: `sessionId`, `url`, `expiresAt`), `paidAt`, `begunAt`, `declined` (`code`, `message`), `refundedAt`, `refundReason` (`start_failed`, `never_began`, `charge_unfinished`), `refundDetail` (the app's words), `refundId`, `abandonedAt`, `expiresAt` (400 days). A partition of its own, so the account's query never reads the runs |
+| Run's cover | `RUNS#<sub>` | `COVER#<startedAt>#<runId>` | | | What a charged run covers for 24 hours, as the app's codes (opaque: HMACs with a key that never leaves the computer): `kind`, `profile`, and for a site run alone `site`; a pass covers every start of its profile, a site alone that site. Deleted when the run is refunded. `expiresAt` (48 hours) |
+| Open run | `OPENRUNS` | `<startedAt>#<sub>#<runId>` | | | A run whose money is at stake (its charge not settled, or charged and not begun): `userId`, `runId`, `startedAt`; deleted when it begins, is refused, refunded or given up. The hourly sweep reads those a day old. `expiresAt` (30 days, a backstop) |
 
 `<sub>` is the Cognito user id; `<plan>` is `pro` or `run`. The `VERIFY#` and `TAKEOVER#`
 codes of before codes were dropped (and the account's `recentCodes`) are read by nothing; each
@@ -331,16 +335,23 @@ Access patterns:
 13. **The records of role changes**, newest first: `Query` on `PK = AUDIT`, `ScanIndexForward`
     false (the admin script's `audit`).
 14. **Whether a run is a retry**: `Query` on `PK = RUNS#<sub>` with `SK BETWEEN COVER#<a day ago>
-    AND COVER#~` (the billed runs of the last 24 hours and what they cover), and a consistent
+    AND COVER#~` (the charged runs of the last 24 hours and what they cover), and a consistent
     `GetItem` of `RUN#<runId>` (the same run said again).
-15. **Billing a run**: `PutItem` of `RUN#<runId>` (`pending`, with `attribute_not_exists`, so a
-    run is started once); then, Stripe told of it, one `TransactWriteItems`: the run `billed` on
-    condition it is `pending`, its `COVER#` item put, and the account's `USAGE` put on condition its
-    `periodEnd` and `runs` are the ones read, so two requests of one run count it once, and two
-    runs at once both.
+15. **Charging a run, and its life after**: one `TransactWriteItems` puts `RUN#<runId>`
+    (`charging`, with `attribute_not_exists`, so a run is started once) and its `OPENRUNS` item.
+    Each step after is one `TransactWriteItems` on condition of the run's state as read
+    (`runs.ts`, `Transition`): its payment's id recorded before the payment is confirmed; `paid`
+    with its `COVER#` put; `confirming`; `declined` with its `OPENRUNS` item deleted; `begun` with
+    its `OPENRUNS` item deleted and the account's `USAGE` put on condition its `periodEnd` and `runs`
+    are the ones read, so two requests of one run count it once, and two runs at once both;
+    `refunding`, then `refunded` with its `COVER#` and `OPENRUNS` items deleted; `abandoned`.
+16. **The runs to settle**: `Query` on `PK = OPENRUNS` with `SK < <a day ago>`, oldest first, up
+    to 100 an hour (the sweep); each run read again before it is settled.
 
 Time to live only tidies expired items away (it can lag by hours); every check compares times
 itself (`leaseUntil`, a code's `expiresAt`), so nothing depends on when an item is deleted.
+The one scheduled job is the runs sweep (access pattern 16), which refunds money taken for a run
+that never started; no account's state depends on it.
 
 No access pattern scans the table. Reports over all accounts (at about 100 customers) can scan
 it from an administrator's machine or export it with point-in-time recovery.
@@ -690,14 +701,15 @@ held back by the backend, never by the app alone. Each measure, how it is built,
 | 4. **A new device needs the account's password** | The captain's decision (2026-10-14): no code is emailed for a new device, nor to take the session over. Signing in on the computer is the proof; the plan's devices (1), its swaps (2) and the one session at a time (3) still bound how far one account goes. A new installation's device is `ACTIVE` at its first registration, within the plan's limit. Until then, a code was emailed for each (SES, its HMAC kept, 10 minutes, 5 tries, rate-limited), which needed a sending identity, SES's production access and a domain before launch | none |
 | 5. **Removing a device revokes its sign-in at once** | The device becomes `REMOVED`, and every protected call and lease renewal checks the device, so it is refused at its next request. Cognito's `AdminForgetDevice` also forgets the device its refresh token is bound to (device tracking, Phase 3), which stops it refreshing (confirmed on dev). For a compromised account, `AdminUserGlobalSignOut` ends every sign-in | none |
 | 6. **Unusual use** | Each lease taken and device registered writes a `SIGNAL#` (the installation, a hash of the source network, the country); rules over the last day (distinct devices, networks, countries) set `reviewRequired` (the next device is checked again, how to be decided with the checks) or `DISABLED` for review, with an alarm to the captain. The country comes from CloudFront's viewer headers, so CloudFront goes in front of the API (also the way to AWS WAF if ever needed). Cognito's threat protection (the Plus plan's adaptive authentication: risky sign-ins asked for more, or blocked) adds sign-in risk on top | CloudFront within its free tier; Plus is $0.02 a monthly user with no free tier, about $2 a month at 100 (optional) |
-| 7. **A profile limit a plan** (Pro 2 people; Run any number, each profile's runs billed) | The app derives a fingerprint of the profile's identity (normalized name, date of birth and SSN) with scrypt and a random salt of the account's, so the same person in two accounts can't be linked, and sends only that; the backend keys it again with a secret of its own (HMAC with the fingerprint secret, made in Phase 4) before storing it as `PROFILE#<key>`, so even the table and the salt together don't let anyone recover or test an identity. Counted against the plan as devices are (access pattern 9). A changed app can send a made-up fingerprint: this holds back sharing by ordinary customers, not a determined one | none beyond the secret already there |
+| 7. **A profile limit a plan** (Pro 2 people; Run any number, each profile's runs charged) | The app derives a fingerprint of the profile's identity (normalized name, date of birth and SSN) with scrypt and a random salt of the account's, so the same person in two accounts can't be linked, and sends only that; the backend keys it again with a secret of its own (HMAC with the fingerprint secret, made in Phase 4) before storing it as `PROFILE#<key>`, so even the table and the salt together don't let anyone recover or test an identity. Counted against the plan as devices are (access pattern 9). A changed app can send a made-up fingerprint: this holds back sharing by ordinary customers, not a determined one | none beyond the secret already there |
 
-OneProfile Run is billed by the run, and runs are counted the same way: by the backend, never by
+OneProfile Run is charged by the run, and runs are counted the same way: by the backend, never by
 the app's word. The app says each run as it starts (`POST /runs`: its id, a YOLO start or a site
 alone, and codes of the profile and site) and starts it only once answered; the backend alone
-decides whether it is a new run, told to Stripe once, or part of a billed one of the last 24 hours
-("OneProfile Pro and Run, as built", below). A changed app could say nothing, as with the measures above: this bills ordinary
-customers rightly, and can't stop a determined one from running unbilled.
+decides whether it is a new run, charged on the saved card before the answer, or part of a charged
+one of the last 24 hours ("OneProfile Run, charged as each run starts", below). A changed app could
+say nothing, as with the measures above: this charges ordinary customers rightly, and can't stop a
+determined one from running uncharged.
 
 The app's state for all of it comes from `GET /me`, which grows from the first `{ userId }`
 without changing what it already returns; its full shape, and every route above, are in
@@ -1238,6 +1250,9 @@ environment), and Stripe's own fees on each payment.
 
 ### OneProfile Pro and Run, as built
 
+Run's billing at the month's end was since replaced: each run is charged as it starts, and Run is
+$19.95 ("OneProfile Run, charged as each run starts", below).
+
 The captain's change: one plan a month and one billed by the run, in place of Starter and Pro.
 Firstmate's recommended choices, made under the captain's full control: Pro keeps Pro's price and
 limits; Run is $9.99 a run, 1 computer and any number of people's profiles (the captain's
@@ -1357,3 +1372,100 @@ The captain's change (2026-10-15): the 24-hour trial is a trial of 30 free sign-
 - **Terms**: section 5 says the 30-sign-up trial. Its substance on payment (none for the trial, no
   plan by itself) didn't change, so the terms' version stays 2026-10.
 
+### OneProfile Run, charged as each run starts
+
+The captain's change: "No we charge right away. They can run up runs and never pay if they lock
+their card", and then "Let's charge 19.95 per run". Run billed at the month's end let a customer
+start runs and lock the card before the invoice; now each run is charged on the saved card as it
+starts, and the app starts it only once the charge went through. The captain's choices (relayed by
+firstmate): no refunds but a run that never started, and a move from Pro to Run takes effect when
+the Pro month paid for ends, nothing prorated or refunded.
+
+| | OneProfile Pro | OneProfile Run |
+| --- | --- | --- |
+| Price | $59.95 a month, paid ahead | $19.95 per profile per run, charged when the run starts |
+| In Stripe | product `oneprofile-pro`, price `oneprofile-pro-monthly` | product `oneprofile-run`, no price: a card saved (Checkout in setup mode), and one PaymentIntent a run |
+
+A run is still one YOLO pass over every section for one profile, or one site run by itself, and a
+start a charged run of the last 24 hours covers (a pass of the same profile; a site alone, that
+site's) is a retry, charged nothing. A pass is one profile's, so its charge is $19.95.
+
+Backend (`backend/`):
+
+- **Choosing Run** (`POST /billing/checkout` with `run`): a Checkout session in setup mode (cards
+  only, Apple Pay among them; Link hidden, as its bank payments settle in days), no subscription,
+  nothing charged; the page says what each run is charged. The webhook, on
+  its `checkout.session.completed`, reads the session again, makes its card the customer's default
+  (`invoice_settings.default_payment_method`, which every run is charged on), and with no
+  subscription of the customer's on, writes Run's `SUBSCRIPTION` item (`ACTIVE`, `plan` `run`, no
+  subscription id), on from then until the account moves to Pro. Run has nothing to cancel: the
+  portal changes or removes the card, and nothing is charged but a run started.
+- **Pro to Run**: the same checkout saves the card; the webhook then sets Pro to end at its
+  period's end (`cancel_at_period_end`, or the `cancel_at` a portal cancelling set), `proration_behavior`
+  none, and marks it `oneprofile_run_from` (that end). Pro's own `updated` event writes it
+  `CANCELLED` with `followedBy: run`; `accountStatus` makes it Run's `ACTIVE` from its end, by the
+  server's clock, and its `deleted` event writes Run's item (`subscriptionItemFor`). A Pro renewed
+  in the portal after the move has the mark taken off (`dropRunMove`), so a later cancelling ends
+  it with no Run after. **Run to Pro** is Pro's checkout; once Pro is active it takes Run's place
+  (Run has no subscription to end). The moves' computer and people checks are as before.
+- **`POST /runs`** (`runsStart.ts`, the steps in `src/lib/runPayments.ts`, the table in
+  `src/lib/runs.ts`): a new run's record is put `charging` with an `OPENRUNS` item (its money at
+  stake), then the charge: a PaymentIntent of $19.95 on the customer's default card (or its newest
+  card), cards only, its receipt to the customer's email, made unconfirmed with an idempotency key
+  of the run (`oneprofile-run-<userId>-<runId>`) and its id recorded, then confirmed off-session
+  (another key), so the record knows the payment before any money moves. Succeeded: `paid`, its
+  cover put, `200`. Refused by the card: `declined` (Stripe's decline code, and words a customer
+  may be told: the bank's reason where it helps, such as no funds or expired, else only that it
+  was declined, as Stripe advises), its `OPENRUNS` item deleted, `402 payment_declined`; no card:
+  `402 payment_method_missing`. The bank asking the customer to confirm (3-D Secure, which an
+  off-session payment can't do): the off-session PaymentIntent cancelled, and a Checkout session
+  in payment mode for the run alone (the Run product at $19.95, `setup_future_usage` off-session,
+  open an hour from the run's start, one a run by an idempotency key), the run `confirming`, `402
+  payment_needs_authentication` with its URL; the same run id said again reads the session: paid,
+  its card made the default and the run `paid` on that payment; open, the same page; closed
+  unpaid, `declined` (`authentication_expired`). Every step is a conditional write on the run's
+  state, so two requests of one run, or a retry after a crash, charge once.
+- **`POST /runs/{runId}/begin`** (`runsBegin.ts`): the app says the run's first site is starting,
+  and waits on it. The run (or the run a retry is part of) `begun`, its `OPENRUNS` item deleted,
+  and counted in the month's `USAGE`; from then on it is never refunded. Refunded first: `409
+  run_refunded`, and the app doesn't start the site.
+- **Refunds, only of a run that never started**: `POST /runs/{runId}/refund` (`runsRefund.ts`), the
+  app saying a charged run failed to start before its first site, refunds it at once (`start_failed`,
+  with the app's words); and the **hourly sweep** (`runsSweep.ts`, an EventBridge rule) settles
+  every run whose money is still at stake a day after its start (the `OPENRUNS` items): charged
+  and never begun (the app closed or crashed before its first site, and nothing started again under
+  its cover in the day, which a retry's begin would have used) refunded (`never_began`); a charge
+  that went through after its request gave up refunded (`charge_unfinished`); one that didn't, its
+  payment or page closed and the run `abandoned`. A refund marks the run `refunding` first, so a
+  begin after it is refused, then refunds in full (one refund a payment, by an idempotency key),
+  then `refunded`, its cover deleted, so a run after it is charged anew. A sweep that couldn't
+  settle a run fails, which alarms (`runs-sweep-errors`); the next hour tries again.
+- **`GET /me`** says Run's month (UTC) of runs charged and begun (`USAGE`) and `centsPerRun`
+  (1995); `account.subscription.followedBy` says a Pro moving to Run.
+- **The setup script** no longer makes the meter or a price for Run: Run's product stays (the
+  confirmation page names it), its metered price `oneprofile-run-per-run` is archived, the meter
+  `oneprofile_run` deactivated, and in dev and staging the subscriptions still on that price are
+  cancelled (nothing invoiced: their data is disposable); in prod one would stop the setup.
+
+Infrastructure (`infra/lib/payments.ts`): `runsStart` now `DeleteItem` too (a refused run's
+`OPENRUNS` item) and `DOWNLOADS_URL` (the confirmation page's return pages); `runsBegin` (no
+Stripe key), `runsRefund` (throttled as the billing routes), `runsSweep` (5 minutes) and their
+routes; the hourly rule; the sweep's alarm on the environment's alarms topic.
+
+App: `src/main/api/runService.ts` says each run (POST /runs) and answers a `StartedRun`: `begin`,
+awaited as its first site starts (`beforeFirstSite` in `main.ts`, once however many sites start at
+once, a failure stopping the run after that site), and `failed`, said where a charged run fails to
+start before it (a YOLO run's lanes, a spool job's window), which refunds it. A card refused, none
+saved, or a bank's confirmation is a payment problem the Account card shows as a panel with
+**Update card** (the portal) or **Confirm payment** (Stripe's page for the run, opened in the
+browser); started again after the confirmation, the same profile's run keeps its id, so the payment
+confirmed is its charge. The card's buttons: "OneProfile Run · $19.95 per profile per run, charged
+when the run starts", and "OneProfile Pro · $59.95/mo · 2 computers · 2 profiles"; Run's line "Run
+plan · $19.95 a run", its runs this month "2 runs this month · $39.90 charged"; a Pro moving to Run
+"Pro plan · Run from Nov 13", saying Pro stays on until then.
+
+Checked end to end on dev in Stripe's test mode (deployment.md, "Deployed so far", "dev, OneProfile
+Run charged as each run starts").
+
+Cost: three more functions within Lambda's free tier, an EventBridge rule (free for schedules), an
+alarm ($0.10 a month), and Stripe's fees on each run's payment (a refund doesn't return Stripe's fee).

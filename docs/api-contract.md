@@ -23,7 +23,9 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `DELETE /admin/testers/{userId}` | token, active device, session, owner | built | `admin.ts` | `testerService.ts` |
 | `POST /billing/checkout` | token, the terms, not disabled, not never billed | 8, built | `payments.ts` | `upgradeService.ts` |
 | `POST /billing/portal` | token | 8, built | `payments.ts` | `upgradeService.ts` |
-| `POST /runs` | token, active device, session | built with OneProfile Run | `payments.ts` | `runService.ts` |
+| `POST /runs` | token, active device, session | built with OneProfile Run; charged as each run starts | `payments.ts` | `runService.ts` |
+| `POST /runs/{runId}/begin` | token, active device, session | built with Run charged as each run starts | `payments.ts` | `runService.ts` |
+| `POST /runs/{runId}/refund` | token, active device | built with Run charged as each run starts | `payments.ts` | `runService.ts` |
 | `POST /webhooks/stripe` | open, Stripe's signature | 8, built | `payments.ts` | none: Stripe calls it |
 
 ## Conventions
@@ -121,6 +123,14 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 403 | `trial_one_profile` | `POST /trial/signups` for another profile than the one the trial is for; `trial` |
 | 409 | `no_billing_account` | `POST /billing/portal` for an account that never subscribed: it has no Stripe customer |
 | 409 | `plan_too_small` | `POST /billing/checkout` moving to a plan that allows fewer computers or people than the account has (Pro to Run with 2 computers, Run to Pro with 3 or more people); `plan`, `maxDevices`, `maxProfiles` (null: any number), and the account's `devices` and `profiles` |
+| 402 | `payment_declined` | `POST /runs`: the run's charge was refused by the card's bank, so it doesn't start; `code` (Stripe's decline code) and `declineMessage`, the reason a customer may be told |
+| 402 | `payment_method_missing` | `POST /runs`: the account has no card saved for OneProfile Run |
+| 402 | `payment_needs_authentication` | `POST /runs`: the card's bank asks the customer to confirm the payment, which an off-session charge can't; `url` (Stripe's page for this run's payment) and `expiresAt`. Paid there, the same run id said again starts it |
+| 404 | `run_not_found` | `POST /runs/{runId}/begin` or `/refund` for a run the account never started (or an id that isn't a UUID) |
+| 409 | `run_refunded` | The run was refunded (or is being) before its first site started: it must not go on; `reason` |
+| 409 | `run_ended` | `POST /runs` for a run given up with no money taken (its charge never finished, or its payment page closed unpaid) |
+| 409 | `run_not_paid` | `POST /runs/{runId}/begin` for a run not charged: declined, or its charge not finished |
+| 409 | `run_begun` | `POST /runs/{runId}/refund` for a run whose first site started: it isn't refunded |
 | 410 | `session_lost` | The lease renewed had run out and another installation took the session; `heldBy` |
 | 500 | `internal_error` | Anything else; the details are in the function's log, never in the answer |
 | 503 | `catalog_unavailable` | `GET /sites` before any site catalog is published to the environment |
@@ -201,14 +211,18 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
   has left (`signupsLeft`, never fewer than 0). The clock never ends a trial: its sign-ups do. A
   trial from the 24-hour trial before has 30, none taken. Null otherwise.
 - `account.subscription`, when there is one: its `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`,
-  `EXPIRED`, as the payment provider's webhook writes it), `plan`, `currentPeriodEnd`,
-  `cancelAtPeriodEnd`, and `graceEndsAt` (3 days from the first failed payment, for `PAST_DUE`;
-  null otherwise). Null otherwise.
-- `account.usage`, on OneProfile Run's Stripe subscription: `runs`, the runs billed in the
-  subscription's period so far (`POST /runs`; a new period counts from 0), and `centsPerRun`
-  (999), for the Account card's estimate ("2 runs this month · $19.98 so far"). Stripe's invoice is
-  what is charged. Null on any other plan, for the owner's and a tester's, and for a test
-  subscription the admin script set.
+  `EXPIRED`, as the payment provider's webhook writes it), `plan`, `currentPeriodEnd` (null for
+  Run, which has no period), `cancelAtPeriodEnd`, `graceEndsAt` (3 days from the first failed
+  payment, for `PAST_DUE`; null otherwise), and `followedBy`: `run` for a Pro subscription the
+  account moved to Run from (`CANCELLED`, on until `currentPeriodEnd`, then Run: from that time
+  the answer is Run's, `ACTIVE`, though Stripe's event saying Pro ended may not have come yet),
+  null otherwise. OneProfile Run is a card saved through Stripe and no subscription: `ACTIVE`,
+  `plan` `run`, until the account moves to Pro. Null with neither.
+- `account.usage`, on OneProfile Run (its card saved through Stripe): `runs`, the runs charged this
+  calendar month (UTC) whose first site started (`POST /runs`, `POST /runs/{runId}/begin`; a new
+  month counts from 0), and `centsPerRun` (1995), for the Account card ("2 runs this month · $39.90
+  charged"). Stripe's payments are what is charged. Null on any other plan, for the owner's and a
+  tester's, and for a test subscription the admin script set.
 - `entitlements`: what the plan allows the account (the plan's limits with the account's own
   overrides, if support granted any); null with no plan. On the trial, Pro's with one profile
   (`maxProfiles: 1`, whatever the overrides). For the owner's account each is null: no limit at all.
@@ -455,7 +469,7 @@ whatever its copy.
 ### `POST /profiles/claim`
 
 Token, active device, session, the account checks. Claims a person against the plan's limit (Pro 2;
-none on Run, whose each profile's runs are billed, nor for the owner's account: both answer `max: null`). `fingerprint` is derived on the computer (`src/main/api/profileService.ts`): scrypt (N
+none on Run, whose each profile's runs are charged, nor for the owner's account: both answer `max: null`). `fingerprint` is derived on the computer (`src/main/api/profileService.ts`): scrypt (N
 2^15, r 8, p 1, 32 bytes) of the profile's normalized identity (first and last name, letters only
 in lower case without accents; date of birth; SSN's digits) with `GET /me`'s `profiles.salt`,
 base64url (43 characters). The backend keys it again with the fingerprint secret (HMAC-SHA256)
@@ -527,7 +541,7 @@ Errors: `404 tester_not_found`, `403 owner_required`, the device and account che
 Token; the current terms accepted (`403 terms_required`), not turned off (`403
 account_disabled`), and not an account that is never billed, the owner's or a running tester's
 (`403 billing_exempt`). Not the other account checks: an account whose trial or subscription is over
-may subscribe, from any of its computers. Where the app's Subscribe and Switch buttons lead,
+may choose a plan, from any of its computers. Where the app's Subscribe and Switch buttons lead,
 opened in the browser. `plan` is `pro` or `run`.
 
 ```json
@@ -536,24 +550,22 @@ opened in the browser. `plan` is `pro` or `run`.
 200 { "url": "https://billing.stripe.com/p/session/…", "opens": "portal" }
 ```
 
-- With no subscription of the account's on in Stripe (asked of Stripe, not the table), a Stripe
-  Checkout page subscribing to the plan's price, found by its lookup key:
-  `oneprofile-pro-monthly` ($59.95 a month, paid ahead) or `oneprofile-run-per-run` ($9.99 a run,
-  metered and invoiced at the month's end, so nothing is charged at the checkout but the card is
-  kept). For the account's own Stripe customer, made at its first checkout with its verified email
-  (for receipts) and its user id, and linked to the account (`providerCustomerId`, found by
-  GSI1); the account's user id as its `client_reference_id`. Any of the customer's checkouts still
-  open are closed first, so only one can be paid.
-- With one on that is already `plan`, or isn't paid up (past due or unpaid: its payment to fix
-  first), the customer portal's home page.
-- With one on the other plan, paid up (active, or set to cancel at its period's end): a move
-  between the plans, which Stripe's customer portal can't make to or from Run's price billed by
-  use. A Checkout page for `plan` as above, its subscription's metadata naming the one it replaces
-  (`replaces`); once the new one is paid for, the webhook ends the old one at once, its unused
-  time of Pro credited to the customer (toward the next invoices), its runs of Run invoiced. A
-  move to a plan whose computers or people the account has more of is refused first, `409
-  plan_too_small`: Pro to Run with 2 computers (one is to be removed first), Run to Pro with more
-  than Pro's 2 people (who can't be removed: the account stays on Run).
+- A Stripe Checkout page for the account's own Stripe customer, made at its first checkout with
+  its verified email (for receipts) and its user id, and linked to the account
+  (`providerCustomerId`, found by GSI1); the account's user id as its `client_reference_id`. Any
+  of the customer's checkouts still open are closed first, so only one can be completed. For
+  `pro`: subscribing to Pro's price, found by its lookup key `oneprofile-pro-monthly` ($59.95 a
+  month, paid ahead). For `run`: saving a card (setup mode, cards only, Link hidden), nothing
+  charged and no subscription; the page says each run is charged $19.95 per profile as it starts.
+- On `plan` already (Stripe's word for Pro: a subscription of the customer's on; the table's for
+  Run), moving to Run already (a Pro subscription `followedBy` Run), or with Pro not paid up (past
+  due or unpaid: its payment to fix first): the customer portal's home page.
+- A move between the plans: Pro (paid up) to Run is Run's checkout, which saves the card; once it
+  is saved, the webhook sets Pro to end at its period's end, nothing prorated or refunded, and Run
+  follows it then. Run to Pro is Pro's checkout; once Pro is paid for, it takes Run's place
+  (Run has nothing to end). A move to a plan whose computers or people the account has more of is
+  refused first, `409 plan_too_small`: Pro to Run with 2 computers (one is to be removed first),
+  Run to Pro with more than Pro's 2 people (who can't be removed: the account stays on Run).
 - Checkout comes back to `<downloadsUrl>/billing/success.html` or `cancel.html`: pages saying to
   return to the app. Nothing here changes what the account may do: only the webhook does.
 
@@ -562,9 +574,10 @@ terms_required`, `403 account_disabled`, `403 billing_exempt`, `403 device_remov
 
 ### `POST /billing/portal`
 
-Token. Stripe's customer portal for the account's customer, where the app's Manage, Fix payment and
-Resubscribe buttons lead: the card, the invoices, cancelling at the period's end, and renewing a
-subscription set to end. Not a move between the plans: that is a checkout, above. It comes back
+Token. Stripe's customer portal for the account's customer, where the app's Manage, Fix payment,
+Resubscribe and Update card buttons lead: the card (Run's runs are charged on its default), the
+invoices, cancelling Pro at the period's end, and renewing a subscription set to end (Pro kept,
+after a move to Run). Not a move between the plans: that is a checkout, above. It comes back
 to `<downloadsUrl>/billing/done.html`. No other check: the terms let anyone cancel, before a new
 version is accepted, with the account turned off, or made a tester (a customer can't lose the way
 to end a subscription it pays). The owner's account, which can't check out, has no customer.
@@ -609,41 +622,88 @@ and account checks (a trial over: `403 account_expired`, `trial_ended`).
 
 Token, active device, session, the account checks. A run is starting: the app says it before each
 YOLO start from the sidebar (a section's YOLO, its Continue, a pass over Needs you) and each site
-run by itself (from the list, or a spool runner's job), and on OneProfile Run the backend alone
-decides whether it bills. A run is one YOLO pass over every section (prequalifications, sign-ups,
-simple sign-ups and quotes) for one profile, or one site run by itself. Within 24 hours of a billed
-pass's start, every YOLO start and every site run alone of the same profile is part of it; within
-24 hours of a billed site run alone, running that site again is.
+run by itself (from the list, or a spool runner's job), and on OneProfile Run the backend charges
+it before the app may start it. A run is one YOLO pass over every section (prequalifications,
+sign-ups, simple sign-ups and quotes) for one profile, or one site run by itself. Within 24 hours
+of a charged pass's start, every YOLO start and every site run alone of the same profile is part
+of it; within 24 hours of a charged site run alone, running that site again is.
 
 ```json
 { "runId": "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", "kind": "yolo", "profile": "q5Yc0b5a4f7e3c1d4e2f9a" }
 { "runId": "…", "kind": "site", "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "site": "Jq3v9a8b7c6d5e4f3a2b0c" }
-200 { "run": { "id": "0b5a4f7e-…", "billed": true, "reason": "new_run" }, "usage": { "runs": 3, "centsPerRun": 999 } }
-200 { "run": { "id": "…", "billed": false, "reason": "retry" }, "usage": { "runs": 3, "centsPerRun": 999 } }
-200 { "run": { "id": "…", "billed": false, "reason": "not_metered" }, "usage": null }
+200 { "run": { "id": "0b5a4f7e-…", "charged": true, "reason": "new_run", "amountCents": 1995 }, "usage": { "runs": 3, "centsPerRun": 1995 } }
+200 { "run": { "id": "…", "charged": false, "reason": "retry" }, "usage": { "runs": 3, "centsPerRun": 1995 } }
+200 { "run": { "id": "…", "charged": false, "reason": "not_charged" }, "usage": null }
+402 { "error": "payment_declined", "code": "insufficient_funds", "declineMessage": "Your card has insufficient funds." }
+402 { "error": "payment_needs_authentication", "url": "https://checkout.stripe.com/c/pay/cs_test_…", "expiresAt": "2026-10-14T13:00:00Z" }
 ```
 
 - `runId`: a UUID the app makes for each start. The same id said again (the app trying again after
-  a timeout, or after a crash) is the same run: billed once, answered as the first time.
+  a timeout, or after the customer confirmed its payment) is the same run: charged once, answered
+  as the first time.
 - `kind`: `yolo` (a YOLO start) or `site` (a site run by itself, which also needs `site`).
 - `profile`, `site`: codes of 22 base64url characters, 16 bytes of HMAC-SHA256 of the profile, and
   of the profile and the site, with a key the app makes and keeps on the computer
   (`src/main/api/runService.ts`), which never leaves it. The backend can tell profiles and sites
   apart, but never which they are.
-- On OneProfile Run's Stripe subscription (active, past due within its grace, or cancelled with its
-  period on): a start a billed run of the last 24 hours covers (a pass of the same profile; for a
-  site alone, also that site's own billed run alone) is a `retry`, billing nothing. Any other is a
-  `new_run`: told to Stripe once (a meter event of 1 on the meter `oneprofile_run`, its identifier
-  `<userId>.<runId>`, at the run's first request), then counted (the account's `USAGE`) and what it
-  covers kept for 24 hours. The run is told to Stripe before it is counted, and the app starts it
-  only once answered: should Stripe not answer, the run isn't counted (`500`), and the app says it
-  again with the same id or doesn't start it. A YOLO run started within a pass's 24 hours runs on
-  past them without a charge: only starts are billed.
+- On OneProfile Run (a card saved through Stripe): a start a charged run of the last 24 hours
+  covers (a pass of the same profile; for a site alone, also that site's own charged run alone) is
+  a `retry`, charged nothing. Any other is a `new_run`, charged $19.95 for its one profile on the
+  customer's default card (or its newest card) off-session: one PaymentIntent a run (made, its id
+  recorded, then confirmed, by idempotency keys of the run's id), with the customer's email for the
+  receipt. Only once it succeeded is the run answered `200` and what it covers kept for 24 hours;
+  the app starts it only then. A card refused, none saved, or a bank asking to confirm the payment
+  is `402` (above), and the run doesn't start: a refused run id is refused again (a new start is a
+  new run, tried on the card as it is then); for a bank's confirmation, the off-session payment is
+  cancelled and Stripe's page for the run (a Checkout session in payment mode, open an hour from
+  the run's start, the card saved for the runs after and made the default) is the answer until it
+  is paid, then the same run id is `200`. Should Stripe not answer, `500`, and the app says it
+  again with the same id or doesn't start it.
 - Any other account (Pro, a trial, whose sign-ups `POST /trial/signups` counts, the owner's, a
-  running tester's, a test subscription the admin script set): `not_metered`, nothing written, nothing told to Stripe.
+  running tester's, a test subscription the admin script set): `not_charged`, nothing written,
+  nothing asked of Stripe.
 
-Errors: `400 bad_request`, the session, device and account checks (an expired Run account may start
-none: `403 account_expired`).
+Errors: `400 bad_request`, `402 payment_declined`, `402 payment_method_missing`, `402
+payment_needs_authentication`, `409 run_refunded`, `409 run_ended`, the session, device and account
+checks.
+
+### `POST /runs/{runId}/begin`
+
+Token, active device, session, the account checks. The run's first site is starting: the app
+waits on the answer before it loads the site. The charged run (the run itself, or for a retry, the
+run it is part of) is `begun`: from now on it is never refunded, and it is counted in the month's
+runs (`account.usage`). Said again, the same answer.
+
+```json
+{}
+200 { "run": { "id": "0b5a4f7e-…", "begun": true } }
+409 { "error": "run_refunded", "reason": "never_began" }
+```
+
+Errors: `404 run_not_found`, `409 run_refunded` (refunded first: the run must not go on), `409
+run_not_paid`, the session, device and account checks.
+
+### `POST /runs/{runId}/refund`
+
+Token, active device, the account checks; not the session (a run that failed as another computer
+took the session is refunded too). A charged run failed to start before its first site: refunded
+in full at once, its cover gone, so starting it again is a new run. A run whose charge hadn't
+finished has its payment (or its page for the bank's confirmation) closed, and is refunded if it
+went through. `detail` is the app's words on why, kept with the run (one line, at most 200
+characters). Said again, the same answer. A retry, or a run never charged, has nothing to refund.
+
+```json
+{ "reason": "start_failed", "detail": "The site panel couldn't open" }
+200 { "run": { "id": "0b5a4f7e-…", "refunded": true, "reason": "start_failed" } }
+200 { "run": { "id": "…", "refunded": false } }
+```
+
+A charged run whose first site never starts, and that the app doesn't say failed (it closed or
+crashed first), is refunded by the backend's hourly sweep once its 24 hours are over (`reason`
+`never_began`), unless a run started again under its cover began it; a charge that went through
+after the request making it gave up is refunded then too (`charge_unfinished`).
+
+Errors: `400 bad_request`, `404 run_not_found`, `409 run_begun`, the device and account checks.
 
 ### `POST /webhooks/stripe`
 
@@ -654,14 +714,15 @@ anything else is refused before anything is read. The only writer of an account'
 
 For each event it acts on, `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
 `customer.subscription.created`, `updated` and `deleted`, `invoice.paid` and
-`invoice.payment_failed`, the subscription is read again from Stripe's API, so what is written is
-what Stripe says now, whatever the event said or the order the events came in:
+`invoice.payment_failed`, the subscription (or the Checkout session) is read again from Stripe's
+API, so what is written is what Stripe says now, whatever the event said or the order the events
+came in:
 
 | Stripe's status | The `SUBSCRIPTION` item |
 | --- | --- |
-| `active`, `trialing` | `ACTIVE` until `currentPeriodEnd`; `CANCELLED` with `currentPeriodEnd` its end when it is set to end then (`cancel_at_period_end`, `cancel_at`) |
+| `active`, `trialing` | `ACTIVE` until `currentPeriodEnd`; `CANCELLED` with `currentPeriodEnd` its end when it is set to end then (`cancel_at_period_end`, `cancel_at`), `followedBy` `run` where a move to Run set it so (its metadata's `oneprofile_run_from` is that end) |
 | `past_due` | `PAST_DUE`, `pastDueSince` the first failed payment's event (kept while it stays past due): access for 3 days from it |
-| `canceled` | `CANCELLED`, `currentPeriodEnd` when it ended: no access from then |
+| `canceled` | `CANCELLED`, `currentPeriodEnd` when it ended: no access from then; or, ended at the time a move to Run set, Run's item (`ACTIVE`, `plan` `run`) |
 | `unpaid`, `paused` | `EXPIRED`: no access |
 | `incomplete` | unchanged (its first payment is on its way): a trial goes on as it was |
 | `incomplete_expired` | `EXPIRED` if it is the item's subscription, else unchanged |
@@ -673,13 +734,17 @@ seen (its id kept 30 days) answers `200` and changes nothing; one older than the
 The item and the event's id are written in one transaction, on condition that the item is still
 the one read. Other events answer `200` and are ignored.
 
-A subscription bought in place of another (a move between the plans: its metadata's `replaces`,
-`POST /billing/checkout`), once it is active, ends the other at once (prorated, invoiced now: Pro's
-unused time a credit, Run's runs so far billed), after it is written, so the other's ending changes
-nothing; if Stripe fails to end it, the answer is `500`, and Stripe's retry of the event (seen
-before, but its subscription read again for this) ends it. A tester's subscription (one it had as a
-customer) is written as Stripe says too: its `TESTER` state wins over it while the grant runs, so
-no payment counts against it, and after the grant the subscription stands as it truly is.
+A completed Checkout session that saved a card for Run (setup mode, `POST /billing/checkout` with
+`run`) makes the card the customer's default, which every run is charged on. With no subscription
+of the customer's on, the account is on Run from then (its `SUBSCRIPTION` item Run's: `ACTIVE`, no
+subscription id). With Pro on, Pro is set to end at its period's end, nothing prorated or refunded,
+marked to be followed by Run (`oneprofile_run_from`), and its own `customer.subscription.updated`
+writes it so; should Stripe fail to set it, the answer is `500` and Stripe's retry sets it. A Pro
+renewed after such a move (in the portal) has the mark taken off, so a later cancelling ends it
+with no Run after. A run's own payment page (payment mode, `POST /runs`) is `POST /runs`'s to
+read: its events change nothing here. A tester's subscription (one it had as a customer) is written
+as Stripe says too: its `TESTER` state wins over it while the grant runs, so no payment counts
+against it, and after the grant the subscription stands as it truly is.
 
 ```json
 200 { "received": true }

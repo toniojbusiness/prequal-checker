@@ -1,4 +1,8 @@
 import { Duration } from "aws-cdk-lib";
+import { Alarm, ComparisonOperator, TreatMissingData } from "aws-cdk-lib/aws-cloudwatch";
+import { SnsAction } from "aws-cdk-lib/aws-cloudwatch-actions";
+import { Rule, Schedule } from "aws-cdk-lib/aws-events";
+import { LambdaFunction } from "aws-cdk-lib/aws-events-targets";
 import { PolicyStatement } from "aws-cdk-lib/aws-iam";
 import { type CfnSecret, Secret } from "aws-cdk-lib/aws-secretsmanager";
 import { Construct } from "constructs";
@@ -9,14 +13,16 @@ import { BackendFunction, type FeatureProps } from "./feature.ts";
 
 /**
  * Payments, with Stripe (Phase 8, docs/api-contract.md): POST /billing/checkout and /billing/portal,
- * which open Stripe's pages for the signed-in account; POST /runs, which bills a OneProfile Run
- * account's runs as they start; and POST /webhooks/stripe, open to the internet as Stripe calls it,
- * its signature checked, the only writer of an account's subscription.
+ * which open Stripe's pages for the signed-in account; POST /runs, which charges a OneProfile Run
+ * account's run as it starts, POST /runs/{runId}/begin and /refund, as its first site starts or it
+ * fails to, and the hourly sweep, which refunds a charged run whose first site never started; and
+ * POST /webhooks/stripe, open to the internet as Stripe calls it, its signature checked, the only
+ * writer of an account's subscription.
  *
  * Two secrets, each read as the functions run and never by a deploy: Stripe's secret key, which the
- * owner puts in Secrets Manager under the environment's `stripeSecretKey` name (the four functions
- * read it), and the webhook endpoint's signing secret, this stack's PaymentWebhookSecret, which
- * the setup script puts Stripe's in (the webhook alone reads it).
+ * owner puts in Secrets Manager under the environment's `stripeSecretKey` name (every function here
+ * but the begin's reads it), and the webhook endpoint's signing secret, this stack's
+ * PaymentWebhookSecret, which the setup script puts Stripe's in (the webhook alone reads it).
  */
 export class Payments extends Construct {
   readonly webhookSecret: Secret;
@@ -63,19 +69,70 @@ export class Payments extends Construct {
     stripeKey.grantRead(portal.role);
     api.route("POST", "/billing/portal", portal.function, { throttle });
 
-    // Reads the account's partition, a run's record and its runs' sites of the last day (its own
-    // partition) and the period's count; puts a run's record, then for a billed one, once Stripe has
-    // it, marks it billed, puts its sites and counts it (a transaction of an update and two puts).
+    // Reads the account's partition, a run's record, its runs' covers of the last day (its own
+    // partition) and the month's count; puts a run's record with its OPENRUNS item (a transaction),
+    // then moves it on as Stripe answers: its payment's id, then charged with its cover put, waiting
+    // on the customer's bank, or refused with its OPENRUNS item deleted (transactions of an update,
+    // a put or a delete). Stripe's page for a bank's confirmation comes back to the downloads pages.
     const runs = new BackendFunction(this, "Runs", {
       ...props,
       handler: "runsStart",
-      description: "POST /runs: a run starting; on OneProfile Run, told to Stripe once and counted, unless a retry",
+      description: "POST /runs: a run starting; on OneProfile Run, charged once on the saved card before it starts, unless a retry",
+      environment,
+      timeout,
+    });
+    data.grant(runs.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
+    stripeKey.grantRead(runs.role);
+    api.route("POST", "/runs", runs.function);
+
+    // Reads the account's partition, a run's record (and a retry's run) and the month's count;
+    // marks the run begun, deletes its OPENRUNS item and counts it (a transaction of an update, a
+    // delete and a put). Nothing of Stripe's.
+    const begin = new BackendFunction(this, "RunsBegin", {
+      ...props,
+      handler: "runsBegin",
+      description: "POST /runs/{runId}/begin: a charged run's first site starting, after which it is never refunded",
+      environment: { TABLE_NAME: data.table.tableName },
+    });
+    data.grant(begin.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
+    api.route("POST", "/runs/{runId}/begin", begin.function);
+
+    // Reads the account's partition and a run's record; marks it refunding, refunds it in Stripe,
+    // then marks it refunded and deletes its cover and OPENRUNS item (a transaction of an update
+    // and two deletes).
+    const refund = new BackendFunction(this, "RunsRefund", {
+      ...props,
+      handler: "runsRefund",
+      description: "POST /runs/{runId}/refund: a charged run that failed to start, refunded at once",
       environment: { TABLE_NAME: data.table.tableName, STRIPE_SECRET_KEY_NAME: config.stripeSecretKey },
       timeout,
     });
-    data.grant(runs.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem");
-    stripeKey.grantRead(runs.role);
-    api.route("POST", "/runs", runs.function);
+    data.grant(refund.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
+    stripeKey.grantRead(refund.role);
+    api.route("POST", "/runs/{runId}/refund", refund.function, { throttle });
+
+    // Every hour: the OPENRUNS items of runs started a day ago and more (a query), each run read
+    // and settled as the refund's are, a left-over item deleted. Up to 100 runs a sweep, a few of
+    // Stripe's calls each; its failures alarm, as a refund is owed.
+    const sweep = new BackendFunction(this, "RunsSweep", {
+      ...props,
+      handler: "runsSweep",
+      description: "Hourly: refunds each charged OneProfile Run run whose first site never started within its day",
+      environment: { TABLE_NAME: data.table.tableName, STRIPE_SECRET_KEY_NAME: config.stripeSecretKey },
+      timeout: Duration.minutes(5),
+    });
+    data.grant(sweep.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
+    stripeKey.grantRead(sweep.role);
+    new Rule(this, "RunsSweepSchedule", { description: `Prequal Checker (${config.name}): the hourly sweep of OneProfile Run's unstarted runs`, schedule: Schedule.rate(Duration.hours(1)), targets: [new LambdaFunction(sweep.function, { retryAttempts: 2 })] });
+    new Alarm(this, "RunsSweepErrorAlarm", {
+      alarmName: `${props.prefix}-runs-sweep-errors`,
+      alarmDescription: "The hourly sweep couldn't settle a OneProfile Run run whose first site never started (a refund may be owed): its log says which",
+      metric: sweep.function.metricErrors({ period: Duration.hours(1), statistic: "Sum" }),
+      threshold: 1,
+      evaluationPeriods: 1,
+      comparisonOperator: ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      treatMissingData: TreatMissingData.NOT_BREACHING,
+    }).addAlarmAction(new SnsAction(api.alarms));
 
     // Finds the account by its customer (GSI1) or reads it; links it to its customer (an update);
     // reads the subscription and an event's id, and writes them together (a transaction of two puts).

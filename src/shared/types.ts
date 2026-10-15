@@ -777,7 +777,7 @@ export type AuthStep =
 export interface PlanView {
   state: "TRIAL" | "ACTIVE" | "PAST_DUE" | "CANCELLED" | "EXPIRED" | "DISABLED" | "OWNER" | "TESTER" | "unknown";
   plan: "pro" | "run" | null;
-  /** On OneProfile Run, the runs billed this billing period and what each costs, in US cents: the card's count and estimate. Null on any other plan. */
+  /** On OneProfile Run, the runs charged this month that started, and what each costs, in US cents: the card's count. Null on any other plan. */
   usage: { runs: number; centsPerRun: number } | null;
   /** The owner's account (unrestricted, never billed), a tester's while its grant runs, or neither: the backend's to say, from the token's group and the account's items. */
   role: "owner" | "tester" | null;
@@ -797,15 +797,31 @@ export interface PlanView {
   cancelAtPeriodEnd: boolean;
   /** A past-due subscription's end of grace (ISO 8601): 3 days from the first failed payment. */
   graceEndsAt: string | null;
+  /** The plan that follows a cancelled one at its end: Run, where the account switched to it from Pro (Pro runs to the end of the month paid for). */
+  followedBy: "run" | null;
 }
 
 /**
- * What a Subscribe, Switch, Resubscribe, Fix payment or Manage button asks for
- * (src/main/api/upgradeService.ts): a plan bought (Stripe Checkout), a move to the other plan (a
- * checkout of it, in place of the one on), a cancelled subscription kept, the card changed, or the
- * subscription managed (Stripe's customer portal).
+ * What a Subscribe, Switch, Resubscribe, Fix payment, Manage, Update card or Confirm payment button
+ * asks for (src/main/api/upgradeService.ts): a plan bought (Stripe Checkout: Pro's subscription, or
+ * Run's card saved), a move to the other plan (a checkout of it), a cancelled subscription kept,
+ * the card changed, or the subscription managed (Stripe's customer portal); or a run's payment its
+ * card's bank asked the customer to confirm (Stripe's page for that run).
  */
-export type UpgradeAction = "subscribe" | "switch" | "resubscribe" | "fix-payment" | "manage";
+export type UpgradeAction = "subscribe" | "switch" | "resubscribe" | "fix-payment" | "manage" | "update-card" | "confirm-payment";
+
+/**
+ * Why the last OneProfile Run run couldn't be paid for, so it didn't start (src/main/api/runService.ts),
+ * for the Account card: its card refused, no card saved, or its bank asking the customer to confirm
+ * the payment; with what to say and the one button that helps.
+ */
+export interface RunPaymentView {
+  kind: "declined" | "no-card" | "authentication";
+  title: string;
+  text: string;
+  /** Its button: the portal, to change the card; or Stripe's page for the run, to confirm its payment. */
+  action: "update-card" | "confirm-payment";
+}
 
 /** Whether those buttons can do anything: in a build with no backend they show `message` in their place. */
 export interface UpgradeView {
@@ -1114,6 +1130,10 @@ export interface Api {
   onDevices(callback: (view: DevicesView) => void): void;
   /** Told whether the profile a run was started for is on the plan. */
   onProfileClaim(callback: (view: ProfileClaimView) => void): void;
+  /** Why the last OneProfile Run run couldn't be paid for (null once one starts), asked now. */
+  getRunPayment(): Promise<RunPaymentView | null>;
+  /** Told of each such problem, and of its end. */
+  onRunPayment(callback: (view: RunPaymentView | null) => void): void;
   /** The owner's testers, asked of the backend now: refused there for any account but the owner's. */
   getTesters(): Promise<TestersView>;
   /** Invites a tester by email, with free Pro until `endsAt` (an ISO time), or until cancelled with null: a new account's temporary password is the view's `issued`, once. */

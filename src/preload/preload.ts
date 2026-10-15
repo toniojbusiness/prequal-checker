@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, GateView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileView, RunStatus, SessionView, SiteRecord, SitesView, TestersView, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, GateView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileView, RunPaymentView, RunStatus, SessionView, SiteRecord, SitesView, TestersView, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -120,6 +120,10 @@ const api: Api = {
   },
   onProfileClaim: (callback) => {
     ipcRenderer.on("profiles:claim", (_event, view: ProfileClaimView) => callback(view));
+  },
+  getRunPayment: () => ipcRenderer.invoke("runs:payment"),
+  onRunPayment: (callback) => {
+    ipcRenderer.on("runs:payment", (_event, view: RunPaymentView | null) => callback(view));
   },
   getTesters: () => ipcRenderer.invoke("testers:get"),
   inviteTester: (email, endsAt) => ipcRenderer.invoke("testers:invite", email, endsAt),

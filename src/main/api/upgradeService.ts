@@ -22,6 +22,8 @@ export interface UpgradeOptions {
   /** Opens a page in the system's browser (Electron's shell.openExternal). */
   openUrl: (url: string) => Promise<void>;
   subscription: Pick<SubscriptionService, "current" | "refresh" | "onChange">;
+  /** Stripe's page where a run's payment is to be confirmed, while there is one (RunService.confirmationUrl). */
+  runConfirmation?: () => string | null;
   /** When to ask the plan again while Stripe's page is open (WATCH_SCHEDULE). */
   schedule?: readonly number[];
   /** Runs `work` after `ms`; tests run it at once. */
@@ -29,10 +31,12 @@ export interface UpgradeOptions {
 }
 
 /**
- * Where every Subscribe, Switch, Resubscribe, Fix payment and Manage button leads: Stripe Checkout
- * to subscribe, or to move to the other plan in place of the one on (POST /billing/checkout, which
- * sends an account already on the plan, or with a payment to fix, to the customer portal instead),
- * and the customer portal to change the card, renew or cancel (POST /billing/portal), opened in the
+ * Where every Subscribe, Switch, Resubscribe, Fix payment, Manage, Update card and Confirm payment
+ * button leads: Stripe Checkout to subscribe to Pro or save a card for Run, or to move to the other
+ * plan (POST /billing/checkout, which sends an account already on the plan, moving to it, or with
+ * a payment to fix, to the customer portal instead); the customer portal to change the card, renew
+ * or cancel (POST /billing/portal); and for a run whose card's bank asked the customer to confirm
+ * its payment, Stripe's page for that run (RunService's), all opened in the
  * browser. Payment never happens in the app, and nothing
  * here unlocks anything: the backend's GET /me says what the account has once Stripe's webhook
  * told it, which is asked again every few seconds for a while after Stripe's page opens, and as the
@@ -61,6 +65,12 @@ export class UpgradeService {
     const { api } = this.options;
     if (!api) return SUBSCRIPTIONS_SOON;
     if (!this.options.signedIn()) return { open: true, message: "Sign in to your OneProfile account first." };
+    if (action === "confirm-payment") {
+      const url = this.options.runConfirmation?.() ?? null;
+      if (!url) return { open: true, message: "There's no payment to confirm now. Start the run again." };
+      await this.options.openUrl(url);
+      return { open: true, message: "Stripe's page opened in your browser. Once you've confirmed the payment there, start the run again." };
+    }
     const checkout = action === "subscribe" || action === "switch";
     let link: BillingLink;
     let before: PlanView | null;
@@ -78,9 +88,13 @@ export class UpgradeService {
     const portal = !checkout || link.opens === "portal";
     return {
       open: true,
-      message: portal
+      message: action === "update-card"
+        ? "Stripe's billing page opened in your browser. Once your card is updated there, start the run again."
+        : portal
         ? "Stripe's billing page opened in your browser. What you change there shows here within a minute."
-        : "Stripe Checkout opened in your browser. Your plan shows here once your payment goes through.",
+        : plan === "run"
+          ? "Stripe Checkout opened in your browser. Your plan shows here once your card is saved."
+          : "Stripe Checkout opened in your browser. Your plan shows here once your payment goes through.",
     };
   }
 
@@ -104,7 +118,7 @@ export class UpgradeService {
 
 /** Whether the account's plan, state or billing changed between two answers. */
 function differs(a: PlanView, b: PlanView): boolean {
-  return a.state !== "unknown" && (a.state !== b.state || a.plan !== b.plan || a.periodEnd !== b.periodEnd || a.cancelAtPeriodEnd !== b.cancelAtPeriodEnd || a.graceEndsAt !== b.graceEndsAt);
+  return a.state !== "unknown" && (a.state !== b.state || a.plan !== b.plan || a.periodEnd !== b.periodEnd || a.cancelAtPeriodEnd !== b.cancelAtPeriodEnd || a.graceEndsAt !== b.graceEndsAt || a.followedBy !== b.followedBy);
 }
 
 /** Why a billing request didn't open Stripe's page, in words. */

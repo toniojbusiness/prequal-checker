@@ -1,6 +1,6 @@
 import Stripe from "stripe";
-import { LIVE_STATUSES, type PaymentProvider, planOfLookupKey, PRICE_LOOKUP_KEYS, type ProviderSubscription, providerTime, RUN_METER_EVENT, SignatureInvalid, type WebhookEvent } from "./payments.ts";
-import { isPlan } from "./plans.ts";
+import { LIVE_STATUSES, type PaymentProvider, PLAN_PRICES_CENTS, planOfLookupKey, PRICE_LOOKUP_KEYS, type PricedPlan, type ProviderSubscription, providerTime, RUN_FROM_METADATA, RUN_PRODUCT, type RunConfirmation, type RunPayment, SignatureInvalid, type WebhookEvent } from "./payments.ts";
+import { isPlan, RUN_PLAN } from "./plans.ts";
 import { cachedSecret } from "./secrets.ts";
 
 /**
@@ -45,7 +45,7 @@ export function providerSubscriptionOf(subscription: Stripe.Subscription): Provi
     endedAt: providerTime(subscription.ended_at),
     userId: subscription.metadata?.userId || null,
     itemId: item?.id ?? null,
-    replaces: subscription.metadata?.replaces || null,
+    runFrom: subscription.metadata?.[RUN_FROM_METADATA] || null,
   };
 }
 
@@ -57,7 +57,7 @@ export function webhookEventOf(event: Stripe.Event): WebhookEvent {
   const object = event.data.object as unknown as Record<string, unknown>;
   if (event.type.startsWith("checkout.session.")) {
     const session = object as unknown as Stripe.Checkout.Session;
-    return { ...base, subscriptionId: session.mode === "subscription" ? idOf(session.subscription) : null, customerId: idOf(session.customer), userId: session.client_reference_id || null };
+    return { ...base, subscriptionId: session.mode === "subscription" ? idOf(session.subscription) : null, customerId: idOf(session.customer), userId: session.client_reference_id || null, sessionId: session.id, mode: session.mode };
   }
   if (event.type.startsWith("customer.subscription.")) {
     const subscription = object as unknown as Stripe.Subscription;
@@ -103,10 +103,28 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
     });
     return portal;
   };
-  const priceOf = async (plan: keyof typeof PRICE_LOOKUP_KEYS) => {
+  const priceOf = async (plan: PricedPlan) => {
     const { data } = await (await stripe()).prices.list({ lookup_keys: [PRICE_LOOKUP_KEYS[plan]], active: true, limit: 1 });
     if (!data[0]) throw new Error(`Stripe has no active price with the lookup key ${PRICE_LOOKUP_KEYS[plan]}: run backend/scripts/stripe.ts setup (docs/deployment.md)`);
     return data[0];
+  };
+  /** Closes the customer's open checkouts (another click, a tab left open): only the one made next can be completed. */
+  const closeOpen = async (client: Stripe, customerId: string) => {
+    for (const open of (await client.checkout.sessions.list({ customer: customerId, status: "open", limit: 20 })).data) {
+      try {
+        await client.checkout.sessions.expire(open.id);
+      } catch (err) {
+        // Completed or expired meanwhile: closed anyway.
+        if (!(err instanceof Stripe.errors.StripeInvalidRequestError)) throw err;
+      }
+    }
+  };
+  /** The card a run is charged on: the customer's default, or else its newest card; null for none. */
+  const cardOf = async (client: Stripe, customer: Stripe.Customer) => {
+    const chosen = customer.invoice_settings?.default_payment_method;
+    if (chosen && typeof chosen !== "string" && chosen.type === "card") return chosen.id;
+    const [newest] = (await client.customers.listPaymentMethods(customer.id, { type: "card", limit: 1 })).data;
+    return newest?.id ?? null;
   };
 
   return {
@@ -122,34 +140,32 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
       const { data } = await (await stripe()).subscriptions.list({ customer: customerId, status: "all", limit: 20 });
       return data.filter((subscription) => LIVE_STATUSES.has(subscription.status)).map(providerSubscriptionOf);
     },
-    async createCheckout({ userId, customerId, plan, replaces, successUrl, cancelUrl }) {
+    async createCheckout({ userId, customerId, plan, successUrl, cancelUrl }) {
       const client = await stripe();
-      const price = await priceOf(plan);
-      const metadata = { userId, plan, ...(replaces ? { replaces } : {}) };
-      // Only one checkout of the customer's can be paid: any still open (another click, a tab left open) closes.
-      for (const open of (await client.checkout.sessions.list({ customer: customerId, status: "open", limit: 20 })).data) {
-        try {
-          await client.checkout.sessions.expire(open.id);
-        } catch (err) {
-          // Completed or expired meanwhile: closed anyway.
-          if (!(err instanceof Stripe.errors.StripeInvalidRequestError)) throw err;
-        }
-      }
-      const session = await client.checkout.sessions.create({
-        mode: "subscription",
-        customer: customerId,
-        client_reference_id: userId,
-        // A price billed by use takes no quantity: its runs are counted as they start.
-        line_items: [price.recurring?.usage_type === "metered" ? { price: price.id } : { price: price.id, quantity: 1 }],
-        subscription_data: { metadata },
-        metadata,
-        success_url: successUrl,
-        cancel_url: cancelUrl,
-        // Stripe the payment processor, as the terms say, not the merchant of record (Managed
-        // Payments, which a new Stripe account turns on by default): that is the captain's later choice.
-        managed_payments: { enabled: false },
-        integration_identifier: INTEGRATION_IDENTIFIER,
-      });
+      const metadata = { userId, plan };
+      await closeOpen(client, customerId);
+      // Stripe the payment processor, as the terms say, not the merchant of record (Managed
+      // Payments, which a new Stripe account turns on by default, and which refuses setup mode):
+      // that is the captain's later choice.
+      const common = { customer: customerId, client_reference_id: userId, metadata, success_url: successUrl, cancel_url: cancelUrl, managed_payments: { enabled: false }, integration_identifier: INTEGRATION_IDENTIFIER };
+      const session =
+        plan === RUN_PLAN
+          ? // Run: a card saved for its runs, each charged on it as it starts; nothing charged now, and nothing recurring.
+            await client.checkout.sessions.create({
+              ...common,
+              mode: "setup",
+              // A card, charged off-session as each run starts: not Link, whose bank payments settle in days.
+              allowed_payment_method_types: ["card"],
+              wallet_options: { link: { display: "never" } },
+              setup_intent_data: { metadata, description: "OneProfile Run: the card each run is charged on as it starts" },
+              custom_text: { submit: { message: `Nothing is charged now. OneProfile Run charges this card ${dollars(PLAN_PRICES_CENTS.run)} per profile each time you start a run, before the run starts.` } },
+            })
+          : await client.checkout.sessions.create({
+              ...common,
+              mode: "subscription",
+              line_items: [{ price: (await priceOf(plan)).id, quantity: 1 }],
+              subscription_data: { metadata },
+            });
       if (!session.url) throw new Error("Stripe made a Checkout session with no URL");
       return { url: session.url };
     },
@@ -157,25 +173,6 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
       const client = await stripe();
       const session = await client.billingPortal.sessions.create({ customer: customerId, return_url: returnUrl, configuration: await portalSettings() });
       return { url: session.url };
-    },
-    async endSubscription(id) {
-      const client = await stripe();
-      try {
-        // The unused time of a month paid for back as credit, which the next invoice takes; the runs so far invoiced now.
-        await client.subscriptions.cancel(id, { prorate: true, invoice_now: true });
-      } catch (err) {
-        // Ended already (by another delivery of the same event, or the customer): nothing to do.
-        if (!(err instanceof Stripe.errors.StripeInvalidRequestError)) throw err;
-        const now = await client.subscriptions.retrieve(id).catch(() => null);
-        if (now && now.status !== "canceled" && now.status !== "incomplete_expired") throw err;
-      }
-    },
-    async recordRun({ customerId, identifier, at }) {
-      // The identifier makes it one event however often it is sent; the idempotency key makes a retry within a day answer as the first did.
-      await (await stripe()).billing.meterEvents.create(
-        { event_name: RUN_METER_EVENT, payload: { stripe_customer_id: customerId, value: "1" }, identifier, timestamp: Math.floor(Date.parse(at) / 1000) },
-        { idempotencyKey: identifier },
-      );
     },
     async verifyWebhook(body, signature) {
       if (!options.webhookSecret) throw new Error("This function isn't given the webhook's signing secret");
@@ -198,11 +195,196 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
       try {
         return providerSubscriptionOf(await (await stripe()).subscriptions.retrieve(id));
       } catch (err) {
-        if (err instanceof Stripe.errors.StripeInvalidRequestError && err.code === "resource_missing") return null;
+        if (missing(err)) return null;
         throw err;
       }
     },
+    async runCardSession(id) {
+      let session: Stripe.Checkout.Session;
+      try {
+        session = await (await stripe()).checkout.sessions.retrieve(id, { expand: ["setup_intent"] });
+      } catch (err) {
+        if (missing(err)) return null;
+        throw err;
+      }
+      if (session.mode !== "setup") return null;
+      const intent = typeof session.setup_intent === "string" ? null : session.setup_intent;
+      const saved = session.status === "complete" && intent?.status === "succeeded";
+      return { id: session.id, customerId: idOf(session.customer), userId: session.client_reference_id || null, saved, paymentMethodId: saved ? idOf(intent?.payment_method) : null };
+    },
+    async useCardForRuns(customerId, paymentMethodId) {
+      await (await stripe()).customers.update(customerId, { invoice_settings: { default_payment_method: paymentMethodId } });
+    },
+    async moveToRunAtPeriodEnd(id) {
+      const client = await stripe();
+      const subscription = await client.subscriptions.retrieve(id);
+      // Ending already (cancelled in the portal, which sets cancel_at), then; otherwise at its period's end. Nothing prorated or refunded.
+      const end = providerTime(subscription.cancel_at) ?? providerTime(subscription.items.data[0]?.current_period_end);
+      if (!end) throw new Error(`Subscription ${id} has no period end to move to Run at`);
+      await client.subscriptions.update(id, { ...(subscription.cancel_at ? {} : { cancel_at_period_end: true }), proration_behavior: "none", metadata: { [RUN_FROM_METADATA]: end } });
+    },
+    async dropRunMove(id) {
+      await (await stripe()).subscriptions.update(id, { metadata: { [RUN_FROM_METADATA]: "" } });
+    },
+    async prepareRunPayment({ userId, customerId, runId, amountCents }) {
+      const client = await stripe();
+      const customer = await client.customers.retrieve(customerId, { expand: ["invoice_settings.default_payment_method"] });
+      if (customer.deleted) throw new Error(`Stripe customer ${customerId} was deleted`);
+      const card = await cardOf(client, customer);
+      if (!card) return "no_card";
+      // Made, not confirmed, so the run's record has its id before any money moves; the same one however many times it is asked within a day.
+      const intent = await client.paymentIntents.create(
+        {
+          amount: amountCents,
+          currency: "usd",
+          customer: customerId,
+          payment_method: card,
+          allowed_payment_method_types: ["card"],
+          description: "OneProfile Run: one run",
+          metadata: { userId, runId },
+          ...(customer.email ? { receipt_email: customer.email } : {}),
+        },
+        { idempotencyKey: `oneprofile-run-${userId}-${runId}` },
+      );
+      return { paymentIntentId: intent.id };
+    },
+    async confirmRunPayment(paymentIntentId) {
+      const client = await stripe();
+      let intent: Stripe.PaymentIntent = await client.paymentIntents.retrieve(paymentIntentId);
+      if (intent.status === "requires_confirmation") {
+        try {
+          // Off-session: the customer isn't there to confirm it, so a bank that asks them to fails it (authentication_required).
+          intent = await client.paymentIntents.confirm(paymentIntentId, { off_session: true }, { idempotencyKey: `${paymentIntentId}-confirm` });
+        } catch (err) {
+          if (!(err instanceof Stripe.errors.StripeCardError)) throw err;
+          intent = err.payment_intent ?? (await client.paymentIntents.retrieve(paymentIntentId));
+        }
+      }
+      return paymentOf(intent);
+    },
+    async runPayment(paymentIntentId) {
+      return paymentOf(await (await stripe()).paymentIntents.retrieve(paymentIntentId));
+    },
+    async cancelRunPayment(paymentIntentId) {
+      const client = await stripe();
+      const intent = await client.paymentIntents.retrieve(paymentIntentId);
+      if (intent.status === "succeeded" || intent.status === "canceled") return;
+      try {
+        await client.paymentIntents.cancel(paymentIntentId, { cancellation_reason: "abandoned" });
+      } catch (err) {
+        // Paid or cancelled meanwhile: the caller reads it again.
+        if (!(err instanceof Stripe.errors.StripeInvalidRequestError)) throw err;
+      }
+    },
+    async createRunConfirmation({ userId, customerId, runId, amountCents, expiresAt, successUrl, cancelUrl }) {
+      const client = await stripe();
+      const metadata = { userId, runId, purpose: "run" };
+      const session = await client.checkout.sessions.create(
+        {
+          mode: "payment",
+          customer: customerId,
+          client_reference_id: userId,
+          line_items: [{ price_data: { currency: "usd", product: RUN_PRODUCT, unit_amount: amountCents }, quantity: 1 }],
+          allowed_payment_method_types: ["card"],
+          wallet_options: { link: { display: "never" } },
+          // Saved for the runs after: confirmed with its bank now, it can be charged off-session then.
+          payment_intent_data: { setup_future_usage: "off_session", description: "OneProfile Run: one run", metadata },
+          metadata,
+          expires_at: Math.floor(Date.parse(expiresAt) / 1000),
+          custom_text: { submit: { message: "Your bank asked you to confirm this run's payment. Once it's paid, go back to OneProfile and start the run again: it starts on this payment." } },
+          success_url: successUrl,
+          cancel_url: cancelUrl,
+          managed_payments: { enabled: false },
+          integration_identifier: INTEGRATION_IDENTIFIER,
+        },
+        // One page a run: a retry of the request (after a timeout) gets the same one.
+        { idempotencyKey: `oneprofile-run-confirm-${userId}-${runId}` },
+      );
+      return confirmationOf(session);
+    },
+    async runConfirmation(sessionId) {
+      try {
+        return confirmationOf(await (await stripe()).checkout.sessions.retrieve(sessionId, { expand: ["payment_intent"] }));
+      } catch (err) {
+        if (missing(err)) return null;
+        throw err;
+      }
+    },
+    async expireRunConfirmation(sessionId) {
+      try {
+        await (await stripe()).checkout.sessions.expire(sessionId);
+      } catch (err) {
+        // Paid or expired meanwhile: the caller reads it again.
+        if (!(err instanceof Stripe.errors.StripeInvalidRequestError)) throw err;
+      }
+    },
+    async refundRunPayment({ paymentIntentId, runId, reason }) {
+      const client = await stripe();
+      try {
+        const refund = await client.refunds.create({ payment_intent: paymentIntentId, reason: "requested_by_customer", metadata: { runId, why: reason } }, { idempotencyKey: `oneprofile-run-refund-${paymentIntentId}` });
+        return { refundId: refund.id };
+      } catch (err) {
+        // Refunded already, by a request whose answer was lost more than a day ago: that refund.
+        if (!(err instanceof Stripe.errors.StripeInvalidRequestError) || err.code !== "charge_already_refunded") throw err;
+        const [refund] = (await client.refunds.list({ payment_intent: paymentIntentId, limit: 1 })).data;
+        if (!refund) throw err;
+        return { refundId: refund.id };
+      }
+    },
   };
+}
+
+const missing = (err: unknown) => err instanceof Stripe.errors.StripeInvalidRequestError && err.code === "resource_missing";
+
+/** `cents` in dollars: "$19.95". */
+const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+
+/** A run's on-session payment page, as the backend reads it: paid, still open, or closed unpaid. */
+function confirmationOf(session: Stripe.Checkout.Session): RunConfirmation {
+  if (!session.url && session.status === "open") throw new Error("Stripe made a Checkout session with no URL");
+  return {
+    sessionId: session.id,
+    url: session.url ?? "",
+    status: session.status === "complete" && session.payment_status === "paid" ? "complete" : session.status === "open" ? "open" : "expired",
+    paymentIntentId: idOf(session.payment_intent),
+    paymentMethodId: typeof session.payment_intent === "object" && session.payment_intent ? idOf(session.payment_intent.payment_method) : null,
+  };
+}
+
+/**
+ * Why a card's bank refused a payment, in words a customer may be told: its own reason for those
+ * that help them (no funds, expired), and otherwise only that it was declined, as Stripe advises
+ * for a card reported lost or stolen, or one a bank suspects.
+ */
+const DECLINE_MESSAGES: Readonly<Record<string, string>> = {
+  insufficient_funds: "Your card has insufficient funds.",
+  expired_card: "Your card has expired.",
+  card_velocity_exceeded: "Your card has reached its limit.",
+  withdrawal_count_limit_exceeded: "Your card has reached its limit.",
+  card_not_supported: "Your card doesn't support this payment.",
+  currency_not_supported: "Your card doesn't support payments in US dollars.",
+  processing_error: "Your card's bank couldn't process the payment.",
+};
+
+/** How the run's payment `intent` stands (RunPayment). */
+export function paymentOf(intent: Pick<Stripe.PaymentIntent, "status" | "last_payment_error">): RunPayment {
+  const error = intent.last_payment_error;
+  switch (intent.status) {
+    case "succeeded":
+      return { status: "succeeded" };
+    case "canceled":
+      return { status: "canceled" };
+    case "requires_action":
+      return { status: "needs_authentication" };
+    case "requires_payment_method": {
+      if (error?.code === "authentication_required") return { status: "needs_authentication" };
+      const code = error?.decline_code ?? error?.code ?? "card_declined";
+      return { status: "declined", code, message: DECLINE_MESSAGES[code] ?? "Your card was declined." };
+    }
+    default:
+      // requires_confirmation, processing, requires_capture: on its way.
+      return { status: "pending" };
+  }
 }
 
 let fromEnvironment: PaymentProvider | undefined;

@@ -121,7 +121,7 @@ const api: Api = {
   downloadUpdate: () => updateActions.push("download"),
   // No backend, so no account: the Account card stays hidden.
   getAuth: async () => noAccount,
-  getPlan: async () => ({ state: "unknown", plan: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null }),
+  getPlan: async () => ({ state: "unknown", plan: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }),
   getUpgrade: async () => ({ open: true, message: null }),
   startUpgrade: async () => ({ open: true, message: null }),
   signUp: noBackend,
@@ -143,6 +143,8 @@ const api: Api = {
   },
   onDevices: on("devices"),
   onProfileClaim: on("profileClaim"),
+  getRunPayment: async () => null,
+  onRunPayment: on("runPayment"),
   getTesters: async () => ({ state: "unknown", testers: [], problem: null, notice: null, issued: null }),
   dismissTesterPassword: async () => ({ state: "unknown", testers: [], problem: null, notice: null, issued: null }),
   copyTesterPassword: async () => false,

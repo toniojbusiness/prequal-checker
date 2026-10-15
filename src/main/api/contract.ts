@@ -77,6 +77,14 @@ export type ErrorCode =
   | "billing_exempt"
   | "no_billing_account"
   | "plan_too_small"
+  | "payment_declined"
+  | "payment_method_missing"
+  | "payment_needs_authentication"
+  | "run_refunded"
+  | "run_ended"
+  | "run_not_found"
+  | "run_not_paid"
+  | "run_begun"
   | "internal_error";
 
 /** GET /health. */
@@ -116,8 +124,9 @@ export interface Me {
     access: { allowed: boolean; reason: AccessReason };
     /** The free trial's sign-ups: how many it has, has taken and has left. */
     trial: TrialSignups | null;
-    subscription: { status: string; plan: Plan | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null } | null;
-    /** On OneProfile Run, the runs billed in the subscription's period so far and what each costs, in US cents; null on any other plan. */
+    /** `followedBy`: the plan that follows a cancelled one at its end (Run, where the account switched to it). */
+    subscription: { status: string; plan: Plan | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null; followedBy?: Plan | null } | null;
+    /** On OneProfile Run, the runs charged this month (UTC) that started, and what each costs, in US cents; null on any other plan. */
     usage?: RunUsage | null;
     /** The owner's account, or a tester's while its grant runs; null for a customer's. */
     role?: "owner" | "tester" | null;
@@ -240,15 +249,16 @@ export interface PlanTooSmall extends ErrorBody {
 
 /**
  * POST /billing/checkout's and POST /billing/portal's answer: Stripe's page to open in the browser,
- * Checkout to subscribe or move to the other plan, or the customer portal (`opens`, for the
- * checkout: an account on the plan already, or with a payment to fix, is sent to the portal).
+ * Checkout to subscribe to Pro, save a card for Run or move to the other plan, or the customer
+ * portal (`opens`, for the checkout: an account on the plan already, moving to it already, or with
+ * a payment to fix, is sent to the portal).
  */
 export interface BillingLink {
   url: string;
   opens?: "checkout" | "portal";
 }
 
-/** OneProfile Run's billed runs this billing period, and what each costs, in US cents. */
+/** OneProfile Run's runs charged this month that started, and what each costs, in US cents. */
 export interface RunUsage {
   runs: number;
   centsPerRun: number;
@@ -266,9 +276,15 @@ export interface RunStart {
   site?: string;
 }
 
-/** POST /runs's answer: whether the run bills, and why; and on OneProfile Run, the period's billed runs. */
+/**
+ * POST /runs's answer, for a run that may start: whether it was charged (and what), and why; and on
+ * OneProfile Run, the month's runs. One that may not is refused: 402 payment_declined (`code`,
+ * `declineMessage`), payment_method_missing, or payment_needs_authentication (`url`, `expiresAt`: Stripe's
+ * page for the customer to confirm it, after which the same run id starts it); 409 run_refunded or
+ * run_ended for one settled already.
+ */
 export interface RunStarted {
-  run: { id: string; billed: boolean; reason: "new_run" | "retry" | "not_metered" };
+  run: { id: string; charged: boolean; reason: "new_run" | "retry" | "not_charged"; amountCents?: number };
   usage: RunUsage | null;
 }
 
@@ -291,6 +307,13 @@ export interface TrialSignupStart {
 export interface TrialSignupTaken {
   signup: { taken: boolean; reason: "new_site" | "taken_before" | "not_trial" };
   trial: TrialSignups | null;
+}
+
+/** POST /runs/{runId}/refund: the run failed to start before its first site. */
+export interface RunFailed {
+  reason: "start_failed";
+  /** Why, in the app's words: at most 200 characters. */
+  detail?: string;
 }
 
 /** POST /profiles/claim: `max` null for no limit (the owner's account, and Run's). */

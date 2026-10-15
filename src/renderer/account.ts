@@ -1,5 +1,5 @@
-import { countdown, type PlanAction, type PlanStatus, planStatus, SWITCH_ACTIONS } from "../shared/plan";
-import type { Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, SessionView, UpgradeView } from "../shared/types";
+import { countdown, type PlanAction, type PlanStatus, planStatus, SWITCH_ACTIONS, termLines } from "../shared/plan";
+import type { Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, RunPaymentView, SessionView, UpgradeView } from "../shared/types";
 import { computerName } from "./session";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -10,7 +10,8 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
  * accept (gate.ts). It folds to the account's email, its status (the trial with its sign-ups left,
  * "Free trial: 27 of 30 sign-ups left", or "Pro plan · renews Nov 13"), this computer among the account's ("This computer ·
  * 1 of 2 computers", Manage), and the backend's status line, with Sign out. It opens for what the account or this computer needs: a payment that
- * failed, a trial or plan that ended, an account turned off (each with what it means, and the one
+ * failed, a trial or plan that ended, an account turned off, a OneProfile Run run whose card was
+ * refused or whose bank asked to confirm the payment (each with what it means, and the one
  * button that helps); with the plan's computers all in use, the list to remove one from (removing
  * asks first, saying what it does).
  *
@@ -53,6 +54,8 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   let confirming: string | null = null;
   /** Whether the profile the last run was for is on the plan, as the backend said. */
   let claim: ProfileClaimView | null = null;
+  /** Why the last OneProfile Run run couldn't be paid for, so it didn't start: null once one starts. */
+  let payment: RunPaymentView | null = null;
   /** The account's session as this computer stands with it, and the notice it last showed, said once. */
   let session: SessionView | null = null;
   let sessionNotice: string | null = null;
@@ -157,7 +160,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     }
     // A plan to subscribe to: its name over its price and computers, as one row is too narrow for both.
     const at = action.kind === "subscribe" && action.plan ? action.label.indexOf(" · ") : -1;
-    if (at > 0) b.replaceChildren(h("span", { className: "plan-name", textContent: action.label.slice(0, at) }), h("span", { className: "plan-terms", textContent: action.label.slice(at + 3) }));
+    if (at > 0) b.replaceChildren(h("span", { className: "plan-name", textContent: action.label.slice(0, at) }), ...termLines(action.label.slice(at + 3)).map((line) => h("span", { className: "plan-terms", textContent: line })));
     // Until the main process says the buttons can do anything (a moment, at the card's first showing).
     b.disabled = !upgrade?.open;
     return b;
@@ -291,6 +294,13 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     return h("p", { className: "account-session" }, h("span", { textContent: words, title: words }), button("link", "Use it here instead", () => void api.showSession()));
   }
 
+  /** A run that couldn't be paid for: what happened, and Update card (the portal) or Confirm payment (Stripe's page for the run). */
+  function paymentPanel(): HTMLElement | null {
+    if (!payment) return null;
+    const action = payment.action === "confirm-payment" ? { kind: "confirm-payment" as const, label: "Confirm payment" } : { kind: "update-card" as const, label: "Update card" };
+    return panel(payment.kind === "authentication" ? "warn" : "danger", payment.title, null, panelText(payment.text), h("div", { className: "account-actions" }, upgradeButton(action, "primary")));
+  }
+
   /** Whether the profile the last run was for is on the plan: a line, in the warning colour where it isn't. */
   function claimLine(): HTMLElement | null {
     if (!claim) return null;
@@ -332,9 +342,11 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
           ? ["In use elsewhere", "needs-user"]
           : devices?.state === "limit"
             ? ["Computer limit", "needs-user"]
-            : screen
-              ? [screen.pill, PILL[screen.tone]]
-              : ["Signed in", "submitted"]
+            : payment && view.terms === "accepted"
+              ? ["Payment issue", "needs-user"]
+              : screen
+                ? [screen.pill, PILL[screen.tone]]
+                : ["Signed in", "submitted"]
       : ["Not signed in", ""];
     pill.textContent = text;
     pill.className = `pill ${kind}`;
@@ -351,7 +363,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     const needsDevice = signedIn && (devices?.state === "limit" || managing);
     const screen = signedIn && view.terms !== "required" ? accountStatus() : null;
     const needsPlan = !!screen && !screen.line && screen.kind !== "trial";
-    const folded = signedIn && view.terms !== "required" && !needsDevice && !needsPlan;
+    const folded = signedIn && view.terms !== "required" && !needsDevice && !needsPlan && !payment;
     card.classList.toggle("folded", folded);
     if (signedIn) {
       // Asked again for each account, and once its terms are accepted, which starts a new account's trial.
@@ -376,10 +388,12 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         askDevices();
       }
       const claimed = claimLine();
+      const paid = view.terms === "accepted" ? paymentPanel() : null;
       const elsewhere = view.terms === "accepted" ? sessionLine() : null;
       body.replaceChildren(
         h("p", { className: "account-email", textContent: view.email ?? "", title: view.email ?? "" }),
         ...(screen ? [statusElement(screen)] : []),
+        ...(paid ? [paid] : []),
         ...(upgradeSaid ? [h("p", { className: "account-line", role: "status", textContent: upgradeSaid })] : []),
         ...(view.terms === "accepted" ? deviceParts() : []),
         ...(elsewhere ? [elsewhere] : []),
@@ -459,6 +473,15 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     claim = next;
     if (view?.email) render();
   });
+  // A run that couldn't be paid for, and once one starts, its end; asked once, as one may have been refused before the card showed.
+  const showPayment = (next: RunPaymentView | null) => {
+    payment = next;
+    // What Update card or Confirm payment said is about this problem: a new one, or its end, ends it.
+    upgradeSaid = null;
+    if (view?.email) render();
+  };
+  api.onRunPayment(showPayment);
+  void api.getRunPayment().then(showPayment, () => undefined);
   // The time left (the payment's grace) counted down; once it, or a cancelled plan, is up, or every 15
   // minutes, the backend is asked again what the account is now.
   setInterval(() => {

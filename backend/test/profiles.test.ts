@@ -41,7 +41,7 @@ test("Pro claims 2 people and refuses a third; the same one again uses nothing",
   assert.equal(t.item("USER#user-123", "ACCOUNT")?.activeProfiles, 2);
 });
 
-test("Run claims any number of people, each of whose runs is billed", async () => {
+test("Run claims any number of people, each of whose runs is charged", async () => {
   const t = await account("run");
   for (const [n, fingerprint] of [SAM, JR, "X".repeat(43), "Y".repeat(43)].entries()) assert.deepEqual(body(await t.claim(fingerprint)), { profile: { new: true }, profiles: { used: n + 1, max: null } });
 });

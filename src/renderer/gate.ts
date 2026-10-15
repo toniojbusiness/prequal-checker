@@ -1,5 +1,5 @@
 import { PASSWORD_POLICY, passwordProblem } from "../shared/password";
-import { type PlanAction, planStatus } from "../shared/plan";
+import { type PlanAction, planStatus, termLines } from "../shared/plan";
 import type { AccountDocument, Api, AuthView, GateView, PlanView, UpgradeView } from "../shared/types";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -322,7 +322,7 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
     }
     // Its name over its price and what it covers, as the Account card's.
     const at = action.kind === "subscribe" && action.plan ? action.label.indexOf(" · ") : -1;
-    if (at > 0) b.replaceChildren(h("span", { className: "plan-name", textContent: action.label.slice(0, at) }), h("span", { className: "plan-terms", textContent: action.label.slice(at + 3) }));
+    if (at > 0) b.replaceChildren(h("span", { className: "plan-name", textContent: action.label.slice(0, at) }), ...termLines(action.label.slice(at + 3)).map((line) => h("span", { className: "plan-terms", textContent: line })));
     b.disabled = !upgrade?.open;
     return b;
   }

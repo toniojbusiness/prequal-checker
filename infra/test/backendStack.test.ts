@@ -19,9 +19,9 @@ function synth(name: EnvironmentName, config: EnvironmentConfig = deployable[nam
 }
 
 /** Every function, by its name after the environment's prefix. */
-const FUNCTIONS = ["preSignUp", "postConfirmation", "health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "sessionsLease", "sessionsRelease", "profilesClaim", "trialSignups", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "billingCheckout", "billingPortal", "runsStart", "stripeWebhook"];
+const FUNCTIONS = ["preSignUp", "postConfirmation", "health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "sessionsLease", "sessionsRelease", "profilesClaim", "trialSignups", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "billingCheckout", "billingPortal", "runsStart", "runsBegin", "runsRefund", "runsSweep", "stripeWebhook"];
 /** Every route. */
-const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /billing/checkout", "POST /billing/portal", "POST /runs", "POST /webhooks/stripe"];
+const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /billing/checkout", "POST /billing/portal", "POST /runs", "POST /runs/{runId}/begin", "POST /runs/{runId}/refund", "POST /webhooks/stripe"];
 /** The routes open to anyone: the health check, and Stripe's webhook, whose every request's signature the function checks. */
 const OPEN = ["GET /health", "POST /webhooks/stripe"];
 
@@ -119,9 +119,9 @@ for (const name of ENVIRONMENTS) {
     assert.deepEqual(stage.Properties.DefaultRouteSettings, { ThrottlingRateLimit: environments[name].throttle.rateLimit, ThrottlingBurstLimit: environments[name].throttle.burstLimit });
     // The routes that call Stripe a few times a request have limits of their own, well inside what Stripe allows the account.
     const billing = { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5 };
-    assert.deepEqual(stage.Properties.RouteSettings, { "POST /billing/checkout": billing, "POST /billing/portal": billing });
-    const routeIds = Object.entries(template.findResources("AWS::ApiGatewayV2::Route")).filter(([, route]) => ["POST /billing/checkout", "POST /billing/portal"].includes(route.Properties.RouteKey as string)).map(([id]) => id);
-    assert.equal(routeIds.length, 2);
+    assert.deepEqual(stage.Properties.RouteSettings, { "POST /billing/checkout": billing, "POST /billing/portal": billing, "POST /runs/{runId}/refund": billing });
+    const routeIds = Object.entries(template.findResources("AWS::ApiGatewayV2::Route")).filter(([, route]) => ["POST /billing/checkout", "POST /billing/portal", "POST /runs/{runId}/refund"].includes(route.Properties.RouteKey as string)).map(([id]) => id);
+    assert.equal(routeIds.length, 3);
     const stageId = Object.keys(template.findResources("AWS::ApiGatewayV2::Stage"))[0]!;
     for (const id of routeIds) assert.ok((byId(template, stageId) as { DependsOn?: string[] }).DependsOn?.includes(id), `the stage waits for ${id}, which its route settings name`);
     const format = JSON.parse((stage.Properties.AccessLogSettings as { Format: string }).Format) as Record<string, string>;
@@ -215,7 +215,7 @@ for (const name of ENVIRONMENTS) {
     assert.ok(!JSON.stringify(Object.values(allowed)).includes("ses:"), "no SES call");
     assert.deepEqual(calls("adminTestersList"), [{ actions: ["dynamodb:Query"], resource: table }, { actions: ["dynamodb:Query"], resource: index }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
     assert.deepEqual(calls("adminTestersCancel"), [{ actions: ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
-    // Stripe's secret key, by the name the owner put it under, to the four payment functions alone;
+    // Stripe's secret key, by the name the owner put it under, to the payment functions alone (not the run's begin);
     // the webhook's signing secret to the webhook alone; GSI1 to it (an account by its customer) and the testers' list alone.
     const stripeKey = {
       actions: ["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"],
@@ -223,7 +223,9 @@ for (const name of ENVIRONMENTS) {
     };
     assert.deepEqual(calls("billingCheckout"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, stripeKey, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
     assert.deepEqual(calls("billingPortal"), [{ actions: ["dynamodb:Query"], resource: table }, stripeKey]);
-    assert.deepEqual(calls("runsStart"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, stripeKey]);
+    assert.deepEqual(calls("runsStart"), [{ actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, stripeKey]);
+    assert.deepEqual(calls("runsBegin"), [{ actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }], "nothing of Stripe's");
+    for (const fn of ["runsRefund", "runsSweep"]) assert.deepEqual(calls(fn), [{ actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, stripeKey], fn);
     assert.deepEqual(calls("stripeWebhook"), [
       { actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"], resource: table },
       { actions: ["dynamodb:Query"], resource: { "Fn::Join": ["", [{ "Fn::GetAtt": ["Table", "Arn"] }, "/index/GSI1"]] } },
@@ -232,7 +234,7 @@ for (const name of ENVIRONMENTS) {
     ]);
     for (const [fn, statements] of Object.entries(allowed)) {
       if (!fn.endsWith("-stripeWebhook")) assert.ok(!JSON.stringify(statements).includes("PaymentWebhookSecret"), `${fn} can't read the webhook's secret`);
-      if (!/-(billingCheckout|billingPortal|runsStart|stripeWebhook)$/.test(fn)) assert.ok(!JSON.stringify(statements).includes("stripe-secret-key"), `${fn} can't read Stripe's key`);
+      if (!/-(billingCheckout|billingPortal|runsStart|runsRefund|runsSweep|stripeWebhook)$/.test(fn)) assert.ok(!JSON.stringify(statements).includes("stripe-secret-key"), `${fn} can't read Stripe's key`);
       if (!/-(stripeWebhook|adminTestersList)$/.test(fn)) assert.ok(!JSON.stringify(statements).includes("/index/"), `${fn} can't query an index`);
     }
   });
@@ -267,16 +269,17 @@ for (const name of ENVIRONMENTS) {
     for (const fn of FUNCTIONS.filter((fn) => fn !== "me" && fn !== "profilesClaim")) assert.equal(variables(fn).FINGERPRINT_SECRET_ARN, undefined, fn);
     // The user pool, to the device and owner routes that ask it.
     for (const fn of ["devicesRegister", "devicesRemove", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "billingCheckout"]) assert.deepEqual(variables(fn).USER_POOL_ID, { Ref: "UserPool" }, fn);
-    for (const fn of ["me", "terms", "trialSignups", "devicesList", "sessionsLease", "sessionsRelease", "profilesClaim", "billingPortal", "runsStart", "stripeWebhook"]) assert.equal(variables(fn).USER_POOL_ID, undefined, fn);
+    for (const fn of ["me", "terms", "trialSignups", "devicesList", "sessionsLease", "sessionsRelease", "profilesClaim", "billingPortal", "runsStart", "runsBegin", "runsRefund", "runsSweep", "stripeWebhook"]) assert.equal(variables(fn).USER_POOL_ID, undefined, fn);
     // No function is told of an email sender.
     for (const fn of FUNCTIONS) assert.ok(!Object.keys(variables(fn)).some((variable) => variable.startsWith("CODE_EMAIL")), fn);
     // Stripe's key by its name, to the payment functions; the webhook's secret by its ARN, to the webhook; never a value.
-    for (const fn of ["billingCheckout", "billingPortal", "runsStart", "stripeWebhook"]) assert.equal(variables(fn).STRIPE_SECRET_KEY_NAME, `prequal-checker/${name}/stripe-secret-key`, fn);
-    for (const fn of FUNCTIONS.filter((fn) => !["billingCheckout", "billingPortal", "runsStart", "stripeWebhook"].includes(fn))) assert.equal(variables(fn).STRIPE_SECRET_KEY_NAME, undefined, fn);
+    const stripeFunctions = ["billingCheckout", "billingPortal", "runsStart", "runsRefund", "runsSweep", "stripeWebhook"];
+    for (const fn of stripeFunctions) assert.equal(variables(fn).STRIPE_SECRET_KEY_NAME, `prequal-checker/${name}/stripe-secret-key`, fn);
+    for (const fn of FUNCTIONS.filter((fn) => !stripeFunctions.includes(fn))) assert.equal(variables(fn).STRIPE_SECRET_KEY_NAME, undefined, fn);
     assert.deepEqual(variables("stripeWebhook").PAYMENT_WEBHOOK_SECRET_ARN, { Ref: "PaymentWebhookSecret" });
     for (const fn of FUNCTIONS.filter((fn) => fn !== "stripeWebhook")) assert.equal(variables(fn).PAYMENT_WEBHOOK_SECRET_ARN, undefined, fn);
-    // Checkout's and the portal's pages to come back to are on the stack's own distribution.
-    for (const fn of ["billingCheckout", "billingPortal"]) assert.match(JSON.stringify(variables(fn).DOWNLOADS_URL), /https:\/\/.*DistributionCdn.*DomainName/, fn);
+    // Checkout's, the portal's and a run's confirmation's pages to come back to are on the stack's own distribution.
+    for (const fn of ["billingCheckout", "billingPortal", "runsStart"]) assert.match(JSON.stringify(variables(fn).DOWNLOADS_URL), /https:\/\/.*DistributionCdn.*DomainName/, fn);
     // GET /me links the terms' documents, published on the stack's own distribution.
     assert.match(JSON.stringify(variables("me").DOWNLOADS_URL), /https:\/\/.*DistributionCdn.*DomainName/);
     assert.equal(variables("terms").DOWNLOADS_URL, undefined);
@@ -331,10 +334,11 @@ for (const name of ENVIRONMENTS) {
     assert.deepEqual(secret?.Properties, { Description: `Prequal Checker (${name}): Stripe's webhook signing secret`, GenerateSecretString: { ExcludePunctuation: true, PasswordLength: 64 }, Tags: [{ Key: "app", Value: "prequal-checker" }, { Key: "environment", Value: name }] });
   });
 
-  test(`${name}: the payment functions have time for Stripe's calls, within API Gateway's 30 seconds`, () => {
+  test(`${name}: the payment functions have time for Stripe's calls, within API Gateway's 30 seconds; the hourly sweep, 5 minutes for a batch of runs`, () => {
     for (const fn of Object.values(template.findResources("AWS::Lambda::Function"))) {
-      const payment = /-(billingCheckout|billingPortal|runsStart|stripeWebhook)$/.test(fn.Properties.FunctionName as string);
-      assert.equal(fn.Properties.Timeout, payment ? 25 : 10, fn.Properties.FunctionName as string);
+      const name = fn.Properties.FunctionName as string;
+      const payment = /-(billingCheckout|billingPortal|runsStart|runsRefund|stripeWebhook)$/.test(name);
+      assert.equal(fn.Properties.Timeout, name.endsWith("-runsSweep") ? 300 : payment ? 25 : 10, name);
     }
   });
 
@@ -593,14 +597,23 @@ test("the table is on demand, keyed PK and SK, with GSI1", () => {
   assert.deepEqual(table.TimeToLiveSpecification, { AttributeName: "expiresAt", Enabled: true });
 });
 
-test("every environment's API 5xx alarm is emailed to the owner", () => {
+test("every environment's API 5xx alarm, and its runs sweep's failures, are emailed to the owner", () => {
   assert.equal(ALARM_EMAIL, "toniojbusiness@gmail.com");
   for (const name of ENVIRONMENTS) {
     assert.equal(environments[name].alarmEmail, ALARM_EMAIL, name);
-    templates[name].resourceCountIs("AWS::CloudWatch::Alarm", 1);
+    templates[name].resourceCountIs("AWS::CloudWatch::Alarm", 2);
     templates[name].hasResourceProperties("AWS::CloudWatch::Alarm", { AlarmName: `prequal-checker-${name}-api-5xx`, MetricName: "5xx", Namespace: "AWS/ApiGateway", Threshold: 5 });
+    templates[name].hasResourceProperties("AWS::CloudWatch::Alarm", { AlarmName: `prequal-checker-${name}-runs-sweep-errors`, MetricName: "Errors", Namespace: "AWS/Lambda", Threshold: 1, Period: 3600, AlarmActions: [{ Ref: Match.stringLikeRegexp("AlarmTopic") }] });
     templates[name].resourceCountIs("AWS::SNS::Subscription", 1);
     templates[name].hasResourceProperties("AWS::SNS::Subscription", { Protocol: "email", Endpoint: ALARM_EMAIL });
+  }
+});
+
+test("the runs sweep runs every hour, tried twice more should a run fail", () => {
+  for (const name of ENVIRONMENTS) {
+    const rule = only(templates[name], "AWS::Events::Rule").Properties as { ScheduleExpression: string; State: string; Targets: Array<{ Arn: unknown; RetryPolicy: unknown }> };
+    assert.deepEqual([rule.ScheduleExpression, rule.State, rule.Targets.length, rule.Targets[0]?.RetryPolicy], ["rate(1 hour)", "ENABLED", 1, { MaximumRetryAttempts: 2 }], name);
+    assert.match(JSON.stringify(rule.Targets[0]?.Arn), /RunsSweep/);
   }
 });
 

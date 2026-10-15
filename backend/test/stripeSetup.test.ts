@@ -4,13 +4,14 @@ import path from "node:path";
 import { test } from "node:test";
 import { PLAN_PRICES_CENTS, WEBHOOK_EVENTS } from "../src/lib/payments.ts";
 import { STRIPE_API_VERSION } from "../src/lib/stripe.ts";
-import { PRODUCTS, RUN_METER, type SetupDeps, setUpStripe } from "../scripts/stripeSetup.ts";
+import { PRODUCTS, type SetupDeps, setUpStripe } from "../scripts/stripeSetup.ts";
 
-/** A Stripe account in memory, as much of it as the setup touches: products, prices, meters, portal settings, webhook endpoints. */
+/** A Stripe account in memory, as much of it as the setup touches: products, prices, meters, subscriptions, portal settings, webhook endpoints. */
 function account() {
   const products = new Map<string, Record<string, unknown>>();
   const prices: Array<Record<string, unknown>> = [];
   const meters: Array<Record<string, unknown>> = [];
+  const subscriptions: Array<{ id: string; status: string; price: string }> = [];
   const portals: Array<Record<string, unknown>> = [];
   const endpoints: Array<Record<string, unknown>> = [];
   const changes: string[] = [];
@@ -45,8 +46,12 @@ function account() {
           meters.push(meter);
           return meter;
         },
-        reactivate: async (id: string) => (changes.push(`meter~ ${id}`), Object.assign(meters.find((m) => m.id === id)!, { status: "active" })),
+        deactivate: async (id: string) => (changes.push(`meter- ${id}`), Object.assign(meters.find((m) => m.id === id)!, { status: "inactive" })),
       },
+    },
+    subscriptions: {
+      list: async ({ price }: { price: string }) => list(subscriptions.filter((sub) => sub.price === price)),
+      cancel: async (id: string, params: Record<string, unknown>) => (changes.push(`subscription- ${id} ${JSON.stringify(params)}`), Object.assign(subscriptions.find((sub) => sub.id === id)!, { status: "canceled" })),
     },
     billingPortal: {
       configurations: {
@@ -85,27 +90,24 @@ function account() {
     say: () => undefined,
     ...more,
   });
-  return { stripe, products, prices, meters, portals, endpoints, changes, deps, secret: () => secret };
+  return { stripe, products, prices, meters, subscriptions, portals, endpoints, changes, deps, secret: () => secret };
 }
 
 test("the plans' prices are the terms of service's", () => {
   const terms = readFileSync(path.resolve(import.meta.dirname, "../../legal/terms-of-service.md"), "utf8");
-  const row = /^\| Price \| \$([\d.]+) a month \| \$([\d.]+) a run \|$/m.exec(terms);
+  const row = /^\| Price \| \$([\d.]+) a month \| \$([\d.]+) per profile per run \|$/m.exec(terms);
   assert.ok(row, "the terms' price row");
   assert.deepEqual([Math.round(Number(row[1]) * 100), Math.round(Number(row[2]) * 100)], [PLAN_PRICES_CENTS.pro, PLAN_PRICES_CENTS.run]);
 });
 
-test("a first setup makes the products, Run's meter, Pro's monthly and Run's metered USD prices by lookup key, the portal's settings, and the webhook endpoint, its secret put in the stack's", async () => {
+test("a first setup makes the products, Pro's monthly USD price by lookup key (Run's none), the portal's settings, and the webhook endpoint, its secret put in the stack's", async () => {
   const stripe = account();
   const { webhookEndpoint } = await setUpStripe(stripe.deps());
   assert.deepEqual([...stripe.products.keys()], [PRODUCTS.pro.id, PRODUCTS.run.id]);
-  assert.deepEqual([stripe.products.get("oneprofile-pro")?.unit_label, stripe.products.get("oneprofile-run")?.unit_label], [undefined, "run"], "Run's unit, as Checkout and invoices name it");
-  assert.deepEqual(stripe.meters, [{ id: "mtr_1", status: "active", ...RUN_METER }]);
-  assert.deepEqual(RUN_METER, { display_name: "OneProfile runs", event_name: "oneprofile_run", default_aggregation: { formula: "sum" }, customer_mapping: { type: "by_id", event_payload_key: "stripe_customer_id" }, value_settings: { event_payload_key: "value" } });
-  assert.deepEqual(stripe.prices.map((p) => [p.lookup_key, p.unit_amount, p.currency, p.recurring, p.product]), [
-    ["oneprofile-pro-monthly", 5995, "usd", { usage_type: "licensed", interval: "month", interval_count: 1 }, "oneprofile-pro"],
-    ["oneprofile-run-per-run", 999, "usd", { interval: "month", interval_count: 1, usage_type: "metered", meter: "mtr_1" }, "oneprofile-run"],
-  ]);
+  assert.deepEqual([stripe.products.get("oneprofile-pro")?.unit_label, stripe.products.get("oneprofile-run")?.unit_label], [undefined, "run"], "Run's unit, as a run's payment page names it");
+  assert.equal(stripe.products.get("oneprofile-run")?.description, "1 computer and any number of profiles, $19.95 per profile per run, charged when the run starts");
+  assert.deepEqual(stripe.meters, [], "no meter: each run is charged as it starts");
+  assert.deepEqual(stripe.prices.map((p) => [p.lookup_key, p.unit_amount, p.currency, p.recurring, p.product]), [["oneprofile-pro-monthly", 5995, "usd", { usage_type: "licensed", interval: "month", interval_count: 1 }, "oneprofile-pro"]]);
   assert.ok(stripe.prices.every((p) => !("tax_behavior" in p)), "no tax set: Stripe Tax is a later choice");
   assert.deepEqual(stripe.portals.map((p) => (p.metadata as Record<string, string>).oneprofile_portal), ["manage"]);
   const features = stripe.portals[0]?.features as Record<string, Record<string, unknown>>;
@@ -156,14 +158,34 @@ test("Starter, a plan there is no more, is archived with its prices, never delet
   assert.deepEqual(stripe.changes.filter((c) => !c.startsWith("portal~")), [], "archived already: nothing more");
 });
 
-test("Run's meter is found by its event's name: one turned off is turned on again, and one that counts otherwise stops the setup", async () => {
+/** An account set up for Run billed by the month, as dev and staging were: its meter, its metered price, and a subscription on it. */
+function metered(env: SetupDeps["env"] = "dev") {
   const stripe = account();
-  stripe.meters.push({ id: "mtr_old", status: "inactive", ...RUN_METER });
-  await setUpStripe(stripe.deps());
-  assert.deepEqual([stripe.meters.length, stripe.meters[0]?.status, stripe.prices.find((p) => p.lookup_key === "oneprofile-run-per-run")?.recurring], [1, "active", { interval: "month", interval_count: 1, usage_type: "metered", meter: "mtr_old" }]);
-  const other = account();
-  other.meters.push({ id: "mtr_last", status: "active", ...RUN_METER, default_aggregation: { formula: "last" } });
-  await assert.rejects(setUpStripe(other.deps()), /doesn't count runs as the backend sends them/);
+  stripe.products.set("oneprofile-run", { id: "oneprofile-run", active: true, name: "OneProfile Run", description: "1 computer and any number of profiles, billed by the run", unit_label: "run", metadata: { plan: "run" } });
+  stripe.meters.push({ id: "mtr_run", status: "active", event_name: "oneprofile_run" }, { id: "mtr_other", status: "active", event_name: "someone_elses" });
+  stripe.prices.push({ id: "price_run", active: true, lookup_key: "oneprofile-run-per-run", product: "oneprofile-run", unit_amount: 999, recurring: { usage_type: "metered" } });
+  stripe.subscriptions.push({ id: "sub_run", status: "active", price: "price_run" }, { id: "sub_run_old", status: "canceled", price: "price_run" });
+  return { ...stripe, deps: () => stripe.deps({ env }) };
+}
+
+test("Run billed by the month is retired: its metered price archived, its meter turned off, and in dev and staging its subscriptions cancelled, nothing invoiced", async () => {
+  for (const env of ["dev", "staging"] as const) {
+    const stripe = metered(env);
+    await setUpStripe(stripe.deps());
+    assert.deepEqual(
+      stripe.changes.filter((c) => !c.startsWith("portal") && !c.startsWith("webhook") && !c.startsWith("product+") && !c.startsWith("price+")),
+      ["product~ oneprofile-run", 'subscription- sub_run {"prorate":false,"invoice_now":false}', 'price~ price_run {"active":false}', "meter- mtr_run"],
+      env,
+    );
+    assert.deepEqual([stripe.meters.map((m) => m.status), stripe.subscriptions.map((sub) => sub.status)], [["inactive", "active"], ["canceled", "canceled"]], "another's meter left alone");
+    stripe.changes.length = 0;
+    await setUpStripe(stripe.deps());
+    assert.deepEqual(stripe.changes.filter((c) => !c.startsWith("portal~")), [], "retired already: nothing more");
+  }
+  // In prod, a subscription on it is a customer's: the setup stops, cancelling none.
+  const prod = metered("prod");
+  await assert.rejects(setUpStripe(prod.deps()), /1 subscription is on Run's retired price price_run/);
+  assert.equal(prod.subscriptions[0]?.status, "active");
 });
 
 test("an endpoint whose secret the stack doesn't have, or of another API version, is made anew; a dry run changes nothing", async () => {

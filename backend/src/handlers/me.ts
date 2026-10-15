@@ -8,9 +8,9 @@ import { standingOf, swapsLeft } from "../lib/devices.ts";
 import { json, route, timestamp } from "../lib/http.ts";
 import { log as defaultLog, type Log } from "../lib/log.ts";
 import { PLAN_PRICES_CENTS } from "../lib/payments.ts";
-import { METERED_PLAN, type PlanId, TRIAL_PLAN, TRIAL_SIGNUPS } from "../lib/plans.ts";
+import { type PlanId, RUN_PLAN, TRIAL_PLAN, TRIAL_SIGNUPS } from "../lib/plans.ts";
 import { newProfileSalt } from "../lib/profiles.ts";
-import { meteredCustomer, runsIn } from "../lib/runs.ts";
+import { monthEnd, runCustomer, runsIn } from "../lib/runs.ts";
 import { sessionView } from "../lib/session.ts";
 import { CURRENT_TERMS, termsOf } from "../lib/terms.ts";
 
@@ -35,8 +35,8 @@ export interface MeOptions {
  * session (`session`: held here, elsewhere, or by none), and the account's people with the salt
  * their fingerprints are derived with (`profiles`, the salt made the first time).
  *
- * On OneProfile Run, it says the runs billed in the subscription's period so far, and what each
- * costs (`account.usage`, runs.ts), for the Account card's estimate; null on any other plan.
+ * On OneProfile Run, it says the runs charged this month (UTC) that started, and what each costs
+ * (`account.usage`, runs.ts), for the Account card; null on any other plan.
  *
  * It says whether the account is the owner's or a tester's (`account.role`, `account.tester`,
  * roles.ts), from the token's group and the account's own items, never from the app: neither starts
@@ -66,7 +66,7 @@ export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
       const accepted = record.account?.termsVersion === CURRENT_TERMS;
       const salt = accepted ? (record.account?.profileSalt ?? (await table.profileSalt(caller.userId, newProfileSalt()))) : null;
       const session = sessionView(record, caller, at);
-      const usage = meteredCustomer(record, status) ? { runs: runsIn(record.usage, record.subscription?.currentPeriodEnd), centsPerRun: PLAN_PRICES_CENTS[METERED_PLAN] } : null;
+      const usage = runCustomer(record, status) ? { runs: runsIn(record.usage, monthEnd(at)), centsPerRun: PLAN_PRICES_CENTS[RUN_PLAN] } : null;
       return json(200, {
         userId: caller.userId,
         terms: termsOf(record.account?.termsVersion),

@@ -7,7 +7,7 @@ import { webhookHandler } from "../src/handlers/stripeWebhook.ts";
 import type { BillingOptions } from "../src/lib/billing.ts";
 import { computerKeyOf } from "../src/lib/computers.ts";
 import { logger } from "../src/lib/log.ts";
-import type { ProviderSubscription } from "../src/lib/payments.ts";
+import type { ProviderSubscription, RunCardSession } from "../src/lib/payments.ts";
 import { CURRENT_TERMS } from "../src/lib/terms.ts";
 import { memoryAccounts } from "./accounts.ts";
 import { fakeProvider, memorySubscriptions } from "./billingFakes.ts";
@@ -50,7 +50,7 @@ const subscription = (more: Partial<ProviderSubscription> = {}): ProviderSubscri
   endedAt: null,
   userId: "user-123",
   itemId: "si_1",
-  replaces: null,
+  runFrom: null,
   ...more,
 });
 
@@ -102,7 +102,7 @@ test("POST /billing/checkout is for an expired account too, but not before the t
   assert.deepEqual(bad.stripe.calls, [], "nothing asked of Stripe for any of them");
 });
 
-test("with a subscription on, POST /billing/checkout sells none alongside it: its own plan, or one not paid up, opens the portal; the other is a checkout in place of it", async () => {
+test("with a plan on, POST /billing/checkout sells none alongside it: its own plan, a move under way or one not paid up opens the portal; the other is a checkout", async () => {
   const { checkout, stripe, memory } = await setup();
   await checkout("pro");
   stripe.subscriptions.set("sub_1", subscription({ plan: "pro" }));
@@ -111,12 +111,9 @@ test("with a subscription on, POST /billing/checkout sells none alongside it: it
   assert.deepEqual(body(await checkout("pro")), { url: "https://billing.stripe.com/p/session/test_1", opens: "portal" });
   assert.deepEqual(stripe.calls.at(-1), { call: "createPortal", customerId: "cus_1", returnUrl: "https://d1example.cloudfront.net/billing/done.html" });
   assert.ok(!stripe.calls.some((c) => c.call === "createCheckout"));
-  // Pro, paid, to Run: a checkout of Run, in place of Pro, which the webhook ends once Run is paid for.
+  // Pro, paid, to Run: Run's checkout saves the card; Pro runs on to its period's end (the webhook sets it so).
   assert.deepEqual(body(await checkout("run")), { url: "https://checkout.stripe.com/c/pay/cs_test_run", opens: "checkout" });
-  assert.deepEqual(stripe.calls.at(-1), { call: "createCheckout", userId: "user-123", customerId: "cus_1", plan: "run", replaces: "sub_1", successUrl: "https://d1example.cloudfront.net/billing/success.html", cancelUrl: "https://d1example.cloudfront.net/billing/cancel.html" });
-  // Set to cancel at the period's end: the move is still a checkout, its time left credited when Pro ends.
-  stripe.subscriptions.set("sub_1", subscription({ plan: "pro", cancelsAt: "2026-11-14T12:00:00Z" }));
-  assert.equal(body(await checkout("run")).opens, "checkout");
+  assert.deepEqual(stripe.calls.at(-1), { call: "createCheckout", userId: "user-123", customerId: "cus_1", plan: "run", successUrl: "https://d1example.cloudfront.net/billing/success.html", cancelUrl: "https://d1example.cloudfront.net/billing/cancel.html" });
   // With 2 computers in use: no move to Run, which allows 1, until one is removed. Its 2 people are
   // Run's to keep, as Run takes any number.
   memory.put("USER#user-123", "ACCOUNT", { activeDevices: 2, activeProfiles: 2 });
@@ -125,19 +122,25 @@ test("with a subscription on, POST /billing/checkout sells none alongside it: it
   assert.deepEqual([refused.statusCode, body(refused)], [409, { error: "plan_too_small", plan: "run", maxDevices: 1, maxProfiles: null, devices: 2, profiles: 2 }]);
   assert.ok(!stripe.calls.some((c) => c.call === "createCheckout" || c.call === "createPortal"));
   memory.put("USER#user-123", "ACCOUNT", { activeDevices: 1 });
-  assert.equal(body(await checkout("run")).opens, "checkout");
-  // Run to Pro, which allows more computers: a checkout; but not with more people than Pro's 2.
-  stripe.subscriptions.set("sub_1", subscription({ plan: "run" }));
-  assert.equal(body(await checkout("pro")).opens, "checkout");
-  assert.equal(stripe.calls.at(-1)?.replaces, "sub_1");
-  memory.put("USER#user-123", "ACCOUNT", { activeProfiles: 3 });
-  assert.deepEqual(body(await checkout("pro")), { error: "plan_too_small", plan: "pro", maxDevices: 2, maxProfiles: 2, devices: 1, profiles: 3 });
-  memory.put("USER#user-123", "ACCOUNT", { activeProfiles: 2 });
   // Past due or unpaid: the portal, where its card is changed, before any move.
   for (const status of ["past_due", "unpaid"]) {
-    stripe.subscriptions.set("sub_1", subscription({ plan: "run", status }));
-    assert.equal(body(await checkout("pro")).opens, "portal", status);
+    stripe.subscriptions.set("sub_1", subscription({ plan: "pro", status }));
+    assert.equal(body(await checkout("run")).opens, "portal", status);
   }
+  // Moving to Run already (Pro ending, Run to follow): the portal, where Pro can be kept instead.
+  memory.put("USER#user-123", "SUBSCRIPTION", { provider: "stripe", providerSubscriptionId: "sub_1", plan: "pro", status: "CANCELLED", currentPeriodEnd: "2026-11-14T12:00:00Z", cancelAtPeriodEnd: true, followedBy: "run", lastEventAt: "2026-10-14T12:00:00Z" });
+  stripe.subscriptions.set("sub_1", subscription({ plan: "pro", cancelsAt: "2026-11-14T12:00:00Z", runFrom: "2026-11-14T12:00:00Z" }));
+  assert.equal(body(await checkout("run")).opens, "portal");
+  assert.equal(body(await checkout("pro")).opens, "portal");
+
+  // On Run (no subscription in Stripe: the table's word): Run again is the portal, for its card; Pro
+  // a checkout, which once paid takes Run's place; but not with more people than Pro's 2.
+  stripe.subscriptions.delete("sub_1");
+  memory.put("USER#user-123", "SUBSCRIPTION", { provider: "stripe", plan: "run", status: "ACTIVE", cancelAtPeriodEnd: false, lastEventAt: "2026-10-14T12:00:00Z", providerSubscriptionId: undefined, followedBy: undefined, currentPeriodEnd: undefined });
+  assert.equal(body(await checkout("run")).opens, "portal");
+  assert.equal(body(await checkout("pro")).opens, "checkout");
+  memory.put("USER#user-123", "ACCOUNT", { activeProfiles: 3 });
+  assert.deepEqual(body(await checkout("pro")), { error: "plan_too_small", plan: "pro", maxDevices: 2, maxProfiles: 2, devices: 1, profiles: 3 });
 });
 
 test("POST /billing/portal opens the customer's portal, even before the terms are accepted again; without a customer, 409", async () => {
@@ -168,7 +171,7 @@ test("a trial account checks out Pro and turns ACTIVE through the webhook alone"
     "ACTIVE",
     "pro",
     { allowed: true, reason: "subscription_active" },
-    { status: "ACTIVE", plan: "pro", currentPeriodEnd: "2026-11-14T12:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: null },
+    { status: "ACTIVE", plan: "pro", currentPeriodEnd: "2026-11-14T12:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null },
   ]);
   assert.deepEqual(memory.item("USER#user-123", "SUBSCRIPTION"), { provider: "stripe", providerSubscriptionId: "sub_1", plan: "pro", currentPeriodEnd: "2026-11-14T12:00:00Z", cancelAtPeriodEnd: false, lastEventAt: "2026-10-14T12:00:00Z", status: "ACTIVE" });
   assert.ok(memory.item("WEBHOOK#stripe#evt_1", "EVENT"), "the event is kept, to know it again");
@@ -199,7 +202,7 @@ test("the webhook reads a base64 body as its bytes, ignores events it doesn't ac
   assert.equal((await webhook(delivery)).statusCode, 200);
   assert.equal(memory.item("USER#user-123", "SUBSCRIPTION")?.status, "ACTIVE");
   // The same event again (Stripe retries), after the subscription changed: it changes nothing. Stripe is
-  // asked for the subscription only for one it replaces, which a failure may have left on (below).
+  // asked for the subscription only for a move to Run to take off, which a failure may have left on.
   stripe.subscriptions.set("sub_1", subscription({ status: "past_due" }));
   stripe.calls.length = 0;
   at("2026-10-14T12:05:00Z");
@@ -252,51 +255,92 @@ test("cancelled at the period's end keeps access until it, then expires", async 
   assert.deepEqual([account.state, account.access.reason, account.subscription.status], ["EXPIRED", "subscription_ended", "CANCELLED"]);
 });
 
-test("a move between the plans: the new subscription is written once paid, then the one it replaces is ended, whose ending changes nothing", async () => {
-  const errors: unknown[] = [];
-  const { checkout, stripe, webhook, me, memory } = await setup({ more: { log: logger({ info: () => undefined, warn: () => undefined, error: (line) => void errors.push(line) }) } });
+/** A setup-mode Checkout session that saved a card for Run, as Stripe has it once complete. */
+const runCard = (more: Partial<RunCardSession> = {}): RunCardSession => ({ id: "cs_setup_1", customerId: "cus_1", userId: "user-123", saved: true, paymentMethodId: "pm_run_1", ...more });
+
+test("Run: the card saved through Checkout is the customer's default, and the account is on Run from then, nothing charged", async () => {
+  const { checkout, stripe, webhook, me, memory } = await setup();
+  await checkout("run");
+  stripe.setups.set("cs_setup_1", runCard());
+  stripe.calls.length = 0;
+  const done = await webhook(stripe.deliver({ type: "checkout.session.completed", sessionId: "cs_setup_1", mode: "setup", customerId: "cus_1", userId: "user-123", created: "2026-10-14T12:05:00Z" }));
+  assert.equal(done.statusCode, 200);
+  assert.deepEqual(stripe.calls, [
+    { call: "runCardSession", id: "cs_setup_1" },
+    { call: "useCardForRuns", customerId: "cus_1", paymentMethodId: "pm_run_1" },
+    { call: "liveSubscriptions", customerId: "cus_1" },
+  ]);
+  assert.deepEqual(memory.item("USER#user-123", "SUBSCRIPTION"), { provider: "stripe", plan: "run", status: "ACTIVE", cancelAtPeriodEnd: false, lastEventAt: "2026-10-14T12:05:00Z" });
+  const account = (await me()).account;
+  assert.deepEqual([account.state, account.plan, account.subscription, account.usage], ["ACTIVE", "run", { status: "ACTIVE", plan: "run", currentPeriodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }, { runs: 0, centsPerRun: 1995 }]);
+  assert.equal((await me()).entitlements.maxDevices, 1);
+  assert.deepEqual(stripe.kept(), [], "nothing charged");
+  // A session not complete, or no card saved: nothing written. A run's own payment page: not the webhook's.
+  stripe.setups.set("cs_setup_2", runCard({ id: "cs_setup_2", saved: false, paymentMethodId: null }));
+  await webhook(stripe.deliver({ type: "checkout.session.completed", sessionId: "cs_setup_2", mode: "setup", created: "2026-10-14T12:06:00Z" }));
+  assert.equal(memory.item("USER#user-123", "SUBSCRIPTION")?.lastEventAt, "2026-10-14T12:05:00Z");
+  stripe.calls.length = 0;
+  await webhook(stripe.deliver({ type: "checkout.session.completed", sessionId: "cs_run_1", mode: "payment", created: "2026-10-14T12:07:00Z" }));
+  assert.deepEqual(stripe.calls, []);
+});
+
+test("Pro to Run: the card is saved at the switch, Pro runs to the end of the month paid for, nothing prorated or refunded, and Run follows it", async () => {
+  const { checkout, stripe, webhook, me, memory, at } = await setup();
   await checkout("pro");
   stripe.subscriptions.set("sub_1", subscription());
   await webhook(stripe.deliver({ type: "checkout.session.completed", subscriptionId: "sub_1", userId: "user-123", created: "2026-10-14T12:00:00Z" }));
-  // Run bought in place of Pro: written, Run's 1 computer, and Pro ended at once (its unused time credited).
-  stripe.subscriptions.set("sub_2", subscription({ id: "sub_2", plan: "run", itemId: "si_2", replaces: "sub_1" }));
-  stripe.calls.length = 0;
-  await webhook(stripe.deliver({ type: "checkout.session.completed", subscriptionId: "sub_2", userId: "user-123", created: "2026-10-14T12:10:00Z" }));
-  assert.deepEqual([(await me()).account.state, (await me()).account.plan, (await me()).entitlements.maxDevices], ["ACTIVE", "run", 1]);
-  assert.deepEqual(stripe.calls.filter((c) => c.call === "endSubscription"), [{ call: "endSubscription", id: "sub_1" }]);
-  assert.equal(stripe.subscriptions.get("sub_1")?.status, "canceled");
-  // Pro's ending, a later event: Run stands.
-  await webhook(stripe.deliver({ type: "customer.subscription.deleted", subscriptionId: "sub_1", created: "2026-10-14T12:10:05Z" }));
-  assert.equal(memory.item("USER#user-123", "SUBSCRIPTION")?.providerSubscriptionId, "sub_2");
-  // Run's other events: Pro is ended already, and isn't ended again.
-  stripe.calls.length = 0;
-  await webhook(stripe.deliver({ type: "invoice.paid", subscriptionId: "sub_2", created: "2026-10-14T12:10:06Z" }));
-  assert.ok(!stripe.calls.some((c) => c.call === "endSubscription"));
+  // Switch to Run: its checkout saves the card, and Pro is set to end at its period's end, then Run.
+  await checkout("run");
+  stripe.setups.set("cs_setup_1", runCard());
+  await webhook(stripe.deliver({ type: "checkout.session.completed", sessionId: "cs_setup_1", mode: "setup", customerId: "cus_1", created: "2026-10-14T12:10:00Z" }));
+  assert.deepEqual(stripe.calls.filter((c) => c.call === "moveToRunAtPeriodEnd" || c.call === "useCardForRuns").map((c) => c.call), ["useCardForRuns", "moveToRunAtPeriodEnd"]);
+  assert.deepEqual([stripe.subscriptions.get("sub_1")?.cancelsAt, stripe.subscriptions.get("sub_1")?.runFrom], ["2026-11-14T12:00:00Z", "2026-11-14T12:00:00Z"]);
+  assert.equal(memory.item("USER#user-123", "SUBSCRIPTION")?.plan, "pro", "Pro until Pro's own event says it ends");
+  await webhook(stripe.deliver({ type: "customer.subscription.updated", subscriptionId: "sub_1", created: "2026-10-14T12:10:01Z" }));
+  let account = (await me()).account;
+  assert.deepEqual([account.state, account.plan, account.subscription], ["CANCELLED", "pro", { status: "CANCELLED", plan: "pro", currentPeriodEnd: "2026-11-14T12:00:00Z", cancelAtPeriodEnd: true, graceEndsAt: null, followedBy: "run" }]);
+  assert.deepEqual([(await me()).entitlements.maxDevices, (await me()).entitlements.maxProfiles], [2, 2], "Pro's, for the month paid for");
+  // Its end passed, before Stripe's event about it came: Run already, by the server's clock.
+  at("2026-11-14T12:00:01Z");
+  account = (await me()).account;
+  assert.deepEqual([account.state, account.plan, account.access, account.usage], ["ACTIVE", "run", { allowed: true, reason: "subscription_active" }, { runs: 0, centsPerRun: 1995 }]);
+  // Stripe ended it: Run's item written.
+  stripe.subscriptions.set("sub_1", subscription({ status: "canceled", endedAt: "2026-11-14T12:00:00Z", cancelsAt: "2026-11-14T12:00:00Z", runFrom: "2026-11-14T12:00:00Z" }));
+  await webhook(stripe.deliver({ type: "customer.subscription.deleted", subscriptionId: "sub_1", created: "2026-11-14T12:00:02Z" }));
+  assert.deepEqual(memory.item("USER#user-123", "SUBSCRIPTION"), { provider: "stripe", plan: "run", status: "ACTIVE", cancelAtPeriodEnd: false, lastEventAt: "2026-11-14T12:00:02Z" });
+  assert.equal((await me()).entitlements.maxProfiles, null);
+  // A later event of the old Pro's (its last invoice): Run stands.
+  await webhook(stripe.deliver({ type: "invoice.paid", subscriptionId: "sub_1", created: "2026-11-14T12:00:03Z" }));
   assert.equal((await me()).account.plan, "run");
-  assert.deepEqual(errors, [], "the old one's ending is no error");
 });
 
-test("a replaced subscription Stripe failed to end is ended at the event's retry, though the event was handled", async () => {
-  const { checkout, stripe, webhook, me } = await setup();
-  await checkout("run");
-  stripe.subscriptions.set("sub_1", subscription({ plan: "run" }));
-  await webhook(stripe.deliver({ type: "checkout.session.completed", subscriptionId: "sub_1", userId: "user-123", created: "2026-10-14T12:00:00Z" }));
-  stripe.subscriptions.set("sub_2", subscription({ id: "sub_2", plan: "pro", replaces: "sub_1" }));
-  const delivery = stripe.deliver({ type: "checkout.session.completed", subscriptionId: "sub_2", userId: "user-123", created: "2026-10-14T12:10:00Z" });
-  stripe.failing.add("endSubscription");
-  const failed = await webhook(delivery);
-  assert.equal(failed.statusCode, 500, "Stripe is to deliver it again");
-  assert.equal((await me()).account.plan, "pro", "Pro is written, before Run is ended");
-  assert.equal(stripe.subscriptions.get("sub_1")?.status, "active");
+test("a Pro kept after its move to Run (renewed in the portal) has the move taken off: a later cancelling ends it, with no Run after", async () => {
+  const { stripe, webhook, me, memory, at } = await setup();
+  stripe.subscriptions.set("sub_1", subscription({ cancelsAt: "2026-11-14T12:00:00Z", runFrom: "2026-11-14T12:00:00Z" }));
+  await webhook(stripe.deliver({ type: "customer.subscription.updated", subscriptionId: "sub_1", customerId: "cus_1", userId: "user-123", created: "2026-10-14T12:00:00Z" }));
+  assert.equal(memory.item("USER#user-123", "SUBSCRIPTION")?.followedBy, "run");
+  stripe.subscriptions.set("sub_1", subscription({ runFrom: "2026-11-14T12:00:00Z" }));
+  await webhook(stripe.deliver({ type: "customer.subscription.updated", subscriptionId: "sub_1", created: "2026-10-14T12:05:00Z" }));
+  assert.deepEqual(stripe.calls.filter((c) => c.call === "dropRunMove"), [{ call: "dropRunMove", id: "sub_1" }]);
+  assert.deepEqual([memory.item("USER#user-123", "SUBSCRIPTION")?.status, memory.item("USER#user-123", "SUBSCRIPTION")?.followedBy], ["ACTIVE", undefined]);
+  stripe.subscriptions.set("sub_1", subscription({ cancelsAt: "2026-11-14T12:00:00Z" }));
+  await webhook(stripe.deliver({ type: "customer.subscription.updated", subscriptionId: "sub_1", created: "2026-10-14T12:10:00Z" }));
+  at("2026-11-14T12:00:01Z");
+  assert.deepEqual([(await me()).account.state, (await me()).account.access.reason], ["EXPIRED", "subscription_ended"]);
+});
+
+test("a move to Run whose Pro Stripe failed to set is set at the event's retry", async () => {
+  const { stripe, webhook, memory } = await setup();
+  memory.put("USER#user-123", "ACCOUNT", { providerCustomerId: "cus_1", GSI1PK: "CUSTOMER#stripe#cus_1", GSI1SK: "USER#user-123" });
+  stripe.subscriptions.set("sub_1", subscription());
+  stripe.setups.set("cs_setup_1", runCard());
+  const delivery = stripe.deliver({ type: "checkout.session.completed", sessionId: "cs_setup_1", mode: "setup", created: "2026-10-14T12:10:00Z" });
+  stripe.failing.add("moveToRunAtPeriodEnd");
+  assert.equal((await webhook(delivery)).statusCode, 500, "Stripe is to deliver it again");
+  assert.equal(memory.item("WEBHOOK#stripe#evt_1", "EVENT"), undefined, "not handled yet");
   stripe.failing.clear();
   assert.equal((await webhook(delivery)).statusCode, 200);
-  assert.equal(stripe.subscriptions.get("sub_1")?.status, "canceled");
-  // A subscription that replaces one already ended, or another customer's, ends nothing.
-  stripe.subscriptions.set("sub_3", subscription({ id: "sub_3", customerId: "cus_other", status: "active" }));
-  stripe.subscriptions.set("sub_2", subscription({ id: "sub_2", plan: "pro", replaces: "sub_3" }));
-  stripe.calls.length = 0;
-  await webhook(stripe.deliver({ type: "invoice.paid", subscriptionId: "sub_2", created: "2026-10-14T12:20:00Z" }));
-  assert.ok(!stripe.calls.some((c) => c.call === "endSubscription"));
+  assert.equal(stripe.subscriptions.get("sub_1")?.runFrom, "2026-11-14T12:00:00Z");
 });
 
 test("the webhook finds the account by its customer, or by the checkout's user id when the customer is linked to none, and no other", async () => {
@@ -307,7 +351,7 @@ test("the webhook finds the account by its customer, or by the checkout's user i
   assert.equal(memory.item("USER#user-123", "ACCOUNT")?.providerCustomerId, "cus_9");
   assert.equal(memory.item("USER#user-123", "SUBSCRIPTION")?.providerSubscriptionId, "sub_9");
   // Another customer naming the same account: not its, as it is linked to cus_9.
-  stripe.subscriptions.set("sub_8", subscription({ id: "sub_8", customerId: "cus_8", userId: "user-123", plan: "run" }));
+  stripe.subscriptions.set("sub_8", subscription({ id: "sub_8", customerId: "cus_8", userId: "user-123" }));
   await webhook(stripe.deliver({ type: "customer.subscription.created", subscriptionId: "sub_8", created: "2026-10-14T12:30:00Z" }));
   assert.equal(memory.item("USER#user-123", "SUBSCRIPTION")?.providerSubscriptionId, "sub_9");
   // An account that doesn't exist, or a subscription Stripe no longer has: recorded, nothing written.
@@ -357,7 +401,7 @@ test("a tester's subscription from before its grant is written as Stripe says, i
   const { checkout, stripe, webhook, me, memory, at } = await setup();
   await checkout("run");
   memory.put("USER#user-123", "TESTER", { grantedBy: "owner-1", grantedAt: "2026-10-14T00:00:00Z", endsAt: "2026-11-01T00:00:00Z" });
-  stripe.subscriptions.set("sub_1", subscription({ plan: "run", status: "past_due" }));
+  stripe.subscriptions.set("sub_1", subscription({ status: "past_due" }));
   await webhook(stripe.deliver({ type: "invoice.payment_failed", subscriptionId: "sub_1" }));
   assert.equal(memory.item("USER#user-123", "SUBSCRIPTION")?.status, "PAST_DUE");
   assert.deepEqual([(await me()).account.state, (await me()).account.access.allowed], ["TESTER", true], "no payment counts against it");
