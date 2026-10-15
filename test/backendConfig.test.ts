@@ -32,6 +32,13 @@ test("an environment with no backend deployed, or a build that names none, is un
   assert.deepEqual(builtBackend(), { state: "unconfigured", environment: null, reason: "this build names no backend" });
 });
 
+test("a test's stand-in for the user pool is taken on this computer alone, never elsewhere", () => {
+  const local = resolveBackend({ environment: "dev", endpoints: { ...endpoints("dev"), cognitoUrl: "http://127.0.0.1:4567/" } });
+  assert.equal(local.state === "configured" && local.cognitoUrl, "http://127.0.0.1:4567/");
+  assert.deepEqual(resolveBackend({ environment: "dev", endpoints: { ...endpoints("dev"), cognitoUrl: "https://cognito.example.com/" } }), { state: "unconfigured", environment: "dev", reason: "config/backend.json's dev cognitoUrl is for a test's stand-in on this computer only" });
+  assert.equal(resolveBackend({ environment: "dev", endpoints: { ...endpoints("dev"), cognitoUrl: "not a url" } }).state, "unconfigured");
+});
+
 test("an entry that isn't what the generator writes is unconfigured, saying what is wrong", () => {
   const broken = (change: Record<string, unknown>) => resolveBackend({ environment: "dev", endpoints: { ...endpoints("dev"), ...change } });
   for (const [change, reason] of [

@@ -32,6 +32,12 @@ export interface BackendEndpoints {
    * (api/sitesService.ts). Absent from an entry written before Phase 6, whose app loads no catalog.
    */
   catalogPublicKey?: string;
+  /**
+   * The user pool's API, in place of cognito-idp.<region>.amazonaws.com: a test's stand-in on this
+   * computer (test/fakeCognito.ts), so an end-to-end test signs in to the real app without the real
+   * user pool. Only a loopback URL is taken; config/backend.json never names one.
+   */
+  cognitoUrl?: string;
 }
 
 export type BackendConfig =
@@ -63,7 +69,7 @@ export function resolveBackend(built: unknown): BackendConfig {
   const unconfigured = (reason: string): BackendConfig => ({ state: "unconfigured", environment: env, reason });
   if (endpoints === null || endpoints === undefined) return unconfigured(`no ${env} backend is deployed yet (config/backend.json)`);
   if (typeof endpoints !== "object") return unconfigured(`config/backend.json's ${env} entry isn't an object`);
-  const { apiUrl, region, userPoolId, userPoolClientId, downloadsUrl, catalogPublicKey } = endpoints as Record<string, unknown>;
+  const { apiUrl, region, userPoolId, userPoolClientId, downloadsUrl, catalogPublicKey, cognitoUrl } = endpoints as Record<string, unknown>;
   /** `value` as a base URL the app may fetch from, or why it can't be one. */
   const baseUrl = (name: string, value: unknown): URL | string => {
     let url: URL;
@@ -81,6 +87,9 @@ export function resolveBackend(built: unknown): BackendConfig {
   if (typeof url === "string") return unconfigured(url);
   const downloads = downloadsUrl === undefined ? undefined : baseUrl("downloadsUrl", downloadsUrl);
   if (typeof downloads === "string") return unconfigured(downloads);
+  const cognito = cognitoUrl === undefined ? undefined : baseUrl("cognitoUrl", cognitoUrl);
+  if (typeof cognito === "string") return unconfigured(cognito);
+  if (cognito && !loopback(cognito)) return unconfigured(`config/backend.json's ${env} cognitoUrl is for a test's stand-in on this computer only`);
   if (typeof region !== "string" || !REGION.test(region)) return unconfigured(`config/backend.json's ${env} region isn't an AWS region`);
   if (typeof userPoolId !== "string" || !userPoolId.startsWith(`${region}_`) || !/^[\w-]+_[0-9A-Za-z]+$/.test(userPoolId)) return unconfigured(`config/backend.json's ${env} userPoolId isn't a user pool of ${region}`);
   if (typeof userPoolClientId !== "string" || !/^[0-9a-z]{1,128}$/.test(userPoolClientId)) return unconfigured(`config/backend.json's ${env} userPoolClientId isn't an app client id`);
@@ -95,5 +104,6 @@ export function resolveBackend(built: unknown): BackendConfig {
     userPoolClientId,
     ...(downloads ? { downloadsUrl: downloads.href.replace(/\/+$/, "") } : {}),
     ...(typeof catalogPublicKey === "string" ? { catalogPublicKey } : {}),
+    ...(cognito ? { cognitoUrl: cognito.href } : {}),
   };
 }

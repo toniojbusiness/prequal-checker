@@ -23,7 +23,7 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
  * The plan as the backend says it after a refused request is pushed too. And the Subscribe, Switch,
  * Resubscribe, Fix payment and Manage buttons, which all lead to UpgradeService: Stripe's pages, in
  * the browser. `changed` hears every account view, answered or pushed: a sign-in, a sign-out, the
- * terms accepted. And the owner's testers, for the Admin view's Testers panel, which the sidebar
+ * terms accepted; `canSignOut` throws why signing out must wait (a run going on). And the owner's testers, for the Admin view's Testers panel, which the sidebar
  * offers only when the backend says the account is the owner's: the backend refuses them for any
  * other, whatever the sidebar asks.
  */
@@ -39,6 +39,7 @@ export function registerAccountIpc(
   testers: () => TesterService,
   sendTesters: (view: TestersView) => void,
   changed: (view: AuthView) => void = () => undefined,
+  canSignOut: () => void = () => undefined,
 ): void {
   let watching = false;
   const handle = (channel: string, work: (...args: unknown[]) => Promise<AuthView> | AuthView) =>
@@ -64,7 +65,10 @@ export function registerAccountIpc(
   handle("auth:forgot", (email) => auth().forgotPassword(text(email)));
   handle("auth:reset", (code, password) => auth().resetPassword(text(code), text(password)));
   handle("auth:accept-terms", () => auth().acceptTerms());
-  handle("auth:sign-out", () => auth().signOut());
+  handle("auth:sign-out", () => {
+    canSignOut();
+    return auth().signOut();
+  });
   handle("auth:cancel", () => auth().cancel());
   let watchingPlan = false;
   ipcMain.handle("plan:get", (event): Promise<PlanView> => {

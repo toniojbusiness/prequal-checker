@@ -9,9 +9,16 @@ import { withLock, writeAtomic } from "./files";
  * Several named profiles, each one person's: its encrypted profile (every field, password and
  * Site questions answer), Gmail connection, site ledger and YOLO history, under
  * userData/profiles/<id>/, and its own browser storage (a partition). Which profiles there are,
- * their names and the active one are in userData/profiles.bin, encrypted like the profiles. A
- * process uses one profile, the active one or --profile's, and reads nothing of the others, but a
- * spool runner (spool.ts), whose each run is in the profile its job names (withProfile).
+ * their names, the OneProfile account each belongs to and each account's active one are in
+ * userData/profiles.bin, encrypted like the profiles. A process uses one profile, its account's
+ * active one or --profile's, and reads nothing of the others, but a spool runner (spool.ts), whose
+ * each run is in the profile its job names (withProfile).
+ *
+ * Each profile is its account's alone on this computer (the account's Cognito user id): with no
+ * account signed in no profile is in use and none is listed, and an account sees only its own. A
+ * profile of no account yet (made before profiles had accounts, or listed again from its folder)
+ * is claimed by the first account that signs in here; an account with none here gets a new empty
+ * one. Signing out never deletes a profile: it stays on disk, encrypted, for its account.
  */
 
 /** The code of the error a Vault throws when the OS can't encrypt or decrypt at all, as opposed to a damaged file. */
@@ -26,11 +33,16 @@ export interface Vault {
 interface Entry extends ProfileRef {
   /** Its browser storage: the first profile keeps the one the app had before there were several. */
   partition: string;
+  /** The account it belongs to (its Cognito user id); none until an account signs in here and claims it. */
+  owner?: string;
 }
 
 interface Index {
   version: 1;
+  /** The profile last made active, by any account. */
   active: string;
+  /** Each account's active profile, by its user id. */
+  actives?: Record<string, string>;
   profiles: Entry[];
 }
 
@@ -48,6 +60,8 @@ const NAME_LIMIT = 40;
 let root = "";
 let vault: Vault | null = null;
 let current: Entry | null = null;
+/** The account whose profiles this process uses, or null while none is signed in. */
+let account: string | null = null;
 /** The profile a spool runner's run is in, for that run and all it starts (withProfile). */
 const runIn = new AsyncLocalStorage<Entry>();
 
@@ -68,19 +82,28 @@ function theVault(): Vault {
   return vault;
 }
 
+/** Thrown for a profile asked for while no account is signed in: the sidebar's and the spool's refusals say it. */
+export const SIGNED_OUT = "Sign in to your OneProfile account to use your profiles.";
+
 function inUse(): Entry {
   const entry = runIn.getStore() ?? current;
-  if (!entry) throw new Error("Profiles aren't open yet");
+  if (!entry) throw new Error(vault && !account ? SIGNED_OUT : "Profiles aren't open yet");
   return entry;
+}
+
+/** The profiles of the account signed in. */
+function owned(index: Index): Entry[] {
+  return account ? index.profiles.filter((p) => p.owner === account) : [];
 }
 
 function readIndex(): Index {
   const index = JSON.parse(theVault().decrypt(readFileSync(indexPath()))) as Index;
   const entries = Array.isArray(index?.profiles) ? index.profiles : [];
   const profiles = entries.filter((p): p is Entry =>
-    typeof p?.id === "string" && /^[0-9a-z-]+$/.test(p.id) && typeof p.name === "string" && typeof p.partition === "string");
+    typeof p?.id === "string" && /^[0-9a-z-]+$/.test(p.id) && typeof p.name === "string" && typeof p.partition === "string" && (p.owner === undefined || typeof p.owner === "string"));
   if (!profiles.length) throw new Error(`${INDEX} lists no profiles`);
-  return { version: 1, active: profiles.some((p) => p.id === index.active) ? index.active : profiles[0]!.id, profiles };
+  const actives = index.actives && typeof index.actives === "object" ? index.actives : {};
+  return { version: 1, active: profiles.some((p) => p.id === index.active) ? index.active : profiles[0]!.id, actives, profiles };
 }
 
 function writeIndex(index: Index): void {
@@ -153,50 +176,85 @@ function locked<T>(work: () => T): T {
 }
 
 /**
- * Opens the profiles in `userData`: migrates an older version's one profile first, and makes the
- * first profile, "Profile 1", in a new install. This process then uses the profile named `pick`
- * (--profile, any case), or else the active one; `pick` leaves the active one as it was.
+ * Opens the profiles in `userData`: migrates an older version's one profile first. This process
+ * then uses `owner`'s profiles (useAccount): the one named `pick` (--profile, any case), or else
+ * its active one; none while `owner` is null, no account being signed in.
  */
-export function openProfiles(userData: string, store: Vault, pick?: string): string | undefined {
+export function openProfiles(userData: string, store: Vault, owner: string | null, pick?: string): string | undefined {
   root = userData;
   vault = store;
   current = null;
+  account = null;
   mkdirSync(root, { recursive: true });
   let notice: string | undefined;
-  const index = locked(() => {
+  locked(() => {
     // Gone, with profiles still saved (and no migration to do or part done): the list is made
     // again from them, never a new empty one.
     if (!existsSync(indexPath()) && !existsSync(path.join(root, DIR, MIGRATING)) && !OLD_FILES.some((f) => existsSync(path.join(root, f)))) {
       const rebuilt = rebuildIndex(null);
       if (rebuilt) {
         notice = `The list of profiles was missing, so it was made again from the ${rebuilt.profiles.length === 1 ? "profile" : `${rebuilt.profiles.length} profiles`} saved, each named by its first name. Rename them in the profile menu if they were named otherwise.`;
-        return rebuilt;
+        return;
       }
     }
     migrate();
-    if (existsSync(indexPath())) {
-      try {
-        return readIndex();
-      } catch (err) {
-        if ((err as { code?: unknown }).code === VAULT_UNAVAILABLE) throw err;
-        const rebuilt = rebuildIndex(err);
-        if (!rebuilt) throw err;
-        notice = `The list of profiles couldn't be read, so it was made again from the ${rebuilt.profiles.length === 1 ? "profile" : `${rebuilt.profiles.length} profiles`} saved, each named by its first name; nothing in them was lost. Rename them in the profile menu if they were named otherwise. The old list is kept as ${INDEX}.unreadable.`;
-        return rebuilt;
-      }
+    if (!existsSync(indexPath())) return;
+    try {
+      readIndex();
+    } catch (err) {
+      if ((err as { code?: unknown }).code === VAULT_UNAVAILABLE) throw err;
+      const rebuilt = rebuildIndex(err);
+      if (!rebuilt) throw err;
+      notice = `The list of profiles couldn't be read, so it was made again from the ${rebuilt.profiles.length === 1 ? "profile" : `${rebuilt.profiles.length} profiles`} saved, each named by its first name; nothing in them was lost. Rename them in the profile menu if they were named otherwise. The old list is kept as ${INDEX}.unreadable.`;
     }
-    const id = newId();
-    const made: Index = { version: 1, active: id, profiles: [{ id, name: "Profile 1", partition: DEFAULT_PARTITION }] };
-    writeIndex(made);
-    return made;
   });
-  const chosen = pick === undefined
-    ? index.profiles.find((p) => p.id === index.active)!
-    : index.profiles.find((p) => p.name.toLowerCase() === pick.replace(/\s+/g, " ").trim().toLowerCase());
-  // Not named: the name given may be a profile value.
-  if (!chosen) throw new Error(`--profile names none of the ${index.profiles.length} saved profiles; their names are in the profile card's list`);
-  use(chosen);
+  useAccount(owner, pick);
   return notice;
+}
+
+/**
+ * From now on this process uses the profiles of `owner` (an account's Cognito user id), the account
+ * signed in: the one named `pick` (any case), or else its active one; `pick` leaves the active one
+ * as it was. Profiles of no account yet become `owner`'s, and an account with none here gets a new
+ * empty "Profile 1". With `owner` null (signed out) no profile is in use and none is listed.
+ */
+export function useAccount(owner: string | null, pick?: string): void {
+  theVault();
+  current = null;
+  account = owner;
+  if (!owner) return;
+  const index = locked(() => {
+    const read: Index = existsSync(indexPath()) ? readIndex() : { version: 1, active: "", actives: {}, profiles: [] };
+    let changed = !existsSync(indexPath());
+    for (const entry of read.profiles) {
+      if (entry.owner !== undefined) continue;
+      entry.owner = owner;
+      changed = true;
+    }
+    if (!owned(read).length) {
+      const id = newId();
+      // A new install's first profile keeps the browser storage the app always had; another account's, its own.
+      const partition = read.profiles.some((p) => p.partition === DEFAULT_PARTITION) ? `persist:profile-${id}` : DEFAULT_PARTITION;
+      read.profiles.push({ id, name: "Profile 1", partition, owner });
+      read.actives = { ...read.actives, [owner]: id };
+      if (!read.active) read.active = id;
+      changed = true;
+    }
+    if (changed) writeIndex(read);
+    return read;
+  });
+  const mine = owned(index);
+  const chosen = pick === undefined
+    ? (mine.find((p) => p.id === index.actives?.[owner]) ?? mine.find((p) => p.id === index.active) ?? mine[0]!)
+    : mine.find((p) => p.name.toLowerCase() === pick.replace(/\s+/g, " ").trim().toLowerCase());
+  // Not named: the name given may be a profile value.
+  if (!chosen) throw new Error(`--profile names none of the ${mine.length} saved profiles; their names are in the profile card's list`);
+  use(chosen);
+}
+
+/** The account whose profiles are in use, or null while none is signed in. */
+export function profilesAccount(): string | null {
+  return account;
 }
 
 /**
@@ -244,9 +302,9 @@ function rebuildIndex(damaged: unknown): Index | null {
  * runner, which runs several profiles' sites at once in one process.
  */
 export function withProfile<T>(name: string, work: () => T): T {
-  if (!current) throw new Error("Profiles aren't open yet");
+  if (!current) throw new Error(vault && !account ? SIGNED_OUT : "Profiles aren't open yet");
   const wanted = name.replace(/\s+/g, " ").trim().toLowerCase();
-  const entry = readIndex().profiles.find((p) => p.name.toLowerCase() === wanted);
+  const entry = owned(readIndex()).find((p) => p.name.toLowerCase() === wanted);
   // Not named: the name given may be a profile value.
   if (!entry) throw new Error("The job names none of the saved profiles; their names are in the profile card's list");
   mkdirSync(dirOf(entry.id), { recursive: true });
@@ -276,13 +334,14 @@ export function profileVault(): Vault {
   return theVault();
 }
 
-/** Every profile by name, in the order they were made, and the one in use. */
+/** Every profile of the account by name, in the order they were made, and the one in use. */
 export function profilesView(): ProfilesView {
-  return { active: inUse().id, profiles: readIndex().profiles.map(({ id, name }) => ({ id, name })) };
+  return { active: inUse().id, profiles: owned(readIndex()).map(({ id, name }) => ({ id, name })) };
 }
 
+/** Profile `id`, the account's: another account's is as good as not there. */
 function entryOf(index: Index, id: string): Entry {
-  const entry = index.profiles.find((p) => p.id === id);
+  const entry = owned(index).find((p) => p.id === id);
   if (!entry) throw new Error("That profile isn't there any more");
   return entry;
 }
@@ -291,7 +350,7 @@ function entryOf(index: Index, id: string): Entry {
 export function switchProfile(id: string): void {
   const index = readIndex();
   const entry = entryOf(index, id);
-  writeIndex({ ...index, active: id });
+  writeIndex({ ...index, active: id, actives: { ...index.actives, [entry.owner!]: id } });
   use(entry);
 }
 
@@ -303,10 +362,10 @@ export function switchProfile(id: string): void {
  */
 export function addProfile(name: string, copy: boolean, prepare?: (from: string, to: string) => void): void {
   const index = readIndex();
-  const clean = cleanName(name, index.profiles);
+  const clean = cleanName(name, owned(index));
   const from = inUse();
   const id = newId();
-  const entry: Entry = { id, name: clean, partition: `persist:profile-${id}` };
+  const entry: Entry = { id, name: clean, partition: `persist:profile-${id}`, owner: from.owner! };
   mkdirSync(dirOf(id), { recursive: true });
   const profile = path.join(dirOf(from.id), "profile.bin");
   if (copy && existsSync(profile)) {
@@ -314,14 +373,14 @@ export function addProfile(name: string, copy: boolean, prepare?: (from: string,
     renameSync(path.join(dirOf(id), "profile.bin.tmp"), path.join(dirOf(id), "profile.bin"));
   }
   prepare?.(dirOf(from.id), dirOf(id));
-  writeIndex({ version: 1, active: id, profiles: [...index.profiles, entry] });
+  writeIndex({ ...index, active: id, actives: { ...index.actives, [entry.owner!]: id }, profiles: [...index.profiles, entry] });
   use(entry);
 }
 
 export function renameProfile(id: string, name: string): void {
   const index = readIndex();
   const entry = entryOf(index, id);
-  entry.name = cleanName(name, index.profiles.filter((p) => p.id !== id));
+  entry.name = cleanName(name, owned(index).filter((p) => p.id !== id));
   writeIndex(index);
   if (current?.id === id) current = { ...current, name: entry.name };
 }
@@ -338,13 +397,16 @@ export function profileStore(id: string): { dir: string; partition: string } {
  */
 export function deleteProfile(id: string): void {
   const index = readIndex();
-  entryOf(index, id);
-  if (index.profiles.length === 1) throw new Error("This is your only profile, so it can't be deleted");
+  const entry = entryOf(index, id);
+  const mine = owned(index).filter((p) => p.id !== id);
+  if (!mine.length) throw new Error("This is your only profile, so it can't be deleted");
   const profiles = index.profiles.filter((p) => p.id !== id);
-  const active = index.active === id ? profiles[0]!.id : index.active;
-  writeIndex({ version: 1, active, profiles });
+  const ownActive = index.actives?.[entry.owner!];
+  const next = ownActive && ownActive !== id && mine.some((p) => p.id === ownActive) ? ownActive : mine[0]!.id;
+  const active = index.active === id ? next : index.active;
+  writeIndex({ ...index, active, actives: { ...index.actives, [entry.owner!]: next }, profiles });
   rmSync(dirOf(id), { recursive: true, force: true });
-  if (current?.id === id) use(profiles.find((p) => p.id === active)!);
+  if (current?.id === id) use(mine.find((p) => p.id === next)!);
 }
 
 /**

@@ -2,6 +2,7 @@ import { type Category, CATEGORIES, CATEGORY_ORDER } from "../shared/categories"
 import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SiteSection, inSection, sectionKind, SITE_SECTIONS, type SitesView, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { initAccount } from "./account";
 import { type AdminView, initAdmin } from "./admin";
+import { initGate } from "./gate";
 import { initGmail } from "./gmail";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
@@ -2086,8 +2087,8 @@ function markOverlayScrollbars(): void {
   probe.remove();
 }
 
-async function init(): Promise<void> {
-  markOverlayScrollbars();
+/** The app, once the gate opens (gate.ts): until then the main process answers it nothing of an account. */
+async function openApp(): Promise<void> {
   $("profile-edit").addEventListener("click", () => openForm());
   $("profile-questions").addEventListener("click", () => openForm("site-questions"));
   // A run added a site question, or the site turned a saved answer down.
@@ -2250,4 +2251,6 @@ async function init(): Promise<void> {
   else renderSites();
 }
 
-void init();
+// The sign-in screen first: the app behind it loads once an account may use it.
+markOverlayScrollbars();
+initGate(api, h, $("gate"), cleanIpcError, () => void openApp());

@@ -16,6 +16,9 @@ import { loadProfile, saveProfile, UnreadableProfile } from "../src/main/profile
 import { openProfiles, profileDir, VAULT_UNAVAILABLE, type Vault } from "../src/main/profiles";
 import { testProfile } from "./profile";
 
+/** The OneProfile account whose profiles these are (its Cognito user id). */
+const ACCOUNT = "account-sam";
+
 // Run as a child process by the lock test: adds to a shared counter, read, changed and written
 // with its lock held, as another process sharing userData would.
 if (process.env.PQ_LOCK_CHILD) {
@@ -120,7 +123,7 @@ test("a lock left by a process that is gone is let go", () => {
 
 test("the ledger is read again once another process has recorded to it, and keeps that process's records", () => {
   const root = newRoot();
-  openProfiles(root, vault);
+  openProfiles(root, vault, ACCOUNT);
   // The app's ledger, read once, and a spool runner's, recording meanwhile.
   const app = new SiteLedger(false, profileDir);
   const runner = new SiteLedger(false, profileDir);
@@ -135,7 +138,7 @@ test("the ledger is read again once another process has recorded to it, and keep
 
 test("a ledger that can't be read is set aside with a word to the user; one that can't be saved says why and is kept for the session", () => {
   const root = newRoot();
-  openProfiles(root, vault);
+  openProfiles(root, vault, ACCOUNT);
   const said: string[] = [];
   writeFileSync(path.join(profileDir(), "site-ledger.json"), "{ half a fi");
   const ledger = new SiteLedger(false, profileDir, (message) => said.push(message));
@@ -170,7 +173,7 @@ test("codes asked for by two processes at once are both kept", () => {
 
 test("a damaged profile is never overwritten unasked: it says so, and saving the profile again keeps it beside the new one", async () => {
   const root = newRoot();
-  openProfiles(root, vault);
+  openProfiles(root, vault, ACCOUNT);
   const file = path.join(profileDir(), "profile.bin");
   writeFileSync(file, "not a profile this vault made");
   await assert.rejects(loadProfile(), (err: Error) => err instanceof UnreadableProfile && /couldn't be read/.test(err.message));
@@ -192,7 +195,7 @@ test("encryption the OS refuses is said as such, never taken for a damaged profi
       return vault.decrypt(data);
     },
   };
-  openProfiles(root, flaky);
+  openProfiles(root, flaky, ACCOUNT);
   const { siteQuestions: _q, siteQuestionsListed: _l, ...rest } = testProfile;
   await saveProfile({ ...rest, siteAnswers: [] } as ProfileInput);
   refuse = true;

@@ -97,6 +97,8 @@ export class AuthService {
   /** The signed-in account's terms, as GET /me said them, for the refresh token they were asked with. */
   private terms: { refreshToken: string; state: "accepted" | "required"; current: string } | null = null;
   private lastEmail: string | null = null;
+  /** The account this process made, by its email: its first sign-in shows its trial before the app (accessGate.ts). */
+  private madeHere: string | null = null;
   private notice: string | null = null;
   private cache: { stamp: string; sealed: Sealed } | null = null;
   private readonly listeners = new Set<(view: AuthView) => void>();
@@ -104,12 +106,18 @@ export class AuthService {
 
   constructor(private readonly options: AuthServiceOptions) {
     const { config } = options;
-    this.cognito = config.state !== "configured" ? null : (options.cognito ?? new Cognito({ region: config.region, clientId: config.userPoolClientId, ...(options.userAgent ? { userAgent: options.userAgent } : {}) }));
+    this.cognito = config.state !== "configured" ? null : (options.cognito ?? new Cognito({ region: config.region, clientId: config.userPoolClientId, ...(config.cognitoUrl ? { endpoint: config.cognitoUrl } : {}), ...(options.userAgent ? { userAgent: options.userAgent } : {}) }));
   }
 
   /** Whether someone is signed in here. */
   signedIn(): boolean {
     return !!this.read().session;
+  }
+
+  /** Whether the account signed in was made by this process's sign-up, just now. */
+  signedUpHere(): boolean {
+    const session = this.read().session;
+    return !!session && !!this.madeHere && session.email.trim().toLowerCase() === this.madeHere;
   }
 
   /** The signed-in account's user id (its access token's subject), or null while no one is signed in. */
@@ -180,6 +188,7 @@ export class AuthService {
       throw problem(err, "sign-up");
     }
     this.agreed = { email: address, version: TERMS.version };
+    this.madeHere = address;
     return this.signIn(address, password);
   }
 
@@ -293,6 +302,7 @@ export class AuthService {
     const session = this.read().session;
     this.flow = null;
     this.agreed = null;
+    this.madeHere = null;
     this.access = null;
     this.terms = null;
     this.notice = null;

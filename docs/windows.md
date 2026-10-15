@@ -109,21 +109,21 @@ wrong, even a misaligned button, is worth a note with a screenshot.
        isn't code-signed (the unknown developer): click **More info**, check the app is
        OneProfile, then **Run anyway**. It installs for your Windows user alone, asking for no
        administrator rights, and opens OneProfile. It is in the Start menu as OneProfile.
-3. [ ] The window opens in front, fits the screen, and the sidebar's Account card says to sign in.
+3. [ ] The window opens in front, fits the screen, and shows the sign-in screen alone.
        If Windows Firewall asks about OneProfile at any point, **Cancel** is fine.
 
 **Sign in, and add this computer**
 
-4. [ ] **Create account** on the Account card with the owner's address (or **Sign in** if it has
+4. [ ] **Create account** on the sign-in screen with the owner's address (or **Sign in** if it has
        one: the owner's own account is made with `owner --invite`, which prints a temporary
        password that the first sign-in replaces with your own). It signs in at once: no code is
        emailed. A mistyped address (`you@gmail.con`) is refused first, saying its domain doesn't
        take email.
 5. [ ] Tick the box agreeing to the Terms of Service and Privacy Policy; both links open readable
        pages in the browser.
-6. [ ] The card shows this computer on your account at once, with no code (the owner's has no
-       limit), and the plan line says Owner. The sidebar's **Admin** button opens the Admin view's
-       Testers panel in the stage, and closes it again.
+6. [ ] The app opens, its Account card showing this computer on your account at once, with no
+       code (the owner's has no limit), and the plan line says Owner. The sidebar's **Admin**
+       button opens the Admin view's Testers panel in the stage, and closes it again.
 7. [ ] Invite a tester there (a third address, `you+tester@gmail.com`): the panel shows their
        temporary password once, with **Copy**, and **Done** closes it; nothing is emailed. **End
        access** for it after.
@@ -155,8 +155,11 @@ wrong, even a misaligned button, is worth a note with a screenshot.
 
 **Billing, in test mode**
 
-13. [ ] Sign out, and create the account with the ordinary address (or sign in), which adds this
-        computer at once. Its card says it is on a trial.
+13. [ ] Sign out: the window shows the sign-in screen alone, with nothing of the profile, the
+        sites or Activity. Create the account with the ordinary address (or sign in), which adds
+        this computer at once: a new account sees its trial first, and **Start using OneProfile**
+        opens the app, with an empty profile of its own (none of the owner's). Its card says it is
+        on a trial.
 14. [ ] **OneProfile Pro · $59.95/mo · 2 computers**: Stripe Checkout opens in the browser,
         saying test mode, with the account's email filled in and $59.95 a month. Pay with the
         test card `4242 4242 4242 4242`, any future date, any CVC and ZIP. The page you come back

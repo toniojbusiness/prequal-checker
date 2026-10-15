@@ -694,6 +694,23 @@ export interface AuthView {
   notice: string | null;
 }
 
+/**
+ * Whether the app opens (src/main/api/accessGate.ts): nothing of a profile, its sites, runs,
+ * Activity or Gmail is shown, or answered to the window, until it is "open". "signed-out": the
+ * sign-in screen; "checking": signed in, the backend being asked whether the account may use the
+ * app (`problem` says so where it can't be reached and the last answer is over a day old); "terms":
+ * the current terms to accept; "plan": the account may not use the app now (its trial or plan
+ * ended, a payment late), the plan step; "welcome": a new account's trial, shown once before the
+ * app; "open": the app.
+ */
+export interface GateView {
+  state: "signed-out" | "checking" | "terms" | "plan" | "welcome" | "open";
+  /** Open on the backend's last answer, within the day it allows, as it can't be reached now. */
+  offline: boolean;
+  /** Why the screen can't go on by itself, in words: the backend can't be reached to check the account. */
+  problem: string | null;
+}
+
 export type AuthStep =
   /** An account an administrator made: its own password is chosen at the first sign-in. */
   | { kind: "new-password"; email: string }
@@ -1007,6 +1024,14 @@ export interface Api {
   openAccountDocument(document: AccountDocument): void;
   /** The account as it changes outside a request: a sign-in that ended. */
   onAuth(callback: (view: AuthView) => void): void;
+  /** Whether the app opens: the sign-in screen, the steps after it, or the app (GateView). */
+  getGate(): Promise<GateView>;
+  /** Told each time it changes: signed in or out, the account's plan answered, the offline day over. */
+  onGate(callback: (view: GateView) => void): void;
+  /** Asks the backend again whether the account may use the app: the plan step's Check again. */
+  checkGate(): Promise<GateView>;
+  /** Goes on from a new account's trial step to the app. */
+  continueGate(): Promise<GateView>;
   /** The account's session as this computer stands with it: here, on another computer, or not known. */
   getSession(): Promise<SessionView>;
   /** Moves the session to this computer at once: the other one stops after the step it is on. A refusal throws, in words. */

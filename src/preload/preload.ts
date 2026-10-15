@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileView, RunStatus, SessionView, SiteRecord, SitesView, TestersView, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, GateView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileView, RunStatus, SessionView, SiteRecord, SitesView, TestersView, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -95,6 +95,12 @@ const api: Api = {
   onAuth: (callback) => {
     ipcRenderer.on("auth:status", (_event, view: AuthView) => callback(view));
   },
+  getGate: () => ipcRenderer.invoke("gate:get"),
+  onGate: (callback) => {
+    ipcRenderer.on("gate:status", (_event, view: GateView) => callback(view));
+  },
+  checkGate: () => ipcRenderer.invoke("gate:check"),
+  continueGate: () => ipcRenderer.invoke("gate:continue"),
   getSession: () => ipcRenderer.invoke("session:get"),
   takeOverSession: () => ipcRenderer.invoke("session:take-over"),
   dismissSession: () => ipcRenderer.invoke("session:dismiss"),

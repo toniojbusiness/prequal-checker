@@ -11,7 +11,7 @@
       The sidebar, in the order it is used: the account and the profile, then the sites to run and
       what their runs need, then setting up Gmail and the weekly health check, then Activity.
     -->
-    <aside class="sidebar">
+    <aside class="sidebar" hidden>
       <header class="brand">
         <h1>OneProfile</h1>
         <!-- The owner's Admin view, in the overview's place (admin.ts); offered only when the backend says the account is the owner's. -->
@@ -193,7 +193,7 @@
       </section>
     </aside>
 
-    <main class="stage">
+    <main class="stage" hidden>
       <!-- Over the site panel, a native view laid out below it (main.ts sizes it from this strip's height). -->
       <header class="panel-head" id="panel-head" hidden>
         <div class="panel-site">
@@ -237,6 +237,9 @@
         </div>
       </div>
     </main>
+
+    <!-- The whole window until an account may use the app: sign in or create one, and what the account needs first (gate.ts). -->
+    <main class="gate" id="gate" hidden></main>
 
     <!-- Over the whole window while another computer has the account's session (session.ts); the site panel is hidden under it. -->
     <div class="session-screen" id="session-screen" hidden></div>
