@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 /** A workflow of .github/workflows/, as its text. */
@@ -36,4 +36,16 @@ test("a deploy reads its change set, refusing one that replaces the environment'
   assert.ok(order.every((at) => at > 0), "every step is there");
   assert.deepEqual([...order].sort((a, b) => a - b), order, "in this order");
   assert.ok(steps.indexOf("npm --prefix infra test") < order[0]!, "the tests first");
+});
+
+test("every action a workflow uses is pinned to a commit, and checkout leaves no token behind", () => {
+  for (const name of readdirSync(new URL("../../.github/workflows/", import.meta.url)).filter((file) => file.endsWith(".yml"))) {
+    const text = workflow(name);
+    for (const [, action] of text.matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)) {
+      // A workflow of this repository's own, or another's at a full commit SHA: never a tag or a branch, which can be moved.
+      if (action!.startsWith("./")) continue;
+      assert.match(action!, /^[\w.-]+\/[\w.-]+(\/[\w./-]+)?@[0-9a-f]{40}$/, `${name}: ${action}`);
+    }
+    for (const step of text.matchAll(/uses: actions\/checkout@\S+[^\n]*\n((?: {8,}.*\n)*)/g)) assert.match(step[1] ?? "", /persist-credentials: false/, `${name}: checkout keeps the job's token in .git/config`);
+  }
 });

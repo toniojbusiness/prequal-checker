@@ -117,6 +117,13 @@ for (const name of ENVIRONMENTS) {
     const stage = only(template, "AWS::ApiGatewayV2::Stage");
     assert.equal(stage.Properties.StageName, "$default");
     assert.deepEqual(stage.Properties.DefaultRouteSettings, { ThrottlingRateLimit: environments[name].throttle.rateLimit, ThrottlingBurstLimit: environments[name].throttle.burstLimit });
+    // The routes that call Stripe a few times a request have limits of their own, well inside what Stripe allows the account.
+    const billing = { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5 };
+    assert.deepEqual(stage.Properties.RouteSettings, { "POST /billing/checkout": billing, "POST /billing/portal": billing });
+    const routeIds = Object.entries(template.findResources("AWS::ApiGatewayV2::Route")).filter(([, route]) => ["POST /billing/checkout", "POST /billing/portal"].includes(route.Properties.RouteKey as string)).map(([id]) => id);
+    assert.equal(routeIds.length, 2);
+    const stageId = Object.keys(template.findResources("AWS::ApiGatewayV2::Stage"))[0]!;
+    for (const id of routeIds) assert.ok((byId(template, stageId) as { DependsOn?: string[] }).DependsOn?.includes(id), `the stage waits for ${id}, which its route settings name`);
     const format = JSON.parse((stage.Properties.AccessLogSettings as { Format: string }).Format) as Record<string, string>;
     assert.equal(format.requestId, "$context.requestId");
     assert.ok(!Object.values(format).some((value) => /header|body|authorization/i.test(value)), "no header or body in the access log");

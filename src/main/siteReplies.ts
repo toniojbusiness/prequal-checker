@@ -192,6 +192,16 @@ export function pageAddress(url: string): string {
   }
 }
 
+/**
+ * The line a page's navigation that was refused is logged with: its address as pageAddress keeps
+ * it, never as the page asked for it, whose query can carry an email, a code or a sign-in's token
+ * (an emailed link, a redirect off the site). A file's address is never logged at all.
+ */
+export function blockedNavigation(url: string): string {
+  if (/^file:/i.test(url)) return "Blocked navigation to a file on this computer";
+  return `Blocked navigation to ${pageAddress(url) || "an address that isn't one"}`;
+}
+
 interface Pending {
   method: string;
   url: string;

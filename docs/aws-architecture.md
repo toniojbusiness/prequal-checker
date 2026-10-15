@@ -139,7 +139,7 @@ pool and the table.
 | KMS key | alias `prequal-checker-<env>-catalog` (`CatalogKeyArn` output) | Signs the site catalog's manifests: ECDSA P-256 (`ECC_NIST_P256`, `SIGN_VERIFY`). Its public key is in the app (`config/backend.json`'s `catalogPublicKey`). Its policy lets the account administer it but not use it (no `kms:*`, no grants), and `kms:Sign` to the deployer (IAM Identity Center's AdministratorAccess roles) and the publisher role alone; no function may use it. Retained in staging and prod, as every app built for them carries its public key |
 | S3 bucket | generated (`CatalogBucketName` output) | The signed site catalogs (`scripts/catalog.mjs`): private, public access blocked, versioned (old versions kept 90 days), encrypted (SSE-S3), HTTPS only; retained in staging and prod. Only `GET /sites` reads it, and only the deployer and the publisher write it |
 | IAM role | `prequal-checker-<env>-catalog-publisher` (`CatalogPublisherRoleArn` output) | GitHub Actions publishing the catalog as each deploy's last step (`.github/workflows/deploy.yml`), trusted through GitHub's OpenID Connect provider as this repository's job in its GitHub environment, for an hour at a time: it may read and write the bucket's `catalog/*`, list it, sign with the catalog key, and read its own stack's outputs, and nothing else |
-| IAM role | `prequal-checker-<env>-deployer` (`DeployerRoleArn` output) | GitHub Actions deploying the stack (`.github/workflows/deploy.yml`, `infra/lib/github.ts`), trusted as the publisher is, for an hour at a time: it makes, reads and runs its own stack's change sets, hands CloudFormation the CDK bootstrap's execution role, uploads to the bootstrap's bucket, reads the catalog key's public key, and uploads the terms and billing pages (the downloads bucket's `legal/*` and `billing/*`). It assumes no other role, so it can deploy no other stack, and it signs no catalog |
+| IAM role | `prequal-checker-<env>-deployer` (`DeployerRoleArn` output) | GitHub Actions deploying the stack (`.github/workflows/deploy.yml`, `infra/lib/github.ts`), trusted as the publisher is, for an hour at a time: it makes, reads and runs its own stack's change sets, hands CloudFormation the CDK bootstrap's execution role, uploads to the bootstrap's bucket, reads the catalog key's public key, and uploads the terms and billing pages (the downloads bucket's `legal/*` and `billing/*`). It assumes no other role, so it can deploy no other stack, and it signs no catalog. Its own stack's change sets run as the CDK bootstrap's execution role, which has AdministratorAccess: what a change set makes can do anything in the account, the other environments' stacks included |
 
 There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the hour.
 
@@ -178,7 +178,8 @@ GitHub roles (deployment.md, section 15). The account also has the CDK's
 | Table and user pool deletion protection | off | on | on |
 | Stack termination protection | off | on | on |
 | Log retention | 1 week | 1 month | 3 months |
-| API throttle (requests/s, burst) | 5, 10 | 5, 10 | 20, 40 |
+| API throttle (requests/s, burst), each route | 5, 10 | 5, 10 | 20, 40 |
+| `POST /billing/checkout` and `/billing/portal` (each a few of Stripe's calls, which Stripe limits the account to: 25 a second in test mode, 100 live) | 2, 5 | 2, 5 | 2, 5 |
 | 5xx alarm, emailed to the owner | yes | yes | yes |
 | The user pool's email (a forgotten password's code alone) | Cognito's own (50 a day) | Cognito's own | Cognito's own |
 | Account and region | may come from the CLI's profile | must be named | must be named |
