@@ -963,6 +963,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
     profile,
     // A test run stops on a sign-up's create button, or a quote's, rather than clicking it.
     allowSubmit: (adapter.kind === "signup" || adapter.kind === "quote") && !trial,
+    testRun: trial,
     // Only a YOLO run submits a prequalification, and only where its final page says it is a soft
     // pull; a single run, a pass over Needs you and any test leave it to the user.
     prequalSubmit: adapter.kind !== "signup" && adapter.kind !== "quote" && park && !trial

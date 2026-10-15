@@ -27,6 +27,13 @@ export interface AdapterContext {
    */
   allowSubmit?: boolean;
   /**
+   * A test run (or a health check): nothing is sent. Besides the final button it stops on, it never
+   * clicks a step's button where that step may send the form whatever the button says (fillSteps'
+   * testRunStopsAt): a prequalification's or quote's step with the SSN or a credit-check
+   * disclosure, a sign-up's with its terms box.
+   */
+  testRun?: boolean;
+  /**
    * Prequalifications in a YOLO run only, never a test run: their final step is submitted where
    * its page says the check is a soft pull (submitDecision, with the site's softPullPhrases as
    * `phrases`), and `report` hears what was decided and how it came out. Unset, the run stops on

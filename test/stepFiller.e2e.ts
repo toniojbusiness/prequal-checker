@@ -246,6 +246,62 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate<boolean>("!!window.advanced"), true);
   });
 
+  // Purefy (live, 2026-10-15): one question a page, the last "What is your social security
+  // number?" with only "Next", which sends the prequalification.
+  const NEXT_SENDS = `<meta charset="utf-8"><div id="page"></div>
+    <script>
+      window.sent = false;
+      const steps = [
+        '<p>What is your first name?</p><label for="fn">First name</label><input id="fn"><button id="go">Next</button>',
+        '<p>What is your social security number?</p><label for="ssn">Social Security number</label><input id="ssn"><p>This is a soft inquiry, and it will not affect your credit score.</p><button id="go">Next</button>',
+        '<p>Gathering results.</p>',
+      ];
+      let at = 0;
+      const show = () => { page.innerHTML = steps[at]; document.getElementById("go")?.addEventListener("click", () => { if (at === 1) window.sent = true; at++; show(); }); };
+      show();
+    </script>`;
+
+  await check("a test run stops on a prequalification's step that asks the SSN, though its button reads Next (Purefy)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(NEXT_SENDS));
+    handOffs.length = 0;
+    const logged: string[] = [];
+    const rules = { next: /^next$/i, submit: /^see my offers$/i, maxSteps: 4 };
+    assert.equal(await fillSteps({ ...ctx, testRun: true, log: (m) => logged.push(m) }, rules), "final-step");
+    assert.equal(await cdp.evaluate<boolean>("window.sent"), false);
+    assert.equal(await cdp.evaluate<boolean>("!!document.getElementById('ssn')"), true, "the first step's Next is still clicked");
+    assert.ok(logged.some((m) => /test mode: stopped at the final step/.test(m)), logged.join(" | "));
+    // Outside a test run the same rules go on through it.
+    await cdp.goto("data:text/html," + encodeURIComponent(NEXT_SENDS));
+    await fillSteps(ctx, rules).catch(() => "");
+    assert.equal(await cdp.evaluate<boolean>("window.sent"), true);
+  });
+
+  await check("a test run stops on a step whose disclosure authorizes the credit check, whatever its button (no SSN)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form action="javascript:void(0)"><label for="fn">First name</label><input id="fn">
+      <p>By clicking Continue, you authorize Example Bank to obtain your credit report for this pre-qualification.</p>
+      <button id="go" onclick="window.sent = true">Continue</button></form>`));
+    assert.equal(await fillSteps({ ...ctx, testRun: true }, { next: /^continue$/i, submit: /^see my offers$/i, maxSteps: 2 }), "final-step");
+    assert.equal(await cdp.evaluate<boolean>("!!window.sent"), false);
+  });
+
+  await check("a test run of a sign-up stops on the step with its terms box, though its create reads Continue", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<meta charset="utf-8"><div id="page"></div>
+      <script>
+        const steps = [
+          '<label for="em">Email</label><input id="em" type="email"><button id="go">Continue</button>',
+          '<label for="pw">Create password</label><input id="pw" type="password"><input type="checkbox" id="t" required><label for="t">I agree to the Terms and Conditions</label><button id="go">Continue</button>',
+          '<p>Welcome!</p>',
+        ];
+        let at = 0;
+        const show = () => { page.innerHTML = steps[at]; document.getElementById("go")?.addEventListener("click", () => { if (at === 1) window.created = true; at++; show(); }); };
+        show();
+      </script>`));
+    const signup = { ...ctx, testRun: true, profile: { ...testProfile, accountPassword: "Correct-Horse-9" } };
+    assert.equal(await fillSteps(signup, { next: /^continue$/i, submit: /^create account$/i, signUp: true, maxSteps: 4 }), "final-step");
+    assert.equal(await cdp.evaluate<boolean>("!!window.created"), false);
+    assert.equal(await cdp.evaluate<boolean>("!!document.getElementById('pw')"), true, "the email step's Continue is still clicked");
+  });
+
   await check("walks a Home Depot-style flow and stops at Check if I Prequalify", async () => {
     // Step 1 as observed live; the review and terms pages as the site's own code lays them out.
     await cdp.goto("data:text/html," + encodeURIComponent(`
