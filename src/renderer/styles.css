@@ -856,8 +856,11 @@ fieldset.field legend {
   gap: 12px;
 }
 
+/* "None yet": in the hint's size, as the section's intro above it. */
 .site-question-sites .saved-empty {
   margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.35;
   color: var(--muted);
 }
 
@@ -940,6 +943,8 @@ fieldset.field legend {
 
 .saved-answers .saved-empty {
   display: block;
+  font-size: var(--text-xs);
+  line-height: 1.35;
   color: var(--muted);
 }
 
@@ -1091,7 +1096,7 @@ fieldset.field legend {
   align-items: stretch;
 }
 
-/* Each plan's button: its name over its price and what it covers ("$59.95/mo · 2 computers"). */
+/* Each plan's button: its name over its price and what it covers ("$59.95/mo · 2 computers · 2 profiles"). */
 .status .account-actions.plans button {
   display: grid;
   gap: 1px;
@@ -1477,6 +1482,8 @@ fieldset.field legend {
 
 /* A plan's price and what it covers may take two lines: the button grows rather than the panel. */
 .gate-plan {
+  display: grid;
+  gap: 1px;
   width: 100%;
   height: auto;
   min-height: 36px;

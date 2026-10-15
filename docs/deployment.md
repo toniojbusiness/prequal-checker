@@ -117,7 +117,7 @@ Every environment's API 5xx alarm is emailed to `toniojbusiness@gmail.com` (`ALA
 confirm (section 17, step 2).
 
 **Read the diff before every staging and prod deploy.** Look for `[-]` (deleted) and
-`replace` on the user pool (`UserPool`), its app client, the table (`Table`), the secret or the
+`replace` on the user pool (`UserPool`), its app client, the table (`Table`), the secrets or the
 downloads bucket (`DownloadsBucket`, which customers' apps update from).
 A replaced user pool is a new, empty one, and passwords can't be moved: stop and ask before
 deploying any change that replaces it (aws-architecture.md, "Changes that would destroy data").
@@ -154,8 +154,9 @@ signs in at once (no code is emailed: the pre sign-up trigger checks the address
 test account is deleted after with `aws cognito-idp admin-delete-user --user-pool-id <UserPoolId> --username <email>`.
 
 The functions' logs are in CloudWatch, `/aws/lambda/prequal-checker-<env>-preSignUp`, `-health`, `-me`, `-terms`,
-`-devicesRegister`, `-devicesList`, `-devicesRemove`, `-sessionsLease`, `-sessionsRelease`, `-profilesClaim`, `-billingCheckout`,
-`-billingPortal` and `-stripeWebhook`;
+`-devicesRegister`, `-devicesList`, `-devicesRemove`, `-sessionsLease`, `-sessionsRelease`, `-profilesClaim`, `-sites`,
+`-runsStart`, `-billingCheckout`, `-billingPortal`, `-stripeWebhook`, `-adminTestersCreate`, `-adminTestersList` and
+`-adminTestersCancel`;
 the API's access logs in `/aws/apigateway/prequal-checker-<env>`. A Logs Insights query for the
 last day's server errors:
 
@@ -414,7 +415,8 @@ download from its CloudFront URL, and their installed apps update from it.
    then the feeds, so an app never reads a feed naming a file not there yet. It ends by checking
    the files answer through CloudFront and printing the download links. `--platform win` or
    `--platform mac` publishes one (a PC can build only Windows'); `--version 1.2.3` builds that
-   version instead of `package.json`'s (for CI, from the tag).
+   version instead of `package.json`'s (for a run by hand; the Release the app workflow publishes
+   `package.json`'s).
 3. The links to give customers, which always hold the newest release:
    `<DownloadsUrl>/releases/OneProfile-latest-win-x64.exe` and
    `<DownloadsUrl>/releases/OneProfile-latest-mac-universal.dmg`. CloudFront serves the new
@@ -494,7 +496,7 @@ take drafts, for review.
 2. Publish to staging and read the pages there, then to prod: `PQ_ENV=prod npm run legal`. The
    earlier version stays at its own address.
 3. Then raise the backend's current terms version to the same value and deploy it (aws-architecture.md,
-   "Phase 3, concretely"). The pages go first, so no one is asked to accept a version they can't
+   "Phase 3, as built"). The pages go first, so no one is asked to accept a version they can't
    read yet.
 4. At their next sign-in, customers see the newer version in `GET /me` and are asked to accept it;
    until they do, every route that does something answers `403 terms_required`. Each acceptance is
@@ -590,7 +592,7 @@ to AWS, which hands it credentials for an hour. No AWS key is stored in GitHub.
 | **Deploy prod** (`deploy-prod.yml`) | Only by hand, from master, with `prod` typed to confirm | prod |
 | **Release the app** (`release.yml`) | Only by hand, from master, with the environment's name typed to confirm | The app's installers and update feeds, to that environment's downloads (section 12) |
 
-Each calls `deploy.yml`, which, in the GitHub environment of the same name:
+Each deploy workflow calls `deploy.yml`, which, in the GitHub environment of the same name:
 
 1. Refuses a run from any branch but master, or whose confirmation isn't the environment's name.
 2. Runs the backend's and the infrastructure's tests.
@@ -981,9 +983,10 @@ billed" and the Testers card, invited a tester by email (the invite arrived), li
 access after asking.
 
 The owner's own dev account was then made with `owner <email> --invite`: Cognito emailed it a
-temporary password, and it is in `owners`, waiting on its first sign-in. Device codes in dev reach
-only addresses verified in SES's sandbox (section 10), so its address, and a dev tester's, is
-verified there before a computer is added (a tester's, by the owner's invite).
+temporary password, and it is in `owners`, waiting on its first sign-in. Device codes in dev reached
+only addresses verified in SES's sandbox (section 10), so its address, and a dev tester's, was
+verified there before a computer was added (a tester's, by the owner's invite); since #34 no
+device code is emailed.
 
 **dev, payments with Stripe (Phase 8, step 8)**, on 2026-10-14 (UTC), from the branch rebased
 onto Phase 6's catalog, with `npm run diff -- -c env=dev` read first: the three payment functions,
@@ -1090,7 +1093,7 @@ node scripts/appConfig.ts staging     # config/backend.json's staging entry, com
 and `POST /terms` without a token 401. Its downloads are `https://dzbvmexl5638v.cloudfront.net`.
 
 - **Step 5, Stripe**: not done. Staging has no Stripe key yet (`prequal-checker/staging/stripe-secret-key`
-  doesn't exist), and the setup waits for the plans' change. The deploy needs no key: only the
+  doesn't exist; still none on 2026-10-15, after the plans' change). The deploy needs no key: only the
   billing routes and the webhook read it, as they run, so only they wait on it.
 - **Step 6**: the Deploy staging workflow ran from master (no changes to the stack): it published the
   terms, privacy and billing pages and staging's first catalog (`20261015T014225Z-adc767625eab`:

@@ -49,7 +49,8 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
     installation id from another sign-in (another computer it was copied to, or this one signed in
     anew as a new Cognito device) is `device_unregistered` until that sign-in registers it, which
     then replaces the first. So one of the plan's devices is one computer. Every route but
-    `/health`, `/me`, `/terms`, the device routes themselves and the webhook needs one (`checkedAccount`).
+    `/health`, `/me`, `/terms`, the device routes themselves, the billing routes (which check the
+    account themselves, `billingRefusal`), `DELETE /sessions/lease` and the webhook needs one (`checkedAccount`).
   - *session*: the installation holds the account's session lease (`POST /sessions/lease`). Every
     route that needs an active device needs it too, but the lease's own: refused `403
     session_required` (the app takes the session and asks again) or, where another computer took
@@ -145,7 +146,9 @@ account's items and its own clock (aws-architecture.md, "Account states"):
     "access": { "allowed": true, "reason": "trial" },
     "trial": { "plan": "pro", "startedAt": "2026-10-14T12:00:00Z", "endsAt": "2026-10-15T12:00:00Z", "remainingSeconds": 82800 },
     "subscription": null,
-    "usage": null
+    "usage": null,
+    "role": null,
+    "tester": null
   },
   "entitlements": { "maxDevices": 2, "maxProfiles": 2, "swapsPer30Days": 2, "trialHours": 24 },
   "device": { "status": "ACTIVE", "swapsLeft": 2 },
@@ -209,7 +212,7 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
   removed and signed in anew, or one another sign-in holds; each may register), `ACTIVE`, `REMOVED`
   (this sign-in's device was removed: the app signs out); and `swapsLeft`, the plan's removals left in 30 days
   (null for the owner's: no limit).
-- `profiles`, once the current terms are accepted: the people claimed (`used`), the plan's (`max`, null for the owner's),
+- `profiles`, once the current terms are accepted: the people claimed (`used`), the plan's (`max`, null for the owner's and on Run),
   and the account's random `salt` for profile fingerprints (`POST /profiles/claim`), made the first
   time it is asked for and the same from then on.
 - `session`, with `X-Installation-Id`: the account's session as this installation stands with it.
@@ -458,7 +461,7 @@ Errors: `409 profile_limit_reached` (`max`), `400 bad_request`, the session, dev
 
 ### `POST /admin/testers`
 
-Token, active device, the account checks, owner. Makes the account of `email` a tester: free
+Token, active device, the account checks, session, owner. Makes the account of `email` a tester: free
 Pro-level access (Pro's entitlements), never billed, until `endsAt` (an ISO 8601 time ahead, in
 UTC), or with none until cancelled. An email with no account gets one (Cognito's `AdminCreateUser`,
 its email verified) with a temporary password the backend makes (20 random characters of the
@@ -479,11 +482,11 @@ email is trimmed and taken in lower case, as sign-in is.
 ```
 
 Errors: `403 owner_required`, `400 tester_end_past`, `400 tester_email_invalid`, `400
-tester_is_owner`, `400 bad_request`, the device and account checks.
+tester_is_owner`, `400 bad_request`, the device and account checks, `403 session_required`, `409 session_taken_over`.
 
 ### `GET /admin/testers`
 
-Token, active device, the account checks, owner. Every tester the owner made, newest grant first,
+Token, active device, the account checks, session, owner. Every tester the owner made, newest grant first,
 running, ended or cancelled, each with its email from the user pool (null for an account no longer
 there; the table keeps none) and whether it has signed in yet (`signedIn: false`: its invite's
 temporary password still unused). Listed from an index, which can lag a write by a moment: the app
@@ -493,11 +496,11 @@ keeps the row a `POST` or `DELETE` answered over the listed one.
 200 { "testers": [{ "userId": "7e57…", "email": "tess@example.com", "state": "ACTIVE", "signedIn": true, "grantedAt": "…", "endsAt": null, "cancelledAt": null }] }
 ```
 
-Errors: `403 owner_required`, the device and account checks.
+Errors: `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
 
 ### `DELETE /admin/testers/{userId}`
 
-Token, active device, the account checks, owner. Cancels a tester's grant, and records it. Its
+Token, active device, the account checks, session, owner. Cancels a tester's grant, and records it. Its
 access ends at its next request (`403 account_expired`, `tester_ended`); the account stays, signed
 in, so the app can say why. Cancelling one cancelled before answers as the first time, recording
 nothing.
@@ -506,7 +509,7 @@ nothing.
 200 { "tester": { "userId": "7e57…", "email": "tess@example.com", "state": "CANCELLED", "signedIn": true, "grantedAt": "…", "endsAt": null, "cancelledAt": "2026-10-14T18:00:00Z" } }
 ```
 
-Errors: `404 tester_not_found`, `403 owner_required`, the device and account checks.
+Errors: `404 tester_not_found`, `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
 
 ### `POST /billing/checkout`
 

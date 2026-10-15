@@ -76,7 +76,8 @@ export interface CheckOptions {
  * device wasn't removed (403 device_removed), then the account's (accountRefusal), then that the
  * installation is an ACTIVE device of the account (deviceRefusal), unless the route takes any, and
  * then that it holds the account's session (sessionRefusal), unless the route doesn't need it.
- * Every route but /health, /me, /terms and the payment webhook is one, so none can be used before
+ * Every route but /health, /me, /terms, the billing routes (billingRefusal), DELETE /sessions/lease
+ * and the payment webhook is one, so none can be used before
  * the terms are accepted, by an account that is disabled or expired, from a computer that isn't
  * one of its devices, or (but the device and lease routes) from one that doesn't hold the session.
  * The owner's account (the caller's token's group, roles.ts) passes the

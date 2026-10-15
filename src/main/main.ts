@@ -2461,8 +2461,11 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   plan({ ...paid, state: "DISABLED", plan: null, allowed: false, reason: "account_disabled" });
   await both("account-status-disabled");
   // This computer among the account's, as the main process would push it: the plan's computers all
-  // in use, removing one, and in use, with the list opened.
+  // in use, removing one, and in use, with the list opened. A new plan has the card ask for the
+  // computers again, which the signed-out snapshot answers with none: each is pushed after that.
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
   plan({});
+  await settle();
   const day = 86_400_000;
   const mac = { installationId: "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", label: "Sam's MacBook Pro", platform: "darwin", status: "ACTIVE", current: false, lastSeenAt: new Date(Date.now() - 2 * day).toISOString() } as const;
   const pc = { installationId: "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c", label: "SAMS-WORK-PC", platform: "win32", status: "ACTIVE", current: false, lastSeenAt: new Date(Date.now() - 3 * 3_600_000).toISOString() } as const;
@@ -2470,9 +2473,11 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   devices({ state: "limit", devices: [mac, pc] });
   await both("account-device-limit");
   plan(run);
+  await settle();
   devices({ state: "limit", devices: [mac], limits: { maxDevices: 1, used: 1, swapsPer30Days: 2, swapsLeft: 0, nextSwapAt: new Date(Date.now() + 9 * 24 * hour).toISOString() } });
   await both("account-device-limit-run");
   plan({});
+  await settle();
   devices({ state: "limit", devices: [mac, pc] });
   await js(`[...document.querySelectorAll("#account-card .device .link")][0].click()`);
   await both("account-device-confirm");
@@ -2563,6 +2568,7 @@ async function snapshotOwner(
   const testers = (view: Partial<TestersView>) => ui.send("testers:status", { state: "ready", testers: [], problem: null, notice: null, issued: null, ...view } satisfies TestersView);
   const inTesters = (code: string) => js(`(() => { const card = document.getElementById("testers-card"); ${code} })()`);
   plan({ state: "OWNER", plan: null, role: "owner", reason: "owner", trialEndsAt: null, trialEnd: null });
+  await settle();
   const third = { ...pc, installationId: "2d7c6a9f-5e3f-4a4b-9cad-9e8f7a6b5c4d", label: "Test Mac mini", platform: "darwin", status: "ACTIVE", lastSeenAt: new Date(Date.now() - 6 * day).toISOString() } as const;
   devices({ state: "active", devices: [{ ...mac, current: true }, { ...pc, status: "ACTIVE" }, third], limits: { maxDevices: null, used: 3, swapsPer30Days: null, swapsLeft: null, nextSwapAt: null } });
   ui.send("profiles:claim", { profile: "Sam Sample", included: true, used: 3, max: null } satisfies ProfileClaimView);
@@ -2584,7 +2590,7 @@ async function snapshotOwner(
   await both("admin-testers-loading");
   testers({});
   await both("admin-testers-empty");
-  testers({ testers: rows, notice: "Invited tess.tester@example.com. Give them the temporary password below: OneProfile doesn't email it.", issued: { email: "tess.tester@example.com", password: "kQ7#vHn2-pXw9Rt4=mZa" } });
+  testers({ testers: rows, notice: "Invited tess.tester@example.com.", issued: { email: "tess.tester@example.com", password: "kQ7#vHn2-pXw9Rt4=mZa" } });
   await both("admin-testers-invited");
   testers({ testers: rows, notice: "ollie.reviewer@example.com already has an account: it's now a tester's, with its own password." });
   await both("admin-testers-granted");
@@ -2603,10 +2609,14 @@ async function snapshotOwner(
   await both("admin-closed");
   // A tester's own account: Pro through its last day, then over.
   plan({ state: "TESTER", plan: "pro", role: "tester", reason: "tester", testerEndsAt: new Date(2026, 11, 1).toISOString(), trialEndsAt: null, trialEnd: null });
-  devices({ state: "active", devices: [{ ...mac, current: true }], limits: { maxDevices: 2, used: 1, swapsPer30Days: 2, swapsLeft: 2, nextSwapAt: null } });
+  await settle();
+  const tester: Partial<DevicesView> = { state: "active", devices: [{ ...mac, current: true }], limits: { maxDevices: 2, used: 1, swapsPer30Days: 2, swapsLeft: 2, nextSwapAt: null } };
+  devices(tester);
   ui.send("profiles:claim", { profile: "Sam Sample", included: true, used: 1, max: 2 } satisfies ProfileClaimView);
   await both("account-tester");
   plan({ state: "EXPIRED", plan: null, role: null, allowed: false, reason: "tester_ended", trialEndsAt: null, trialEnd: null });
+  await settle();
+  devices(tester);
   await both("account-tester-ended");
 }
 
@@ -3172,7 +3182,7 @@ function shutApp(): void {
 function shutReason(view: GateView): string {
   if (view.state === "signed-out") return "No OneProfile account is signed in on this computer, so no profile is read. Sign in in the app, then run this again.";
   if (view.state === "checking") return view.problem ?? UNREACHABLE;
-  if (view.state === "terms") return "The OneProfile account signed in here has new terms to accept, so no profile is read. Open the app to accept them, then run this again.";
+  if (view.state === "terms") return "The OneProfile account signed in here has terms to accept, so no profile is read. Open the app to accept them, then run this again.";
   return "The OneProfile account signed in here can't use OneProfile now (its trial or plan has ended), so no profile is read. Open the app to see why.";
 }
 

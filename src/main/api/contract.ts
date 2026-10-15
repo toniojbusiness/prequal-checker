@@ -49,7 +49,6 @@ export interface ErrorBody {
 
 export type ErrorCode =
   | "bad_request"
-  | "unauthorized"
   | "access_token_required"
   | "terms_required"
   | "terms_version_unknown"
@@ -229,7 +228,11 @@ export interface CheckoutRequest {
 export interface PlanTooSmall extends ErrorBody {
   plan: Plan;
   maxDevices: number;
-  maxProfiles: number;
+  /** null: any number. */
+  maxProfiles: number | null;
+  /** The account's computers and people now. */
+  devices: number;
+  profiles: number;
 }
 
 /**
@@ -266,7 +269,7 @@ export interface RunStarted {
   usage: RunUsage | null;
 }
 
-/** POST /profiles/claim: `max` null for no limit (the owner's account). */
+/** POST /profiles/claim: `max` null for no limit (the owner's account, and Run's). */
 export interface ProfileClaimed {
   profile: { new: boolean };
   profiles: { used: number; max: number | null };

@@ -78,8 +78,8 @@ const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pr
 const status = (view: Partial<PlanView>, now = NOW) => planStatus(plan(view), now, { locale: "en-US", timeZone: "UTC" });
 
 const SUBSCRIBE = [
-  { kind: "subscribe", label: "OneProfile Run · $9.99 per run · any number of profiles", plan: "run", detail: "$9.99 a run, billed monthly, for 1 computer and any number of profiles" },
-  { kind: "subscribe", label: "OneProfile Pro · $59.95/mo · 2 computers", plan: "pro", detail: "$59.95 a month for 2 computers and 2 people" },
+  { kind: "subscribe", label: "OneProfile Run · $9.99/run · 1 computer · no profile limit", plan: "run", detail: "$9.99 a run, billed monthly, for 1 computer and any number of profiles" },
+  { kind: "subscribe", label: "OneProfile Pro · $59.95/mo · 2 computers · 2 profiles", plan: "pro", detail: "$59.95 a month for 2 computers and 2 profiles" },
 ];
 
 test("a trial counts down to its end on this computer's clock, says when it ends, and offers either plan at its price, with what a run is", () => {
@@ -129,7 +129,7 @@ test("a paid plan is a line: Pro's renewal, a switch to Run, and Manage (Stripe'
 test("a Run plan's line: when it bills, its runs this month and what they come to, and a switch to Pro", () => {
   const run = status({ state: "ACTIVE", plan: "run", reason: "subscription_active", periodEnd: "2026-11-13T00:00:00Z", usage: { runs: 2, centsPerRun: 999 } });
   assert.deepEqual([run?.title, run?.text, run?.note, run?.line], ["Run plan", "bills Nov 13", "2 runs this month · $19.98 so far", true]);
-  assert.deepEqual(run?.actions, [{ kind: "switch", label: "Switch to Pro", plan: "pro", detail: "$59.95 a month for 2 computers and 2 people" }, { kind: "manage", label: "Manage" }]);
+  assert.deepEqual(run?.actions, [{ kind: "switch", label: "Switch to Pro", plan: "pro", detail: "$59.95 a month for 2 computers and 2 profiles" }, { kind: "manage", label: "Manage" }]);
   assert.deepEqual([runsSoFar({ runs: 1, centsPerRun: 999 }), runsSoFar({ runs: 0, centsPerRun: 999 }), runsSoFar({ runs: 12, centsPerRun: 999 }), runsSoFar(null)], ["1 run this month · $9.99 so far", "No runs yet this month", "12 runs this month · $119.88 so far", null]);
   assert.equal(status({ state: "ACTIVE", plan: "run", reason: "subscription_active", periodEnd: "2026-11-13T00:00:00Z" })?.note, null, "nothing said where the backend doesn't");
 });

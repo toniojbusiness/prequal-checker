@@ -86,7 +86,11 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     if (ask !== planAsk) return;
     // Stripe's page said to wait for the plan here: once it shows, that's said.
     if (upgradeSaid && plan && next.state !== "unknown" && (next.state !== plan.state || next.plan !== plan.plan || next.periodEnd !== plan.periodEnd || next.cancelAtPeriodEnd !== plan.cancelAtPeriodEnd)) upgradeSaid = null;
+    const before = plan;
     if (next.state !== "unknown" || !plan) plan = next;
+    // The computers allowed are the plan's: a new plan (subscribed, switched, ended) lists them again,
+    // and registers this computer where the old plan's limit had refused it.
+    if (before && plan !== before && (plan.state !== before.state || plan.plan !== before.plan) && view?.email && view.terms === "accepted" && devicesFor === view.email) askDevices();
     onPlan(plan);
     if (view?.email) render();
   }
@@ -188,6 +192,8 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   const platformName = (platform: string) => (platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : platform === "linux" ? "Linux" : "A computer");
   const nameOf = (row: DeviceRow) => row.label || platformName(row.platform);
   const shortDate = (iso: string | null) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : null);
+  /** When a computer was last signed in or started, by the day: "last used today", "last used Oct 12". */
+  const lastUsed = (iso: string | null) => (!shortDate(iso) ? "in use" : new Date(iso!).toDateString() === new Date().toDateString() ? "last used today" : `last used ${shortDate(iso)}`);
   const planName = () => (plan?.role === "owner" ? "account" : plan?.plan === "pro" ? "Pro plan" : plan?.plan === "run" ? "Run plan" : "plan");
   const computers = (n: number) => `${n} computer${n === 1 ? "" : "s"}`;
 
@@ -209,7 +215,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   function deviceList(): HTMLElement[] {
     if (!devices) return [];
     const rows = devices.devices.map((row) => {
-      const detail = row.current ? "this computer" : row.status === "PENDING" ? "not set up yet" : (shortDate(row.lastSeenAt) ? `last used ${shortDate(row.lastSeenAt)}` : "in use");
+      const detail = row.current ? "this computer" : row.status === "PENDING" ? "not set up yet" : lastUsed(row.lastSeenAt);
       const item = h(
         "li",
         { className: "device" },
@@ -221,11 +227,13 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     });
     const limits = devices.limits;
     const swaps = !limits ? null : limits.swapsLeft === null || limits.swapsPer30Days === null
-      ? "Your account has no limit on computers, removals or people."
+      ? "Your account has no limit on computers, removals or profiles."
       : limits.swapsLeft > 0
         ? `${limits.swapsLeft} of ${limits.swapsPer30Days} removals left in the last 30 days.`
         : `No removals left in the last 30 days${shortDate(limits.nextSwapAt) ? `: the next is free on ${shortDate(limits.nextSwapAt)}` : ""}.`;
-    return [h("ul", { className: "devices" }, ...rows.flat()), ...(swaps ? [h("p", { className: "account-line", textContent: swaps })] : [])];
+    // A removal being asked about says the removals left itself.
+    const asking = devices.devices.some((row) => row.installationId === confirming && row.status !== "PENDING");
+    return [h("ul", { className: "devices" }, ...rows.flat()), ...(swaps && !asking ? [h("p", { className: "account-line", textContent: swaps })] : [])];
   }
 
   /** Asks before `row` is removed, saying what it does: signed out at once, back only by signing in again, and one of the plan's removals. */
@@ -245,6 +253,8 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       api.removeDevice(row.installationId).then(
         (next) => {
           confirming = null;
+          // A switch refused for too many computers may fit now.
+          upgradeSaid = null;
           showDevices(next);
         },
         (err) => {
@@ -284,14 +294,15 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   /** Whether the profile the last run was for is on the plan: a line, in the warning colour where it isn't. */
   function claimLine(): HTMLElement | null {
     if (!claim) return null;
-    const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
+    // Profiles, as the plans' buttons count them.
+    const profiles = (n: number) => `${n} profile${n === 1 ? "" : "s"}`;
     const text = claim.included
       ? claim.max === null
-        ? `${claim.profile}: ${people(claim.used)} on your account`
-        : `${claim.profile}: ${claim.used} of ${claim.max} ${claim.max === 1 ? "person" : "people"} on your plan`
+        ? `${claim.profile}: ${profiles(claim.used)} on your account`
+        : `${claim.profile}: ${claim.used} of ${profiles(claim.max)} on your plan`
       : claim.max === 1
-        ? `${claim.profile} isn't covered: your plan's 1 person is another profile`
-        : `${claim.profile} isn't covered: your plan's ${claim.max} people are other profiles`;
+        ? `${claim.profile} isn't covered: your plan's 1 profile is another one`
+        : `${claim.profile} isn't covered: your plan's ${claim.max} profiles are others`;
     return h("p", { className: `account-plan${claim.included ? "" : " refused"}`, textContent: text });
   }
 
