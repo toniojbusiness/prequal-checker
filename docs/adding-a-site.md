@@ -630,3 +630,7 @@ userData folder.
     Profile > Site questions (see [Site questions](#site-questions)). Don't add profile fields
     yourself; report the question's exact wording, control type and options, and add it to
     `SITE_QUESTIONS_LISTED`.
+11. **Products the owner declined get no adapter**, and research doesn't propose them again:
+    Reach's personal-loan prequalification (it asks a self-rated credit-score band with no "not
+    sure" option), student-loan refinance prequalifications (LendKey, Purefy's refinance) and
+    mortgage pre-qualifications (U.S. Bank, Wells Fargo, Chase), all declined in October 2026.

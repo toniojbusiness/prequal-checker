@@ -8,7 +8,7 @@ import type { SiteQuestionEntry } from "../shared/types";
  * has a field for aren't site questions.
  */
 export const SITE_QUESTIONS_LISTED: { version: number; questions: SiteQuestionEntry[] } = {
-  version: 3,
+  version: 4,
   questions: [
     {
       site: "asics-signup",
