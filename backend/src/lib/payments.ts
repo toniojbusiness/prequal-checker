@@ -5,25 +5,29 @@ import { isPlan, PLANS, type PlanId } from "./plans.ts";
 /**
  * Payments (Phase 8, docs/aws-architecture.md): what the backend asks of its payment provider,
  * Stripe (stripe.ts), as an interface the routes and tests share. The provider holds the cards and
- * takes the money; the backend only opens its pages (Checkout to subscribe, the customer portal to
- * change the card or plan or cancel) and learns what happened from its signed webhook, which alone
- * writes an account's SUBSCRIPTION item. Nothing the app says about a payment is ever believed.
+ * takes the money; the backend only opens its pages (Checkout to subscribe or switch plans, the
+ * customer portal to change the card or cancel), tells it of each run a OneProfile Run account
+ * starts (runs.ts), and learns what happened from its signed webhook, which alone writes an
+ * account's SUBSCRIPTION item. Nothing the app says about a payment is ever believed.
  */
 
-/** Each plan's monthly price, found in the provider by this lookup key (backend/scripts/stripe.ts makes them), never by an id written in code. */
-export const PRICE_LOOKUP_KEYS: Readonly<Record<PlanId, string>> = { starter: "oneprofile-starter-monthly", pro: "oneprofile-pro-monthly" };
+/**
+ * Each plan's price, found in the provider by this lookup key (backend/scripts/stripe.ts makes
+ * them), never by an id written in code: Pro's monthly, and Run's per run, metered and invoiced at
+ * the month's end.
+ */
+export const PRICE_LOOKUP_KEYS: Readonly<Record<PlanId, string>> = { pro: "oneprofile-pro-monthly", run: "oneprofile-run-per-run" };
+
+/** What each plan costs, in US cents: Pro a month, Run a run. The terms of service's prices (legal/terms-of-service.md, section 4), which the setup script makes the provider's. */
+export const PLAN_PRICES_CENTS: Readonly<Record<PlanId, number>> = { pro: 5995, run: 999 };
+
+/** The name of the provider's meter Run's price counts, and of each run's event sent to it. */
+export const RUN_METER_EVENT = "oneprofile_run";
 
 /** The plan a price's lookup key is for, or null for a price that isn't one of the plans'. */
 export function planOfLookupKey(key: string | null | undefined): PlanId | null {
   return PLANS.find((plan) => PRICE_LOOKUP_KEYS[plan] === key) ?? null;
 }
-
-/**
- * The provider's portal settings an account's session uses: every plan, or (when the account has
- * more computers or people than Starter allows, which the terms say must be removed first) no move
- * down to Starter. Both let the card be changed and the subscription be cancelled at the period's end.
- */
-export type PortalSettings = "all-plans" | "no-downgrade";
 
 /** A subscription as the provider says it is now: what the webhook writes from, read again from its API for every event. */
 export interface ProviderSubscription {
@@ -41,8 +45,10 @@ export interface ProviderSubscription {
   endedAt: string | null;
   /** The account it was bought for, as the checkout set it (the subscription's metadata). */
   userId: string | null;
-  /** Its one item (the plan's price), for a plan change. */
+  /** Its one item (the plan's price). */
   itemId: string | null;
+  /** The subscription it was bought in place of (a move between the plans, the checkout's metadata): ended once this one is paid for. */
+  replaces: string | null;
 }
 
 /** A webhook's event, its signature checked: which subscription and account it is about, for the handler to read the subscription again. */
@@ -68,6 +74,12 @@ export const WEBHOOK_EVENTS = [
   "invoice.payment_failed",
 ] as const;
 
+/** The provider's statuses a rule of subscriptionItemFor knows: any other is logged, as nothing is written for it. */
+export const KNOWN_STATUSES: ReadonlySet<string> = new Set(["active", "trialing", "past_due", "canceled", "unpaid", "paused", "incomplete", "incomplete_expired"]);
+
+/** The provider's statuses of a subscription that bills, or gives access, or can be paid to give it again. */
+export const LIVE_STATUSES: ReadonlySet<string> = new Set(["active", "trialing", "past_due", "unpaid"]);
+
 /** A request whose Stripe-Signature isn't the provider's for its body, made with the endpoint's secret, within the time allowed. */
 export class SignatureInvalid extends Error {
   constructor(message: string) {
@@ -82,18 +94,30 @@ export interface PaymentProvider {
   /** The customer's subscriptions that still bill or give access (active, trialing, past_due, unpaid), newest first. */
   liveSubscriptions(customerId: string): Promise<ProviderSubscription[]>;
   /**
-   * A Checkout page subscribing the customer to `plan`'s monthly price (found by its lookup key),
-   * for the account `userId` (its client_reference_id and the subscription's metadata), coming
-   * back to `successUrl` or `cancelUrl`. Any of the customer's checkouts still open are closed
-   * first, so only one can be paid.
+   * A Checkout page subscribing the customer to `plan`'s price (found by its lookup key), for the
+   * account `userId` (its client_reference_id and the subscription's metadata), coming back to
+   * `successUrl` or `cancelUrl`; in place of the subscription `replaces`, for a move between the
+   * plans, which the webhook ends once the new one is paid for. Any of the customer's checkouts
+   * still open are closed first, so only one can be paid.
    */
-  createCheckout(request: { userId: string; customerId: string; plan: PlanId; successUrl: string; cancelUrl: string }): Promise<{ url: string }>;
+  createCheckout(request: { userId: string; customerId: string; plan: PlanId; replaces?: string; successUrl: string; cancelUrl: string }): Promise<{ url: string }>;
   /**
-   * A customer portal session with `settings`, returning to `returnUrl`: its home page (the card,
-   * the invoices, the plan, cancelling or renewing), or straight to confirming a move of
-   * `switchTo.subscription` to `switchTo.plan`, with what it costs now.
+   * A customer portal session, returning to `returnUrl`: the card, the invoices, cancelling at the
+   * period's end and renewing. Not a move between the plans: the provider's portal can't move a
+   * subscription to or from a price billed by use, so that is a checkout (createCheckout's `replaces`).
    */
-  createPortal(request: { customerId: string; returnUrl: string; settings: PortalSettings; switchTo?: { subscription: ProviderSubscription; plan: PlanId } }): Promise<{ url: string }>;
+  createPortal(request: { customerId: string; returnUrl: string }): Promise<{ url: string }>;
+  /**
+   * Ends the subscription `id` now, the plan moved from (a checkout's `replaces`): the unused time
+   * of a monthly price credited to the customer, the use of one billed by use invoiced. One ended
+   * already is left as it is.
+   */
+  endSubscription(id: string): Promise<void>;
+  /**
+   * Tells the provider of one run the customer started, at `at` (ISO 8601), for Run's price to
+   * count: once, by `identifier`, however many times it is sent within a day.
+   */
+  recordRun(request: { customerId: string; identifier: string; at: string }): Promise<void>;
   /** The event `body` (the request's exact bytes) is, if `signature` is the provider's for it; SignatureInvalid otherwise. */
   verifyWebhook(body: Buffer, signature: string | undefined): Promise<WebhookEvent>;
   /** The subscription `id` as the provider has it now; null where it has none. */

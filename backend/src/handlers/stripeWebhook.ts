@@ -3,7 +3,8 @@ import { type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
 import { type BillingOptions, billingDeps } from "../lib/billing.ts";
 import { settled } from "../lib/deviceRoutes.ts";
 import { json, route, timestamp } from "../lib/http.ts";
-import { type ProviderSubscription, SignatureInvalid, subscriptionItemFor, WEBHOOK_EVENTS, type WebhookEvent } from "../lib/payments.ts";
+import type { Log } from "../lib/log.ts";
+import { KNOWN_STATUSES, LIVE_STATUSES, type PaymentProvider, type ProviderSubscription, SignatureInvalid, subscriptionItemFor, WEBHOOK_EVENTS, type WebhookEvent } from "../lib/payments.ts";
 import type { Subscriptions } from "../lib/subscriptions.ts";
 
 /**
@@ -18,6 +19,12 @@ import type { Subscriptions } from "../lib/subscriptions.ts";
  * condition that the item is still as read. An event older than the item's last is only recorded.
  * The account is the one the customer is linked to (GSI1, access pattern 6), or for one linked to
  * none, the user id the checkout carried (its client_reference_id, the subscription's metadata).
+ *
+ * A subscription bought in place of another (a move between the plans: its metadata's `replaces`,
+ * POST /billing/checkout) ends the other once it is paid for, after it is written, so the other's
+ * ending, a later event, changes nothing (subscriptionItemFor: a subscription still on isn't
+ * replaced by one ended). Should ending it fail, the event is answered 500 and Stripe's retry ends
+ * it, though the event itself was handled.
  *
  * A never-billed account (accountState.ts: the owner's, which can't check out, or a running
  * tester's, say a customer the owner made one) has its subscription written as Stripe says too: its
@@ -45,6 +52,9 @@ export function webhookHandler(accounts: () => Accounts, options: BillingOptions
     const subscriptions = deps.subscriptions();
     if (await subscriptions.handled(received.id)) {
       deps.log.info("webhook event seen before", about);
+      // Its subscription's predecessor, should ending it have failed the first time.
+      const subscription = received.subscriptionId ? await deps.provider().subscription(received.subscriptionId) : null;
+      if (subscription) await endReplaced(deps.provider(), subscription, deps.log, about);
       return ok();
     }
     const handled = { id: received.id, created: received.created, receivedAt: timestamp(deps.now()) };
@@ -64,13 +74,25 @@ export function webhookHandler(accounts: () => Accounts, options: BillingOptions
         return recorded === "conflict" ? "conflict" : { outcome: recorded === "duplicate" ? "duplicate" : "older", status: previous.status };
       }
       const item = subscriptionItemFor(subscription, previous, received.created, deps.now());
-      if (!item && !["incomplete", "incomplete_expired"].includes(subscription.status)) deps.log.error("subscription status unknown", { ...about, status: subscription.status });
+      // Nothing to write is a rule's answer for a known status (one ended that another, still on, replaced); only an unknown status is an error.
+      if (!item && !KNOWN_STATUSES.has(subscription.status)) deps.log.error("subscription status unknown", { ...about, status: subscription.status });
       const recorded = await subscriptions.record(handled, item ? { userId, item, seen: previous } : null);
       return recorded === "conflict" ? "conflict" : { outcome: recorded === "duplicate" ? "duplicate" : item ? "written" : "unchanged", status: item?.status ?? previous?.status ?? null };
     });
     deps.log.info("webhook event handled", { ...about, outcome: outcome.outcome, status: outcome.status, stripeStatus: subscription.status, plan: subscription.plan });
+    await endReplaced(deps.provider(), subscription, deps.log, about);
     return ok();
   }, deps.log);
+}
+
+/** Ends the subscription `subscription` was bought in place of, once it is paid for (active), if that one is still the same customer's and on. */
+async function endReplaced(provider: PaymentProvider, subscription: ProviderSubscription, log: Log, about: Record<string, unknown>): Promise<void> {
+  const replaced = subscription.replaces;
+  if (!replaced || replaced === subscription.id || (subscription.status !== "active" && subscription.status !== "trialing")) return;
+  const old = await provider.subscription(replaced);
+  if (!old || old.customerId !== subscription.customerId || !LIVE_STATUSES.has(old.status)) return;
+  await provider.endSubscription(old.id);
+  log.info("replaced subscription ended", { ...about, plan: old.plan, newPlan: subscription.plan });
 }
 
 /** The account `subscription` is for: its customer's (GSI1), or else, linking it now, the one the checkout said. Null for none. */

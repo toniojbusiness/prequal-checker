@@ -8,6 +8,7 @@ import type { Me } from "./contract";
 import { DeviceService } from "./deviceService";
 import { machineKeyReader } from "./machineKey";
 import { ProfileService } from "./profileService";
+import { RunService } from "./runService";
 import { SessionService } from "./sessionService";
 import { SitesService } from "./sitesService";
 import { StatusService } from "./statusService";
@@ -38,7 +39,7 @@ export interface BackendOptions {
 /**
  * The app's backend (docs/aws-architecture.md) and every part of the app that talks to it, a
  * service a file: signing in, the subscription, this installation and the account's devices, the
- * session, the site catalog, profiles, the owner's testers, and the status line. Nothing here
+ * session, the site catalog, profiles, OneProfile Run's runs, the owner's testers, and the status line. Nothing here
  * runs until asked: the app starts and works as it always has, with no backend configured or none
  * reachable, and nothing it does yet depends on one.
  *
@@ -60,6 +61,7 @@ export class Backend {
   readonly session: SessionService;
   readonly sites: SitesService;
   readonly profiles: ProfileService;
+  readonly runs: RunService;
   readonly testers: TesterService;
   readonly status: StatusService;
   readonly upgrade: UpgradeService;
@@ -112,6 +114,7 @@ export class Backend {
       ...(options.fetch ? { fetch: options.fetch } : {}),
     });
     this.profiles = new ProfileService(this.api, () => this.auth.signedIn());
+    this.runs = new RunService(options.userData, this.api, { signedIn: () => this.auth.signedIn(), plan: () => this.subscription.last().plan, billed: () => void this.subscription.refresh() });
     this.status = new StatusService(this.config, this.api);
     this.upgrade = new UpgradeService({
       api: this.api,

@@ -33,7 +33,7 @@ const quiet = logger({ info: () => undefined, warn: () => undefined, error: () =
 const DETAILS = { platform: "darwin", appVersion: "1.4.0", label: "Sam's MacBook" };
 
 /** An account with the current terms accepted and `plan`'s subscription, the routes over it, and the Cognito devices they forgot. */
-async function setUp(plan: "starter" | "pro" = "starter") {
+async function setUp(plan: "run" | "pro" = "run") {
   const memory = memoryAccounts();
   await memory.accounts.acceptTerms(USER, { version: CURRENT_TERMS, at: "2026-10-14T00:00:00Z", installationId: null, network: null });
   memory.put(`USER#${USER}`, "SUBSCRIPTION", { status: "ACTIVE", plan });
@@ -88,7 +88,7 @@ const MINUTE = 60_000;
 const DAY = 86_400_000;
 
 test("a new installation registers as ACTIVE at once within the plan's devices, bound to the sign-in that registered it, with no code", async () => {
-  const t = await setUp("starter");
+  const t = await setUp("run");
   const response = await t.as(A, KEY_A).register();
   assert.equal(response.statusCode, 200);
   assert.deepEqual(body(response), { device: { installationId: A, status: "ACTIVE", ...DETAILS, registeredAt: "2026-10-14T12:00:00Z", verifiedAt: "2026-10-14T12:00:00Z", lastSeenAt: "2026-10-14T12:00:00Z" } });
@@ -112,12 +112,12 @@ test("a new installation registers as ACTIVE at once within the plan's devices, 
   assert.equal(t.item(`USER#${USER}`, "ACCOUNT")?.activeDevices, 1);
 });
 
-test("Starter allows 1 device and refuses a second; Pro allows 2 and refuses a third", async () => {
-  const starter = await setUp("starter");
-  await starter.activate(A, KEY_A);
-  const second = await starter.as(B, KEY_B).register();
+test("Run allows 1 device and refuses a second; Pro allows 2 and refuses a third", async () => {
+  const run = await setUp("run");
+  await run.activate(A, KEY_A);
+  const second = await run.as(B, KEY_B).register();
   assert.deepEqual([second.statusCode, body(second)], [409, { error: "device_limit_reached", maxDevices: 1 }]);
-  assert.equal(starter.item(`USER#${USER}`, `DEVICE#${B}`), undefined);
+  assert.equal(run.item(`USER#${USER}`, `DEVICE#${B}`), undefined);
 
   const pro = await setUp("pro");
   await pro.activate(A, KEY_A);
@@ -149,7 +149,7 @@ test("every later route needs an active device: unregistered, and a request with
 
 test("the device routes come after the account's checks: an expired account registers nothing", async () => {
   const t = await setUp();
-  t.put(`USER#${USER}`, "SUBSCRIPTION", { status: "EXPIRED", plan: "starter" });
+  t.put(`USER#${USER}`, "SUBSCRIPTION", { status: "EXPIRED", plan: "run" });
   const response = await t.as(A, KEY_A).register();
   assert.deepEqual([response.statusCode, body(response)], [403, { error: "account_expired", reason: "subscription_ended" }]);
   assert.equal(t.item(`USER#${USER}`, `DEVICE#${A}`), undefined);
@@ -198,7 +198,7 @@ test("an active device's removals are the plan's swaps: the third in 30 days is 
 });
 
 test("a PENDING device left from before codes were dropped holds one of the plan's: registering it again activates it, and removing it uses no swap", async () => {
-  const t = await setUp("starter");
+  const t = await setUp("run");
   const left = { installationId: B, status: "PENDING", ...DETAILS, registeredAt: "2026-10-01T00:00:00Z", lastSeenAt: "2026-10-01T00:00:00Z", cognitoDeviceKey: KEY_B };
   t.put(`USER#${USER}`, `DEVICE#${B}`, left);
   t.put(`USER#${USER}`, "ACCOUNT", { activeDevices: 1 });
@@ -206,7 +206,7 @@ test("a PENDING device left from before codes were dropped holds one of the plan
   t.put(`USER#${USER}`, `VERIFY#${B}`, { codeHash: "x", attempts: 0, sentAt: "2026-10-01T00:00:00Z", expiresAt: 0 });
   assert.equal(body(await t.as(B, KEY_B).me()).device.status, "UNREGISTERED");
   assert.deepEqual(body(await t.as(B, KEY_B).claim("f".repeat(43))).error, "device_unregistered");
-  // Another installation is refused: Starter's one is held.
+  // Another installation is refused: Run's one is held.
   assert.equal(body(await t.as(A, KEY_A).register()).error, "device_limit_reached");
   const activated = await t.as(B, KEY_B).register();
   assert.deepEqual([activated.statusCode, body(activated).device.status], [200, "ACTIVE"]);
@@ -238,7 +238,7 @@ test("removing a removed device again changes nothing, and an unknown one is not
 });
 
 test("an installation id copied to another computer is that computer's own sign-in: registering takes the device, and signs the first one out", async () => {
-  const t = await setUp("starter");
+  const t = await setUp("run");
   await t.activate(A, KEY_A);
   await t.as(A, KEY_A).lease();
   const copy = t.as(A, KEY_OTHER);
@@ -254,8 +254,8 @@ test("an installation id copied to another computer is that computer's own sign-
   assert.equal(t.item(`USER#${USER}`, `DEVICE#${A}`)?.cognitoDeviceKey, KEY_OTHER);
 });
 
-test("two installations registering at once on Starter: the plan's limit is the write's condition, so only one gets in", async () => {
-  const t = await setUp("starter");
+test("two installations registering at once on Run: the plan's limit is the write's condition, so only one gets in", async () => {
+  const t = await setUp("run");
   let raced = false;
   t.before.write = (name) => {
     // A's registration is about to be written: B's, read at the same moment, is written first.
@@ -331,7 +331,7 @@ test("the helpers: swaps at their boundaries, and how an installation stands", (
 });
 
 test("the owner's account has no computer, removal or people limits, but each computer must still be registered", async () => {
-  const t = await setUp("starter");
+  const t = await setUp("run");
   const installations = [A, B, C, "3e8d7b0a-6f4a-4b5c-8dbe-af9a8b7c6d5e"];
   const keys = [KEY_A, KEY_B, KEY_C, KEY_OTHER];
   const devices = [];
@@ -355,7 +355,7 @@ test("the owner's account has no computer, removal or people limits, but each co
   // A token alone is still not enough: a computer of the owner's not registered may do nothing.
   const unregistered = t.as("4f9e8c1b-7a5b-4c6d-9ecf-ba0b9c8d7e6f", "us-east-1_eeeeeeee-0000-4000-8000-000000000005", true);
   assert.equal(body(await unregistered.claim("S".repeat(43))).error, "device_unregistered");
-  // The same account without the owner's group is held to its plan again: Starter's 1 computer, at once.
+  // The same account without the owner's group is held to its plan again: Run's 1 computer, at once.
   assert.equal(body(await t.as(A, KEY_A).list()).limits.maxDevices, 1);
   assert.equal(body(await t.as("5a0f9d2c-8b6c-4d7e-afd0-cb1c0d9e8f7a", "us-east-1_ffffffff-0000-4000-8000-000000000006").register()).error, "device_limit_reached");
 });

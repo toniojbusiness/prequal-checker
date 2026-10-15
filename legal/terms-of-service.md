@@ -29,15 +29,17 @@ To use the Service you must be at least 18 years old, live in the United States,
 
 ## 4. Plans, profiles and devices
 
-| | Starter | Pro |
+| | OneProfile Pro | OneProfile Run |
 | --- | --- | --- |
-| Price | $39.99 a month | $59.95 a month |
-| Computers | 1 | 2 |
-| People's profiles | 1 | 2 |
+| Price | $59.95 a month | $9.99 a run |
+| Billed | Monthly, in advance | Monthly, for the month's runs |
+| Computers | 2 | 1 |
+| People's profiles | 2 | Any number |
 
 Prices are in US dollars and do not include any sales tax, which we add where it applies.
 
-- **People's profiles.** Each profile is one real person's identity. On Starter that person is you. On Pro the second person must be someone who has given you their express permission to enter their information in the app and to submit it to Third-Party Sites on their behalf, and who meets the eligibility rules in section 2. You must be able to show that permission if asked. Never enter anyone else's information.
+- **What a run is.** On OneProfile Run, a run is one YOLO pass over all the app's sections (prequalifications, sign-ups, simple sign-ups and quotes) for one profile, or one site run by itself. Within 24 hours of a pass's start, every section's YOLO run and every site run again for the same profile are part of that pass; within 24 hours of a site run by itself, running that site again is part of it. Neither is charged again. Our servers count each run as it starts, and the app shows the month's runs and what they come to so far.
+- **People's profiles.** Each profile is one real person's identity. OneProfile Pro allows 2 profiles, and OneProfile Run any number, each profile's runs charged as its own. Every profile but yours must be of someone who has given you their express permission to enter their information in the app and to submit it to Third-Party Sites on their behalf, and who meets the eligibility rules in section 2. You must be able to show that permission if asked. Never enter anyone else's information.
 - **Computers.** Your plan sets how many computers (each installation of the app) may be signed in to your account. Each new computer must confirm a code we email to your account's address before it can be used.
 - **One session at a time.** Your account can be in use on one computer at a time. To use it on another of your computers while the first is in use, you confirm a code we email to you, and the first computer's session ends.
 - **Swapping computers.** You can remove a computer from your account to make room for another, up to 2 removals in any 30 days.
@@ -45,16 +47,16 @@ Prices are in US dollars and do not include any sales tax, which we add where it
 
 ## 5. The free trial
 
-A new account can try Pro free for 24 hours, once. Each account gets one trial, and each computer can be used for one trial, whichever account it is signed in to. The trial starts when you first sign in, and its time is measured by our servers. We don't ask for payment details for the trial, and it doesn't turn into a paid plan by itself: to keep using the Service afterwards, subscribe to a plan.
+A new account can try OneProfile Pro free for 24 hours, once. Each account gets one trial, and each computer can be used for one trial, whichever account it is signed in to. The trial starts when you first sign in, and its time is measured by our servers. We don't ask for payment details for the trial, and it doesn't turn into a paid plan by itself: to keep using the Service afterwards, subscribe to a plan.
 
 ## 6. Billing, renewal and cancellation
 
-- **Payment.** Subscriptions are billed monthly, in advance, through our payment processor, Stripe. You give your payment details to Stripe, not to us (see the Privacy Policy).
-- **Automatic renewal.** Your subscription renews automatically each month, and you authorize us, through Stripe, to charge your payment method each month at the price then in effect until you cancel. Each charge covers the month that follows it.
+- **Payment.** Subscriptions are billed monthly through our payment processor, Stripe: OneProfile Pro in advance, for the month that follows; OneProfile Run at the end of each month of your subscription, for the runs started in it. You give your payment details to Stripe, not to us (see the Privacy Policy).
+- **Automatic renewal.** Your subscription renews automatically each month, and you authorize us, through Stripe, to charge your payment method each month at the price then in effect until you cancel: on Pro, for the month that follows; on Run, for each run of the month that ended.
 - **Failed payments.** If a renewal payment fails, Stripe will try again, and you keep access to the Service for 3 days while you update your payment method. After those 3 days, access stops until the payment succeeds.
-- **Cancelling.** You can cancel at any time from the app, which opens Stripe's customer portal for your subscription. Cancelling stops future charges. You keep access until the end of the month you have already paid for, and then the subscription ends.
-- **Changing plans.** You can move between Starter and Pro from the same portal. Stripe shows the amount for the change, including any credit for unused time, before you confirm it. A move to Starter that leaves more computers or people on your account than Starter allows needs a computer removed first.
-- **Refunds.** Payments are non-refundable, and we don't give refunds or credits for partial months or unused time, except where the law requires it.
+- **Cancelling.** You can cancel at any time from the app, which opens Stripe's customer portal for your subscription. Cancelling stops future charges. You keep access until the end of the current month (on Pro, the month you have already paid for), and then the subscription ends. On Run, the runs of that last month are billed at its end.
+- **Changing plans.** You can move between OneProfile Pro and OneProfile Run from the app, which opens Stripe's checkout for the other plan. Stripe shows what it costs before you confirm it. Once it is paid for, the plan you left ends: the unused time of a Pro month is credited to your account with Stripe, toward your next invoices, and the runs on Run so far are billed. A move to Run that leaves more computers on your account than Run allows needs a computer removed first, and a move to Pro can't be made while your account has more people's profiles than Pro allows.
+- **Refunds.** Payments are non-refundable, and we don't give refunds or credits for partial months or unused time, except for a move between plans, as above, or where the law requires it.
 - **Price changes.** We may change a plan's price. We will email you at least 30 days before a new price applies to you, and it applies from your first renewal after that notice. If you don't want to pay the new price, cancel before that renewal.
 - **Chargebacks.** If you dispute a charge with your bank instead of contacting us, we may suspend your account while the dispute is open.
 

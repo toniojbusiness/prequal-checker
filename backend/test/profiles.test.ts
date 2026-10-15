@@ -18,7 +18,7 @@ const body = (response: { body?: string }) => JSON.parse(response.body ?? "");
 const quiet = logger({ info: () => undefined, warn: () => undefined, error: () => undefined });
 
 /** An account on `plan` whose installation is an active device, and its claims. */
-async function account(plan: "starter" | "pro", userId = "user-123") {
+async function account(plan: "run" | "pro", userId = "user-123") {
   const memory = memoryAccounts();
   await memory.accounts.acceptTerms(userId, { version: CURRENT_TERMS, at: "2026-10-14T00:00:00Z", installationId: null, network: null });
   memory.put(`USER#${userId}`, "SUBSCRIPTION", { status: "ACTIVE", plan });
@@ -29,22 +29,21 @@ async function account(plan: "starter" | "pro", userId = "user-123") {
   return { ...memory, claim: (fingerprint: unknown) => claim(signedIn("POST /profiles/claim", { sub: userId, token_use: "access", device_key: KEY }, { headers: { "x-installation-id": INSTALLATION }, body: JSON.stringify({ fingerprint }) })) };
 }
 
-test("Starter claims 1 person and refuses a second; the same one again uses nothing", async () => {
-  const t = await account("starter");
+test("Pro claims 2 people and refuses a third; the same one again uses nothing", async () => {
+  const t = await account("pro");
   const first = await t.claim(SAM);
-  assert.deepEqual([first.statusCode, body(first)], [200, { profile: { new: true }, profiles: { used: 1, max: 1 } }]);
-  const second = await t.claim(JR);
-  assert.deepEqual([second.statusCode, body(second)], [409, { error: "profile_limit_reached", max: 1 }]);
+  assert.deepEqual([first.statusCode, body(first)], [200, { profile: { new: true }, profiles: { used: 1, max: 2 } }]);
+  assert.deepEqual(body(await t.claim(JR)), { profile: { new: true }, profiles: { used: 2, max: 2 } });
+  const third = await t.claim("X".repeat(43));
+  assert.deepEqual([third.statusCode, body(third)], [409, { error: "profile_limit_reached", max: 2 }]);
   const again = await t.claim(SAM);
-  assert.deepEqual([again.statusCode, body(again)], [200, { profile: { new: false }, profiles: { used: 1, max: 1 } }]);
-  assert.equal(t.item("USER#user-123", "ACCOUNT")?.activeProfiles, 1);
+  assert.deepEqual([again.statusCode, body(again)], [200, { profile: { new: false }, profiles: { used: 2, max: 2 } }]);
+  assert.equal(t.item("USER#user-123", "ACCOUNT")?.activeProfiles, 2);
 });
 
-test("Pro claims 2 people", async () => {
-  const t = await account("pro");
-  assert.equal(body(await t.claim(SAM)).profiles.used, 1);
-  assert.deepEqual(body(await t.claim(JR)), { profile: { new: true }, profiles: { used: 2, max: 2 } });
-  assert.equal((await t.claim("X".repeat(43))).statusCode, 409);
+test("Run claims any number of people, each of whose runs is billed", async () => {
+  const t = await account("run");
+  for (const [n, fingerprint] of [SAM, JR, "X".repeat(43), "Y".repeat(43)].entries()) assert.deepEqual(body(await t.claim(fingerprint)), { profile: { new: true }, profiles: { used: n + 1, max: null } });
 });
 
 test("what is kept is the backend's HMAC of the fingerprint, never the fingerprint", async () => {

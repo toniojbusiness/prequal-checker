@@ -30,9 +30,9 @@ export const USAGE = `Usage: npm run admin -- --env <dev|staging|prod> <command>
   grant <user> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N] [--trial-hours N] --reason "<why>"
                                        Overrides the plan's limits for this account
   grant <user> --clear                 Removes the account's overrides
-  plan <starter|pro> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N] [--trial-hours N]
+  plan <pro|run> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N] [--trial-hours N]
                                        Shows, or changes, what a plan allows every account on it
-  subscription <user> --status <ACTIVE|PAST_DUE|CANCELLED|EXPIRED> --plan <starter|pro>
+  subscription <user> --status <ACTIVE|PAST_DUE|CANCELLED|EXPIRED> --plan <pro|run>
       [--period-end <time>] [--past-due-since <time>] [--cancel-at-period-end]
                                        For tests (dev and staging only): sets the account's subscription
   subscription <user> --delete         For tests: removes it

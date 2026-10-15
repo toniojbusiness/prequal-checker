@@ -121,23 +121,23 @@ test("plan shows what a plan allows, and changes the limits named, leaving the o
   const context = deps();
   assert.match(await run("--env dev plan pro", context), /^pro: \{"maxDevices":2,"maxProfiles":2,"swapsPer30Days":2,"trialHours":24\}$/);
   assert.deepEqual(context.writes(), []);
-  await run("--env dev plan starter --max-devices 2", context);
+  await run("--env dev plan run --max-devices 2", context);
   const change = context.writes()[0]?.input as UpdateCommand["input"];
-  assert.deepEqual(change.Key, { PK: "PLAN#starter", SK: "ENTITLEMENTS" });
+  assert.deepEqual(change.Key, { PK: "PLAN#run", SK: "ENTITLEMENTS" });
   assert.match(change.UpdateExpression ?? "", /^SET #maxDevices = :maxDevices, #maxProfiles = if_not_exists\(#maxProfiles, :maxProfiles\)/);
-  assert.equal((change.ExpressionAttributeValues as Record<string, unknown>)[":maxProfiles"], 1, "Starter's default");
-  await assert.rejects(run("--env dev plan gold"), /starter or pro/);
+  assert.equal((change.ExpressionAttributeValues as Record<string, unknown>)[":maxProfiles"], null, "Run's default: any number");
+  await assert.rejects(run("--env dev plan gold"), /pro or run/);
 });
 
 test("subscription sets a test subscription in dev and staging, with times given or relative to now", async () => {
   const context = deps("staging");
-  await run(`--env staging subscription ${USER.email} --status PAST_DUE --plan starter --past-due-since now-73h`, context);
+  await run(`--env staging subscription ${USER.email} --status PAST_DUE --plan run --past-due-since now-73h`, context);
   assert.deepEqual((context.writes()[0]?.input as PutCommand["input"]).Item, {
     PK: `USER#${USER.userId}`,
     SK: "SUBSCRIPTION",
     provider: "admin",
     status: "PAST_DUE",
-    plan: "starter",
+    plan: "run",
     currentPeriodEnd: "2026-11-13T12:00:00Z",
     cancelAtPeriodEnd: false,
     pastDueSince: "2026-10-11T11:00:00Z",
@@ -152,7 +152,7 @@ test("subscription sets a test subscription in dev and staging, with times given
   assert.equal(context.writes()[3]?.name, "DeleteCommand");
   await assert.rejects(run(`--env dev subscription ${USER.email} --status CANCELLED --plan pro`), /needs --period-end/);
   await assert.rejects(run(`--env dev subscription ${USER.email} --status PAID --plan pro`), /ACTIVE, PAST_DUE, CANCELLED, EXPIRED/);
-  await assert.rejects(run(`--env dev subscription ${USER.email} --status ACTIVE --plan gold`), /starter or pro/);
+  await assert.rejects(run(`--env dev subscription ${USER.email} --status ACTIVE --plan gold`), /pro or run/);
 });
 
 test("in prod, subscriptions are the payment provider's alone, and every change needs --yes", async () => {

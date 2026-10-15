@@ -4,8 +4,8 @@ import { removed, standingOf } from "./devices.ts";
 import type { Caller } from "./caller.ts";
 import { json, type Response } from "./http.ts";
 import { log as defaultLog, type Log } from "./log.ts";
-import type { PaymentProvider, PortalSettings } from "./payments.ts";
-import { entitlementsOf } from "./plans.ts";
+import type { PaymentProvider } from "./payments.ts";
+import { entitlementsOf, type PlanId } from "./plans.ts";
 import { stripeFromEnvironment } from "./stripe.ts";
 import { type Subscriptions, subscriptionsFromEnvironment } from "./subscriptions.ts";
 import { CURRENT_TERMS } from "./terms.ts";
@@ -13,7 +13,7 @@ import { type Users, usersFromEnvironment } from "./users.ts";
 
 /**
  * What the billing routes (POST /billing/checkout and /billing/portal, docs/api-contract.md) share:
- * who may use them, the pages the provider's come back to, and which portal settings an account gets.
+ * who may use them, the pages the provider's come back to, and whether an account fits a plan.
  */
 
 /**
@@ -42,13 +42,16 @@ export function billingPages(env: NodeJS.ProcessEnv = process.env): { success: s
 }
 
 /**
- * The portal settings for the account: every plan, or none lower than its own while it has more
- * computers or people than Starter allows, as the terms say those must be removed first.
+ * Whether the account's computers and people fit what `plan` allows (its entitlements, the
+ * account's own overrides over them; people null for any number), as a move to a plan that allows
+ * fewer needs, with the account's counts: the terms say computers over the limit must be removed
+ * first, and a move to Pro needs no more people than it allows.
  */
-export async function portalSettingsFor(accounts: Accounts, record: AccountRecord): Promise<PortalSettings> {
-  const starter = entitlementsOf("starter", await accounts.plan("starter"), record.entitlements);
-  const fits = Number(record.account?.activeDevices ?? 0) <= starter.maxDevices && Number(record.account?.activeProfiles ?? 0) <= starter.maxProfiles;
-  return fits ? "all-plans" : "no-downgrade";
+export async function fitsPlan(accounts: Accounts, record: AccountRecord, plan: PlanId): Promise<{ fits: boolean; maxDevices: number; maxProfiles: number | null; devices: number; profiles: number }> {
+  const { maxDevices, maxProfiles } = entitlementsOf(plan, await accounts.plan(plan), record.entitlements);
+  const devices = Number(record.account?.activeDevices ?? 0);
+  const profiles = Number(record.account?.activeProfiles ?? 0);
+  return { fits: devices <= maxDevices && (maxProfiles === null || profiles <= maxProfiles), maxDevices, maxProfiles, devices, profiles };
 }
 
 /** What the billing routes are given: the provider, the table's subscriptions, the user pool, the clock. Tests give their own. */

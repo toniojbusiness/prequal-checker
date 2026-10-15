@@ -8,7 +8,7 @@
 export const ACCOUNT_STATES = ["TRIAL", "ACTIVE", "PAST_DUE", "CANCELLED", "EXPIRED", "DISABLED", "OWNER", "TESTER"] as const;
 export type AccountState = (typeof ACCOUNT_STATES)[number];
 
-export const PLANS = ["starter", "pro"] as const;
+export const PLANS = ["pro", "run"] as const;
 export type Plan = (typeof PLANS)[number];
 
 /**
@@ -75,6 +75,7 @@ export type ErrorCode =
   | "catalog_unavailable"
   | "billing_exempt"
   | "no_billing_account"
+  | "plan_too_small"
   | "internal_error";
 
 /** GET /health. */
@@ -105,7 +106,7 @@ export interface Device {
 /** How the owner's grant of tester access stands: running, past its end, or cancelled. */
 export type TesterState = "ACTIVE" | "ENDED" | "CANCELLED";
 
-/** GET /me: `userId` (Phase 1), `terms` (3), `account` and `entitlements` (4), `device` and `profiles` (5), `account.role` and `account.tester` (7b), `session` (step 9). */
+/** GET /me: `userId` (Phase 1), `terms` (3), `account` and `entitlements` (4), `device` and `profiles` (5), `account.role` and `account.tester` (7b), `session` (step 9), `account.usage` (OneProfile Run). */
 export interface Me {
   userId: string;
   account?: {
@@ -114,6 +115,8 @@ export interface Me {
     access: { allowed: boolean; reason: AccessReason };
     trial: { plan: Plan | null; startedAt: string; endsAt: string; remainingSeconds: number } | null;
     subscription: { status: string; plan: Plan | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null } | null;
+    /** On OneProfile Run, the runs billed in the subscription's period so far and what each costs, in US cents; null on any other plan. */
+    usage?: RunUsage | null;
     /** The owner's account, or a tester's while its grant runs; null for a customer's. */
     role?: "owner" | "tester" | null;
     /** The owner's grant of tester access, running or over; null for an account never made one. */
@@ -222,14 +225,45 @@ export interface CheckoutRequest {
   plan: Plan;
 }
 
+/** A 409 plan_too_small's body: the plan moved to allows fewer computers or people than the account has. */
+export interface PlanTooSmall extends ErrorBody {
+  plan: Plan;
+  maxDevices: number;
+  maxProfiles: number;
+}
+
 /**
  * POST /billing/checkout's and POST /billing/portal's answer: Stripe's page to open in the browser,
- * Checkout to subscribe, or the customer portal (`opens`, for the checkout: an account with a
- * subscription on is sent to the portal, never sold a second one).
+ * Checkout to subscribe or move to the other plan, or the customer portal (`opens`, for the
+ * checkout: an account on the plan already, or with a payment to fix, is sent to the portal).
  */
 export interface BillingLink {
   url: string;
   opens?: "checkout" | "portal";
+}
+
+/** OneProfile Run's billed runs this billing period, and what each costs, in US cents. */
+export interface RunUsage {
+  runs: number;
+  centsPerRun: number;
+}
+
+/**
+ * POST /runs: a run starting, by an id the app makes: a YOLO start, or a site run alone; with codes
+ * of the profile and the site, made with a key that never leaves this computer (runService.ts).
+ */
+export interface RunStart {
+  runId: string;
+  kind: "yolo" | "site";
+  profile: string;
+  /** For a site run alone. */
+  site?: string;
+}
+
+/** POST /runs's answer: whether the run bills, and why; and on OneProfile Run, the period's billed runs. */
+export interface RunStarted {
+  run: { id: string; billed: boolean; reason: "new_run" | "retry" | "not_metered" };
+  usage: RunUsage | null;
 }
 
 /** POST /profiles/claim: `max` null for no limit (the owner's account). */

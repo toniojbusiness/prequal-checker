@@ -15,7 +15,7 @@ const GRACE = PAST_DUE_GRACE_HOURS * HOUR;
 type Items = Partial<Pick<AccountRecord, "account" | "trial" | "subscription" | "tester">> & { trialRefused?: TrialRefused; owner?: boolean };
 const accepted = { termsVersion: "2026-10", createdAt: ms(-48 * HOUR) };
 const trial = (endsAt: string, plan = "pro") => ({ plan, startedAt: ms(-HOUR), endsAt });
-const subscription = (status: string, extra: Record<string, unknown> = {}) => ({ status, plan: "starter", currentPeriodEnd: ms(20 * 24 * HOUR), ...extra });
+const subscription = (status: string, extra: Record<string, unknown> = {}) => ({ status, plan: "run", currentPeriodEnd: ms(20 * 24 * HOUR), ...extra });
 const tester = (endsAt?: string, extra: Record<string, unknown> = {}) => ({ grantedBy: "owner-id", grantedAt: ms(-24 * HOUR), ...(endsAt === undefined ? {} : { endsAt }), ...extra });
 const status = (items: Items, now = NOW) => accountStatus({ account: null, trial: null, subscription: null, ...items }, now);
 
@@ -152,7 +152,7 @@ test("the trial's answer: its plan and times as written, and the whole seconds l
 test("the subscription's answer: its status, plan, period, whether it cancels at the period's end, and when a past-due grace ends", () => {
   assert.deepEqual(status({ account: accepted, subscription: subscription("PAST_DUE", { pastDueSince: "2026-10-13T08:30:00Z", currentPeriodEnd: "2026-11-01T00:00:00Z" }) }).subscription, {
     status: "PAST_DUE",
-    plan: "starter",
+    plan: "run",
     currentPeriodEnd: "2026-11-01T00:00:00Z",
     cancelAtPeriodEnd: false,
     graceEndsAt: "2026-10-16T08:30:00Z",
@@ -167,7 +167,7 @@ test("the subscription's answer: its status, plan, period, whether it cancels at
 test("the plan is the subscription's, or else the trial's, and none that isn't a plan", () => {
   assert.equal(status({ account: accepted, trial: trial(ms(HOUR)) }).plan, "pro");
   assert.equal(status({ account: accepted, trial: trial(ms(-HOUR)) }).plan, "pro", "an expired trial was still of Pro");
-  assert.equal(status({ account: accepted, trial: trial(ms(HOUR)), subscription: subscription("ACTIVE") }).plan, "starter");
+  assert.equal(status({ account: accepted, trial: trial(ms(HOUR)), subscription: subscription("ACTIVE") }).plan, "run");
   assert.equal(status({ account: { ...accepted, disabledAt: ms(0) }, subscription: subscription("ACTIVE", { plan: "pro" }) }).plan, "pro");
   assert.equal(status({ account: accepted, subscription: subscription("ACTIVE", { plan: "enterprise" }) }).plan, null);
   assert.equal(status({ account: accepted, trial: trial(ms(HOUR), "gold") }).trial?.plan, null);

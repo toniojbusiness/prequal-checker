@@ -157,13 +157,16 @@ wrong, even a misaligned button, is worth a note with a screenshot.
 
 13. [ ] Sign out, and create the account with the ordinary address (or sign in), which adds this
         computer at once. Its card says it is on a trial.
-14. [ ] **Get Pro**: Stripe Checkout opens in the browser, saying test mode, with the account's
-        email filled in and $59.95 a month. Pay with the test card `4242 4242 4242 4242`, any
-        future date, any CVC and ZIP. The page you come back to says to return to the app; within
-        seconds the card says Pro, renewing in a month.
-15. [ ] **Manage** opens Stripe's portal: change to Starter (it shows $0.00 due, the unused time
-        credited), then cancel; back in the app the card says the subscription is cancelled,
-        with access until the period's end, and **Resubscribe**.
+14. [ ] **OneProfile Pro · $59.95/mo · 2 computers**: Stripe Checkout opens in the browser,
+        saying test mode, with the account's email filled in and $59.95 a month. Pay with the
+        test card `4242 4242 4242 4242`, any future date, any CVC and ZIP. The page you come back
+        to says to return to the app; within seconds the card says Pro, renewing in a month.
+15. [ ] **Switch to Run** opens Stripe Checkout for OneProfile Run ($9.99 a run, nothing due now):
+        pay it, and within seconds the card says Run, with "No runs yet this month" under it
+        (Pro's unused time is credited toward Run's invoices). A YOLO run outside test mode makes
+        it "1 run this month · $9.99 so far", and YOLO in the other sections that day keeps it at 1. **Manage** opens Stripe's portal: cancel; back in
+        the app the card says the subscription is cancelled, on until the period's end, its runs
+        billed then, and **Resubscribe**.
 
 **Taking the session over from a second computer**
 

@@ -1,18 +1,24 @@
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
-import { type BillingOptions, billingDeps, billingPages, billingRefusal, portalSettingsFor } from "../lib/billing.ts";
+import { type BillingOptions, billingDeps, billingPages, billingRefusal, fitsPlan } from "../lib/billing.ts";
 import { signedIn } from "../lib/caller.ts";
 import { json, jsonBody, route } from "../lib/http.ts";
 import { isPlan, PLANS } from "../lib/plans.ts";
 
 /**
- * POST /billing/checkout {plan} (docs/api-contract.md): where the app's Subscribe and Upgrade
+ * POST /billing/checkout {plan} (docs/api-contract.md): where the app's Subscribe and Switch
  * buttons lead, opened in the browser. With no subscription of the account's still on, a Stripe
- * Checkout page for the plan's monthly price: for the account's own Stripe customer (made the first
- * time, with its verified email for receipts, and linked to the account), the account's user id as
- * its client_reference_id, so the webhook knows whose it is. With one on, never a second: the
- * customer portal, straight to confirming the move to `plan` where the subscription can move to it
- * (an upgrade, or a move down that the account's computers and people fit), else its home page.
+ * Checkout page for the plan's price (Pro's monthly, or Run's per run): for the account's own
+ * Stripe customer (made the first time, with its verified email for receipts, and linked to the
+ * account), the account's user id as its client_reference_id, so the webhook knows whose it is.
+ *
+ * With one on, never a second alongside it: on `plan` already, or not paid up (its payment to fix
+ * first), the customer portal; on the other plan and paid up, a move between the plans, which
+ * Stripe's portal can't make to or from Run's price billed by use: a Checkout page for `plan` in
+ * place of it (`replaces`), the old one ended by the webhook once the new one is paid for. A move
+ * to a plan the account's computers or people don't fit is refused (409 plan_too_small): the terms
+ * say computers over the plan's must be removed first, and Run's any number of people don't fit
+ * Pro's 2.
  *
  * Nothing here changes what the account may do: only the webhook does, once Stripe says it is paid.
  */
@@ -39,17 +45,22 @@ export function checkoutHandler(accounts: () => Accounts, options: BillingOption
         deps.log.info("payment customer linked", { made: made === customerId });
       }
 
-      // Stripe's word on what the customer has, not the table's: a second subscription is never sold.
+      // Stripe's word on what the customer has, not the table's.
       const [live] = await provider.liveSubscriptions(customerId);
-      if (live) {
-        const settings = await portalSettingsFor(table, record);
-        const canSwitch = (live.status === "active" || live.status === "trialing") && !live.cancelsAt && live.plan !== plan && (plan === "pro" || settings === "all-plans");
-        const { url } = await provider.createPortal({ customerId, returnUrl: pages.done, settings, ...(canSwitch ? { switchTo: { subscription: live, plan } } : {}) });
-        deps.log.info("billing portal opened", { reason: canSwitch ? "switch_plan" : "subscription_exists", plan });
+      if (live && (live.plan === plan || (live.status !== "active" && live.status !== "trialing"))) {
+        const { url } = await provider.createPortal({ customerId, returnUrl: pages.done });
+        deps.log.info("billing portal opened", { reason: "subscription_exists", plan });
         return json(200, { url, opens: "portal" });
       }
-      const { url } = await provider.createCheckout({ userId: caller.userId, customerId, plan, successUrl: pages.success, cancelUrl: pages.cancel });
-      deps.log.info("checkout opened", { plan });
+      if (live) {
+        const fit = await fitsPlan(table, record, plan);
+        if (!fit.fits) {
+          deps.log.info("plan switch refused", { reason: "plan_too_small", plan });
+          return json(409, { error: "plan_too_small", plan, maxDevices: fit.maxDevices, maxProfiles: fit.maxProfiles, devices: fit.devices, profiles: fit.profiles });
+        }
+      }
+      const { url } = await provider.createCheckout({ userId: caller.userId, customerId, plan, ...(live ? { replaces: live.id } : {}), successUrl: pages.success, cancelUrl: pages.cancel });
+      deps.log.info("checkout opened", { plan, switching: !!live });
       return json(200, { url, opens: "checkout" });
     }),
     deps.log,

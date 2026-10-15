@@ -709,7 +709,9 @@ export type AuthStep =
  */
 export interface PlanView {
   state: "TRIAL" | "ACTIVE" | "PAST_DUE" | "CANCELLED" | "EXPIRED" | "DISABLED" | "OWNER" | "TESTER" | "unknown";
-  plan: "starter" | "pro" | null;
+  plan: "pro" | "run" | null;
+  /** On OneProfile Run, the runs billed this billing period and what each costs, in US cents: the card's count and estimate. Null on any other plan. */
+  usage: { runs: number; centsPerRun: number } | null;
   /** The owner's account (unrestricted, never billed), a tester's while its grant runs, or neither: the backend's to say, from the token's group and the account's items. */
   role: "owner" | "tester" | null;
   /** A tester's grant's end, running or over; null with none (until cancelled) or no grant. */
@@ -731,11 +733,12 @@ export interface PlanView {
 }
 
 /**
- * What a Subscribe, Upgrade, Resubscribe, Fix payment or Manage button asks for
- * (src/main/api/upgradeService.ts): a plan bought (Stripe Checkout), Pro in place of Starter, a
- * cancelled subscription kept, the card changed, or the subscription managed (Stripe's customer portal).
+ * What a Subscribe, Switch, Resubscribe, Fix payment or Manage button asks for
+ * (src/main/api/upgradeService.ts): a plan bought (Stripe Checkout), a move to the other plan (a
+ * checkout of it, in place of the one on), a cancelled subscription kept, the card changed, or the
+ * subscription managed (Stripe's customer portal).
  */
-export type UpgradeAction = "subscribe" | "upgrade" | "resubscribe" | "fix-payment" | "manage";
+export type UpgradeAction = "subscribe" | "switch" | "resubscribe" | "fix-payment" | "manage";
 
 /** Whether those buttons can do anything: in a build with no backend they show `message` in their place. */
 export interface UpgradeView {
@@ -979,7 +982,7 @@ export interface Api {
   /** Whether the Subscribe, Upgrade, Fix payment and Manage buttons can do anything. */
   getUpgrade(): Promise<UpgradeView>;
   /** What such a button asks for, for `plan` where it buys one: Stripe's page, opened in the browser. */
-  startUpgrade(action: UpgradeAction, plan?: "starter" | "pro"): Promise<UpgradeView>;
+  startUpgrade(action: UpgradeAction, plan?: "pro" | "run"): Promise<UpgradeView>;
   /** Makes an account, `agreed` being the terms checkbox (it must be ticked), and signs in to it: the backend checks the email, and emails nothing. */
   signUp(email: string, password: string, agreed: boolean): Promise<AuthView>;
   /** Emails the password reset's code again. */

@@ -105,6 +105,19 @@ export interface SubscriptionItem {
 }
 
 /**
+ * The account's USAGE item: how many runs of a OneProfile Run subscription's billing period were
+ * billed (runs.ts), for the Account card's count and estimate. Stripe's meter counts what is
+ * charged; this is the backend's own count of what it told Stripe.
+ */
+export interface UsageItem {
+  /** The period counted: the subscription's `currentPeriodEnd` as it was at the period's runs. */
+  periodEnd: string;
+  runs: number;
+  /** When the last of them started. */
+  lastRunAt?: string;
+}
+
+/**
  * The account's TESTER item: the owner's grant of free Pro-level access (roles.ts), until `endsAt`
  * (none: until cancelled) or `cancelledAt`. In GSI1 under TESTERS, which lists them for the owner.
  */
@@ -155,13 +168,15 @@ export interface AccountRecord {
   profiles: ProfileClaimItem[];
   /** Its LEASE: the session, whoever holds it, or held it last. */
   lease: LeaseItem | null;
+  /** Its USAGE: the runs of its OneProfile Run subscription's period. */
+  usage: UsageItem | null;
 }
 
 /** The record of an account that has no items. */
-export const EMPTY_RECORD: Readonly<AccountRecord> = { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], profiles: [], lease: null };
+export const EMPTY_RECORD: Readonly<AccountRecord> = { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], profiles: [], lease: null, usage: null };
 
 /** A new record to sort an account's items into. */
-export const emptyRecord = (): AccountRecord => ({ account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], profiles: [], lease: null });
+export const emptyRecord = (): AccountRecord => ({ account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], profiles: [], lease: null, usage: null });
 
 /** How a write conditioned on what was read went: made, or not, as something changed since (read again and decide again). */
 export type Written = "written" | "conflict";
@@ -352,6 +367,7 @@ export function sortInto(record: AccountRecord, sk: string, item: Record<string,
   else if (sk.startsWith("DEVICE#")) record.devices.push({ ...item, installationId: sk.slice("DEVICE#".length) } as DeviceItem);
   else if (sk.startsWith("PROFILE#")) record.profiles.push({ ...item, key: sk.slice("PROFILE#".length) } as ProfileClaimItem);
   else if (sk === "LEASE") record.lease = item as unknown as LeaseItem;
+  else if (sk === "USAGE") record.usage = item as unknown as UsageItem;
 }
 
 /** `SET #a = :a, ...` for `fields`, with the names and values it uses: every name aliased, as DynamoDB reserves many (status, label). */

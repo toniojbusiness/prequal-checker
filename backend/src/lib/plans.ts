@@ -5,15 +5,15 @@
  * item falls back to. An account's own ENTITLEMENTS item overrides any of them.
  */
 
-export const PLANS = ["starter", "pro"] as const;
+export const PLANS = ["pro", "run"] as const;
 export type PlanId = (typeof PLANS)[number];
 
 /** What a plan allows. */
 export interface Entitlements {
   /** Computers (installations) signed in to the account at once. */
   maxDevices: number;
-  /** People's profiles the account may use. */
-  maxProfiles: number;
+  /** People's profiles the account may use; null for any number (OneProfile Run's: each profile's runs are billed). */
+  maxProfiles: number | null;
   /** Device removals in any 30 days. */
   swapsPer30Days: number;
   /** How long a trial of the plan lasts. */
@@ -22,11 +22,18 @@ export interface Entitlements {
 
 export const ENTITLEMENT_NAMES = ["maxDevices", "maxProfiles", "swapsPer30Days", "trialHours"] as const satisfies readonly (keyof Entitlements)[];
 
-/** The captain's plans: Starter, 1 computer and 1 person; Pro, 2 and 2; 2 swaps a month each; a 24-hour trial. */
+/**
+ * The captain's plans: OneProfile Pro, monthly, 2 computers and 2 people; OneProfile Run, billed by
+ * the run (runs.ts), 1 computer and any number of people, as each profile's runs are its own; 2
+ * swaps a month each. The trial is Pro's alone, so Run's `trialHours` is only the field every plan has.
+ */
 export const PLAN_DEFAULTS: Readonly<Record<PlanId, Readonly<Entitlements>>> = {
-  starter: { maxDevices: 1, maxProfiles: 1, swapsPer30Days: 2, trialHours: 24 },
   pro: { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 },
+  run: { maxDevices: 1, maxProfiles: null, swapsPer30Days: 2, trialHours: 24 },
 };
+
+/** The plan billed by the run: each run it starts is recorded with the payment provider (runs.ts), and invoiced at the month's end. */
+export const METERED_PLAN: PlanId = "run";
 
 /** The plan every trial is of. */
 export const TRIAL_PLAN: PlanId = "pro";

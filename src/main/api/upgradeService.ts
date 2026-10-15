@@ -29,10 +29,11 @@ export interface UpgradeOptions {
 }
 
 /**
- * Where every Subscribe, Upgrade, Resubscribe, Fix payment and Manage button leads: Stripe Checkout
- * to subscribe or upgrade (POST /billing/checkout, which sends an account with a subscription on to
- * the customer portal instead), and the customer portal to change the card or plan, renew or cancel
- * (POST /billing/portal), opened in the browser. Payment never happens in the app, and nothing
+ * Where every Subscribe, Switch, Resubscribe, Fix payment and Manage button leads: Stripe Checkout
+ * to subscribe, or to move to the other plan in place of the one on (POST /billing/checkout, which
+ * sends an account already on the plan, or with a payment to fix, to the customer portal instead),
+ * and the customer portal to change the card, renew or cancel (POST /billing/portal), opened in the
+ * browser. Payment never happens in the app, and nothing
  * here unlocks anything: the backend's GET /me says what the account has once Stripe's webhook
  * told it, which is asked again every few seconds for a while after Stripe's page opens, and as the
  * window comes back (the Account card does that), so the card shows it soon after.
@@ -60,7 +61,7 @@ export class UpgradeService {
     const { api } = this.options;
     if (!api) return SUBSCRIPTIONS_SOON;
     if (!this.options.signedIn()) return { open: true, message: "Sign in to your OneProfile account first." };
-    const checkout = action === "subscribe" || action === "upgrade";
+    const checkout = action === "subscribe" || action === "switch";
     let link: BillingLink;
     let before: PlanView | null;
     try {
@@ -114,5 +115,16 @@ function problemOf(err: unknown): string {
   if (err instanceof ApiError && err.code === "no_billing_account") return "There's no subscription to manage yet: subscribe first.";
   if (err instanceof ApiError && err.code === "billing_exempt") return "This account isn't billed: there's nothing to pay.";
   if (err instanceof ApiError && err.code === "device_removed") return "This computer was removed from your account.";
+  if (err instanceof ApiError && err.code === "plan_too_small") {
+    const { plan, maxDevices, maxProfiles, devices, profiles } = err.details;
+    const name = plan === "pro" ? "OneProfile Pro" : "OneProfile Run";
+    // People can't be removed: an account with more than the plan's stays on Run, which takes any number.
+    if (typeof maxProfiles === "number" && typeof profiles === "number" && profiles > maxProfiles) {
+      return `${name} allows ${maxProfiles} people's profiles, and this account has ${profiles}, so it stays on OneProfile Run, which allows any number.`;
+    }
+    const computers = typeof maxDevices === "number" ? `${maxDevices} computer${maxDevices === 1 ? "" : "s"}` : "fewer computers";
+    const over = typeof devices === "number" ? `, and this account has ${devices}` : "";
+    return `${name} allows ${computers}${over}. Remove a computer from your account first, then switch.`;
+  }
   return "Stripe's page couldn't be opened. Try again in a moment.";
 }

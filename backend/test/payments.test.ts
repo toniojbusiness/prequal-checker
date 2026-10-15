@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SubscriptionItem } from "../src/lib/accounts.ts";
 import { accountStatus } from "../src/lib/accountState.ts";
-import { planOfLookupKey, PRICE_LOOKUP_KEYS, type ProviderSubscription, stillOn, subscriptionItemFor } from "../src/lib/payments.ts";
+import { PLAN_PRICES_CENTS, planOfLookupKey, PRICE_LOOKUP_KEYS, type ProviderSubscription, stillOn, subscriptionItemFor } from "../src/lib/payments.ts";
 
 const NOW = new Date("2026-10-14T12:00:00Z");
 const EVENT = "2026-10-14T11:59:58Z";
@@ -16,15 +16,18 @@ const sub = (more: Partial<ProviderSubscription> = {}): ProviderSubscription => 
   endedAt: null,
   userId: "user-123",
   itemId: "si_1",
+  replaces: null,
   ...more,
 });
 /** What the account may do with `item` as its subscription, at `at`. */
 const access = (item: SubscriptionItem | null, at = NOW) => accountStatus({ account: { termsVersion: "2026-10" }, trial: null, subscription: item }, at).access;
 
-test("each plan's price has a lookup key of its own, and a lookup key names its plan", () => {
-  assert.deepEqual(PRICE_LOOKUP_KEYS, { starter: "oneprofile-starter-monthly", pro: "oneprofile-pro-monthly" });
+test("each plan's price has a lookup key of its own, and a lookup key names its plan: Pro $59.95 a month, Run $9.99 a run", () => {
+  assert.deepEqual(PRICE_LOOKUP_KEYS, { pro: "oneprofile-pro-monthly", run: "oneprofile-run-per-run" });
+  assert.deepEqual(PLAN_PRICES_CENTS, { pro: 5995, run: 999 });
   assert.equal(planOfLookupKey("oneprofile-pro-monthly"), "pro");
-  assert.equal(planOfLookupKey("oneprofile-starter-monthly"), "starter");
+  assert.equal(planOfLookupKey("oneprofile-run-per-run"), "run");
+  assert.equal(planOfLookupKey("oneprofile-starter-monthly"), null, "Starter's is no plan's now");
   assert.equal(planOfLookupKey("something-else"), null);
   assert.equal(planOfLookupKey(null), null);
 });
