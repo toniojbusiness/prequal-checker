@@ -67,7 +67,14 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
     const { count: n, concurrency, minutes } = plan;
     const time = minutes < 60 ? `about ${minutes} min` : `about ${Math.floor(minutes / 60)} h${minutes % 60 >= 5 ? ` ${Math.round((minutes % 60) / 5) * 5} min` : ""}`;
     $("health-confirm-message").replaceChildren(
-      `Check all ${n} sites in test mode? Each loads once, in fresh browser storage, with your profile but the test address ${HEALTH_EMAIL}, and stops at its code page or create button. ${concurrency} run at once, spaced out; it takes ${time}. A platform that limits its codes (Shopify) has as many of its sites checked as it sends codes, and the rest go first next time. `,
+      h("p", { className: "confirm-title", textContent: `Check all ${n} sites in test mode?` }),
+      h(
+        "ul",
+        { className: "confirm-list" },
+        h("li", { textContent: `Each loads once, in fresh browser storage, with your profile but the test address ${HEALTH_EMAIL}, and stops at its code page or create button.` }),
+        h("li", { textContent: `${concurrency} run at once, spaced out: ${time}.` }),
+        h("li", { textContent: "A platform that limits its codes (Shopify) has as many sites checked as it sends codes; the rest go first next time." }),
+      ),
       h("strong", { className: "test-note", textContent: "Nothing is submitted or created, and your sites' outcomes stay as they are." }),
     );
     ($("health-go") as HTMLButtonElement).textContent = `Check ${n}`;

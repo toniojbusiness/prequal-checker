@@ -78,20 +78,20 @@ const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pr
 const status = (view: Partial<PlanView>, now = NOW) => planStatus(plan(view), now, { locale: "en-US", timeZone: "UTC" });
 
 const SUBSCRIBE = [
-  { kind: "subscribe", label: "Get Starter", plan: "starter" },
-  { kind: "subscribe", label: "Get Pro", plan: "pro" },
+  { kind: "subscribe", label: "Starter · $39.99/mo · 1 computer", plan: "starter", detail: "$39.99 a month for 1 computer and 1 person" },
+  { kind: "subscribe", label: "Pro · $59.95/mo · 2 computers", plan: "pro", detail: "$59.95 a month for 2 computers and 2 people" },
 ];
 
-test("a trial counts down to its end on this computer's clock, says when it ends and what each plan costs, and offers either", () => {
+test("a trial counts down to its end on this computer's clock, says when it ends, and offers either plan at its price", () => {
   const trial = status({ trialEndsAt: NOW + 86_399_000, trialEnd: "2026-10-15T11:59:59Z" });
   assert.equal(trial?.kind, "trial");
   assert.equal(trial?.tone, "info");
   assert.equal(trial?.title, "Pro trial");
-  assert.equal(trial?.text, "All of Pro, free until Oct 15 at 11:59 AM. Subscribe to keep using it after that: Starter is $39.99 a month for 1 computer and 1 person, Pro $59.95 a month for 2 of each.");
+  assert.equal(trial?.text, "All of Pro, free until Oct 15 at 11:59 AM. Subscribe to keep using it after that.");
   assert.equal(trial?.until, NOW + 86_399_000);
   assert.deepEqual(trial?.actions, SUBSCRIBE);
   assert.equal(trial?.line, false);
-  assert.equal(status({})?.text, "All of Pro, free for now. Subscribe to keep using it after that: Starter is $39.99 a month for 1 computer and 1 person, Pro $59.95 a month for 2 of each.", "no end given");
+  assert.equal(status({})?.text, "All of Pro, free for now. Subscribe to keep using it after that.", "no end given");
 });
 
 test("the countdown: days and hours, hours and minutes, minutes and seconds, then ending", () => {
@@ -149,10 +149,10 @@ test("cancelled: on until its period's end, with Resubscribe; then ended, with e
   assert.deepEqual(ended?.actions, SUBSCRIBE);
 });
 
-test("expired: each way of having no plan says why and what each plan costs, and offers either", () => {
+test("expired: each way of having no plan says why, and offers either plan at its price", () => {
   const ended = status({ state: "EXPIRED", allowed: false, reason: "trial_ended", trialEnd: "2026-10-14T07:00:00Z" });
   assert.equal(ended?.title, "Your free trial has ended");
-  assert.equal(ended?.text, "It ended on Oct 14 at 7:00 AM. Subscribe to keep using OneProfile: Starter is $39.99 a month for 1 computer and 1 person, Pro $59.95 a month for 2 of each.");
+  assert.equal(ended?.text, "It ended on Oct 14 at 7:00 AM. Subscribe to keep using OneProfile.");
   assert.equal(ended?.pill, "Expired");
   assert.deepEqual(ended?.actions, SUBSCRIBE);
   assert.equal(status({ state: "EXPIRED", plan: null, allowed: false, reason: "trial_used_on_this_computer" })?.title, "No free trial on this computer");
