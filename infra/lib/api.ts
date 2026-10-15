@@ -1,6 +1,6 @@
-import { Duration, RemovalPolicy } from "aws-cdk-lib";
+import { Duration, Lazy, RemovalPolicy } from "aws-cdk-lib";
 import { AccessLogFormat } from "aws-cdk-lib/aws-apigateway";
-import { HttpApi, HttpMethod, HttpNoneAuthorizer, HttpStage, LogGroupLogDestination } from "aws-cdk-lib/aws-apigatewayv2";
+import { type CfnStage, HttpApi, HttpMethod, HttpNoneAuthorizer, HttpStage, LogGroupLogDestination } from "aws-cdk-lib/aws-apigatewayv2";
 import { HttpUserPoolAuthorizer } from "aws-cdk-lib/aws-apigatewayv2-authorizers";
 import { HttpLambdaIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations";
 import { Alarm, ComparisonOperator, TreatMissingData } from "aws-cdk-lib/aws-cloudwatch";
@@ -20,6 +20,10 @@ import { BackendFunction, type FeatureProps } from "./feature.ts";
  */
 export class Api extends Construct {
   readonly httpApi: HttpApi;
+  /** The stage, which holds each throttled route's own limits (route's `throttle`). */
+  private readonly stage: CfnStage;
+  /** The routes throttled below the stage's default, by route key: API Gateway's RouteSettings. */
+  private readonly throttled: Record<string, { ThrottlingRateLimit: number; ThrottlingBurstLimit: number }> = {};
 
   constructor(scope: Construct, id: string, props: FeatureProps & { auth: Auth }) {
     super(scope, id);
@@ -27,7 +31,7 @@ export class Api extends Construct {
     const authorizer = new HttpUserPoolAuthorizer("CognitoJwt", auth.userPool, { userPoolClients: [auth.appClient], identitySource: ["$request.header.Authorization"] });
     this.httpApi = new HttpApi(this, "HttpApi", { apiName: prefix, description: `Prequal Checker API (${config.name})`, createDefaultStage: false, defaultAuthorizer: authorizer });
     const accessLogs = new LogGroup(this, "AccessLogs", { logGroupName: `/aws/apigateway/${prefix}`, retention: config.logRetention, removalPolicy: RemovalPolicy.DESTROY });
-    new HttpStage(this, "DefaultStage", {
+    const stage = new HttpStage(this, "DefaultStage", {
       httpApi: this.httpApi,
       stageName: "$default",
       autoDeploy: true,
@@ -55,6 +59,9 @@ export class Api extends Construct {
       },
     });
 
+    this.stage = stage.node.defaultChild as CfnStage;
+    this.stage.routeSettings = Lazy.any({ produce: () => (Object.keys(this.throttled).length ? this.throttled : undefined) });
+
     const health = new BackendFunction(this, "Health", { ...props, handler: "health", description: "GET /health: the backend answers" });
     this.route("GET", "/health", health.function, { open: true });
 
@@ -73,9 +80,17 @@ export class Api extends Construct {
     alarm.addAlarmAction(new SnsAction(topic));
   }
 
-  /** Routes `method path` (as docs/api-contract.md names it) to `fn`: behind the Cognito authorizer, unless `open`. */
-  route(method: keyof typeof HttpMethod, path: string, fn: IFunction, options: { open?: boolean } = {}): void {
+  /**
+   * Routes `method path` (as docs/api-contract.md names it) to `fn`: behind the Cognito authorizer,
+   * unless `open`; with limits of its own below the stage's (`throttle`), for a route each of whose
+   * requests costs more than its own (calls a provider that limits the account's calls).
+   */
+  route(method: keyof typeof HttpMethod, path: string, fn: IFunction, options: { open?: boolean; throttle?: { rateLimit: number; burstLimit: number } } = {}): void {
     const name = `${method}${path.replace(/[^A-Za-z0-9]/g, "")}`;
-    this.httpApi.addRoutes({ path, methods: [HttpMethod[method]], integration: new HttpLambdaIntegration(name, fn), ...(options.open ? { authorizer: new HttpNoneAuthorizer() } : {}) });
+    const routes = this.httpApi.addRoutes({ path, methods: [HttpMethod[method]], integration: new HttpLambdaIntegration(name, fn), ...(options.open ? { authorizer: new HttpNoneAuthorizer() } : {}) });
+    if (!options.throttle) return;
+    this.throttled[`${method} ${path}`] = { ThrottlingRateLimit: options.throttle.rateLimit, ThrottlingBurstLimit: options.throttle.burstLimit };
+    // A stage's route settings name routes that must be there first: CloudFormation refuses a key it can't find.
+    for (const route of routes) this.stage.node.addDependency(route);
   }
 }
