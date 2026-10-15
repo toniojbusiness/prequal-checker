@@ -301,7 +301,9 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     const buttons = screen.actions.map((action, i) => upgradeButton(action, i === screen.actions.length - 1 ? "primary" : "secondary"));
     // With no backend in the build, one note in the buttons' place, not one each.
     const actions = upgrade && !upgrade.open ? buttons.slice(0, 1) : buttons;
-    return panel(screen.tone, screen.title, screen.until, panelText(screen.text), ...(actions.length ? [h("div", { className: "account-actions" }, ...actions)] : []));
+    // The plans to choose between, each with its price, a full-width row each.
+    const plans = buttons.length === actions.length && screen.actions.some((action) => action.plan);
+    return panel(screen.tone, screen.title, screen.until, panelText(screen.text), ...(actions.length ? [h("div", { className: plans ? "account-actions plans" : "account-actions" }, ...actions)] : []));
   }
 
   /**
@@ -327,6 +329,10 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         },
       );
     });
+    if (action.detail) {
+      b.title = action.detail;
+      b.setAttribute("aria-label", `${action.label}: ${action.detail}`);
+    }
     // Until the main process says the buttons can do anything (a moment, at the card's first showing).
     b.disabled = !upgrade?.open;
     return b;

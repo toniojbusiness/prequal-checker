@@ -12,19 +12,21 @@ export const PLAN_PRICES = { starter: "$39.99", pro: "$59.95" } as const;
 /** Where the terms say to reach us (legal/terms-of-service.md, section 3). */
 export const SUPPORT = "message us on Reddit: u/tonioreign";
 
-const SUBSCRIBE = `Starter is ${PLAN_PRICES.starter} a month for 1 computer and 1 person, Pro ${PLAN_PRICES.pro} a month for 2 of each.`;
-
-/** A button of the card's: what it asks for (UpgradeService), and for a purchase, the plan. */
+/**
+ * A button of the card's: what it asks for (UpgradeService), and for a purchase, the plan and
+ * what it covers (the button's tooltip and, with its label, its accessible name).
+ */
 export interface PlanAction {
   kind: UpgradeAction;
   label: string;
   plan?: "starter" | "pro";
+  detail?: string;
 }
 
-/** Subscribe to either plan (the text says what each costs): Starter beside, Pro the main one. */
+/** Subscribe to either plan, each button saying what it costs and covers: Starter first, Pro the main one. */
 const SUBSCRIBE_ACTIONS: readonly PlanAction[] = [
-  { kind: "subscribe", label: "Get Starter", plan: "starter" },
-  { kind: "subscribe", label: "Get Pro", plan: "pro" },
+  { kind: "subscribe", label: `Starter · ${PLAN_PRICES.starter}/mo · 1 computer`, plan: "starter", detail: `${PLAN_PRICES.starter} a month for 1 computer and 1 person` },
+  { kind: "subscribe", label: `Pro · ${PLAN_PRICES.pro}/mo · 2 computers`, plan: "pro", detail: `${PLAN_PRICES.pro} a month for 2 computers and 2 people` },
 ];
 
 /**
@@ -77,7 +79,7 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
         tone: "info",
         pill: "Trial",
         title: `${name ?? "Free"} trial`,
-        text: `All of ${name ?? "OneProfile"}, free${ends ? ` until ${ends}` : " for now"}. Subscribe to keep using it after that: ${SUBSCRIBE}`,
+        text: `All of ${name ?? "OneProfile"}, free${ends ? ` until ${ends}` : " for now"}. Subscribe to keep using it after that.`,
         until: view.trialEndsAt,
         actions: SUBSCRIBE_ACTIONS,
       };
@@ -121,19 +123,19 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
       const expired = { ...base, tone: "warn", pill: "Expired", actions: SUBSCRIBE_ACTIONS } as const;
       if (view.reason === "trial_ended") {
         const ended = at(view.trialEnd);
-        return { ...expired, kind: "trial-ended", title: "Your free trial has ended", text: `It ended${ended ? ` on ${ended}` : ""}. Subscribe to keep using OneProfile: ${SUBSCRIBE}` };
+        return { ...expired, kind: "trial-ended", title: "Your free trial has ended", text: `It ended${ended ? ` on ${ended}` : ""}. Subscribe to keep using OneProfile.` };
       }
       if (view.reason === "subscription_ended") return ended(base, name, day(view.periodEnd));
       if (view.reason === "trial_used_on_this_computer") {
-        return { ...expired, kind: "trial-used", title: "No free trial on this computer", text: `This computer already had OneProfile's free trial, on another account, and each computer gets one. Subscribe to use OneProfile: ${SUBSCRIBE}` };
+        return { ...expired, kind: "trial-used", title: "No free trial on this computer", text: "This computer already had OneProfile's free trial, on another account, and each computer gets one. Subscribe to use OneProfile." };
       }
       if (view.reason === "computer_unidentified") {
-        return { ...expired, kind: "unidentified", title: "Your free trial couldn't start", text: `OneProfile couldn't identify this computer, which the free trial needs. Restart OneProfile to try again, or subscribe: ${SUBSCRIBE}` };
+        return { ...expired, kind: "unidentified", title: "Your free trial couldn't start", text: "OneProfile couldn't identify this computer, which the free trial needs. Restart OneProfile to try again, or subscribe." };
       }
       if (view.reason === "tester_ended") {
-        return { ...expired, kind: "tester-ended", title: "Your tester access has ended", text: `Thanks for testing OneProfile. To keep using it, subscribe: ${SUBSCRIBE}` };
+        return { ...expired, kind: "tester-ended", title: "Your tester access has ended", text: "Thanks for testing OneProfile. To keep using it, subscribe." };
       }
-      return { ...expired, kind: "no-plan", title: "No plan yet", text: `Subscribe to use OneProfile: ${SUBSCRIBE}` };
+      return { ...expired, kind: "no-plan", title: "No plan yet", text: "Subscribe to use OneProfile." };
     }
     case "DISABLED":
       return { ...base, kind: "disabled", tone: "danger", pill: "Turned off", title: "This account is turned off", text: `OneProfile can't be used with it. If you think that's a mistake, ${SUPPORT}.` };
@@ -157,7 +159,7 @@ export function lastDay(endsAt: string, now: number = Date.now(), format: DateFo
 
 /** A subscription whose time is over: cancelled, or ended. */
 function ended(base: Pick<PlanStatus, "until" | "line">, name: string | null, ends: string | null): PlanStatus {
-  return { ...base, kind: "subscription-ended", tone: "warn", pill: "Expired", title: "Your subscription has ended", text: `${name ?? "Your plan"} ended${ends ? ` on ${ends}` : ""}. Subscribe again to keep using OneProfile: ${SUBSCRIBE}`, actions: SUBSCRIBE_ACTIONS };
+  return { ...base, kind: "subscription-ended", tone: "warn", pill: "Expired", title: "Your subscription has ended", text: `${name ?? "Your plan"} ended${ends ? ` on ${ends}` : ""}. Subscribe again to keep using OneProfile.`, actions: SUBSCRIBE_ACTIONS };
 }
 
 /** The time left until `until`: "1 day 4 h left", "23 h 12 min left", "12 min 05 s left", "40 s left", or "Ending now" once it is up (until the backend says what it is then). */

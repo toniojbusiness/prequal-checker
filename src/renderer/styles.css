@@ -930,6 +930,11 @@ fieldset.field legend {
   margin-top: 2px;
 }
 
+.status .account-actions.plans {
+  flex-direction: column;
+  align-items: stretch;
+}
+
 /* In place of a button that can't do anything yet: "Subscriptions open soon". */
 .status-soon {
   padding: 2px 8px;
@@ -1342,6 +1347,18 @@ fieldset.field legend {
 
 
 /* Health check */
+
+/* Its confirmation: the question, then what the check does, a line each. */
+.confirm-title {
+  font-weight: 600;
+}
+
+.confirm-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+  padding-left: 18px;
+}
 
 .health-state {
   flex: none;

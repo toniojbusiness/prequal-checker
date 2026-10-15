@@ -3,7 +3,8 @@
 The app was reviewed as a user sees it, every screen and state shot in Light and Dark by
 `electron . --use-mock-keychain --snapshot <dir>` (and `--fixture-sites 1500` for the list at
 scale), the internal build against dev. The before and after sets are kept outside the repo, in
-firstmate's `data/pq-ui-polish/before` and `after`; the shot names below are the snapshot's.
+firstmate's `data/pq-ui-polish/before` and `after` (decisions 12 and 13: `data/pq-ui-pass2`); the shot
+names below are the snapshot's.
 
 Every open question was decided here; nothing in the backend, the API, billing, sessions, devices
 or the site recipes changed, and no feature went.
@@ -21,11 +22,10 @@ or the site recipes changed, and no feature went.
 | 9 | "YOLO" may puzzle a new user. | Kept: it is the product's name for running a section's sites one after another, its tooltip says so, and its confirmation says exactly what each run does. | `8-*-yolo-confirm` |
 | 10 | A YOLO run of no sites showed an "All 0 sites" fold. | Hidden. | `8-*-yolo-badges` |
 | 11 | One session at a time (#26) adds a screen over the window when another computer has the account. | It uses the same tokens: the dialog's radius, its type and its buttons. | `8-*-session-*` |
+| 12 | The trial's panel (and each panel with no plan) ended in a four-line sentence listing both plans' prices, above two bare "Get Starter" and "Get Pro" buttons. | The sentence goes; each plan's button says its price and how many computers it covers ("Starter · $39.99/mo · 1 computer", "Pro · $59.95/mo · 2 computers"), a full-width row each so they never wrap, Pro the primary one. The full terms ("$39.99 a month for 1 computer and 1 person") are the button's tooltip and accessible name. The words stay `src/shared/plan.ts`'s. | `8-*-account-status-trial`, `-trial-ended`, `-trial-used`, `-unidentified`, `-subscription-ended`, `8-*-account-tester-ended` |
+| 13 | The health check's confirmation was one paragraph of nine lines. | The question in bold, then a short list: how each site loads and where it stops, how many run at once and how long it takes, Shopify's limit. The promise that nothing is submitted stays bold under it. | `8-*-health-confirm` |
 
 ## Follow-ups, not built here
 
 - More Admin panels (accounts, plans, the site catalog, health across customers): each is one more
   entry in `initAdmin`'s list and a section in `#admin`.
-- The trial's panel reads long; each plan's price on its button could replace the sentence that
-  lists them (the words are `src/shared/plan.ts`'s, which tests pin).
-- The health check's confirmation is a paragraph; a short list would scan faster.
