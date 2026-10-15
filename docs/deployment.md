@@ -238,11 +238,19 @@ under `prequal-checker/<env>/stripe-secret-key` (the stack's `StripeSecretKeyNam
 only the billing functions and the webhook read, as they run; the webhook endpoint's signing
 secret lives in the stack's `PaymentWebhookSecret`, which the webhook alone reads.
 
+The plans in Stripe: **OneProfile Pro**, product `oneprofile-pro`, $59.95 a month (price lookup key
+`oneprofile-pro-monthly`, paid ahead), and **OneProfile Run**, product `oneprofile-run`, $9.99 a run
+(`oneprofile-run-per-run`: metered on the Billing Meter `oneprofile_run`, which sums each run's
+event of 1 by the customer's id, and invoiced at the month's end). `POST /runs` sends the meter
+its events. Starter's product (`oneprofile-starter`) and its price are archived by the setup, never
+deleted, as their subscriptions and invoices refer to them.
+
 **Setting an environment up** (dev is set up), with the operator's own credentials, from `backend/`:
 
 1. Put the account's secret key in Secrets Manager, without it passing through the shell's history.
    A restricted key (`rk_`) with write access to Customers, Checkout Sessions, Customer portal,
-   Prices, Products, Subscriptions and Webhook Endpoints does as well as the secret key (`sk_`):
+   Prices, Products, Subscriptions, Webhook Endpoints, Billing Meters and Meter Events does as well
+   as the secret key (`sk_`):
 
    ```sh
    umask 077; read -rs KEY; printf %s "$KEY" > ~/stripe-key.txt; unset KEY
@@ -252,11 +260,15 @@ secret lives in the stack's `PaymentWebhookSecret`, which the webhook alone read
    ```
 
 2. Deploy the environment (section 5), so its routes and outputs exist.
-3. Run the setup, a dry run first. It makes the products and monthly prices (by lookup key), the
-   customer portal's two settings, and the webhook endpoint for the environment's API, whose
-   signing secret it puts in the stack's `PaymentWebhookSecret`. Run again, it changes only what
-   differs; it is how a price change is made too (a new price takes the lookup key, the old is
-   archived; email customers 30 days before, as the terms say).
+3. Run the setup, a dry run first. It makes Run's meter, the products and prices (by lookup key),
+   archives Starter's, makes the customer portal's settings (`manage`: the card, the invoices,
+   cancelling at the period's end; no move between the plans, which the portal can't make to or
+   from a price billed by use, so the app's Switch opens a checkout) and turns off the two of the
+   plans before, and makes the webhook endpoint for the environment's API, whose signing secret it
+   puts in the stack's `PaymentWebhookSecret`. Run again, it changes only what differs; it is how a
+   price change is made too (a new price takes the lookup key, the old is archived; email customers
+   30 days before, as the terms say). A meter's settings can't change: one counting otherwise
+   stops the setup, to be turned off in the Dashboard first.
 
    ```sh
    export AWS_PROFILE=prequal-main
@@ -298,7 +310,11 @@ and CVC) and Stripe's test clocks for renewals: subscribe from the app's account
 `GET /me` turns `ACTIVE` once the webhook told the backend; the webhook's log
 (`/aws/lambda/prequal-checker-<env>-stripeWebhook`) has a line an event, and refuses a request
 without Stripe's signature with `400 signature_invalid`. Stripe's Dashboard (**Developers >
-Webhooks**) shows each delivery and its answer, and can send one again.
+Webhooks**) shows each delivery and its answer, and can send one again. On Run, start a YOLO run:
+the Account card's line says "1 run this month · $9.99 so far" (and YOLO in another section that
+day leaves it there: one pass), `POST /runs`' log
+(`/aws/lambda/prequal-checker-<env>-runsStart`) says `run billed`, and **Billing > Meters >
+OneProfile runs** shows the event; the customer's upcoming invoice lists the month's runs at $9.99.
 
 ## 10. Email: forgotten passwords only
 
@@ -505,8 +521,8 @@ npm run admin -- --env prod disable sam@example.com --reason "chargeback 2026-10
 npm run admin -- --env prod enable sam@example.com --yes
 npm run admin -- --env prod grant sam@example.com --max-devices 3 --reason "a second laptop" --yes
 npm run admin -- --env prod grant sam@example.com --clear --yes
-npm run admin -- --env prod plan starter                          # what Starter allows
-npm run admin -- --env prod plan starter --max-devices 2 --yes    # for every Starter account, at once
+npm run admin -- --env prod plan run                              # what Run allows
+npm run admin -- --env prod plan run --max-devices 2 --yes        # for every Run account, at once
 npm run admin -- --env dev owner owner@example.com --invite       # the owner's account, made if there is none
 npm run admin -- --env dev temporary-password tess@example.com    # a new temporary password, for an account never signed in
 npm run admin -- --env dev audit                                  # who changed whose role, newest first
@@ -519,8 +535,8 @@ npm run admin -- --env dev audit                                  # who changed 
 | `enable <user>` | Turns it back on |
 | `grant <user> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N] [--trial-hours N] --reason "<why>"` | Overrides those of the plan's limits for this account (its `ENTITLEMENTS` item) |
 | `grant <user> --clear` | Removes the account's overrides |
-| `plan <starter\|pro> [the same limits]` | Shows what a plan allows, or changes it for every account on it (its `PLAN#` item) |
-| `subscription <user> --status <ACTIVE\|PAST_DUE\|CANCELLED\|EXPIRED> --plan <starter\|pro> [--period-end <time>] [--past-due-since <time>] [--cancel-at-period-end]` | For tests, in dev and staging only: sets the account's subscription (`provider: admin`). A past due one is past due from now unless told; a cancelled one needs `--period-end` |
+| `plan <pro\|run> [the same limits]` | Shows what a plan allows, or changes it for every account on it (its `PLAN#` item) |
+| `subscription <user> --status <ACTIVE\|PAST_DUE\|CANCELLED\|EXPIRED> --plan <pro\|run> [--period-end <time>] [--past-due-since <time>] [--cancel-at-period-end]` | For tests, in dev and staging only: sets the account's subscription (`provider: admin`). A past due one is past due from now unless told; a cancelled one needs `--period-end` |
 | `subscription <user> --delete` | For tests: removes it |
 | `owner <user> [--invite]` | Makes the account the owner's (the user pool's `owners` group): unrestricted, never billed, and the one that may invite testers in the app (aws-architecture.md, "The owner and testers, as built"). With `--invite`, an email that has no account gets one, its email verified, with a temporary password the command prints once (nothing is emailed or kept: copy it, and sign in with it in the app, which asks for a new one within 3 days); without it, a mistyped address is refused rather than made an owner. Its sign-ins have the role at their next token, within the hour |
 | `owner <user> --remove` | Takes the owner's role back, within the hour |
@@ -729,8 +745,8 @@ email OneProfile sends is a forgotten password's code, from Cognito's own sender
 
    Commit `config/backend.json` (a pull request of its own), so apps built for staging reach it.
 5. **Its Stripe sandbox**: a sandbox of its own (Dashboard, **Sandboxes > Create**), its test
-   secret key in `prequal-checker/staging/stripe-secret-key`, then its products, prices, portal and
-   webhook (section 9):
+   secret key in `prequal-checker/staging/stripe-secret-key`, then Run's meter, both plans'
+   products and prices (Pro monthly, Run per run), the portal and the webhook (section 9):
 
    ```sh
    umask 077; read -rs KEY; printf %s "$KEY" > ~/stripe-key.txt; unset KEY
@@ -760,7 +776,8 @@ email OneProfile sends is a forgotten password's code, from Cognito's own sender
 
 11. **Stripe, test mode first**: prod's own Stripe account, its test key in
     `prequal-checker/prod/stripe-secret-key` (`create-secret`, as in step 5), and
-    `cd backend && npm run stripe -- --env prod setup --dry-run && npm run stripe -- --env prod setup --yes`.
+    `cd backend && npm run stripe -- --env prod setup --dry-run && npm run stripe -- --env prod setup --yes`
+    (Run's meter, Pro's and Run's products and prices, the portal, the webhook).
 12. **The pages and the catalog**: **Actions > Deploy prod > Run workflow**, branch `master`, type
     `prod`. From then on every prod release is this one step.
 13. **The app**: **Actions > Release the app > Run workflow**, branch `master`, environment
@@ -770,11 +787,12 @@ email OneProfile sends is a forgotten password's code, from Cognito's own sender
 14. **The prod owner's account**: `cd backend && npm run admin -- --env prod owner <owner email> --invite --yes`.
     It prints a temporary password once (nothing is emailed); the first sign-in sets your own.
 15. **Check it end to end in test mode** (section 9, "Checking it"), with a test account: a
-    checkout with 4242 4242 4242 4242 turns `GET /me` `ACTIVE`. Delete the account after
+    checkout of each plan with 4242 4242 4242 4242 turns `GET /me` `ACTIVE`, and on Run a YOLO
+    run counts once on the card and in **Billing > Meters**. Delete the account after
     (`aws cognito-idp admin-delete-user`, and its Stripe test customer).
 16. **Go live with Stripe**: in prod's Stripe account, activate payments (business details, bank
-    account), then put its live secret key in prod's secret and make live mode's products, prices,
-    portal and webhook, whose signing secret the script puts in the stack's `PaymentWebhookSecret`:
+    account), then put its live secret key in prod's secret and make live mode's meter, products,
+    prices, portal and webhook, whose signing secret the script puts in the stack's `PaymentWebhookSecret`:
 
     ```sh
     umask 077; read -rs KEY; printf %s "$KEY" > ~/stripe-key.txt; unset KEY
@@ -1120,6 +1138,44 @@ every item and record they made and their mailboxes:
   **Copy** (the clipboard then held it) and **Done**, which closed it; inviting again one never
   signed in said their first password stands. The admin script's `temporary-password` gave that
   tester a new one, its first sign-in took it, and asked again once signed in, it refused.
+
+**dev, OneProfile Pro and Run**, on 2026-10-15 (UTC), from the branch rebased onto master, with
+`npm run diff -- -c env=dev` read first (its first read, before #34 merged, would have removed that
+branch's pre sign-up trigger, so it waited for the merge): `POST /runs`, its function, role, log
+group, route and integration new; the functions' code updated in place and the portal's role down
+to `Query`; nothing replaced or removed. `npm run stripe -- --env dev setup` then made the meter
+`oneprofile_run`, the product `oneprofile-run` (its unit "run") and the price
+`oneprofile-run-per-run` ($9.99, metered on it), archived Starter's product and price, made the
+`manage` portal settings and turned off `no-downgrade`. The other, `all-plans`, was the account's
+default, which Stripe won't turn off (`You cannot set active: false on your default
+PortalConfiguration`), so the script makes the default as `manage` is and no longer the app's; and
+turning plan moves off needs the old products cleared from the settings, as Stripe checks them
+(Starter's archived price refused). Run again, it changed nothing but the portal settings, which it
+always sends.
+
+End to end, with three test accounts (`admin-create-user`) deleted after with every item they made
+(their `USER#` and `RUNS#` partitions, trial claims, webhook events), their Stripe customers and
+test clocks, through the app's own services (`Backend`: the sign-in, the device and session,
+`SubscriptionService`, `UpgradeService`, `RunService`; Stripe's pages driven in a browser):
+
+- On a trial, a run was `not_metered`. **OneProfile Pro** and **OneProfile Run** each opened
+  Checkout (Run's with nothing due now) and, paid with 4242, turned `GET /me` `ACTIVE`, Run's with
+  `usage` 0 runs at 999 cents.
+- On Run, on a test clock: a YOLO start of one profile billed (`new_run`, 1 run); the same run id
+  again answered the same and Stripe counted it once; another YOLO start of that profile and a
+  site run alone, in the pass's day, were `retry`; a second profile's YOLO start billed (2 runs).
+  Stripe's upcoming invoice said "2 run × OneProfile Run", $19.98; the clock moved past the month's
+  end invoiced and paid $19.98, and `GET /me` counted the new period from 0.
+- Pro to Run: **Switch to Run** opened a Checkout for Run, paid; the webhook wrote Run and ended Pro
+  (`replaced subscription ended`), Pro's unused month on a closing invoice of -$59.95 (a draft that
+  Stripe finalizes within the hour, to the customer's balance). Run to Pro, the same: Pro written,
+  Run ended with its 1 run so far invoiced, $9.99. A switch's old subscription's own ending logged
+  an error that it wasn't ("subscription status unknown" for `canceled`): fixed, and deployed again.
+- Run's portal shows "Price varies with usage" and offers no plan move; **Cancel subscription**
+  there gave `CANCELLED`, on until the period's end, and a run then still billed. On a test clock,
+  Pro's renewal with a failing card gave `PAST_DUE` with 3 days' grace. A clock past a cancelled
+  Run's end leaves its access to the real clock (the item's end is the clock's time, ahead), so
+  that a Run account then starts none (`403 account_expired`) is held by the tests.
 
 Each alarm topic's email subscription, dev's and staging's, still waits on its confirmation
 (step 2).

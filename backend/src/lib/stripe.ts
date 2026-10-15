@@ -1,5 +1,5 @@
 import Stripe from "stripe";
-import { type PaymentProvider, planOfLookupKey, type PortalSettings, PRICE_LOOKUP_KEYS, type ProviderSubscription, providerTime, SignatureInvalid, type WebhookEvent } from "./payments.ts";
+import { LIVE_STATUSES, type PaymentProvider, planOfLookupKey, PRICE_LOOKUP_KEYS, type ProviderSubscription, providerTime, RUN_METER_EVENT, SignatureInvalid, type WebhookEvent } from "./payments.ts";
 import { isPlan } from "./plans.ts";
 import { cachedSecret } from "./secrets.ts";
 
@@ -17,14 +17,12 @@ export const STRIPE_API_VERSION = Stripe.API_VERSION;
 /** How long Stripe-Signature's time may be from now: Stripe's own default, against a replay of a captured request. */
 export const SIGNATURE_TOLERANCE_SECONDS = 300;
 
-/** The metadata key the portal's two settings (PortalSettings) are found by: the setup script makes them. */
+/** The metadata key the customer portal's settings are found by, and their value: the setup script makes them. */
 export const PORTAL_METADATA_KEY = "oneprofile_portal";
+export const PORTAL_SETTINGS = "manage";
 
 /** Tags this integration's Checkout sessions in Stripe's Dashboard. */
 const INTEGRATION_IDENTIFIER = "oneprofile_app_subscribe_kqzvmtrw";
-
-/** The statuses of a subscription that bills, or gives access, or can be paid to give it again. */
-const LIVE = new Set(["active", "trialing", "past_due", "unpaid"]);
 
 /** A Stripe client for `key`: a few retries for a call that failed on something passing, and a time limit inside the function's own. */
 export function stripeClient(key: string): Stripe {
@@ -47,6 +45,7 @@ export function providerSubscriptionOf(subscription: Stripe.Subscription): Provi
     endedAt: providerTime(subscription.ended_at),
     userId: subscription.metadata?.userId || null,
     itemId: item?.id ?? null,
+    replaces: subscription.metadata?.replaces || null,
   };
 }
 
@@ -91,30 +90,23 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
     return made.client;
   };
   // The portal's settings, by their metadata, found once a container.
-  let portals: Promise<Map<string, string>> | undefined;
-  const portalSettings = async (settings: PortalSettings) => {
-    portals ??= (async () => {
-      const found = new Map<string, string>();
+  let portal: Promise<string> | undefined;
+  const portalSettings = () => {
+    portal ??= (async () => {
       for await (const configuration of (await stripe()).billingPortal.configurations.list({ active: true, limit: 100 })) {
-        const name = configuration.metadata?.[PORTAL_METADATA_KEY];
-        if (name && !found.has(name)) found.set(name, configuration.id);
+        if (configuration.metadata?.[PORTAL_METADATA_KEY] === PORTAL_SETTINGS) return configuration.id;
       }
-      return found;
+      throw new Error(`Stripe has no customer portal settings "${PORTAL_SETTINGS}": run backend/scripts/stripe.ts setup (docs/deployment.md)`);
     })().catch((err: unknown) => {
-      portals = undefined;
+      portal = undefined;
       throw err;
     });
-    const id = (await portals).get(settings);
-    if (!id) {
-      portals = undefined;
-      throw new Error(`Stripe has no customer portal settings "${settings}": run backend/scripts/stripe.ts setup (docs/deployment.md)`);
-    }
-    return id;
+    return portal;
   };
   const priceOf = async (plan: keyof typeof PRICE_LOOKUP_KEYS) => {
     const { data } = await (await stripe()).prices.list({ lookup_keys: [PRICE_LOOKUP_KEYS[plan]], active: true, limit: 1 });
     if (!data[0]) throw new Error(`Stripe has no active price with the lookup key ${PRICE_LOOKUP_KEYS[plan]}: run backend/scripts/stripe.ts setup (docs/deployment.md)`);
-    return data[0].id;
+    return data[0];
   };
 
   return {
@@ -128,11 +120,12 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
     },
     async liveSubscriptions(customerId) {
       const { data } = await (await stripe()).subscriptions.list({ customer: customerId, status: "all", limit: 20 });
-      return data.filter((subscription) => LIVE.has(subscription.status)).map(providerSubscriptionOf);
+      return data.filter((subscription) => LIVE_STATUSES.has(subscription.status)).map(providerSubscriptionOf);
     },
-    async createCheckout({ userId, customerId, plan, successUrl, cancelUrl }) {
+    async createCheckout({ userId, customerId, plan, replaces, successUrl, cancelUrl }) {
       const client = await stripe();
       const price = await priceOf(plan);
+      const metadata = { userId, plan, ...(replaces ? { replaces } : {}) };
       // Only one checkout of the customer's can be paid: any still open (another click, a tab left open) closes.
       for (const open of (await client.checkout.sessions.list({ customer: customerId, status: "open", limit: 20 })).data) {
         try {
@@ -146,9 +139,10 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
         mode: "subscription",
         customer: customerId,
         client_reference_id: userId,
-        line_items: [{ price, quantity: 1 }],
-        subscription_data: { metadata: { userId, plan } },
-        metadata: { userId, plan },
+        // A price billed by use takes no quantity: its runs are counted as they start.
+        line_items: [price.recurring?.usage_type === "metered" ? { price: price.id } : { price: price.id, quantity: 1 }],
+        subscription_data: { metadata },
+        metadata,
         success_url: successUrl,
         cancel_url: cancelUrl,
         // Stripe the payment processor, as the terms say, not the merchant of record (Managed
@@ -159,21 +153,29 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
       if (!session.url) throw new Error("Stripe made a Checkout session with no URL");
       return { url: session.url };
     },
-    async createPortal({ customerId, returnUrl, settings, switchTo }) {
+    async createPortal({ customerId, returnUrl }) {
       const client = await stripe();
-      const configuration = await portalSettings(settings);
-      const flow =
-        switchTo && switchTo.subscription.itemId
-          ? {
-              flow_data: {
-                type: "subscription_update_confirm" as const,
-                subscription_update_confirm: { subscription: switchTo.subscription.id, items: [{ id: switchTo.subscription.itemId, price: await priceOf(switchTo.plan), quantity: 1 }] },
-                after_completion: { type: "redirect" as const, redirect: { return_url: returnUrl } },
-              },
-            }
-          : {};
-      const session = await client.billingPortal.sessions.create({ customer: customerId, return_url: returnUrl, configuration, ...flow });
+      const session = await client.billingPortal.sessions.create({ customer: customerId, return_url: returnUrl, configuration: await portalSettings() });
       return { url: session.url };
+    },
+    async endSubscription(id) {
+      const client = await stripe();
+      try {
+        // The unused time of a month paid for back as credit, which the next invoice takes; the runs so far invoiced now.
+        await client.subscriptions.cancel(id, { prorate: true, invoice_now: true });
+      } catch (err) {
+        // Ended already (by another delivery of the same event, or the customer): nothing to do.
+        if (!(err instanceof Stripe.errors.StripeInvalidRequestError)) throw err;
+        const now = await client.subscriptions.retrieve(id).catch(() => null);
+        if (now && now.status !== "canceled" && now.status !== "incomplete_expired") throw err;
+      }
+    },
+    async recordRun({ customerId, identifier, at }) {
+      // The identifier makes it one event however often it is sent; the idempotency key makes a retry within a day answer as the first did.
+      await (await stripe()).billing.meterEvents.create(
+        { event_name: RUN_METER_EVENT, payload: { stripe_customer_id: customerId, value: "1" }, identifier, timestamp: Math.floor(Date.parse(at) / 1000) },
+        { idempotencyKey: identifier },
+      );
     },
     async verifyWebhook(body, signature) {
       if (!options.webhookSecret) throw new Error("This function isn't given the webhook's signing secret");

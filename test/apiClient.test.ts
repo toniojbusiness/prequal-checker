@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
@@ -12,11 +12,15 @@ import { ApiClient, ApiError } from "../src/main/api/apiClient";
 import { AuthService } from "../src/main/api/authService";
 import { Backend } from "../src/main/api/backend";
 import type { BackendConfig } from "../src/main/api/config";
+import { RunService } from "../src/main/api/runService";
 import { SubscriptionService, UNKNOWN_PLAN } from "../src/main/api/subscriptionService";
 import { UpgradeService } from "../src/main/api/upgradeService";
 import type { PlanView } from "../src/shared/types";
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: string) => void;
+
+/** A run's id, as the app makes them. */
+const RUN = "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b";
 
 /** What the server answers, request by request (the last one again once they run out), and what it was sent. */
 let answers: Handler[] = [];
@@ -273,29 +277,41 @@ test("signed in, the subscription is GET /me's account: its state, plan, access 
   const trial = { plan: "pro", startedAt: "2026-10-14T00:00:00Z", endsAt: "2026-10-15T00:00:00Z", remainingSeconds: 82_800 };
   answers = [json(200, { userId: "u", account: { state: "TRIAL", plan: "pro", access: { allowed: true, reason: "trial" }, trial, subscription: null }, entitlements: { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 } })];
   // The trial's end on this computer's clock: the answer's time and the seconds left, whatever the backend's clock says it is.
-  assert.deepEqual(await subscription.current(), { state: "TRIAL", plan: "pro", role: null, testerEndsAt: null, allowed: true, reason: "trial", trialEndsAt: 1_791_892_800_000 + 82_800_000, trialEnd: "2026-10-15T00:00:00Z", periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null });
+  assert.deepEqual(await subscription.current(), { state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialEndsAt: 1_791_892_800_000 + 82_800_000, trialEnd: "2026-10-15T00:00:00Z", periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null });
   assert.equal(seen[0]?.url, "/me");
   assert.equal(seen[0]?.headers.authorization, "Bearer token");
-  const cancelled = { status: "CANCELLED", plan: "starter", currentPeriodEnd: "2026-11-13T00:00:00Z", cancelAtPeriodEnd: true, graceEndsAt: null };
-  answers = [json(200, { userId: "u", account: { state: "CANCELLED", plan: "starter", access: { allowed: true, reason: "cancelled_until_period_end" }, trial: null, subscription: cancelled } })];
-  assert.deepEqual(await subscription.current(), { state: "CANCELLED", plan: "starter", role: null, testerEndsAt: null, allowed: true, reason: "cancelled_until_period_end", trialEndsAt: null, trialEnd: null, periodEnd: "2026-11-13T00:00:00Z", cancelAtPeriodEnd: true, graceEndsAt: null });
+  const cancelled = { status: "CANCELLED", plan: "run", currentPeriodEnd: "2026-11-13T00:00:00Z", cancelAtPeriodEnd: true, graceEndsAt: null };
+  answers = [json(200, { userId: "u", account: { state: "CANCELLED", plan: "run", access: { allowed: true, reason: "cancelled_until_period_end" }, trial: null, subscription: cancelled, usage: { runs: 3, centsPerRun: 999 } } })];
+  assert.deepEqual(await subscription.current(), { state: "CANCELLED", plan: "run", usage: { runs: 3, centsPerRun: 999 }, role: null, testerEndsAt: null, allowed: true, reason: "cancelled_until_period_end", trialEndsAt: null, trialEnd: null, periodEnd: "2026-11-13T00:00:00Z", cancelAtPeriodEnd: true, graceEndsAt: null });
   const pastDue = { status: "PAST_DUE", plan: "pro", currentPeriodEnd: "2026-10-14T00:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: "2026-10-16T09:00:00Z" };
   answers = [json(200, { userId: "u", account: { state: "PAST_DUE", plan: "pro", access: { allowed: true, reason: "past_due_grace" }, trial: null, subscription: pastDue } })];
-  assert.deepEqual(await subscription.current(), { state: "PAST_DUE", plan: "pro", role: null, testerEndsAt: null, allowed: true, reason: "past_due_grace", trialEndsAt: null, trialEnd: null, periodEnd: "2026-10-14T00:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: "2026-10-16T09:00:00Z" });
-  answers = [json(200, { userId: "u", account: { state: "EXPIRED", plan: "enterprise", access: { allowed: "yes", reason: 7 }, trial: { remainingSeconds: -5, endsAt: "yesterday" }, subscription: { cancelAtPeriodEnd: "yes", graceEndsAt: 5 } } })];
-  assert.deepEqual(await subscription.current(), { state: "EXPIRED", plan: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null }, "nothing it doesn't understand");
+  assert.deepEqual(await subscription.current(), { state: "PAST_DUE", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "past_due_grace", trialEndsAt: null, trialEnd: null, periodEnd: "2026-10-14T00:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: "2026-10-16T09:00:00Z" });
+  answers = [json(200, { userId: "u", account: { state: "EXPIRED", plan: "starter", access: { allowed: "yes", reason: 7 }, trial: { remainingSeconds: -5, endsAt: "yesterday" }, subscription: { cancelAtPeriodEnd: "yes", graceEndsAt: 5 }, usage: { runs: -1, centsPerRun: "999" } } })];
+  assert.deepEqual(await subscription.current(), { state: "EXPIRED", plan: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null }, "nothing it doesn't understand");
   // The owner's account and a tester's, as GET /me says them.
   answers = [json(200, { userId: "u", account: { state: "OWNER", plan: null, access: { allowed: true, reason: "owner" }, trial: null, subscription: null, role: "owner", tester: null }, entitlements: { maxDevices: null, maxProfiles: null, swapsPer30Days: null, trialHours: null } })];
-  assert.deepEqual(await subscription.current(), { state: "OWNER", plan: null, role: "owner", testerEndsAt: null, allowed: true, reason: "owner", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null });
+  assert.deepEqual(await subscription.current(), { state: "OWNER", plan: null, usage: null, role: "owner", testerEndsAt: null, allowed: true, reason: "owner", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null });
   const grant = { state: "ACTIVE", grantedAt: "2026-10-14T00:00:00Z", endsAt: "2026-12-01T05:00:00Z", cancelledAt: null };
   answers = [json(200, { userId: "u", account: { state: "TESTER", plan: "pro", access: { allowed: true, reason: "tester" }, trial: null, subscription: null, role: "tester", tester: grant } })];
-  assert.deepEqual(await subscription.current(), { state: "TESTER", plan: "pro", role: "tester", testerEndsAt: "2026-12-01T05:00:00Z", allowed: true, reason: "tester", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null });
+  assert.deepEqual(await subscription.current(), { state: "TESTER", plan: "pro", usage: null, role: "tester", testerEndsAt: "2026-12-01T05:00:00Z", allowed: true, reason: "tester", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null });
   answers = [json(200, { userId: "u", account: { state: "EXPIRED", plan: null, access: { allowed: false, reason: "tester_ended" }, role: "admin", tester: { ...grant, state: "ENDED", endsAt: "soon" } } })];
-  assert.deepEqual(await subscription.current(), { state: "EXPIRED", plan: null, role: null, testerEndsAt: null, allowed: false, reason: "tester_ended", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null }, "a role it doesn't know is none");
+  assert.deepEqual(await subscription.current(), { state: "EXPIRED", plan: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: "tester_ended", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null }, "a role it doesn't know is none");
   answers = [json(200, { userId: "u" })];
   assert.deepEqual(await subscription.current(), UNKNOWN_PLAN);
   answers = [json(200, { userId: "u", account: { state: "PAID" } })];
   assert.deepEqual(await subscription.current(), UNKNOWN_PLAN);
+});
+
+test("what GET /me said last is kept, without asking again, until signed out: whether a run waits on the backend (runService.ts)", async () => {
+  let on = true;
+  const subscription = new SubscriptionService(client({ token: async () => "token" }), { signedIn: () => on });
+  assert.equal(subscription.last(), UNKNOWN_PLAN);
+  answers = [json(200, { userId: "u", account: { state: "ACTIVE", plan: "run", access: { allowed: true, reason: "subscription_active" }, trial: null, subscription: null } })];
+  await subscription.current();
+  assert.equal(subscription.last().plan, "run");
+  assert.equal(seen.length, 1, "not asked again");
+  on = false;
+  assert.equal(subscription.last(), UNKNOWN_PLAN, "signed out, nothing is known");
 });
 
 test("a refresh asks GET /me once however often it is asked meanwhile, tells its listeners, and offline tells nothing", async () => {
@@ -315,7 +331,7 @@ test("in a build with no backend, the billing buttons say subscriptions open soo
   const subscription = new SubscriptionService(null, new SignedIn());
   const upgrade = new UpgradeService({ api: null, signedIn: () => true, openUrl: async () => assert.fail("nothing opens"), subscription });
   assert.deepEqual(upgrade.view(), { open: false, message: "Subscriptions open soon" });
-  for (const action of ["subscribe", "upgrade", "resubscribe", "fix-payment", "manage"] as const) assert.deepEqual(await upgrade.start(action), { open: false, message: "Subscriptions open soon" });
+  for (const action of ["subscribe", "switch", "resubscribe", "fix-payment", "manage"] as const) assert.deepEqual(await upgrade.start(action), { open: false, message: "Subscriptions open soon" });
   assert.equal(seen.length, 0, "nothing is asked of the backend");
 });
 
@@ -344,13 +360,13 @@ test("Subscribe opens Stripe Checkout for the plan in the browser, then asks GET
   answers = [byPath({ "/billing/checkout": json(200, { url: "https://checkout.stripe.com/c/pay/cs_test_1", opens: "checkout" }), "/me": (req, res, body) => json(200, me)(req, res, body) })];
   const { upgrade, opened, told } = upgradeService([0, 0, 0, 0, 0, 0]);
   assert.deepEqual(upgrade.view(), { open: true, message: null });
-  const said = await upgrade.start("subscribe", "starter");
+  const said = await upgrade.start("subscribe", "run");
   assert.deepEqual(said, { open: true, message: "Stripe Checkout opened in your browser. Your plan shows here once your payment goes through." });
   assert.deepEqual(opened, ["https://checkout.stripe.com/c/pay/cs_test_1"]);
   const asked = seen.find((request) => request.url === "/billing/checkout");
-  assert.deepEqual([asked?.method, JSON.parse(asked?.body ?? "{}"), asked?.headers.authorization], ["POST", { plan: "starter" }, "Bearer token"]);
+  assert.deepEqual([asked?.method, JSON.parse(asked?.body ?? "{}"), asked?.headers.authorization], ["POST", { plan: "run" }, "Bearer token"]);
   // The webhook told the backend: the next ask says so, and the watch stops.
-  me = meIn("ACTIVE", "starter");
+  me = meIn("ACTIVE", "run");
   await until(() => told.at(-1)?.state === "ACTIVE");
   const asks = seen.filter((request) => request.url === "/me").length;
   await new Promise((resolve) => setTimeout(resolve, 200));
@@ -358,10 +374,10 @@ test("Subscribe opens Stripe Checkout for the plan in the browser, then asks GET
   assert.ok(asks < 7, `${asks} asks of GET /me: the one before, then the watch's, stopped early`);
 });
 
-test("Upgrade asks for Pro; Manage, Fix payment and Resubscribe open the customer portal; an account with a subscription on is sent there by the checkout too", async () => {
+test("Switch asks for the other plan; Manage, Fix payment and Resubscribe open the customer portal; an account on the plan already is sent there by the checkout too", async () => {
   answers = [byPath({ "/billing/checkout": json(200, { url: "https://billing.stripe.com/p/session/test_1", opens: "portal" }), "/billing/portal": json(200, { url: "https://billing.stripe.com/p/session/test_2" }), "/me": json(200, meIn("ACTIVE")) })];
   const { upgrade, opened } = upgradeService([]);
-  assert.match((await upgrade.start("upgrade")).message ?? "", /^Stripe's billing page opened in your browser/);
+  assert.match((await upgrade.start("switch", "pro")).message ?? "", /^Stripe's billing page opened in your browser/);
   assert.deepEqual(JSON.parse(seen.find((request) => request.url === "/billing/checkout")?.body ?? "{}"), { plan: "pro" });
   for (const action of ["manage", "fix-payment", "resubscribe"] as const) assert.match((await upgrade.start(action)).message ?? "", /^Stripe's billing page opened/);
   assert.deepEqual(opened, ["https://billing.stripe.com/p/session/test_1", ...Array(3).fill("https://billing.stripe.com/p/session/test_2")]);
@@ -374,6 +390,8 @@ test("a billing button that couldn't open Stripe's page says why, in words, and 
     [json(403, { error: "terms_required", current: "2026-10" }), /Accept the Terms of Service/],
     [json(403, { error: "account_disabled" }), /turned off/],
     [json(403, { error: "billing_exempt" }), /isn't billed/],
+    [json(409, { error: "plan_too_small", plan: "run", maxDevices: 1, maxProfiles: null, devices: 2, profiles: 4 }), /^OneProfile Run allows 1 computer, and this account has 2\. Remove a computer from your account first, then switch\.$/],
+    [json(409, { error: "plan_too_small", plan: "pro", maxDevices: 2, maxProfiles: 2, devices: 1, profiles: 3 }), /^OneProfile Pro allows 2 people's profiles, and this account has 3, so it stays on OneProfile Run, which allows any number\.$/],
     [json(500, { error: "internal_error" }), /couldn't be opened\. Try again/],
     [json(200, { url: "http://checkout.example.com/" }), /couldn't be opened/],
     [json(200, {}), /couldn't be opened/],
@@ -400,6 +418,7 @@ test("each service calls its route of docs/api-contract.md, signed in with the i
   await backend.session.release();
   await backend.sites.refresh();
   await backend.profiles.claim("fp");
+  await backend.runs.start({ runId: RUN, profileId: "p", kind: "site", siteId: "a" });
   assert.deepEqual(
     seen.map((r) => `${r.method} ${r.url} ${r.body}`),
     [
@@ -411,6 +430,7 @@ test("each service calls its route of docs/api-contract.md, signed in with the i
       "DELETE /sessions/lease ",
       "GET /sites ",
       'POST /profiles/claim {"fingerprint":"fp"}',
+      `POST /runs {"runId":"${RUN}","kind":"site","profile":"${backend.runs.profileCode("p")}","site":"${backend.runs.siteCode("p", "a")}"}`,
     ],
   );
   for (const request of seen) {
@@ -439,4 +459,80 @@ test("without a backend, a service that needs one says so", async () => {
   const backend = backendWith({ state: "unconfigured", environment: "dev", reason: "no dev backend is deployed yet (config/backend.json)" });
   await assert.rejects(backend.device.list(), /No backend is configured/);
   await assert.rejects(backend.session.lease(), /No backend is configured/);
+});
+
+test("a run's profile and site go to the backend as codes, made with a key that never leaves this computer, kept in userData", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pq-run-key-"));
+  try {
+    const runs = new RunService(dir, null, { signedIn: () => true, plan: () => null });
+    const code = runs.siteCode("profile-1", "chase-prequal");
+    assert.match(code, /^[A-Za-z0-9_-]{22}$/);
+    assert.equal(runs.siteCode("profile-1", "chase-prequal"), code, "the same profile's same site, the same code");
+    assert.notEqual(runs.siteCode("profile-2", "chase-prequal"), code, "another profile's: another code");
+    assert.notEqual(runs.siteCode("profile-1", "amex-prequal"), code);
+    assert.ok(!code.toLowerCase().includes("chase"));
+    const profile = runs.profileCode("profile-1");
+    assert.match(profile, /^[A-Za-z0-9_-]{22}$/);
+    assert.equal(runs.profileCode("profile-1"), profile);
+    assert.ok(![code, runs.profileCode("profile-2")].includes(profile), "a profile's code is neither a site's nor another profile's");
+    // Kept: another process of the same userData (a spool runner) makes the same codes; another computer's, others.
+    assert.equal(new RunService(dir, null, { signedIn: () => true, plan: () => null }).siteCode("profile-1", "chase-prequal"), code);
+    const kept = JSON.parse(readFileSync(path.join(dir, "run-key.json"), "utf8")) as { key: string };
+    assert.match(kept.key, /^[A-Za-z0-9_-]{43}$/);
+    if (process.platform !== "win32") assert.equal(statSync(path.join(dir, "run-key.json")).mode & 0o777, 0o600);
+    const other = mkdtempSync(path.join(tmpdir(), "pq-run-key-"));
+    assert.notEqual(new RunService(other, null, { signedIn: () => true, plan: () => null }).siteCode("profile-1", "chase-prequal"), code);
+    rmSync(other, { recursive: true, force: true });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a run is said as it starts: its id, a YOLO start or a site alone, and its codes; a billed one has the card asked again", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pq-runs-"));
+  try {
+    let billed = 0;
+    const runs = new RunService(dir, client({ token: async () => "token" }), { signedIn: () => true, plan: () => "run", billed: () => void billed++ });
+    answers = [json(200, { run: { id: RUN, billed: true, reason: "new_run" }, usage: { runs: 1, centsPerRun: 999 } })];
+    assert.deepEqual(await runs.start({ runId: RUN, profileId: "profile-1", kind: "yolo" }), { run: { id: RUN, billed: true, reason: "new_run" }, usage: { runs: 1, centsPerRun: 999 } });
+    assert.deepEqual([seen[0]?.method, seen[0]?.url, JSON.parse(seen[0]?.body ?? "{}")], ["POST", "/runs", { runId: RUN, kind: "yolo", profile: runs.profileCode("profile-1") }]);
+    assert.equal(billed, 1);
+    answers = [json(200, { run: { id: RUN, billed: false, reason: "retry" }, usage: { runs: 1, centsPerRun: 999 } })];
+    await runs.start({ runId: RUN, profileId: "profile-1", kind: "site", siteId: "a" });
+    assert.deepEqual(JSON.parse(seen[1]?.body ?? "{}"), { runId: RUN, kind: "site", profile: runs.profileCode("profile-1"), site: runs.siteCode("profile-1", "a") });
+    assert.equal(billed, 1, "a retry bills nothing");
+    // Signed out, or no backend: nothing is said.
+    seen = [];
+    assert.equal(await new RunService(dir, client(), { signedIn: () => false, plan: () => "run" }).start({ runId: RUN, profileId: "p", kind: "yolo" }), null);
+    assert.equal(await new RunService(dir, null, { signedIn: () => true, plan: () => "run" }).start({ runId: RUN, profileId: "p", kind: "yolo" }), null);
+    assert.equal(seen.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("on OneProfile Run, a run the backend couldn't count doesn't start, saying why; it is said again with the same id first; any other plan's goes on", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pq-runs-"));
+  try {
+    let plan: PlanView["plan"] = "run";
+    const runs = new RunService(dir, client({ token: async () => "token" }), { signedIn: () => true, plan: () => plan });
+    answers = [json(503, { error: "unavailable" }), json(502, {}), json(200, { run: { id: RUN, billed: true, reason: "new_run" }, usage: { runs: 1, centsPerRun: 999 } })];
+    assert.equal((await runs.start({ runId: RUN, profileId: "p", kind: "yolo" }))?.run.billed, true, "answered at the third try");
+    assert.deepEqual(new Set(seen.map((request) => request.body)).size, 1, "the same run each time");
+    seen = [];
+    answers = [json(500, { error: "internal_error" })];
+    await assert.rejects(runs.start({ runId: RUN, profileId: "p", kind: "yolo" }), /^Error: This run didn't start: OneProfile's server couldn't count it, and OneProfile Run bills each run\. Try again in a moment\.$/);
+    assert.equal(seen.length, 3);
+    seen = [];
+    answers = [json(403, { error: "account_expired", reason: "subscription_ended" })];
+    await assert.rejects(runs.start({ runId: RUN, profileId: "p", kind: "yolo" }), /This run didn't start: your OneProfile Run subscription has ended/);
+    assert.equal(seen.length, 1, "a refusal isn't asked again");
+    plan = "pro";
+    assert.equal(await runs.start({ runId: RUN, profileId: "p", kind: "yolo" }), null, "Pro's run goes on, as no run is gated by the account's state");
+    plan = null;
+    answers = [json(500, { error: "internal_error" })];
+    assert.equal(await runs.start({ runId: RUN, profileId: "p", kind: "yolo" }), null, "nor one whose plan isn't known");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

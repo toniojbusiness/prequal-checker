@@ -1,5 +1,5 @@
 import { PASSWORD_POLICY, passwordProblem } from "../shared/password";
-import { countdown, type PlanAction, type PlanStatus, planStatus } from "../shared/plan";
+import { countdown, type PlanAction, type PlanStatus, planStatus, SWITCH_ACTIONS } from "../shared/plan";
 import type { AccountDocument, Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, SessionView, UpgradeView } from "../shared/types";
 import { computerName } from "./session";
 
@@ -283,19 +283,25 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   /** The account's status: a line in the folded card for a paid plan (with Manage), or a panel saying what it means and what to do. */
   function statusElement(screen: PlanStatus): HTMLElement {
     if (screen.line) {
-      const manage = screen.actions.map((action) => upgradeButton(action, "link"));
-      return h("div", { className: "account-plan-row" }, h("p", { className: "account-plan", textContent: `${screen.title} · ${screen.text}` }), ...manage);
+      const links = screen.actions.filter((action) => action.kind !== "switch").map((action) => upgradeButton(action, "link"));
+      const row = h("div", { className: "account-plan-row" }, h("p", { className: "account-plan", textContent: `${screen.title} · ${screen.text}` }), ...links);
+      // Under it, a Run plan's runs this month and what they come to, and the switch to the other
+      // plan; but at the computer limit, whose panel below offers the switch to Pro, not twice.
+      const switches = devices?.state === "limit" ? [] : screen.actions.filter((action) => action.kind === "switch").map((action) => upgradeButton(action, "link"));
+      if (!screen.note && !switches.length) return row;
+      return h("div", { className: "account-plan-block" }, row, h("div", { className: "account-plan-more" }, ...(screen.note ? [h("p", { className: "account-line", textContent: screen.note })] : []), ...switches));
     }
     const buttons = screen.actions.map((action, i) => upgradeButton(action, i === screen.actions.length - 1 ? "primary" : "secondary"));
     // With no backend in the build, one note in the buttons' place, not one each.
     const actions = upgrade && !upgrade.open ? buttons.slice(0, 1) : buttons;
     // The plans to choose between, each with its price, a full-width row each.
     const plans = buttons.length === actions.length && screen.actions.some((action) => action.plan);
-    return panel(screen.tone, screen.title, screen.until, panelText(screen.text), ...(actions.length ? [h("div", { className: plans ? "account-actions plans" : "account-actions" }, ...actions)] : []));
+    const note = screen.note && buttons.length === actions.length ? [h("p", { className: "status-note", textContent: screen.note })] : [];
+    return panel(screen.tone, screen.title, screen.until, panelText(screen.text), ...(actions.length ? [h("div", { className: plans ? "account-actions plans" : "account-actions" }, ...actions)] : []), ...note);
   }
 
   /**
-   * A Subscribe, Upgrade, Resubscribe, Fix payment or Manage button, which all lead to the main
+   * A Subscribe, Switch, Resubscribe, Fix payment or Manage button, which all lead to the main
    * process's UpgradeService: Stripe's page, opened in the browser. In a build with no backend,
    * what it says in its place ("Subscriptions open soon").
    */
@@ -321,6 +327,9 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       b.title = action.detail;
       b.setAttribute("aria-label", `${action.label}: ${action.detail}`);
     }
+    // A plan to subscribe to: its name over its price and computers, as one row is too narrow for both.
+    const at = action.kind === "subscribe" && action.plan ? action.label.indexOf(" · ") : -1;
+    if (at > 0) b.replaceChildren(h("span", { className: "plan-name", textContent: action.label.slice(0, at) }), h("span", { className: "plan-terms", textContent: action.label.slice(at + 3) }));
     // Until the main process says the buttons can do anything (a moment, at the card's first showing).
     b.disabled = !upgrade?.open;
     return b;
@@ -355,7 +364,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   const platformName = (platform: string) => (platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : platform === "linux" ? "Linux" : "A computer");
   const nameOf = (row: DeviceRow) => row.label || platformName(row.platform);
   const shortDate = (iso: string | null) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : null);
-  const planName = () => (plan?.role === "owner" ? "account" : plan?.plan === "pro" ? "Pro plan" : plan?.plan === "starter" ? "Starter plan" : "plan");
+  const planName = () => (plan?.role === "owner" ? "account" : plan?.plan === "pro" ? "Pro plan" : plan?.plan === "run" ? "Run plan" : "plan");
   const computers = (n: number) => `${n} computer${n === 1 ? "" : "s"}`;
 
   /** The line under the plan's: this computer among the account's, and Manage, which opens them. */
@@ -431,9 +440,9 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     if (devices.state === "limit") {
       const max = devices.limits?.maxDevices;
       const words = max === undefined || max === null ? "All the computers your plan allows are in use." : `Your ${planName()} allows ${computers(max)}, and ${max === 1 ? "it's" : "they're"} in use.`;
-      // Starter's 1 computer: Pro has 2.
-      const more = plan?.plan === "starter" ? [h("div", { className: "account-actions" }, upgradeButton({ kind: "upgrade", label: "Upgrade to Pro", plan: "pro" }, "primary"))] : [];
-      return [panel("warn", "Computer limit reached", null, panelText(`${words} To use OneProfile on this one, remove ${max === 1 ? "it" : "one of them"} below.${more.length ? " Or upgrade to Pro for 2 computers." : ""}`), ...more), ...deviceList()];
+      // Run's 1 computer: Pro has 2.
+      const more = plan?.plan === "run" ? [h("div", { className: "account-actions" }, upgradeButton(SWITCH_ACTIONS.pro, "primary"))] : [];
+      return [panel("warn", "Computer limit reached", null, panelText(`${words} To use OneProfile on this one, remove ${max === 1 ? "it" : "one of them"} below.${more.length ? " Or switch to Pro for 2 computers." : ""}`), ...more), ...deviceList()];
     }
     const line = devicesLine();
     return [...(line ? [line] : []), ...(managing ? deviceList() : [])];

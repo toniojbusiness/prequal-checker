@@ -169,7 +169,7 @@ test("the bundled DELETE /devices/{id} removes the device in a transaction and h
 test("the bundled GET /devices and POST /profiles/claim answer through the SDKs they carry", async () => {
   accepted = "2026-10";
   more = [
-    { PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "starter" } },
+    { PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "run" } },
     { PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${INSTALLATION}` }, status: { S: "ACTIVE" }, cognitoDeviceKey: { S: DEVICE_KEY } },
     // The session, which a claim needs, held by this installation.
     { PK: { S: "USER#user-123" }, SK: { S: "LEASE" }, installationId: { S: INSTALLATION }, sessionId: { S: "5f0c2a8e-1b3d-4c5e-8f7a-9b0c1d2e3f4a" }, leaseUntil: { S: "2100-01-01T00:00:00Z" } },

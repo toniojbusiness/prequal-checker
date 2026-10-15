@@ -7,8 +7,10 @@ import { computerKeyFromEnvironment } from "../lib/computers.ts";
 import { standingOf, swapsLeft } from "../lib/devices.ts";
 import { json, route, timestamp } from "../lib/http.ts";
 import { log as defaultLog, type Log } from "../lib/log.ts";
-import { entitlementsOf, type PlanId, TRIAL_PLAN } from "../lib/plans.ts";
+import { PLAN_PRICES_CENTS } from "../lib/payments.ts";
+import { entitlementsOf, METERED_PLAN, type PlanId, TRIAL_PLAN } from "../lib/plans.ts";
 import { newProfileSalt } from "../lib/profiles.ts";
+import { meteredCustomer, runsIn } from "../lib/runs.ts";
 import { sessionView } from "../lib/session.ts";
 import { CURRENT_TERMS, termsOf } from "../lib/terms.ts";
 
@@ -32,6 +34,9 @@ export interface MeOptions {
  * (`device`, with X-Installation-Id: REMOVED tells the app it is signed out) and with the account's
  * session (`session`: held here, elsewhere, or by none), and the account's people with the salt
  * their fingerprints are derived with (`profiles`, the salt made the first time).
+ *
+ * On OneProfile Run, it says the runs billed in the subscription's period so far, and what each
+ * costs (`account.usage`, runs.ts), for the Account card's estimate; null on any other plan.
  *
  * It says whether the account is the owner's or a tester's (`account.role`, `account.tester`,
  * roles.ts), from the token's group and the account's own items, never from the app: neither starts
@@ -59,16 +64,18 @@ export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
       const accepted = record.account?.termsVersion === CURRENT_TERMS;
       const salt = accepted ? (record.account?.profileSalt ?? (await table.profileSalt(caller.userId, newProfileSalt()))) : null;
       const session = sessionView(record, caller, at);
+      const usage = meteredCustomer(record, status) ? { runs: runsIn(record.usage, record.subscription?.currentPeriodEnd), centsPerRun: PLAN_PRICES_CENTS[METERED_PLAN] } : null;
       return json(200, {
         userId: caller.userId,
         terms: termsOf(record.account?.termsVersion),
-        account: { state: status.state, plan: status.plan, access: accessOf(record, status), trial: status.trial, subscription: status.subscription, role: status.role, tester: status.tester },
+        account: { state: status.state, plan: status.plan, access: accessOf(record, status), trial: status.trial, subscription: status.subscription, usage, role: status.role, tester: status.tester },
         entitlements,
         ...(standing ? { device: { status: standing, swapsLeft: swapsLeft(record.account, entitlements ? entitlements.swapsPer30Days : 0, at).left } } : {}),
         ...(session ? { session } : {}),
         ...(salt ? { profiles: { used: Number(record.account?.activeProfiles ?? 0), max: entitlements ? entitlements.maxProfiles : 0, salt } } : {}),
       });
     }),
+    log,
   );
 }
 

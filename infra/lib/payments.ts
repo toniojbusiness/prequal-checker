@@ -9,11 +9,12 @@ import { BackendFunction, type FeatureProps } from "./feature.ts";
 
 /**
  * Payments, with Stripe (Phase 8, docs/api-contract.md): POST /billing/checkout and /billing/portal,
- * which open Stripe's pages for the signed-in account, and POST /webhooks/stripe, open to the
- * internet as Stripe calls it, its signature checked, the only writer of an account's subscription.
+ * which open Stripe's pages for the signed-in account; POST /runs, which bills a OneProfile Run
+ * account's runs as they start; and POST /webhooks/stripe, open to the internet as Stripe calls it,
+ * its signature checked, the only writer of an account's subscription.
  *
  * Two secrets, each read as the functions run and never by a deploy: Stripe's secret key, which the
- * owner puts in Secrets Manager under the environment's `stripeSecretKey` name (the three functions
+ * owner puts in Secrets Manager under the environment's `stripeSecretKey` name (the four functions
  * read it), and the webhook endpoint's signing secret, this stack's PaymentWebhookSecret, which
  * the setup script puts Stripe's in (the webhook alone reads it).
  */
@@ -37,8 +38,9 @@ export class Payments extends Construct {
     // Stripe's calls, a few in a row (a customer, the open checkouts, the price, the session), each with its own time limit and retries.
     const timeout = Duration.seconds(25);
 
-    // Reads the account's partition and Starter's plan (seeding it the first time); links the account
-    // to its Stripe customer (an update); asks the user pool for the account's verified email, for receipts.
+    // Reads the account's partition and, for a move between the plans, the plan moved to (seeding it
+    // the first time); links the account to its Stripe customer (an update); asks the user pool for
+    // the account's verified email, for receipts.
     const checkout = new BackendFunction(this, "Checkout", {
       ...props,
       handler: "billingCheckout",
@@ -51,11 +53,25 @@ export class Payments extends Construct {
     checkout.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["cognito-idp:AdminGetUser"], resources: [auth.userPool.userPoolArn] }));
     api.route("POST", "/billing/checkout", checkout.function);
 
-    // Reads the account's partition and Starter's plan (seeding it the first time).
+    // Reads the account's partition.
     const portal = new BackendFunction(this, "Portal", { ...props, handler: "billingPortal", description: "POST /billing/portal: Stripe's customer portal for the account", environment, timeout });
-    data.grant(portal.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem");
+    data.grant(portal.role, "dynamodb:Query");
     stripeKey.grantRead(portal.role);
     api.route("POST", "/billing/portal", portal.function);
+
+    // Reads the account's partition, a run's record and its runs' sites of the last day (its own
+    // partition) and the period's count; puts a run's record, then for a billed one, once Stripe has
+    // it, marks it billed, puts its sites and counts it (a transaction of an update and two puts).
+    const runs = new BackendFunction(this, "Runs", {
+      ...props,
+      handler: "runsStart",
+      description: "POST /runs: a run starting; on OneProfile Run, told to Stripe once and counted, unless a retry",
+      environment: { TABLE_NAME: data.table.tableName, STRIPE_SECRET_KEY_NAME: config.stripeSecretKey },
+      timeout,
+    });
+    data.grant(runs.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem");
+    stripeKey.grantRead(runs.role);
+    api.route("POST", "/runs", runs.function);
 
     // Finds the account by its customer (GSI1) or reads it; links it to its customer (an update);
     // reads the subscription and an event's id, and writes them together (a transaction of two puts).

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import Stripe from "stripe";
 import { SignatureInvalid } from "../src/lib/payments.ts";
-import { PORTAL_METADATA_KEY, providerSubscriptionOf, SIGNATURE_TOLERANCE_SECONDS, STRIPE_API_VERSION, stripeProvider, webhookEventOf } from "../src/lib/stripe.ts";
+import { PORTAL_METADATA_KEY, PORTAL_SETTINGS, providerSubscriptionOf, SIGNATURE_TOLERANCE_SECONDS, STRIPE_API_VERSION, stripeProvider, webhookEventOf } from "../src/lib/stripe.ts";
 
 const SECRET = "whsec_test_secret_of_the_tests_0123456789";
 const period = { current_period_start: 1_791_979_200, current_period_end: 1_794_657_600 };
@@ -18,7 +18,7 @@ const stripeSubscription = (more: Partial<Stripe.Subscription> = {}) =>
     cancel_at_period_end: false,
     canceled_at: null,
     ended_at: null,
-    metadata: { userId: "user-123", plan: "starter" },
+    metadata: { userId: "user-123", plan: "run" },
     items: { object: "list", data: [{ id: "si_1", object: "subscription_item", ...period, price: { id: "price_1", object: "price", lookup_key: "oneprofile-pro-monthly", metadata: {} } }] },
     ...more,
   }) as unknown as Stripe.Subscription;
@@ -44,7 +44,9 @@ test("a subscription is read with its period from its item, its plan from its pr
     endedAt: null,
     userId: "user-123",
     itemId: "si_1",
+    replaces: null,
   });
+  assert.equal(providerSubscriptionOf(stripeSubscription({ metadata: { userId: "user-123", plan: "run", replaces: "sub_0" } })).replaces, "sub_0", "the one a move between the plans replaces");
   assert.equal(providerSubscriptionOf(stripeSubscription({ cancel_at_period_end: true })).cancelsAt, "2026-11-14T12:00:00Z");
   assert.equal(providerSubscriptionOf(stripeSubscription({ cancel_at: 1_792_497_600 })).cancelsAt, "2026-10-20T12:00:00Z");
   assert.equal(providerSubscriptionOf(stripeSubscription({ customer: { id: "cus_2" } as Stripe.Customer })).customerId, "cus_2");
@@ -92,7 +94,12 @@ function fakeStripe() {
   const asked: Array<[string, unknown]> = [];
   const list = <T>(data: T[]) => Object.assign(Promise.resolve({ object: "list", data, has_more: false }), { async *[Symbol.asyncIterator]() { yield* data; } });
   const client = {
-    prices: { list: (params: unknown) => (asked.push(["prices.list", params]), list([{ id: "price_pro_1", lookup_key: "oneprofile-pro-monthly" }])) },
+    prices: {
+      list: (params: { lookup_keys: string[] }) => (
+        asked.push(["prices.list", params]),
+        list(params.lookup_keys[0] === "oneprofile-run-per-run" ? [{ id: "price_run_1", lookup_key: "oneprofile-run-per-run", recurring: { usage_type: "metered" } }] : [{ id: "price_pro_1", lookup_key: "oneprofile-pro-monthly", recurring: { usage_type: "licensed" } }])
+      ),
+    },
     checkout: {
       sessions: {
         list: (params: unknown) => (asked.push(["checkout.sessions.list", params]), list([{ id: "cs_open_1" }, { id: "cs_open_2" }])),
@@ -105,7 +112,7 @@ function fakeStripe() {
       },
     },
     billingPortal: {
-      configurations: { list: (params: unknown) => (asked.push(["billingPortal.configurations.list", params]), list([{ id: "bpc_all", metadata: { [PORTAL_METADATA_KEY]: "all-plans" } }, { id: "bpc_up", metadata: { [PORTAL_METADATA_KEY]: "no-downgrade" } }])) },
+      configurations: { list: (params: unknown) => (asked.push(["billingPortal.configurations.list", params]), list([{ id: "bpc_other", metadata: {} }, { id: "bpc_manage", metadata: { [PORTAL_METADATA_KEY]: PORTAL_SETTINGS } }])) },
       sessions: { create: async (params: unknown) => (asked.push(["billingPortal.sessions.create", params]), { url: "https://billing.stripe.com/p/session/test_1" }) },
     },
     customers: { create: async (params: unknown, options: unknown) => (asked.push(["customers.create", [params, options]]), { id: "cus_new" }) },
@@ -114,9 +121,15 @@ function fakeStripe() {
       retrieve: async (id: string) => {
         asked.push(["subscriptions.retrieve", id]);
         if (id === "sub_gone") throw new Stripe.errors.StripeInvalidRequestError({ message: "No such subscription", type: "invalid_request_error", code: "resource_missing" });
-        return stripeSubscription({ id });
+        return stripeSubscription({ id, status: id === "sub_ended" ? "canceled" : "active" });
+      },
+      cancel: async (id: string, params: unknown) => {
+        asked.push(["subscriptions.cancel", [id, params]]);
+        if (id === "sub_ended" || id === "sub_on") throw new Stripe.errors.StripeInvalidRequestError({ message: "A canceled subscription can only update its cancellation_details", type: "invalid_request_error" });
+        return stripeSubscription({ id, status: "canceled" });
       },
     },
+    billing: { meterEvents: { create: async (params: unknown, options: unknown) => (asked.push(["billing.meterEvents.create", [params, options]]), { object: "billing.meter_event" }) } },
   };
   return { asked, stripe: stripeProvider({ apiKey: async () => "sk_test_fake", client: () => client as unknown as Stripe }) };
 }
@@ -146,27 +159,45 @@ test("a checkout closes the customer's open ones first, then subscribes it to th
   assert.ok(!("payment_method_types" in created) && !("automatic_tax" in created), "Stripe's dynamic payment methods, and no tax (not set up)");
 });
 
-test("a customer is made once an account (an idempotency key), the portal opens with the account's settings, and a plan move goes straight to its confirmation", async () => {
+test("a customer is made once an account (an idempotency key), and the portal opens with its one settings, found once a container", async () => {
   const { asked, stripe } = fakeStripe();
   assert.equal(await stripe.createCustomer({ userId: "user-123", email: "sam@example.com" }), "cus_new");
   assert.deepEqual(asked.at(-1)?.[1], [{ email: "sam@example.com", description: "OneProfile account", metadata: { userId: "user-123" } }, { idempotencyKey: "oneprofile-customer-user-123" }]);
-  await stripe.createPortal({ customerId: "cus_1", returnUrl: "https://d/billing/done.html", settings: "no-downgrade" });
-  assert.deepEqual(asked.at(-1)?.[1], { customer: "cus_1", return_url: "https://d/billing/done.html", configuration: "bpc_up" });
+  await stripe.createPortal({ customerId: "cus_1", returnUrl: "https://d/billing/done.html" });
+  assert.deepEqual(asked.at(-1)?.[1], { customer: "cus_1", return_url: "https://d/billing/done.html", configuration: "bpc_manage" });
+  await stripe.createPortal({ customerId: "cus_1", returnUrl: "https://d/billing/done.html" });
+  assert.equal(asked.filter(([call]) => call === "billingPortal.configurations.list").length, 1, "the settings are looked up once a container");
   const live = (await stripe.liveSubscriptions("cus_1")).map((s) => s.id);
   assert.deepEqual(live, ["sub_b"], "an ended one isn't live");
-  const [subscription] = await stripe.liveSubscriptions("cus_1");
-  await stripe.createPortal({ customerId: "cus_1", returnUrl: "https://d/billing/done.html", settings: "all-plans", switchTo: { subscription: subscription!, plan: "pro" } });
-  assert.deepEqual(asked.at(-1)?.[1], {
-    customer: "cus_1",
-    return_url: "https://d/billing/done.html",
-    configuration: "bpc_all",
-    flow_data: {
-      type: "subscription_update_confirm",
-      subscription_update_confirm: { subscription: "sub_b", items: [{ id: "si_1", price: "price_pro_1", quantity: 1 }] },
-      after_completion: { type: "redirect", redirect: { return_url: "https://d/billing/done.html" } },
-    },
-  });
-  assert.equal(asked.filter(([call]) => call === "billingPortal.configurations.list").length, 1, "the settings are looked up once a container");
   assert.equal((await stripe.subscription("sub_c"))?.id, "sub_c");
   assert.equal(await stripe.subscription("sub_gone"), null);
+});
+
+test("Run's checkout takes its price billed by use with no quantity, and a move between the plans names the subscription it replaces", async () => {
+  const { asked, stripe } = fakeStripe();
+  await stripe.createCheckout({ userId: "user-123", customerId: "cus_1", plan: "run", replaces: "sub_pro", successUrl: "https://d/s", cancelUrl: "https://d/c" });
+  assert.deepEqual(asked[0]?.[1], { lookup_keys: ["oneprofile-run-per-run"], active: true, limit: 1 });
+  const created = asked.at(-1)?.[1] as Record<string, unknown>;
+  assert.deepEqual([created.line_items, created.subscription_data, created.metadata], [[{ price: "price_run_1" }], { metadata: { userId: "user-123", plan: "run", replaces: "sub_pro" } }, { userId: "user-123", plan: "run", replaces: "sub_pro" }]);
+});
+
+test("a replaced subscription is ended at once, prorated and invoiced now; one ended already is left as it is", async () => {
+  const { asked, stripe } = fakeStripe();
+  await stripe.endSubscription("sub_pro");
+  assert.deepEqual(asked.at(-1), ["subscriptions.cancel", ["sub_pro", { prorate: true, invoice_now: true }]]);
+  await stripe.endSubscription("sub_ended");
+  assert.deepEqual(asked.at(-1), ["subscriptions.retrieve", "sub_ended"]);
+  await assert.rejects(stripe.endSubscription("sub_on"), Stripe.errors.StripeInvalidRequestError, "refused, though still on: not swallowed");
+});
+
+test("a run is one meter event of 1 for the customer, at its start, by its identifier and an idempotency key of it", async () => {
+  const { asked, stripe } = fakeStripe();
+  await stripe.recordRun({ customerId: "cus_1", identifier: "user-123.0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", at: "2026-10-14T12:00:00Z" });
+  assert.deepEqual(asked.at(-1), [
+    "billing.meterEvents.create",
+    [
+      { event_name: "oneprofile_run", payload: { stripe_customer_id: "cus_1", value: "1" }, identifier: "user-123.0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", timestamp: 1_791_979_200 },
+      { idempotencyKey: "user-123.0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b" },
+    ],
+  ]);
 });

@@ -73,7 +73,7 @@ These follow the plan, with the differences called out.
 - **Every route is protected by default.** The API's default authorizer is the Cognito one;
   `GET /health` is the one route marked open. A future route someone forgets to mark is closed.
 - **Plan entitlements in the table** (`PLAN#<plan>` items), as the captain decided limits are
-  configurable: Starter's and Pro's devices, people and device swaps can change without a deploy.
+  configurable: Pro's and Run's devices, people and device swaps can change without a deploy.
   The backend's code holds the defaults the items are seeded from (Phase 4), and an account's own
   `ENTITLEMENTS` item can override any of them (a support grant of a third device, say).
 - **No email in DynamoDB.** Cognito holds the email; the table is keyed by Cognito's user id
@@ -242,7 +242,7 @@ question is about one account, and a single query on the account's partition ans
 | Trial | `USER#<sub>` | `TRIAL` | | | `plan` (`pro`), `startedAt`, `endsAt` (the server's times), `installationId` it started on, `computer`: the key of the computer's `TRIALCOMPUTER#` claim |
 | Trial computer | `TRIALCOMPUTER#<key>` | `CLAIM` | | | `userId` (the account whose trial it was), `claimedAt`. `<key>` is the backend's HMAC-SHA256 of the app's machine key with the fingerprint secret, base64url: never the machine id, nor the app's key of it. Kept after an account goes (the privacy policy's trial records) |
 | Subscription | `USER#<sub>` | `SUBSCRIPTION` | | | `provider` (stripe; `admin` for a test's), `providerSubscriptionId`, `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`), `plan`, `currentPeriodEnd`, `cancelAtPeriodEnd`, `pastDueSince` (the first failed payment, which the grace runs from), `lastEventAt` |
-| Plan entitlements | `PLAN#<plan>` | `ENTITLEMENTS` | | | `maxDevices`, `maxProfiles`, `swapsPer30Days`, `trialHours` (Starter: 1, 1, 2, 24; Pro: 2, 2, 2, 24), seeded from `backend/src/lib/plans.ts` the first time a plan is asked for; `updatedBy`, `updatedAt` once changed |
+| Plan entitlements | `PLAN#<plan>` | `ENTITLEMENTS` | | | `maxDevices`, `maxProfiles`, `swapsPer30Days`, `trialHours` (Pro: 2, 2, 2, 24; Run: 1, 1, 2, 24), seeded from `backend/src/lib/plans.ts` the first time a plan is asked for; `updatedBy`, `updatedAt` once changed. A `PLAN#starter` item from before stays, read by nothing |
 | Account entitlements | `USER#<sub>` | `ENTITLEMENTS` | | | Overrides of the plan's: any of the above, `grantedBy`, `grantedAt`, `reason` |
 | Tester grant | `USER#<sub>` | `TESTER` | `TESTERS` | `USER#<sub>` | The owner's grant of free Pro-level access: `grantedBy` (the owner's user id), `grantedAt`, `endsAt` (none: until cancelled), `cancelledAt`, `cancelledBy`. Read with the rest of the account at every request |
 | Audit record | `AUDIT` | `<time>#<uuid>` | | | Who changed an account's role, and when: `at`, `actor` (the owner's user id, or the operator's AWS identity for the admin script's), `action` (`tester.invite`, `tester.grant`, `tester.cancel`, `owner.add`, `owner.remove`), `target` (the account's user id), `endsAt`, `invited`. Kept, never changed |
@@ -252,8 +252,11 @@ question is about one account, and a single query on the account's partition ans
 | Profile claim | `USER#<sub>` | `PROFILE#<key>` | | | `claimedAt`, `installationId`; `<key>` is the app's fingerprint keyed again with the backend's secret ("Licensing and sharing") |
 | Use signal | `USER#<sub>` | `SIGNAL#<time>` | | | `installationId`, `network` (a hash of the source address's /24 or /48), `country`, `expiresAt` (30 days) |
 | Webhook event | `WEBHOOK#stripe#<eventId>` | `EVENT` | | | `created` (Stripe's time of it), `receivedAt`, `expiresAt` (30 days) |
+| Run usage | `USER#<sub>` | `USAGE` | | | OneProfile Run's billed runs of the subscription's period: `periodEnd` (its `currentPeriodEnd` as the runs were counted), `runs`, `lastRunAt`. Read with the account (access pattern 1), for `GET /me`'s count |
+| Run | `RUNS#<sub>` | `RUN#<runId>` | | | A run a Run account started (`POST /runs`): `kind` (`yolo` or `site`), `startedAt` (the server's time of its first request, the time Stripe is told), `state` (`pending` until Stripe has it, `billed`, or `retry`), `retryOf` (the billed run a retry is part of), `billedAt`, `expiresAt` (400 days). A partition of its own, so the account's query never reads the runs |
+| Run's cover | `RUNS#<sub>` | `COVER#<startedAt>#<runId>` | | | What a billed run covers for 24 hours, as the app's codes (opaque: HMACs with a key that never leaves the computer): `kind`, `profile`, and for a site run alone `site`; a pass covers every start of its profile, a site alone that site. `expiresAt` (48 hours) |
 
-`<sub>` is the Cognito user id; `<plan>` is `starter` or `pro`. The `VERIFY#` and `TAKEOVER#`
+`<sub>` is the Cognito user id; `<plan>` is `pro` or `run`. The `VERIFY#` and `TAKEOVER#`
 codes of before codes were dropped (and the account's `recentCodes`) are read by nothing; each
 code's `expiresAt`, 10 minutes after it was sent, has the table's time to live tidy it away. GSI1 holds only the items that
 set `GSI1PK` (devices, accounts with a customer, tester grants): a sparse index.
@@ -314,6 +317,14 @@ Access patterns:
     condition that the grant exists and isn't cancelled, with its record, in another.
 13. **The records of role changes**, newest first: `Query` on `PK = AUDIT`, `ScanIndexForward`
     false (the admin script's `audit`).
+14. **Whether a run is a retry**: `Query` on `PK = RUNS#<sub>` with `SK BETWEEN COVER#<a day ago>
+    AND COVER#~` (the billed runs of the last 24 hours and what they cover), and a consistent
+    `GetItem` of `RUN#<runId>` (the same run said again).
+15. **Billing a run**: `PutItem` of `RUN#<runId>` (`pending`, with `attribute_not_exists`, so a
+    run is started once); then, Stripe told of it, one `TransactWriteItems`: the run `billed` on
+    condition it is `pending`, its `COVER#` item put, and the account's `USAGE` put on condition its
+    `periodEnd` and `runs` are the ones read, so two requests of one run count it once, and two
+    runs at once both.
 
 Time to live only tidies expired items away (it can lag by hours); every check compares times
 itself (`leaseUntil`, a code's `expiresAt`), so nothing depends on when an item is deleted.
@@ -636,13 +647,20 @@ held back by the backend, never by the app alone. Each measure, how it is built,
 
 | Measure | How | Cost |
 | --- | --- | --- |
-| 1. **A device limit a plan** (Starter 1, Pro 2), an entitlement an account can have changed | The `DEVICE#` items and the `activeDevices` counter, in one transaction with the limit as its condition (access pattern 3); the limit from the plan's entitlements or the account's override. Each device is bound to the Cognito device of the sign-in that registered it, so an installation id copied to another computer is that computer's own sign-in, which must register it again (with the account's password) and then replaces the first: one of the plan's devices is one computer | none beyond requests |
+| 1. **A device limit a plan** (Run 1, Pro 2), an entitlement an account can have changed | The `DEVICE#` items and the `activeDevices` counter, in one transaction with the limit as its condition (access pattern 3); the limit from the plan's entitlements or the account's override. Each device is bound to the Cognito device of the sign-in that registered it, so an installation id copied to another computer is that computer's own sign-in, which must register it again (with the account's password) and then replaces the first: one of the plan's devices is one computer | none beyond requests |
 | 2. **Few device swaps** (say 2 removals in 30 days) | The account's `recentSwaps`, checked and appended in the removal's transaction (access pattern 4); support can grant more with an override | none |
 | 3. **One session at a time** | A lease (`LEASE`) the app takes at start and renews every 2 minutes while it runs, for 5 minutes at a time (access pattern 8), and gives up as it quits; held by another installation, the app shows "in use on another computer", which may take it over at once (being signed in on one of the account's devices is what allows it), the lease recording whom it was taken from and when; the one it was taken from is told at its next request and its runs end after their step. A closed or crashed app's lease runs out by itself. Every protected call checks it (`checkedAccount`), but the device and lease routes and `GET /me`. The lease is the installation's: the app, a spool runner and command-line runs share it | about $1.70 a month at 100 customers (a renewal every 2 minutes, 8 hours a day, logs included; Cost, below) |
 | 4. **A new device needs the account's password** | The captain's decision (2026-10-14): no code is emailed for a new device, nor to take the session over. Signing in on the computer is the proof; the plan's devices (1), its swaps (2) and the one session at a time (3) still bound how far one account goes. A new installation's device is `ACTIVE` at its first registration, within the plan's limit. Until then, a code was emailed for each (SES, its HMAC kept, 10 minutes, 5 tries, rate-limited), which needed a sending identity, SES's production access and a domain before launch | none |
 | 5. **Removing a device revokes its sign-in at once** | The device becomes `REMOVED`, and every protected call and lease renewal checks the device, so it is refused at its next request. Cognito's `AdminForgetDevice` also forgets the device its refresh token is bound to (device tracking, Phase 3), which stops it refreshing (confirmed on dev). For a compromised account, `AdminUserGlobalSignOut` ends every sign-in | none |
 | 6. **Unusual use** | Each lease taken and device registered writes a `SIGNAL#` (the installation, a hash of the source network, the country); rules over the last day (distinct devices, networks, countries) set `reviewRequired` (the next device is checked again, how to be decided with the checks) or `DISABLED` for review, with an alarm to the captain. The country comes from CloudFront's viewer headers, so CloudFront goes in front of the API (also the way to AWS WAF if ever needed). Cognito's threat protection (the Plus plan's adaptive authentication: risky sign-ins asked for more, or blocked) adds sign-in risk on top | CloudFront within its free tier; Plus is $0.02 a monthly user with no free tier, about $2 a month at 100 (optional) |
-| 7. **A profile limit a plan** (Starter 1 person, Pro 2) | The app derives a fingerprint of the profile's identity (normalized name, date of birth and SSN) with scrypt and a random salt of the account's, so the same person in two accounts can't be linked, and sends only that; the backend keys it again with a secret of its own (HMAC with the fingerprint secret, made in Phase 4) before storing it as `PROFILE#<key>`, so even the table and the salt together don't let anyone recover or test an identity. Counted against the plan as devices are (access pattern 9). A changed app can send a made-up fingerprint: this holds back sharing by ordinary customers, not a determined one | none beyond the secret already there |
+| 7. **A profile limit a plan** (Pro 2 people; Run any number, each profile's runs billed) | The app derives a fingerprint of the profile's identity (normalized name, date of birth and SSN) with scrypt and a random salt of the account's, so the same person in two accounts can't be linked, and sends only that; the backend keys it again with a secret of its own (HMAC with the fingerprint secret, made in Phase 4) before storing it as `PROFILE#<key>`, so even the table and the salt together don't let anyone recover or test an identity. Counted against the plan as devices are (access pattern 9). A changed app can send a made-up fingerprint: this holds back sharing by ordinary customers, not a determined one | none beyond the secret already there |
+
+OneProfile Run is billed by the run, and runs are counted the same way: by the backend, never by
+the app's word. The app says each run as it starts (`POST /runs`: its id, a YOLO start or a site
+alone, and codes of the profile and site) and starts it only once answered; the backend alone
+decides whether it is a new run, told to Stripe once, or part of a billed one of the last 24 hours
+("OneProfile Pro and Run, as built", below). A changed app could say nothing, as with the measures above: this bills ordinary
+customers rightly, and can't stop a determined one from running unbilled.
 
 The app's state for all of it comes from `GET /me`, which grows from the first `{ userId }`
 without changing what it already returns; its full shape, and every route above, are in
@@ -674,8 +692,8 @@ Built as planned, with the differences called out. Backend (`backend/`):
   on its partition and a plan's `PLAN#` item by `GetItem` (access pattern 1), the trial's
   transaction (2) and the terms' (11).
 - **Plans** (`src/lib/plans.ts`): Starter (1 computer, 1 person) and Pro (2, 2), 2 swaps in 30
-  days and a 24-hour trial each. These are the code's defaults: the `PLAN#starter` and `PLAN#pro`
-  items are seeded from them the first time a plan is asked for, and from then on the items count,
+  days and a 24-hour trial each (since replaced by Pro and Run: "OneProfile Pro and Run, as
+  built", below). These are the code's defaults: the `PLAN#<plan>` items are seeded from them the first time a plan is asked for, and from then on the items count,
   so a limit changes without a deploy (`npm run admin -- plan`, deployment.md). A field missing
   from an item, or one that isn't a whole number of 0 or more, falls back to the default; an
   account's `ENTITLEMENTS` item overrides any of them. Prices are Stripe's (Phase 8).
@@ -799,7 +817,7 @@ screenshot in the Light and Dark themes by `--snapshot` (`account-status-*`, `ac
 | `EXPIRED` | Why, by `reason` (the trial ended and when, the subscription ended and when, this computer had its trial, this computer couldn't be identified, no plan yet), the plans' prices (the terms', `PLAN_PRICES`), and Subscribe |
 | `DISABLED` | "This account is turned off", and where to ask (the terms' contact) |
 | `OWNER`, `TESTER` | A line: "Owner · unrestricted, never billed", "Pro tester · through Nov 30" (its grant's last day) |
-| `device_limit_reached` | "Computer limit reached": the plan and its computers, the list to remove one from with the removals left in 30 days, and on Starter, Upgrade to Pro |
+| `device_limit_reached` | "Computer limit reached": the plan and its computers, the list to remove one from with the removals left in 30 days, and on Run, Switch to Pro |
 | `review_required` | Planned with the unusual-use checks; until then the computer is "not now", as for an account's other refusals |
 | `terms_required`, `device_removed` | The terms' form, and the signed-out notice, as before |
 
@@ -817,7 +835,7 @@ Every Subscribe, Upgrade, Resubscribe, Fix payment and Manage button goes to `Up
 the main process, which opens Stripe's pages (step 8, "Phase 8, as built" below). The owner's
 account and a running tester's are a line ("Owner · unrestricted, never billed", "Pro tester ·
 through Nov 30") with no billing button, and a tester's ended grant a panel, "Your tester access has
-ended", with Get Starter and Get Pro ("The owner and testers, as built", below).
+ended", with either plan's button ("The owner and testers, as built", below).
 
 ### The owner and testers, as built
 
@@ -1073,7 +1091,8 @@ In place, except the release workflow:
 ### Phase 8, as built (step 8 of the captain's list)
 
 Built as planned, with the differences called out. Stripe in test mode only, with the owner's test
-key; staging and prod are set up at launch (deployment.md, section 9).
+key; staging and prod are set up at launch (deployment.md, section 9). Its plans, prices, portal settings and
+the app's buttons were since replaced by Pro and Run ("OneProfile Pro and Run, as built", below).
 
 Backend (`backend/`):
 
@@ -1137,3 +1156,93 @@ once when the window comes back. The card shows only what `GET /me` says.
 
 Cost: three functions within Lambda's free tier, Stripe's key in Secrets Manager ($0.40 a month an
 environment), and Stripe's own fees on each payment.
+
+### OneProfile Pro and Run, as built
+
+The captain's change: one plan a month and one billed by the run, in place of Starter and Pro.
+Firstmate's recommended choices, made under the captain's full control: Pro keeps Pro's price and
+limits; Run is $9.99 a run, 1 computer and any number of people's profiles (the captain's
+words: no limit on profiles, each profile's pass its own run); the 24-hour trial stays Pro's, once an
+account and a computer; the owner and testers are never billed, as before.
+
+| | OneProfile Pro | OneProfile Run |
+| --- | --- | --- |
+| Price | $59.95 a month, paid ahead | $9.99 a run, invoiced at the month's end |
+| Computers, people, removals in 30 days | 2, 2, 2 | 1, any number, 2 |
+| Stripe product, price lookup key | `oneprofile-pro`, `oneprofile-pro-monthly` (licensed) | `oneprofile-run`, `oneprofile-run-per-run` (metered on the Billing Meter `oneprofile_run`) |
+
+**A run** is one YOLO pass over every section (prequalifications, sign-ups, simple sign-ups and
+quotes) for one profile, or one site run by itself (the captain's words: YOLO should run all the
+sections once for one charge). Within 24 hours of a billed pass's start, every YOLO start of the
+same profile (the pass's other sections, a Continue, a pass over Needs you, a section again) and
+every site it runs alone is part of it; within 24 hours of a billed site run alone, running that
+site again is. A YOLO run started within a pass's day runs on past it uncharged: only starts are
+billed. The app says each run as it starts, the backend alone decides what bills, and the app shows
+what the backend counted.
+
+Backend (`backend/`):
+
+- **Plans** (`src/lib/plans.ts`): `pro` and `run`, `METERED_PLAN` the one billed by the run, Run's
+  `maxProfiles` null (any number, as the owner's; an override can still set one); the trial and
+  testers stay Pro's. `PLAN#run` is seeded the first time it is asked for; `PLAN#starter`
+  stays in the table, read by nothing. A subscription item still naming Starter (dev had none)
+  answers plan null, its entitlements nothing.
+- **`POST /runs`** (`src/handlers/runsStart.ts`, the rules and table in `src/lib/runs.ts`), behind
+  the account checks, from the device holding the session: `{runId, kind, profile, site}`, a UUID
+  the app makes for each start, `yolo` or `site`, and codes of the profile and (for a site alone)
+  the site: the app's HMACs with a key that never leaves the computer, so the backend tells
+  profiles and sites apart without learning which they are. On Run's Stripe subscription
+  (`meteredCustomer`: active, past due within its grace, or cancelled with its period on), a start
+  a billed run of the last 24 hours covers (`retryOf`: a pass of the same profile; for a site
+  alone, also its own billed run alone) is a retry; any other is new: its record put `pending`
+  (access pattern 15), then Stripe told (a meter event of 1, identifier `<userId>.<runId>` and an
+  idempotency key of it, at the record's time), then one transaction marks it billed, keeps what
+  it covers for 24 hours (`COVER#`) and counts it in the account's `USAGE`. The same run id again is answered as the first
+  time, Stripe told again only while it is `pending` (its identifier makes that one event): a
+  retry after a timeout, or after a crash between Stripe and the table, bills once. Should Stripe
+  not answer, the run isn't counted (500), and the app doesn't start it. Any other account's run
+  writes nothing (`not_metered`).
+- **`GET /me`** says Run's `account.usage`: the runs billed in the subscription's period (`USAGE`
+  while its `periodEnd` is the subscription's `currentPeriodEnd`, else 0) and `centsPerRun`, for
+  the card's estimate. Stripe's invoice is what is charged; Stripe's meter counts what it was told.
+- **A move between the plans** (`POST /billing/checkout` with the other plan): Stripe's customer
+  portal can't update a subscription with a price billed by use, nor move one to such a price, so
+  it is a Checkout for the other plan, its subscription's metadata naming the one it replaces. The
+  webhook, once the new one is active and written, ends the old one at once (`endSubscription`:
+  prorated and invoiced now, Pro's unused time a credit on the customer's balance that Run's
+  invoices take, Run's runs so far invoiced), so the old one's ending, a later event, changes
+  nothing. Ending it is tried again at the event's retry if Stripe failed. A move to Run with 2
+  computers is refused (`409 plan_too_small`) until one is removed, and one to Pro with more than
+  its 2 people (who can't be removed); past due or unpaid, the portal comes first, to fix the card.
+- **The portal** has one settings, `manage` (`PORTAL_SETTINGS`): the card, the invoices, cancelling
+  at the period's end, and renewing; no plan updates. Cancelling Run keeps its runs metered until
+  the period's end, which invoices them with the period's last invoice; then the account is
+  `EXPIRED` and `POST /runs` refuses it (`account_expired`). A failed invoice is past due with the
+  same 3-day grace as Pro's.
+- **The setup script** makes the meter, Run's product (its unit "run", which Checkout and invoices
+  show) and price, the `manage` settings, archives Starter's product and prices (never deleted:
+  their subscriptions and invoices refer to them) and turns the settings of the plans before off,
+  but the account's default, which Stripe won't turn off: that one is made as `manage` is. Dev's sandbox had no Starter subscription to map
+  or cancel; staging and prod had no Stripe setup yet, so theirs makes Pro and Run from the start.
+
+Infrastructure (`infra/lib/payments.ts`): the `runsStart` function, its own role granted the table's
+`Query`, `GetItem`, `PutItem` and `UpdateItem` (its transaction's) and Stripe's key alone, 25 seconds
+as the other payment functions, and `POST /runs` behind the Cognito authorizer. The portal's
+function no longer reads a plan: `Query` alone.
+
+App: `src/main/api/runService.ts` says each run before it starts (`meteredForRun` in `main.ts`: a
+YOLO start for a section's YOLO run, its Continue and a pass over Needs you; a site alone for a
+site run from the list and each spool runner's job; never a test run), trying again with the same run id on no answer; only an account the backend
+last said is on Run (`SubscriptionService.last`) waits on the answer, and doesn't start a run that
+couldn't be counted, saying why. A second start while one is being said is refused. Its key is
+`userData/run-key.json`, 32 random bytes, kept like the installation id. The Account card
+(`src/shared/plan.ts`, `src/renderer/account.ts`) offers "OneProfile Run · $9.99 per run · any number of
+profiles" and "OneProfile Pro · $59.95/mo · 2 computers" (each its name over its terms) with a
+line saying what a run is; a paid plan's line has **Switch to Run** or **Switch to Pro** under
+Manage; Run's line says when it bills, and under it its runs this month and what they come to;
+at Run's computer limit, the panel offers **Switch to Pro**.
+
+Checked end to end on dev with Stripe's test mode and test clocks (deployment.md, "Deployed so far",
+"dev, OneProfile Pro and Run").
+
+Cost: one more function within Lambda's free tier, a request a run, and Stripe's own fees.

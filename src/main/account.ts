@@ -7,7 +7,7 @@ import { type SubscriptionService, UNKNOWN_PLAN } from "./api/subscriptionServic
 import type { TesterService } from "./api/testerService";
 import type { UpgradeService } from "./api/upgradeService";
 
-const UPGRADE_ACTIONS: readonly UpgradeAction[] = ["subscribe", "upgrade", "resubscribe", "fix-payment", "manage"];
+const UPGRADE_ACTIONS: readonly UpgradeAction[] = ["subscribe", "switch", "resubscribe", "fix-payment", "manage"];
 
 /** A value the renderer sent, as the text it should be: anything else is empty. */
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -20,7 +20,7 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
  * when the card shows a signed-in account: "unknown" offline, as nothing waits on it. And this
  * computer as one of the account's devices, registered when the card shows a signed-in account
  * with its terms accepted, within the plan's computers: the account's computers, removing one.
- * The plan as the backend says it after a refused request is pushed too. And the Subscribe, Upgrade,
+ * The plan as the backend says it after a refused request is pushed too. And the Subscribe, Switch,
  * Resubscribe, Fix payment and Manage buttons, which all lead to UpgradeService: Stripe's pages, in
  * the browser. `changed` hears every account view, answered or pushed: a sign-in, a sign-out, the
  * terms accepted. And the owner's testers, for the Admin view's Testers panel, which the sidebar
@@ -96,7 +96,7 @@ export function registerAccountIpc(
   ipcMain.handle("upgrade:start", (event, action: unknown, plan: unknown): Promise<UpgradeView> => {
     fromSidebar(event);
     if (!UPGRADE_ACTIONS.includes(action as UpgradeAction)) return Promise.resolve(upgrade().view());
-    return upgrade().start(action as UpgradeAction, plan === "starter" || plan === "pro" ? plan : undefined);
+    return upgrade().start(action as UpgradeAction, plan === "pro" || plan === "run" ? plan : undefined);
   });
   let watchingTesters = false;
   const tester = (channel: string, work: (...args: unknown[]) => Promise<TestersView>) =>

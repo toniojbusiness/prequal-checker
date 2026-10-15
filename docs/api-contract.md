@@ -9,7 +9,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | Route | Auth | Phase | Construct | App service |
 | --- | --- | --- | --- | --- |
 | `GET /health` | open | 1, built | `api.ts` | `statusService.ts` |
-| `GET /me` | token | 1, built (`userId`; `terms` in 3; `account` and `entitlements` in 4; `device` and `profiles` in 5; `account.role` and `account.tester` with the owner and testers; `session` in 9) | `account.ts` | `subscriptionService.ts`, `authService.ts`, `profileService.ts` |
+| `GET /me` | token | 1, built (`userId`; `terms` in 3; `account` and `entitlements` in 4; `device` and `profiles` in 5; `account.role` and `account.tester` with the owner and testers; `session` in 9; `account.usage` with OneProfile Run) | `account.ts` | `subscriptionService.ts`, `authService.ts`, `profileService.ts` |
 | `POST /terms` | token | 3, built | `account.ts` | `authService.ts` |
 | `POST /devices/register` | token, installation | 5, built | `devices.ts` | `deviceService.ts` |
 | `GET /devices` | token | 5, built | `devices.ts` | `deviceService.ts` |
@@ -23,6 +23,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `DELETE /admin/testers/{userId}` | token, active device, session, owner | built | `admin.ts` | `testerService.ts` |
 | `POST /billing/checkout` | token, the terms, not disabled, not never billed | 8, built | `payments.ts` | `upgradeService.ts` |
 | `POST /billing/portal` | token | 8, built | `payments.ts` | `upgradeService.ts` |
+| `POST /runs` | token, active device, session | built with OneProfile Run | `payments.ts` | `runService.ts` |
 | `POST /webhooks/stripe` | open, Stripe's signature | 8, built | `payments.ts` | none: Stripe calls it |
 
 ## Conventions
@@ -111,6 +112,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `session_taken_over` | Another installation took the session over from this one; `takenBy` (its `label`, `platform`, and `at`, when) |
 | 409 | `profile_limit_reached` | The plan's people are all claimed; `max` |
 | 409 | `no_billing_account` | `POST /billing/portal` for an account that never subscribed: it has no Stripe customer |
+| 409 | `plan_too_small` | `POST /billing/checkout` moving to a plan that allows fewer computers or people than the account has (Pro to Run with 2 computers, Run to Pro with 3 or more people); `plan`, `maxDevices`, `maxProfiles` (null: any number), and the account's `devices` and `profiles` |
 | 410 | `session_lost` | The lease renewed had run out and another installation took the session; `heldBy` |
 | 500 | `internal_error` | Anything else; the details are in the function's log, never in the answer |
 | 503 | `catalog_unavailable` | `GET /sites` before any site catalog is published to the environment |
@@ -142,7 +144,8 @@ account's items and its own clock (aws-architecture.md, "Account states"):
     "plan": "pro",
     "access": { "allowed": true, "reason": "trial" },
     "trial": { "plan": "pro", "startedAt": "2026-10-14T12:00:00Z", "endsAt": "2026-10-15T12:00:00Z", "remainingSeconds": 82800 },
-    "subscription": null
+    "subscription": null,
+    "usage": null
   },
   "entitlements": { "maxDevices": 2, "maxProfiles": 2, "swapsPer30Days": 2, "trialHours": 24 },
   "device": { "status": "ACTIVE", "swapsLeft": 2 },
@@ -158,8 +161,10 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
 - `account.state`: one of `TRIAL`, `ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`, `DISABLED`, `OWNER`
   (the owner's account), `TESTER` (a tester's, while its grant runs). A new account with neither a
   trial nor a subscription is `EXPIRED`.
-- `account.plan`: `starter` or `pro`: Pro for a tester, else the subscription's, or else the
-  trial's; null with neither, and for the owner's, which has no plan.
+- `account.plan`: `pro` (OneProfile Pro) or `run` (OneProfile Run): Pro for a tester, else the
+  subscription's, or else the trial's (always Pro); null with neither, and for the owner's, which
+  has no plan. A subscription of a plan there is no more (Starter's) answers null, and its
+  entitlements nothing.
 - `account.access`: whether the account may use the app, and why; the same decision every later
   route makes (the account checks, above). `reason` is one of:
 
@@ -187,6 +192,11 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
   `EXPIRED`, as the payment provider's webhook writes it), `plan`, `currentPeriodEnd`,
   `cancelAtPeriodEnd`, and `graceEndsAt` (3 days from the first failed payment, for `PAST_DUE`;
   null otherwise). Null otherwise.
+- `account.usage`, on OneProfile Run's Stripe subscription: `runs`, the runs billed in the
+  subscription's period so far (`POST /runs`; a new period counts from 0), and `centsPerRun`
+  (999), for the Account card's estimate ("2 runs this month · $19.98 so far"). Stripe's invoice is
+  what is charged. Null on any other plan, for the owner's and a tester's, and for a test
+  subscription the admin script set.
 - `entitlements`: what the plan allows the account (the plan's limits with the account's own
   overrides, if support granted any); null with no plan. For the owner's account each is null: no
   limit at all.
@@ -220,7 +230,7 @@ For the owner's account:
 ```json
 200 {
   "userId": "…",
-  "account": { "state": "OWNER", "plan": null, "access": { "allowed": true, "reason": "owner" }, "trial": null, "subscription": null, "role": "owner", "tester": null },
+  "account": { "state": "OWNER", "plan": null, "access": { "allowed": true, "reason": "owner" }, "trial": null, "subscription": null, "usage": null, "role": "owner", "tester": null },
   "entitlements": { "maxDevices": null, "maxProfiles": null, "swapsPer30Days": null, "trialHours": null },
   "device": { "status": "ACTIVE", "swapsLeft": null },
   "profiles": { "used": 3, "max": null, "salt": "…" }
@@ -254,7 +264,7 @@ Errors: `400 terms_version_unknown` (with `current`), `400 bad_request`.
 ### `POST /devices/register`
 
 Token, installation, the account checks. Registers the installation as a device of the account
-for this sign-in, `ACTIVE` at once, within the plan's devices (`maxDevices`: Starter 1, Pro 2; no
+for this sign-in, `ACTIVE` at once, within the plan's devices (`maxDevices`: Run 1, Pro 2; no
 limit for the owner's account). Signing in with the account's password is the proof: no code is
 emailed. Registering an `ACTIVE` device again only updates its `platform`, `appVersion`, `label`
 and `lastSeenAt`.
@@ -430,8 +440,8 @@ whatever its copy.
 
 ### `POST /profiles/claim`
 
-Token, active device, session, the account checks. Claims a person against the plan's limit (Starter 1,
-Pro 2; none for the owner's account, which answers `max: null`). `fingerprint` is derived on the computer (`src/main/api/profileService.ts`): scrypt (N
+Token, active device, session, the account checks. Claims a person against the plan's limit (Pro 2;
+none on Run, whose each profile's runs are billed, nor for the owner's account: both answer `max: null`). `fingerprint` is derived on the computer (`src/main/api/profileService.ts`): scrypt (N
 2^15, r 8, p 1, 32 bytes) of the profile's normalized identity (first and last name, letters only
 in lower case without accents; date of birth; SSN's digits) with `GET /me`'s `profiles.salt`,
 base64url (43 characters). The backend keys it again with the fingerprint secret (HMAC-SHA256)
@@ -503,38 +513,45 @@ Errors: `404 tester_not_found`, `403 owner_required`, the device and account che
 Token; the current terms accepted (`403 terms_required`), not turned off (`403
 account_disabled`), and not an account that is never billed, the owner's or a running tester's
 (`403 billing_exempt`). Not the other account checks: an account whose trial or subscription is over
-may subscribe, from any of its computers. Where the app's Subscribe and Upgrade buttons lead,
-opened in the browser.
+may subscribe, from any of its computers. Where the app's Subscribe and Switch buttons lead,
+opened in the browser. `plan` is `pro` or `run`.
 
 ```json
-{ "plan": "pro" }
+{ "plan": "run" }
 200 { "url": "https://checkout.stripe.com/c/pay/cs_test_…", "opens": "checkout" }
 200 { "url": "https://billing.stripe.com/p/session/…", "opens": "portal" }
 ```
 
 - With no subscription of the account's on in Stripe (asked of Stripe, not the table), a Stripe
-  Checkout page subscribing to the plan's monthly price, found by its lookup key
-  (`oneprofile-starter-monthly`, `oneprofile-pro-monthly`). For the account's own Stripe customer,
-  made at its first checkout with its verified email (for receipts) and its user id, and linked to
-  the account (`providerCustomerId`, found by GSI1); the account's user id as its
-  `client_reference_id`. Any of the customer's checkouts still open are closed first, so only one
-  can be paid.
-- With one on (active, past due or unpaid), never a second: the customer portal, straight to
-  confirming the move to `plan` where it can be made (an active subscription moving up, or down to
-  Starter when the account's computers and people fit Starter's), else its home page.
+  Checkout page subscribing to the plan's price, found by its lookup key:
+  `oneprofile-pro-monthly` ($59.95 a month, paid ahead) or `oneprofile-run-per-run` ($9.99 a run,
+  metered and invoiced at the month's end, so nothing is charged at the checkout but the card is
+  kept). For the account's own Stripe customer, made at its first checkout with its verified email
+  (for receipts) and its user id, and linked to the account (`providerCustomerId`, found by
+  GSI1); the account's user id as its `client_reference_id`. Any of the customer's checkouts still
+  open are closed first, so only one can be paid.
+- With one on that is already `plan`, or isn't paid up (past due or unpaid: its payment to fix
+  first), the customer portal's home page.
+- With one on the other plan, paid up (active, or set to cancel at its period's end): a move
+  between the plans, which Stripe's customer portal can't make to or from Run's price billed by
+  use. A Checkout page for `plan` as above, its subscription's metadata naming the one it replaces
+  (`replaces`); once the new one is paid for, the webhook ends the old one at once, its unused
+  time of Pro credited to the customer (toward the next invoices), its runs of Run invoiced. A
+  move to a plan whose computers or people the account has more of is refused first, `409
+  plan_too_small`: Pro to Run with 2 computers (one is to be removed first), Run to Pro with more
+  than Pro's 2 people (who can't be removed: the account stays on Run).
 - Checkout comes back to `<downloadsUrl>/billing/success.html` or `cancel.html`: pages saying to
   return to the app. Nothing here changes what the account may do: only the webhook does.
 
-Errors: `400 bad_request` (a plan that isn't `starter` or `pro`), `403 terms_required`, `403
-account_disabled`, `403 billing_exempt`, `403 device_removed`.
+Errors: `400 bad_request` (a plan that isn't `pro` or `run`), `409 plan_too_small`, `403
+terms_required`, `403 account_disabled`, `403 billing_exempt`, `403 device_removed`.
 
 ### `POST /billing/portal`
 
 Token. Stripe's customer portal for the account's customer, where the app's Manage, Fix payment and
-Resubscribe buttons lead: the card, the invoices, a move between the plans (none down to Starter
-while the account has more computers or people than Starter allows, as the terms say), cancelling
-at the period's end, and renewing a subscription set to end. It comes back to
-`<downloadsUrl>/billing/done.html`. No other check: the terms let anyone cancel, before a new
+Resubscribe buttons lead: the card, the invoices, cancelling at the period's end, and renewing a
+subscription set to end. Not a move between the plans: that is a checkout, above. It comes back
+to `<downloadsUrl>/billing/done.html`. No other check: the terms let anyone cancel, before a new
 version is accepted, with the account turned off, or made a tester (a customer can't lose the way
 to end a subscription it pays). The owner's account, which can't check out, has no customer.
 
@@ -544,6 +561,46 @@ to end a subscription it pays). The owner's account, which can't check out, has 
 ```
 
 Errors: `409 no_billing_account`, `403 device_removed`.
+
+### `POST /runs`
+
+Token, active device, session, the account checks. A run is starting: the app says it before each
+YOLO start from the sidebar (a section's YOLO, its Continue, a pass over Needs you) and each site
+run by itself (from the list, or a spool runner's job), and on OneProfile Run the backend alone
+decides whether it bills. A run is one YOLO pass over every section (prequalifications, sign-ups,
+simple sign-ups and quotes) for one profile, or one site run by itself. Within 24 hours of a billed
+pass's start, every YOLO start and every site run alone of the same profile is part of it; within
+24 hours of a billed site run alone, running that site again is.
+
+```json
+{ "runId": "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", "kind": "yolo", "profile": "q5Yc0b5a4f7e3c1d4e2f9a" }
+{ "runId": "…", "kind": "site", "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "site": "Jq3v9a8b7c6d5e4f3a2b0c" }
+200 { "run": { "id": "0b5a4f7e-…", "billed": true, "reason": "new_run" }, "usage": { "runs": 3, "centsPerRun": 999 } }
+200 { "run": { "id": "…", "billed": false, "reason": "retry" }, "usage": { "runs": 3, "centsPerRun": 999 } }
+200 { "run": { "id": "…", "billed": false, "reason": "not_metered" }, "usage": null }
+```
+
+- `runId`: a UUID the app makes for each start. The same id said again (the app trying again after
+  a timeout, or after a crash) is the same run: billed once, answered as the first time.
+- `kind`: `yolo` (a YOLO start) or `site` (a site run by itself, which also needs `site`).
+- `profile`, `site`: codes of 22 base64url characters, 16 bytes of HMAC-SHA256 of the profile, and
+  of the profile and the site, with a key the app makes and keeps on the computer
+  (`src/main/api/runService.ts`), which never leaves it. The backend can tell profiles and sites
+  apart, but never which they are.
+- On OneProfile Run's Stripe subscription (active, past due within its grace, or cancelled with its
+  period on): a start a billed run of the last 24 hours covers (a pass of the same profile; for a
+  site alone, also that site's own billed run alone) is a `retry`, billing nothing. Any other is a
+  `new_run`: told to Stripe once (a meter event of 1 on the meter `oneprofile_run`, its identifier
+  `<userId>.<runId>`, at the run's first request), then counted (the account's `USAGE`) and what it
+  covers kept for 24 hours. The run is told to Stripe before it is counted, and the app starts it
+  only once answered: should Stripe not answer, the run isn't counted (`500`), and the app says it
+  again with the same id or doesn't start it. A YOLO run started within a pass's 24 hours runs on
+  past them without a charge: only starts are billed.
+- Any other account (Pro, a trial, the owner's, a running tester's, a test subscription the admin
+  script set): `not_metered`, nothing written, nothing told to Stripe.
+
+Errors: `400 bad_request`, the session, device and account checks (an expired Run account may start
+none: `403 account_expired`).
 
 ### `POST /webhooks/stripe`
 
@@ -571,7 +628,13 @@ checkout's `client_reference_id` (or the subscription's metadata), linking it. A
 seen (its id kept 30 days) answers `200` and changes nothing; one older than the item's
 `lastEventAt` is only recorded; another subscription than the item's doesn't replace one still on.
 The item and the event's id are written in one transaction, on condition that the item is still
-the one read. Other events answer `200` and are ignored. A tester's subscription (one it had as a
+the one read. Other events answer `200` and are ignored.
+
+A subscription bought in place of another (a move between the plans: its metadata's `replaces`,
+`POST /billing/checkout`), once it is active, ends the other at once (prorated, invoiced now: Pro's
+unused time a credit, Run's runs so far billed), after it is written, so the other's ending changes
+nothing; if Stripe fails to end it, the answer is `500`, and Stripe's retry of the event (seen
+before, but its subscription read again for this) ends it. A tester's subscription (one it had as a
 customer) is written as Stripe says too: its `TESTER` state wins over it while the grant runs, so
 no payment counts against it, and after the grant the subscription stands as it truly is.
 

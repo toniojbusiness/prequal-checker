@@ -40,9 +40,9 @@ test("the account checks come after the token's: an ID token is turned away with
 test("a route's work is given the caller, the account it was checked with and its state", async () => {
   const { accounts, put } = memoryAccounts();
   await accounts.acceptTerms("user-123", { version: CURRENT_TERMS, at: "2026-10-14T00:00:00Z", installationId: null, network: null });
-  put("USER#user-123", "SUBSCRIPTION", { status: "ACTIVE", plan: "starter" });
+  put("USER#user-123", "SUBSCRIPTION", { status: "ACTIVE", plan: "run" });
   const handler = route(checkedAccount(() => accounts, ({ caller, account, status }) => json(200, { userId: caller.userId, accepted: account.termsAcceptedAt, state: status.state, plan: status.plan }), { now: NOW, device: "any" }));
-  assert.deepEqual(body(await handler(signedIn("GET /devices", claims))), { userId: "user-123", accepted: "2026-10-14T00:00:00Z", state: "ACTIVE", plan: "starter" });
+  assert.deepEqual(body(await handler(signedIn("GET /devices", claims))), { userId: "user-123", accepted: "2026-10-14T00:00:00Z", state: "ACTIVE", plan: "run" });
 });
 
 test("every later route refuses a disabled account (403 account_disabled) and an expired one (403 account_expired, and why)", async () => {
