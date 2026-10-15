@@ -1,5 +1,21 @@
+import { choice, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { PrequalAdapter } from "../adapters/types";
+
+/** Citi's purposes, as its buttons begin ("Other Select loan purpose: Other"), for the profile's loan purpose. */
+const PURPOSES: Record<string, RegExp> = {
+  "debt-consolidation": /^debt consolidation\b/i,
+  "credit-card-refinancing": /^debt consolidation\b/i,
+  "home-improvement": /^home improvement\b/i,
+  "major-purchase": /^major purchase\b/i,
+  vacation: /^vacation\b/i,
+};
+
+/**
+ * "How will this loan help you?", which the global loan purpose question doesn't know: the
+ * profile's purpose where Citi lists it, else "Other", the answer for no preference.
+ */
+const QUESTIONS: SiteQuestion[] = [{ id: "loanPurpose", ask: [/how will this loan help you/i], controls: ["radio"], answer: (p) => choice(PURPOSES[p.loanPurpose] ?? /^other\b/i) }];
 
 // Citi's personal loan "Let's check your rate" for new clients (linked as "Check your rate" from
 // citi.com/personal-loans: "Checking your personal loan interest rate will not affect your credit
@@ -19,6 +35,7 @@ export default {
       // "Next" or "Next: Personal Information", never a "Next" that asks for the rate itself.
       next: /^next(?!.*\b(rates?|offers?|results?|submit|check)\b)(: [a-z ]+)?$/i,
       submit: /^(next: )?(check|see|get) (my |your )?(rate|rates|offers?)$|^submit$/i,
+      questions: QUESTIONS,
       maxSteps: 8,
     }),
 } satisfies PrequalAdapter;
