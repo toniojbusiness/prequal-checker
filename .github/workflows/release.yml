@@ -4,9 +4,11 @@
 # runner for Windows (NSIS, x64) and the Mac (universal), checked to carry no site, and uploaded
 # with the update feeds that installed apps check. Ask the captain before each staging and prod run.
 #
-# No AWS key is stored here: GitHub's OpenID Connect token is traded for the environment's deployer
-# role (infra/lib/github.ts), which may read and write the downloads bucket's releases/ and no
-# other part of it. The repository's variables AWS_ACCOUNT_ID and AWS_REGION say where it is.
+# No AWS key is stored here: GitHub's OpenID Connect token is traded for the environment's releaser
+# role (infra/lib/github.ts), which trusts this repository's jobs in that GitHub environment, run
+# from master, alone, and may read the stack's outputs and read and write the downloads bucket's
+# releases/, and nothing else: not the deployer, as this job runs npm ci and electron-builder. The
+# repository's variables AWS_ACCOUNT_ID and AWS_REGION say where it is.
 name: Release the app
 on:
   workflow_dispatch:
@@ -57,7 +59,7 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
-          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/prequal-checker-${{ inputs.environment }}-deployer
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/prequal-checker-${{ inputs.environment }}-releaser
           aws-region: ${{ vars.AWS_REGION }}
       - name: Build, check and publish the release
         run: npm run release
