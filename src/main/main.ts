@@ -55,7 +55,7 @@ import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from 
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { Updates, updateMode } from "./updates";
 import { keepOnPage, onPage, rememberBounds, savedBounds } from "./window";
-import { MAX_PARALLEL, runQueue, sendersOf, START_SPACING_MS, type Settled } from "./yoloQueue";
+import { MAX_PARALLEL, PLATFORM_SPACING_MS, runQueue, sendersOf, START_SPACING_MS, type Settled } from "./yoloQueue";
 
 /** The value given after `flag` on the command line, if the flag is there. */
 function option(flag: string): string | undefined {
@@ -1536,6 +1536,7 @@ async function runYolo(run: YoloRun): Promise<void> {
       // A command-line run loads its sites no faster than one every --gap seconds.
       gapMs: cliYoloIds ? cliGapMs : 0,
       spacingMs: parallel > 1 ? Math.max(START_SPACING_MS, cliYoloIds ? cliGapMs : 0) : 0,
+      platformSpacingMs: parallel > 1 ? PLATFORM_SPACING_MS : 0,
       publish: publishYolo,
       ...(cliYoloIds ? { log: (line: string) => console.log(line) } : {}),
       onWait: (end) => {

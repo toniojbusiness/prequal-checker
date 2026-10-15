@@ -55,6 +55,7 @@ app.whenReady().then(async () => {
         lanes,
         gapMs: 0,
         spacingMs: 50,
+        platformSpacingMs: 0,
         publish: () => {},
         runSite: async (adapter, lane) => {
           most = Math.max(most, ++now);

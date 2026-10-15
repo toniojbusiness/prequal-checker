@@ -99,12 +99,12 @@ export interface PaceRules {
 }
 
 /**
- * The captain's: about 4 s between sites, 20 s between two of a platform, and at most 3 runs of a
+ * The captain's: 2 s between sites, 5 s between two of a platform, and at most 3 runs of a
  * site in a row, then a wait of 10 to 15 minutes.
  */
 export const PACE: Omit<PaceRules, "parallel"> = {
-  spacingMs: 4000,
-  platformSpacingMs: 20_000,
+  spacingMs: 2000,
+  platformSpacingMs: 5000,
   siteGapMs: 30_000,
   siteBurst: 3,
   siteWindowMs: 15 * 60_000,
