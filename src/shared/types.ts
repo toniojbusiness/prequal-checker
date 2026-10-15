@@ -498,9 +498,6 @@ export interface YoloPlan {
   waiting?: Array<{ platform: string; count: number; until: string }>;
 }
 
-/** The address a health check fills in, in place of the profile's: no account or code is the user's. */
-export const HEALTH_EMAIL = "test_app_cp123@gmail.com";
-
 /** How many days after a full health check the app reminds the user to run another. */
 export const HEALTH_DUE_DAYS = 7;
 
@@ -530,8 +527,10 @@ export interface HealthSite {
 }
 
 /**
- * A health check: every site run once in test mode, a few at a time, with HEALTH_EMAIL, stopping
- * at its code page or create button. Saved after every change. It holds no profile values.
+ * A health check: every site run once in test mode, a few at a time, stopping at its create
+ * button: in the owner's internal build with its test address, at its code page too; in a
+ * customer's, before any request that would send the profile's email, phone or SSN (HealthPlan.address).
+ * Saved after every change. It holds no profile values.
  */
 export interface HealthCheck {
   startedAt: string;
@@ -565,6 +564,11 @@ export interface HealthPlan {
   concurrency: number;
   /** About how long it takes, in minutes. */
   minutes: number;
+  /**
+   * The address it fills in, in place of the profile's: the owner's internal build's alone. Null
+   * in a customer's, whose check fills in the profile and never sends it, so no site is asked for a code.
+   */
+  address: string | null;
 }
 
 /** The Gmail connection that reads sign-up codes (docs/gmail-codes.md), as the sidebar sees it. */

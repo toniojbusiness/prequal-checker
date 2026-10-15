@@ -1,4 +1,4 @@
-import { BrowserWindow, type WebContents } from "electron";
+import { BrowserWindow, type Session, type WebContents } from "electron";
 import type { HealthCheck, HealthSite, Profile } from "../shared/types";
 import { fillOrSignedIn, handOffIfBlocked, requireSoftPullDisclosure } from "./adapters/guards";
 import type { PageShape } from "./adapters/stepFiller";
@@ -15,8 +15,15 @@ import { needOf } from "../shared/types";
 export interface HealthDeps {
   /** By id: the check's sites, in its order. */
   adapters: Map<string, Adapter>;
-  /** The saved profile with the health check's address (HEALTH_EMAIL) in place of its own. */
+  /** The profile it fills sites with (healthCheck.ts, healthProfile): the owner's with its test address, or a customer's own. */
   profile: Profile;
+  /**
+   * A customer's check (healthProfile's `withheld`): from before each site loads, no request of its
+   * window's session may carry the profile's email, phone or SSN (RequestFilter.withhold); the
+   * first that would is cancelled, and ends the site's check there. Returns what ends it. Unset in
+   * the owner's, whose test address takes the codes.
+   */
+  withhold?(session: Session, held: (url: string) => void): () => void;
   /** The window the check's hidden windows belong to, so they close with it. */
   parent?: BrowserWindow;
   allowed(adapter: Adapter, url: string): boolean;
@@ -48,12 +55,17 @@ const TEXTED_PAGE = `(() => /\\b(we('ve| have)? (sent|texted)|enter the (\\d-dig
 /** The hand-off that ends a site's check: a test run stops at the first. */
 class HandedOff extends Error {}
 
+/** A request that would have sent the profile's details (HealthDeps.withhold), which ends a site's check before it is sent. */
+class Withheld extends Error {}
+
 let made = 0;
 
 /**
  * One site's check: loads its start page once, in a hidden window of fresh in-memory storage,
  * and runs it as a test run (never submitting or creating anything, no Gmail), stopping at the
- * first hand-off: its code page, a bot check, a question. Returns how it ended and its form.
+ * first hand-off: its code page, a bot check, a question; and in a customer's check, at the first
+ * request that would send the profile's details (HealthDeps.withhold), never sent. Returns how it
+ * ended and its form.
  */
 export async function checkSite(adapter: Adapter, deps: HealthDeps, stop: AbortSignal): Promise<{ end: CheckEnd; shapes: PageShape[]; asked: boolean; stopped: boolean }> {
   const win = new BrowserWindow({
@@ -88,6 +100,10 @@ export async function checkSite(adapter: Adapter, deps: HealthDeps, stop: AbortS
   const cdp = new Cdp(contents, signal, (url) => deps.allowed(adapter, url));
   const shapes: PageShape[] = [];
   const end: CheckEnd = { kind: adapter.kind ?? "prequal" };
+  const unwithhold = deps.withhold?.(storage, () => {
+    end.withheld = true;
+    abort(new Withheld("It stopped before a request that would send your details"));
+  });
   let asked = false;
   const ctx: AdapterContext = {
     cdp,
@@ -117,7 +133,7 @@ export async function checkSite(adapter: Adapter, deps: HealthDeps, stop: AbortS
     if (adapter.kind !== "signup") await requireSoftPullDisclosure(cdp, adapter);
     end.outcome = await fillOrSignedIn(adapter, ctx);
   } catch (err) {
-    if (!(signal.reason instanceof HandedOff)) {
+    if (!(signal.reason instanceof HandedOff) && !(signal.reason instanceof Withheld)) {
       const code = (err as { code?: unknown } | null)?.code;
       if (typeof code === "string" && REFUSED.has(code)) end.blocked = `blocked the connection (${code})`;
       else end.error = signal.aborted ? (signal.reason as Error).message : err instanceof Error ? err.message : String(err);
@@ -135,11 +151,12 @@ export async function checkSite(adapter: Adapter, deps: HealthDeps, stop: AbortS
     replies?.stop();
     cdp.detach();
     win.destroy();
+    unwithhold?.();
     await storage.clearStorageData().catch(() => {});
     await storage.clearCache().catch(() => {});
   }
   if (end.handOff && asksForText(end.handOff)) end.texted = true;
-  return { end, shapes, asked, stopped: stop.aborted && !end.outcome && !end.handOff };
+  return { end, shapes, asked, stopped: stop.aborted && !end.outcome && !end.handOff && !end.withheld };
 }
 
 /** How long the next site waits after `walls` sites in a row met a bot wall: a minute, doubling, to 16. */

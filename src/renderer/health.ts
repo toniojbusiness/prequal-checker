@@ -1,4 +1,4 @@
-import { HEALTH_DUE_DAYS, HEALTH_EMAIL, type Api, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView } from "../shared/types";
+import { HEALTH_DUE_DAYS, type Api, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView } from "../shared/types";
 import { tally } from "./text";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -64,16 +64,19 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
       options.log(options.cleanError(err), true);
       return;
     }
-    const { count: n, concurrency, minutes } = plan;
+    const { count: n, concurrency, minutes, address } = plan;
     const time = minutes < 60 ? `about ${minutes} min` : `about ${Math.floor(minutes / 60)} h${minutes % 60 >= 5 ? ` ${Math.round((minutes % 60) / 5) * 5} min` : ""}`;
     $("health-confirm-message").replaceChildren(
       h("p", { className: "confirm-title", textContent: `Check all ${n} sites in test mode?` }),
       h(
         "ul",
         { className: "confirm-list" },
-        h("li", { textContent: `Each loads once, in fresh browser storage, with your profile but the test address ${HEALTH_EMAIL}, and stops at its code page or create button.` }),
+        // The owner's internal build fills in its test address, which takes the codes; a customer's, their own, never sent.
+        ...(address
+          ? [h("li", { textContent: `Each loads once, in fresh browser storage, with your profile but the test address ${address}, and stops at its code page or create button.` })]
+          : [h("li", { textContent: "Each loads once, in fresh browser storage, filled from your profile, and stops before your email, phone or SSN would be sent: no site creates, submits or sends you a code." })]),
         h("li", { textContent: `${concurrency} run at once, spaced out: ${time}.` }),
-        h("li", { textContent: "A platform that limits its codes (Shopify) has as many sites checked as it sends codes; the rest go first next time." }),
+        ...(address ? [h("li", { textContent: "A platform that limits its codes (Shopify) has as many sites checked as it sends codes; the rest go first next time." })] : []),
       ),
       h("strong", { className: "test-note", textContent: "Nothing is submitted or created, and your sites' outcomes stay as they are." }),
     );

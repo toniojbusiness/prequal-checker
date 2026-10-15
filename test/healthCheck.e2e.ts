@@ -2,16 +2,22 @@
 // each outcome it tells apart, its limits on how many sites load at once, and Stop.
 import { app } from "electron";
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { fillSteps } from "../src/main/adapters/stepFiller";
 import type { Adapter, SignupAdapter } from "../src/main/adapters/types";
 import type { QuotaState } from "../src/main/codeQuota";
-import type { Fingerprint } from "../src/main/healthCheck";
+import { healthProfile, type Fingerprint } from "../src/main/healthCheck";
 import { runHealthCheck, type HealthDeps } from "../src/main/healthRunner";
 import type { Platform } from "../src/main/platforms";
-import { HEALTH_EMAIL, type HealthCheck, type HealthSite } from "../src/shared/types";
+import { RequestFilter } from "../src/main/requestFilter";
+import type { HealthCheck, HealthSite } from "../src/shared/types";
 import { testProfile } from "./profile";
 import { keepInBackground } from "../src/main/background";
 import { check, finish } from "./e2eChecks";
+
+/** The owner's test address, as an internal build has it (scripts/catalog.mjs). */
+const HEALTH_EMAIL = "test_app_cp123@gmail.com";
 
 // Never in front of what the user is doing, nor in the Dock (background.ts).
 keepInBackground();
@@ -107,6 +113,10 @@ function deps(sites: Adapter[], over: Partial<HealthDeps> = {}): HealthDeps & { 
 
 app.on("window-all-closed", () => {});
 
+// Every session's requests go through the app's filter, as main.ts has them (session-created).
+const filter = new RequestFilter({ blockedHosts: [], firstPartyOnly: false });
+app.on("session-created", (session) => filter.watch(session));
+
 app.whenReady().then(async () => {
   const byId = (c: HealthCheck) => Object.fromEntries(c.sites.map((s) => [s.id, s])) as Record<string, HealthSite>;
   let kept: Record<string, Fingerprint> = {};
@@ -196,6 +206,69 @@ app.whenReady().then(async () => {
     assert.deepEqual(waits, ["denied-signup showed a bot check, so the next site waits a while, in case sites are flagging this network."]);
     assert.equal(byId(run)["create-signup"]!.state, "queued", "the next site hadn't started a minute later");
   });
+
+  // A customer's build has no test address: its check fills in the customer's own profile, and
+  // no request carries its email, phone or SSN, so no site is asked for a code.
+  await check("a customer's check fills in the customer's own details, never sends them, and so never reaches a code request", async () => {
+    const requests: string[] = [];
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        requests.push(`${req.method} ${req.url} ${body}`);
+        const html = (b: string) => res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><title>Join</title>${b}`);
+        if (req.url === "/lookup") return html(`<main id="root"><form onsubmit="return false">
+          <label for="em">Email</label><input id="em" type="email" name="email" autocomplete="email">
+          <button type="button" onclick="fetch('/send-code', { method: 'POST', body: JSON.stringify({ email: em.value }) }).then(() => { root.innerHTML = '<h1>Enter code</h1><p>We emailed you a 6-digit code.</p><input autocomplete=one-time-code>'; })">Continue</button>
+        </form></main>`);
+        if (req.url === "/address-bar") return html(`<form onsubmit="return false">
+          <label for="em">Email</label><input id="em" type="email" name="email" autocomplete="email">
+          <button type="button" onclick="location.href = '/code?email=' + encodeURIComponent(em.value)">Continue</button>
+        </form>`);
+        if (req.url === "/beacon") return html(form(`<label for="ph">Phone number</label><input id="ph" type="tel" name="phone" autocomplete="tel"
+          oninput="navigator.sendBeacon('/track', new Blob(['phone=' + this.value.replace(/(\\d{3})(\\d{3})(\\d{4})/, '($1) $2-$3')]))">`));
+        if (req.url === "/create") return html(form());
+        res.writeHead(200, { "content-type": "text/html" }).end("<h1>Enter code</h1><p>We emailed you a 6-digit code.</p>");
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const sites = [site("lookup-signup", `${base}/lookup`), site("address-bar-signup", `${base}/address-bar`), site("beacon-signup", `${base}/beacon`), site("create-form-signup", `${base}/create`)];
+      const customer = { ...testProfile, email: "dana.customer@example.com" };
+      // The customer's build: no test address (buildMode.ts's HEALTH_EMAIL is null there).
+      const { profile, withheld } = healthProfile(customer, null);
+      assert.equal(profile.email, customer.email);
+      const held: string[] = [];
+      const run = newCheck(sites);
+      const d = deps(sites, {
+        profile,
+        withhold: (session, onHeld) => filter.withhold(session, withheld, (url) => {
+          held.push(url);
+          onHeld(url);
+        }),
+      });
+      await runHealthCheck(run, d, new AbortController().signal);
+      const got = byId(run);
+      assert.deepEqual(Object.fromEntries(Object.entries(got).map(([id, s]) => [id, [s.outcome, s.reason]])), {
+        "lookup-signup": ["passed", "It filled up to the step that sends your details, and stopped there."],
+        "address-bar-signup": ["passed", "It filled up to the step that sends your details, and stopped there."],
+        "beacon-signup": ["passed", "It filled up to the step that sends your details, and stopped there."],
+        "create-form-signup": ["passed", "It filled up to its create button."],
+      });
+      assert.equal(held.length, 3, `held back: ${held.join(", ")}`);
+      const sent = requests.join("\n");
+      assert.ok(!sent.includes(customer.email) && !sent.includes(encodeURIComponent(customer.email)), `no request carried the customer's email:\n${sent}`);
+      assert.ok(!sent.replace(/\D/g, "").includes(customer.phone), "nor their phone");
+      assert.ok(!sent.includes(HEALTH_EMAIL), "nor the owner's test address");
+      assert.ok(!/\/send-code|\/code\b/.test(sent), `no code was asked for:\n${sent}`);
+      // A page that sends each keystroke has sent the digits typed before the last: never the whole number.
+      assert.ok(requests.some((r) => r.startsWith("POST /track phone=206555010")), "the beacon page sent as the phone was typed");
+      assert.deepEqual(d.codes, [], "no code counted against any platform");
+    } finally {
+      server.close();
+    }
+  }, 120_000);
 
   finish();
 });

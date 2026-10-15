@@ -1,6 +1,6 @@
 import { started } from "./startup";
 import { APP_ID, PRODUCT_NAME, STORAGE_NAME } from "./identity";
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, safeStorage, session, shell, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, safeStorage, session, shell, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type Session, type WebContents } from "electron";
 import { MacUpdater, NsisUpdater } from "electron-updater";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statS
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AuthView, type BackendStatus, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type SitesView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AuthView, type BackendStatus, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerSessionIpc } from "./account";
@@ -17,13 +17,13 @@ import { LOCKED, UNREACHABLE } from "./api/accessGate";
 import { REMOVED_NOTICE } from "./api/authService";
 import { Backend } from "./api/backend";
 import { builtBackend } from "./api/config";
-import { BUILD } from "./buildMode";
+import { BUILD, HEALTH_EMAIL } from "./buildMode";
 import { followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
 import type { Adapter, AdapterContext, EmailReader, SubmitReport } from "./adapters/types";
 import { CodeQuotas, quotaFile, type CodeResult, type QuotaState } from "./codeQuota";
-import { checkOrder, HealthStore, healthFile, minutesFor } from "./healthCheck";
+import { checkOrder, HealthStore, healthFile, healthProfile, minutesFor } from "./healthCheck";
 import { runHealthCheck } from "./healthRunner";
 import { Cdp, DEEP, readPage } from "./cdp";
 import { explore, parseSteps, type ExplorePage } from "./explore";
@@ -1580,18 +1580,20 @@ function sendHealth(): void {
 
 function planHealth(): HealthPlan {
   const count = healthSites().length;
-  return { count, concurrency: HEALTH_CONCURRENCY, minutes: minutesFor(count, HEALTH_CONCURRENCY) };
+  return { count, concurrency: HEALTH_CONCURRENCY, minutes: minutesFor(count, HEALTH_CONCURRENCY), address: HEALTH_EMAIL };
 }
 
 /**
- * Starts a health check (healthRunner.ts) of every site, with the saved profile's values but
- * HEALTH_EMAIL, in fresh storage: nothing is created and the ledger isn't touched. Saved as it
- * goes; a full check that ends without Stop is the one the reminder counts.
+ * Starts a health check (healthRunner.ts) of every site, in fresh storage: nothing is created and
+ * the ledger isn't touched. The owner's internal build fills in the saved profile's values but its
+ * test address (HEALTH_EMAIL), which takes the codes; a customer's, the profile as it is, and no
+ * request carries its email, phone or SSN (healthProfile), so no site is asked for a code. Saved
+ * as it goes; a full check that ends without Stop is the one the reminder counts.
  */
 async function startHealth(count: number): Promise<void> {
   canRun();
   await sessionForRun();
-  const profile = { ...(await profileForRun()), email: HEALTH_EMAIL };
+  const { profile, withheld } = healthProfile(await profileForRun(), HEALTH_EMAIL);
   const sites = healthSites();
   if (sites.length !== count) throw new Error("The list of sites changed. Click Run check again.");
   const saved = healthStore.load();
@@ -1615,8 +1617,10 @@ async function startHealth(count: number): Promise<void> {
       allowed: (adapter, url) => isAllowedUrl(adapter, url),
       opened: (contents, adapter) => requests.open(contents, adapter),
       platformOf: sitePlatform,
-      quota: (platform, pending) => quotas.state(platform, HEALTH_EMAIL, Date.now(), pending),
-      recordCode: (platform, site, at) => void quotas.record(platform, HEALTH_EMAIL, { at, site, result: "unknown" }),
+      ...(withheld.length ? { withhold: (session: Session, held: (url: string) => void) => requests.withhold(session, withheld, held) } : {}),
+      // Codes go to the owner's test address alone: a customer's check asks for none.
+      quota: (platform, pending) => (HEALTH_EMAIL ? quotas.state(platform, HEALTH_EMAIL, Date.now(), pending) : { open: true }),
+      recordCode: (platform, site, at) => void (HEALTH_EMAIL && quotas.record(platform, HEALTH_EMAIL, { at, site, result: "unknown" })),
       fingerprints: saved.fingerprints,
       concurrency: HEALTH_CONCURRENCY,
       gapMs: healthIds ? cliGapMs || HEALTH_GAP_MS : HEALTH_GAP_MS,

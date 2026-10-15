@@ -10,6 +10,12 @@ export interface AccountItem {
   termsAcceptedAt?: string;
   /** Set by an administrator (the admin script): the account may do nothing until it is cleared. */
   disabledAt?: string;
+  /**
+   * When the account's password was last reset (postConfirmation.ts): every sign-in from before then
+   * is over, its access tokens refused (signedOutRefusal) as Cognito's own sign-out revoked its
+   * refresh tokens.
+   */
+  signedOutAt?: string;
   disabledReason?: string;
   /** The devices that hold one of the plan's: ACTIVE ones (and PENDING ones left from before codes were dropped). */
   activeDevices?: number;
@@ -305,6 +311,8 @@ export interface Accounts {
   claimProfile(userId: string, claim: { key: string; at: string; installationId: string | null; maxProfiles: number | null }): Promise<ClaimOutcome>;
   /** The account's profile salt: `salt` kept the first time, the one kept after. Null for an account with no ACCOUNT item. */
   profileSalt(userId: string, salt: string): Promise<string | null>;
+  /** Ends every sign-in of the account from before `at` (a password reset): its signedOutAt, where it has an ACCOUNT item ("conflict" where it hasn't). */
+  signOutBefore(userId: string, at: string): Promise<Written>;
   /**
    * Makes the account a tester (roles.ts), from `grant.grantedAt` until `grant.endsAt` (none: until
    * cancelled), replacing any grant it had (a new end, or one cancelled given again), and records
@@ -642,6 +650,19 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         if ((err as { name?: string }).name === "ConditionalCheckFailedException") return null;
         throw err;
       }
+    },
+    async signOutBefore(userId, at) {
+      return written(
+        client.send(
+          new UpdateCommand({
+            TableName: tableName,
+            Key: accountKey(userId),
+            UpdateExpression: "SET signedOutAt = :at",
+            ConditionExpression: "attribute_exists(PK)",
+            ExpressionAttributeValues: { ":at": at },
+          }),
+        ),
+      );
     },
     async grantTester(userId, grant, audit) {
       await client.send(

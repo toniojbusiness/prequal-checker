@@ -2,7 +2,7 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { accessOf, limitsOf } from "../lib/accountCheck.ts";
 import { type AccountRecord, type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
 import { accountStatus, type TrialRefused } from "../lib/accountState.ts";
-import { type Caller, signedIn } from "../lib/caller.ts";
+import { type Caller, signedIn, signedOutRefusal } from "../lib/caller.ts";
 import { computerKeyFromEnvironment } from "../lib/computers.ts";
 import { standingOf, swapsLeft } from "../lib/devices.ts";
 import { json, route, timestamp } from "../lib/http.ts";
@@ -55,6 +55,8 @@ export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
       const planItem = (plan: PlanId) => plans.get(plan) ?? plans.set(plan, table.plan(plan)).get(plan)!;
 
       let record = await table.record(caller.userId);
+      const signedOut = signedOutRefusal(record.account, caller);
+      if (signedOut) return signedOut;
       let trialRefused: TrialRefused | undefined;
       if (trialDue(record, caller)) ({ record, trialRefused } = await startTrial(table, caller, record, at, planItem, computerKey, log));
 

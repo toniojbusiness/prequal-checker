@@ -1,7 +1,7 @@
 import { build } from "esbuild";
 import { cp, mkdir, rm } from "node:fs/promises";
 import { backendFor } from "./scripts/backend.mjs";
-import { buildMode, noSites, siteInputs, SITES_BUNDLE } from "./scripts/catalog.mjs";
+import { buildMode, mainDefines, noSites, siteInputs, SITES_BUNDLE } from "./scripts/catalog.mjs";
 import { checkSites } from "./scripts/check-sites.mjs";
 import { writeSites } from "./scripts/sites.mjs";
 
@@ -32,7 +32,7 @@ const [main] = await Promise.all([
     platform: "node",
     format: "cjs",
     external: ["electron"],
-    define: { __PQ_BACKEND__: JSON.stringify(backend), __PQ_BUILD__: JSON.stringify(mode) },
+    define: mainDefines(mode, backend),
     ...(customer ? { plugins: [noSites], metafile: true } : {}),
   }),
   // Every site on its own, for a spool runner of another checkout to load (src/main/siteBundles.ts).

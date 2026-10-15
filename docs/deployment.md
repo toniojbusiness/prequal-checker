@@ -153,7 +153,7 @@ Signing in is checked from the app (`npm start`): **Create account** on the sign
 signs in at once (no code is emailed: the pre sign-up trigger checks the address, section 10). A
 test account is deleted after with `aws cognito-idp admin-delete-user --user-pool-id <UserPoolId> --username <email>`.
 
-The functions' logs are in CloudWatch, `/aws/lambda/prequal-checker-<env>-preSignUp`, `-health`, `-me`, `-terms`,
+The functions' logs are in CloudWatch, `/aws/lambda/prequal-checker-<env>-preSignUp`, `-postConfirmation`, `-health`, `-me`, `-terms`,
 `-devicesRegister`, `-devicesList`, `-devicesRemove`, `-sessionsLease`, `-sessionsRelease`, `-profilesClaim`, `-sites`,
 `-runsStart`, `-billingCheckout`, `-billingPortal`, `-stripeWebhook`, `-adminTestersCreate`, `-adminTestersList` and
 `-adminTestersCancel`;
@@ -324,6 +324,16 @@ own sender (`COGNITO_DEFAULT`, from `no-reply@verificationemail.com`), in every 
 is nothing to set up: no domain, no SES identity, no production access. Cognito's sender allows 50
 emails a day a user pool, plenty for password resets alone; past it, a reset is refused for the day
 (the app says "Too many tries").
+
+A reset signs out every computer on the account: the user pool's post confirmation trigger
+(`postConfirmation`, `backend/src/handlers/postConfirmation.ts`) calls Cognito's
+`AdminUserGlobalSignOut`, which revokes the account's refresh tokens, and writes the ACCOUNT item's
+`signedOutAt`, so the backend refuses the access tokens the other computers still hold (`401
+signed_out`; API Gateway's authorizer would take them until they expire). Each of them signs out at
+its next request, within its session's 2-minute renewal, saying "Your OneProfile password was reset,
+which signed out every computer on your account." The computer that reset it says so too. Its log
+has `password reset: every computer signed out`; a failed call is logged as an error, never thrown
+back to Cognito, as the password is changed whatever.
 
 Nothing else is emailed:
 
@@ -1186,6 +1196,15 @@ test clocks, through the app's own services (`Backend`: the sign-in, the device 
 
 Each alarm topic's email subscription, dev's and staging's, still waits on its confirmation
 (step 2).
+
+**dev, a password reset signs out every computer**, on 2026-10-15 (UTC), from `fm/pq-qa-pass2`
+rebased on master: the diff added the `postConfirmation` function, its role, policies and log
+group, and the user pool's `PostConfirmation` trigger (an in-place change of its `LambdaConfig`,
+nothing replaced), and updated every function's code (the token check). Checked with a throwaway
+account on two installations: one signed in, the other reset the password with the emailed code;
+the trigger logged `password reset: every computer signed out` and wrote `signedOutAt`, and the
+signed-in one was signed out 78 s later with the reset notice; both signed in again with the new
+password. The account, its items and its mailbox were deleted after.
 
 Prod is not deployed yet: section 17 releases it. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

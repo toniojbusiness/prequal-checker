@@ -84,6 +84,7 @@ export class Backend {
             observe: (answer) => {
               const { path, code, body } = answer;
               if (code === "device_removed" || (path === "/me" && (body as Me | undefined)?.device?.status === "REMOVED")) this.auth.removedHere();
+              else if (code === "signed_out") this.auth.signedOutByReset();
               else if (code) this.refused(path, code);
               this.session.observe(answer);
             },

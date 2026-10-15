@@ -1,4 +1,4 @@
-import type { Session, WebContents } from "electron";
+import type { OnBeforeRequestListenerDetails, Session, WebContents } from "electron";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Adapter } from "./adapters/types";
@@ -104,6 +104,36 @@ export function firstPartyOnlyRefusal(argv: readonly string[]): string | null {
 export type BlockReason = "blocked-domains" | "third-party" | "redirect" | "popup";
 
 /**
+ * Whether a request (its URL and its body, as text) carries one of `values`: an email in any
+ * case, as typed or URL-encoded; a number (a phone, an SSN) by its digits, however the page
+ * formats it.
+ */
+export function carries(url: string, body: string, values: readonly string[]): boolean {
+  const text = `${url}\n${body}`;
+  let words = text.toLowerCase();
+  try {
+    words += `\n${decodeURIComponent(text.replace(/\+/g, " ")).toLowerCase()}`;
+  } catch {
+    // Not URL-encoded throughout: as it is.
+  }
+  const digits = text.replace(/\D/g, "");
+  return values.some((value) => {
+    const number = value.replace(/\D/g, "");
+    return /^[\d\s()+.-]+$/.test(value) && number.length >= 7 ? digits.includes(number) : words.includes(value.toLowerCase());
+  });
+}
+
+/** A request's body as text: its bytes, and a Blob's read from the session; a file's name only. */
+async function bodyOf(details: OnBeforeRequestListenerDetails, session: Session): Promise<string> {
+  const parts = await Promise.all((details.uploadData ?? []).map(async (part) => {
+    if (part.bytes) return part.bytes.toString("utf8");
+    if (part.blobUUID) return (await session.getBlobData(part.blobUUID).catch(() => Buffer.alloc(0))).toString("utf8");
+    return part.file ?? "";
+  }));
+  return parts.join("\n");
+}
+
+/**
  * Whether a first-party-only load of `site` may request `host`: the site's registrable domains
  * (of each of its allowedDomains) and their subdomains, the site's own CDN domains (one whose
  * name starts with a site domain's, of 4 letters or more: targetimg1.com for target.com), and
@@ -127,6 +157,8 @@ export class RequestFilter {
   private readonly sites = new Map<number, Pick<Adapter, "allowedDomains">>();
   /** Each host blocked, with why: the first reason it was. */
   readonly blocked = new Map<string, BlockReason>();
+  /** The values no request of a session may carry (withhold), and who hears of one that would have. */
+  private readonly withheld = new Map<Session, { values: readonly string[]; held(url: string): void }>();
 
   constructor(
     private readonly options: {
@@ -148,8 +180,27 @@ export class RequestFilter {
     session.webRequest.onBeforeRequest((details, callback) => {
       const reason = this.verdict(details.url, details.resourceType, details.webContentsId);
       if (reason) this.record(hostOf(details.url)!, reason);
-      callback({ cancel: !!reason });
+      const keep = this.withheld.get(session);
+      if (reason || !keep) return callback({ cancel: !!reason });
+      void bodyOf(details, session).then((body) => {
+        const carried = carries(details.url, body, keep.values);
+        if (carried) keep.held(details.url);
+        callback({ cancel: carried });
+      }, () => callback({ cancel: true }));
     });
+  }
+
+  /**
+   * From now on, no request of `session` carries any of `values` (carries): one that would is
+   * cancelled, never sent, and `held` hears of it. A customer's health check withholds the
+   * profile's email, phone and SSN this way (healthRunner.ts). Returns what ends it.
+   */
+  withhold(session: Session, values: readonly string[], held: (url: string) => void): () => void {
+    const keep = { values, held };
+    this.withheld.set(session, keep);
+    return () => {
+      if (this.withheld.get(session) === keep) this.withheld.delete(session);
+    };
   }
 
   /** From now on, `contents` is open on `site`: for a first-party-only run, it loads from its domains only. */

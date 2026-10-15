@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { firstParty, firstPartyOnlyRefusal, readBlockedHosts, registrableDomain, RequestFilter } from "../src/main/requestFilter";
+import { carries, firstParty, firstPartyOnlyRefusal, readBlockedHosts, registrableDomain, RequestFilter } from "../src/main/requestFilter";
 
 test("reads a blocked-domains file's hosts, without comments, schemes, paths or wildcards", () => {
   const file = path.join(mkdtempSync(path.join(tmpdir(), "pq-blocked-")), "blocked-domains.txt");
@@ -57,4 +57,16 @@ test("--first-party-only goes with test loads and a --test-mode spool runner, ne
   assert.match(firstPartyOnlyRefusal([...app, "--yolo-spool", "/tmp/spool", "--create-accounts", "--first-party-only"]) ?? "", /only in --test-mode/);
   assert.match(firstPartyOnlyRefusal([...app, "--yolo-spool", "/tmp/spool", "--test-mode", "--create-accounts", "--first-party-only"]) ?? "", /only in --test-mode/);
   assert.match(firstPartyOnlyRefusal([...app, "--yolo", "x-signup", "--create-accounts", "--first-party-only"]) ?? "", /is for --explore/);
+});
+
+test("a request carries a withheld value however it is written: an email in any case or URL-encoded, a number by its digits", () => {
+  const values = ["Dana.Customer@example.com", "2065550100", "123456789"];
+  assert.ok(carries("https://shop.example/api/lookup", '{"email":"dana.customer@example.com"}', values), "in a JSON body, in another case");
+  assert.ok(carries("https://shop.example/code?email=Dana.Customer%40example.com", "", values), "URL-encoded in the address");
+  assert.ok(carries("https://shop.example/signup", "email=dana.customer%40example.com&x=1", values), "form-encoded");
+  assert.ok(carries("https://shop.example/track", "phone=(206) 555-0100", values), "a phone, formatted");
+  assert.ok(carries("https://shop.example/apply", "ssn=123-45-6789", values), "an SSN, with dashes");
+  assert.ok(!carries("https://shop.example/track", "phone=(206) 555-010", values), "the digits typed before the last");
+  assert.ok(!carries("https://shop.example/api/lookup", '{"email":"dana.customer@example.co"}', values), "another address");
+  assert.ok(!carries("https://shop.example/page?id=42", "", values));
 });

@@ -12,7 +12,9 @@ import {
   UserPoolEmail,
   VerificationEmailStyle,
 } from "aws-cdk-lib/aws-cognito";
+import { Policy, PolicyStatement } from "aws-cdk-lib/aws-iam";
 import { Construct } from "constructs";
+import type { Data } from "./data.ts";
 import { BackendFunction, type FeatureProps } from "./feature.ts";
 
 /**
@@ -20,7 +22,8 @@ import { BackendFunction, type FeatureProps } from "./feature.ts";
  * app is a public client: it holds no secret, as anything in it can be read. Customers sign up and
  * sign in inside the app, through the user pool's API (docs/aws-architecture.md, "Signing in"): no
  * code is emailed at sign-up, as the pre sign-up trigger checks the address and confirms the account.
- * The only email the user pool sends is a forgotten password's code, with Cognito's own sender.
+ * The only email the user pool sends is a forgotten password's code, with Cognito's own sender, and
+ * a password reset with it signs out every computer on the account (the post confirmation trigger).
  * And the owners group: the owner's account, unrestricted and never billed (backend/src/lib/roles.ts).
  */
 export class Auth extends Construct {
@@ -31,12 +34,23 @@ export class Auth extends Construct {
   readonly userPool: UserPool;
   readonly appClient: UserPoolClient;
 
-  constructor(scope: Construct, id: string, props: FeatureProps) {
+  constructor(scope: Construct, id: string, props: FeatureProps & { data: Data }) {
     super(scope, id);
-    const { config, prefix } = props;
+    const { config, prefix, data } = props;
     // Checks a new account's email (its shape, and that its domain takes email) and confirms the
     // account at once (backend/src/handlers/preSignUp.ts). It asks DNS alone: it is granted nothing.
     const preSignUp = new BackendFunction(this, "PreSignUp", { ...props, handler: "preSignUp", description: "Cognito's pre sign-up trigger: checks a new account's email, and confirms the account" });
+    // After a forgotten password is reset, signs out every computer on the account (Cognito's global
+    // sign-out) and records when, so the backend refuses the access tokens they still hold
+    // (backend/src/handlers/postConfirmation.ts): an update of the ACCOUNT item; its sign-out call is
+    // granted below, once the user pool exists.
+    const postConfirmation = new BackendFunction(this, "PostConfirmation", {
+      ...props,
+      handler: "postConfirmation",
+      description: "Cognito's post confirmation trigger: a password reset signs out every computer on the account",
+      environment: { TABLE_NAME: data.table.tableName },
+    });
+    data.grant(postConfirmation.role, "dynamodb:UpdateItem");
     this.userPool = new UserPool(this, "UserPool", {
       userPoolName: prefix,
       // Free up to 10,000 monthly users; the paid Plus plan's threat protection isn't needed at this size.
@@ -66,7 +80,7 @@ export class Auth extends Construct {
       userVerification: { emailStyle: VerificationEmailStyle.CODE, emailSubject: "Your OneProfile code", emailBody: "Your OneProfile code is {####}. If you didn't ask for it, you can ignore this email." },
       // An account an administrator makes has a temporary password, shown to whoever made it and
       // never emailed (MessageAction SUPPRESS), changed at its first sign-in.
-      lambdaTriggers: { preSignUp: preSignUp.function },
+      lambdaTriggers: { preSignUp: preSignUp.function, postConfirmation: postConfirmation.function },
       deletionProtection: config.deletionProtection,
       removalPolicy: config.dataRemovalPolicy,
     });
@@ -101,6 +115,12 @@ export class Auth extends Construct {
     // Their logical ids are fixed, apart from where the construct sits: a changed one would make
     // CloudFormation create a new, empty user pool, and passwords can't be moved to it.
     (this.userPool.node.defaultChild as CfnUserPool).overrideLogicalId("UserPool");
+    // The trigger's sign-out of this user pool alone, in a policy of its own: in the function's own
+    // policy it would make the pool (which names the function) and the function wait on each other.
+    new Policy(this, "PostConfirmationSignOut", {
+      roles: [postConfirmation.role],
+      statements: [new PolicyStatement({ actions: ["cognito-idp:AdminUserGlobalSignOut"], resources: [this.userPool.userPoolArn] })],
+    });
     (this.appClient.node.defaultChild as CfnUserPoolClient).overrideLogicalId("DesktopClient");
   }
 }

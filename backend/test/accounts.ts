@@ -100,6 +100,11 @@ export function memoryAccounts() {
       if (!found.profileSalt) put(user(userId), "ACCOUNT", { profileSalt: salt });
       return account(userId)?.profileSalt ?? salt;
     },
+    async signOutBefore(userId, at) {
+      if (!account(userId)) return "conflict";
+      put(user(userId), "ACCOUNT", { signedOutAt: at });
+      return "written";
+    },
     async grantTester(userId, grant, audit) {
       writing("grantTester");
       items.set(key(user(userId), "TESTER"), { GSI1PK: "TESTERS", GSI1SK: user(userId), ...grant });

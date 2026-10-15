@@ -1,7 +1,7 @@
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import type { AccountItem, AccountRecord, Accounts } from "./accounts.ts";
 import { type AccessReason, type AccountStatus, accountStatus, type StatusInput } from "./accountState.ts";
-import { type Caller, signedIn } from "./caller.ts";
+import { type Caller, signedIn, signedOutRefusal } from "./caller.ts";
 import { deviceRefusal, removed, standingOf } from "./devices.ts";
 import { json, type Response } from "./http.ts";
 import { entitlementsOf, type Limits, NO_LIMITS, type PlanId } from "./plans.ts";
@@ -94,6 +94,8 @@ export function checkedAccount<E extends APIGatewayProxyEventV2WithJWTAuthorizer
     const table = accounts();
     const record = await table.record(caller.userId);
     const at = now();
+    const signedOut = signedOutRefusal(record.account, caller);
+    if (signedOut) return signedOut;
     if (standingOf(record, caller) === "REMOVED") return removed();
     const subject = { ...record, owner: caller.owner };
     const needsSession = options.session ?? options.device !== "any";

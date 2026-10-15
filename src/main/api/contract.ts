@@ -57,6 +57,7 @@ export type ErrorCode =
   | "review_required"
   | "device_unregistered"
   | "device_removed"
+  | "signed_out"
   | "device_not_found"
   | "device_limit_reached"
   | "swap_limit_reached"
