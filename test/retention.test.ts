@@ -57,26 +57,29 @@ test("each site keeps its last few runs' page shapes, less those a month old, bu
 test("a profile keeps its newest YOLO summaries of each section, and every section's latest", () => {
   const root = newRoot();
   const dir = path.join(root, "yolo-runs");
-  for (let i = 0; i < 60; i++) put(path.join(dir, `2026-09-${String(1 + (i % 28)).padStart(2, "0")}T${String(i % 24).padStart(2, "0")}-00-00-000Z-signup.json`), 1);
-  put(path.join(dir, "2026-01-01T00-00-00-000Z-prequal.json"), 200);
+  for (let i = 0; i < 60; i++) put(path.join(dir, `2026-09-${String(1 + (i % 28)).padStart(2, "0")}T${String(i % 24).padStart(2, "0")}-00-00-000Z-signup.bin`), 1);
+  put(path.join(dir, "2026-01-01T00-00-00-000Z-prequal.bin"), 200);
+  // An older version's, in plaintext, counts with them.
+  put(path.join(dir, "2026-01-02T00-00-00-000Z-prequal.json"), 199);
   pruneYoloRuns(dir);
   const left = readdirSync(dir);
-  assert.equal(left.filter((f) => f.endsWith("-signup.json")).length, KEEP.yoloRunsPerKind);
-  assert.ok(left.includes("2026-01-01T00-00-00-000Z-prequal.json"));
+  assert.equal(left.filter((f) => f.endsWith("-signup.bin")).length, KEEP.yoloRunsPerKind);
+  assert.ok(left.includes("2026-01-01T00-00-00-000Z-prequal.bin"));
+  assert.ok(left.includes("2026-01-02T00-00-00-000Z-prequal.json"));
 });
 
 test("temp files a write cut short left go once a day old; a ledger, profile or quota never does", () => {
   const root = newRoot();
-  put(path.join(root, "site-ledger.json.4242-0a1b2c3d.tmp"), 2);
-  put(path.join(root, "code-quotas.json.4243-0a1b2c3e.tmp"), 0);
-  for (const f of ["site-ledger.json", "profile.bin", "code-quotas.json", "site-ledger.json.unreadable-1"]) put(path.join(root, f), 400);
+  put(path.join(root, "site-ledger.bin.4242-0a1b2c3d.tmp"), 2);
+  put(path.join(root, "code-quotas.bin.4243-0a1b2c3e.tmp"), 0);
+  for (const f of ["site-ledger.bin", "profile.bin", "code-quotas.bin", "site-ledger.bin.unreadable-1"]) put(path.join(root, f), 400);
   pruneTemps(root, NOW);
-  assert.deepEqual(readdirSync(root).sort(), ["code-quotas.json", "code-quotas.json.4243-0a1b2c3e.tmp", "profile.bin", "site-ledger.json", "site-ledger.json.unreadable-1"]);
+  assert.deepEqual(readdirSync(root).sort(), ["code-quotas.bin", "code-quotas.bin.4243-0a1b2c3e.tmp", "profile.bin", "site-ledger.bin", "site-ledger.bin.unreadable-1"]);
 });
 
 test("a userData prune leaves every outcome and setting, and takes only old records", () => {
   const root = newRoot();
-  const keep = ["profiles.bin", "code-quotas.json", "health-check.json", "window.json", "profiles/abc/profile.bin", "profiles/abc/site-ledger.json", "profiles/abc/gmail.bin"];
+  const keep = ["profiles.bin", "code-quotas.bin", "health-check.bin", "window.json", "profiles/abc/profile.bin", "profiles/abc/site-ledger.bin", "profiles/abc/gmail.bin"];
   for (const f of keep) put(path.join(root, f), 365);
   put(path.join(root, "dumps", "x-signup-1.json"), 45);
   put(path.join(root, "dumps", "y-signup-1.json"), 3);

@@ -143,7 +143,8 @@ A platform can stop emailing an address codes after a few: Shopify sends one add
 sign-in codes, across all its stores, then none for hours, and each code asked for meanwhile can
 keep it refusing longer. So every run that reaches a site's code step records it, by the site's
 platform (see "A platform" in [Adding a site](adding-a-site.md)) and the address filled in, in
-`code-quotas.json` in the app's userData folder: the address only as a salted hash, and whether
+`code-quotas.bin` in the app's userData folder, encrypted with the computer's key as the profiles
+are: the address only as a salted hash, and whether
 the code reached Gmail, never came, or couldn't be told (a test run, Gmail not connected). An
 `--isolated` run records it there too.
 

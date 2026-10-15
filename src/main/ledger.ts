@@ -1,16 +1,57 @@
-import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { SiteRecord } from "../shared/types";
-import { stamp, updateShared, whyNotSaved, writeAtomic } from "./files";
+import { stamp, updateShared, whyNotSaved } from "./files";
+import { profileVault } from "./profiles";
+import { type Kind, plainOf, readResult, rekeyed, saltedKey, vaultUnavailable, writeSealed } from "./sealed";
 
 /**
- * The saved site ledger. Records are kept per profile email, so a changed email starts fresh;
- * the email is stored only as a salted hash, and records hold no profile values.
+ * The saved site ledger, sealed with the profiles' vault (sealed.ts). Records are kept per profile
+ * email, so a changed email starts fresh; the email is stored only as a salted hash, and records
+ * hold no profile values.
  */
-interface LedgerFile {
+export interface LedgerFile {
   salt: string;
   profiles: Record<string, Record<string, SiteRecord>>;
+}
+
+/** A profile folder's ledger: its real one, or its test runs' (--test-run, --test-yolo, --test-mode). */
+export function ledgerFile(dir: string, test: boolean): string {
+  return path.join(dir, test ? "site-ledger-test.bin" : "site-ledger.bin");
+}
+
+/**
+ * Two records of a site as one: the later run's, with what is kept once known (the account, the
+ * password it was made with, and the site left out) from the other where it lacks them.
+ */
+function mergeRecord(a: SiteRecord, b: SiteRecord): SiteRecord {
+  const [later, earlier] = b.at > a.at ? [b, a] : [a, b];
+  const account = later.account ?? earlier.account;
+  const password = later.password ?? earlier.password;
+  const skipped = later.skipped ?? earlier.skipped;
+  return { ...later, ...(account ? { account } : {}), ...(password ? { password } : {}), ...(skipped !== undefined ? { skipped } : {}) };
+}
+
+/**
+ * The ledger as a sealed record (sealed.ts): a plaintext copy an older version wrote is merged in,
+ * site by site, the profile email's records keyed again with the sealed one's salt where the copy
+ * has a salt of its own (`email`, where it is known).
+ */
+export function ledgerKind(email: string | null): Kind<LedgerFile> {
+  return {
+    valid: isLedger,
+    merge: (sealed, plain) => {
+      const profiles = { ...sealed.profiles };
+      for (const [key, sites] of Object.entries(plain.profiles)) {
+        const into = rekeyed(key, plain.salt, sealed.salt, email ? [email] : []);
+        const merged = { ...profiles[into] };
+        for (const [site, record] of Object.entries(sites)) merged[site] = merged[site] ? mergeRecord(merged[site], record) : record;
+        profiles[into] = merged;
+      }
+      return { salt: sealed.salt, profiles };
+    },
+  };
 }
 
 /**
@@ -33,47 +74,56 @@ export class SiteLedger {
   }
 
   private file(): string {
-    return path.join(this.dir(), this.test ? "site-ledger-test.json" : "site-ledger.json");
+    return ledgerFile(this.dir(), this.test);
   }
 
-  /** The ledger as saved, read again once another process has changed it. */
-  private load(): LedgerFile {
+  /**
+   * The ledger as saved, read again once another process has changed it, or while a plaintext copy
+   * an older version wrote is beside it, which is merged in (for `email`, the profile's, where it
+   * has a salt of its own).
+   */
+  private load(email: string | null): LedgerFile {
     const file = this.file();
     const now = stamp(file);
-    if (this.cache?.file === file && this.cache.stamp === now) return this.cache.data;
-    const data = this.read(file);
+    if (this.cache?.file === file && this.cache.stamp === now && !existsSync(plainOf(file))) return this.cache.data;
+    const data = this.read(file, email);
     this.cache = { file, data, stamp: stamp(file) };
     return data;
   }
 
-  private read(file: string): LedgerFile {
-    try {
-      if (existsSync(file)) {
-        const data = JSON.parse(readFileSync(file, "utf8")) as LedgerFile;
-        if (typeof data.salt === "string" && data.profiles && typeof data.profiles === "object") return data;
-        throw new Error("not a site ledger");
-      }
-    } catch (err) {
-      // Kept aside rather than overwritten by the next run's record.
-      console.error("Could not read the site ledger; starting a new one", err);
-      const aside = `${file}.unreadable-${Date.now()}`;
+  private read(file: string, email: string | null): LedgerFile {
+    // A second time once an unreadable one is set aside, for a plaintext copy beside it.
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        renameSync(file, aside);
-        this.warn(`The site list's saved outcomes couldn't be read, so a new record was started. The old one is kept as ${path.basename(aside)} in the profile's folder.`);
-      } catch (renameErr) {
-        console.error("Could not set the unreadable site ledger aside", renameErr);
+        const data = readResult(file, profileVault(), ledgerKind(email), {
+          setAside: (name) => this.warn(`An older copy of the site list's saved outcomes couldn't be read. It is kept as ${name} in the profile's folder.`),
+        });
+        if (data) return data;
+        break;
+      } catch (err) {
+        if (vaultUnavailable(err)) throw err;
+        // Kept aside rather than overwritten by the next run's record.
+        console.error("Could not read the site ledger; starting a new one", err);
+        const aside = `${file}.unreadable-${Date.now()}`;
+        try {
+          renameSync(file, aside);
+          this.warn(`The site list's saved outcomes couldn't be read, so a new record was started. The old one is kept as ${path.basename(aside)} in the profile's folder.`);
+        } catch (renameErr) {
+          console.error("Could not set the unreadable site ledger aside", renameErr);
+          break;
+        }
       }
     }
     return { salt: randomBytes(16).toString("hex"), profiles: {} };
   }
 
   private keyOf(email: string): string {
-    return createHash("sha256").update(`${this.load().salt}:${email.trim().toLowerCase()}`).digest("hex");
+    return saltedKey(this.load(email).salt, email);
   }
 
   /** The records for this profile email, by site id. */
   records(email: string): Record<string, SiteRecord> {
-    return { ...this.load().profiles[this.keyOf(email)] };
+    return { ...this.load(email).profiles[this.keyOf(email)] };
   }
 
   /**
@@ -81,7 +131,7 @@ export class SiteLedger {
    * was made with, and a site left out for the profile stays left out. Returns the saved record.
    */
   record(email: string, siteId: string, outcome: SiteRecord): SiteRecord {
-    return this.update(siteId, () => {
+    return this.update(email, () => {
       const sites = this.sitesOf(email);
       const account = outcome.account ?? sites[siteId]?.account;
       const password = outcome.password ?? sites[siteId]?.password;
@@ -97,7 +147,7 @@ export class SiteLedger {
    * that back (SiteRecord.skipped). The site's last outcome is kept as it was. Returns the record.
    */
   skip(email: string, siteId: string, reason: string | null): SiteRecord {
-    return this.update(siteId, () => {
+    return this.update(email, () => {
       const sites = this.sitesOf(email);
       const { skipped: _, ...last } = sites[siteId] ?? { state: "idle" as const, done: false, reason: "", at: new Date().toISOString() };
       const record: SiteRecord = reason === null ? last : { ...last, skipped: reason };
@@ -106,34 +156,38 @@ export class SiteLedger {
     });
   }
 
-  /** Changes the ledger as saved, with its lock held, and saves it. */
-  private update(siteId: string, change: () => SiteRecord): SiteRecord {
-    const file = this.file();
-    return updateShared(file, () => {
+  /**
+   * Changes the ledger as saved, with its lock held, and saves it. The lock is the plaintext
+   * file's, which older versions hold as they write it, so none writes one meanwhile.
+   */
+  private update(email: string, change: () => SiteRecord): SiteRecord {
+    return updateShared(plainOf(this.file()), () => {
       const record = change();
-      this.save(siteId);
+      this.save(email);
       return record;
     });
   }
 
   private sitesOf(email: string): Record<string, SiteRecord> {
-    const data = this.load();
+    const data = this.load(email);
     return (data.profiles[this.keyOf(email)] ??= {});
   }
 
   /**
-   * Writes the ledger. One that can't be (a full disk) keeps the change in memory, for this
-   * process to show and the next save to write, and says so.
+   * Writes the ledger, sealed, and removes a plaintext copy beside it, which it holds by now. One
+   * that can't be written (a full disk) keeps the change in memory, for this process to show and
+   * the next save to write, and says so: not which site, as the error log keeps what it says.
    */
-  private save(siteId: string): void {
+  private save(email: string): void {
     const file = this.file();
-    const data = this.load();
+    const data = this.load(email);
     try {
-      writeAtomic(file, JSON.stringify(data, null, 2));
+      writeSealed(file, profileVault(), data);
+      rmSync(plainOf(file), { force: true });
       this.cache = { file, data, stamp: stamp(file) };
     } catch (err) {
       console.error("Could not save the site ledger", err);
-      this.warn(`${siteId}'s outcome couldn't be saved: ${whyNotSaved(err)}. It shows until the app closes, and is saved with the next outcome that can be.`);
+      this.warn(`A site's outcome couldn't be saved: ${whyNotSaved(err)}. It shows until the app closes, and is saved with the next outcome that can be.`);
     }
   }
 }
@@ -157,9 +211,22 @@ export function isLedger(data: unknown): data is LedgerFile {
 /** A ledger's records for the profile email `email` (SiteLedger.records), from its saved JSON `data`. */
 export function ledgerRecords(data: unknown, email: string): Record<string, SiteRecord> {
   if (!isLedger(data)) return {};
-  const key = createHash("sha256").update(`${data.salt}:${email.trim().toLowerCase()}`).digest("hex");
-  const records = data.profiles[key];
+  const records = data.profiles[saltedKey(data.salt, email)];
   return records && typeof records === "object" ? { ...records } : {};
+}
+
+/**
+ * A profile folder's ledger as saved, decrypted, or null for none or one that can't be read: what
+ * --export-ledger prints for the owner's tools. A plaintext copy beside it is merged in, and sealed.
+ */
+export function savedLedger(dir: string, test: boolean): LedgerFile | null {
+  try {
+    return readResult(ledgerFile(dir, test), profileVault(), ledgerKind(null)) ?? null;
+  } catch (err) {
+    if (vaultUnavailable(err)) throw err;
+    console.error(`Could not read ${path.basename(ledgerFile(dir, test))}`, err);
+    return null;
+  }
 }
 
 /**
@@ -169,15 +236,15 @@ export function ledgerRecords(data: unknown, email: string): Record<string, Site
  * is known only by its key.
  */
 export function lastRecordsIn(dir: string, test: boolean): Record<string, SiteRecord> {
-  const file = path.join(dir, test ? "site-ledger-test.json" : "site-ledger.json");
-  let data: LedgerFile;
+  let data: LedgerFile | undefined;
   try {
-    if (!existsSync(file)) return {};
-    data = JSON.parse(readFileSync(file, "utf8")) as LedgerFile;
+    // Only read: that profile's own process seals what it holds.
+    data = readResult(ledgerFile(dir, test), profileVault(), ledgerKind(null), { seal: false });
   } catch {
     return {};
   }
+  if (!data) return {};
   const latest = (records: Record<string, SiteRecord>) => Object.values(records).reduce((at, r) => (r.at > at ? r.at : at), "");
-  const all = Object.values(data?.profiles && typeof data.profiles === "object" ? data.profiles : {});
+  const all = Object.values(data.profiles);
   return { ...all.reduce<Record<string, SiteRecord> | undefined>((best, records) => (!best || latest(records) > latest(best) ? records : best), undefined) };
 }

@@ -15,6 +15,15 @@ const shopify: Platform = { id: "shopify", name: "Shopify", shared: true };
 const acme: Platform = { id: "acme", name: "Acme", shared: true };
 const shopifyLimit = { ...KNOWN_LIMITS.shopify!, source: "known" as const };
 const asked = (minutes: number, result: CodeRequest["result"] = "received", site = "store-signup"): CodeRequest => ({ at: T0 + minutes * MIN, site, result });
+/** Reversible, and not plaintext: a file read without it isn't the JSON written. */
+const vault = {
+  encrypt: (text: string) => Buffer.from(`enc:${Buffer.from(text).toString("base64")}`),
+  decrypt: (data: Buffer) => {
+    const s = data.toString();
+    if (!s.startsWith("enc:")) throw new Error("not encrypted with this vault");
+    return Buffer.from(s.slice(4), "base64").toString();
+  },
+};
 
 test("Shopify is paced at 4 codes an address per 65 minutes: the 5th waits until the 1st leaves the window", () => {
   const four = [0, 1, 2, 3].map((m) => asked(m));
@@ -93,7 +102,7 @@ test("a limit is learned from the codes that came before one that didn't, and on
 test("the record keeps each address apart, hashed, and learns and applies a platform's limit", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "pq-quota-"));
   try {
-    const quotas = new CodeQuotas(() => quotaFile(dir));
+    const quotas = new CodeQuotas(() => quotaFile(dir), vault);
     for (const m of [0, 1]) quotas.record(acme, "a@example.com", asked(m));
     assert.equal(quotas.limit(acme), undefined);
     const learned = quotas.record(acme, "a@example.com", asked(2, "missing"));
@@ -110,7 +119,8 @@ test("the record keeps each address apart, hashed, and learns and applies a plat
     for (const m of [0, 1, 2]) quotas.record(shopify, "a@example.com", asked(m));
     assert.equal(quotas.record(shopify, "a@example.com", asked(3, "missing")), undefined);
     assert.equal(quotas.limit(shopify)?.codes, 4);
-    const saved = readFileSync(quotaFile(dir), "utf8");
+    assert.doesNotMatch(readFileSync(quotaFile(dir), "utf8"), /store-signup|acme|shopify/, "sealed: no site or platform shows");
+    const saved = vault.decrypt(readFileSync(quotaFile(dir)));
     assert.doesNotMatch(saved, /example\.com/, "no address is saved, only its hash");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -120,10 +130,10 @@ test("the record keeps each address apart, hashed, and learns and applies a plat
 test("the record drops codes asked for more than a week ago", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "pq-quota-"));
   try {
-    const quotas = new CodeQuotas(() => quotaFile(dir));
+    const quotas = new CodeQuotas(() => quotaFile(dir), vault);
     quotas.record(acme, "a@example.com", asked(0, "missing"));
     quotas.record(acme, "a@example.com", asked(8 * 24 * 60));
-    const data = JSON.parse(readFileSync(quotaFile(dir), "utf8"));
+    const data = JSON.parse(vault.decrypt(readFileSync(quotaFile(dir))));
     assert.equal(Object.values<CodeRequest[]>(data.platforms.acme.addresses)[0]!.length, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });

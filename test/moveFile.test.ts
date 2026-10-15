@@ -68,8 +68,8 @@ async function oldComputer(): Promise<{ payload: MovePayload; samLedger: string 
   saveValues({ firstName: "Sam", email: "sam@example.com" });
   new SiteLedger(false, profileDir).record("sam@example.com", "six-flags-signup", RECORD);
   await saveGmailClient("123-abc.apps.googleusercontent.com", "GOCSPX-old-computer-secret");
-  writeFileSync(path.join(profileDir(), "site-ledger-test.json"), JSON.stringify({ salt: "t", profiles: {} }));
-  const samLedger = readFileSync(path.join(profileDir(), "site-ledger.json"), "utf8");
+  writeFileSync(path.join(profileDir(), "site-ledger-test.bin"), profileVault().encrypt(JSON.stringify({ salt: "t", profiles: {} })));
+  const samLedger = profileVault().decrypt(readFileSync(path.join(profileDir(), "site-ledger.bin")));
   addProfile("Alex", false);
   saveValues({ firstName: "Alex", email: "alex@example.com", sitePasswords: {} });
   switchProfile(sam);
@@ -114,11 +114,14 @@ test("an export opened with its passphrase on a new computer brings every profil
   assert.deepEqual(sam.savedAnswers, [{ question: "Favourite colour", answer: "Teal" }]);
   // Encrypted with the new computer's key, as every profile there is.
   assert.ok(readFileSync(path.join(profileDir(), "profile.bin"), "utf8").startsWith("enc-new:"));
-  assert.equal(readFileSync(path.join(profileDir(), "site-ledger.json"), "utf8"), JSON.stringify(JSON.parse(samLedger), null, 2));
+  // The ledger too, as it was saved, and no plaintext copy of it.
+  assert.ok(readFileSync(path.join(profileDir(), "site-ledger.bin"), "utf8").startsWith("enc-new:"));
+  assert.equal(profileVault().decrypt(readFileSync(path.join(profileDir(), "site-ledger.bin"))), samLedger);
+  assert.ok(!existsSync(path.join(profileDir(), "site-ledger.json")));
   assert.deepEqual(new SiteLedger(false, profileDir).records("sam@example.com")["six-flags-signup"], RECORD);
   // Gmail, test outcomes and YOLO history stay on the old computer.
   assert.equal((await gmailStatus()).clientId, "");
-  for (const left of ["gmail.bin", "site-ledger-test.json", "yolo-runs"]) assert.ok(!existsSync(path.join(profileDir(), left)), left);
+  for (const left of ["gmail.bin", "site-ledger-test.bin", "yolo-runs"]) assert.ok(!existsSync(path.join(profileDir(), left)), left);
   switchProfile(view.profiles[1]!.id);
   assert.equal((await loadProfile())!.firstName, "Alex");
   assert.ok(!readFileSync(path.join(root, "profiles.bin")).toString().includes("Alex"), "the list stays encrypted");

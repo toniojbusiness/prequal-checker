@@ -140,17 +140,22 @@ test("a ledger that can't be read is set aside with a word to the user; one that
   const root = newRoot();
   openProfiles(root, vault, ACCOUNT);
   const said: string[] = [];
-  writeFileSync(path.join(profileDir(), "site-ledger.json"), "{ half a fi");
+  // Sealed by another computer's key, or damaged: either way this vault can't open it.
+  writeFileSync(path.join(profileDir(), "site-ledger.bin"), "{ half a fi");
   const ledger = new SiteLedger(false, profileDir, (message) => said.push(message));
   assert.deepEqual(ledger.records(testProfile.email), {});
-  assert.match(said[0]!, /couldn't be read, so a new record was started\. The old one is kept as site-ledger\.json\.unreadable-\d+/);
-  assert.ok(readdirSync(profileDir()).some((f) => f.startsWith("site-ledger.json.unreadable-")));
+  assert.match(said[0]!, /couldn't be read, so a new record was started\. The old one is kept as site-ledger\.bin\.unreadable-\d+/);
+  const aside = readdirSync(profileDir()).find((f) => f.startsWith("site-ledger.bin.unreadable-"));
+  assert.ok(aside);
+  assert.equal(readFileSync(path.join(profileDir(), aside), "utf8"), "{ half a fi", "kept as it was");
   if (process.platform !== "win32" && process.getuid?.() !== 0) {
     ledger.record(testProfile.email, "a-signup", record);
     chmodSync(profileDir(), 0o500);
     ledger.record(testProfile.email, "b-signup", record);
     chmodSync(profileDir(), 0o700);
-    assert.match(said.at(-1)!, /^b-signup's outcome couldn't be saved: the app isn't allowed to write there\./);
+    // Not naming the site: the error log keeps what a warning says, and holds no results.
+    assert.match(said.at(-1)!, /^A site's outcome couldn't be saved: the app isn't allowed to write there\./);
+    assert.doesNotMatch(said.at(-1)!, /b-signup/);
     // Still shown this session, and saved with the next record that can be.
     assert.ok(ledger.records(testProfile.email)["b-signup"]);
     ledger.record(testProfile.email, "c-signup", record);
@@ -161,13 +166,13 @@ test("a ledger that can't be read is set aside with a word to the user; one that
 test("codes asked for by two processes at once are both kept", () => {
   const root = newRoot();
   const shopify: Platform = { id: "shopify", name: "Shopify", shared: true };
-  const app = new CodeQuotas(() => quotaFile(root));
-  const runner = new CodeQuotas(() => quotaFile(root));
+  const app = new CodeQuotas(() => quotaFile(root), vault);
+  const runner = new CodeQuotas(() => quotaFile(root), vault);
   const now = Date.now();
   app.record(shopify, testProfile.email, { at: now - 2000, site: "a-signup", result: "received" });
   runner.record(shopify, testProfile.email, { at: now - 1000, site: "b-signup", result: "received" });
   app.record(shopify, testProfile.email, { at: now, site: "c-signup", result: "received" });
-  const data = JSON.parse(readFileSync(quotaFile(root), "utf8")) as { platforms: Record<string, { addresses: Record<string, Array<{ site: string }>> }> };
+  const data = JSON.parse(vault.decrypt(readFileSync(quotaFile(root)))) as { platforms: Record<string, { addresses: Record<string, Array<{ site: string }>> }> };
   assert.deepEqual(Object.values(data.platforms[shopify.id]!.addresses)[0]!.map((r) => r.site), ["a-signup", "b-signup", "c-signup"]);
 });
 

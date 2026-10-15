@@ -103,13 +103,14 @@ export function pruneOlderThan(dir: string, now = Date.now(), maxAgeMs = KEEP.ma
 
 /**
  * A profile's yolo-runs/: the newest `keep` summaries of each section. Their names are
- * `<start time>-<section>.json`, so they sort by start time; a run continued keeps its name.
+ * `<start time>-<section>.bin` (sealed; `.json` as older versions wrote them), so they sort by
+ * start time; a run continued keeps its name.
  */
 export function pruneYoloRuns(dir: string, keep = KEEP.yoloRunsPerKind): Pruned {
   const pruned: Pruned = { files: 0, bytes: 0 };
   const byKind = new Map<string, string[]>();
-  for (const name of entries(dir).filter((f) => f.endsWith(".json")).sort().reverse()) {
-    const kind = /-([a-z]+)\.json$/.exec(name)?.[1] ?? "";
+  for (const name of entries(dir).filter((f) => /\.(bin|json)$/.test(f)).sort().reverse()) {
+    const kind = /-([a-z]+)\.(bin|json)$/.exec(name)?.[1] ?? "";
     byKind.set(kind, [...(byKind.get(kind) ?? []), name]);
   }
   for (const names of byKind.values()) for (const name of names.slice(keep)) remove(path.join(dir, name), pruned);
