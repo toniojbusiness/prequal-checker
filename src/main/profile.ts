@@ -295,8 +295,9 @@ export function validateProfile(p: Partial<Profile>): Profile {
   }
   const errors: string[] = [];
   if (!clean.firstName || !clean.lastName) errors.push("first and last name are required");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean.dateOfBirth) || Number.isNaN(Date.parse(clean.dateOfBirth))) errors.push("date of birth must be YYYY-MM-DD");
-  if (!/^\d{9}$/.test(clean.ssn)) errors.push("SSN must be 9 digits");
+  // Both optional: a site that needs one stops, saying so (adapters/questions.ts missingFor).
+  if (clean.dateOfBirth && (!/^\d{4}-\d{2}-\d{2}$/.test(clean.dateOfBirth) || Number.isNaN(Date.parse(clean.dateOfBirth)))) errors.push("date of birth must be YYYY-MM-DD");
+  if (clean.ssn && !/^\d{9}$/.test(clean.ssn)) errors.push("SSN must be 9 digits");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(clean.email)) errors.push("email is invalid");
   if (!/^\d{10}$/.test(clean.phone)) errors.push("phone must be 10 digits");
   if (/\s/.test(clean.username)) errors.push("username can't contain spaces");

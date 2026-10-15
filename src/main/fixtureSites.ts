@@ -60,7 +60,7 @@ export function fixtureSites(count: number): SiteFixture {
     const roll = next();
     // Most sign-ups are simple; never one that needed an emailed code, nor every fifth.
     const simple = !prequal && !(roll >= 0.34 && roll < 0.38) && !(roll >= 0.43 && roll < 0.44) && i % 5 !== 0;
-    sites.push({ id, name, kind: prequal ? "prequal" : "signup", domain: `${name.toLowerCase().replace(/[^a-z0-9]+/g, "")}.example`, category, simple });
+    sites.push({ id, name, kind: prequal ? "prequal" : "signup", domain: `${name.toLowerCase().replace(/[^a-z0-9]+/g, "")}.example`, category, simple, ssn: prequal });
     if (roll < 0.34) records[id] = prequal ? { state: "submitted", done: true, reason: "Submitted.", at, prequal: { result: "offers", said: "" } } : { state: "submitted", done: true, reason: "Sign-up sent.", at, account: "created", password: "main" };
     else if (roll < 0.38) records[id] = { state: "parked", done: false, reason: "It needs the code the site emailed you.", at, need: "code" };
     else if (roll < 0.40) records[id] = { state: "parked", done: false, reason: "It needs Home park filled in.", at, need: "question" };

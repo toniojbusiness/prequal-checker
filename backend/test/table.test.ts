@@ -271,6 +271,27 @@ test("a profile claim is one transaction: the claim put if new, and the account'
   assert.equal(await outcome(cancelled("TransactionConflict", "None")), "exists");
 });
 
+test("a partial claim is put marked partial; a re-key moves it in one transaction, only from a partial claim; a dropped one gives its person back", async () => {
+  const { sent, accounts } = table();
+  await accounts.claimProfile("u", { key: "p", at: "t", installationId: null, maxProfiles: 2, partial: true });
+  assert.deepEqual(((sent[0] as TransactWriteCommand).input.TransactItems ?? [])[0]?.Put?.Item, { PK: "USER#u", SK: "PROFILE#p", claimedAt: "t", partial: true });
+  assert.equal(await accounts.rekeyProfile("u", { from: "p", to: "k", at: "t2", installationId: null, partial: false }), "rekeyed");
+  const [gone, put] = (sent[1] as TransactWriteCommand).input.TransactItems ?? [];
+  assert.deepEqual(gone?.Delete, { TableName: "prequal-checker-test", Key: { PK: "USER#u", SK: "PROFILE#p" }, ConditionExpression: "partial = :true", ExpressionAttributeValues: { ":true": true } });
+  assert.deepEqual(put?.Put, { TableName: "prequal-checker-test", Item: { PK: "USER#u", SK: "PROFILE#k", claimedAt: "t2" }, ConditionExpression: "attribute_not_exists(PK)" });
+  assert.equal(((sent[1] as TransactWriteCommand).input.TransactItems ?? []).length, 2, "the people count isn't touched");
+  const rekey = (err: unknown) =>
+    table(() => {
+      throw err;
+    }).accounts.rekeyProfile("u", { from: "p", to: "k", at: "t", installationId: null, partial: false });
+  assert.equal(await rekey(cancelled("ConditionalCheckFailed", "None")), "missing");
+  assert.equal(await rekey(cancelled("None", "ConditionalCheckFailed")), "exists");
+  assert.equal(await accounts.dropProfile("u", "p"), "written");
+  const [dropped, count] = (sent[2] as TransactWriteCommand).input.TransactItems ?? [];
+  assert.equal(dropped?.Delete?.ConditionExpression, "partial = :true");
+  assert.deepEqual([count?.Update?.UpdateExpression, count?.Update?.ConditionExpression], ["SET activeProfiles = activeProfiles - :one", "attribute_exists(PK) AND activeProfiles >= :one"]);
+});
+
 test("the owner's computers and people are counted with no limit in the condition", async () => {
   const { sent, accounts } = table();
   await accounts.registerDevice("u", { version: 3, device: DEVICE, was: null, maxDevices: null });

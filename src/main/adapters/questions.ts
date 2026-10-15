@@ -321,6 +321,35 @@ export function ageOn(iso: string, today: Date): number {
   return today.getFullYear() - year - (birthdayPassed ? 0 : 1);
 }
 
+/** The profile's optional fields a site may still need, as a reason names them. */
+export type OptionalField = "ssn" | "dateOfBirth";
+
+const OPTIONAL_NAMES: Record<OptionalField, string> = { ssn: "SSN", dateOfBirth: "date of birth" };
+
+/** The questions answered from each optional field, by id, the site files' own included. */
+const ANSWERED_FROM: Record<OptionalField, ReadonlySet<string>> = {
+  ssn: new Set(["ssn", "ssnLast4"]),
+  dateOfBirth: new Set(["dateOfBirth", "birthMonth", "birthDay", "birthYear", "birthMonthDay", "birthMonthYear", "age", "ageAffirmation"]),
+};
+
+/** The optional field the profile leaves empty that `question` is answered from, or null. */
+export function missingFor(question: string | null, profile: Pick<Profile, OptionalField>): OptionalField | null {
+  if (!question) return null;
+  return (Object.keys(ANSWERED_FROM) as OptionalField[]).find((field) => !profile[field] && ANSWERED_FROM[field].has(question)) ?? null;
+}
+
+/** "This site needs your SSN and date of birth; add them in your profile": the reason a site stops for. */
+export function missingReason(fields: readonly OptionalField[]): string {
+  const names = [...new Set(fields)].map((f) => OPTIONAL_NAMES[f]);
+  return `This site needs your ${names.join(" and ")}; add ${names.length > 1 ? "them" : "it"} in your profile`;
+}
+
+/** The hand-off for a site that needs them: added in the profile, or typed in the panel; `also`, what else the page needs. */
+export function missingHandOff(fields: readonly OptionalField[], also = ""): string {
+  const them = new Set(fields).size > 1 ? "them" : "it";
+  return `${missingReason(fields)}, or type ${them} in the panel.${also ? ` ${also}` : ""} Then click Continue in the sidebar.`;
+}
+
 function formatDob(iso: string): string {
   const [year, month, day] = iso.split("-");
   return `${month}/${day}/${year}`;

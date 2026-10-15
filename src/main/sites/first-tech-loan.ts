@@ -1,5 +1,5 @@
 import { clickLink } from "../adapters/kit/links";
-import { leave, QUESTIONS as GLOBAL, type SiteQuestion } from "../adapters/questions";
+import { leave, missingHandOff, QUESTIONS as GLOBAL, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { PrequalAdapter } from "../adapters/types";
 
@@ -36,8 +36,10 @@ export default {
     // The first "Check My Rate" is the fixed-rate loan's (the page's others are auto loans).
     await clickLink(ctx.cdp, /^check my rate$/i);
     await ctx.cdp.waitUntil(`location.hostname === "ft360.firsttechfed.com" && document.title !== "Challenge Validation" && !!document.querySelector("input, select")`, 45_000, "First Tech's rate check form");
-    await ctx.cdp.click("#ssnNoDashes-visible");
-    await ctx.cdp.typeKeys(ctx.profile.ssn.replace(/\D/g, ""), 80);
+    if (ctx.profile.ssn) {
+      await ctx.cdp.click("#ssnNoDashes-visible");
+      await ctx.cdp.typeKeys(ctx.profile.ssn.replace(/\D/g, ""), 80);
+    } else await ctx.handOff(missingHandOff(["ssn"]));
     return fillSteps(ctx, {
       // One page, so there is never a button to advance with.
       next: /(?!)/,

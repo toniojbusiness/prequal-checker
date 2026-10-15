@@ -209,3 +209,19 @@ test("encryption the OS refuses is said as such, never taken for a damaged profi
   mkdirSync(profileDir(), { recursive: true });
   assert.deepEqual(readdirSync(profileDir()), ["profile.bin"]);
 });
+
+test("a profile without an SSN or a date of birth saves, encrypted as any; one with them keeps checking them", async () => {
+  const root = newRoot();
+  openProfiles(root, vault, ACCOUNT);
+  const { siteQuestions: _q, siteQuestionsListed: _l, ...rest } = testProfile;
+  await saveProfile({ ...rest, ssn: "", dateOfBirth: "", siteAnswers: [] } as ProfileInput);
+  const saved = (await loadProfile())!;
+  assert.deepEqual([saved.ssn, saved.dateOfBirth], ["", ""]);
+  assert.ok(readFileSync(path.join(profileDir(), "profile.bin"), "utf8").startsWith("enc:"), "written through the vault");
+  await assert.rejects(saveProfile({ ...rest, ssn: "12345", dateOfBirth: "", siteAnswers: [] } as ProfileInput), /SSN must be 9 digits/);
+  await assert.rejects(saveProfile({ ...rest, ssn: "", dateOfBirth: "1990-13-45", siteAnswers: [] } as ProfileInput), /date of birth must be YYYY-MM-DD/);
+  // Added later, they are kept; an empty SSN box after that keeps the saved one, as the editor sends it.
+  await saveProfile({ ...rest, siteAnswers: [] } as ProfileInput);
+  await saveProfile({ ...rest, ssn: "", siteAnswers: [] } as ProfileInput);
+  assert.deepEqual([(await loadProfile())!.ssn, (await loadProfile())!.dateOfBirth], [testProfile.ssn, testProfile.dateOfBirth]);
+});

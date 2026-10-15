@@ -1,6 +1,6 @@
 import { enterEmail } from "../adapters/kit/emailFirst";
 import { withPasswordRule } from "../adapters/kit/password";
-import { leave, type SiteQuestion } from "../adapters/questions";
+import { leave, missingHandOff, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
@@ -62,7 +62,8 @@ export default {
       return "existing-account";
     }
     await cdp.waitFor('input[name="firstName"]', 30_000);
-    if (await cdp.exists(DATE_BOX)) {
+    if ((await cdp.exists(DATE_BOX)) && !ctx.profile.dateOfBirth) await ctx.handOff(missingHandOff(["dateOfBirth"]));
+    else if (await cdp.exists(DATE_BOX)) {
       const [y, m, d] = ctx.profile.dateOfBirth.split("-");
       await cdp.fill(DATE_BOX, `${m}/${d}/${y}`, { blur: false, keyByKey: true });
       await cdp.press("Enter");

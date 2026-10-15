@@ -2,8 +2,12 @@
 // across every profile, and how sites' loads are paced; and its job files.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { QuotaState } from "../src/main/codeQuota";
-import { JOB_CEILING_MS, nextJob, NO_PROGRESS_MS, overdue, Pace, PACE, parseJob, type PaceRules, type SpoolEntry } from "../src/main/spool";
+import { JOB_CEILING_MS, nextJob, NO_PROGRESS_MS, overdue, Pace, PACE, parseJob, Spool, type PaceRules, type SpoolEntry, type SpoolResult } from "../src/main/spool";
+import { WALL_WAIT_MS } from "../src/main/yoloQueue";
 
 const RULES: PaceRules = { ...PACE, parallel: 4 };
 
@@ -108,20 +112,18 @@ test("counts the codes being asked for an address by its profile's running sites
   assert.deepEqual(seen, [0, 1]);
 });
 
-test("after a bot wall no job starts for a minute, doubling with each wall in a row", () => {
+test("after a bot wall no job starts for 6 s, the same after every wall in a row", () => {
   const pace = new Pace();
   const a = entry("alpha");
   const b = entry("bravo");
   pace.started(a, 0);
-  pace.ended(a, { state: "failed", reason: "", wall: "showed a bot check" }, 1000);
-  const held = nextJob([b], [], pace, RULES, 60_999, open);
-  assert.ok("wait" in held && /after a bot wall/.test(held.wait));
-  assert.equal(started(nextJob([b], [], pace, RULES, 61_000, open)), b);
-  pace.started(b, 61_000);
-  pace.ended(b, { state: "failed", reason: "", wall: "showed a bot check" }, 62_000);
-  assert.equal(pace.wallUntil, 62_000 + 120_000);
-  pace.ended(entry("charlie"), { state: "done", reason: "" }, 300_000);
-  assert.equal(pace.walls, 0);
+  pace.ended(a, { state: "skipped", reason: "bot check", wall: "showed a bot check" }, 1000);
+  const held = nextJob([b], [], pace, RULES, 6999, open);
+  assert.ok("wait" in held && /after a bot wall: alpha showed a bot check, so it is skipped for this run/.test(held.wait));
+  assert.equal(started(nextJob([b], [], pace, RULES, 7000, open)), b);
+  pace.started(b, 7000);
+  pace.ended(b, { state: "skipped", reason: "bot check", wall: "showed a bot check" }, 8000);
+  assert.equal(pace.wallUntil, 8000 + 6000);
 });
 
 test("of the jobs that may start, the task with fewest running goes first, then the oldest", () => {
@@ -151,4 +153,51 @@ test("a running job is overdue after 5 minutes with no progress line, or 12 minu
   // A line now and then keeps it going, up to the ceiling.
   assert.equal(overdue(start + 11 * 60_000, { startedMs: start, progressMs: start + 10 * 60_000 }, limits), null);
   assert.match(overdue(start + 12 * 60_000, { startedMs: start, progressMs: start + 11 * 60_000 + 59_000 }, limits) ?? "", /^No result after 12 min, the most a job may run/);
+});
+
+test("a job whose site shows a bot wall ends skipped for a bot check, and the next job waits out the wall", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "prequal-spool-wall-"));
+  const starts = new Map<string, number>();
+  const spool = new Spool({
+    dir,
+    mode: "test",
+    rules: { ...PACE, parallel: 1, spacingMs: 0, siteGapMs: 0 },
+    resolve: async (job) => ({ ...entry(job.site, job.profile, job.task), job }),
+    quota: () => ({ open: true }),
+    run: async (e) => {
+      starts.set(e.job.site, Date.now());
+      return e.job.site === "alpha" ? { state: "needs-user", reason: "It needs the bot check done.", need: "bot-check", wall: "showed a bot check" } : { state: "done", reason: "Sign-up sent." };
+    },
+    paused: async () => null,
+    log: () => {},
+    wallWaitMs: 300,
+    tickMs: 20,
+    pauseCheckMs: 0,
+  });
+  try {
+    for (const [i, site] of ["alpha", "bravo"].entries()) {
+      writeFileSync(path.join(dir, "jobs", `${site}.json`), JSON.stringify({ task: "t1", profile: "Sr", site, mode: "test", submittedAt: new Date(i).toISOString() }));
+    }
+    const loop = spool.loop();
+    const result = (id: string) => path.join(dir, "results", `${id}.json`);
+    for (let waited = 0; !existsSync(result("bravo")); waited += 20) {
+      if (waited > 5000) throw new Error("bravo never ended");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    spool.drain();
+    await loop;
+    const alpha = JSON.parse(readFileSync(result("alpha"), "utf8")) as SpoolResult;
+    assert.equal(alpha.state, "skipped");
+    assert.equal(alpha.reason, "bot check");
+    assert.equal(alpha.wall, "showed a bot check");
+    assert.equal(alpha.need, undefined);
+    assert.equal((JSON.parse(readFileSync(result("bravo"), "utf8")) as SpoolResult).state, "done");
+    assert.ok(starts.get("bravo")! - starts.get("alpha")! >= 290, `bravo started ${starts.get("bravo")! - starts.get("alpha")!} ms after the wall`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a bot wall's wait is 6 s", () => {
+  assert.equal(WALL_WAIT_MS, 6000);
 });

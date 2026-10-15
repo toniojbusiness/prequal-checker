@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Need, YoloState } from "../shared/types";
 import type { QuotaState } from "./codeQuota";
 import type { Platform } from "./platforms";
-import { sendersOverlap, wallWaitMs, type Settled } from "./yoloQueue";
+import { sendersOverlap, skipWall, WALL_WAIT_MS, wallWaitReason, type Settled } from "./yoloQueue";
 
 /**
  * A spool runner: one long-running app process that runs the sign-ups every worker asks for, of
@@ -119,8 +119,7 @@ export class Pace {
   readonly siteStarts = new Map<string, number[]>();
   /** Each site's last end. */
   readonly siteEnds = new Map<string, number>();
-  /** Sites in a row that met a bot wall, and until when no site starts because of them. */
-  walls = 0;
+  /** Until when no site starts after one met a bot wall, and why. */
   wallUntil = 0;
   wallReason = "";
 
@@ -130,15 +129,12 @@ export class Pace {
     this.siteStarts.set(entry.job.site, [...(this.siteStarts.get(entry.job.site) ?? []), now]);
   }
 
-  /** A site's run ended, at a bot wall or not: after one, no site starts for a while, longer with each in a row. */
-  ended(entry: SpoolEntry, settled: Settled, now: number, waitMs: (walls: number) => number = wallWaitMs): void {
+  /** A site's run ended, at a bot wall or not: after one, no site starts for `waitMs`, the same after every wall. */
+  ended(entry: SpoolEntry, settled: Settled, now: number, waitMs = WALL_WAIT_MS): void {
     this.siteEnds.set(entry.job.site, now);
-    this.walls = settled.wall ? this.walls + 1 : 0;
     if (!settled.wall) return;
-    this.wallUntil = Math.max(this.wallUntil, now + waitMs(this.walls));
-    this.wallReason = this.walls === 1
-      ? `${entry.job.site} ${settled.wall}, so the next site waits a while, in case sites are flagging this network.`
-      : `${this.walls} sites in a row met a bot wall (${entry.job.site} ${settled.wall}), so the next site waits longer.`;
+    this.wallUntil = Math.max(this.wallUntil, now + waitMs);
+    this.wallReason = wallWaitReason(entry.job.site, settled.wall, waitMs);
   }
 }
 
@@ -244,8 +240,8 @@ export interface SpoolDeps {
   paused(): Promise<string | null>;
   /** The runner's own lines. */
   log(line: string): void;
-  /** How long to wait after the n-th bot wall in a row (wallWaitMs). */
-  wallWaitMs?(walls: number): number;
+  /** How long to wait after a bot wall (WALL_WAIT_MS). */
+  wallWaitMs?: number;
   /** How often it looks for jobs. */
   tickMs?: number;
   /** How often it asks `paused`. */
@@ -447,7 +443,8 @@ export class Spool {
     void (async () => {
       let settled: Settled & { evidence?: string[] };
       try {
-        settled = await this.deps.run(entry, say, { screenshot, stop: stop.signal });
+        // A site that met a bot wall is skipped, not run again for this job.
+        settled = skipWall(await this.deps.run(entry, say, { screenshot, stop: stop.signal }));
       } catch (err) {
         settled = { state: "failed", reason: err instanceof Error ? err.message : String(err) };
       }

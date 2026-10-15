@@ -103,9 +103,9 @@ export interface Profile {
   lastName: string;
   /** Jr., Sr., II and so on, for a site's suffix question; never part of the first or last name. */
   nameSuffix: NameSuffix;
-  /** YYYY-MM-DD */
+  /** YYYY-MM-DD. Optional; empty means none saved: a site that asks for it stops, saying so. */
   dateOfBirth: string;
-  /** 9 digits, no dashes */
+  /** 9 digits, no dashes. Optional, as the date of birth is. */
   ssn: string;
   email: string;
   /**
@@ -308,6 +308,8 @@ export interface SiteInfo {
    * needs no code or link from the user's email to finish the account. Never a prequalification or quote.
    */
   simple: boolean;
+  /** A prequalification: its soft pull runs on the SSN, so it can't go far without one (main.ts needsSsn). */
+  ssn: boolean;
 }
 
 /**
@@ -406,7 +408,7 @@ export const NEEDS: readonly Need[] = ["bot-check", "code", "question", "review"
 export function needOf(reason: string): Need {
   if (/captcha|not a robot|verify you are human|check that you are human|bot check|bot protection|check of the browser|press (&|and) hold/i.test(reason)) return "bot-check";
   if (/\bcode\b|emailed|check your email|link in (that|the|your) email|passcode|one-time/i.test(reason)) return "code";
-  if (/please choose|needs .+ filled in|no answer for|enter the loan|wants something else on this page/i.test(reason)) return "question";
+  if (/please choose|needs .+ filled in|no answer for|enter the loan|wants something else on this page|add (it|them) in your profile/i.test(reason)) return "question";
   return "review";
 }
 
@@ -422,8 +424,8 @@ export function answerKey(question: string): string {
   return question.toLowerCase().replace(/\(optional\)|\brequired\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-/** A site's place in a YOLO run. */
-export type YoloState = "queued" | "running" | "done" | "needs-user" | "failed" | "stopped";
+/** A site's place in a YOLO run: "skipped" for the rest of the run, as it showed a bot wall (yoloQueue.ts WALL_SKIP_REASON). */
+export type YoloState = "queued" | "running" | "done" | "needs-user" | "failed" | "stopped" | "skipped";
 
 export interface YoloSite {
   id: string;

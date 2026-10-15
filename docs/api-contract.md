@@ -477,9 +477,20 @@ before storing it as `PROFILE#<key>`, so the same person on another account (ano
 unrelated key. Claiming one already claimed answers `new: false` and uses nothing. The app claims
 a profile as a run from the sidebar starts, and shows the answer; enforcing it in runs comes later.
 
+The date of birth and SSN are optional. A profile without them, or one of them, is claimed with
+`partial: true` by a fingerprint of its partial identity instead: first and last name as above,
+street and ZIP (letters and digits only, in lower case), and whichever of the date of birth and
+SSN it has (`partialIdentity`). The claim is kept marked partial. `replaces` (up to 3) are the same
+profile's partial fingerprints with less of them, sent as it gets more; where one of them is
+claimed as partial, that claim is moved to the new key (`new: false`, nothing used, even at the
+plan's limit), and any other of them claimed as partial is given back. A claim that isn't partial
+is never moved.
+
 ```json
 { "fingerprint": "Jq3v…" }
 200 { "profile": { "new": true }, "profiles": { "used": 1, "max": 2 } }
+{ "fingerprint": "8kLz…", "replaces": ["Pq0a…", "Wm4c…", "Hd7e…"] }
+200 { "profile": { "new": false }, "profiles": { "used": 1, "max": 2 } }
 ```
 
 Errors: `409 profile_limit_reached` (`max`), `400 bad_request`, the session, device and account checks.

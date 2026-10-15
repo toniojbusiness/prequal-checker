@@ -23,6 +23,14 @@ export function isSimpleSignup(adapter: Adapter): boolean {
   return adapter.kind === "signup" && !siteAsks(adapter).length;
 }
 
+/**
+ * Whether the site can't go far without the profile's SSN: a prequalification, whose soft pull
+ * runs on it. A YOLO run sets one aside at once, unloaded, while the profile has none.
+ */
+export function needsSsn(adapter: Adapter): boolean {
+  return (adapter.kind ?? "prequal") === "prequal";
+}
+
 /** What `asks` may list (SiteAsk). */
 const SITE_ASKS: readonly SiteAsk[] = ["emailed-code", "emailed-link", "government-id"];
 

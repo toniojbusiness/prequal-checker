@@ -6,7 +6,9 @@ import { createHmac, randomBytes } from "node:crypto";
  * birth and SSN, with the account's random salt), and sends only that: the backend never sees who
  * the person is. It keeps only its own HMAC of the fingerprint, with the fingerprint secret, so the
  * table can't be tested against an identity even with the salt, and the same person on another
- * account (another salt) is an unrelated key.
+ * account (another salt) is an unrelated key. A profile without its date of birth or SSN is claimed
+ * by a partial fingerprint (its name and address with what it has), kept marked partial, and moved
+ * to its fuller key once it has more (POST /profiles/claim `replaces`).
  */
 
 /** A fingerprint as the app derives them: 32 bytes of scrypt, base64url. */
