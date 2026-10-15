@@ -16,6 +16,7 @@ function deps(env: AdminDeps["env"] = "dev", items: Record<string, Record<string
   /** What the user pool was asked to change: a group joined or left, an account made. */
   const pool: string[] = [];
   const made = new Map<string, string>();
+  const passwords: string[] = [];
   const value: AdminDeps = {
     env,
     tableName: `prequal-checker-${env}`,
@@ -42,8 +43,15 @@ function deps(env: AdminDeps["env"] = "dev", items: Record<string, Record<string
       if (member && !groups.includes(group)) groups.push(group);
       if (!member && groups.includes(group)) groups.splice(groups.indexOf(group), 1);
     },
-    async createUser(email) {
+    async setTemporaryPassword(userId, temporaryPassword) {
+      if (userId === USER.userId) return "signed_in";
+      pool.push(`temporary ${userId}`);
+      passwords.push(temporaryPassword);
+      return "set";
+    },
+    async createUser(email, temporaryPassword) {
       pool.push(`create ${email}`);
+      passwords.push(temporaryPassword);
       made.set(email, "9a0b1c2d-0000-4000-8000-000000000009");
       return { userId: "9a0b1c2d-0000-4000-8000-000000000009", email };
     },
@@ -51,7 +59,7 @@ function deps(env: AdminDeps["env"] = "dev", items: Record<string, Record<string
     now: () => NOW,
   };
   const writes = () => sent.filter((call) => !["QueryCommand", "GetCommand"].includes(call.name));
-  return { deps: value, sent, writes, pool };
+  return { deps: value, sent, writes, pool, passwords };
 }
 
 const run = (argv: string, context = deps()) => adminCommand(argv.match(/"[^"]*"|\S+/g)!.map((arg) => arg.replace(/^"|"$/g, "")), context.deps);
@@ -64,7 +72,7 @@ test("show prints the account's state, access, plan and entitlements, and its it
   assert.deepEqual(context.writes(), []);
 });
 
-test("show lists the account's devices, the codes waiting (never their hashes), its profile claims and its session", async () => {
+test("show lists the account's devices, its profile claims and its session, and none of the codes left from before codes were dropped", async () => {
   const installation = "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b";
   const context = deps("dev", {
     ACCOUNT: { termsVersion: "2026-10", activeDevices: 1 },
@@ -76,12 +84,10 @@ test("show lists the account's devices, the codes waiting (never their hashes), 
   });
   const shown = JSON.parse(await run(`--env dev show ${USER.email}`, context));
   assert.deepEqual(shown.items.lease, { installationId: installation, sessionId: "s1", leaseUntil: "2026-10-14T12:05:00Z" });
-  assert.deepEqual(shown.items.takeoverCodes, [{ installationId: installation, attempts: 0, sentAt: "2026-10-14T11:58:00Z", expiresAt: 1_791_993_480 }]);
-  assert.ok(!JSON.stringify(shown).includes("takeover-hash"));
   assert.deepEqual(shown.items.devices, [{ status: "PENDING", label: "Mac", installationId: installation }]);
-  assert.deepEqual(shown.items.codes, [{ installationId: installation, attempts: 1, sentAt: "2026-10-14T11:59:00Z", expiresAt: 1_791_993_540 }]);
   assert.deepEqual(shown.items.profiles, [{ claimedAt: "2026-10-14T11:00:00Z", key: "k1" }]);
-  assert.ok(!JSON.stringify(shown).includes("secret-hash"));
+  assert.deepEqual([shown.items.codes, shown.items.takeoverCodes], [undefined, undefined]);
+  assert.ok(!JSON.stringify(shown).includes("secret-hash") && !JSON.stringify(shown).includes("takeover-hash"));
 });
 
 test("disable keeps why, when and by whom on the account; enable clears it", async () => {
@@ -188,20 +194,38 @@ test("owner puts the account in the owners group, records who did it, and shows 
   assert.equal(((context.writes()[1]?.input as PutCommand["input"]).Item as Record<string, unknown>).action, "owner.remove");
 });
 
-test("owner makes no account unless told: --invite makes one for an email that has none, which Cognito emails its temporary password", async () => {
+test("owner makes no account unless told: --invite makes one for an email that has none, and shows its temporary password once", async () => {
   const context = deps();
   await assert.rejects(run("--env dev owner new.owner@example.com", context), /No account new.owner@example.com/);
   await assert.rejects(run("--env dev owner not-an-email --invite", context), /isn't one/);
   assert.deepEqual(context.pool, []);
-  await run("--env dev owner New.Owner@Example.com --invite", context);
+  const output = await run("--env dev owner New.Owner@Example.com --invite", context);
   assert.deepEqual(context.pool, ["create new.owner@example.com", "add 9a0b1c2d-0000-4000-8000-000000000009 owners"]);
+  const [password] = context.passwords;
+  assert.match(password ?? "", /^.{20}$/);
+  assert.ok(output.startsWith(`Made the account. Its temporary password, shown this once: ${password}\n`), output);
   assert.deepEqual(context.writes().length, 1, "the record of it");
+  assert.ok(!JSON.stringify(context.writes()).includes(password ?? "-"), "the password is kept nowhere");
+  // An account there already: no password made or shown.
+  assert.doesNotMatch(await run(`--env dev owner ${USER.email}`, context), /temporary password/);
   // In prod, as every change, only with --yes.
   const prod = deps("prod");
   await assert.rejects(run(`--env prod owner ${USER.email}`, prod), /add --yes/);
   assert.deepEqual(prod.pool, []);
   await run(`--env prod owner ${USER.email} --yes`, prod);
   assert.deepEqual(prod.pool, [`add ${USER.userId} owners`]);
+});
+
+test("temporary-password gives an account never signed in a new temporary password, shown once; one that signed in keeps its own", async () => {
+  const context = deps();
+  context.deps.findUser = async (emailOrId) => (emailOrId === USER.email ? USER : { userId: "7e57e700-0000-4000-8000-000000000001", email: emailOrId });
+  const output = await run("--env dev temporary-password tess@example.com", context);
+  const [password] = context.passwords;
+  assert.deepEqual(context.pool, ["temporary 7e57e700-0000-4000-8000-000000000001"]);
+  assert.ok(password && output.includes(`shown this once: ${password}\n`), output);
+  assert.ok(!JSON.stringify(context.writes()).includes(password ?? "-"), "kept nowhere");
+  await assert.rejects(run(`--env dev temporary-password ${USER.email}`, context), /chose its own password/);
+  await assert.rejects(run("--env prod temporary-password tess@example.com", deps("prod")), /add --yes/);
 });
 
 test("audit lists the latest records of who changed an account's role, newest first", async () => {

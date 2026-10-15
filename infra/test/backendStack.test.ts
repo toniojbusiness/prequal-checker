@@ -8,15 +8,8 @@ import { backendCode } from "../lib/backendCode.ts";
 import { BackendStack, DATA_RESOURCES } from "../lib/backendStack.ts";
 import { ALARM_EMAIL, deployTarget, type EnvironmentConfig, ENVIRONMENTS, environmentNamed, environments, type EnvironmentName } from "../lib/environments.ts";
 
-/**
- * Each environment as it is to be deployed: prod with the sending domain for device codes it is
- * given before its first deploy (until then it refuses, as tested below).
- */
-const deployable: Record<EnvironmentName, EnvironmentConfig> = {
-  dev: environments.dev,
-  staging: environments.staging,
-  prod: { ...environments.prod, deviceCodes: { from: "no-reply@example.com", fromName: "OneProfile", identity: "example.com" } },
-};
+/** Each environment as it is to be deployed: as configured, with nothing to add first (no email is sent but Cognito's own). */
+const deployable: Record<EnvironmentName, EnvironmentConfig> = environments;
 
 /** An environment's stack as a synth without credentials makes it: environment-agnostic. */
 function synth(name: EnvironmentName, config: EnvironmentConfig = deployable[name]): Template {
@@ -26,7 +19,7 @@ function synth(name: EnvironmentName, config: EnvironmentConfig = deployable[nam
 }
 
 /** Every function, by its name after the environment's prefix. */
-const FUNCTIONS = ["health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "sessionsLease", "sessionsRelease", "profilesClaim", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "billingCheckout", "billingPortal", "stripeWebhook"];
+const FUNCTIONS = ["preSignUp", "health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "sessionsLease", "sessionsRelease", "profilesClaim", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "billingCheckout", "billingPortal", "stripeWebhook"];
 /** Every route. */
 const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /billing/checkout", "POST /billing/portal", "POST /webhooks/stripe"];
 /** The routes open to anyone: the health check, and Stripe's webhook, whose every request's signature the function checks. */
@@ -152,7 +145,7 @@ for (const name of ENVIRONMENTS) {
     for (const type of types) assert.ok(!/^AWS::(EC2|RDS|EKS|ECS|ElastiCache)::/.test(type), `no ${type}`);
   });
 
-  test(`${name}: each function's role may write its own logs, and make only its own calls on the table, the user pool and SES`, () => {
+  test(`${name}: each function's role may write its own logs, and make only its own calls on the table and the user pool`, () => {
     for (const role of Object.values(template.findResources("AWS::IAM::Role"))) {
       assert.equal(role.Properties.ManagedPolicyArns, undefined, "no managed policy");
     }
@@ -167,32 +160,25 @@ for (const name of ENVIRONMENTS) {
     const table = { "Fn::GetAtt": ["Table", "Arn"] };
     const pool = { "Fn::GetAtt": ["UserPool", "Arn"] };
     assert.deepEqual(calls("health"), []);
+    // The pre sign-up trigger asks DNS alone.
+    assert.deepEqual(calls("preSignUp"), []);
     // The table's items alone: not its index, and no scan or batch. The fingerprint secret is read
-    // by the functions that key what the app fingerprints (computers, codes, profiles), and no other.
+    // by the functions that key what the app fingerprints (computers, profiles), and no other.
     const fingerprint = { actions: ["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"], resource: { Ref: "FingerprintSecret" } };
     assert.deepEqual(calls("me"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, fingerprint]);
     assert.deepEqual(calls("terms"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"], resource: table }]);
-    const sender = deployable[name].deviceCodes!;
-    // Out of SES's sandbox, its own identity; in it (dev), any of the account's, as each recipient is one.
-    const ses = { "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, ":ses:", { Ref: "AWS::Region" }, ":", { Ref: "AWS::AccountId" }, `:identity/${sender.sandbox ? "*" : sender.identity}`]] };
+    // A registration's puts and updates, and forgetting the Cognito device of a sign-in a new one replaces.
     assert.deepEqual(calls("devicesRegister"), [
-      { actions: ["dynamodb:ConditionCheckItem", "dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table },
-      fingerprint,
-      { actions: ["cognito-idp:AdminForgetDevice", "cognito-idp:AdminGetUser"], resource: pool },
-      { actions: ["ses:SendEmail"], resource: ses },
+      { actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table },
+      { actions: ["cognito-idp:AdminForgetDevice"], resource: pool },
     ]);
     assert.deepEqual(calls("devicesList"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"], resource: table }]);
     assert.deepEqual(calls("devicesRemove"), [
       { actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table },
       { actions: ["cognito-idp:AdminForgetDevice"], resource: pool },
     ]);
-    // The session: a put and the takeover code's writes, no plan read; the release a delete alone.
-    assert.deepEqual(calls("sessionsLease"), [
-      { actions: ["dynamodb:DeleteItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table },
-      fingerprint,
-      { actions: ["cognito-idp:AdminGetUser"], resource: pool },
-      { actions: ["ses:SendEmail"], resource: ses },
-    ]);
+    // The session: a conditional put, taking, renewing or taking it over, no plan read; the release a delete alone.
+    assert.deepEqual(calls("sessionsLease"), [{ actions: ["dynamodb:PutItem", "dynamodb:Query"], resource: table }]);
     assert.deepEqual(calls("sessionsRelease"), [{ actions: ["dynamodb:DeleteItem", "dynamodb:Query"], resource: table }]);
     assert.deepEqual(calls("profilesClaim"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, fingerprint]);
     // GET /sites reads the account's partition and the catalog's objects, and lists the bucket (so
@@ -204,20 +190,15 @@ for (const name of ENVIRONMENTS) {
       { actions: ["s3:ListBucket"], resource: catalog },
     ]);
     assert.ok(!JSON.stringify(Object.values(allowed)).includes("kms:"), "no function may use the catalog key");
-    // The owner's testers: making a tester's account and reading it; GSI1 for the list, alone of the index's uses.
+    // The owner's testers: making a tester's account, with a temporary password, and reading it;
+    // GSI1 for the list, alone of the index's uses.
     const index = { "Fn::Join": ["", [{ "Fn::GetAtt": ["Table", "Arn"] }, "/index/GSI1"]] };
-    // In SES's sandbox (dev), the invite also starts the tester's address's verification there: it
-    // asks whether the account still is, and of the address, and makes an email address's identity
-    // (on "*", the only resource SES's VerifyEmailIdentity takes); it sends nothing itself.
-    const identities = { "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, ":ses:", { Ref: "AWS::Region" }, ":", { Ref: "AWS::AccountId" }, ":identity/*"]] };
     assert.deepEqual(calls("adminTestersCreate"), [
       { actions: ["dynamodb:PutItem", "dynamodb:Query"], resource: table },
       { actions: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser"], resource: pool },
-      ...(sender.sandbox ? [{ actions: ["ses:GetAccount", "ses:VerifyEmailIdentity"], resource: "*" }, { actions: ["ses:GetEmailIdentity"], resource: identities }] : []),
     ]);
-    // Only the two that email codes, and the invite in the sandbox, may make SES calls at all.
-    const sesCallers = Object.entries(allowed).filter(([, statements]) => statements.some((st) => st.actions.some((action) => action.startsWith("ses:")))).map(([fn]) => fn);
-    assert.deepEqual(sesCallers.sort(), [`prequal-checker-${name}-devicesRegister`, `prequal-checker-${name}-sessionsLease`, ...(sender.sandbox ? [`prequal-checker-${name}-adminTestersCreate`] : [])].sort());
+    // No function sends email, or asks SES anything: the user pool's own sender is the only one.
+    assert.ok(!JSON.stringify(Object.values(allowed)).includes("ses:"), "no SES call");
     assert.deepEqual(calls("adminTestersList"), [{ actions: ["dynamodb:Query"], resource: table }, { actions: ["dynamodb:Query"], resource: index }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
     assert.deepEqual(calls("adminTestersCancel"), [{ actions: ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
     // Stripe's secret key, by the name the owner put it under, to the three payment functions alone;
@@ -259,29 +240,21 @@ for (const name of ENVIRONMENTS) {
     assert.deepEqual(Object.entries(permissions(template)).filter(([, statements]) => statements.some((st) => st.actions.includes("cognito-idp:AdminCreateUser"))).map(([fn]) => fn), [`prequal-checker-${name}-adminTestersCreate`]);
   });
 
-  test(`${name}: a device's or a takeover's code may be emailed only from the environment's sender`, () => {
-    type Policy = { Properties: { PolicyDocument: { Statement: Array<{ Action: string | string[]; Condition?: unknown }> } } };
-    const policies = Object.values(template.findResources("AWS::IAM::Policy")) as Policy[];
-    const statements = policies.flatMap((policy) => policy.Properties.PolicyDocument.Statement).filter((st) => [st.Action].flat().includes("ses:SendEmail"));
-    assert.equal(statements.length, 2, "two functions send email: the device codes' and the takeover codes'");
-    for (const statement of statements) assert.deepEqual(statement.Condition, { StringEquals: { "ses:FromAddress": deployable[name].deviceCodes!.from } });
-  });
-
   test(`${name}: the functions that use the table are told its name, and GET /me where the terms' documents are`, () => {
     const variables = (fn: string) => Object.values(template.findResources("AWS::Lambda::Function")).find((f) => f.Properties.FunctionName === `prequal-checker-${name}-${fn}`)?.Properties.Environment.Variables;
-    for (const fn of FUNCTIONS.filter((fn) => fn !== "health")) assert.deepEqual(variables(fn).TABLE_NAME, { Ref: "Table" }, fn);
+    for (const fn of FUNCTIONS.filter((fn) => fn !== "health" && fn !== "preSignUp")) assert.deepEqual(variables(fn).TABLE_NAME, { Ref: "Table" }, fn);
     assert.deepEqual(variables("sites").CATALOG_BUCKET, { Ref: "CatalogBucket" });
     assert.equal(variables("me").CATALOG_BUCKET, undefined);
     assert.equal(variables("health").TABLE_NAME, undefined);
+    assert.equal(variables("preSignUp").TABLE_NAME, undefined);
     // The functions that key what the app fingerprints are told the secret's ARN, never its value.
-    for (const fn of ["me", "devicesRegister", "sessionsLease", "profilesClaim"]) assert.deepEqual(variables(fn).FINGERPRINT_SECRET_ARN, { Ref: "FingerprintSecret" }, fn);
-    for (const fn of ["terms", "devicesList", "devicesRemove", "sessionsRelease", "adminTestersCreate", "adminTestersList", "adminTestersCancel"]) assert.equal(variables(fn).FINGERPRINT_SECRET_ARN, undefined, fn);
-    // The user pool, to the device, session and owner routes that ask it; the sender, to the ones that email.
-    for (const fn of ["devicesRegister", "devicesRemove", "sessionsLease", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "billingCheckout"]) assert.deepEqual(variables(fn).USER_POOL_ID, { Ref: "UserPool" }, fn);
-    for (const fn of ["me", "terms", "devicesList", "sessionsRelease", "profilesClaim", "billingPortal", "stripeWebhook"]) assert.equal(variables(fn).USER_POOL_ID, undefined, fn);
-    const sender = deployable[name].deviceCodes!;
-    for (const fn of ["devicesRegister", "sessionsLease"]) assert.deepEqual([variables(fn).CODE_EMAIL_FROM, variables(fn).CODE_EMAIL_FROM_NAME], [sender.from, sender.fromName], fn);
-    for (const fn of FUNCTIONS.filter((fn) => fn !== "devicesRegister" && fn !== "sessionsLease")) assert.equal(variables(fn).CODE_EMAIL_FROM, undefined, fn);
+    for (const fn of ["me", "profilesClaim"]) assert.deepEqual(variables(fn).FINGERPRINT_SECRET_ARN, { Ref: "FingerprintSecret" }, fn);
+    for (const fn of FUNCTIONS.filter((fn) => fn !== "me" && fn !== "profilesClaim")) assert.equal(variables(fn).FINGERPRINT_SECRET_ARN, undefined, fn);
+    // The user pool, to the device and owner routes that ask it.
+    for (const fn of ["devicesRegister", "devicesRemove", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "billingCheckout"]) assert.deepEqual(variables(fn).USER_POOL_ID, { Ref: "UserPool" }, fn);
+    for (const fn of ["me", "terms", "devicesList", "sessionsLease", "sessionsRelease", "profilesClaim", "billingPortal", "stripeWebhook"]) assert.equal(variables(fn).USER_POOL_ID, undefined, fn);
+    // No function is told of an email sender.
+    for (const fn of FUNCTIONS) assert.ok(!Object.keys(variables(fn)).some((variable) => variable.startsWith("CODE_EMAIL")), fn);
     // Stripe's key by its name, to the payment functions; the webhook's secret by its ARN, to the webhook; never a value.
     for (const fn of ["billingCheckout", "billingPortal", "stripeWebhook"]) assert.equal(variables(fn).STRIPE_SECRET_KEY_NAME, `prequal-checker/${name}/stripe-secret-key`, fn);
     for (const fn of FUNCTIONS.filter((fn) => !["billingCheckout", "billingPortal", "stripeWebhook"].includes(fn))) assert.equal(variables(fn).STRIPE_SECRET_KEY_NAME, undefined, fn);
@@ -289,9 +262,6 @@ for (const name of ENVIRONMENTS) {
     for (const fn of FUNCTIONS.filter((fn) => fn !== "stripeWebhook")) assert.equal(variables(fn).PAYMENT_WEBHOOK_SECRET_ARN, undefined, fn);
     // Checkout's and the portal's pages to come back to are on the stack's own distribution.
     for (const fn of ["billingCheckout", "billingPortal"]) assert.match(JSON.stringify(variables(fn).DOWNLOADS_URL), /https:\/\/.*DistributionCdn.*DomainName/, fn);
-    // The invite is told SES is in its sandbox where it is, and no other function is.
-    assert.equal(variables("adminTestersCreate").CODE_EMAIL_SANDBOX, sender.sandbox ? "true" : undefined);
-    for (const fn of FUNCTIONS.filter((fn) => fn !== "adminTestersCreate")) assert.equal(variables(fn).CODE_EMAIL_SANDBOX, undefined, fn);
     // GET /me links the terms' documents, published on the stack's own distribution.
     assert.match(JSON.stringify(variables("me").DOWNLOADS_URL), /https:\/\/.*DistributionCdn.*DomainName/);
     assert.equal(variables("terms").DOWNLOADS_URL, undefined);
@@ -319,9 +289,22 @@ for (const name of ENVIRONMENTS) {
     assert.deepEqual(pool.DeviceConfiguration, { ChallengeRequiredOnNewDevice: true, DeviceOnlyRememberedOnUserPrompt: false });
     assert.equal(pool.VerificationMessageTemplate.EmailSubject, "Your OneProfile code");
     assert.match(pool.VerificationMessageTemplate.EmailMessage, /^Your OneProfile code is \{####\}/);
-    assert.match(pool.AdminCreateUserConfig.InviteMessageTemplate.EmailMessage, /\{username\}.*\{####\}/);
+    assert.equal(pool.AdminCreateUserConfig.InviteMessageTemplate, undefined, "no invite is emailed: its temporary password is shown to whoever made the account");
     assert.ok(!JSON.stringify(pool).includes("Prequal Checker"), "its emails say OneProfile");
+    // Cognito's own sender, for a forgotten password's code: no SES, no domain.
     assert.deepEqual(pool.EmailConfiguration, { EmailSendingAccount: "COGNITO_DEFAULT" });
+  });
+
+  test(`${name}: the pre sign-up trigger checks a new account's email and confirms it, and Cognito alone may call it`, () => {
+    const pool = only(template, "AWS::Cognito::UserPool").Properties as Record<string, any>;
+    const trigger = Object.entries(template.findResources("AWS::Lambda::Function")).find(([, fn]) => fn.Properties.FunctionName === `prequal-checker-${name}-preSignUp`);
+    assert.ok(trigger);
+    assert.deepEqual(pool.LambdaConfig, { PreSignUp: { "Fn::GetAtt": [trigger[0], "Arn"] } });
+    const permissions = Object.values(template.findResources("AWS::Lambda::Permission")).filter((p) => JSON.stringify(p.Properties.FunctionName) === JSON.stringify({ "Fn::GetAtt": [trigger[0], "Arn"] }));
+    assert.deepEqual(
+      permissions.map((p) => [p.Properties.Principal, p.Properties.SourceArn]),
+      [["cognito-idp.amazonaws.com", { "Fn::GetAtt": ["UserPool", "Arn"] }]],
+    );
   });
 
   test(`${name}: the webhook's secret is the random placeholder CloudFormation made once, never regenerated over Stripe's`, () => {
@@ -506,25 +489,12 @@ test("prod and staging keep their data: retained table, user pool and secrets, p
   }
 });
 
-test("prod refuses to deploy without a sender for the device codes, and prod's must be its own domain out of SES's sandbox", () => {
-  assert.equal(environments.prod.deviceCodes, null, "prod names none until its domain is verified");
-  assert.throws(() => synth("prod", environments.prod), /emails each new device's code with Amazon SES, and names no sender/);
-  // Staging sends from dev's mailbox, in the account's sandbox, until the domain is verified.
-  assert.deepEqual(environments.staging.deviceCodes, { ...environments.dev.deviceCodes, fromName: "OneProfile (staging)" });
-  assert.throws(() => synth("prod", { ...deployable.prod, deviceCodes: { from: "me@example.com", identity: "me@example.com" } }), /its own domain/);
-  assert.throws(() => synth("prod", { ...deployable.prod, deviceCodes: { from: "no-reply@example.com", identity: "example.com", sandbox: true } }), /its own domain/);
-  assert.throws(() => synth("dev", { ...environments.dev, deviceCodes: { from: "no-reply@other.example", identity: "example.com" } }), /isn't an address of the identity/);
-  // Dev's is an address of its own, verified in SES's sandbox.
-  assert.match(environments.dev.deviceCodes?.from ?? "", /^[^@\s]+@[^@\s]+\.[a-z]+$/);
-  assert.equal(environments.dev.deviceCodes?.identity, environments.dev.deviceCodes?.from);
-});
-
-test("an environment can send the user pool's email from its own domain through SES", () => {
-  const config: EnvironmentConfig = { ...deployable.prod, email: { sender: "ses", from: "no-reply@example.com", fromName: "OneProfile", verifiedDomain: "example.com", sesRegion: "us-east-1" } };
-  const pool = only(synth("prod", config), "AWS::Cognito::UserPool").Properties as { EmailConfiguration: Record<string, unknown> };
-  assert.equal(pool.EmailConfiguration.EmailSendingAccount, "DEVELOPER");
-  assert.equal(pool.EmailConfiguration.From, "OneProfile <no-reply@example.com>");
-  assert.match(JSON.stringify(pool.EmailConfiguration.SourceArn), /ses:us-east-1:.*identity\/example\.com/);
+test("no environment names an email sender, and prod deploys as configured: nothing to set up in SES first", () => {
+  for (const name of ENVIRONMENTS) {
+    assert.ok(!("deviceCodes" in environments[name]) && !("email" in environments[name]), name);
+    assert.deepEqual(only(templates[name], "AWS::Cognito::UserPool").Properties.EmailConfiguration, { EmailSendingAccount: "COGNITO_DEFAULT" });
+  }
+  assert.doesNotThrow(() => synth("prod", environments.prod));
 });
 
 test("prod and staging stacks have termination protection; dev's doesn't", () => {

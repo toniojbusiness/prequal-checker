@@ -214,7 +214,6 @@ test("the backend refusing the account ends the sites at once, offline or not, u
     [403, "account_disabled", "disabled"],
     [403, "account_expired", "expired"],
     [403, "terms_required", "terms"],
-    [403, "device_pending", "device-code"],
     [403, "device_unregistered", "device"],
     [403, "device_removed", "device"],
     // Another computer has the account's session (the request was made again once it was asked for).

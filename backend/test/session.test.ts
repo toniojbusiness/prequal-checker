@@ -9,8 +9,6 @@ import { leaseHandler } from "../src/handlers/sessionsLease.ts";
 import { releaseHandler } from "../src/handlers/sessionsRelease.ts";
 import { checkedAccount } from "../src/lib/accountCheck.ts";
 import type { DeviceRouteOptions } from "../src/lib/deviceRoutes.ts";
-import { codeHash } from "../src/lib/devices.ts";
-import { takeoverCodeEmail } from "../src/lib/email.ts";
 import { json, route } from "../src/lib/http.ts";
 import { logger } from "../src/lib/log.ts";
 import { LEASE_SECONDS, sessionRefusal, sessionState } from "../src/lib/session.ts";
@@ -19,10 +17,9 @@ import { memoryAccounts } from "./accounts.ts";
 import { signedIn } from "./events.ts";
 
 // The account's one session at a time (docs/api-contract.md, POST and DELETE /sessions/lease): the
-// lease taken, renewed and given up, another computer refused, the emailed code that moves it, the
+// lease taken, renewed and given up, another computer refused, the takeover that moves it, the
 // computer that lost it told, and the session check every later route makes.
 
-const SECRET = "backend-secret-of-the-tests-0123456789";
 const USER = "user-123";
 const A = "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b";
 const B = "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c";
@@ -47,21 +44,10 @@ async function setUp() {
   }
   memory.put(`USER#${USER}`, "ACCOUNT", { activeDevices: 3 });
   let clock = new Date("2026-10-14T12:00:00Z");
-  const sent: Array<{ kind: "device" | "takeover"; to: string; code: string; platform: string | undefined }> = [];
-  let failMail = false;
   const options: DeviceRouteOptions = {
     now: () => clock,
-    secret: async () => SECRET,
-    mailer: {
-      async sendDeviceCode(to, code, platform) {
-        sent.push({ kind: "device", to, code, platform });
-      },
-      async sendTakeoverCode(to, code, platform) {
-        if (failMail) throw Object.assign(new Error("Email address is not verified. The following identities failed the check in region US-EAST-1: sam@example.com"), { name: "MessageRejected" });
-        sent.push({ kind: "takeover", to, code, platform });
-      },
-    },
-    users: { verifiedEmail: async () => "sam@example.com", forgetDevice: async () => undefined },
+    secret: async () => "backend-secret-of-the-tests-0123456789",
+    users: { forgetDevice: async () => undefined },
     log: quiet,
   };
   const lease = leaseHandler(() => memory.accounts, options);
@@ -86,9 +72,7 @@ async function setUp() {
   };
   return {
     ...memory,
-    sent,
     as,
-    failMail: (fail: boolean) => void (failMail = fail),
     advance: (ms: number) => void (clock = new Date(clock.getTime() + ms)),
     now: () => clock,
   };
@@ -194,30 +178,19 @@ test("the session is given up as the app quits: another computer takes it at onc
   assert.equal((await t.as(A).release()).statusCode, 204, "also when it holds nothing");
 });
 
-test("another computer takes the session over with a code emailed to the account; the one that had it is told at its next request", async () => {
+test("another computer takes the session over at once, its user asking; the one that had it is told at its next request", async () => {
   const t = await setUp();
   const { session } = body(await t.as(A).lease());
   assert.equal((await t.as(A).claim()).statusCode, 200);
   t.advance(MINUTE);
-  const asked = await t.as(B).lease({ takeOver: true });
-  assert.equal(asked.statusCode, 202);
-  assert.deepEqual(body(asked), { takeOver: { codeSentTo: "s•••@example.com", codeExpiresAt: "2026-10-14T12:11:00Z" }, heldBy: { label: "Sam's MacBook Pro", platform: "darwin", since: "2026-10-14T12:00:00Z", lastSeenAt: "2026-10-14T12:00:00Z" } });
-  const [mail] = t.sent as [(typeof t.sent)[0]];
-  assert.deepEqual([t.sent.length, mail.kind, mail.to, mail.platform], [1, "takeover", "sam@example.com", "win32"]);
-  // Kept only as its HMAC, for this purpose alone.
-  const kept = t.item(`USER#${USER}`, `TAKEOVER#${B}`);
-  assert.equal(kept?.codeHash, codeHash(SECRET, USER, B, mail.code, "takeover"));
-  assert.notEqual(kept?.codeHash, codeHash(SECRET, USER, B, mail.code));
-  assert.deepEqual(t.item(`USER#${USER}`, "ACCOUNT")?.recentCodes, ["2026-10-14T12:01:00Z"]);
-  // Until the code is entered, A goes on.
-  assert.equal((await t.as(A).lease({ sessionId: session.sessionId })).statusCode, 200);
-  const wrong = await t.as(B).lease({ takeOver: true, code: mail.code === "000000" ? "000001" : "000000" });
-  assert.deepEqual([wrong.statusCode, body(wrong)], [400, { error: "code_invalid", attemptsLeft: 4 }]);
-  const moved = await t.as(B).lease({ takeOver: true, code: mail.code });
+  const moved = await t.as(B).lease({ takeOver: true });
   assert.equal(moved.statusCode, 200);
   assert.notEqual(body(moved).session.sessionId, session.sessionId);
-  assert.deepEqual(t.item(`USER#${USER}`, "LEASE")?.takenOverFrom, A);
-  assert.equal(t.item(`USER#${USER}`, `TAKEOVER#${B}`), undefined, "the code goes once entered");
+  assert.deepEqual(body(moved).session, { sessionId: body(moved).session.sessionId, leaseUntil: "2026-10-14T12:06:00Z", renewEverySeconds: 120 });
+  // Recorded on the lease: whom it was taken from, and when.
+  const lease = t.item(`USER#${USER}`, "LEASE");
+  assert.deepEqual([lease?.installationId, lease?.takenOverFrom, lease?.takenOverAt], [B, A, "2026-10-14T12:01:00Z"]);
+  assert.ok(!t.keys().some((k) => /TAKEOVER#|VERIFY#/.test(k)), "no code is kept, as none is sent");
   // A is told at its next renewal, or its next request on any route that needs the session.
   const takenBy = { label: "SAMS-WORK-PC", platform: "win32", at: "2026-10-14T12:01:00Z" };
   for (const answer of [await t.as(A).lease({ sessionId: session.sessionId }), await t.as(A).claim(), await t.as(A).lease()]) {
@@ -237,71 +210,31 @@ test("another computer takes the session over with a code emailed to the account
 test("the computer the session was taken from can take it back the same way, and what had it is told in turn", async () => {
   const t = await setUp();
   await t.as(A).lease();
-  await t.as(B).lease({ takeOver: true });
-  await t.as(B).lease({ takeOver: true, code: t.sent.at(-1)?.code });
+  assert.equal((await t.as(B).lease({ takeOver: true })).statusCode, 200);
   t.advance(MINUTE);
-  assert.equal((await t.as(A).lease({ takeOver: true })).statusCode, 202);
-  assert.equal((await t.as(A).lease({ takeOver: true, code: t.sent.at(-1)?.code })).statusCode, 200);
+  assert.equal((await t.as(A).lease({ takeOver: true })).statusCode, 200);
   assert.deepEqual(body(await t.as(B).claim()).error, "session_taken_over");
   assert.equal((await t.as(A).claim()).statusCode, 200);
 });
 
-test("taking over when none holds the session just takes it, with no code; asked again, an open code stands", async () => {
+test("taking over when none holds the session just takes it, recording no takeover", async () => {
   const t = await setUp();
   assert.equal((await t.as(B).lease({ takeOver: true })).statusCode, 200);
-  assert.equal(t.sent.length, 0);
-  const t2 = await setUp();
-  await t2.as(A).lease();
-  await t2.as(B).lease({ takeOver: true });
-  t2.advance(2 * MINUTE);
-  const again = await t2.as(B).lease({ takeOver: true });
-  assert.deepEqual([again.statusCode, body(again).takeOver.codeExpiresAt, t2.sent.length], [202, "2026-10-14T12:10:00Z", 1]);
-  const resent = await t2.as(B).lease({ takeOver: true, resend: true });
-  assert.deepEqual([resent.statusCode, body(resent).takeOver.codeExpiresAt, t2.sent.length], [202, "2026-10-14T12:12:00Z", 2]);
-  // The session ran out meanwhile: the code isn't needed to take it.
-  t2.advance(10 * MINUTE);
-  assert.equal((await t2.as(B).lease({ takeOver: true, code: t2.sent.at(-1)?.code })).statusCode, 200);
+  assert.equal(t.item(`USER#${USER}`, "LEASE")?.takenOverFrom, undefined);
 });
 
-test("takeover codes are the device codes' limits: 10 minutes, 5 wrong tries, once a minute an installation, 10 a day an account between them", async () => {
+test("a takeover decided against a holding that changed under it is decided again", async () => {
   const t = await setUp();
   await t.as(A).lease();
-  await t.as(B).lease({ takeOver: true });
-  const code = t.sent.at(-1)?.code ?? "";
-  assert.deepEqual(body(await t.as(B).lease({ takeOver: true, resend: true })).error, "code_rate_limited");
-  const wrong = code === "000000" ? "000001" : "000000";
-  for (let i = 0; i < 5; i++) await t.as(B).lease({ takeOver: true, code: wrong });
-  const exhausted = await t.as(B).lease({ takeOver: true, code });
-  assert.deepEqual([exhausted.statusCode, body(exhausted).error], [429, "code_attempts_exceeded"]);
-  // Asked again, without resend, an exhausted code is replaced.
-  t.advance(MINUTE);
-  for (let i = 0; i < 2; i++) await t.as(A).lease();
-  assert.equal((await t.as(B).lease({ takeOver: true })).statusCode, 202);
-  const fresh = t.sent.at(-1)?.code ?? "";
-  t.advance(10 * MINUTE);
-  await t.as(A).lease();
-  const expired = await t.as(B).lease({ takeOver: true, code: fresh });
-  assert.deepEqual([expired.statusCode, body(expired).error], [410, "code_expired"]);
-  // The account's day: device codes and takeover codes count together.
-  t.put(`USER#${USER}`, "ACCOUNT", { recentCodes: Array.from({ length: 10 }, (_, i) => new Date(t.now().getTime() - (i + 1) * MINUTE).toISOString()) });
-  const limited = await t.as(C).lease({ takeOver: true });
-  assert.deepEqual([limited.statusCode, body(limited).error], [429, "code_rate_limited"]);
-  assert.match(body(limited).retryAt, /^2026-10-15T/);
-});
-
-test("a takeover code that couldn't be emailed answers 503 code_not_sent with why, and counts against no limit: asked again at once, it is sent", async () => {
-  const t = await setUp();
-  await t.as(A).lease();
-  t.failMail(true);
-  const answer = await t.as(B).lease({ takeOver: true });
-  assert.deepEqual([answer.statusCode, body(answer).error, body(answer).reason], [503, "code_not_sent", "address_unverified"]);
-  const record = await t.accounts.record(USER);
-  assert.deepEqual([record.takeovers, record.account?.recentCodes ?? []], [[], []]);
-  for (let tries = 0; tries < 12; tries++) assert.equal((await t.as(B).lease({ takeOver: true, resend: true })).statusCode, 503, `try ${tries}`);
-  t.failMail(false);
-  const sent = await t.as(B).lease({ takeOver: true, resend: true });
-  assert.equal(sent.statusCode, 202, sent.body);
-  assert.equal((await t.as(B).lease({ takeOver: true, code: t.sent.at(-1)?.code })).statusCode, 200);
+  let raced = false;
+  t.before.write = (name) => {
+    // B's takeover is about to be written: C's, read at the same moment, moved the session first.
+    if (name !== "takeOver" || raced) return;
+    raced = true;
+    t.put(`USER#${USER}`, "LEASE", { installationId: C, sessionId: "5f0c2a8e-1b3d-4c5e-8f7a-9b0c1d2e3f4a", acquiredAt: "2026-10-14T12:00:00Z", renewedAt: "2026-10-14T12:00:00Z", leaseUntil: "2026-10-14T12:05:00Z", expiresAt: 0, takenOverFrom: A, takenOverAt: "2026-10-14T12:00:00Z" });
+  };
+  assert.equal((await t.as(B).lease({ takeOver: true })).statusCode, 200);
+  assert.deepEqual([t.item(`USER#${USER}`, "LEASE")?.installationId, t.item(`USER#${USER}`, "LEASE")?.takenOverFrom], [B, C]);
 });
 
 test("every route that does something needs the session; GET /me, the device routes and the lease's own don't", async () => {
@@ -322,14 +255,14 @@ test("every route that does something needs the session; GET /me, the device rou
   assert.equal(ran, 2);
 });
 
-test("the session is a check after the account's and the device's: an expired account or a pending device is refused as such", async () => {
+test("the session is a check after the account's and the device's: an expired account or an unregistered sign-in is refused as such", async () => {
   const t = await setUp();
   await t.as(A).lease();
   t.put(`USER#${USER}`, "SUBSCRIPTION", { status: "EXPIRED", plan: "pro" });
   assert.deepEqual(body(await t.as(A).claim()).error, "account_expired");
   assert.deepEqual(body(await t.as(A).lease()).error, "account_expired");
   const t2 = await setUp();
-  assert.deepEqual(body(await t2.as(A, "us-east-1_dddddddd-0000-4000-8000-000000000004").lease()).error, "device_pending");
+  assert.deepEqual(body(await t2.as(A, "us-east-1_dddddddd-0000-4000-8000-000000000004").lease()).error, "device_unregistered");
 });
 
 test("removing the computer that holds the session frees it at once, and its sign-in can't release or renew it", async () => {
@@ -343,7 +276,7 @@ test("removing the computer that holds the session frees it at once, and its sig
 
 test("a lease request's body is checked", async () => {
   const t = await setUp();
-  for (const bad of [{ sessionId: "not-a-session" }, { takeOver: "yes" }, { code: "123456" }, { takeOver: true, code: "12345" }, { resend: true }, []]) {
+  for (const bad of [{ sessionId: "not-a-session" }, { takeOver: "yes" }, []]) {
     const answer = await t.as(A).lease(bad as Record<string, unknown>);
     assert.deepEqual([answer.statusCode, body(answer).error], [400, "bad_request"], JSON.stringify(bad));
   }
@@ -357,13 +290,4 @@ test("the session helpers at their boundaries", () => {
   assert.equal(sessionState({ lease: { ...lease, leaseUntil: "nonsense" } }, { installationId: A }, now), "NONE");
   assert.equal(sessionState({ lease: { ...lease, leaseUntil: "2026-10-14T12:00:01Z" } }, { installationId: null }, now), "HELD_ELSEWHERE");
   assert.deepEqual(body(sessionRefusal({ lease: null, devices: [] }, { installationId: A }, now) ?? {}).error, "session_required");
-});
-
-test("the takeover's email names the code, how long it lasts and the platform asking, and nothing the app sent", () => {
-  const { subject, text } = takeoverCodeEmail("481503", "darwin");
-  assert.equal(subject, "Your OneProfile code: 481503");
-  assert.match(text, /\(macOS\) is 481503\./);
-  assert.match(text, /within 10 minutes/);
-  assert.match(text, /one computer at a time/);
-  assert.match(text, /change it/);
 });

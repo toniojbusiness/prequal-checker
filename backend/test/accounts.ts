@@ -1,4 +1,4 @@
-import { type AccountItem, type Accounts, type AuditEntry, type CodeItem, emptyRecord, type LeaseItem, sortInto, type TesterGrant, type TesterItem } from "../src/lib/accounts.ts";
+import { type AccountItem, type Accounts, type AuditEntry, emptyRecord, type LeaseItem, sortInto, type TesterGrant, type TesterItem } from "../src/lib/accounts.ts";
 import { PLAN_DEFAULTS } from "../src/lib/plans.ts";
 
 /**
@@ -13,7 +13,6 @@ export function memoryAccounts() {
   const user = (userId: string) => `USER#${userId}`;
   const account = (userId: string) => items.get(key(user(userId), "ACCOUNT")) as (AccountItem & Record<string, unknown>) | undefined;
   const device = (userId: string, id: string) => items.get(key(user(userId), `DEVICE#${id}`));
-  const code = (userId: string, id: string, kind: "device" | "takeover" = "device") => items.get(key(user(userId), `${kind === "takeover" ? "TAKEOVER" : "VERIFY"}#${id}`)) as CodeItem | undefined;
   const lease = (userId: string) => items.get(key(user(userId), "LEASE")) as LeaseItem | undefined;
   const pinned = (userId: string, version: number) => Number(account(userId)?.version ?? 0) === version && !!account(userId);
   const put = (pk: string, sk: string, item: Record<string, unknown>) => void items.set(key(pk, sk), { ...items.get(key(pk, sk)), ...item });
@@ -53,46 +52,22 @@ export function memoryAccounts() {
       items.set(key(user(userId), "ACCOUNT"), { createdAt: found?.createdAt ?? at, ...found, termsVersion: version, termsAcceptedAt: at, version: Number(found?.version ?? 0) + 1 });
       return at;
     },
-    async registerDevice(userId, { version, device: { installationId, ...attributes }, was, maxDevices, code: next, recentCodes }) {
+    async registerDevice(userId, { version, device: { installationId, ...attributes }, was, maxDevices }) {
       writing("registerDevice");
       const existing = device(userId, installationId);
       if (was === null ? existing : existing?.status !== "REMOVED") return "conflict";
       const found = account(userId);
       if (!pinned(userId, version) || (maxDevices !== null && Number(found?.activeDevices ?? 0) >= maxDevices)) return "conflict";
       items.set(key(user(userId), `DEVICE#${installationId}`), { GSI1PK: `INSTALLATION#${installationId}`, GSI1SK: user(userId), installationId, ...attributes });
-      items.set(key(user(userId), `VERIFY#${installationId}`), { ...next });
-      put(user(userId), "ACCOUNT", { activeDevices: Number(found?.activeDevices ?? 0) + 1, recentCodes, version: version + 1 });
+      put(user(userId), "ACCOUNT", { activeDevices: Number(found?.activeDevices ?? 0) + 1, version: version + 1 });
       return "written";
     },
-    async sendCode(userId, { version, status, code: next, recentCodes }) {
-      writing("sendCode");
-      if (device(userId, next.installationId)?.status !== status || !pinned(userId, version)) return "conflict";
-      items.set(key(user(userId), `VERIFY#${next.installationId}`), { ...next });
-      put(user(userId), "ACCOUNT", { recentCodes, version: version + 1 });
-      return "written";
-    },
-    async withdrawCode(userId, { version, installationId, codeHash, recentCodes, kind = "device" }) {
-      writing("withdrawCode");
-      if (code(userId, installationId, kind)?.codeHash !== codeHash || !pinned(userId, version)) return "conflict";
-      items.delete(key(user(userId), `${kind === "takeover" ? "TAKEOVER" : "VERIFY"}#${installationId}`));
-      put(user(userId), "ACCOUNT", { recentCodes, version: version + 1 });
-      return "written";
-    },
-    async countAttempt(userId, installationId, attempts, kind = "device") {
-      writing("countAttempt");
-      const found = code(userId, installationId, kind);
-      if (!found || found.attempts !== attempts) return "conflict";
-      put(user(userId), `${kind === "takeover" ? "TAKEOVER" : "VERIFY"}#${installationId}`, { attempts: attempts + 1 });
-      return "written";
-    },
-    async verifyDevice(userId, { installationId, from, cognitoDeviceKey, codeHash, attempts, at, details }) {
-      writing("verifyDevice");
+    async rebindDevice(userId, { installationId, from, cognitoDeviceKey, at, details }) {
+      writing("rebindDevice");
       const found = device(userId, installationId);
-      const kept = code(userId, installationId);
-      const deviceAsRead = from.status === "PENDING" ? found?.status === "PENDING" : found?.status === "ACTIVE" && (found.cognitoDeviceKey ?? null) === from.cognitoDeviceKey;
-      if (!deviceAsRead || kept?.codeHash !== codeHash || kept.attempts !== attempts) return "conflict";
+      const asRead = from.status === "PENDING" ? found?.status === "PENDING" : found?.status === "ACTIVE" && (found.cognitoDeviceKey ?? null) === from.cognitoDeviceKey;
+      if (!asRead) return "conflict";
       put(user(userId), `DEVICE#${installationId}`, { status: "ACTIVE", cognitoDeviceKey, verifiedAt: at, lastSeenAt: at, ...details });
-      items.delete(key(user(userId), `VERIFY#${installationId}`));
       return "written";
     },
     async touchDevice(userId, installationId, { cognitoDeviceKey, at, details }) {
@@ -108,7 +83,6 @@ export function memoryAccounts() {
       if (device(userId, installationId)?.status !== from || !pinned(userId, version) || Number(found?.activeDevices ?? 0) < 1) return "conflict";
       put(user(userId), `DEVICE#${installationId}`, { status: "REMOVED", removedAt: at });
       put(user(userId), "ACCOUNT", { activeDevices: Number(found?.activeDevices) - 1, recentSwaps, version: version + 1 });
-      items.delete(key(user(userId), `VERIFY#${installationId}`));
       return "written";
     },
     async claimProfile(userId, { key: claimed, at, installationId, maxProfiles }) {
@@ -157,21 +131,11 @@ export function memoryAccounts() {
       items.set(key(user(userId), "LEASE"), { ...next });
       return "written";
     },
-    async sendTakeoverCode(userId, { version, code: next, recentCodes }) {
-      writing("sendTakeoverCode");
-      if (!pinned(userId, version)) return "conflict";
-      items.set(key(user(userId), `TAKEOVER#${next.installationId}`), { ...next });
-      put(user(userId), "ACCOUNT", { recentCodes, version: version + 1 });
-      return "written";
-    },
-    async takeOver(userId, { lease: next, fromSessionId, now, codeHash, attempts }) {
+    async takeOver(userId, { lease: next, fromSessionId, now }) {
       writing("takeOver");
       const found = lease(userId);
-      const kept = code(userId, next.installationId, "takeover");
       if (found && found.leaseUntil > now && found.sessionId !== fromSessionId) return "conflict";
-      if (kept?.codeHash !== codeHash || kept.attempts !== attempts) return "conflict";
       items.set(key(user(userId), "LEASE"), { ...next });
-      items.delete(key(user(userId), `TAKEOVER#${next.installationId}`));
       return "written";
     },
     async releaseLease(userId, installationId) {

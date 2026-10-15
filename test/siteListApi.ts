@@ -118,7 +118,6 @@ const api: Api = {
   getUpgrade: async () => ({ open: true, message: null }),
   startUpgrade: async () => ({ open: true, message: null }),
   signUp: noBackend,
-  confirmSignUp: noBackend,
   resendCode: noBackend,
   signIn: noBackend,
   setNewPassword: noBackend,
@@ -131,19 +130,15 @@ const api: Api = {
   openAccountDocument: none,
   onAuth: on("auth"),
   onPlan: on("plan"),
-  getDevices: async () => ({ state: "unknown", sentTo: null, codeNotSent: false, devices: [], limits: null, problem: null, notice: null }),
-  verifyDevice: async () => {
-    throw new Error("This build of the app has no account service.");
-  },
-  resendDeviceCode: async () => {
-    throw new Error("This build of the app has no account service.");
-  },
+  getDevices: async () => ({ state: "unknown", devices: [], limits: null, problem: null, notice: null }),
   removeDevice: async () => {
     throw new Error("This build of the app has no account service.");
   },
   onDevices: on("devices"),
   onProfileClaim: on("profileClaim"),
-  getTesters: async () => ({ state: "unknown", testers: [], problem: null, notice: null }),
+  getTesters: async () => ({ state: "unknown", testers: [], problem: null, notice: null, issued: null }),
+  dismissTesterPassword: async () => ({ state: "unknown", testers: [], problem: null, notice: null, issued: null }),
+  copyTesterPassword: async () => false,
   inviteTester: async () => {
     throw new Error("This build of the app has no account service.");
   },
@@ -151,18 +146,12 @@ const api: Api = {
     throw new Error("This build of the app has no account service.");
   },
   onTesters: on("testers"),
-  getSession: async () => ({ state: "unknown", heldBy: null, code: null, screen: false, problem: null, notice: null }),
+  getSession: async () => ({ state: "unknown", heldBy: null, screen: false, problem: null, notice: null }),
   takeOverSession: async () => {
     throw new Error("This build of the app has no account service.");
   },
-  resendSessionCode: async () => {
-    throw new Error("This build of the app has no account service.");
-  },
-  confirmSession: async () => {
-    throw new Error("This build of the app has no account service.");
-  },
-  dismissSession: async () => ({ state: "unknown", heldBy: null, code: null, screen: false, problem: null, notice: null }),
-  showSession: async () => ({ state: "unknown", heldBy: null, code: null, screen: false, problem: null, notice: null }),
+  dismissSession: async () => ({ state: "unknown", heldBy: null, screen: false, problem: null, notice: null }),
+  showSession: async () => ({ state: "unknown", heldBy: null, screen: false, problem: null, notice: null }),
   onSession: on("session"),
 };
 

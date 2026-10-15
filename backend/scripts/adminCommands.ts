@@ -7,6 +7,7 @@ import { accountStatus, SUBSCRIPTION_STATUSES } from "../src/lib/accountState.ts
 import { timestamp } from "../src/lib/http.ts";
 import { ENTITLEMENT_NAMES, type Entitlements, entitlementsOf, isPlan, PLAN_DEFAULTS, PLANS } from "../src/lib/plans.ts";
 import { OWNER_GROUP } from "../src/lib/roles.ts";
+import { temporaryPassword } from "../src/lib/temporaryPassword.ts";
 import { emailOf } from "../src/lib/testers.ts";
 
 /**
@@ -16,6 +17,9 @@ import { emailOf } from "../src/lib/testers.ts";
  */
 
 export const ENVIRONMENTS = ["dev", "staging", "prod"] as const;
+
+/** How long a temporary password works: the user pool's tempPasswordValidity (infra/lib/auth.ts). */
+export const TEMPORARY_PASSWORD_DAYS = 3;
 export type EnvironmentName = (typeof ENVIRONMENTS)[number];
 
 export const USAGE = `Usage: npm run admin -- --env <dev|staging|prod> <command> ...
@@ -34,8 +38,10 @@ export const USAGE = `Usage: npm run admin -- --env <dev|staging|prod> <command>
   subscription <user> --delete         For tests: removes it
   owner <user> [--invite]              Makes the account the owner's: unrestricted, never billed (the
                                        user pool's "owners" group). --invite first makes the account
-                                       of an email that has none: Cognito emails it a temporary password
+                                       of an email that has none, and shows its temporary password once
   owner <user> --remove                Takes the owner's role back
+  temporary-password <user>            Gives an account that never signed in (a tester whose temporary
+                                       password ran out or was lost) a new one, and shows it once
   audit [--limit N]                    The latest records of who changed an account's role (20 by default)
 
 <user> is the account's email or its user id. A <time> is ISO 8601 (2026-11-14T00:00:00Z), now,
@@ -53,8 +59,10 @@ export interface AdminDeps {
   groups(userId: string): Promise<string[]>;
   /** Puts the account in the user pool's group `group`, or (`member` false) takes it out. */
   setGroup(userId: string, group: string, member: boolean): Promise<void>;
-  /** Makes an account for `email`, its email verified, and has Cognito email it an invite with a temporary password. */
-  createUser(email: string): Promise<{ userId: string; email: string }>;
+  /** Makes an account for `email`, its email verified, with `temporaryPassword` (changed at its first sign-in) and no email sent. */
+  createUser(email: string, temporaryPassword: string): Promise<{ userId: string; email: string }>;
+  /** Gives the account `temporaryPassword`, still to be changed at its first sign-in, if it never signed in; "signed_in" (nothing changed) if it has. */
+  setTemporaryPassword(userId: string, temporaryPassword: string): Promise<"set" | "signed_in">;
   /** Who runs the command: their AWS identity's ARN, written with each change. */
   operator(): Promise<string>;
   now(): Date;
@@ -241,6 +249,7 @@ export async function adminCommand(argv: string[], deps: AdminDeps): Promise<str
     case "owner": {
       changing();
       let found;
+      let made: string | null = null;
       try {
         found = await user();
       } catch (err) {
@@ -248,13 +257,24 @@ export async function adminCommand(argv: string[], deps: AdminDeps): Promise<str
         if (!(err instanceof UsageError) || !flags.invite || flags.remove) throw err;
         const email = emailOf(target);
         if (!email) throw new UsageError(`--invite makes an account for an email, and "${String(target)}" isn't one`);
-        found = await deps.createUser(email);
+        made = temporaryPassword();
+        found = await deps.createUser(email, made);
       }
       const member = !flags.remove;
       await deps.setGroup(found.userId, OWNER_GROUP, member);
       await audit(deps, { at: timestamp(now), actor: await deps.operator(), action: member ? "owner.add" : "owner.remove", target: found.userId });
       // A sign-in keeps its token's groups until the token's hour is up: the next refresh has the change.
-      return `${member ? `Made ${label(found)} the owner's account` : `Took the owner's role from ${label(found)}`}; its sign-ins have it within the hour.\n${await show(deps, found)}`;
+      // Shown this once, to the operator alone: it is kept nowhere, and changed at the first sign-in.
+      const password = made ? `Made the account. Its temporary password, shown this once: ${made}\nSign in with it in the app, which asks for a new one. It works for ${TEMPORARY_PASSWORD_DAYS} days.\n` : "";
+      return `${password}${member ? `Made ${label(found)} the owner's account` : `Took the owner's role from ${label(found)}`}; its sign-ins have it within the hour.\n${await show(deps, found)}`;
+    }
+    case "temporary-password": {
+      changing();
+      const found = await user();
+      const made = temporaryPassword();
+      if ((await deps.setTemporaryPassword(found.userId, made)) === "signed_in") throw new UsageError(`${label(found)} has signed in and chose its own password: it can reset it from the app (Forgot password)`);
+      // Shown this once, to the operator alone: it is kept nowhere, and changed at the first sign-in.
+      return `Gave ${label(found)} a new temporary password, shown this once: ${made}\nSign in with it in the app, which asks for a new one. It works for ${TEMPORARY_PASSWORD_DAYS} days.`;
     }
     case "audit": {
       const given = text("limit") ?? "20";
@@ -305,12 +325,9 @@ async function show(deps: AdminDeps, user: { userId: string; email: string | nul
         tester: strip(record.tester),
         entitlements: strip(record.entitlements),
         devices: record.devices.map((device) => strip(device)),
-        // A code's hash says nothing, but is the code's: only that one is waiting, and until when.
-        codes: record.codes.map(({ installationId, attempts, sentAt, expiresAt }) => ({ installationId, attempts, sentAt, expiresAt })),
         profiles: record.profiles.map((profile) => strip(profile)),
-        // The session: which installation holds it (or last held it) and until when.
+        // The session: which installation holds it (or last held it) and until when, and whom it was taken over from.
         lease: strip(record.lease),
-        takeoverCodes: record.takeovers.map(({ installationId, attempts, sentAt, expiresAt }) => ({ installationId, attempts, sentAt, expiresAt })),
       },
     },
     null,

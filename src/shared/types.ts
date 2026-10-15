@@ -690,18 +690,16 @@ export interface AuthView {
   terms: "accepted" | "required" | "unknown" | null;
   /** The email the last flow was for, to fill the sign-in form with. */
   lastEmail: string | null;
-  /** Something the user should know that no request of theirs answered: an email confirmed, a sign-in that ended. */
+  /** Something the user should know that no request of theirs answered: a password changed, a sign-in that ended. */
   notice: string | null;
 }
 
 export type AuthStep =
-  /** The code Cognito emailed for a new account; `sentTo` as Cognito masks it (s•••@e•••), or null when not known. */
-  | { kind: "confirm-sign-up"; email: string; sentTo: string | null }
   /** An account an administrator made: its own password is chosen at the first sign-in. */
   | { kind: "new-password"; email: string }
   /** An authenticator app's code, for an account that turned one on. */
   | { kind: "mfa"; email: string }
-  /** The code emailed for choosing a new password. */
+  /** The code emailed for choosing a new password; `sentTo` as Cognito masks it (s•••@e•••), or null when not known. */
   | { kind: "reset-password"; email: string; sentTo: string | null };
 
 /**
@@ -748,32 +746,23 @@ export interface UpgradeView {
 
 /**
  * This computer as one of the signed-in account's devices (src/main/api/deviceService.ts), for the
- * Account card: never a token or a code.
+ * Account card: never a token.
  */
 export interface DevicesView {
   /**
    * "unknown": not asked yet, signed out, or the backend didn't answer (`problem` says so);
-   * "active": this computer is one of the account's devices; "code": it waits on the code emailed
-   * to the account; "limit": the plan's computers are all in use, so it can't be added until one is
-   * removed; "review": unusual use set the account aside, so this computer must be verified again
-   * with an emailed code; "unavailable": the account can't add a computer now (its terms, or its
-   * plan's state, which the card says).
+   * "active": this computer is one of the account's devices; "limit": the plan's computers are all
+   * in use, so it can't be added until one is removed; "unavailable": the account can't add a
+   * computer now (its terms, or its plan's state, which the card says).
    */
-  state: "unknown" | "active" | "code" | "limit" | "review" | "unavailable";
-  /** Where the code was emailed, masked (s•••@example.com), while one is awaited. */
-  sentTo: string | null;
-  /**
-   * With "code": the last code asked for couldn't be emailed (`problem` says why, in words), so
-   * there is none to enter: the card offers to send it again, which no wait holds back.
-   */
-  codeNotSent: boolean;
-  /** The account's computers in use or waiting on a code, this one marked; empty until listed. */
+  state: "unknown" | "active" | "limit" | "unavailable";
+  /** The account's computers, this one marked; empty until listed. */
   devices: DeviceRow[];
   /** What the plan allows: its computers, and its removals in 30 days, with those left and when the next frees up; null for no limit (the owner's). */
   limits: { maxDevices: number | null; used: number; swapsPer30Days: number | null; swapsLeft: number | null; nextSwapAt: string | null } | null;
   /** Why the state isn't known, in words (offline), or null. */
   problem: string | null;
-  /** What the user should know that their request didn't answer: a new code on its way, a computer removed. */
+  /** What the user should know that their request didn't answer: a computer added or removed. */
   notice: string | null;
 }
 
@@ -784,6 +773,7 @@ export interface DeviceRow {
   label: string;
   /** Node's platform name: darwin, win32, linux. */
   platform: string;
+  /** PENDING only for one left from before codes were dropped: not set up yet, as it hasn't opened the app since. */
   status: "ACTIVE" | "PENDING";
   /** Whether it is this computer. */
   current: boolean;
@@ -793,19 +783,17 @@ export interface DeviceRow {
 
 /**
  * The account's one session at a time, as this computer stands with it (src/main/api/sessionService.ts),
- * for the "In use on another computer" screen and the Account card: never a token or a code.
+ * for the "In use on another computer" screen and the Account card: never a token.
  */
 export interface SessionView {
   /**
    * "unknown": not asked yet, signed out, this computer not one of the account's yet, or no answer
    * (offline); "held": this computer has the session; "elsewhere": another computer has it;
-   * "taken-over": another computer took it from this one, with a code emailed to the account.
+   * "taken-over": another computer took it from this one.
    */
   state: "unknown" | "held" | "elsewhere" | "taken-over";
   /** The computer that has it, while another does: its name and platform as it registered, when it took it and was last seen (ISO 8601). */
   heldBy: SessionHolder | null;
-  /** The code emailed to move the session here, while one is awaited: where it went (masked), and until when. */
-  code: { sentTo: string | null; expiresAt: string | null } | null;
   /** Whether the in-use screen shows: from when another computer is found to have the session until Cancel. */
   screen: boolean;
   /** Why the last ask didn't go through, in words, or null. */
@@ -848,8 +836,13 @@ export interface TestersView {
   state: "unknown" | "ready" | "offline";
   testers: TesterRow[];
   problem: string | null;
-  /** What the owner should know that their request didn't answer: an invite sent, a tester cancelled. */
+  /** What the owner should know that their request didn't answer: a tester invited, a tester cancelled. */
   notice: string | null;
+  /**
+   * The temporary password of the tester just invited, shown this once for the owner to copy and
+   * hand on, until they close it or do anything else: kept in memory alone, never written or logged.
+   */
+  issued: { email: string; password: string } | null;
 }
 
 /** One of the owner's testers, as the card lists it. */
@@ -858,7 +851,7 @@ export interface TesterRow {
   /** "" for an account no longer in the user pool. */
   email: string;
   state: "ACTIVE" | "ENDED" | "CANCELLED";
-  /** Whether they signed in, or still wait on the invite. */
+  /** Whether they signed in, or their temporary password is still unused. */
   signedIn: boolean;
   grantedAt: string;
   endsAt: string | null;
@@ -987,11 +980,9 @@ export interface Api {
   getUpgrade(): Promise<UpgradeView>;
   /** What such a button asks for, for `plan` where it buys one: Stripe's page, opened in the browser. */
   startUpgrade(action: UpgradeAction, plan?: "starter" | "pro"): Promise<UpgradeView>;
-  /** Makes an account, `agreed` being the terms checkbox (it must be ticked); Cognito emails its code. */
+  /** Makes an account, `agreed` being the terms checkbox (it must be ticked), and signs in to it: the backend checks the email, and emails nothing. */
   signUp(email: string, password: string, agreed: boolean): Promise<AuthView>;
-  /** Confirms the new account's email with its code: then it signs in. */
-  confirmSignUp(code: string): Promise<AuthView>;
-  /** Emails the step's code again: the new account's, or the password reset's. */
+  /** Emails the password reset's code again. */
   resendCode(): Promise<AuthView>;
   /** Signs in. The password is used for this sign-in only, never kept. */
   signIn(email: string, password: string): Promise<AuthView>;
@@ -1015,24 +1006,16 @@ export interface Api {
   onAuth(callback: (view: AuthView) => void): void;
   /** The account's session as this computer stands with it: here, on another computer, or not known. */
   getSession(): Promise<SessionView>;
-  /** Emails the account a code to move the session to this computer; resolves once it is sent (or the session was free, and is taken). */
+  /** Moves the session to this computer at once: the other one stops after the step it is on. A refusal throws, in words. */
   takeOverSession(): Promise<SessionView>;
-  /** Emails another code for the takeover. */
-  resendSessionCode(): Promise<SessionView>;
-  /** Enters the takeover's code: the session moves here at once. A wrong one throws, in words. */
-  confirmSession(code: string): Promise<SessionView>;
   /** Closes the in-use screen (Cancel); it opens again from the Account card. */
   dismissSession(): Promise<SessionView>;
   /** Opens the in-use screen again. */
   showSession(): Promise<SessionView>;
   /** The session as it changes outside a request: another computer took it. */
   onSession(callback: (view: SessionView) => void): void;
-  /** This computer as one of the signed-in account's devices: registered with the backend if it isn't yet, which emails the account a code for a new one. */
+  /** This computer as one of the signed-in account's devices: registered with the backend if it isn't yet, within the plan's computers. */
   getDevices(): Promise<DevicesView>;
-  /** The emailed code, for this computer. */
-  verifyDevice(code: string): Promise<DevicesView>;
-  /** Emails this computer's code again. */
-  resendDeviceCode(): Promise<DevicesView>;
   /** Removes one of the account's computers, which signs it out; within the plan's removals in 30 days. */
   removeDevice(installationId: string): Promise<DevicesView>;
   /** Told of the devices as they change outside a request. */
@@ -1041,8 +1024,12 @@ export interface Api {
   onProfileClaim(callback: (view: ProfileClaimView) => void): void;
   /** The owner's testers, asked of the backend now: refused there for any account but the owner's. */
   getTesters(): Promise<TestersView>;
-  /** Invites a tester by email (Cognito emails a temporary password), with free Pro until `endsAt` (an ISO time), or until cancelled with null. */
+  /** Invites a tester by email, with free Pro until `endsAt` (an ISO time), or until cancelled with null: a new account's temporary password is the view's `issued`, once. */
   inviteTester(email: string, endsAt: string | null): Promise<TestersView>;
+  /** Closes the temporary password shown: it is forgotten. */
+  dismissTesterPassword(): Promise<TestersView>;
+  /** Copies the temporary password shown to the clipboard (the main process holds it): false when none is shown. */
+  copyTesterPassword(): Promise<boolean>;
   /** Cancels a tester: their access ends at their next request. */
   cancelTester(userId: string): Promise<TestersView>;
   /** Told of the testers as they change outside a request (signed out, they are forgotten). */

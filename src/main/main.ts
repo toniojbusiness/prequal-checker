@@ -2331,11 +2331,6 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await type("password", "short");
   await click("Create account");
   await both("account-sign-up-error");
-  show({ step: { kind: "confirm-sign-up", email: "sam@example.com", sentTo: "s***@e***" } });
-  await both("account-confirm");
-  show({ notice: "Your email is confirmed. Sign in to finish.", lastEmail: "sam@example.com" });
-  await click("Sign in");
-  await both("account-confirmed");
   show({ step: { kind: "reset-password", email: "sam@example.com", sentTo: "s***@e***" } });
   await both("account-reset");
   show({ step: { kind: "new-password", email: "sam@example.com" } });
@@ -2374,23 +2369,19 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-status-unidentified");
   plan({ ...paid, state: "DISABLED", plan: null, allowed: false, reason: "account_disabled" });
   await both("account-status-disabled");
-  // This computer among the account's, as the main process would push it: its code, the plan's
-  // computers all in use, removing one, and in use, with the list opened.
+  // This computer among the account's, as the main process would push it: the plan's computers all
+  // in use, removing one, and in use, with the list opened.
   plan({});
   const day = 86_400_000;
   const mac = { installationId: "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", label: "Sam's MacBook Pro", platform: "darwin", status: "ACTIVE", current: false, lastSeenAt: new Date(Date.now() - 2 * day).toISOString() } as const;
-  const pc = { installationId: "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c", label: "SAMS-WORK-PC", platform: "win32", status: "PENDING", current: false, lastSeenAt: new Date().toISOString() } as const;
-  const devices = (view: Partial<DevicesView>) => ui.send("devices:status", { state: "active", sentTo: null, codeNotSent: false, devices: [], limits: { maxDevices: 2, used: 2, swapsPer30Days: 2, swapsLeft: 1, nextSwapAt: null }, problem: null, notice: null, ...view } satisfies DevicesView);
-  devices({ state: "code", sentTo: "s•••@example.com" });
-  await both("account-device-code");
+  const pc = { installationId: "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c", label: "SAMS-WORK-PC", platform: "win32", status: "ACTIVE", current: false, lastSeenAt: new Date(Date.now() - 3 * 3_600_000).toISOString() } as const;
+  const devices = (view: Partial<DevicesView>) => ui.send("devices:status", { state: "active", devices: [], limits: { maxDevices: 2, used: 2, swapsPer30Days: 2, swapsLeft: 1, nextSwapAt: null }, problem: null, notice: null, ...view } satisfies DevicesView);
   devices({ state: "limit", devices: [mac, pc] });
   await both("account-device-limit");
   plan({ ...paid, state: "ACTIVE", plan: "starter", reason: "subscription_active", periodEnd: new Date(Date.now() + 20 * 24 * hour).toISOString() });
   devices({ state: "limit", devices: [mac], limits: { maxDevices: 1, used: 1, swapsPer30Days: 2, swapsLeft: 0, nextSwapAt: new Date(Date.now() + 9 * 24 * hour).toISOString() } });
   await both("account-device-limit-starter");
   plan({});
-  devices({ state: "review" });
-  await both("account-device-review");
   devices({ state: "limit", devices: [mac, pc] });
   await js(`[...document.querySelectorAll("#account-card .device .link")][0].click()`);
   await both("account-device-confirm");
@@ -2426,7 +2417,7 @@ async function snapshotOwner(
   const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
   const { plan, devices, mac, pc } = given;
   const day = 86_400_000;
-  const testers = (view: Partial<TestersView>) => ui.send("testers:status", { state: "ready", testers: [], problem: null, notice: null, ...view } satisfies TestersView);
+  const testers = (view: Partial<TestersView>) => ui.send("testers:status", { state: "ready", testers: [], problem: null, notice: null, issued: null, ...view } satisfies TestersView);
   const inTesters = (code: string) => js(`(() => { const card = document.getElementById("testers-card"); ${code} })()`);
   plan({ state: "OWNER", plan: null, role: "owner", reason: "owner", trialEndsAt: null, trialEnd: null });
   const third = { ...pc, installationId: "2d7c6a9f-5e3f-4a4b-9cad-9e8f7a6b5c4d", label: "Test Mac mini", platform: "darwin", status: "ACTIVE", lastSeenAt: new Date(Date.now() - 6 * day).toISOString() } as const;
@@ -2450,8 +2441,10 @@ async function snapshotOwner(
   await both("admin-testers-loading");
   testers({});
   await both("admin-testers-empty");
-  testers({ testers: rows, notice: "Invited tess.tester@example.com. They'll get an email with a temporary password." });
+  testers({ testers: rows, notice: "Invited tess.tester@example.com. Give them the temporary password below: OneProfile doesn't email it.", issued: { email: "tess.tester@example.com", password: "kQ7#vHn2-pXw9Rt4=mZa" } });
   await both("admin-testers-invited");
+  testers({ testers: rows, notice: "ollie.reviewer@example.com already has an account: it's now a tester's, with its own password." });
+  await both("admin-testers-granted");
   testers({ testers: rows });
   await inTesters(`[...card.querySelectorAll(".tester .link")][1].click();`);
   await both("admin-testers-cancel-confirm");
@@ -2476,24 +2469,18 @@ async function snapshotOwner(
 
 /**
  * The "In use on another computer" screen and the Account card's line for it, as the main process
- * would push the session: another computer has it, its code asked for and checked here, the screen
- * closed, taken over from this one, and back here. Nothing is sent: the code's own check is shown.
+ * would push the session: another computer has it, the screen closed, taken over from this one,
+ * and back here. Nothing is sent.
  */
 async function snapshotSession(both: (name: string) => Promise<void>): Promise<void> {
   const ui = sidebar.webContents;
   const js = (code: string) => inSnapshotPage(code);
   const minute = 60_000;
   const heldBy = { label: "SAMS-WORK-PC", platform: "win32", since: new Date(Date.now() - 95 * minute).toISOString(), lastSeenAt: new Date(Date.now() - minute).toISOString() };
-  const session = (view: Partial<SessionView>) => ui.send("session:status", { state: "elsewhere", heldBy, code: null, screen: true, problem: null, notice: null, ...view } satisfies SessionView);
-  ui.send("devices:status", { state: "active", sentTo: null, codeNotSent: false, devices: [], limits: { maxDevices: 2, used: 2, swapsPer30Days: 2, swapsLeft: 2, nextSwapAt: null }, problem: null, notice: null } satisfies DevicesView);
+  const session = (view: Partial<SessionView>) => ui.send("session:status", { state: "elsewhere", heldBy, screen: true, problem: null, notice: null, ...view } satisfies SessionView);
+  ui.send("devices:status", { state: "active", devices: [], limits: { maxDevices: 2, used: 2, swapsPer30Days: 2, swapsLeft: 2, nextSwapAt: null }, problem: null, notice: null } satisfies DevicesView);
   session({});
   await both("session-in-use");
-  // The code emailed: its step, as the screen opens on an open code.
-  session({ screen: false });
-  session({ code: { sentTo: "s•••@example.com", expiresAt: new Date(Date.now() + 10 * minute).toISOString() } });
-  await both("session-code");
-  await js(`(() => { const i = document.querySelector("#session-screen [name=code]"); i.value = "4815"; document.querySelector("#session-screen form").requestSubmit(); })()`);
-  await both("session-code-error");
   session({ screen: false });
   await both("session-closed");
   session({ state: "taken-over", heldBy: { label: "Sam's MacBook Pro", platform: "darwin", since: new Date(Date.now() - 2 * minute).toISOString(), lastSeenAt: null }, screen: true });
@@ -2964,13 +2951,12 @@ let deviceSeen: DevicesView["state"] | null = null;
 
 /**
  * A customer build without its sites asks for the catalog again as this computer's standing with
- * the account changes: registered and waiting on its emailed code (which the list then says to
- * enter), or an active device once it is entered.
+ * the account changes: once it is an active device.
  */
 function devicesChanged(view: DevicesView): void {
   if (!catalogBuild || view.state === deviceSeen) return;
   deviceSeen = view.state;
-  if ((view.state === "active" || view.state === "code") && backend().sites.current().state.state !== "ready") void backend().sites.refresh();
+  if (view.state === "active" && backend().sites.current().state.state !== "ready") void backend().sites.refresh();
 }
 
 // Spool runners (spool.ts)

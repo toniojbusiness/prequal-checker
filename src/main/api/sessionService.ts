@@ -1,11 +1,11 @@
 import type { SessionHolder as HolderView, SessionView } from "../../shared/types";
 import { ApiError, type ApiClient, type Answer, type Detail } from "./apiClient";
 import { backendNeeded } from "./backendNeeded";
-import type { Lease, LeaseRequest, SessionHolder, TakeOverPending } from "./contract";
-import { codeProblem, problemOf, when } from "./deviceService";
+import type { Lease, LeaseRequest, SessionHolder } from "./contract";
+import { problemOf } from "./deviceService";
 
 /** Nothing known: signed out, not asked, or this computer can't take the session (yet). */
-export const NO_SESSION: SessionView = { state: "unknown", heldBy: null, code: null, screen: false, problem: null, notice: null };
+export const NO_SESSION: SessionView = { state: "unknown", heldBy: null, screen: false, problem: null, notice: null };
 
 /** How soon a renewal that got no answer (offline, a server error) is tried again, ms: the lease lasts 5 minutes. */
 const RETRY_MS = 30_000;
@@ -34,8 +34,9 @@ export interface SessionServiceOptions {
  * (ApiClient's `retake`).
  *
  * Held by another computer, the view says which ("In use on another computer"), and "Use it here
- * instead" emails the account a code that moves the session here at once. The computer that had it
- * is told at its next renewal or request (409 session_taken_over), and its runs stop (main.ts). A
+ * instead" moves the session here at once: being signed in on one of the account's computers is
+ * what allows it. The computer that had it is told at its next renewal or request (409
+ * session_taken_over), and its runs stop (main.ts). A
  * display of the backend's answers: what this computer may do is the backend's to decide. Offline,
  * a held session is kept as held, and asked again soon: the backend's 5 minutes decide.
  */
@@ -54,7 +55,7 @@ export class SessionService {
   ) {}
 
   /** POST /sessions/lease: takes, renews, or takes over the session (LeaseRequest). */
-  async lease(request: LeaseRequest = {}): Promise<Lease | TakeOverPending> {
+  async lease(request: LeaseRequest = {}): Promise<Lease> {
     return backendNeeded(this.api).post("/sessions/lease", request);
   }
 
@@ -112,27 +113,14 @@ export class SessionService {
   }
 
   /**
-   * "Use it here instead": emails the account a code that moves the session here. A session that is
-   * free by now is just taken. Refused, it throws, in words.
+   * "Use it here instead": moves the session here at once (or takes it, free by now); the other
+   * computer stops after the step it is on. Refused, it throws, in words.
    */
   async takeOver(): Promise<SessionView> {
-    return this.askForCode({ takeOver: true });
-  }
-
-  /** Emails another code for the takeover. Too soon after the last, it throws, in words. */
-  async resendCode(): Promise<SessionView> {
-    return this.askForCode({ takeOver: true, resend: true });
-  }
-
-  /** Enters the takeover's code: the session is here at once. A wrong one throws, in words. */
-  async confirm(code: string): Promise<SessionView> {
-    const digits = String(code ?? "").replace(/\s/g, "");
-    if (!/^\d{6}$/.test(digits)) throw new Error("Enter the 6-digit code from the email.");
     try {
-      return this.held((await this.lease({ takeOver: true, code: digits })) as Lease, true);
+      return this.held(await this.lease({ takeOver: true }), true);
     } catch (err) {
-      if (err instanceof ApiError && err.kind === "http" && this.elsewhere(err)) return this.view;
-      throw new Error(codeProblem(err));
+      throw new Error(problemOf(err));
     }
   }
 
@@ -172,7 +160,7 @@ export class SessionService {
   private async takeOnce(): Promise<SessionView> {
     this.lastAsked = this.now();
     try {
-      return this.held((await this.lease(this.sessionId ? { sessionId: this.sessionId } : {})) as Lease, false);
+      return this.held(await this.lease(this.sessionId ? { sessionId: this.sessionId } : {}), false);
     } catch (err) {
       if (err instanceof ApiError && err.kind === "http") {
         if (this.elsewhere(err)) return this.view;
@@ -185,30 +173,6 @@ export class SessionService {
       // No answer: a session held here stays so, and is asked again soon; the backend's 5 minutes decide.
       if (this.view.state === "held") this.renewIn(RETRY_MS);
       return this.view;
-    }
-  }
-
-  /** Emails the code that moves the session here (`request`), or takes it where it is free by now. */
-  private async askForCode(request: LeaseRequest): Promise<SessionView> {
-    try {
-      const answer = await this.lease(request);
-      if ("session" in answer) return this.held(answer, true);
-      const pending = answer as TakeOverPending;
-      return this.set({
-        ...this.view,
-        // Asked before anything was known of it: another computer has it, as the answer says.
-        state: this.view.state === "taken-over" ? "taken-over" : "elsewhere",
-        heldBy: holderOf(pending.heldBy) ?? this.view.heldBy,
-        code: { sentTo: typeof pending.takeOver?.codeSentTo === "string" ? pending.takeOver.codeSentTo : null, expiresAt: typeof pending.takeOver?.codeExpiresAt === "string" ? pending.takeOver.codeExpiresAt : null },
-        screen: true,
-        problem: null,
-        notice: null,
-      });
-    } catch (err) {
-      if (err instanceof ApiError && err.code === "code_rate_limited") throw new Error(`Wait until ${when(err.details.retryAt)} to ask for another code.`);
-      if (err instanceof ApiError && err.code === "code_not_sent") throw new Error(codeProblem(err));
-      if (err instanceof ApiError && err.code === "email_unverified") throw new Error("Your account's email isn't confirmed, so no code can be sent to it.");
-      throw new Error(problemOf(err));
     }
   }
 
@@ -241,7 +205,7 @@ export class SessionService {
     this.stopRenewing();
     this.sessionId = null;
     const same = this.view.state === state;
-    this.set({ ...this.view, state, heldBy: heldBy ?? this.view.heldBy, code: same ? this.view.code : null, screen: same ? this.view.screen : true, problem: null, notice: null });
+    this.set({ ...this.view, state, heldBy: heldBy ?? this.view.heldBy, screen: same ? this.view.screen : true, problem: null, notice: null });
   }
 
   private renewIn(ms: number): void {

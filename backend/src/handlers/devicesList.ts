@@ -5,8 +5,8 @@ import { deviceView, swapsLeft } from "../lib/devices.ts";
 import { json, route } from "../lib/http.ts";
 
 /**
- * GET /devices (docs/api-contract.md), behind the account checks: the account's devices in use or
- * waiting on their code (not those removed), the asking installation marked `current`, and what
+ * GET /devices (docs/api-contract.md), behind the account checks: the account's devices that hold
+ * one of the plan's (not those removed), the asking installation marked `current`, and what
  * the plan allows: its devices, and its removals in 30 days, how many are left and when the next
  * frees up. Any installation may ask, so a new computer refused for the limit can see which to remove.
  */

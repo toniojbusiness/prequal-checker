@@ -57,17 +57,10 @@ export type ErrorCode =
   | "account_expired"
   | "review_required"
   | "device_unregistered"
-  | "device_pending"
   | "device_removed"
   | "device_not_found"
   | "device_limit_reached"
   | "swap_limit_reached"
-  | "code_invalid"
-  | "code_expired"
-  | "code_attempts_exceeded"
-  | "code_rate_limited"
-  | "code_not_sent"
-  | "email_unverified"
   | "session_required"
   | "session_in_use"
   | "session_lost"
@@ -91,6 +84,7 @@ export interface Health {
   version: string;
 }
 
+/** A device's status: PENDING only for one left from before codes were dropped, which its next registration makes ACTIVE. */
 export type DeviceStatus = "PENDING" | "ACTIVE" | "REMOVED";
 
 export interface Device {
@@ -100,6 +94,8 @@ export interface Device {
   platform?: string;
   appVersion?: string;
   registeredAt?: string;
+  /** When it became ACTIVE for the sign-in it is bound to: registered, or taken by a new sign-in. */
+  verifiedAt?: string;
   lastSeenAt?: string;
   removedAt?: string;
   /** Whether it is the installation that asked. */
@@ -143,18 +139,11 @@ export interface RegisterDevice {
   platform: string;
   appVersion: string;
   label?: string;
-  /** The code emailed for a new installation, on the second call. */
-  code?: string;
-  /** Emails another code, in place of the one still open. */
-  resend?: boolean;
 }
 
-/** POST /devices/register's answer: 202 with `codeSentTo` while the code is awaited, 200 once active. */
+/** POST /devices/register's answer: the device, ACTIVE for this sign-in. */
 export interface DeviceRegistered {
   device: Device;
-  codeSentTo?: string;
-  /** When the code stops being accepted. */
-  codeExpiresAt?: string;
 }
 
 /** GET /devices: the limits null for none (the owner's account). */
@@ -169,26 +158,15 @@ export interface DeviceRemoved {
   swapsLeft: number | null;
 }
 
-/**
- * POST /sessions/lease: `{}` takes the session, `sessionId` renews it; `takeOver` asks for the code
- * that moves it here from another computer, and with `code` moves it; `resend` asks for another.
- */
+/** POST /sessions/lease: `{}` takes the session, `sessionId` renews it; `takeOver` moves it here from another computer. */
 export interface LeaseRequest {
   sessionId?: string;
   takeOver?: boolean;
-  code?: string;
-  resend?: boolean;
 }
 
-/** POST /sessions/lease: taken or renewed (200). */
+/** POST /sessions/lease: taken, renewed or taken over (200). */
 export interface Lease {
   session: { sessionId: string; leaseUntil: string; renewEverySeconds: number };
-}
-
-/** POST /sessions/lease `{takeOver}`'s 202: the code emailed to move the session here, and who has it meanwhile. */
-export interface TakeOverPending {
-  takeOver: { codeSentTo?: string; codeExpiresAt: string };
-  heldBy: SessionHolder;
 }
 
 /** The computer holding the session: its name and platform as it registered, when it took it, and when it was last seen. */
@@ -266,7 +244,7 @@ export interface Tester {
   /** From the user pool; null for an account no longer in it. */
   email: string | null;
   state: TesterState;
-  /** Whether it has signed in (chosen its own password), or still waits on its invite. */
+  /** Whether it has signed in (chosen its own password), or its temporary password is still unused. */
   signedIn: boolean;
   grantedAt: string;
   endsAt: string | null;
@@ -280,16 +258,14 @@ export interface InviteTester {
   endsAt?: string;
 }
 
-/** POST /admin/testers's answer: `invited` when Cognito emailed a temporary password. */
+/**
+ * POST /admin/testers's answer: `invited` when the account was made now, with `temporaryPassword`,
+ * answered this once for the owner to hand on and kept nowhere.
+ */
 export interface TesterGranted {
   tester: Tester;
   invited: boolean;
-  /**
-   * Where the environment's SES is in its sandbox (dev), the tester's address, which no code reaches
-   * until it is verified there: "sent", SES emailed it the link; "verified", it is already; "failed",
-   * SES couldn't be asked (inviting again asks again). None out of the sandbox.
-   */
-  addressApproval?: "sent" | "verified" | "failed";
+  temporaryPassword?: string;
 }
 
 /** GET /admin/testers. */

@@ -4,8 +4,8 @@ import { type CheckOptions, checkedAccount } from "./accountCheck.ts";
 import type { Accounts, TesterGrant } from "./accounts.ts";
 import { json, type Response } from "./http.ts";
 import { log as defaultLog, type Log } from "./log.ts";
-import { type Recipients, recipientsFromEnvironment } from "./recipients.ts";
 import { grantState, type GrantState } from "./roles.ts";
+import { temporaryPassword } from "./temporaryPassword.ts";
 
 /**
  * The owner's testers (docs/api-contract.md, the /admin/testers routes; roles.ts): the owner check
@@ -16,11 +16,13 @@ import { grantState, type GrantState } from "./roles.ts";
 /** The user pool, as the tester routes ask it (USER_POOL_ID), with the calls their functions are granted alone. */
 export interface Directory {
   /**
-   * An account for `email`, made now with Cognito's invite (its temporary password, emailed by
-   * Cognito); or the one there already: its invite emailed again while its first sign-in is still
-   * to come (its password not yet chosen), and otherwise nothing sent.
+   * An account for `email`, made now with a temporary password (temporaryPassword.ts) and no email
+   * sent, the password answered for the owner to hand on, once: it is kept nowhere. Or the one there
+   * already, left as it is, and whether it has signed in: no function may set a password, so a new
+   * temporary one for an account never signed in is the operator's to make (the admin script's
+   * `temporary-password`).
    */
-  invite(email: string): Promise<{ userId: string; invited: boolean; created: boolean }>;
+  invite(email: string): Promise<{ userId: string; created: boolean; temporaryPassword: string | null; signedIn: boolean }>;
   /** The account's email and whether it has signed in (chosen its own password); null for one not in the user pool. */
   describe(userId: string): Promise<{ email: string | null; signedIn: boolean } | null>;
 }
@@ -52,24 +54,23 @@ export function directoryFromEnvironment(env: NodeJS.ProcessEnv = process.env, c
   const directory: Directory = {
     async invite(email) {
       const { id, cognito } = pool();
+      const password = temporaryPassword();
       try {
-        // Its email verified: Cognito sends the temporary password there, so signing in with it proves the address.
+        // No email (SUPPRESS): the owner hands the password on. Its email verified, as the owner
+        // vouches for it, so a forgotten password can be reset to it.
         const made = (await cognito.send(
-          new AdminCreateUserCommand({ UserPoolId: id, Username: email, UserAttributes: [{ Name: "email", Value: email }, { Name: "email_verified", Value: "true" }], DesiredDeliveryMediums: ["EMAIL"] }),
+          new AdminCreateUserCommand({ UserPoolId: id, Username: email, UserAttributes: [{ Name: "email", Value: email }, { Name: "email_verified", Value: "true" }], TemporaryPassword: password, MessageAction: "SUPPRESS" }),
         )) as { User?: CognitoUser };
         const userId = subOf(made.User);
         if (!userId) throw new Error("The user pool answered no id for the account it made");
-        return { userId, invited: true, created: true };
+        return { userId, created: true, temporaryPassword: password, signedIn: false };
       } catch (err) {
         if ((err as { name?: string }).name !== "UsernameExistsException") throw err;
       }
       const found = (await cognito.send(new AdminGetUserCommand({ UserPoolId: id, Username: email }))) as CognitoUser;
       const userId = subOf(found);
       if (!userId) throw new Error("The user pool answered no id for the account");
-      if (found.UserStatus !== "FORCE_CHANGE_PASSWORD") return { userId, invited: false, created: false };
-      // Never signed in: its invite again, with a new temporary password (the first may have run out).
-      await cognito.send(new AdminCreateUserCommand({ UserPoolId: id, Username: email, MessageAction: "RESEND", DesiredDeliveryMediums: ["EMAIL"] }));
-      return { userId, invited: true, created: false };
+      return { userId, created: false, temporaryPassword: null, signedIn: found.UserStatus !== "FORCE_CHANGE_PASSWORD" };
     },
     async describe(userId) {
       const { id, cognito } = pool();
@@ -86,11 +87,10 @@ export function directoryFromEnvironment(env: NodeJS.ProcessEnv = process.env, c
   return directory;
 }
 
-/** What the tester routes are given: the clock, the user pool, SES's sandbox and the log. Tests give their own. */
+/** What the tester routes are given: the clock, the user pool and the log. Tests give their own. */
 export interface TesterRouteOptions {
   now?: () => Date;
   directory?: Directory;
-  recipients?: Recipients;
   log?: Log;
 }
 
@@ -98,7 +98,6 @@ export function testerDeps(options: TesterRouteOptions) {
   return {
     now: options.now ?? (() => new Date()),
     directory: options.directory ?? { invite: (email) => directoryFromEnvironment().invite(email), describe: (userId) => directoryFromEnvironment().describe(userId) },
-    recipients: options.recipients ?? { approve: (email) => recipientsFromEnvironment().approve(email) },
     log: options.log ?? defaultLog,
   } satisfies Required<TesterRouteOptions>;
 }
@@ -134,7 +133,7 @@ export interface TesterView {
   /** From the user pool; null for an account no longer in it. */
   email: string | null;
   state: GrantState;
-  /** Whether the tester has signed in (chosen a password of their own), or waits on the invite. */
+  /** Whether the tester has signed in (chosen a password of their own), or their temporary password is still unused. */
   signedIn: boolean;
   grantedAt: string;
   endsAt: string | null;

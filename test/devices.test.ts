@@ -1,6 +1,6 @@
 // This computer as one of the OneProfile account's devices (src/main/api/deviceService.ts), against
-// a local HTTP server standing in for the backend's device routes: registering at the card's ask,
-// the emailed code, the plan's limit, removing a computer, the refusals in the user's words, and a
+// a local HTTP server standing in for the backend's device routes: registering at the card's ask
+// (active at once), the plan's limit, removing a computer, the refusals in the user's words, and a
 // removed computer signed out here at its next request, whichever service made it.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -56,7 +56,7 @@ after(() => {
 });
 
 const MAC = { installationId: "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", status: "ACTIVE", label: "Sam's MacBook Pro", platform: "darwin", lastSeenAt: "2026-10-12T09:00:00Z", current: false };
-const PC = { installationId: "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c", status: "PENDING", label: "SAMS-PC", platform: "win32", lastSeenAt: "2026-10-14T09:00:00Z", current: true };
+const PC = { installationId: "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c", status: "ACTIVE", label: "SAMS-PC", platform: "win32", lastSeenAt: "2026-10-14T09:00:00Z", current: true };
 const LIMITS = { maxDevices: 2, used: 2, swapsPer30Days: 2, swapsLeft: 1, nextSwapAt: null };
 
 /** The device service of a signed-in computer named "Sam's Mac", against the stand-in. */
@@ -80,23 +80,26 @@ test("signed out, nothing is asked", async () => {
   assert.equal(seen.length, 0);
 });
 
-test("a new computer registers with its platform, the app's version and its name, and waits on the code emailed to the account", async () => {
-  answers = [json(202, { device: { installationId: PC.installationId, status: "PENDING" }, codeSentTo: "s•••@example.com" }), json(200, { devices: [MAC, PC], limits: LIMITS })];
+test("a new computer registers with its platform, the app's version and its name, and is one of the account's at once", async () => {
+  const at = "2026-10-14T09:00:00Z";
+  answers = [json(200, { device: { installationId: PC.installationId, status: "ACTIVE", registeredAt: at, verifiedAt: at, lastSeenAt: at } }), json(200, { devices: [MAC, PC], limits: LIMITS })];
   const view = await devices().current();
   assert.deepEqual(JSON.parse(seen[0]?.body ?? ""), { platform: "darwin", appVersion: "1.4.0", label: "Sam's Mac" });
   assert.deepEqual([seen[0]?.method, seen[0]?.url, seen[1]?.method, seen[1]?.url], ["POST", "/devices/register", "GET", "/devices"]);
   assert.deepEqual(view, {
-    state: "code",
-    sentTo: "s•••@example.com",
-    codeNotSent: false,
+    state: "active",
     devices: [
       { installationId: MAC.installationId, label: "Sam's MacBook Pro", platform: "darwin", status: "ACTIVE", current: false, lastSeenAt: "2026-10-12T09:00:00Z" },
-      { installationId: PC.installationId, label: "SAMS-PC", platform: "win32", status: "PENDING", current: true, lastSeenAt: "2026-10-14T09:00:00Z" },
+      { installationId: PC.installationId, label: "SAMS-PC", platform: "win32", status: "ACTIVE", current: true, lastSeenAt: "2026-10-14T09:00:00Z" },
     ],
     limits: LIMITS,
     problem: null,
-    notice: null,
+    notice: "This computer is added to your account.",
   });
+  // Registered again (each start), it was only seen: nothing to say.
+  answers = [json(200, { device: { installationId: PC.installationId, status: "ACTIVE", registeredAt: at, verifiedAt: at, lastSeenAt: "2026-10-15T09:00:00Z" } }), json(200, { devices: [MAC, PC], limits: LIMITS })];
+  seen = [];
+  assert.equal((await devices().current()).notice, null);
 });
 
 test("the card's asks at once are one registration", async () => {
@@ -119,61 +122,13 @@ test("each answer of the registration, for the card: active, the plan's limit, n
     assert.equal((await devices().current()).state, "unavailable", error);
   }
   answers = [json(403, { error: "review_required" })];
-  assert.equal((await devices().current()).state, "review", "unusual use: verified again with an emailed code");
+  assert.equal((await devices().current()).state, "unavailable", "unusual use, once the backend checks for it");
+  answers = [json(200, { device: { status: "PENDING" } })];
+  assert.equal((await devices().current()).state, "unknown", "an answer that isn't an active device is none");
   answers = [json(503, { message: "Service Unavailable" })];
   const offline = await devices().current();
   assert.equal(offline.state, "unknown");
   assert.match(offline.problem ?? "", /couldn't be reached/);
-});
-
-test("the emailed code adds the computer; a wrong, expired or exhausted one is refused in words", async () => {
-  const service = devices();
-  assert.match(await refusal(service.verify("12 34")), /Enter the 6-digit code/);
-  assert.equal(seen.length, 0, "nothing is sent for a code that can't be one");
-  answers = [json(400, { error: "code_invalid", attemptsLeft: 3 })];
-  assert.equal(await refusal(service.verify("123456")), "That code isn't right. 3 tries left.");
-  answers = [json(400, { error: "code_invalid", attemptsLeft: 1 })];
-  assert.equal(await refusal(service.verify("123456")), "That code isn't right. 1 try left.");
-  answers = [json(400, { error: "code_invalid", attemptsLeft: 0 })];
-  assert.match(await refusal(service.verify("123456")), /last try/);
-  answers = [json(410, { error: "code_expired" })];
-  assert.equal(await refusal(service.verify("123456")), "That code has expired. Send a new one.");
-  answers = [json(429, { error: "code_attempts_exceeded" })];
-  assert.equal(await refusal(service.verify("123456")), "Too many wrong codes. Send a new one.");
-  seen = [];
-  answers = [json(200, { device: { status: "ACTIVE" } }), json(200, { devices: [{ ...PC, status: "ACTIVE" }], limits: LIMITS })];
-  const added = await service.verify(" 481 503 ");
-  assert.deepEqual(JSON.parse(seen[0]?.body ?? "").code, "481503");
-  assert.deepEqual([added.state, added.notice], ["active", "This computer is added to your account."]);
-});
-
-test("a new code is asked for with resend, and too soon is refused with when it can be", async () => {
-  const service = devices();
-  answers = [json(202, { device: { status: "PENDING" }, codeSentTo: "s•••@example.com" })];
-  const resent = await service.resend();
-  assert.equal(JSON.parse(seen[0]?.body ?? "").resend, true);
-  assert.deepEqual([resent.state, resent.notice], ["code", "A new code is on its way."]);
-  answers = [json(429, { error: "code_rate_limited", retryAt: new Date(Date.now() + 60_000).toISOString() })];
-  assert.match(await refusal(service.resend()), /^Wait until .+ to ask for another code\.$/);
-});
-
-test("a code that couldn't be emailed says why in words, with no code to enter, and asking again sends one at once", async () => {
-  const service = devices();
-  answers = [json(503, { error: "code_not_sent", reason: "address_unverified", message: "words" }), json(200, { devices: [PC], limits: LIMITS })];
-  const first = await service.current();
-  assert.deepEqual([first.state, first.codeNotSent, first.sentTo, first.devices.length], ["code", true, null, 1]);
-  assert.match(first.problem ?? "", /^We couldn't email your code: this test version of OneProfile can only email addresses approved for it, and yours isn't yet\. Open the link in the email from Amazon Web Services/);
-  // Asked again and still not sent: the view says so, rather than a refusal, with the reason's words.
-  answers = [json(503, { error: "code_not_sent", reason: "busy" })];
-  const busy = await service.resend();
-  assert.deepEqual([busy.state, busy.codeNotSent, busy.problem, busy.notice], ["code", true, "We couldn't email your code: the email service is busy. Try again in a few minutes.", null]);
-  answers = [json(503, { error: "code_not_sent" })];
-  assert.equal((await service.resend()).problem, "We couldn't email your code just now. Try again in a few minutes.", "a reason the app doesn't know");
-  // Sent: the code's field, and no problem left.
-  answers = [json(202, { device: { status: "PENDING" }, codeSentTo: "s•••@example.com" })];
-  const sent = await service.resend();
-  assert.deepEqual([sent.state, sent.codeNotSent, sent.sentTo, sent.problem, sent.notice], ["code", false, "s•••@example.com", null, "Your code is on its way."]);
-  assert.deepEqual(seen.filter((request) => request.method === "POST").map((request) => JSON.parse(request.body).resend), [undefined, true, true, true]);
 });
 
 test("removing a computer refused for the limit registers this one again; past the plan's removals, it is refused with the day the next frees up", async () => {
@@ -186,20 +141,20 @@ test("removing a computer refused for the limit registers this one again; past t
   seen = [];
   answers = [
     json(200, { device: { installationId: MAC.installationId, status: "REMOVED" }, swapsLeft: 0 }),
-    json(202, { device: { status: "PENDING" }, codeSentTo: "s•••@example.com" }),
+    json(200, { device: { status: "ACTIVE" } }),
     json(200, { devices: [PC], limits: { ...LIMITS, maxDevices: 1, used: 1, swapsLeft: 0 } }),
   ];
   const next = await service.removeComputer(MAC.installationId);
   assert.deepEqual(seen.map((request) => `${request.method} ${request.url}`), [`DELETE /devices/${MAC.installationId}`, "POST /devices/register", "GET /devices"]);
-  assert.deepEqual([next.state, next.notice], ["code", "Removed Sam's MacBook Pro. It's signed out of OneProfile."]);
+  assert.deepEqual([next.state, next.notice], ["active", "Removed Sam's MacBook Pro. It's signed out of OneProfile."]);
 });
 
 test("the backend's error fields are kept with its refusal, never its message: plain values, and objects of them (a session's heldBy)", async () => {
-  answers = [json(400, { error: "code_invalid", attemptsLeft: 2, message: "words", heldBy: { label: "Mac", since: "2026-10-14T00:00:00Z", deeper: { no: 1 }, list: [1] }, list: ["no"] })];
-  const err = await new ApiClient({ baseUrl: base }).post("/devices/register", {}).catch((e: unknown) => e);
+  answers = [json(409, { error: "session_in_use", maxDevices: 2, message: "words", heldBy: { label: "Mac", since: "2026-10-14T00:00:00Z", deeper: { no: 1 }, list: [1] }, list: ["no"] })];
+  const err = await new ApiClient({ baseUrl: base }).post("/sessions/lease", {}).catch((e: unknown) => e);
   assert.ok(err instanceof ApiError);
-  assert.equal(err.code, "code_invalid");
-  assert.deepEqual(err.details, { attemptsLeft: 2, heldBy: { label: "Mac", since: "2026-10-14T00:00:00Z" } });
+  assert.equal(err.code, "session_in_use");
+  assert.deepEqual(err.details, { maxDevices: 2, heldBy: { label: "Mac", since: "2026-10-14T00:00:00Z" } });
 });
 
 const configured = (): BackendConfig => ({ state: "configured", environment: "dev", apiUrl: base, region: "us-east-1", userPoolId: "us-east-1_Example1", userPoolClientId: "abcdefghijklmnopqrstuvwxyz" });
@@ -234,7 +189,7 @@ test("an answer saying this computer was removed signs it out here, whichever se
   assert.equal(auth.removed, 2);
   answers = [json(200, { userId: "u", device: { status: "ACTIVE", swapsLeft: 1 } })];
   await backend.api?.get("/me");
-  answers = [json(403, { error: "device_pending" })];
+  answers = [json(403, { error: "device_unregistered" })];
   await assert.rejects(backend.profiles.claim("f".repeat(43)));
   assert.equal(auth.removed, 2);
   await backend.device.current();
@@ -274,6 +229,6 @@ test("a request refused for the account asks the backend again what it is, for t
   seen = [];
   answers = [(req, res) => route(req, res, "review_required")];
   await assert.rejects(backend.profiles.claim("f".repeat(43)));
-  assert.equal((await backend.device.current()).state, "review");
+  assert.equal((await backend.device.current()).state, "unavailable");
   assert.deepEqual(seen.map((r) => `${r.method} ${r.url}`), ["POST /profiles/claim", "POST /devices/register"], "the registration's own refusal asks nothing more");
 });

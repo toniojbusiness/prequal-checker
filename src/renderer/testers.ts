@@ -8,9 +8,10 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
  * The owner's testers, the Admin view's Testers panel (docs/api-contract.md, the /admin/testers
  * routes): asked for only while the backend says the signed-in account is the owner's (`show`, from
  * the Account card's plan), and again each time the panel opens. An email and an optional last day
- * invite one (Cognito emails a temporary password; free Pro until then, or until cancelled); the
- * testers are listed, those with access first, each with End access, which asks first. The backend
- * decides each action: this panel only says what it answered.
+ * invite one (free Pro until then, or until cancelled): a new account's temporary password shows
+ * once, with Copy, for the owner to hand on, as OneProfile emails nothing; it goes with Done or the
+ * owner's next step, and is never kept. The testers are listed, those with access first, each with
+ * End access, which asks first. The backend decides each action: this panel only says what it answered.
  */
 export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err: unknown) => string, changed: () => void = () => undefined): { show(plan: PlanView | null): void; panel: AdminPanel } {
   const summary = panel.querySelector<HTMLElement>("#testers-summary")!;
@@ -62,7 +63,7 @@ export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err
   function status(row: TesterRow): [string, string] {
     if (row.state === "CANCELLED") return ["Cancelled", ""];
     if (row.state === "ENDED") return ["Ended", ""];
-    // Invited: not signed in yet, the email's temporary password still to use.
+    // Invited: not signed in yet, the temporary password still to use.
     return row.signedIn ? ["Pro", "submitted"] : ["Invited", "running"];
   }
 
@@ -132,6 +133,37 @@ export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err
       );
     });
     return el;
+  }
+
+  /**
+   * A new tester's temporary password, this once: to copy and hand on. Done forgets it, here and in
+   * the main process; so does any other step the owner takes.
+   */
+  function issuedPassword(issued: NonNullable<TestersView["issued"]>): HTMLElement {
+    const copied = h("span", { className: "issued-copied", role: "status" });
+    const copy = button("secondary", "Copy", () => {
+      void api.copyTesterPassword().then(
+        (done) => {
+          copy.textContent = done ? "Copied" : "Copy";
+          copied.textContent = done ? "" : "Couldn't copy it: select it and copy it yourself.";
+        },
+        () => (copied.textContent = "Couldn't copy it: select it and copy it yourself."),
+      );
+    });
+    const done = button("primary", "Done", () => {
+      done.disabled = true;
+      void api.dismissTesterPassword().then(shown, () => (done.disabled = false));
+    });
+    const password = h("code", { className: "issued-password", textContent: issued.password, ariaLabel: `Temporary password for ${issued.email}` });
+    return h(
+      "section",
+      { className: "issued", ariaLabel: "Temporary password" },
+      h("p", { className: "issued-title", textContent: `Temporary password for ${issued.email}` }),
+      h("div", { className: "issued-row" }, password, copy),
+      h("p", { className: "issued-hint", textContent: "Shown this once and kept nowhere: send it to them yourself. It works for 3 days, and they choose their own password when they first sign in." }),
+      copied,
+      h("div", { className: "account-actions" }, done),
+    );
   }
 
   /** Asks before `row`'s access is cancelled, saying what it does. */
@@ -221,6 +253,7 @@ export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err
     const offline = view?.state === "offline" && view.testers.length && view.problem ? [h("p", { className: "account-line offline", role: "status", textContent: view.problem })] : [];
     rest.replaceChildren(
       ...(view?.notice ? [h("p", { className: "account-notice", role: "status", textContent: view.notice })] : []),
+      ...(view?.issued ? [issuedPassword(view.issued)] : []),
       ...offline,
       h("div", { className: "testers-list" }, ...list()),
     );
@@ -232,8 +265,8 @@ export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err
     loading = false;
     view = next;
     render();
-    // What happened is said for a while, long enough to read it (a test environment's address
-    // approval says more), then the panel goes back to the list.
+    // What happened is said for a while, long enough to read it, then the panel goes back to the
+    // list; a temporary password shown stays until Done.
     if (next.notice) {
       setTimeout(
         () => {
@@ -249,8 +282,8 @@ export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err
   api.onTesters((next) => {
     if (owner) shown(next);
   });
-  // The owner routes need this computer added to the account: asked before its code was entered,
-  // the list is asked again once it is.
+  // The owner routes need this computer added to the account: asked before it was, the list is
+  // asked again once it is.
   api.onDevices((devices) => {
     if (owner && devices.state === "active" && view?.state !== "ready") load();
   });

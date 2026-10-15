@@ -1,4 +1,4 @@
-import { ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { clipboard, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import type { AuthView, DevicesView, PlanView, SessionView, TestersView, UpgradeAction, UpgradeView } from "../shared/types";
 import type { AuthService } from "./api/authService";
 import type { DeviceService } from "./api/deviceService";
@@ -14,12 +14,12 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
 
 /**
  * The sidebar's Account card (docs/aws-architecture.md, "Signing in"), from its own page only
- * (`fromSidebar`): narrow calls that each answer an AuthView, never a token. A password or code
- * crosses from the renderer once, to the step it was typed for. Changes no request answered (a
+ * (`fromSidebar`): narrow calls that each answer an AuthView, never a token. A password or a
+ * password reset's code crosses from the renderer once, to the step it was typed for. Changes no request answered (a
  * sign-in that ended) are pushed to it. And the account's plan and state, asked of the backend
  * when the card shows a signed-in account: "unknown" offline, as nothing waits on it. And this
  * computer as one of the account's devices, registered when the card shows a signed-in account
- * with its terms accepted: the emailed code for a new one, the account's computers, removing one.
+ * with its terms accepted, within the plan's computers: the account's computers, removing one.
  * The plan as the backend says it after a refused request is pushed too. And the Subscribe, Upgrade,
  * Resubscribe, Fix payment and Manage buttons, which all lead to UpgradeService: Stripe's pages, in
  * the browser. `changed` hears every account view, answered or pushed: a sign-in, a sign-out, the
@@ -57,7 +57,6 @@ export function registerAccountIpc(
     });
   handle("auth:get", () => auth().current());
   handle("auth:sign-up", (email, password, agreed) => auth().signUp(text(email), text(password), agreed === true));
-  handle("auth:confirm", (code) => auth().confirmSignUp(text(code)));
   handle("auth:resend", () => auth().resendCode());
   handle("auth:sign-in", (email, password) => auth().signIn(text(email), text(password)));
   handle("auth:new-password", (password) => auth().setNewPassword(text(password)));
@@ -89,8 +88,6 @@ export function registerAccountIpc(
       return work(...args);
     });
   device("devices:get", () => devices().current());
-  device("devices:verify", (code) => devices().verify(text(code)));
-  device("devices:resend", () => devices().resend());
   device("devices:remove", (installationId) => devices().removeComputer(text(installationId)));
   ipcMain.handle("upgrade:get", (event): UpgradeView => {
     fromSidebar(event);
@@ -114,6 +111,14 @@ export function registerAccountIpc(
   tester("testers:get", () => testers().current());
   tester("testers:invite", (email, endsAt) => testers().invite(text(email), typeof endsAt === "string" && endsAt ? endsAt : null));
   tester("testers:cancel", (userId) => testers().cancel(text(userId)));
+  tester("testers:dismiss-password", async () => testers().dismissPassword());
+  // The temporary password shown, copied by the main process, which holds it: the renderer only asks.
+  ipcMain.handle("testers:copy-password", (event): boolean => {
+    fromSidebar(event);
+    const password = testers().issuedPassword();
+    if (password) clipboard.writeText(password);
+    return !!password;
+  });
   ipcMain.on("auth:open", (event, document: unknown) => {
     fromSidebar(event);
     const url = document === "terms" || document === "privacy" ? auth().documentUrl(document) : null;
@@ -124,9 +129,8 @@ export function registerAccountIpc(
 /**
  * The account's one session at a time (sessionService.ts), for the "In use on another computer"
  * screen and the Account card, from the sidebar's own page only: the session as this computer
- * stands with it, "Use it here instead" (the code emailed, then entered), and the screen closed or
- * opened again. A code crosses from the renderer once, to be used; nothing else is sent to it but
- * the view. Its changes are pushed to the sidebar by main.ts, which also stops runs as it goes.
+ * stands with it, "Use it here instead", which moves the session here, and the screen closed or
+ * opened again. Nothing is sent to it but the view. Its changes are pushed to the sidebar by main.ts, which also stops runs as it goes.
  */
 export function registerSessionIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void, session: () => SessionService): void {
   const handle = (channel: string, work: (...args: unknown[]) => Promise<SessionView> | SessionView) =>
@@ -136,8 +140,6 @@ export function registerSessionIpc(fromSidebar: (event: IpcMainInvokeEvent | Ipc
     });
   handle("session:get", () => session().current());
   handle("session:take-over", () => session().takeOver());
-  handle("session:resend", () => session().resendCode());
-  handle("session:confirm", (code) => session().confirm(text(code)));
   handle("session:dismiss", () => session().dismiss());
   handle("session:show", () => session().show());
 }
