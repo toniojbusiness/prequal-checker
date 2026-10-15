@@ -84,7 +84,7 @@ repository and the roles CDK deploys through. It costs a few cents a month.
 
 ## 5. Deploy an environment
 
-(Dev is deployed: see "Deployed so far" at the end.) Once an environment is deployed, GitHub
+(Dev and staging are deployed: see "Deployed so far" at the end.) Once an environment is deployed, GitHub
 Actions deploys it (section 15): dev on each push to master, staging and prod when run by hand.
 A laptop deploys an environment's first time, and a change GitHub Actions refuses (one that
 replaces or removes its data).
@@ -701,11 +701,12 @@ aws iam create-open-id-connect-provider --profile prequal-main --url https://tok
 
 **Once, in GitHub**: the repository's variables `AWS_ACCOUNT_ID` (`976033325938`) and `AWS_REGION`
 (`us-east-1`), set on 2026-10-14, which the workflow names the roles with; and the environments
-`dev`, `staging` and `prod`, each taking deploys from master alone (launch checklist, step 1).
-GitHub's plan for this private repository has no required reviewers, so staging and prod are
-guarded by being run by hand, from master, with the name typed: only the repository's owner can run
-a workflow. With GitHub Pro, prod (and staging) can also wait for the owner's approval of each run
-(launch checklist, optional).
+`dev`, `staging` and `prod`. GitHub's plan for this private repository enforces neither required
+reviewers nor an environment's deployment branches (launch checklist, step 1), so staging and prod
+are guarded by the workflows themselves: run by hand, refused from any branch but master, with the
+name typed. Only the repository's owner can run a workflow or push a branch. With GitHub Pro, prod
+(and staging) can also wait for the owner's approval of each run, and take deploys from master
+alone (launch checklist, optional).
 
 **Dev and laptop deploys**: dev is deployed from master on each merge, so a deploy of a branch to
 dev from a laptop (to try a change before it merges) lasts until the next merge. CloudFormation
@@ -756,8 +757,11 @@ export AWS_PROFILE=prequal-main AWS_REGION=us-east-1 CDK_DEPLOY_ACCOUNT=97603332
 
 ### Before either release
 
-1. **GitHub environments take deploys from master alone.** `staging` exists with an empty branch
-   policy (nothing can deploy it yet); `prod` is made here; `dev` takes any branch until this:
+1. **GitHub environments take deploys from master alone**, once the plan enforces it. On GitHub's
+   free plan this private repository's branch policies are not enforced: staging's, turned on with
+   no branch in it, still let the Deploy staging workflow run from master on 2026-10-15, and the
+   workflows' own check (from master, the name typed) is what refuses another branch. With GitHub
+   Pro, the policies below hold; `dev` takes any branch until this:
 
    ```sh
    R=repos/toniojbusiness/prequal-checker
@@ -1146,7 +1150,51 @@ from the workflow needs `package.json`'s version raised past 1.0.1; staging and 
 bootstrap's and the dev stack's catalog and downloads buckets alone, and its one CloudFront
 distribution is the stack's.
 
-Staging and prod are not deployed yet: section 17 releases them. The bootstrap is done for 976033325938 in us-east-1. (A
+**staging, its first release (launch checklist, steps 4 to 9)**, on 2026-10-15 (UTC). From a
+laptop with the `prequal-main` profile, `npm run diff -- -c env=staging` showed every resource new
+(153 resources and 14 outputs, nothing changed or replaced, and no stack, table, user pool, role or
+log group of staging's name in the account before it), then:
+
+```sh
+cd infra
+export CDK_DEPLOY_ACCOUNT=976033325938 CDK_DEPLOY_REGION=us-east-1
+npx cdk deploy -c env=staging --outputs-file cdk-outputs/staging.json --require-approval never
+node scripts/appConfig.ts staging     # config/backend.json's staging entry, committed
+```
+
+`GET /health` answered 200 `{"status":"ok","environment":"staging","version":"0.1.0"}`, and `GET /me`
+and `POST /terms` without a token 401. Its downloads are `https://dzbvmexl5638v.cloudfront.net`.
+
+- **Step 5, Stripe**: not done. Staging has no Stripe key yet (`prequal-checker/staging/stripe-secret-key`
+  doesn't exist), and the setup waits for the plans' change. The deploy needs no key: only the
+  billing routes and the webhook read it, as they run, so only they wait on it.
+- **Step 6**: the Deploy staging workflow ran from master (no changes to the stack): it published the
+  terms, privacy and billing pages and staging's first catalog (`20261015T014225Z-adc767625eab`:
+  1017 sites, 0.90 MB), and warned that `config/backend.json`'s staging entry wasn't on master yet.
+- **Step 7**: the Release the app workflow refused, as master had no staging entry yet ("has no
+  downloadsUrl"), so release 1.0.0 was published from the Mac with that entry, the same app master
+  builds once it merges: `PQ_ENV=staging npm run release -- --dry-run`, then `-- --skip-build`.
+  `https://dzbvmexl5638v.cloudfront.net/releases/OneProfile-latest-win-x64.exe` and
+  `-mac-universal.dmg` answer, and the disk image downloaded matches its feed's SHA-512.
+- **Step 8**: `owner toniojbusiness@gmail.com --invite` (its address already verified in SES) made
+  the owner's staging account, in `owners`; Cognito emailed it a temporary password.
+- **Step 9**, on the Mac, with one test account made for it (an administrator's `admin-create-user`
+  on a mail.tm address verified in SES, a test Pro subscription and 3 computers from the admin
+  script) and deleted after with its 7 items, SES identity and mailbox. The app's own services
+  (`Backend`, one userData folder a computer): signed out, no sites; it signed in, accepted the
+  terms, and each new computer was added with its emailed code; the first held the session (its
+  `LEASE` in the table) and loaded the catalog's 1017 sites; the second was refused the session and
+  given no sites, took it over with its emailed code, and loaded them; the first was then told it
+  was taken over, and took the session back once the second quit. The release's own Mac app,
+  installed from the downloaded disk image and run in its own home folders with a mock keychain,
+  said to sign in to load the sites, signed in, asked for its emailed code, and with it listed 12
+  prequalifications, 999 sign-ups (812 simple) and 6 quotes, "Connected · staging 0.1.0", holding
+  the session; quit, its lease was gone. The Windows checklist (windows.md) waits for a PC.
+
+Each alarm topic's email subscription, dev's and staging's, still waits on its confirmation
+(step 2).
+
+Prod is not deployed yet: section 17 releases it. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing
 of the backend is left there.)
 
