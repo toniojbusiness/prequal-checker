@@ -343,7 +343,7 @@ for (const name of ENVIRONMENTS) {
   });
 
   test(`${name}: the outputs the app's config is made from`, () => {
-    for (const output of ["Environment", "Region", "ApiUrl", "UserPoolId", "UserPoolClientId", "TableName", "PaymentWebhookSecretArn", "StripeSecretKeyName", "DownloadsUrl", "DownloadsBucketName", "CatalogBucketName", "CatalogKeyArn", "CatalogPublisherRoleArn", "DeployerRoleArn"]) template.hasOutput(output, {});
+    for (const output of ["Environment", "Region", "ApiUrl", "UserPoolId", "UserPoolClientId", "TableName", "PaymentWebhookSecretArn", "StripeSecretKeyName", "DownloadsUrl", "DownloadsBucketName", "CatalogBucketName", "CatalogKeyArn", "CatalogPublisherRoleArn", "DeployerRoleArn", "ReleaserRoleArn"]) template.hasOutput(output, {});
     template.hasOutput("StripeSecretKeyName", { Value: `prequal-checker/${name}/stripe-secret-key` });
     template.hasOutput("Environment", { Value: name });
   });
@@ -430,13 +430,51 @@ function roleNamed(template: Template, roleName: string): { trust: any[]; maxSes
   return { trust: role.Properties.AssumeRolePolicyDocument.Statement, maxSession: role.Properties.MaxSessionDuration, statements };
 }
 
-/** GitHub's OIDC trust of this repository's jobs in `name`'s GitHub environment alone. */
+/**
+ * GitHub's OIDC trust of this repository's jobs in `name`'s GitHub environment, run from master,
+ * alone: the token's audience, its subject (the repository by its ids, and the environment) and its
+ * ref, all three to the letter.
+ */
 function assertTrustsGitHubEnvironment(trust: any[], name: EnvironmentName): void {
   assert.equal(trust.length, 1);
+  assert.equal(trust[0].Effect, "Allow");
   assert.equal(trust[0].Action, "sts:AssumeRoleWithWebIdentity");
   assert.match(JSON.stringify(trust[0].Principal.Federated), /oidc-provider\/token\.actions\.githubusercontent\.com/);
-  assert.deepEqual(trust[0].Condition, { StringEquals: { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com", "token.actions.githubusercontent.com:sub": `repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:${name}` } });
+  assert.deepEqual(trust[0].Condition, {
+    StringEquals: {
+      "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+      "token.actions.githubusercontent.com:sub": `repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:${name}`,
+      "token.actions.githubusercontent.com:ref": "refs/heads/master",
+    },
+  });
 }
+
+/** Whether `trust` lets in a GitHub token with these claims, as STS reads the trust's one StringEquals condition. */
+function admits(trust: any[], claims: { aud: string; sub: string; ref: string }): boolean {
+  const wanted = trust[0].Condition.StringEquals as Record<string, string>;
+  const got: Record<string, string> = Object.fromEntries(Object.entries(claims).map(([claim, value]) => [`token.actions.githubusercontent.com:${claim}`, value]));
+  return Object.keys(trust[0].Condition).length === 1 && Object.entries(wanted).every(([key, value]) => got[key] === value);
+}
+
+test("each GitHub role admits master's runs in its own environment, and no branch's, tag's or pull request's", () => {
+  // The claims as GitHub's tokens carry them (decoded from a run of each, 2026-10-15).
+  const subject = (env: string) => `repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:${env}`;
+  for (const name of ENVIRONMENTS) {
+    for (const role of ["deployer", "catalog-publisher", "releaser"]) {
+      const { trust } = roleNamed(templates[name], `prequal-checker-${name}-${role}`);
+      const at = `${name}'s ${role}`;
+      assert.ok(admits(trust, { aud: "sts.amazonaws.com", sub: subject(name), ref: "refs/heads/master" }), `${at}: master's run`);
+      // What any branch could get before: a run of its own workflow in the environment.
+      assert.ok(!admits(trust, { aud: "sts.amazonaws.com", sub: subject(name), ref: "refs/heads/fm/pq-oidc-probe" }), `${at}: a branch's run`);
+      assert.ok(!admits(trust, { aud: "sts.amazonaws.com", sub: subject(name), ref: "refs/tags/v1.1.0" }), `${at}: a tag's run`);
+      assert.ok(!admits(trust, { aud: "sts.amazonaws.com", sub: subject(name), ref: "refs/pull/51/merge" }), `${at}: a pull request's run`);
+      assert.ok(!admits(trust, { aud: "sts.amazonaws.com", sub: subject(name === "dev" ? "prod" : "dev"), ref: "refs/heads/master" }), `${at}: master's run in another environment`);
+      assert.ok(!admits(trust, { aud: "sts.amazonaws.com", sub: "repo:toniojbusiness@266634719/prequal-checker@1418142176:ref:refs/heads/master", ref: "refs/heads/master" }), `${at}: master's run in no environment`);
+      assert.ok(!admits(trust, { aud: "sts.amazonaws.com", sub: subject(name).replace("@1418142176", "@1"), ref: "refs/heads/master" }), `${at}: a recreated repository of the same name`);
+      assert.ok(!admits(trust, { aud: "https://github.com/toniojbusiness", sub: subject(name), ref: "refs/heads/master" }), `${at}: another audience`);
+    }
+  }
+});
 
 /** An ARN of the stack's own account and region, as CloudFormation joins it. */
 const arnOf = (service: string, rest: string) => ({ "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, `:${service}:`, { Ref: "AWS::Region" }, ":", { Ref: "AWS::AccountId" }, `:${rest}`]] });
@@ -477,13 +515,25 @@ for (const name of ENVIRONMENTS) {
     const objects = (prefix: string) => ({ "Fn::Join": ["", [{ "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, `/${prefix}/*`]] });
     assert.deepEqual(downloadsAccess, [
       { actions: ["s3:PutObject"], resource: [objects("legal"), objects("billing")] },
-      { actions: ["s3:GetObject", "s3:PutObject"], resource: objects("releases") },
-    ], "the terms and billing pages, and the releases with their feeds: nothing else of the bucket, and no delete");
+    ], "the terms and billing pages: nothing else of the bucket (the releases are the releaser's), and no delete");
     // Nothing of the account's but the stack's own and what the CDK's bootstrap made.
     for (const statement of statements) {
       const resource = JSON.stringify(statement.Resource);
       assert.match(resource, /stack\/PrequalChecker-|stack\/CDKToolkit|cdk-hnb659fds-|cdk-bootstrap\/hnb659fds|DownloadsBucket|CatalogKey/);
     }
+  });
+
+  test(`${name}: GitHub Actions releases the app through OIDC, as this repository's ${name} environment, with a role that may read the stack's outputs and write releases/, and nothing else`, () => {
+    const { trust, maxSession, statements } = roleNamed(templates[name], `prequal-checker-${name}-releaser`);
+    assertTrustsGitHubEnvironment(trust, name);
+    assert.equal(maxSession, 3600);
+    assert.deepEqual(
+      statements.map((st) => ({ actions: [st.Action].flat().sort(), resource: st.Resource, condition: st.Condition })),
+      [
+        { actions: ["cloudformation:DescribeStacks"], resource: arnOf("cloudformation", `stack/PrequalChecker-${name}/*`), condition: undefined },
+        { actions: ["s3:GetObject", "s3:PutObject"], resource: { "Fn::Join": ["", [{ "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, "/releases/*"]] }, condition: undefined },
+      ],
+    );
   });
 }
 
@@ -593,5 +643,5 @@ test("the table, user pool, app client, secrets, buckets and catalog key keep th
 test("each feature area is its own construct, so each phase changes its own file", () => {
   const app = new App();
   const stack = new BackendStack(app, "Features", { config: environments.dev, code: backendCode() });
-  for (const feature of ["Data", "Auth", "Api", "Account", "Devices", "Sites", "Admin", "Distribution", "Payments", "Deployer"]) assert.ok(stack.node.tryFindChild(feature), feature);
+  for (const feature of ["Data", "Auth", "Api", "Account", "Devices", "Sites", "Admin", "Distribution", "Payments", "Deployer", "Releaser"]) assert.ok(stack.node.tryFindChild(feature), feature);
 });

@@ -34,8 +34,9 @@ export interface EnvironmentConfig {
   catalog: CatalogPublishing;
   /**
    * The GitHub Actions environment whose jobs deploy this environment and publish its catalog
-   * (.github/workflows/deploy.yml), trusted through GitHub's OpenID Connect provider as this
-   * repository's jobs in that GitHub environment alone (github.ts); null where none does.
+   * (.github/workflows/deploy.yml) and publish its releases (release.yml), trusted through GitHub's
+   * OpenID Connect provider as this repository's jobs in that GitHub environment, run from master,
+   * alone (github.ts); null where none does.
    */
   github: GitHubEnvironment | null;
   /**
@@ -60,7 +61,7 @@ export interface CatalogPublishing {
   signers: string[];
 }
 
-/** A GitHub repository's environment, whose jobs alone an AWS role trusts. */
+/** A GitHub repository's environment, whose jobs alone, run from the repository's branch, an AWS role trusts. */
 export interface GitHubEnvironment {
   repository: GitHubRepository;
   /** The GitHub environment's name: the environment's own (dev, staging, prod). */
@@ -71,6 +72,8 @@ export interface GitHubEnvironment {
 export interface GitHubRepository {
   /** Its owner and name, such as "toniojbusiness/prequal-checker". */
   name: string;
+  /** The branch whose runs alone may take an environment's roles, as tokens name it in their `ref` claim (`refs/heads/<branch>`). */
+  branch: string;
   /**
    * The start of its tokens' `sub` claim, before `:environment:<name>` (GitHub's
    * `GET repos/{owner}/{repo}/actions/oidc/customization/sub` answers it as `sub_claim_prefix`).
@@ -83,6 +86,7 @@ export interface GitHubRepository {
 /** This repository, whose workflows deploy each environment and publish its site catalog (.github/workflows/deploy.yml). */
 export const REPOSITORY: GitHubRepository = {
   name: "toniojbusiness/prequal-checker",
+  branch: "master",
   subjectPrefix: "repo:toniojbusiness@266634719/prequal-checker@1418142176",
 };
 
