@@ -8,10 +8,11 @@
 // inspector, as no page can click them. PQ_SHOTS=<dir> keeps a screenshot of each screen.
 import { app } from "electron";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { keepInBackground } from "../src/main/background";
+import { saltedKey } from "../src/main/sealed";
 import type { MoveImported, ProfileInput, ProfilesView, SiteRecord } from "../src/shared/types";
 import { App, buildApp, click, commandLine, fill, type Page, shots, SIGNED_IN, signIn } from "./appDriver";
 import { check, finish } from "./e2eChecks";
@@ -64,6 +65,24 @@ async function unlock(page: Page, passphrase: string): Promise<void> {
   await fill(page, { moveUnlock: passphrase }, "Open");
 }
 
+/** The app's userData in `home`, as macOS puts it. */
+const userDataIn = (home: string) => path.join(home, "Library", "Application Support", "prequal-checker");
+
+/** Every file under `dir`, by path. */
+function filesUnder(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => statSync(path.join(dir, f)).isFile()).sort();
+}
+
+/** --export-ledger's output, its "LEDGER " line read as JSON. */
+type Exported = { profiles: Array<{ id: string; name: string; ledger: { salt: string; profiles: Record<string, Record<string, SiteRecord>> } | null; testLedger: { salt: string; profiles: Record<string, Record<string, SiteRecord>> } | null }> };
+async function exportLedger(built: string, home: string): Promise<Exported> {
+  const run = await commandLine(built, home, ["--export-ledger"]);
+  assert.equal(run.code, 0, run.output);
+  const line = run.output.split("\n").find((l) => l.startsWith("LEDGER "));
+  assert.ok(line, run.output);
+  return JSON.parse(line.slice("LEDGER ".length)) as Exported;
+}
+
 app.on("window-all-closed", () => {});
 
 void app.whenReady().then(async () => {
@@ -100,6 +119,30 @@ void app.whenReady().then(async () => {
       await quit();
       const skip = await commandLine(built, oldHome, ["--skip-site", "bank-of-america", "--reason", "Not for me"]);
       assert.equal(skip.code, 0, skip.output);
+    });
+
+    await check("the outcomes are encrypted with the computer's key: an older version's plaintext ones are sealed at the next start, and --export-ledger prints them", async () => {
+      const userData = userDataIn(oldHome);
+      const sam = (await exportLedger(built, oldHome)).profiles.find((p) => p.name === "Sam")!;
+      const samDir = path.join(userData, "profiles", sam.id);
+      assert.deepEqual(Object.values(sam.ledger!.profiles)[0]!["bank-of-america"]?.skipped, "Not for me");
+      // What an older version kept beside them in plaintext: a test run's outcome, a YOLO summary and a health check.
+      const tested: SiteRecord = { state: "ready-to-submit", done: true, reason: "Filled up to its create button.", at: "2026-10-01T00:00:00.000Z" };
+      writeFileSync(path.join(samDir, "site-ledger-test.json"), JSON.stringify({ salt: "aa", profiles: { [saltedKey("aa", SAM.email)]: { "six-flags-signup": tested } } }));
+      mkdirSync(path.join(samDir, "yolo-runs"), { recursive: true });
+      writeFileSync(path.join(samDir, "yolo-runs", "2026-10-01T00-00-00-000Z-signup.json"), JSON.stringify({ kind: "signup", test: false, startedAt: "2026-10-01T00:00:00.000Z", stopping: false, sites: [{ id: "six-flags-signup", name: "Six Flags", state: "done", reason: "Sign-up sent." }] }));
+      writeFileSync(path.join(userData, "health-check.json"), JSON.stringify({ check: null, lastFull: "2026-10-01T00:00:00.000Z", fingerprints: { "six-flags-signup": [["text: first name"]] } }));
+      const exported = await exportLedger(built, oldHome);
+      assert.deepEqual(exported.profiles.map((p) => p.name), ["Sam", "Alex"]);
+      assert.deepEqual(Object.values(exported.profiles[0]!.testLedger!.profiles)[0], { "six-flags-signup": tested });
+      // Sealed: no result file is plaintext, none shows a site, and the backup is gone.
+      const files = filesUnder(userData);
+      assert.deepEqual(files.filter((f) => /(site-ledger|site-ledger-test|health-check|code-quotas)\.json|yolo-runs\/.*\.json$|backup-before-sealing/.test(f)), []);
+      for (const f of ["health-check.bin", `profiles/${sam.id}/site-ledger.bin`, `profiles/${sam.id}/site-ledger-test.bin`, `profiles/${sam.id}/yolo-runs/2026-10-01T00-00-00-000Z-signup.bin`]) {
+        assert.ok(files.includes(f), f);
+        const bytes = readFileSync(path.join(userData, f), "latin1");
+        for (const words of ["bank-of-america", "Not for me", "six-flags-signup", "Filled up to", "Sign-up sent.", "first name"]) assert.ok(!bytes.includes(words), `${f} shows "${words}"`);
+      }
     });
 
     await check("Export asks for the passphrase twice, says how hard it is to guess, and saves one locked file", async () => {

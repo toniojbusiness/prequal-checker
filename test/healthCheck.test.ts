@@ -1,7 +1,7 @@
 // The health check's rules: how a site's test run is judged, its form compared with the last
 // check's, the order sites are taken in, and when the next check is due.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -9,6 +9,16 @@ import type { PageShape } from "../src/main/adapters/stepFiller";
 import { checkOrder, fingerprintOf, formChange, HealthStore, healthFile, healthProfile, isDue, judge, keepsFingerprint } from "../src/main/healthCheck";
 import { testProfile } from "./profile";
 import type { HealthCheck } from "../src/shared/types";
+
+/** Reversible, and not plaintext: a file read without it isn't the JSON written. */
+const vault = {
+  encrypt: (text: string) => Buffer.from(`enc:${Buffer.from(text).toString("base64")}`),
+  decrypt: (data: Buffer) => {
+    const s = data.toString();
+    if (!s.startsWith("enc:")) throw new Error("not encrypted with this vault");
+    return Buffer.from(s.slice(4), "base64").toString();
+  },
+};
 
 const field = (label: string, control = "text"): PageShape["fields"][number] => ({ control: control as never, inputType: control, label, question: "", name: "", required: true, combobox: false, matched: null });
 const shape = (...labels: string[]): PageShape => ({ page: 1, url: "https://example.com/", fields: labels.map((l) => field(l)), buttons: [] });
@@ -73,13 +83,16 @@ test("a full check is due 7 days after the last one ended, or with none yet", ()
 test("a saved check the app closed during shows as cut short, its running sites not checked", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "pq-health-"));
   try {
-    const store = new HealthStore(() => healthFile(dir));
+    const store = new HealthStore(() => healthFile(dir), vault);
     assert.deepEqual(store.view(null), { check: null, lastFull: null, due: true });
     store.save({
       check: { startedAt: "2026-10-11T10:00:00Z", stopping: false, full: true, concurrency: 3, sites: [{ id: "a", name: "a", kind: "signup", state: "running", reason: "", startedAt: "2026-10-11T10:00:00Z" }] },
       lastFull: "2026-10-09T10:00:00Z",
       fingerprints: {},
     });
+    // Sealed: the sites checked and how they came out don't show in the file.
+    assert.ok(!existsSync(path.join(dir, "health-check.json")));
+    assert.doesNotMatch(readFileSync(healthFile(dir), "utf8"), /startedAt|running/);
     const view = store.view(null, Date.parse("2026-10-11T12:00:00Z"));
     assert.equal(view.due, false);
     assert.equal(view.check?.interrupted, true);

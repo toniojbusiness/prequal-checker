@@ -5,7 +5,7 @@ import { MacUpdater, NsisUpdater } from "electron-updater";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -34,7 +34,7 @@ import { scanPage, waitForSettledPage, type FillOutcome } from "./adapters/stepF
 import { clickButtonIfShown } from "./adapters/kit/popups";
 import { copyGmailClient, countMessagesFrom, forgetGmail, gmailReader, newestUnsubscribeLink, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
 import { hiddenLane, type Lane } from "./lanes";
-import { isDone, isSkipped, lastRecordsIn, SiteLedger } from "./ledger";
+import { isDone, isSkipped, lastRecordsIn, savedLedger, SiteLedger } from "./ledger";
 import { fixtureSites } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
 import { isSimpleSignup } from "./simpleSignups";
@@ -45,9 +45,11 @@ import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, s
 import { endRunFolder, makeRunFolder, sweepRunFolders } from "./isolated";
 import { sealMoveFile } from "./moveFile";
 import { answerMoveDialogs, forgetMoveFile, registerMoveFileIpc } from "./moveFileIpc";
-import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesAccount, profilesContent, profilesView, profileStore, renameProfile, switchProfile, useAccount, VAULT_UNAVAILABLE, withProfile, type Vault } from "./profiles";
+import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesAccount, profilesContent, profilesHere, profilesView, profileStore, profileVault, renameProfile, switchProfile, useAccount, VAULT_UNAVAILABLE, withProfile, type Vault } from "./profiles";
 import { KEEP, pruneUserData, sizeOfAsync } from "./retention";
 import { announceRunner, liveRunner, runnerView } from "./runnerPresence";
+import { plainOf, readResult, writeSealed } from "./sealed";
+import { sealUserData, YOLO_RUN } from "./sealing";
 import { siteFrom } from "./siteBundles";
 import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from "./spool";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
@@ -373,7 +375,7 @@ if (process.argv.includes("--snapshot")) {
  * The emailed codes runs asked each platform for, per address (codeQuota.ts). Kept in the real
  * userData even for an --isolated run, whose sites ask the same platforms for codes.
  */
-const quotas = new CodeQuotas(((userData) => () => quotaFile(userData))(app.getPath("userData")), warnUser);
+const quotas = new CodeQuotas(((userData) => () => quotaFile(userData))(app.getPath("userData")), vault, warnUser);
 
 /**
  * Where the OneProfile account's sign-in (auth.json) and the installation id are kept: the real
@@ -441,7 +443,7 @@ const sideRuns = new Set<ActiveRun>();
 /** The health check going on, if any, and what stops it. */
 let health: { check: HealthCheck; stop: AbortController; done: Promise<void> } | null = null;
 /** The saved health checks, global to the profiles: they are about the sites. */
-const healthStore = new HealthStore(() => healthFile(app.getPath("userData")), warnUser);
+const healthStore = new HealthStore(() => healthFile(app.getPath("userData")), vault, warnUser);
 /** The YOLO run going on, if any. */
 let yolo: YoloRun | null = null;
 /** Ends once that YOLO run has. */
@@ -1010,8 +1012,10 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
       wall = undefined;
       status("running", "Continuing");
     },
-    // Written at once: a test run that stops right after recording quits before an async write lands.
+    // Written at once: a test run that stops right after recording quits before an async write
+    // lands. Never in a customer's build: the forms of the sites a customer ran are their results.
     recordPage: (shape) => {
+      if (BUILD === "customer") return;
       try {
         mkdirSync(shapesDir, { recursive: true });
         writeFileSync(path.join(shapesDir, `page-${shape.page}-${Date.now()}.json`), JSON.stringify(shape, null, 2));
@@ -1103,7 +1107,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
     // The hosts the page loaded from, kept with its page shapes, to name a host a security filter
     // on the machine blocked; a command-line run says which failed.
     const hosts = replies?.hosts();
-    if (hosts?.asked.length) {
+    if (hosts?.asked.length && BUILD !== "customer") {
       mkdirSync(shapesDir, { recursive: true });
       writeFileSync(path.join(shapesDir, "hosts.json"), JSON.stringify(hosts, null, 2));
     }
@@ -1291,19 +1295,22 @@ function yoloDir(): string {
   return path.join(profileDir(), "yolo-runs");
 }
 
+/** A YOLO run's summary, sealed (sealed.ts). */
 function yoloFile(run: YoloRun): string {
-  return path.join(yoloDir(), `${run.startedAt.replace(/[:.]/g, "-")}-${run.kind}.json`);
+  return path.join(yoloDir(), `${run.startedAt.replace(/[:.]/g, "-")}-${run.kind}.bin`);
 }
 
 /**
- * Saves the run, so its summary survives closing the app, and shows it in the sidebar. A pass
- * over Needs you isn't saved: the ledger has how it left each site.
+ * Saves the run, sealed, so its summary survives closing the app, and shows it in the sidebar. A
+ * pass over Needs you isn't saved: the ledger has how it left each site.
  */
 function publishYolo(run: YoloRun): void {
   if (!run.attended) {
     try {
       mkdirSync(path.dirname(yoloFile(run)), { recursive: true });
-      writeAtomic(yoloFile(run), JSON.stringify(run, null, 2));
+      writeSealed(yoloFile(run), profileVault(), run);
+      // An older version's copy of the run, which this one has continued.
+      rmSync(plainOf(yoloFile(run)), { force: true });
     } catch (err) {
       console.error("Could not save the YOLO run's summary", err);
       warnUser(`The YOLO run's summary couldn't be saved: ${whyNotSaved(err)}. Each site's outcome is still saved in the site list.`);
@@ -1321,14 +1328,15 @@ function lastYoloRun(section: SiteSection): YoloRun | undefined {
 function savedYoloRuns(): Partial<Record<SiteSection, YoloRun>> {
   const dir = yoloDir();
   const latest: Partial<Record<SiteSection, YoloRun>> = {};
-  // Newest first, by the start time each is named by: only each section's newest that can be read is.
-  const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")).sort().reverse() : [];
+  // Newest first, by the start time each is named by: only each section's newest that can be read
+  // is. Each is sealed; one an older version wrote in plaintext beside them is sealed as it is read.
+  const files = existsSync(dir) ? [...new Set(readdirSync(dir).filter((f) => /\.(bin|json)$/.test(f)).map((f) => f.replace(/\.json$/, ".bin")))].sort().reverse() : [];
   for (const file of files) {
-    const named = /-([a-z]+)\.json$/.exec(file)?.[1];
+    const named = /-([a-z]+)\.bin$/.exec(file)?.[1];
     if (isSection(named) && latest[named]) continue;
     try {
-      const run = JSON.parse(readFileSync(path.join(dir, file), "utf8")) as YoloRun;
-      if (isSection(run.kind) && Array.isArray(run.sites)) latest[run.kind] ??= run;
+      const run = readResult(path.join(dir, file), profileVault(), YOLO_RUN);
+      if (run && isSection(run.kind)) latest[run.kind] ??= run;
     } catch (err) {
       console.error(`Could not read the YOLO summary ${file}`, err);
     }
@@ -3320,7 +3328,21 @@ async function runSpool(dir: string): Promise<void> {
 }
 
 /** Started for a command-line run rather than to be used: what goes wrong is printed, not shown in a dialog. */
-const commandLine = cliYoloIds !== undefined || healthIds !== undefined || testRun || spoolDir !== undefined || ["--snapshot", "--count-emails", "--unsubscribe", "--explore", "--dump-site", "--skip-site", "--unskip-site"].some((flag) => process.argv.includes(flag));
+const commandLine = cliYoloIds !== undefined || healthIds !== undefined || testRun || spoolDir !== undefined || ["--snapshot", "--count-emails", "--unsubscribe", "--explore", "--dump-site", "--skip-site", "--unskip-site", "--export-ledger"].some((flag) => process.argv.includes(flag));
+
+/**
+ * `--export-ledger`: prints the site ledgers of every profile of the account signed in, decrypted,
+ * as one line of JSON after "LEDGER ", for the owner's tools, which can't read the sealed files:
+ * each profile's id and name, and its real and test ledgers as saved (null for none), each as
+ * `{ salt, profiles: { <email key>: { <site id>: SiteRecord } } }`.
+ */
+function exportLedgers(): void {
+  const profiles = profilesHere().map(({ id, name }) => {
+    const { dir } = profileStore(id);
+    return { id, name, ledger: savedLedger(dir, false), testLedger: savedLedger(dir, true) };
+  });
+  console.log(`LEDGER ${JSON.stringify({ profiles })}`);
+}
 
 /**
  * A command-line run's account: the one signed in to the app on this computer, as its session lease
@@ -3344,12 +3366,16 @@ async function openAccount(): Promise<boolean> {
   return false;
 }
 
-/** Opens the saved profiles (profiles.ts), migrating an older version's one, or ends the app saying why it can't. */
+/**
+ * Opens the saved profiles (profiles.ts), migrating an older version's one, and seals the results
+ * an older version kept in plaintext (sealing.ts), or ends the app saying why it can't.
+ */
 function openSavedProfiles(): boolean {
   try {
     // No account's profiles yet: the gate's (followGate, openAccount).
     const notice = openProfiles(app.getPath("userData"), vault, null);
     if (notice) warnUser(notice);
+    for (const sealed of sealUserData(app.getPath("userData"), vault, BUILD === "customer")) warnUser(sealed);
     return true;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -3378,6 +3404,16 @@ app.whenReady().then(async () => {
   const snapshotting = process.argv.includes("--snapshot");
   if (commandLine && !snapshotting) {
     if (!(await openAccount())) return;
+    if (process.argv.includes("--export-ledger")) {
+      try {
+        exportLedgers();
+        app.quit();
+      } catch (err) {
+        console.error(`${PRODUCT_NAME} couldn't read the site ledgers: ${err instanceof Error ? err.message : String(err)}`);
+        app.exit(1);
+      }
+      return;
+    }
   } else if (snapshotting) {
     followGate(snapshotGate!);
   } else {
