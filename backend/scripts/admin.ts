@@ -4,6 +4,7 @@ import {
   AdminGetUserCommand,
   AdminListGroupsForUserCommand,
   AdminRemoveUserFromGroupCommand,
+  AdminSetUserPasswordCommand,
   CognitoIdentityProviderClient,
   UserNotFoundException,
 } from "@aws-sdk/client-cognito-identity-provider";
@@ -67,14 +68,22 @@ try {
       const input = { UserPoolId: backend.userPoolId, Username: userId, GroupName: group };
       await cognito.send(member ? new AdminAddUserToGroupCommand(input) : new AdminRemoveUserFromGroupCommand(input));
     },
-    async createUser(email) {
-      // Its email verified: the temporary password goes there, so signing in with it proves the address.
+    async createUser(email, temporaryPassword) {
+      // No email (SUPPRESS): the operator is shown the temporary password. Its email verified, on
+      // the operator's word, so a forgotten password can be reset to it.
       const made = await cognito.send(
-        new AdminCreateUserCommand({ UserPoolId: backend.userPoolId, Username: email, UserAttributes: [{ Name: "email", Value: email }, { Name: "email_verified", Value: "true" }], DesiredDeliveryMediums: ["EMAIL"] }),
+        new AdminCreateUserCommand({ UserPoolId: backend.userPoolId, Username: email, UserAttributes: [{ Name: "email", Value: email }, { Name: "email_verified", Value: "true" }], TemporaryPassword: temporaryPassword, MessageAction: "SUPPRESS" }),
       );
       const sub = made.User?.Attributes?.find((attribute) => attribute.Name === "sub")?.Value ?? made.User?.Username;
       if (!sub) throw new Error(`The user pool answered no id for ${email}`);
       return { userId: sub, email };
+    },
+    async setTemporaryPassword(userId, temporaryPassword) {
+      // Only an account that never signed in: one that has keeps the password it chose.
+      const found = await cognito.send(new AdminGetUserCommand({ UserPoolId: backend.userPoolId, Username: userId }));
+      if (found.UserStatus !== "FORCE_CHANGE_PASSWORD") return "signed_in";
+      await cognito.send(new AdminSetUserPasswordCommand({ UserPoolId: backend.userPoolId, Username: userId, Password: temporaryPassword, Permanent: false }));
+      return "set";
     },
     operator: () => (operator ??= sts.send(new GetCallerIdentityCommand({})).then(({ Arn }) => Arn ?? "unknown")),
     now: () => new Date(),

@@ -14,7 +14,7 @@ import { AuthService, REMOVED_NOTICE } from "../src/main/api/authService";
 import { Cognito } from "../src/main/api/cognito";
 import type { BackendConfig } from "../src/main/api/config";
 import type { AuthView } from "../src/shared/types";
-import { FakeCognito, MFA_CODE, POOL_ID, RESET_CODE, SIGN_UP_CODE, TERMS_VERSION } from "./fakeCognito";
+import { FakeCognito, MFA_CODE, POOL_ID, RESET_CODE, TERMS_VERSION } from "./fakeCognito";
 
 const PASSWORD = "Correct-Horse-9-Battery";
 const NEW_PASSWORD = "Another-Staple-7-Horse";
@@ -78,11 +78,9 @@ async function refusal(promise: Promise<unknown>): Promise<string> {
   assert.fail("it should have been refused");
 }
 
-/** Signs up `email`, confirms it with its code, and signs in: a new account, its terms ticked. */
+/** Signs up `email`, which signs in to it: a new account, its terms ticked. */
 async function signedUp(auth: AuthService, email = "sam@example.com"): Promise<AuthView> {
-  await auth.signUp(email, PASSWORD, true);
-  await auth.confirmSignUp(SIGN_UP_CODE);
-  return auth.signIn(email, PASSWORD);
+  return auth.signUp(email, PASSWORD, true);
 }
 
 test("signing up: the terms must be ticked and the password meet the policy before anything is sent", async () => {
@@ -93,24 +91,15 @@ test("signing up: the terms must be ticked and the password meet the policy befo
   assert.equal(fake.calls.length, 0);
 });
 
-test("sign up, confirm the emailed code, sign in: the account is remembered on this device and the terms ticked are accepted", async () => {
+test("sign up signs in at once, with no code: the account is remembered on this device and the terms ticked are accepted", async () => {
   const { auth } = service();
-  const signedUpView = await auth.signUp(" Sam@Example.com ", PASSWORD, true);
-  assert.deepEqual(signedUpView.step, { kind: "confirm-sign-up", email: "sam@example.com", sentTo: "s***@e***" });
-  assert.equal(signedUpView.email, null);
-
-  assert.match(await refusal(auth.confirmSignUp("000000")), /That code isn't right/);
-  assert.match(await refusal(auth.confirmSignUp("12")), /Enter the 6-digit code/);
-  const confirmed = await auth.confirmSignUp(SIGN_UP_CODE);
-  assert.equal(confirmed.step, null);
-  assert.equal(confirmed.notice, "Your email is confirmed. Sign in to finish.");
-  assert.equal(confirmed.lastEmail, "sam@example.com");
-
-  const signedIn = await auth.signIn("sam@example.com", PASSWORD);
+  const signedIn = await auth.signUp(" Sam@Example.com ", PASSWORD, true);
+  assert.equal(signedIn.step, null);
   assert.equal(signedIn.email, "sam@example.com");
   assert.equal(signedIn.terms, "accepted");
+  assert.equal(signedIn.lastEmail, "sam@example.com");
   assert.equal(auth.signedIn(), true);
-  assert.deepEqual(fake.operations(), ["SignUp", "ConfirmSignUp", "ConfirmSignUp", "InitiateAuth USER_SRP_AUTH", "Respond PASSWORD_VERIFIER", "ConfirmDevice"]);
+  assert.deepEqual(fake.operations(), ["SignUp", "InitiateAuth USER_SRP_AUTH", "Respond PASSWORD_VERIFIER", "ConfirmDevice"]);
   const confirmDevice = fake.calls.find((c) => c.operation === "ConfirmDevice")?.body;
   assert.equal(confirmDevice?.DeviceName, "OneProfile on macOS");
   // The checkbox's agreement, recorded with the backend once signed in.
@@ -218,18 +207,27 @@ test("a wrong password, an unknown email, or no password: told in words, with no
   assert.equal(existsSync(file), false);
 });
 
-test("an unconfirmed account's sign-in goes to its code, which can be sent again", async () => {
+test("an email the backend refuses at sign-up is said in words, by the code its refusal names, and no account is made", async () => {
   const { auth } = service();
-  await auth.signUp("sam@example.com", PASSWORD, true);
-  const fresh = service().auth;
-  const view = await fresh.signIn("sam@example.com", PASSWORD);
-  assert.deepEqual(view.step, { kind: "confirm-sign-up", email: "sam@example.com", sentTo: null });
-  assert.match(view.notice ?? "", /Confirm your email first/);
-  const resent = await fresh.resendCode();
-  assert.deepEqual(resent.step, { kind: "confirm-sign-up", email: "sam@example.com", sentTo: "s***@e***" });
-  await fresh.confirmSignUp(SIGN_UP_CODE);
-  // Not ticked in this app, so the terms are asked for.
-  assert.equal((await fresh.signIn("sam@example.com", PASSWORD)).terms, "required");
+  assert.equal(await refusal(auth.signUp("sam@nomail.example", PASSWORD, true)), "That email's domain doesn't take email. Use an address you get email at.");
+  assert.equal(fake.users.has("sam@nomail.example"), false);
+  assert.equal(auth.signedIn(), false);
+  for (const [message, words] of [
+    ["PreSignUp failed with error [email_syntax] That isn't a valid email address..", "Enter a valid email address."],
+    ["PreSignUp failed with error [email_no_domain] That email's domain doesn't exist..", "That email's domain doesn't exist. Check the address for a typo."],
+    ["PreSignUp failed with error [email_unchecked] That email's domain couldn't be checked just now. Try again in a minute..", "That email couldn't be checked just now. Try again in a minute."],
+    ["PreSignUp failed with error Task timed out after 5.00 seconds.", "That email can't be used for an account. Check it and try again."],
+  ] as const) {
+    fake.failNext = { type: "UserLambdaValidationException", message };
+    assert.equal(await refusal(auth.signUp("sam@example.com", PASSWORD, true)), words);
+  }
+});
+
+test("an account left unconfirmed from before sign-ups were confirmed at once is told to contact support", async () => {
+  const { auth } = service();
+  fake.addUser("old@example.com", PASSWORD, { status: "UNCONFIRMED" });
+  assert.equal(await refusal(auth.signIn("old@example.com", PASSWORD)), "This account's sign-up was never finished. Contact support to finish it.");
+  assert.equal(auth.view().step, null);
 });
 
 test("an account an administrator made chooses its own password at the first sign-in, then accepts the terms", async () => {
@@ -330,20 +328,22 @@ test("Cognito out of reach, rate limiting, an expired code: each in words", asyn
   assert.equal(await refusal(auth.signIn("sam@example.com", PASSWORD)), "Too many tries. Wait a few minutes, then try again.");
   fake.failNext = { type: "NotAuthorizedException", message: "Password attempts exceeded" };
   assert.equal(await refusal(auth.signIn("sam@example.com", PASSWORD)), "Too many tries. Wait a few minutes, then try again.");
-  await auth.signUp("sam@example.com", PASSWORD, true);
+  fake.addUser("sam@example.com", PASSWORD);
+  await auth.forgotPassword("sam@example.com");
   fake.failNext = { type: "ExpiredCodeException", message: "Invalid code provided, please request a code again." };
-  assert.equal(await refusal(auth.confirmSignUp(SIGN_UP_CODE)), "That code has expired. Send a new one.");
+  assert.equal(await refusal(auth.resetPassword(RESET_CODE, "Another-Passw0rd!")), "That code has expired. Send a new one.");
   fake.failNext = { type: "UsernameExistsException", message: "An account with the given email already exists." };
   assert.match(await refusal(auth.signUp("sam@example.com", PASSWORD, true)), /already an account with this email/);
 });
 
 test("a step's request without its step under way is refused, and Cancel ends a step", async () => {
   const { auth } = service();
-  assert.match(await refusal(auth.confirmSignUp(SIGN_UP_CODE)), /That step is over/);
+  assert.match(await refusal(auth.resetPassword(RESET_CODE, "Another-Passw0rd!")), /That step is over/);
   assert.match(await refusal(auth.resendCode()), /no code to send again/);
-  await auth.signUp("sam@example.com", PASSWORD, true);
+  fake.addUser("sam@example.com", PASSWORD);
+  await auth.forgotPassword("sam@example.com");
   assert.equal(auth.cancel().step, null);
-  assert.match(await refusal(auth.confirmSignUp(SIGN_UP_CODE)), /That step is over/);
+  assert.match(await refusal(auth.resetPassword(RESET_CODE, "Another-Passw0rd!")), /That step is over/);
 });
 
 test("each build's user pool keeps its own sign-in in auth.json", async () => {

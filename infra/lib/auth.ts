@@ -13,12 +13,14 @@ import {
   VerificationEmailStyle,
 } from "aws-cdk-lib/aws-cognito";
 import { Construct } from "constructs";
-import type { FeatureProps } from "./feature.ts";
+import { BackendFunction, type FeatureProps } from "./feature.ts";
 
 /**
  * Signing in: the Cognito user pool of customers' accounts, and the desktop app's client of it. The
  * app is a public client: it holds no secret, as anything in it can be read. Customers sign up and
- * sign in inside the app, through the user pool's API (docs/aws-architecture.md, "Signing in").
+ * sign in inside the app, through the user pool's API (docs/aws-architecture.md, "Signing in"): no
+ * code is emailed at sign-up, as the pre sign-up trigger checks the address and confirms the account.
+ * The only email the user pool sends is a forgotten password's code, with Cognito's own sender.
  * And the owners group: the owner's account, unrestricted and never billed (backend/src/lib/roles.ts).
  */
 export class Auth extends Construct {
@@ -29,8 +31,12 @@ export class Auth extends Construct {
   readonly userPool: UserPool;
   readonly appClient: UserPoolClient;
 
-  constructor(scope: Construct, id: string, { config, prefix }: FeatureProps) {
+  constructor(scope: Construct, id: string, props: FeatureProps) {
     super(scope, id);
+    const { config, prefix } = props;
+    // Checks a new account's email (its shape, and that its domain takes email) and confirms the
+    // account at once (backend/src/handlers/preSignUp.ts). It asks DNS alone: it is granted nothing.
+    const preSignUp = new BackendFunction(this, "PreSignUp", { ...props, handler: "preSignUp", description: "Cognito's pre sign-up trigger: checks a new account's email, and confirms the account" });
     this.userPool = new UserPool(this, "UserPool", {
       userPoolName: prefix,
       // Free up to 10,000 monthly users; the paid Plus plan's threat protection isn't needed at this size.
@@ -39,6 +45,7 @@ export class Auth extends Construct {
       selfSignUpEnabled: true,
       signInAliases: { email: true },
       signInCaseSensitive: false,
+      // The trigger verifies a new account's email itself; an administrator's are made verified.
       autoVerify: { email: true },
       // A changed email takes effect only once its code is entered, so an unverified address can't take an account over.
       keepOriginal: { email: true },
@@ -52,11 +59,14 @@ export class Auth extends Construct {
       // proves itself with its own key (DEVICE_SRP_AUTH), in place of the authenticator code where
       // the customer turned one on.
       deviceTracking: { challengeRequiredOnNewDevice: true, deviceOnlyRememberedOnUserPrompt: false },
-      email: config.email.sender === "ses" ? UserPoolEmail.withSES({ fromEmail: config.email.from, fromName: config.email.fromName, replyTo: config.email.replyTo, sesVerifiedDomain: config.email.verifiedDomain, sesRegion: config.email.sesRegion }) : UserPoolEmail.withCognito(),
-      // The code emailed at sign-up and for a forgotten password.
+      // Cognito's own sender (COGNITO_DEFAULT), from no-reply@verificationemail.com: no domain or SES
+      // to set up, and its 50 emails a day are plenty for forgotten passwords alone.
+      email: UserPoolEmail.withCognito(),
+      // The code emailed for a forgotten password (and for a changed email, which the app doesn't offer).
       userVerification: { emailStyle: VerificationEmailStyle.CODE, emailSubject: "Your OneProfile code", emailBody: "Your OneProfile code is {####}. If you didn't ask for it, you can ignore this email." },
-      // An account an administrator makes: its temporary password, changed at the first sign-in.
-      userInvitation: { emailSubject: "Your OneProfile account", emailBody: "An account was made for you in OneProfile. Sign in with your email, {username}, and this temporary password, then choose your own: {####}" },
+      // An account an administrator makes has a temporary password, shown to whoever made it and
+      // never emailed (MessageAction SUPPRESS), changed at its first sign-in.
+      lambdaTriggers: { preSignUp: preSignUp.function },
       deletionProtection: config.deletionProtection,
       removalPolicy: config.dataRemovalPolicy,
     });

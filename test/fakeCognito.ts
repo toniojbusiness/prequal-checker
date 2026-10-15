@@ -9,7 +9,6 @@ import { passwordProblem } from "../src/shared/password";
 
 export const POOL_ID = "us-east-1_TestPool1";
 const POOL = "TestPool1";
-export const SIGN_UP_CODE = "123456";
 export const RESET_CODE = "111111";
 export const MFA_CODE = "654321";
 export const TERMS_VERSION = "2026-10";
@@ -148,17 +147,11 @@ export class FakeCognito {
       case "SignUp": {
         if (this.users.has(email)) throw new Refused("UsernameExistsException", "An account with the given email already exists.");
         if (passwordProblem(String(body.Password))) throw new Refused("InvalidPasswordException", "Password did not conform with policy");
-        const user = this.addUser(email, String(body.Password), { status: "UNCONFIRMED" });
-        return { UserConfirmed: false, UserSub: user.username, CodeDeliveryDetails: { Destination: mask(email), DeliveryMedium: "EMAIL" } };
+        // The pre sign-up trigger (backend/src/handlers/preSignUp.ts): a domain that takes no email is refused, as its message says; any other is confirmed at once.
+        if (email.endsWith("@nomail.example")) throw new Refused("UserLambdaValidationException", "PreSignUp failed with error [email_no_mail] That email's domain doesn't take email..");
+        const user = this.addUser(email, String(body.Password));
+        return { UserConfirmed: true, UserSub: user.username };
       }
-      case "ConfirmSignUp": {
-        const user = this.users.get(email);
-        if (user?.status === "CONFIRMED") throw new Refused("NotAuthorizedException", "User cannot be confirmed. Current status is CONFIRMED");
-        if (!user || body.ConfirmationCode !== SIGN_UP_CODE) throw new Refused("CodeMismatchException", "Invalid verification code provided, please try again.");
-        user.status = "CONFIRMED";
-        return {};
-      }
-      case "ResendConfirmationCode":
       case "ForgotPassword":
         return { CodeDeliveryDetails: { Destination: mask(email), DeliveryMedium: "EMAIL" } };
       case "ConfirmForgotPassword": {

@@ -8,9 +8,9 @@ import { json, timestamp, type Response } from "./http.ts";
  * The account's one session at a time (docs/aws-architecture.md, "Licensing and sharing", measure
  * 3): a lease one installation holds, renewed while the app runs, which runs out by itself when it
  * isn't (a closed or crashed app). Every process of the installation (the app, a spool runner,
- * command-line runs) shares it: it is the installation's, not a process's. Another computer may
- * take it over with a code emailed to the account; the one that held it is told so at its next
- * request. Pure: the same items and time always give the same answer; the handlers write what
+ * command-line runs) shares it: it is the installation's, not a process's. Another of the
+ * account's computers may take it over when its user asks; the one that held it is told so at its
+ * next request. Pure: the same items and time always give the same answer; the handlers write what
  * these decide.
  */
 
@@ -74,7 +74,7 @@ export function leaseView(lease: LeaseItem) {
 /**
  * Why `caller` may not use a route that needs the session (docs/api-contract.md, "session"), as the
  * answer that says so, or null when its installation holds it: 409 session_taken_over, with who took
- * it and when, where another computer took it from this one with an emailed code; 403
+ * it and when, where another computer took it from this one; 403
  * session_required otherwise (none holds it, or another computer does), which the app answers by
  * taking it (POST /sessions/lease).
  */
@@ -85,10 +85,10 @@ export function sessionRefusal(record: Pick<AccountRecord, "lease" | "devices">,
   return json(403, { error: "session_required", message: "This computer doesn't hold the account's session: take it with POST /sessions/lease" });
 }
 
-/** 409 session_taken_over: another computer took the session from this one, with a code emailed to the account. */
+/** 409 session_taken_over: another computer took the session from this one. */
 export function takenOver(record: Pick<AccountRecord, "devices">, lease: LeaseItem): Response {
   const { since: _, lastSeenAt: __, ...computer } = holder(record, lease);
-  return json(409, { error: "session_taken_over", takenBy: { ...computer, at: lease.takenOverAt ?? lease.acquiredAt }, message: "Another computer took over the account's session with a code emailed to the account" });
+  return json(409, { error: "session_taken_over", takenBy: { ...computer, at: lease.takenOverAt ?? lease.acquiredAt }, message: "Another computer took over the account's session" });
 }
 
 /** GET /me's `session`, for the asking installation (null without one). */

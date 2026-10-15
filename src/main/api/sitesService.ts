@@ -25,7 +25,7 @@ import type { SiteCatalog, SitesAccess } from "./contract";
  */
 
 /** Why there are no sites now, as the sidebar says it. */
-export type SitesUnavailable = "signed-out" | "terms" | "disabled" | "expired" | "device-code" | "device" | "session" | "offline" | "invalid" | "outdated" | "unconfigured";
+export type SitesUnavailable = "signed-out" | "terms" | "disabled" | "expired" | "device" | "session" | "offline" | "invalid" | "outdated" | "unconfigured";
 
 /** The sites now: a catalog to run, being asked for, or none, and why. */
 export type SitesState =
@@ -39,7 +39,6 @@ export const UNAVAILABLE: Record<SitesUnavailable, string> = {
   terms: "Accept the terms on the Account card to load the sites.",
   disabled: "This OneProfile account is turned off, so its sites can't be loaded.",
   expired: "This account's trial or plan has ended, so its sites can't be loaded.",
-  "device-code": "Enter the code we emailed you on the Account card, and the sites load on this computer.",
   device: "This computer isn't one of your OneProfile account's computers, so the sites can't be loaded here.",
   session: "OneProfile is in use on another computer, so the sites can't be loaded here. Choose Use it here instead to load them.",
   offline: "The sites need to reach OneProfile once a day, and it can't be reached now. Connect to the internet and they load again.",
@@ -356,6 +355,5 @@ function refusalOf(err: unknown): SitesUnavailable | null {
   if (err.code === "terms_required") return "terms";
   if (err.code === "account_disabled") return "disabled";
   if (err.code === "account_expired") return "expired";
-  if (err.code === "device_pending") return "device-code";
   return "device";
 }

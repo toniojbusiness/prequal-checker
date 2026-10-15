@@ -30,14 +30,11 @@ function ago(iso: string | null): string | null {
  * The "In use on another computer" screen (docs/aws-architecture.md, "Licensing and sharing",
  * measure 3), over the whole window while another computer has the account's session: which
  * computer it is and when it was last seen, or that it took the session over from this one; "Use it
- * here instead", which emails the account a code and asks for it here, with each refusal in words;
- * and Cancel, which closes it (the Account card opens it again). The code goes to the main process
- * as it is submitted, and is never kept here.
+ * here instead", which moves the session here at once, with its refusal in words; and Cancel,
+ * which closes it (the Account card opens it again).
  */
 export function initSession(api: Api, h: H, screen: HTMLElement, cleanError: (err: unknown) => string): void {
   let view: SessionView | null = null;
-  /** The step the user is on: being told, or entering the emailed code. */
-  let step: "told" | "code" = "told";
   let renderedFor: string | null = null;
 
   const note = (text: string) => h("p", { className: "session-text", textContent: text });
@@ -70,12 +67,9 @@ export function initSession(api: Api, h: H, screen: HTMLElement, cleanError: (er
     go.addEventListener("click", () => {
       go.disabled = true;
       back.disabled = true;
-      go.textContent = "Sending code…";
+      go.textContent = "Moving it here…";
       api.takeOverSession().then(
-        (next) => {
-          step = "code";
-          show(next);
-        },
+        (next) => show(next),
         (err) => {
           go.disabled = false;
           back.disabled = false;
@@ -87,71 +81,14 @@ export function initSession(api: Api, h: H, screen: HTMLElement, cleanError: (er
     });
     const words = current.state === "taken-over"
       ? [
-          note("It took over your session with a code emailed to your account, so runs on this computer stopped after the step they were on."),
+          note("It took over your session, so runs on this computer stopped after the step they were on."),
           note("If that wasn't you, change your password and remove that computer from your account."),
-          note("To use OneProfile here again, we'll email a code to your account's address."),
         ]
       : [
           note("Your account uses OneProfile on one computer at a time."),
-          note("To use it here instead, we'll email a code to your account's address. Once you enter it, the other computer stops after the step it's on."),
+          note("Use it here instead, and the other computer stops after the step it's on."),
         ];
     return [holder(current), ...words, problem, h("div", { className: "account-actions" }, back, go)];
-  }
-
-  function code(current: SessionView): HTMLElement[] {
-    const input = h("input", { name: "code", className: "code-input", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, pattern: "[0-9]{6}", placeholder: "6-digit code", required: true });
-    const problem = problemBox(null);
-    const say = (text: string | null) => {
-      problem.hidden = !text;
-      problem.textContent = text ?? "";
-    };
-    const submit = h("button", { className: "primary", type: "submit", textContent: "Use it here" });
-    const back = button("secondary", "Cancel", cancel);
-    const resend = button("link", "Send a new code", () => {
-      resend.disabled = true;
-      say(null);
-      api.resendSessionCode().then(
-        (next) => {
-          show(next);
-          const notice = screen.querySelector(".session-sent");
-          if (notice) notice.textContent = "A new code is on its way.";
-        },
-        (err) => {
-          resend.disabled = false;
-          say(cleanError(err));
-        },
-      );
-    });
-    const to = current.code?.sentTo ? `We emailed a code to ${current.code.sentTo}.` : "We emailed a code to your account's address.";
-    const form = h(
-      "form",
-      { className: "account-form", noValidate: true },
-      holder(current),
-      note(`${to} Enter it to use OneProfile on this computer. The other computer stops after the step it's on.`),
-      h("label", { className: "field wide" }, h("span", { textContent: "Code" }), input),
-      h("p", { className: "account-resend" }, resend),
-      h("p", { className: "session-sent account-line", role: "status" }),
-      problem,
-      h("div", { className: "account-actions" }, back, submit),
-    );
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const digits = input.value.trim();
-      if (!/^\d{6}$/.test(digits)) return say("Enter the 6-digit code from the email.");
-      say(null);
-      submit.disabled = true;
-      back.disabled = true;
-      submit.textContent = "Checking…";
-      api.confirmSession(digits).then(show, (err) => {
-        submit.disabled = false;
-        back.disabled = false;
-        submit.textContent = "Use it here";
-        say(cleanError(err));
-        input.select();
-      });
-    });
-    queueMicrotask(() => input.focus());
-    return [form];
   }
 
   function render(): void {
@@ -162,15 +99,10 @@ export function initSession(api: Api, h: H, screen: HTMLElement, cleanError: (er
     for (const behind of document.querySelectorAll<HTMLElement>(".sidebar, .stage")) behind.inert = showing;
     if (!showing || !current) {
       renderedFor = null;
-      step = "told";
       return;
     }
-    // A code still open shows its step, however the screen was opened again.
-    const open = !!current.code?.expiresAt && Date.parse(current.code.expiresAt) > Date.now();
-    if (step === "code" && !current.code) step = "told";
-    if (open && step === "told" && renderedFor === null) step = "code";
-    const key = `${current.state}|${step}|${current.code?.expiresAt ?? ""}|${current.heldBy?.label ?? ""}|${current.heldBy?.lastSeenAt ?? ""}`;
-    // The same view again (a push that changes nothing) keeps what the user typed.
+    const key = `${current.state}|${current.heldBy?.label ?? ""}|${current.heldBy?.lastSeenAt ?? ""}`;
+    // The same view again (a push that changes nothing) is left as it is, a click under way too.
     if (key === renderedFor) return;
     renderedFor = key;
     const title = current.state === "taken-over" ? "OneProfile moved to another computer" : "In use on another computer";
@@ -179,10 +111,10 @@ export function initSession(api: Api, h: H, screen: HTMLElement, cleanError: (er
       { className: "session-dialog", role: "dialog", ariaModal: "true", ariaLabel: title },
       h("p", { className: "session-kicker", textContent: "OneProfile" }),
       h("h2", { className: "session-title", textContent: title }),
-      ...(step === "code" ? code(current) : told(current)),
+      ...told(current),
     );
     screen.replaceChildren(dialog);
-    if (step === "told") dialog.querySelector<HTMLButtonElement>(".primary")?.focus();
+    dialog.querySelector<HTMLButtonElement>(".primary")?.focus();
   }
 
   function show(next: SessionView): void {

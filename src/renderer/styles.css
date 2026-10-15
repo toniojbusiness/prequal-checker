@@ -1131,10 +1131,6 @@ fieldset.field legend {
   margin-top: var(--space-1);
 }
 
-.session-sent:empty {
-  display: none;
-}
-
 /* The terms checkbox, its links opening the documents in the browser. */
 .agree {
   display: flex;
@@ -2433,6 +2429,50 @@ kbd {
 .invite-hint,
 .invite-form .form-error {
   grid-column: 1 / -1;
+}
+
+/* A new tester's temporary password, shown once: in a box of its own, to copy and hand on. */
+.issued {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.issued-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.issued-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.issued-password {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--text-lg);
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.issued-hint,
+.issued-copied {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.issued-copied:empty {
+  display: none;
 }
 
 .testers {

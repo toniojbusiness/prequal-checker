@@ -82,7 +82,6 @@ const api: Api = {
   getUpgrade: () => ipcRenderer.invoke("upgrade:get"),
   startUpgrade: (action, plan) => ipcRenderer.invoke("upgrade:start", action, plan),
   signUp: (email, password, agreed) => ipcRenderer.invoke("auth:sign-up", email, password, agreed),
-  confirmSignUp: (code) => ipcRenderer.invoke("auth:confirm", code),
   resendCode: () => ipcRenderer.invoke("auth:resend"),
   signIn: (email, password) => ipcRenderer.invoke("auth:sign-in", email, password),
   setNewPassword: (password) => ipcRenderer.invoke("auth:new-password", password),
@@ -98,16 +97,12 @@ const api: Api = {
   },
   getSession: () => ipcRenderer.invoke("session:get"),
   takeOverSession: () => ipcRenderer.invoke("session:take-over"),
-  resendSessionCode: () => ipcRenderer.invoke("session:resend"),
-  confirmSession: (code) => ipcRenderer.invoke("session:confirm", code),
   dismissSession: () => ipcRenderer.invoke("session:dismiss"),
   showSession: () => ipcRenderer.invoke("session:show"),
   onSession: (callback) => {
     ipcRenderer.on("session:status", (_event, view: SessionView) => callback(view));
   },
   getDevices: () => ipcRenderer.invoke("devices:get"),
-  verifyDevice: (code) => ipcRenderer.invoke("devices:verify", code),
-  resendDeviceCode: () => ipcRenderer.invoke("devices:resend"),
   removeDevice: (installationId) => ipcRenderer.invoke("devices:remove", installationId),
   onDevices: (callback) => {
     ipcRenderer.on("devices:status", (_event, view: DevicesView) => callback(view));
@@ -118,6 +113,8 @@ const api: Api = {
   getTesters: () => ipcRenderer.invoke("testers:get"),
   inviteTester: (email, endsAt) => ipcRenderer.invoke("testers:invite", email, endsAt),
   cancelTester: (userId) => ipcRenderer.invoke("testers:cancel", userId),
+  dismissTesterPassword: () => ipcRenderer.invoke("testers:dismiss-password"),
+  copyTesterPassword: () => ipcRenderer.invoke("testers:copy-password"),
   onTesters: (callback) => {
     ipcRenderer.on("testers:status", (_event, view: TestersView) => callback(view));
   },

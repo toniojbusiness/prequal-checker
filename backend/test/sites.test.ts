@@ -88,7 +88,7 @@ test("GET /sites refuses an account that may not use the app, or a computer that
     ["trial over", ({ put }) => put("USER#user-123", "TRIAL", { endsAt: "2026-10-14T11:00:00Z" }), { error: "account_expired", reason: "trial_ended" }],
     ["neither trial nor subscription", ({ remove }) => remove("USER#user-123", "TRIAL"), { error: "account_expired", reason: "no_trial_or_subscription" }],
     ["no device", ({ remove }) => remove("USER#user-123", `DEVICE#${INSTALLATION}`), { error: "device_unregistered" }],
-    ["a device waiting on its code", ({ put }) => put("USER#user-123", `DEVICE#${INSTALLATION}`, { status: "PENDING" }), { error: "device_pending" }],
+    ["a device left waiting on a code from before codes were dropped", ({ put }) => put("USER#user-123", `DEVICE#${INSTALLATION}`, { status: "PENDING" }), { error: "device_unregistered" }],
     ["a device removed", ({ put }) => put("USER#user-123", `DEVICE#${INSTALLATION}`, { status: "REMOVED", removedAt: "2026-10-14T06:00:00Z" }), { error: "device_removed" }],
   ];
   for (const [what, change, refusal] of cases) {
@@ -101,7 +101,7 @@ test("GET /sites refuses an account that may not use the app, or a computer that
   // Without its installation id, or from another sign-in's device, the computer isn't the account's.
   const { accounts: allowed } = await allowedAccount();
   assert.equal(body(await sitesHandler(() => allowed, () => storeCatalogs(store), NOW)(signedIn("GET /sites", claims))).error, "device_unregistered");
-  assert.equal(body(await sitesHandler(() => allowed, () => storeCatalogs(store), NOW)(signedIn("GET /sites", { ...claims, device_key: "us-east-1_bbbbbbbb-0000-4000-8000-000000000002" }, { headers: { "x-installation-id": INSTALLATION } }))).error, "device_pending");
+  assert.equal(body(await sitesHandler(() => allowed, () => storeCatalogs(store), NOW)(signedIn("GET /sites", { ...claims, device_key: "us-east-1_bbbbbbbb-0000-4000-8000-000000000002" }, { headers: { "x-installation-id": INSTALLATION } }))).error, "device_unregistered");
   assert.deepEqual(reads, []);
   const { accounts } = await allowedAccount();
   assert.equal((await sitesHandler(() => accounts, () => storeCatalogs(store), NOW)(signedIn("GET /sites", { ...claims, token_use: "id" }, { headers: { "x-installation-id": INSTALLATION } }))).statusCode, 401);
@@ -155,7 +155,7 @@ test("GET /sites needs the account's session: without it, or with another comput
   memory.remove("USER#user-123", "LEASE");
   const none = await handler(fromDevice());
   assert.deepEqual([none.statusCode, body(none).error], [403, "session_required"]);
-  // Taken over from this computer by another, with an emailed code: it is told so.
+  // Taken over from this computer by another: it is told so.
   const other = "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c";
   memory.put("USER#user-123", `DEVICE#${other}`, { installationId: other, status: "ACTIVE", label: "SAMS-WORK-PC", platform: "win32" });
   memory.put("USER#user-123", "LEASE", { installationId: other, sessionId: "9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d", acquiredAt: "2026-10-14T11:59:00Z", renewedAt: "2026-10-14T11:59:00Z", leaseUntil: "2026-10-14T12:04:00Z", expiresAt: 0, takenOverFrom: INSTALLATION, takenOverAt: "2026-10-14T11:59:00Z" });

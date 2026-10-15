@@ -9,8 +9,8 @@ import { json, route, timestamp } from "../lib/http.ts";
 /**
  * DELETE /devices/{installationId} (docs/api-contract.md), behind the account checks: removes a
  * device, within the plan's removals in 30 days (one transaction on the account's version, access
- * pattern 4). An active device's removal is one of them; a pending one's, which never was in use,
- * isn't. It is signed out at once: every route refuses its sign-in (403 device_removed), and
+ * pattern 4). An active device's removal is one of them; a PENDING one's (left from before codes
+ * were dropped), which never was in use, isn't. It is signed out at once: every route refuses its sign-in (403 device_removed), and
  * Cognito forgets its device, so its refresh token is refused; and the session, if it held it, is
  * free for another computer at once. Removing a removed device again answers as the first time,
  * using nothing.

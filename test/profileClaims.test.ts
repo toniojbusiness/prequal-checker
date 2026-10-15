@@ -77,6 +77,6 @@ test("past the plan's people, the profile isn't included; signed out, or without
   assert.equal(await service().claimProfile({ ...SAM, ssn: "" }), null);
   assert.equal(seen.length, 0);
   // A device the backend refuses: the run goes on, its caller is told by the rejection.
-  answers = [json(200, { userId: "u", profiles: { used: 0, max: 2, salt: "s" } }), json(403, { error: "device_pending" })];
-  await assert.rejects(service().claimProfile(SAM), /device_pending/);
+  answers = [json(200, { userId: "u", profiles: { used: 0, max: 2, salt: "s" } }), json(403, { error: "device_unregistered" })];
+  await assert.rejects(service().claimProfile(SAM), /device_unregistered/);
 });

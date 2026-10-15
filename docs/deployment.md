@@ -149,12 +149,11 @@ curl -i -X POST https://<ApiUrl>/terms
 # HTTP/2 401, the same
 ```
 
-Signing in is checked from the app (`npm start`): **Create account** on the Account card, the
-emailed code, then **Sign in**. In dev an administrator can confirm a test account without its
-code (`aws cognito-idp admin-confirm-sign-up --user-pool-id <UserPoolId> --username <email>`), and
-delete it after (`admin-delete-user`).
+Signing in is checked from the app (`npm start`): **Create account** on the Account card, which
+signs in at once (no code is emailed: the pre sign-up trigger checks the address, section 10). A
+test account is deleted after with `aws cognito-idp admin-delete-user --user-pool-id <UserPoolId> --username <email>`.
 
-The functions' logs are in CloudWatch, `/aws/lambda/prequal-checker-<env>-health`, `-me`, `-terms`,
+The functions' logs are in CloudWatch, `/aws/lambda/prequal-checker-<env>-preSignUp`, `-health`, `-me`, `-terms`,
 `-devicesRegister`, `-devicesList`, `-devicesRemove`, `-sessionsLease`, `-sessionsRelease`, `-profilesClaim`, `-billingCheckout`,
 `-billingPortal` and `-stripeWebhook`;
 the API's access logs in `/aws/apigateway/prequal-checker-<env>`. A Logs Insights query for the
@@ -301,118 +300,36 @@ and CVC) and Stripe's test clocks for renewals: subscribe from the app's account
 without Stripe's signature with `400 signature_invalid`. Stripe's Dashboard (**Developers >
 Webhooks**) shows each delivery and its answer, and can send one again.
 
-## 10. Email from your own domain (before launch)
+## 10. Email: forgotten passwords only
 
-The user pool's emails (sign-up codes, password resets) come from Cognito's own sender, which needs
-no setup but sends at most 50 a day, from `no-reply@verificationemail.com`. Before launch, prod
-sends them through Amazon SES from the business's own domain:
+OneProfile emails one thing: the code for a forgotten password, which Cognito sends itself with its
+own sender (`COGNITO_DEFAULT`, from `no-reply@verificationemail.com`), in every environment. There
+is nothing to set up: no domain, no SES identity, no production access. Cognito's sender allows 50
+emails a day a user pool, plenty for password resets alone; past it, a reset is refused for the day
+(the app says "Too many tries").
 
-1. In the SES console (us-east-1): **Identities > Create identity > Domain**, the sending domain,
-   with Easy DKIM; add the DNS records it shows, and a custom MAIL FROM domain. Wait for
-   "Verified".
-2. **Account dashboard > Request production access**, so SES sends to any address, not just
-   verified ones.
-3. In `infra/lib/environments.ts`, set prod's `email` to
-   `{ sender: "ses", from: "no-reply@<domain>", fromName: "OneProfile", verifiedDomain: "<domain>", sesRegion: "us-east-1" }`,
-   and deploy prod (section 5). The user pool is updated in place, not replaced: read the diff.
+Nothing else is emailed:
 
-SES costs about $0.10 a 1,000 emails. Staging can do the same with its own address, or keep Cognito's.
+- **Sign-up** sends no code. The user pool's pre sign-up trigger (`preSignUp`,
+  `backend/src/handlers/preSignUp.ts`) checks the email's shape and that its domain takes email
+  (its MX records, or with none its A or AAAA ones, and no "null MX"), then confirms the account
+  and its email, and the app signs in at once. An address that fails is refused with why, and no
+  account is made. Its log says only why (`sign-up refused`, with `reason`), never the address.
+- **A new computer, and a takeover of the session from another**, need the account's password
+  alone: signing in on the computer is the proof. The plan's computers, its 2 removals in 30 days
+  and the one session at a time still hold (docs/api-contract.md).
+- **A tester's invite** emails nothing: the owner's Admin panel shows the new account's temporary
+  password once, to copy and hand on (section 14).
 
-**Each new device's code**, and each code that moves the account's session to another computer,
-is emailed by the backend itself (the `devicesRegister` and `sessionsLease` functions), with
-SES, from the environment's `deviceCodes` sender in `infra/lib/environments.ts`; the functions may
-send as that identity alone, and from its address alone (in SES's sandbox, where every recipient is
-an identity of the account that SES also authorizes the send against, to any of them, from that
-address alone). There is no other way to send them, so an
-environment without one isn't deployed: the synth stops and says why.
+The account still has SES email identities from when device codes were emailed (dev's sender
+`quietharbor@maxxspace.com`, and the owner's and testers' addresses verified in its sandbox). No
+code uses them once every deployed environment runs this version. Then (and not before: an older
+version deployed to staging still sends from that sender) delete them, as nothing else reads them:
 
-- **dev** sends from `quietharbor@maxxspace.com`, a [mail.tm](https://mail.tm) mailbox (readable
-  through its API), verified in SES as an email address. The account's SES is in its **sandbox**,
-  where mail goes only to verified addresses, so in dev **every account that adds a computer or
-  takes its session over from another, the owner's and each tester's included, needs its email
-  verified in SES first**, until the account
-  has production access (below):
-
-  - **A tester** the owner invites from the app's Testers card: the invite starts it. SES emails the
-    tester a link ("Amazon Web Services - Email Address Verification Request", from
-    `no-reply-aws@amazon.com`), and the app tells the owner the tester must open it. Inviting the
-    same tester again sends the link again, until it is opened.
-  - **The owner's account, or a test account**, by hand. SES emails the address its link, which
-    must be opened (within 24 hours) before a code can reach it:
-
-    ```sh
-    aws sesv2 create-email-identity --email-identity <the account's email> --profile prequal-main --region us-east-1
-    aws sesv2 get-email-identity --email-identity <the account's email> --profile prequal-main --region us-east-1 --query VerifiedForSendingStatus
-    aws sesv2 delete-email-identity --email-identity <test account's email> --profile prequal-main --region us-east-1   # a test account's, once done
-    ```
-
-  Until then, adding a computer (or taking the session over) answers `503 code_not_sent` with
-  `reason: address_unverified` (the
-  function's log says SES's "Email address is not verified"), and the app's Account card says the
-  code couldn't be sent, why, and offers Try again; a code never sent counts against no limit. The
-  sandbox also allows 200 emails a day, one a second. The owner's dev address
-  (`toniojbusiness@gmail.com`) was verified this way on 2026-10-14.
-- **staging** sends from the same mailbox, as "OneProfile (staging)", in the same sandbox: its
-  accounts' addresses are verified in SES as dev's are. Once the domain is verified, it can move to
-  an address of it (step 4 below).
-- **prod** names none yet, and so can't be deployed. Its sender is set up at launch, below.
-
-### At launch: SES production access and prod's own sending domain
-
-Both are left for launch, and both are the operator's to do: production access is a request to
-AWS, and the domain's DNS records are the business's.
-
-**Production access is account-wide**: once AWS grants it, SES in 976033325938's us-east-1 sends
-to any address, for dev as much as prod (they share the account). Ask for it once the business's
-domain and website are ready, as AWS reviews the request against them:
-
-1. Request it (or in the SES console: **Account dashboard > Request production access**):
-
-   ```sh
-   aws sesv2 put-account-details --profile prequal-main --region us-east-1 \
-     --production-access-enabled --mail-type TRANSACTIONAL --contact-language EN \
-     --website-url https://<the business's website> \
-     --additional-contact-email-addresses <the operator's email> \
-     --use-case-description "OneProfile, a desktop app, emails a 6-digit code to the verified email of a customer's own account each time they add a computer to it: at most 10 a day an account, plain text, never marketing. Recipients are the account holders themselves, who signed up in the app and confirmed their address. Bounces and complaints are watched in SES's account dashboard and its reputation metrics."
-   ```
-
-2. AWS answers by email, usually within a day; it may ask for more. Then:
-   `aws sesv2 get-account --profile prequal-main --region us-east-1 --query ProductionAccessEnabled`
-   is `true`, and `--query SendQuota` shows the new daily quota.
-
-**Prod's sending domain**, so its codes and the user pool's emails come from the business, out of
-the sandbox (the synth refuses prod anything else):
-
-1. Verify the domain with Easy DKIM, and add the three DNS records it names:
-
-   ```sh
-   aws sesv2 create-email-identity --profile prequal-main --region us-east-1 --email-identity <domain> --dkim-signing-attributes NextSigningKeyLength=RSA_2048_BIT
-   aws sesv2 get-email-identity --profile prequal-main --region us-east-1 --email-identity <domain> --query DkimAttributes.Tokens
-   # for each token: CNAME  <token>._domainkey.<domain>  ->  <token>.dkim.amazonses.com
-   ```
-
-2. A MAIL FROM domain of its own, so SPF aligns, and a DMARC policy:
-
-   ```sh
-   aws sesv2 put-email-identity-mail-from-attributes --profile prequal-main --region us-east-1 --email-identity <domain> --mail-from-domain mail.<domain> --behavior-on-mx-failure USE_DEFAULT_VALUE
-   # MX   mail.<domain>   10 feedback-smtp.us-east-1.amazonses.com
-   # TXT  mail.<domain>   "v=spf1 include:amazonses.com ~all"
-   # TXT  _dmarc.<domain> "v=DMARC1; p=quarantine; rua=mailto:<an address of the domain>"
-   ```
-
-3. Wait until it is verified: `aws sesv2 get-email-identity --profile prequal-main --region us-east-1 --email-identity <domain> --query '[VerifiedForSendingStatus, MailFromAttributes.MailFromDomainStatus]'`
-   says `[true, "SUCCESS"]`.
-4. In `infra/lib/environments.ts`, set prod's
-   `deviceCodes` to `{ from: "no-reply@<domain>", fromName: "OneProfile", identity: "<domain>" }`
-   (no `sandbox`) and its `email` to
-   `{ sender: "ses", from: "no-reply@<domain>", fromName: "OneProfile", verifiedDomain: "<domain>", sesRegion: "us-east-1" }`,
-   and staging's the same with its own address or the same domain. Deploy each (section 5), reading
-   the diff: the user pool is updated in place, not replaced.
-5. With production access granted, set dev's `deviceCodes.sandbox` to `false` and deploy dev: its
-   code sender is then granted the sender's identity alone, and the tester invite no longer starts
-   verifications. Delete the dev identities verified only for the sandbox
-   (`aws sesv2 list-email-identities`), keeping `quietharbor@maxxspace.com` and the domain.
-   Staging's `sandbox` goes the same way, or staging moves to an address of the domain.
+```sh
+aws sesv2 list-email-identities --profile prequal-main --region us-east-1 --query 'EmailIdentities[].IdentityName'
+aws sesv2 delete-email-identity --email-identity <each one> --profile prequal-main --region us-east-1
+```
 
 ## 11. Rolling back
 
@@ -591,12 +508,13 @@ npm run admin -- --env prod grant sam@example.com --clear --yes
 npm run admin -- --env prod plan starter                          # what Starter allows
 npm run admin -- --env prod plan starter --max-devices 2 --yes    # for every Starter account, at once
 npm run admin -- --env dev owner owner@example.com --invite       # the owner's account, made if there is none
+npm run admin -- --env dev temporary-password tess@example.com    # a new temporary password, for an account never signed in
 npm run admin -- --env dev audit                                  # who changed whose role, newest first
 ```
 
 | Command | What it does |
 | --- | --- |
-| `show <user>` | The account's state, access decision, plan and entitlements, and its items: its devices, the codes waiting (never their hashes) and its profile claims among them |
+| `show <user>` | The account's state, access decision, plan and entitlements, and its items: its devices, its profile claims and its session among them |
 | `disable <user> --reason "<why>"` | Every route refuses the account (`403 account_disabled`) and `GET /me` says `DISABLED`, until it is enabled |
 | `enable <user>` | Turns it back on |
 | `grant <user> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N] [--trial-hours N] --reason "<why>"` | Overrides those of the plan's limits for this account (its `ENTITLEMENTS` item) |
@@ -604,14 +522,16 @@ npm run admin -- --env dev audit                                  # who changed 
 | `plan <starter\|pro> [the same limits]` | Shows what a plan allows, or changes it for every account on it (its `PLAN#` item) |
 | `subscription <user> --status <ACTIVE\|PAST_DUE\|CANCELLED\|EXPIRED> --plan <starter\|pro> [--period-end <time>] [--past-due-since <time>] [--cancel-at-period-end]` | For tests, in dev and staging only: sets the account's subscription (`provider: admin`). A past due one is past due from now unless told; a cancelled one needs `--period-end` |
 | `subscription <user> --delete` | For tests: removes it |
-| `owner <user> [--invite]` | Makes the account the owner's (the user pool's `owners` group): unrestricted, never billed, and the one that may invite testers in the app (aws-architecture.md, "The owner and testers, as built"). With `--invite`, an email that has no account gets one, its email verified, and Cognito emails it a temporary password; without it, a mistyped address is refused rather than made an owner. Its sign-ins have the role at their next token, within the hour |
+| `owner <user> [--invite]` | Makes the account the owner's (the user pool's `owners` group): unrestricted, never billed, and the one that may invite testers in the app (aws-architecture.md, "The owner and testers, as built"). With `--invite`, an email that has no account gets one, its email verified, with a temporary password the command prints once (nothing is emailed or kept: copy it, and sign in with it in the app, which asks for a new one within 3 days); without it, a mistyped address is refused rather than made an owner. Its sign-ins have the role at their next token, within the hour |
 | `owner <user> --remove` | Takes the owner's role back, within the hour |
+| `temporary-password <user>` | For an account never signed in (a tester, or `owner --invite`'s, whose temporary password ran out after 3 days or was lost): a new temporary password, printed once. An account that has signed in is refused: it resets its own from the app (**Forgot password**). No function or route can set a password, so this is the only way |
 | `audit [--limit N]` | The latest records (20 by default) of role changes: each tester invited, granted or cancelled from the app, and each `owner` change, with who made it and when |
 
 `show` also says the account's role (`owner`, `tester` or none), its groups and its tester grant.
 The owner's role is given only here, never by the app or a route; the owner's own account is made
 in each environment with `owner --invite` (prod's at launch), and its testers from the Testers
-panel of the app's Admin view.
+panel of the app's Admin view, which shows each new tester's temporary password once for the owner
+to hand on (OneProfile emails no invite).
 
 **The owner's role and deploys.** The role is membership of the user pool's `owners` group, and a
 group deleted is its members gone: dev's deploy of 2026-10-14 19:28 UTC, from a branch that
@@ -752,8 +672,8 @@ checkout's root unless they say otherwise, with the deployer's credentials (sect
 export AWS_PROFILE=prequal-main AWS_REGION=us-east-1 CDK_DEPLOY_ACCOUNT=976033325938 CDK_DEPLOY_REGION=us-east-1
 ```
 
-`<domain>` is the business's sending domain (one the captain owns, with its DNS at hand), and
-`<owner email>` the captain's own address for the app.
+`<owner email>` is the captain's own address for the app. Nothing here sets up email: the only
+email OneProfile sends is a forgotten password's code, from Cognito's own sender (section 10).
 
 ### Before either release
 
@@ -824,49 +744,35 @@ export AWS_PROFILE=prequal-main AWS_REGION=us-east-1 CDK_DEPLOY_ACCOUNT=97603332
    the site catalog. From then on every staging release is this one step.
 7. **The app**: **Actions > Release the app > Run workflow**, branch `master`, environment
    `staging`, type `staging` (section 12). It publishes `package.json`'s version.
-8. **The owner's account and test accounts**: staging's codes come from dev's mailbox in SES's
-   sandbox, so verify each address in SES first (section 10), then
-   `cd backend && npm run admin -- --env staging owner <owner email> --invite`.
+8. **The owner's account**: `cd backend && npm run admin -- --env staging owner <owner email> --invite`,
+   which prints its temporary password once; the first sign-in in the app sets your own.
 9. **Try it**: the Windows checklist ([windows.md](windows.md), "Testing a release on a Windows
    PC") against staging, and on the Mac.
 
-### Before prod
-
-10. **Verify the sending domain in SES**, with Easy DKIM, a MAIL FROM domain of its own and DMARC:
-    section 10, "At launch", **Prod's sending domain**, steps 1 to 3 (each command and DNS record
-    there), until `get-email-identity` says `[true, "SUCCESS"]`.
-11. **Move SES out of its sandbox**: section 10, "At launch", **Production access**, with
-    `put-account-details` (the account's, in us-east-1: dev and staging leave it too). With no
-    website, `--website-url` can be staging's terms page, `<staging DownloadsUrl>/legal/terms-of-service.html`.
-    Wait for AWS's answer (about a day, by email) and `get-account`'s `true`.
-12. **Point prod at the domain**: section 10's step 4, in `infra/lib/environments.ts` (a pull
-    request): prod's `deviceCodes` and `email` to the domain's `no-reply@<domain>`. Then
-    `npm --prefix infra test`, and the synth no longer refuses prod.
-
 ### Releasing prod
 
-13. **Its first deploy, from a laptop**, the diff read (every resource new), then commit
+10. **Its first deploy, from a laptop**, the diff read (every resource new), then commit
     `config/backend.json`:
 
     ```sh
     cd infra && npm run diff -- -c env=prod && npm run deploy:prod && cd ..
     ```
 
-14. **Stripe, test mode first**: prod's own Stripe account, its test key in
+11. **Stripe, test mode first**: prod's own Stripe account, its test key in
     `prequal-checker/prod/stripe-secret-key` (`create-secret`, as in step 5), and
     `cd backend && npm run stripe -- --env prod setup --dry-run && npm run stripe -- --env prod setup --yes`.
-15. **The pages and the catalog**: **Actions > Deploy prod > Run workflow**, branch `master`, type
+12. **The pages and the catalog**: **Actions > Deploy prod > Run workflow**, branch `master`, type
     `prod`. From then on every prod release is this one step.
-16. **The app**: **Actions > Release the app > Run workflow**, branch `master`, environment
+13. **The app**: **Actions > Release the app > Run workflow**, branch `master`, environment
     `prod`, type `prod` (section 12).
     The links to give customers are `<DownloadsUrl>/releases/OneProfile-latest-win-x64.exe` and
     `-mac-universal.dmg`, with section 12's words for the unknown-developer warnings.
-17. **The prod owner's account**: `cd backend && npm run admin -- --env prod owner <owner email> --invite --yes`.
-    Cognito emails a temporary password; the first sign-in sets your own.
-18. **Check it end to end in test mode** (section 9, "Checking it"), with a test account: a
+14. **The prod owner's account**: `cd backend && npm run admin -- --env prod owner <owner email> --invite --yes`.
+    It prints a temporary password once (nothing is emailed); the first sign-in sets your own.
+15. **Check it end to end in test mode** (section 9, "Checking it"), with a test account: a
     checkout with 4242 4242 4242 4242 turns `GET /me` `ACTIVE`. Delete the account after
     (`aws cognito-idp admin-delete-user`, and its Stripe test customer).
-19. **Go live with Stripe**: in prod's Stripe account, activate payments (business details, bank
+16. **Go live with Stripe**: in prod's Stripe account, activate payments (business details, bank
     account), then put its live secret key in prod's secret and make live mode's products, prices,
     portal and webhook, whose signing secret the script puts in the stack's `PaymentWebhookSecret`:
 
@@ -1190,6 +1096,30 @@ and `POST /terms` without a token 401. Its downloads are `https://dzbvmexl5638v.
   said to sign in to load the sites, signed in, asked for its emailed code, and with it listed 12
   prequalifications, 999 sign-ups (812 simple) and 6 quotes, "Connected · staging 0.1.0", holding
   the session; quit, its lease was gone. The Windows checklist (windows.md) waits for a PC.
+
+**dev, no emails but a forgotten password's**, on 2026-10-15 (UTC), from the branch rebased onto
+master: the user pool updated in place (its pre sign-up trigger added, the invite's message
+template gone), the `preSignUp` function added, the device, session and tester functions' SES
+grants, sender and fingerprint-secret reads removed; nothing replaced or removed. End to end
+against it, with six test accounts on mail.tm addresses (none verified in SES) deleted after with
+every item and record they made and their mailboxes:
+
+- The app's own services (`Backend`, one userData folder a computer): sign-up refused, in the app's
+  words, for `example.com` (its null MX), a domain that doesn't exist, and `sam..x@gmail.com`
+  (Cognito's own check); a good address signed up and was signed in at once, its terms accepted,
+  on its Pro trial, with no email. Its first computer and a second were added at once, a third
+  refused for the plan's 2; the second took the session over with no code, the first was told and
+  took it back. A forgotten password's code came from `no-reply@verificationemail.com`, the only
+  email any account got, and changed the password. An owner (`owner <email>`) invited a tester: the
+  answer showed the temporary password once, nothing reached the tester's mailbox, and the tester's
+  first sign-in with it asked for their own, then was `TESTER` with its computer added. The
+  trigger's log said only why it refused (`reason`), never an address.
+- The app itself, on the Mac in its own home folders with a mock keychain: **Create account** with
+  `sam@example.com` said "That email's domain doesn't take email"; with a mail.tm address it signed
+  in at once. As the owner, the Admin view's invite showed the new tester's temporary password with
+  **Copy** (the clipboard then held it) and **Done**, which closed it; inviting again one never
+  signed in said their first password stands. The admin script's `temporary-password` gave that
+  tester a new one, its first sign-in took it, and asked again once signed in, it refused.
 
 Each alarm topic's email subscription, dev's and staging's, still waits on its confirmation
 (step 2).

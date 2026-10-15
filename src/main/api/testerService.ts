@@ -4,13 +4,16 @@ import { backendNeeded } from "./backendNeeded";
 import type { InviteTester, Tester, TesterCancelled, TesterGranted, TesterList } from "./contract";
 
 /** Nothing known: not asked yet, or not the owner's account. */
-export const UNKNOWN_TESTERS: TestersView = { state: "unknown", testers: [], problem: null, notice: null };
+export const UNKNOWN_TESTERS: TestersView = { state: "unknown", testers: [], problem: null, notice: null, issued: null };
 
 /**
  * The owner's testers (docs/api-contract.md, the /admin/testers routes), for the owner's Testers
- * card: listed, invited by email (Cognito emails a temporary password), cancelled. A display of the
- * backend's answers: the backend refuses every one of these for any account but the owner's, so
- * nothing here decides who may.
+ * card: listed, invited by email (a new account's temporary password shown to the owner once, to
+ * hand on: no email is sent), cancelled. A display of the backend's answers: the backend refuses
+ * every one of these for any account but the owner's, so nothing here decides who may.
+ *
+ * The temporary password is kept in this view alone, in memory, until the owner closes it or does
+ * anything else: never written to disk or logged.
  */
 export class TesterService {
   private view: TestersView = UNKNOWN_TESTERS;
@@ -32,7 +35,7 @@ export class TesterService {
     try {
       return this.set({ ...UNKNOWN_TESTERS, state: "ready", testers: rowsOf((await this.list()).testers) });
     } catch (err) {
-      return this.set({ ...this.view, state: this.view.state === "ready" ? "ready" : "offline", problem: problemOf(err), notice: null });
+      return this.set({ ...this.view, state: this.view.state === "ready" ? "ready" : "offline", problem: problemOf(err), notice: null, issued: null });
     }
   }
 
@@ -48,8 +51,22 @@ export class TesterService {
       throw new Error(problemOf(err));
     }
     const who = answer.tester.email ?? address;
-    const notice = answer.invited ? `Invited ${who}. They'll get an email with a temporary password.` : `${who} already has an account: it's now a tester's, with no new email.`;
-    return this.refreshed(answer.tester, [notice, approvalWords(answer.addressApproval)].filter(Boolean).join(" "));
+    const password = answer.invited && typeof answer.temporaryPassword === "string" ? answer.temporaryPassword : null;
+    if (password) return this.refreshed(answer.tester, `Invited ${who}. Give them the temporary password below: OneProfile doesn't email it.`, { email: who, password });
+    const notice = answer.tester.signedIn
+      ? `${who} already has an account: it's now a tester's, with its own password.`
+      : `${who} was invited before and hasn't signed in yet: they use the temporary password shown then. For a new one, run npm run admin -- temporary-password ${who}.`;
+    return this.refreshed(answer.tester, notice);
+  }
+
+  /** The temporary password shown now, for the clipboard (main.ts): null when none is. */
+  issuedPassword(): string | null {
+    return this.view.issued?.password ?? null;
+  }
+
+  /** Closes the temporary password shown: it is forgotten. */
+  dismissPassword(): TestersView {
+    return this.set({ ...this.view, issued: null, notice: null });
   }
 
   /** Cancels a tester's access, which ends at their next request. A refusal throws, in words. */
@@ -87,11 +104,11 @@ export class TesterService {
    * The list asked again after a change, with `changed` as the answer gave it: the list comes from
    * an index that can lag the write by a moment, so the answer's row stands over the listed one.
    */
-  private async refreshed(changed: Tester, notice: string): Promise<TestersView> {
+  private async refreshed(changed: Tester, notice: string, issued: TestersView["issued"] = null): Promise<TestersView> {
     const listed = await this.current();
     const row = rowsOf([changed]);
     const testers = [...row, ...listed.testers.filter((tester) => tester.userId !== changed.userId)].sort((a, b) => b.grantedAt.localeCompare(a.grantedAt));
-    return this.set({ ...listed, state: "ready", testers, problem: null, notice });
+    return this.set({ ...listed, state: "ready", testers, problem: null, notice, issued });
   }
 
   private set(view: TestersView): TestersView {
@@ -120,23 +137,13 @@ function rowsOf(testers: Tester[] | undefined): TesterRow[] {
   );
 }
 
-/**
- * What the owner should know of a test environment's email (SES's sandbox), which emails a code
- * only to an address verified in it: what the invite did for the tester's; nothing where it isn't needed.
- */
-function approvalWords(approval: TesterGranted["addressApproval"]): string {
-  if (approval === "sent") return "This test version can only email approved addresses, so Amazon Web Services also emailed them a link to approve theirs: they need to open it before OneProfile can email them the code that adds their computer.";
-  if (approval === "failed") return "Their address couldn't be sent for approval, which this test version needs before it can email them a code: invite them again to try once more.";
-  return "";
-}
-
 /** A refusal, in words. */
 function problemOf(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.kind === "network" || err.kind === "timeout") return "Can't reach OneProfile's server. Check your internet connection and try again.";
     if (err.code === "owner_required") return "Only the owner's account can manage testers.";
     if (err.code === "tester_not_found") return "That tester isn't on the list any more.";
-    if (err.code === "device_pending" || err.code === "device_unregistered") return "Add this computer to your account first, with the code we email you.";
+    if (err.code === "device_unregistered") return "This computer isn't added to your account yet. Open the Account card to add it, then try again.";
     if (err.code === "tester_is_owner") return "That's your own account.";
     if (err.code === "tester_email_invalid") return "That email address can't be used for an account.";
     if (err.code === "tester_end_past") return "Pick an end date after today, or leave it empty for no end.";

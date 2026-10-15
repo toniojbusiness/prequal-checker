@@ -74,13 +74,10 @@ before(async () => {
     AWS_ENDPOINT_URL_DYNAMODB: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     AWS_ENDPOINT_URL_SECRETS_MANAGER: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     AWS_ENDPOINT_URL_COGNITO_IDENTITY_PROVIDER: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    AWS_ENDPOINT_URL_SESV2: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     AWS_ENDPOINT_URL_S3: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     CATALOG_BUCKET: "prequal-checker-test-catalog",
     FINGERPRINT_SECRET_ARN: "arn:aws:secretsmanager:us-east-1:000000000000:secret:fp",
     USER_POOL_ID: "us-east-1_Example1",
-    CODE_EMAIL_FROM: "no-reply@example.com",
-    CODE_EMAIL_FROM_NAME: "OneProfile",
     PAYMENT_WEBHOOK_SECRET_ARN: WEBHOOK_SECRET_ARN,
     STRIPE_SECRET_KEY_NAME: "prequal-checker/test/stripe-secret-key",
     DOWNLOADS_URL: "https://d1example.cloudfront.net",
@@ -135,23 +132,15 @@ test("the bundled POST /terms writes its transaction through the SDK it carries"
 const fromDevice = (routeKey: string, request: { body?: string } = {}) =>
   signedIn(routeKey, { sub: "user-123", token_use: "access", username: "user-123", device_key: DEVICE_KEY }, { ...request, headers: { "x-installation-id": INSTALLATION } });
 
-test("the bundled POST /devices/register asks the user pool for the email, writes the device's transaction and emails its code through SES, from the address it is given", async () => {
+test("the bundled POST /devices/register writes the device's transaction through the SDK it carries, and emails nothing", async () => {
   accepted = "2026-10";
   more = [{ PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "pro" } }];
   sent.length = 0;
   try {
     const response = await (await bundled("devicesRegister"))(fromDevice("POST /devices/register", { body: JSON.stringify({ platform: "darwin", appVersion: "1.4.0", label: "Mac" }) }));
-    assert.equal(response.statusCode, 202, response.body);
-    assert.deepEqual(
-      sent.map((call) => call.target),
-      ["DynamoDB_20120810.Query", "DynamoDB_20120810.GetItem", "DynamoDB_20120810.PutItem", "AWSCognitoIdentityProviderService.AdminGetUser", "secretsmanager.GetSecretValue", "DynamoDB_20120810.TransactWriteItems", "SESv2.SendEmail"],
-    );
-    assert.deepEqual(sent[3]?.body, { UserPoolId: "us-east-1_Example1", Username: "user-123" });
-    const email = sent[6]?.body as { FromEmailAddress: string; Destination: { ToAddresses: string[] }; Content: { Simple: { Subject: { Data: string } } } };
-    assert.equal(email.FromEmailAddress, '"OneProfile" <no-reply@example.com>');
-    assert.deepEqual(email.Destination.ToAddresses, ["sam@example.com"]);
-    const code = /code: (\d{6})$/.exec(email.Content.Simple.Subject.Data)?.[1];
-    assert.ok(code && !JSON.stringify(sent[5]?.body).includes(code), "the code is emailed, never written");
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(JSON.parse(response.body ?? "").device.status, "ACTIVE");
+    assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.Query", "DynamoDB_20120810.GetItem", "DynamoDB_20120810.PutItem", "DynamoDB_20120810.TransactWriteItems"]);
   } finally {
     accepted = "2025-01";
     more = [];
@@ -252,7 +241,7 @@ test("the bundled billing routes run the account's checks before asking Stripe a
   assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.Query", "DynamoDB_20120810.Query"]);
 });
 
-test("the bundled POST /sessions/lease takes the session with one conditional put, and emails a takeover's code through SES; DELETE gives it up", async () => {
+test("the bundled POST /sessions/lease takes the session with one conditional put, and takes it over with another; DELETE gives it up", async () => {
   accepted = "2026-10";
   const device = { PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${INSTALLATION}` }, status: { S: "ACTIVE" }, platform: { S: "darwin" }, cognitoDeviceKey: { S: DEVICE_KEY } };
   more = [{ PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "pro" } }, device];
@@ -262,18 +251,13 @@ test("the bundled POST /sessions/lease takes the session with one conditional pu
     assert.equal(taken.statusCode, 200, taken.body);
     assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.Query", "DynamoDB_20120810.PutItem"]);
     assert.match(String(sent[1]?.body.ConditionExpression), /installationId = :installation OR leaseUntil <= :now/);
-    // Held by another computer: a takeover's code.
+    // Held by another computer: taken over with one conditional put on the holding read.
     more = [...more, { PK: { S: "USER#user-123" }, SK: { S: "LEASE" }, installationId: { S: "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c" }, sessionId: { S: "5f0c2a8e-1b3d-4c5e-8f7a-9b0c1d2e3f4a" }, acquiredAt: { S: "2026-10-14T00:00:00Z" }, renewedAt: { S: "2026-10-14T00:00:00Z" }, leaseUntil: { S: "2100-01-01T00:00:00Z" } }];
     sent.length = 0;
-    const asked = await (await bundled("sessionsLease"))(fromDevice("POST /sessions/lease", { body: JSON.stringify({ takeOver: true }) }));
-    assert.equal(asked.statusCode, 202, asked.body);
-    assert.deepEqual(
-      sent.map((call) => call.target),
-      ["DynamoDB_20120810.Query", "AWSCognitoIdentityProviderService.AdminGetUser", "secretsmanager.GetSecretValue", "DynamoDB_20120810.TransactWriteItems", "SESv2.SendEmail"],
-    );
-    const email = sent[4]?.body as { FromEmailAddress: string; Content: { Simple: { Subject: { Data: string }; Body: { Text: { Data: string } } } } };
-    assert.equal(email.FromEmailAddress, '"OneProfile" <no-reply@example.com>');
-    assert.match(email.Content.Simple.Body.Text.Data, /\(macOS\) is \d{6}\./);
+    const moved = await (await bundled("sessionsLease"))(fromDevice("POST /sessions/lease", { body: JSON.stringify({ takeOver: true }) }));
+    assert.equal(moved.statusCode, 200, moved.body);
+    assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.Query", "DynamoDB_20120810.PutItem"]);
+    assert.match(String(sent[1]?.body.ConditionExpression), /sessionId = :from/);
     // Given up by this installation, which holds the session again.
     more = [more[0]!, device, { ...(more[2] as Record<string, unknown>), installationId: { S: INSTALLATION } }];
     sent.length = 0;
@@ -284,6 +268,14 @@ test("the bundled POST /sessions/lease takes the session with one conditional pu
     accepted = "2025-01";
     more = [];
   }
+});
+
+test("the bundled pre sign-up trigger refuses an address of the wrong shape with its code, and leaves an administrator's account as it is", async () => {
+  const trigger = (await import(pathToFileURL(path.join(BACKEND, "dist", "preSignUp", "index.mjs")).href)) as { handler: (event: unknown) => Promise<{ response: Record<string, unknown> }> };
+  const event = (triggerSource: string, email: string) => ({ triggerSource, request: { userAttributes: { email } }, response: { autoConfirmUser: false, autoVerifyEmail: false, autoVerifyPhone: false } });
+  await assert.rejects(trigger.handler(event("PreSignUp_SignUp", "sam@@example")), /^Error: \[email_syntax\]/);
+  const admin = await trigger.handler(event("PreSignUp_AdminCreateUser", "tess@example.com"));
+  assert.deepEqual(admin.response, { autoConfirmUser: false, autoVerifyEmail: false, autoVerifyPhone: false });
 });
 
 test("the bundled GET /health answers, and each bundle logs its requests", async () => {

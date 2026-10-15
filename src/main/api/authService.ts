@@ -14,8 +14,8 @@ import { documentUrl, TERMS } from "./terms";
  * Signing in to the OneProfile account, with Cognito's user pool (docs/aws-architecture.md,
  * "Signing in"), in the main process alone:
  *
- * - The password is used once, for the SRP proof of the sign-in it was typed for (srp.ts), and is
- *   never kept, sent or logged. So are codes.
+ * - The password is used once, for the sign-up or the SRP proof of the sign-in it was typed for
+ *   (srp.ts), and is never kept or logged. So is a password reset's code.
  * - The refresh token and this computer's device secret (Cognito remembers every device, and binds
  *   its refresh token to it) are the only secrets kept: encrypted with the OS key, as the profiles'
  *   files are, in userData/auth.json, under the user pool they belong to.
@@ -30,7 +30,7 @@ import { documentUrl, TERMS } from "./terms";
 const REFRESH_MARGIN_MS = 5 * 60_000;
 
 /** What the card says once this computer was removed from the account (docs/api-contract.md, DELETE /devices/{installationId}). */
-export const REMOVED_NOTICE = "This computer was removed from your OneProfile account, so it's signed out here. Sign in again to use it: we'll email you a code to add it back.";
+export const REMOVED_NOTICE = "This computer was removed from your OneProfile account, so it's signed out here. Sign in again to add it back, if your plan has room for it.";
 
 /** This computer, as Cognito remembers it for an account. */
 interface StoredDevice {
@@ -57,13 +57,13 @@ interface Sealed {
 
 const EMPTY: Sealed = { session: null, devices: {} };
 
-/** A step waiting on an emailed code. */
+/** A step waiting on an emailed code: a password reset's. */
 type CodeStep = { email: string; sentTo: string | null };
 /** A sign-in's challenge waiting on the user: its Cognito session never leaves the main process. */
 type ChallengeStep = { email: string; username: string; session: string; device: StoredDevice | undefined };
 
 /** A flow's step, kept in memory. */
-type Flow = ({ kind: "confirm-sign-up" } & CodeStep) | ({ kind: "reset-password" } & CodeStep) | ({ kind: "new-password" } & ChallengeStep) | ({ kind: "mfa" } & ChallengeStep);
+type Flow = ({ kind: "reset-password" } & CodeStep) | ({ kind: "new-password" } & ChallengeStep) | ({ kind: "mfa" } & ChallengeStep);
 
 export interface AuthServiceOptions {
   /** The backend this build signs in to: unconfigured, no one can. */
@@ -161,7 +161,11 @@ export class AuthService {
     this.listeners.add(listener);
   }
 
-  /** Makes an account for `email`. `agreed` is the required terms checkbox, accepted with the backend at the first sign-in. */
+  /**
+   * Makes an account for `email`, and signs in to it with the same password: the backend checks the
+   * email's shape and that its domain takes email, and confirms the account at once, so there is no
+   * code to wait for. `agreed` is the required terms checkbox, accepted with the backend at the first sign-in.
+   */
   async signUp(email: string, password: string, agreed: boolean): Promise<AuthView> {
     const cognito = this.cognitoOrFail();
     const address = emailOf(email);
@@ -171,33 +175,20 @@ export class AuthService {
     this.begin(address);
     try {
       const answer = await cognito.signUp(address, password);
-      this.agreed = { email: address, version: TERMS.version };
-      this.flow = { kind: "confirm-sign-up", email: address, sentTo: answer.CodeDeliveryDetails?.Destination ?? null };
-      return this.view();
+      if (!answer.UserConfirmed) throw new AuthProblem("Your account was made, but couldn't be confirmed. Contact support.");
     } catch (err) {
       throw problem(err, "sign-up");
     }
+    this.agreed = { email: address, version: TERMS.version };
+    return this.signIn(address, password);
   }
 
-  async confirmSignUp(code: string): Promise<AuthView> {
-    const flow = this.flowOf("confirm-sign-up");
-    try {
-      await this.cognitoOrFail().confirmSignUp(flow.email, codeOf(code));
-    } catch (err) {
-      // Confirmed already (in another window, or by an administrator): there's nothing left to do but sign in.
-      if (!(err instanceof CognitoError && err.code === "NotAuthorizedException" && /CONFIRMED/.test(err.detail))) throw problem(err, "code");
-    }
-    this.flow = null;
-    this.notice = "Your email is confirmed. Sign in to finish.";
-    return this.view();
-  }
-
+  /** Emails the password reset's code again. */
   async resendCode(): Promise<AuthView> {
     const flow = this.flow;
-    if (flow?.kind !== "confirm-sign-up" && flow?.kind !== "reset-password") throw new AuthProblem("There's no code to send again: start over.");
+    if (flow?.kind !== "reset-password") throw new AuthProblem("There's no code to send again: start over.");
     try {
-      const cognito = this.cognitoOrFail();
-      const answer = flow.kind === "confirm-sign-up" ? await cognito.resendConfirmationCode(flow.email) : await cognito.forgotPassword(flow.email);
+      const answer = await this.cognitoOrFail().forgotPassword(flow.email);
       this.flow = { ...flow, sentTo: answer.CodeDeliveryDetails?.Destination ?? flow.sentTo };
       this.notice = "A new code is on its way.";
       return this.view();
@@ -229,11 +220,6 @@ export class AuthService {
       if (device?.username !== answer.username) device = undefined;
       return await this.continueSignIn(address, answer.username, answer.answer, device);
     } catch (err) {
-      if (err instanceof CognitoError && err.code === "UserNotConfirmedException") {
-        this.flow = { kind: "confirm-sign-up", email: address, sentTo: null };
-        this.notice = "Confirm your email first: enter the code we emailed you, or send a new one.";
-        return this.view();
-      }
       if (err instanceof CognitoError && err.code === "PasswordResetRequiredException") return this.startReset(address, "Your password has to be changed. We emailed you a code to choose a new one.");
       throw problem(err, "sign-in");
     }
@@ -581,7 +567,7 @@ export class AuthService {
 
 function stepOf(flow: Flow | null): AuthStep | null {
   if (!flow) return null;
-  if (flow.kind === "confirm-sign-up" || flow.kind === "reset-password") return { kind: flow.kind, email: flow.email, sentTo: flow.sentTo };
+  if (flow.kind === "reset-password") return { kind: flow.kind, email: flow.email, sentTo: flow.sentTo };
   return { kind: flow.kind, email: flow.email };
 }
 
@@ -625,6 +611,16 @@ function jwtClaims(token: string): Record<string, unknown> {
 
 type During = "sign-up" | "sign-in" | "code" | "new-password" | "reset";
 
+/** Why the backend refused a new account's email, in words, by the code in brackets its message starts with. */
+function signUpRefusal(detail: string): string {
+  const code = /\[(email_[a-z_]+)\]/.exec(detail)?.[1];
+  if (code === "email_syntax") return "Enter a valid email address.";
+  if (code === "email_no_domain") return "That email's domain doesn't exist. Check the address for a typo.";
+  if (code === "email_no_mail") return "That email's domain doesn't take email. Use an address you get email at.";
+  if (code === "email_unchecked") return "That email couldn't be checked just now. Try again in a minute.";
+  return "That email can't be used for an account. Check it and try again.";
+}
+
 /** `err` in words for the user, for the step it happened at: never Cognito's internals, a password or a code. */
 export function problem(err: unknown, during: During): Error {
   if (err instanceof AuthProblem) return err;
@@ -637,6 +633,10 @@ export function problem(err: unknown, during: During): Error {
   if (code === "ExpiredCodeException") return new AuthProblem("That code has expired. Send a new one.");
   if (code === "InvalidPasswordException") return new AuthProblem(/previously|history/i.test(detail) ? "Choose a password you haven't used before." : "Choose a password of at least 12 characters, with upper and lower case letters, a number and a symbol.");
   if (code === "UsernameExistsException") return new AuthProblem("There's already an account with this email. Sign in, or reset its password.");
+  // The pre sign-up trigger's refusal of the email (backend/src/lib/emailCheck.ts), by the code it names.
+  if (code === "UserLambdaValidationException") return new AuthProblem(signUpRefusal(detail));
+  // An account made before sign-ups were confirmed at once, whose emailed code was never entered.
+  if (code === "UserNotConfirmedException") return new AuthProblem("This account's sign-up was never finished. Contact support to finish it.");
   if (code === "CodeDeliveryFailureException") return new AuthProblem("The code couldn't be emailed. Try again in a few minutes.");
   if (code === "NotAuthorizedException" && /session is expired|invalid session/i.test(detail)) return new AuthProblem("That took too long. Start again.");
   if (code === "NotAuthorizedException" && /disabled/i.test(detail)) return new AuthProblem("This account is turned off. Contact support.");

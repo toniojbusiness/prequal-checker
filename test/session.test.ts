@@ -1,7 +1,7 @@
 // The account's one session at a time, as the app holds it (src/main/api/sessionService.ts), against
 // a local HTTP server standing in for POST and DELETE /sessions/lease: taken once this computer is
 // one of the account's, renewed on the backend's schedule, kept through a moment offline, another
-// computer's said with which it is, the emailed code that moves it here, the computer that lost it
+// computer's said with which it is, the takeover that moves it here, the computer that lost it
 // told at its next request on any route, a route that needs it having it taken, and given up.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -134,49 +134,28 @@ test("another computer has it: which one, and the in-use screen, until Cancel; a
   assert.deepEqual(await session.take(), { ...NO_SESSION, state: "held", notice: BACK_HERE });
 });
 
-test("a takeover asked for before anything was known says another computer has the session, which the answer names", async () => {
+test("Use it here instead moves the session here at once; refused, it says why in words", async () => {
   const { session } = service();
-  routes["POST /sessions/lease"] = () => ({ status: 202, body: { takeOver: { codeSentTo: "s•••@example.com", codeExpiresAt: "2026-10-14T12:10:00Z" }, heldBy: HELD_BY } });
-  const view = await session.takeOver();
-  assert.deepEqual([view.state, view.heldBy?.label, view.code?.sentTo], ["elsewhere", "SAMS-WORK-PC", "s•••@example.com"]);
-});
-
-test("Use it here instead: the code is emailed, then entered, and the session is here at once; refusals are in words", async () => {
-  const { session } = service();
+  let refuse = true;
   routes["POST /sessions/lease"] = (body) => {
     if (!body.takeOver) return { status: 409, body: { error: "session_in_use", heldBy: HELD_BY } };
-    if (body.code === "111111") return { status: 400, body: { error: "code_invalid", attemptsLeft: 4 } };
-    if (body.code === "222222") return { status: 410, body: { error: "code_expired" } };
-    if (body.code) return leased("9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d");
-    if (body.resend) return { status: 429, body: { error: "code_rate_limited", retryAt: "2026-10-14T12:01:00Z" } };
-    return { status: 202, body: { takeOver: { codeSentTo: "s•••@example.com", codeExpiresAt: "2026-10-14T12:10:00Z" }, heldBy: HELD_BY } };
+    if (refuse) return { status: 403, body: { error: "account_expired", reason: "trial_ended" } };
+    return leased("9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d");
   };
-  await session.take();
-  const asked = await session.takeOver();
-  assert.deepEqual(asked, { ...NO_SESSION, state: "elsewhere", heldBy: VIEW_HELD_BY, code: { sentTo: "s•••@example.com", expiresAt: "2026-10-14T12:10:00Z" }, screen: true });
-  assert.equal(seen.at(-1)?.body, JSON.stringify({ takeOver: true }));
-  await assert.rejects(session.resendCode(), /^Error: Wait until .+ to ask for another code\.$/);
-  await assert.rejects(session.confirm("12"), /Enter the 6-digit code from the email\./);
-  await assert.rejects(session.confirm("111111"), /That code isn't right\. 4 tries left\./);
-  await assert.rejects(session.confirm("222222"), /That code has expired\. Send a new one\./);
-  const moved = await session.confirm("333 333");
+  assert.deepEqual(await session.take(), { ...NO_SESSION, state: "elsewhere", heldBy: VIEW_HELD_BY, screen: true });
+  await assert.rejects(session.takeOver(), /^Error: That didn't work\. Try again in a moment\.$/);
+  assert.equal(session.current().state, "elsewhere");
+  refuse = false;
+  const moved = await session.takeOver();
   assert.deepEqual(moved, { ...NO_SESSION, state: "held", notice: BACK_HERE });
-  assert.equal(seen.at(-1)?.body, JSON.stringify({ takeOver: true, code: "333333" }));
+  assert.equal(seen.at(-1)?.body, JSON.stringify({ takeOver: true }));
   assert.ok(session.holds());
 });
 
-test("a takeover code that couldn't be emailed is refused with why, in words, and asking again isn't held back", async () => {
+test("a takeover asked for before anything was known just takes the session", async () => {
   const { session } = service();
-  let sendable = false;
-  routes["POST /sessions/lease"] = (body) => {
-    if (!body.takeOver) return { status: 409, body: { error: "session_in_use", heldBy: HELD_BY } };
-    if (!sendable) return { status: 503, body: { error: "code_not_sent", reason: "address_unverified" } };
-    return { status: 202, body: { takeOver: { codeSentTo: "s•••@example.com", codeExpiresAt: "2026-10-14T12:10:00Z" }, heldBy: HELD_BY } };
-  };
-  await session.take();
-  await assert.rejects(session.takeOver(), /^Error: We couldn't email your code: this test version of OneProfile can only email addresses approved for it/);
-  sendable = true;
-  assert.deepEqual((await session.takeOver()).code, { sentTo: "s•••@example.com", expiresAt: "2026-10-14T12:10:00Z" });
+  routes["POST /sessions/lease"] = () => leased();
+  assert.deepEqual(await session.takeOver(), { ...NO_SESSION, state: "held", notice: BACK_HERE });
 });
 
 test("the computer the session was taken from is told at its next renewal, or its next request on any route, which says by which", async () => {
@@ -195,7 +174,7 @@ test("the computer the session was taken from is told at its next renewal, or it
   await other.session.take();
   other.session.observe({ path: "/profiles/claim", status: 409, code: "session_taken_over", details: { takenBy: { label: "Den iMac", platform: "darwin", at: "2026-10-14T12:02:00Z" } } });
   assert.deepEqual([other.session.current().state, other.session.current().heldBy?.label], ["taken-over", "Den iMac"]);
-  other.session.observe({ path: "/profiles/claim", status: 403, code: "device_pending" });
+  other.session.observe({ path: "/profiles/claim", status: 403, code: "device_unregistered" });
   assert.equal(other.session.current().state, "taken-over");
 });
 
@@ -256,7 +235,7 @@ test("the session is given up as the app quits or signs out, within a few second
 
 test("not one of the account's computers yet, or the account can't be used: nothing is held, and nothing renewed", async () => {
   const { session, pending } = service();
-  routes["POST /sessions/lease"] = () => ({ status: 403, body: { error: "device_pending" } });
+  routes["POST /sessions/lease"] = () => ({ status: 403, body: { error: "device_unregistered" } });
   assert.deepEqual(await session.take(), NO_SESSION);
   routes["POST /sessions/lease"] = () => ({ status: 403, body: { error: "account_expired", reason: "trial_ended" } });
   assert.deepEqual(await session.take(), NO_SESSION);

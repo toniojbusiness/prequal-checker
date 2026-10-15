@@ -42,12 +42,12 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
     (`src/main/api/machineKey.ts`). GET /me uses it to give a computer one trial; the backend
     keeps only its own HMAC of it (aws-architecture.md, "Phase 4, as built"). A header of any
     other shape is ignored, as if not sent.
-  - *active device*: the installation is a registered, verified (`ACTIVE`) device of the account,
-    and the request's sign-in is the one its code was entered on: the access token's `device_key`,
-    the Cognito device the app signed in as (every device is remembered, so every sign-in has one).
-    The same installation id from another sign-in (another computer it was copied to, or this one
-    signed in anew as a new Cognito device) is `device_pending` until it enters a code of its own,
-    which then replaces the first. So one of the plan's devices is one computer. Every route but
+  - *active device*: the installation is a registered (`ACTIVE`) device of the account, and the
+    request's sign-in is the one that registered it: the access token's `device_key`, the Cognito
+    device the app signed in as (every device is remembered, so every sign-in has one). The same
+    installation id from another sign-in (another computer it was copied to, or this one signed in
+    anew as a new Cognito device) is `device_unregistered` until that sign-in registers it, which
+    then replaces the first. So one of the plan's devices is one computer. Every route but
     `/health`, `/me`, `/terms`, the device routes themselves and the webhook needs one (`checkedAccount`).
   - *session*: the installation holds the account's session lease (`POST /sessions/lease`). Every
     route that needs an active device needs it too, but the lease's own: refused `403
@@ -66,12 +66,11 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
   terms_required` until the current terms are accepted, `403 account_disabled`,
   `403 account_expired` with the `reason` (`GET /me`'s `account.access.reason`: a trial, paid
   period or tester grant over, unpaid past the grace, no trial to be had), `403 review_required` (unusual use: the
-  device must be verified again by an emailed code). Built (`accountRefusal`) but for
+  device is to be checked again, how to be decided with the checks). Built (`accountRefusal`) but for
   `review_required`, which comes with Phase 6's unusual-use checks; they are the same decision as
   `GET /me`'s `account.access`, made at the server's time. Before them all comes the device's: a
   sign-in whose device was removed is refused `403 device_removed` on every route, the device
-  routes too. Then, on the routes that need an active device, `403 device_unregistered` or
-  `403 device_pending`; and last, on the routes that need the session, `403 session_required` or
+  routes too. Then, on the routes that need an active device, `403 device_unregistered`; and last, on the routes that need the session, `403 session_required` or
   `409 session_taken_over`.
 - **Errors** answer `{ "error": "<code>", "message": "<words, optional>" }` with the codes below;
   some add fields, as listed. API Gateway's own answers keep its shape: `401
@@ -79,7 +78,12 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
   (the stage's throttle).
 - **Changes only add.** A field, once answered, keeps its name and meaning; new fields can appear
   in any answer, and the app ignores those it doesn't know. A change that can't be made that way is
-  a new route.
+  a new route. The one exception, before launch (2026-10-14): the emailed codes were dropped (the
+  captain's decision), and with them `POST /devices/register`'s and `POST /sessions/lease`'s `code`
+  and `resend`, their 202 answers, `codeSentTo`, `codeExpiresAt`, `POST /admin/testers`'s
+  `addressApproval`, and the errors `device_pending`, `code_invalid`, `code_expired`,
+  `code_attempts_exceeded`, `code_rate_limited`, `code_not_sent` and `email_unverified`. An app
+  from before still works: its registration and takeover are answered 200 at once.
 
 ## Error codes
 
@@ -87,7 +91,6 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | --- | --- | --- |
 | 400 | `bad_request` | A body or parameter isn't what the route takes |
 | 400 | `terms_version_unknown` | `POST /terms` names a version that isn't the current one; `current` |
-| 400 | `code_invalid` | A device's or a takeover's code that doesn't match; `attemptsLeft` (0: the next try is refused) |
 | 400 | `signature_invalid` | `POST /webhooks/stripe` without Stripe's valid signature |
 | 400 | `tester_end_past` | `POST /admin/testers` with an `endsAt` that isn't ahead |
 | 400 | `tester_email_invalid` | `POST /admin/testers` with an email the user pool won't take |
@@ -95,10 +98,8 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 401 | `access_token_required` | An ID token, or a token without a subject, in place of an access token |
 | 403 | `terms_required` | The current terms aren't accepted; `current` |
 | 403 | `account_disabled`, `account_expired`, `review_required` | The account's state, above; `account_expired` adds `reason` |
-| 403 | `device_unregistered` | The installation isn't one of the account's devices (or sent no `X-Installation-Id`) |
-| 403 | `device_pending` | Registered, but its emailed code isn't entered yet; or an active device asked from another sign-in, which must enter a code of its own |
+| 403 | `device_unregistered` | This sign-in hasn't registered the installation as one of the account's devices (or sent no `X-Installation-Id`): register it |
 | 403 | `device_removed` | The device was removed from the account: this sign-in is over, and the app signs out |
-| 403 | `email_unverified` | The account's email isn't verified, so no code can be sent to it |
 | 403 | `session_required` | The route needs the session, and this installation doesn't hold it: take it (`POST /sessions/lease`) and ask again |
 | 403 | `owner_required` | An owner route (`/admin/…`), from any account but the owner's |
 | 403 | `billing_exempt` | `POST /billing/checkout` for an account that is never billed: the owner's, or a tester's while its grant runs (`neverBilled`, `backend/src/lib/accountState.ts`) |
@@ -107,15 +108,11 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `device_limit_reached` | The plan's devices are all in use; `maxDevices` |
 | 409 | `swap_limit_reached` | No device removals left this month; `nextSwapAt` |
 | 409 | `session_in_use` | Another installation holds the session; `heldBy` (its `label`, `platform`, `since`, `lastSeenAt`) |
-| 409 | `session_taken_over` | Another installation took the session over from this one, with a code emailed to the account; `takenBy` (its `label`, `platform`, and `at`, when) |
+| 409 | `session_taken_over` | Another installation took the session over from this one; `takenBy` (its `label`, `platform`, and `at`, when) |
 | 409 | `profile_limit_reached` | The plan's people are all claimed; `max` |
 | 409 | `no_billing_account` | `POST /billing/portal` for an account that never subscribed: it has no Stripe customer |
-| 410 | `code_expired` | The code is over 10 minutes old, or there is none: ask again for a new one |
 | 410 | `session_lost` | The lease renewed had run out and another installation took the session; `heldBy` |
-| 429 | `code_attempts_exceeded` | 5 wrong codes: ask again for a new one |
-| 429 | `code_rate_limited` | Another code was asked for too soon: one a minute an installation, 10 a day an account, device and takeover codes together; `retryAt` |
 | 500 | `internal_error` | Anything else; the details are in the function's log, never in the answer |
-| 503 | `code_not_sent` | The device's or takeover's code couldn't be emailed, and is taken back: counted against no limit, so it may be asked for again at once; `reason` |
 | 503 | `catalog_unavailable` | `GET /sites` before any site catalog is published to the environment |
 
 ## Routes
@@ -198,9 +195,9 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
   `endsAt`, `CANCELLED`), `grantedAt`, `endsAt` (null: until cancelled), `cancelledAt`. Null
   otherwise.
 - `device`, with `X-Installation-Id`: how the installation stands for this sign-in ("active device"
-  above), one of `UNREGISTERED` (not a device of the account, or one removed and signed in anew,
-  which may register again), `PENDING` (waiting on its code), `ACTIVE`, `REMOVED` (this sign-in's
-  device was removed: the app signs out); and `swapsLeft`, the plan's removals left in 30 days
+  above), one of `UNREGISTERED` (not registered by this sign-in: not a device of the account, one
+  removed and signed in anew, or one another sign-in holds; each may register), `ACTIVE`, `REMOVED`
+  (this sign-in's device was removed: the app signs out); and `swapsLeft`, the plan's removals left in 30 days
   (null for the owner's: no limit).
 - `profiles`, once the current terms are accepted: the people claimed (`used`), the plan's (`max`, null for the owner's),
   and the account's random `salt` for profile fingerprints (`POST /profiles/claim`), made the first
@@ -256,52 +253,36 @@ Errors: `400 terms_version_unknown` (with `current`), `400 bad_request`.
 
 ### `POST /devices/register`
 
-Token, installation, the account checks. Registers the installation as a device of the account,
-within the plan's devices (`maxDevices`: Starter 1, Pro 2; no limit for the owner's account, whose
-every new computer still waits on its emailed code). A new installation is `PENDING`, which
-takes one of them, and the account is emailed a code (Amazon SES, to its verified email in Cognito,
-never an address the app sends); the same call with `code` makes it `ACTIVE`. Registering an
-`ACTIVE` device again only updates its `platform`, `appVersion`, `label` and `lastSeenAt`.
+Token, installation, the account checks. Registers the installation as a device of the account
+for this sign-in, `ACTIVE` at once, within the plan's devices (`maxDevices`: Starter 1, Pro 2; no
+limit for the owner's account). Signing in with the account's password is the proof: no code is
+emailed. Registering an `ACTIVE` device again only updates its `platform`, `appVersion`, `label`
+and `lastSeenAt`.
 
 ```json
 { "platform": "darwin", "appVersion": "1.4.0", "label": "Sam's MacBook" }
-202 { "device": { "installationId": "…", "status": "PENDING" }, "codeSentTo": "s•••@example.com", "codeExpiresAt": "2026-10-14T12:10:00Z" }
-
-{ "platform": "darwin", "appVersion": "1.4.0", "code": "481503" }
 200 { "device": { "installationId": "…", "status": "ACTIVE", "registeredAt": "…", "verifiedAt": "…", "lastSeenAt": "…", "label": "Sam's MacBook", "platform": "darwin", "appVersion": "1.4.0" } }
 ```
 
 - `platform` is Node's `process.platform` (`[a-z0-9]{1,16}`), `appVersion` the app's (`[0-9A-Za-z.+-]{1,32}`);
   `label` is the computer's name, optional, kept to 64 characters without control characters.
-- The code is 6 digits, lasts 10 minutes and allows 5 wrong tries; only the backend's HMAC of it,
-  with a secret of its own, is kept. It is emailed from the environment's sending identity
-  (`deviceCodes`, `infra/lib/environments.ts`), plain text, naming the platform alone.
-- Without `code`, a pending device whose code is still open answers 202 again and sends none (the
-  app registers each time it starts); `"resend": true` sends another. A code is sent at most once a
-  minute an installation and 10 times a day an account (`429 code_rate_limited`, `retryAt`).
-- A code SES refuses to send is `503 code_not_sent`, with why in `reason`: `address_unverified`
-  (SES's sandbox, which mails only addresses verified in it: an environment before production
-  access, dev), `busy` (SES's sending rate or daily quota), or `unavailable` (anything else; new
-  reasons may come, and the app shows them as this one). The code is taken back (its `VERIFY#` item,
-  and the account's `recentCodes` as they were), so it counts against neither limit and the device
-  has none to wait on: asking again (`"resend": true`) sends one at once. A new device stays
-  `PENDING`, holding its place among the plan's.
-- The device is bound to the sign-in its code was entered on (the access token's `device_key`).
-  From another sign-in, an `ACTIVE` device answers 202 too and is sent a code (it takes no other of
-  the plan's devices); entering it binds the device to the new sign-in, and Cognito forgets the old
-  one's device, so only one computer uses it. A token without a `device_key` is `400 bad_request`.
+- `verifiedAt` is when the device became `ACTIVE` for the sign-in it is bound to: the same as
+  `lastSeenAt` in the answer that added it, so the app can say "This computer is added".
+- The device is bound to the sign-in that registered it (the access token's `device_key`). From
+  another sign-in, an `ACTIVE` device is taken by that sign-in (it takes no other of the plan's
+  devices), and Cognito forgets the old one's device, so only one computer uses it. So is a
+  `PENDING` one left from when a code was emailed (before 2026-10-14). A token without a
+  `device_key` is `400 bad_request`.
 - A removed installation signed in anew (another Cognito device) registers again, as a new one;
   from the sign-in that was removed, `403 device_removed`.
 - The limit is the registration's own condition (one `TransactWriteItems`, aws-architecture.md,
   access pattern 3): two installations registering at once can't both pass it.
 
-Errors: `409 device_limit_reached` (`maxDevices`), `400 code_invalid` (`attemptsLeft`), `410
-code_expired` (no open code), `429 code_attempts_exceeded`, `429 code_rate_limited` (`retryAt`),
-`503 code_not_sent`, `403 email_unverified`, `403 device_removed`, `400 bad_request`, the account checks.
+Errors: `409 device_limit_reached` (`maxDevices`), `403 device_removed`, `400 bad_request`, the account checks.
 
 ### `GET /devices`
 
-Token, the account checks. The account's devices in use or waiting on their code (removed ones
+Token, the account checks. The account's devices that hold one of the plan's (removed ones
 aren't listed), oldest first, the asking one marked `current`, and what the plan allows: its
 devices, how many are taken, its removals in 30 days, how many are left and, with none left, when
 the next frees up. For the owner's account `maxDevices`, `swapsPer30Days` and `swapsLeft` are null:
@@ -321,10 +302,10 @@ Errors: `403 device_removed`, the account checks.
 
 Token, the account checks. Removes a device. An `ACTIVE` device's removal is one of the plan's
 `swapsPer30Days` (2) in any 30 days (none for the owner's account, which answers `swapsLeft: null`);
-a `PENDING` one's, which never was in use, isn't. At once its every request is refused (`403
+a `PENDING` one's (left from before codes were dropped), which never was in use, isn't. At once its every request is refused (`403
 device_removed`, its lease's renewals too), a session it held is freed for another computer, and
 Cognito forgets its device (`AdminForgetDevice`), so its refresh token is refused: the app there is
-signed out at its next request. It may come back only by signing in again and entering a new code, within the plan's
+signed out at its next request. It may come back only by signing in again and registering, within the plan's
 devices. Removing a removed device again answers as the first time, using no removal. One
 transaction on the account's version (access pattern 4).
 
@@ -365,21 +346,14 @@ shows "In use on another computer"):
 `410 session_lost`, with `heldBy`, is a renewal (`sessionId` sent) of a lease that ran out here and
 was taken by another installation since.
 
-**Taking it over** (the captain's decision: a second computer may, after an emailed code).
-`{ "takeOver": true }` emails a code to the account's verified email in Cognito, as a new device's
-is (`POST /devices/register`): 6 digits, kept only as the backend's HMAC (for this purpose alone,
-so a device code can't stand in for it), 10 minutes, 5 wrong tries, at most once a minute an
-installation and 10 a day an account with the device codes, from the environment's sending
-identity, naming the asking platform alone. Asked again while one is open, it sends none
-(`"resend": true` sends another). With `code`, the session moves to this installation at once (one
-transaction: the lease put on condition that it is still the holding the code was asked against,
-and the code taken). When no lease is running, either just takes it, with no code.
+**Taking it over** (the captain's decision: a second computer may; since 2026-10-14 with no
+emailed code, its user asking). `{ "takeOver": true }` from an active device moves the session to
+this installation at once: the lease put on condition that it is still the holding read (or none
+is running), with `takenOverFrom` and `takenOverAt` recorded on it. When no lease is running, it
+just takes it.
 
 ```json
 { "takeOver": true }
-202 { "takeOver": { "codeSentTo": "s•••@example.com", "codeExpiresAt": "2026-10-14T12:10:00Z" }, "heldBy": { "label": "Sam's MacBook", "platform": "darwin", "since": "…", "lastSeenAt": "…" } }
-
-{ "takeOver": true, "code": "481503" }
 200 { "session": { "sessionId": "9a1b…", "leaseUntil": "2026-10-14T12:06:00Z", "renewEverySeconds": 120 } }
 ```
 
@@ -392,9 +366,7 @@ when. The app there ends its runs after the step they are on, and shows why:
 ```
 
 Errors: `409 session_in_use` (`heldBy`), `410 session_lost` (`heldBy`), `409 session_taken_over`
-(`takenBy`), `400 code_invalid` (`attemptsLeft`), `410 code_expired`, `429 code_attempts_exceeded`,
-`429 code_rate_limited` (`retryAt`), `503 code_not_sent`, `403 email_unverified`, `400
-bad_request`, `403 device_pending`, `403 device_removed`, `403 device_unregistered`, the account
+(`takenBy`), `400 bad_request`, `403 device_removed`, `403 device_unregistered`, the account
 checks.
 
 ### `DELETE /sessions/lease`
@@ -479,25 +451,22 @@ Errors: `409 profile_limit_reached` (`max`), `400 bad_request`, the session, dev
 Token, active device, the account checks, owner. Makes the account of `email` a tester: free
 Pro-level access (Pro's entitlements), never billed, until `endsAt` (an ISO 8601 time ahead, in
 UTC), or with none until cancelled. An email with no account gets one (Cognito's `AdminCreateUser`,
-its email verified), and Cognito emails it an invite with a temporary password, which the app's
-sign-in asks to change (`NEW_PASSWORD_REQUIRED`); an account invited before that never signed in is
-invited again (`invited: true`, a new temporary password); an account already in use is made a
-tester as it is, with no email (`invited: false`). The tester accepts the terms like anyone, and
-gets no trial. The grant and its record (who, what, when: an `AUDIT` item) are written together.
-Granting a tester again replaces its grant: a new end, or one cancelled given back. The email is
-trimmed and taken in lower case, as sign-in is.
+its email verified) with a temporary password the backend makes (20 random characters of the
+policy's kinds), and nothing is emailed (`MessageAction: SUPPRESS`): the answer carries it, once,
+as `temporaryPassword`, for the owner to hand on (`invited: true`). It is kept nowhere else (not
+the table, the audit or a log), and the app's sign-in asks to change it (`NEW_PASSWORD_REQUIRED`),
+within the user pool's 3 days. An account already there, in use or invited before and never
+signed in, is made a tester as it is, with no password (`invited: false`; `tester.signedIn` says
+which): no function may set a password, so a new temporary one for a tester never signed in is the
+operator's (deployment.md, section 14, `temporary-password`). The tester accepts the terms like
+anyone, and gets no trial. The grant and its record (who, what, when: an `AUDIT` item) are written
+together. Granting a tester again replaces its grant: a new end, or one cancelled given back. The
+email is trimmed and taken in lower case, as sign-in is.
 
 ```json
 { "email": "tess@example.com", "endsAt": "2026-12-01T05:00:00Z" }
-200 { "tester": { "userId": "7e57…", "email": "tess@example.com", "state": "ACTIVE", "signedIn": false, "grantedAt": "2026-10-14T17:00:00Z", "endsAt": "2026-12-01T05:00:00Z", "cancelledAt": null }, "invited": true, "addressApproval": "sent" }
+200 { "tester": { "userId": "7e57…", "email": "tess@example.com", "state": "ACTIVE", "signedIn": false, "grantedAt": "2026-10-14T17:00:00Z", "endsAt": "2026-12-01T05:00:00Z", "cancelledAt": null }, "invited": true, "temporaryPassword": "kQ7#vHn2-pXw9Rt4=mZa" }
 ```
-
-Where the environment's SES is in its sandbox (dev, until production access), no device code
-reaches an address that isn't verified in SES, so the invite also starts the tester's address's
-verification there, and says how it went in `addressApproval`: `sent` (SES emailed the address a
-link to open, again for one not yet opened), `verified` (it is already), or `failed` (SES couldn't
-be asked: inviting again asks again). The grant stands whichever. Out of the sandbox, or once SES
-has production access, nothing is asked and `addressApproval` is left out.
 
 Errors: `403 owner_required`, `400 tester_end_past`, `400 tester_email_invalid`, `400
 tester_is_owner`, `400 bad_request`, the device and account checks.

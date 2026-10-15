@@ -7,9 +7,9 @@ import { listHandler as devicesList } from "../src/handlers/devicesList.ts";
 import { meHandler } from "../src/handlers/me.ts";
 import { logger } from "../src/lib/log.ts";
 import { groupsIn } from "../src/lib/roles.ts";
+import { temporaryPassword } from "../src/lib/temporaryPassword.ts";
 import { CURRENT_TERMS } from "../src/lib/terms.ts";
-import { type AddressApproval, type Recipients, type RecipientSenders, recipientsFromEnvironment } from "../src/lib/recipients.ts";
-import type { Directory } from "../src/lib/testers.ts";
+import { type Directory, type DirectorySender, directoryFromEnvironment } from "../src/lib/testers.ts";
 import { memoryAccounts } from "./accounts.ts";
 import { signedIn } from "./events.ts";
 
@@ -24,36 +24,41 @@ const KEY = "us-east-1_aaaaaaaa-0000-4000-8000-000000000001";
 const body = (response: { body?: string }) => JSON.parse(response.body ?? "");
 const quiet = logger({ info: () => undefined, warn: () => undefined, error: () => undefined });
 
-/** The user pool's accounts, by email: their ids and whether they signed in (chose their own password). */
+/** The user pool's accounts, by email: their ids and whether they signed in (chose their own password); and each temporary password made. */
 function pool() {
   const users = new Map<string, { userId: string; signedIn: boolean }>();
   const invites: string[] = [];
+  const passwords: string[] = [];
   let next = 1;
+  const made = () => {
+    const password = `Temp-${passwords.length + 1}-Aa9!xxxxxxxx`;
+    passwords.push(password);
+    return password;
+  };
   const directory: Directory = {
     async invite(email) {
       const found = users.get(email);
       if (found) {
-        if (found.signedIn) return { userId: found.userId, invited: false, created: false };
         invites.push(`again ${email}`);
-        return { userId: found.userId, invited: true, created: false };
+        return { userId: found.userId, created: false, temporaryPassword: null, signedIn: found.signedIn };
       }
       if (email.endsWith("@invalid.example")) throw Object.assign(new Error("Invalid email address format."), { name: "InvalidParameterException" });
       const userId = `7e57e700-0000-4000-8000-${String(next++).padStart(12, "0")}`;
       users.set(email, { userId, signedIn: false });
       invites.push(email);
-      return { userId, invited: true, created: true };
+      return { userId, created: true, temporaryPassword: made(), signedIn: false };
     },
     async describe(userId) {
       for (const [email, user] of users) if (user.userId === userId) return { email, signedIn: user.signedIn };
       return null;
     },
   };
-  return { users, invites, directory };
+  return { users, invites, passwords, directory };
 }
 
 async function setUp() {
   const memory = memoryAccounts();
-  const { users, invites, directory } = pool();
+  const { users, invites, passwords, directory } = pool();
   users.set("owner@example.com", { userId: OWNER, signedIn: true });
   users.set("customer@example.com", { userId: CUSTOMER, signedIn: true });
   for (const userId of [OWNER, CUSTOMER]) {
@@ -64,11 +69,10 @@ async function setUp() {
   }
   memory.put(`USER#${CUSTOMER}`, "SUBSCRIPTION", { status: "ACTIVE", plan: "pro" });
   let clock = new Date("2026-10-14T12:00:00Z");
-  /** What SES's sandbox answers an invite's address: none asked, as out of it, unless a test says. */
-  let approval: () => Promise<AddressApproval> = async () => "not_needed";
-  const approvals: string[] = [];
-  const recipients: Recipients = { approve: (email) => (approvals.push(email), approval()) };
-  const options = { now: () => clock, directory, recipients, log: quiet };
+  /** Every line the routes logged, to check no temporary password is among them. */
+  const lines: unknown[] = [];
+  const log = logger({ info: (line) => void lines.push(line), warn: (line) => void lines.push(line), error: (line) => void lines.push(line) });
+  const options = { now: () => clock, directory, log };
   const create = createHandler(() => memory.accounts, options);
   const list = listHandler(() => memory.accounts, options);
   const cancel = cancelHandler(() => memory.accounts, options);
@@ -90,8 +94,8 @@ async function setUp() {
     ...memory,
     users,
     invites,
-    approvals,
-    approving: (next: () => Promise<AddressApproval>) => void (approval = next),
+    passwords,
+    lines,
     as,
     owner: as(OWNER, { owner: true }),
     advance: (ms: number) => void (clock = new Date(clock.getTime() + ms)),
@@ -137,14 +141,14 @@ test("the owner's routes need the account's session too, as anyone's", async () 
   assert.deepEqual(t.invites, []);
 });
 
-test("the owner's account still needs the terms, a verified computer and not to be disabled", async () => {
+test("the owner's account still needs the terms, a registered computer and not to be disabled", async () => {
   const t = await setUp();
-  const pending = t.as(OWNER, { owner: true, installation: "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c" });
-  assert.equal(body(await pending.list()).error, "device_unregistered");
+  const unregistered = t.as(OWNER, { owner: true, installation: "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c" });
+  assert.equal(body(await unregistered.list()).error, "device_unregistered");
   t.put(`USER#${OWNER}`, `DEVICE#${INSTALLATION}`, { status: "PENDING" });
-  assert.equal(body(await t.owner.create({ email: "new@example.com" })).error, "device_pending");
+  assert.equal(body(await t.owner.create({ email: "new@example.com" })).error, "device_unregistered");
   t.put(`USER#${OWNER}`, `DEVICE#${INSTALLATION}`, { status: "ACTIVE" });
-  assert.equal(body(await t.as(OWNER, { owner: true, deviceKey: "us-east-1_bbbbbbbb-0000-4000-8000-000000000002" }).list()).error, "device_pending", "the same installation from another sign-in");
+  assert.equal(body(await t.as(OWNER, { owner: true, deviceKey: "us-east-1_bbbbbbbb-0000-4000-8000-000000000002" }).list()).error, "device_unregistered", "the same installation from another sign-in");
   t.put(`USER#${OWNER}`, "ACCOUNT", { disabledAt: "2026-10-14T00:00:00Z" });
   assert.equal(body(await t.owner.list()).error, "account_disabled");
   t.put(`USER#${OWNER}`, "ACCOUNT", { disabledAt: undefined, termsVersion: "2025-01" });
@@ -152,17 +156,20 @@ test("the owner's account still needs the terms, a verified computer and not to 
   assert.deepEqual(t.invites, []);
 });
 
-test("the owner invites a tester by email: Cognito makes the account and emails its temporary password, and the grant and its record are written", async () => {
+test("the owner invites a tester by email: the account is made with a temporary password, answered once for the owner to hand on, and the grant and its record are written", async () => {
   const t = await setUp();
   const response = await t.owner.create({ email: "  Tess.Tester@Example.com ", endsAt: "2026-11-30T00:00:00Z" });
   assert.equal(response.statusCode, 200, response.body);
-  const { tester, invited } = body(response);
+  const { tester, invited, temporaryPassword: password } = body(response);
   assert.equal(invited, true);
+  assert.equal(password, t.passwords[0]);
   assert.deepEqual(t.invites, ["tess.tester@example.com"]);
   assert.deepEqual(tester, { userId: tester.userId, email: "tess.tester@example.com", state: "ACTIVE", signedIn: false, grantedAt: "2026-10-14T12:00:00Z", endsAt: "2026-11-30T00:00:00Z", cancelledAt: null });
   assert.deepEqual(t.item(`USER#${tester.userId}`, "TESTER"), { GSI1PK: "TESTERS", GSI1SK: `USER#${tester.userId}`, grantedBy: OWNER, grantedAt: "2026-10-14T12:00:00Z", endsAt: "2026-11-30T00:00:00Z" });
   assert.deepEqual(t.audits, [{ at: "2026-10-14T12:00:00Z", actor: OWNER, action: "tester.invite", target: tester.userId, endsAt: "2026-11-30T00:00:00Z", invited: true }]);
-  assert.ok(!JSON.stringify(t.keys().map((k) => t.item(...(k.split("|") as [string, string])))).includes("tess.tester"), "the email is kept in Cognito alone");
+  const kept = JSON.stringify([t.keys().map((k) => t.item(...(k.split("|") as [string, string]))), t.audits]);
+  assert.ok(!kept.includes("tess.tester"), "the email is kept in Cognito alone");
+  assert.ok(password && !kept.includes(password) && !JSON.stringify(t.lines).includes(password), "the password is kept nowhere, nor logged");
 
   // The tester, once signed in with a password of their own and the terms accepted, has Pro.
   await t.accounts.acceptTerms(tester.userId, { version: CURRENT_TERMS, at: "2026-10-14T12:05:00Z", installationId: null, network: null });
@@ -176,7 +183,7 @@ test("the owner invites a tester by email: Cognito makes the account and emails 
   assert.deepEqual(body(await t.as(tester.userId).me()).account.access, { allowed: false, reason: "tester_ended" });
 });
 
-test("a tester with no end has access until cancelled; inviting again one who never signed in resends the invite; an account in use is made a tester as it is", async () => {
+test("a tester with no end has access until cancelled; inviting again one who never signed in grants again with no new password; an account in use is made a tester as it is", async () => {
   const t = await setUp();
   const first = body(await t.owner.create({ email: "never@example.com" }));
   assert.equal(first.tester.endsAt, null);
@@ -184,13 +191,14 @@ test("a tester with no end has access until cancelled; inviting again one who ne
   assert.equal(t.audits[0]?.endsAt, "none");
   t.advance(60_000);
   const again = body(await t.owner.create({ email: "never@example.com", endsAt: "2027-01-01T00:00:00.000Z" }));
-  assert.deepEqual([again.invited, again.tester.userId, again.tester.endsAt, again.tester.grantedAt], [true, first.tester.userId, "2027-01-01T00:00:00Z", "2026-10-14T12:01:00Z"]);
+  assert.deepEqual([again.invited, again.tester.userId, again.tester.signedIn, again.tester.endsAt, again.tester.grantedAt], [false, first.tester.userId, false, "2027-01-01T00:00:00Z", "2026-10-14T12:01:00Z"]);
+  assert.deepEqual([first.temporaryPassword, again.temporaryPassword], [t.passwords[0], undefined], "the first one stands: only the operator can make another");
   assert.deepEqual(t.invites, ["never@example.com", "again never@example.com"]);
-  assert.equal(t.audits[1]?.action, "tester.grant");
+  assert.deepEqual([t.audits[1]?.action, t.audits[1]?.invited], ["tester.grant", false]);
   // An existing customer's account: no invite, as it has its own password.
   const customer = body(await t.owner.create({ email: "customer@example.com" }));
-  assert.deepEqual([customer.invited, customer.tester.userId, customer.tester.signedIn], [false, CUSTOMER, true]);
-  assert.equal(t.invites.length, 2);
+  assert.deepEqual([customer.invited, customer.tester.userId, customer.tester.signedIn, customer.temporaryPassword], [false, CUSTOMER, true, undefined]);
+  assert.equal(t.passwords.length, 1);
   assert.deepEqual(body(await t.as(CUSTOMER).me()).account.state, "TESTER", "over its own subscription, which isn't billed meanwhile");
 });
 
@@ -260,54 +268,42 @@ test("the owner cancels a tester: its access ends at its next request, the cance
   assert.equal((await t.as(tester.userId).devices()).statusCode, 200);
 });
 
-test("in SES's sandbox, inviting a tester also starts their address's verification, and says how it went; the grant stands whatever SES answers", async () => {
-  const t = await setUp();
-  const out = await t.owner.create({ email: "out@example.com" });
-  assert.equal(body(out).addressApproval, undefined, "out of the sandbox, nothing is said");
-  for (const [answer, said] of [
-    [async () => "sent" as const, "sent"],
-    [async () => "verified" as const, "verified"],
-    [async () => Promise.reject(Object.assign(new Error("not authorized"), { name: "AccessDeniedException" })), "failed"],
-  ] as const) {
-    t.approving(answer);
-    const email = `${said}@example.com`;
-    const response = await t.owner.create({ email });
-    assert.equal(response.statusCode, 200, response.body);
-    assert.equal(body(response).addressApproval, said);
-    assert.equal(t.item(`USER#${body(response).tester.userId}`, "TESTER")?.grantedBy, OWNER);
-  }
-  assert.deepEqual(t.approvals, ["out@example.com", "sent@example.com", "verified@example.com", "failed@example.com"]);
+test("the user pool's side of an invite: a new account made with a temporary password and no email; one there already left as it is, whether or not it signed in", async () => {
+  const calls: Array<{ name: string; input: Record<string, unknown> }> = [];
+  const status: Record<string, string> = { "used@example.com": "CONFIRMED", "waiting@example.com": "FORCE_CHANGE_PASSWORD" };
+  const client: DirectorySender = {
+    async send(command) {
+      calls.push({ name: command.constructor.name, input: command.input as unknown as Record<string, unknown> });
+      const username = String((command.input as { Username?: string }).Username);
+      if (command.constructor.name === "AdminCreateUserCommand") {
+        if (status[username]) throw Object.assign(new Error("exists"), { name: "UsernameExistsException" });
+        return { User: { Username: "u-new", Attributes: [{ Name: "sub", Value: "sub-new" }] } };
+      }
+      if (command.constructor.name === "AdminGetUserCommand") return { Username: `u-${username}`, UserStatus: status[username], UserAttributes: [{ Name: "sub", Value: `sub-${username}` }] };
+      return {};
+    },
+  };
+  const directory = directoryFromEnvironment({ USER_POOL_ID: "us-east-1_pool" }, client);
+  const made = await directory.invite("new@example.com");
+  assert.deepEqual([made.userId, made.created], ["sub-new", true]);
+  const create = calls[0]?.input ?? {};
+  assert.deepEqual([create.MessageAction, create.TemporaryPassword, create.DesiredDeliveryMediums], ["SUPPRESS", made.temporaryPassword, undefined], "no email: the owner is shown it");
+  assert.deepEqual(create.UserAttributes, [{ Name: "email", Value: "new@example.com" }, { Name: "email_verified", Value: "true" }]);
+
+  calls.splice(0);
+  assert.deepEqual(await directory.invite("waiting@example.com"), { userId: "sub-waiting@example.com", created: false, temporaryPassword: null, signedIn: false });
+  assert.deepEqual(await directory.invite("used@example.com"), { userId: "sub-used@example.com", created: false, temporaryPassword: null, signedIn: true });
+  assert.deepEqual(calls.map((call) => call.name), ["AdminCreateUserCommand", "AdminGetUserCommand", "AdminCreateUserCommand", "AdminGetUserCommand"], "no password is set: no function may");
 });
 
-test("an address's verification is asked of SES only in its sandbox, and only where the address isn't verified: new, or its link not yet opened", async () => {
-  const calls: string[] = [];
-  const clients = (production: boolean, identity: "none" | "pending" | "verified" | "broken"): RecipientSenders => ({
-    v2: {
-      async send(command) {
-        calls.push(command.constructor.name);
-        if (command.constructor.name === "GetAccountCommand") return { ProductionAccessEnabled: production };
-        if (identity === "none") throw Object.assign(new Error("Email identity does not exist"), { name: "NotFoundException" });
-        if (identity === "broken") throw Object.assign(new Error("throttled"), { name: "TooManyRequestsException" });
-        return { VerifiedForSendingStatus: identity === "verified" };
-      },
-    },
-    v1: {
-      async send(command) {
-        calls.push(`${command.constructor.name} ${command.input.EmailAddress}`);
-        return {};
-      },
-    },
-  });
-  const sandbox = { CODE_EMAIL_SANDBOX: "true" };
-  assert.equal(await recipientsFromEnvironment({}, clients(false, "none")).approve("t@example.com"), "not_needed");
-  assert.deepEqual(calls.splice(0), [], "an environment out of the sandbox asks nothing");
-  assert.equal(await recipientsFromEnvironment(sandbox, clients(true, "none")).approve("t@example.com"), "not_needed");
-  assert.deepEqual(calls.splice(0), ["GetAccountCommand"], "production access granted since");
-  assert.equal(await recipientsFromEnvironment(sandbox, clients(false, "verified")).approve("t@example.com"), "verified");
-  assert.deepEqual(calls.splice(0), ["GetAccountCommand", "GetEmailIdentityCommand"]);
-  for (const identity of ["none", "pending"] as const) {
-    assert.equal(await recipientsFromEnvironment(sandbox, clients(false, identity)).approve("t@example.com"), "sent");
-    assert.deepEqual(calls.splice(0), ["GetAccountCommand", "GetEmailIdentityCommand", "VerifyEmailIdentityCommand t@example.com"], identity);
+test("a temporary password meets the user pool's policy, is never the same twice, and has no characters easily mistaken for another", () => {
+  const seen = new Set<string>();
+  for (let i = 0; i < 500; i++) {
+    const password = temporaryPassword();
+    assert.equal(password.length, 20);
+    for (const kind of [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/]) assert.match(password, kind);
+    assert.doesNotMatch(password, /[0O1lI\s]/);
+    seen.add(password);
   }
-  await assert.rejects(recipientsFromEnvironment(sandbox, clients(false, "broken")).approve("t@example.com"), /throttled/);
+  assert.equal(seen.size, 500);
 });

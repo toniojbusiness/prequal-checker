@@ -70,41 +70,54 @@ test("the testers are listed as the backend answers them, and only those the car
 test("a refused or failed list says so in words, and never throws", async () => {
   answers = [json(403, { error: "owner_required" })];
   assert.deepEqual(await service().current(), { ...UNKNOWN_TESTERS, state: "offline", problem: "Only the owner's account can manage testers." });
-  answers = [json(403, { error: "device_pending" })];
-  assert.equal((await service().current()).problem, "Add this computer to your account first, with the code we email you.");
+  answers = [json(403, { error: "device_unregistered" })];
+  assert.equal((await service().current()).problem, "This computer isn't added to your account yet. Open the Account card to add it, then try again.");
 });
 
-test("inviting sends the email and the end, says whether Cognito emailed a temporary password, and lists the tester even before the index has it", async () => {
+test("inviting sends the email and the end, shows a new tester's temporary password once, and lists the tester even before the index has it", async () => {
   // The list after the invite, from an index that hasn't caught up yet: the answer's row stands.
-  answers = [json(200, { tester: TESS, invited: true }), json(200, { testers: [OLLIE] })];
+  answers = [json(200, { tester: TESS, invited: true, temporaryPassword: "kQ7#vHn2-pXw9Rt4=mZa" }), json(200, { testers: [OLLIE] })];
   const testers = service();
   const view = await testers.invite(" tess@example.com ", AHEAD);
   assert.deepEqual(JSON.parse(seen[0]?.body ?? ""), { email: "tess@example.com", endsAt: AHEAD });
   assert.deepEqual(seen.map((r) => `${r.method} ${r.url}`), ["POST /admin/testers", "GET /admin/testers"]);
   assert.deepEqual(view.testers.map((row) => row.email), ["tess@example.com", "ollie@example.com"]);
-  assert.equal(view.notice, "Invited tess@example.com. They'll get an email with a temporary password.");
-  // No end: none sent. An account already in use: no email.
+  assert.equal(view.notice, "Invited tess@example.com. Give them the temporary password below: OneProfile doesn't email it.");
+  assert.deepEqual(view.issued, { email: "tess@example.com", password: "kQ7#vHn2-pXw9Rt4=mZa" });
+  assert.equal(testers.issuedPassword(), "kQ7#vHn2-pXw9Rt4=mZa", "for the clipboard, from the main process");
+  // Closed, it is forgotten; and the next view the panel asks for has none either.
+  assert.deepEqual(testers.dismissPassword().issued, null);
+  assert.equal(testers.issuedPassword(), null);
+  // No end: none sent. An account already in use: no password.
   seen = [];
   answers = [json(200, { tester: { ...OLLIE, state: "ACTIVE", cancelledAt: null }, invited: false }), json(200, { testers: [TESS, OLLIE] })];
   const again = await testers.invite("ollie@example.com", null);
   assert.deepEqual(JSON.parse(seen[0]?.body ?? ""), { email: "ollie@example.com" });
-  assert.equal(again.notice, "ollie@example.com already has an account: it's now a tester's, with no new email.");
+  assert.equal(again.notice, "ollie@example.com already has an account: it's now a tester's, with its own password.");
+  assert.equal(again.issued, null);
   assert.deepEqual(again.testers.map((row) => [row.email, row.state]), [["tess@example.com", "ACTIVE"], ["ollie@example.com", "ACTIVE"]]);
 });
 
-test("in a test environment's email sandbox, the invite also says the tester must approve their address, or that it couldn't be sent for approval", async () => {
-  answers = [json(200, { tester: TESS, invited: true, addressApproval: "sent" }), json(200, { testers: [TESS] })];
-  const sent = await service().invite("tess@example.com", null);
-  assert.equal(
-    sent.notice,
-    "Invited tess@example.com. They'll get an email with a temporary password. This test version can only email approved addresses, so Amazon Web Services also emailed them a link to approve theirs: they need to open it before OneProfile can email them the code that adds their computer.",
-  );
+test("a temporary password shown goes with the owner's next step: the list asked again, or a refusal", async () => {
+  answers = [json(200, { tester: TESS, invited: true, temporaryPassword: "kQ7#vHn2-pXw9Rt4=mZa" }), json(200, { testers: [TESS] })];
+  const testers = service();
+  assert.ok((await testers.invite("tess@example.com", null)).issued);
   seen = [];
-  answers = [json(200, { tester: TESS, invited: true, addressApproval: "failed" }), json(200, { testers: [TESS] })];
-  assert.match((await service().invite("tess@example.com", null)).notice ?? "", /couldn't be sent for approval.*invite them again/);
+  answers = [json(200, { testers: [TESS] })];
+  assert.equal((await testers.current()).issued, null);
   seen = [];
-  answers = [json(200, { tester: TESS, invited: false, addressApproval: "verified" }), json(200, { testers: [TESS] })];
-  assert.equal((await service().invite("tess@example.com", null)).notice, "tess@example.com already has an account: it's now a tester's, with no new email.");
+  answers = [json(200, { tester: TESS, invited: true, temporaryPassword: "kQ7#vHn2-pXw9Rt4=mZa" }), json(200, { testers: [TESS] })];
+  assert.ok((await testers.invite("tess@example.com", null)).issued);
+  seen = [];
+  answers = [json(503, { message: "Service Unavailable" })];
+  assert.equal((await testers.current()).issued, null);
+});
+
+test("inviting again one who never signed in says their first temporary password stands, and how the operator makes another", async () => {
+  answers = [json(200, { tester: TESS, invited: false }), json(200, { testers: [TESS] })];
+  const view = await service().invite("tess@example.com", null);
+  assert.equal(view.notice, "tess@example.com was invited before and hasn't signed in yet: they use the temporary password shown then. For a new one, run npm run admin -- temporary-password tess@example.com.");
+  assert.equal(view.issued, null);
 });
 
 test("what an invite is refused for, in words; a bad email or a past day is caught before anything is sent", async () => {

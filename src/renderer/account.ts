@@ -11,14 +11,15 @@ type Form = "none" | "sign-in" | "sign-up" | "forgot";
 /**
  * The Account card: the OneProfile account (docs/aws-architecture.md, "Signing in"). Signed out,
  * Sign in and Create account, and their forms: the sign-up's with the password policy and the
- * required terms checkbox, whose documents open in the browser; then the steps Cognito asks for
- * (the emailed code, a new password, an authenticator code). Signed in, it folds to the account's
+ * required terms checkbox, whose documents open in the browser (a new account is signed in to at
+ * once: no code is emailed); then the steps Cognito asks for (a new password, an authenticator
+ * code, a forgotten password's emailed code). Signed in, it folds to the account's
  * email, its status (the trial with its time left, counted down, or "Pro plan · renews Nov 13"),
  * this computer among the account's ("This computer · 1 of 2 computers", Manage), and the backend's
  * status line, with Sign out. It opens for what the account or this computer needs: a payment that
  * failed, a trial or plan that ended, an account turned off (each with what it means, and the one
- * button that helps); the code emailed to add this computer, or, with the plan's computers all in
- * use, the list to remove one from (removing asks first, saying what it does).
+ * button that helps); with the plan's computers all in use, the list to remove one from (removing
+ * asks first, saying what it does).
  *
  * All of it only explains what the backend answered (GET /me, and the refusals it pushes): the
  * backend decides what the account may do, and nothing here gates or unlocks anything. Asked again
@@ -195,20 +196,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     const step = current.step;
     if (!step) return null;
     let el: HTMLFormElement;
-    if (step.kind === "confirm-sign-up") {
-      el = stepForm({
-        fields: [note(`${sentTo(step.sentTo)} Enter it to confirm your email.`), ...codeField()],
-        submit: "Confirm",
-        busy: "Confirming…",
-        check: () => (/^\d{6}$/.test(valueOf(el, "code").trim()) ? null : "Enter the 6-digit code from the email."),
-        send: () => api.confirmSignUp(valueOf(el, "code").trim()),
-        // Confirmed: signing in finishes it.
-        done: () => {
-          email = step.email;
-          form = "sign-in";
-        },
-      });
-    } else if (step.kind === "reset-password") {
+    if (step.kind === "reset-password") {
       el = stepForm({
         fields: [note(`${sentTo(step.sentTo)} Enter it and choose a new password.`), ...codeField(), field("New password", passwordInput(true), PASSWORD_POLICY)],
         submit: "Save password",
@@ -388,7 +376,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   function deviceList(): HTMLElement[] {
     if (!devices) return [];
     const rows = devices.devices.map((row) => {
-      const detail = row.status === "PENDING" ? "waiting for its code" : row.current ? "this computer" : (shortDate(row.lastSeenAt) ? `last used ${shortDate(row.lastSeenAt)}` : "in use");
+      const detail = row.current ? "this computer" : row.status === "PENDING" ? "not set up yet" : (shortDate(row.lastSeenAt) ? `last used ${shortDate(row.lastSeenAt)}` : "in use");
       const item = h(
         "li",
         { className: "device" },
@@ -407,14 +395,14 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     return [h("ul", { className: "devices" }, ...rows.flat()), ...(swaps ? [h("p", { className: "account-line", textContent: swaps })] : [])];
   }
 
-  /** Asks before `row` is removed, saying what it does: signed out at once, back only with a new code, and one of the plan's removals. */
+  /** Asks before `row` is removed, saying what it does: signed out at once, back only by signing in again, and one of the plan's removals. */
   function removal(row: DeviceRow): HTMLElement {
     const name = nameOf(row);
     const limits = devices?.limits;
     const left = limits && limits.swapsPer30Days !== null && limits.swapsLeft !== null ? `Your ${planName()} allows ${limits.swapsPer30Days} removal${limits.swapsPer30Days === 1 ? "" : "s"} every 30 days, and you have ${limits.swapsLeft} left.` : "";
     const message = row.status === "PENDING"
-      ? `Remove ${name}? It's waiting for its code, so removing it doesn't count against your removals.`
-      : `Remove ${name}? It's signed out of OneProfile at once, and can come back only with a new code we email you. ${left}`;
+      ? `Remove ${name}? It was never set up, so removing it doesn't count against your removals.`
+      : `Remove ${name}? It's signed out of OneProfile at once, and can come back only by signing in again. ${left}`;
     const problem = h("div", { className: "form-error", role: "alert", hidden: true });
     const back = button("secondary", "Cancel", () => { confirming = null; render(); });
     const go = h("button", { className: "secondary danger", type: "button", textContent: "Remove" });
@@ -437,100 +425,9 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     return h("li", { className: "device-confirm", role: "group", ariaLabel: `Remove ${name}` }, h("p", { textContent: message.trim() }), problem, h("div", { className: "account-actions" }, back, go));
   }
 
-  /**
-   * The code that adds this computer couldn't be emailed: why, in words, and Try again, which asks
-   * for it again at once (a code never sent holds nothing back). Its field shows once one is sent.
-   */
-  function codeNotSentPanel(): HTMLElement {
-    const problem = h("div", { className: "form-error", role: "alert", textContent: devices?.problem ?? "We couldn't email your code. Try again in a few minutes." });
-    const retry = h("button", { className: "primary", type: "button", textContent: "Try again" });
-    retry.addEventListener("click", () => {
-      retry.disabled = true;
-      retry.textContent = "Sending…";
-      api.resendDeviceCode().then(showDevices, (err) => {
-        retry.disabled = false;
-        retry.textContent = "Try again";
-        problem.textContent = cleanError(err);
-      });
-    });
-    return h(
-      "div",
-      { className: "account-form" },
-      h("p", { className: "account-subhead", textContent: "Add this computer" }),
-      note("To add this computer to your account, we email a code to your account's address. This time it couldn't be sent, so there's no code to enter yet."),
-      problem,
-      h("div", { className: "account-actions" }, retry),
-    );
-  }
-
-  /** The emailed code that adds this computer to the account, with Send a new code. */
-  function deviceCodeForm(): HTMLElement {
-    const input = codeInput();
-    const submit = h("button", { className: "primary", type: "submit", textContent: "Add this computer" });
-    const problem = h("div", { className: "form-error", role: "alert", hidden: !devices?.problem, textContent: devices?.problem ?? "" });
-    const say = (text: string | null) => {
-      problem.hidden = !text;
-      problem.textContent = text ?? "";
-    };
-    const resend = button("link", "Send a new code", () => {
-      resend.disabled = true;
-      api.resendDeviceCode().then(showDevices, (err) => {
-        resend.disabled = false;
-        say(cleanError(err));
-      });
-    });
-    const to = devices?.sentTo ? `We emailed a code to ${devices.sentTo}` : "We email a code to your account's address";
-    const el = h(
-      "form",
-      { className: "account-form", noValidate: true },
-      h("p", { className: "account-subhead", textContent: "Add this computer" }),
-      note(`${to} to add this computer to your account. Enter it to use OneProfile here.`),
-      field("Code", input),
-      h("p", { className: "account-resend" }, resend),
-      problem,
-      h("div", { className: "account-actions" }, submit),
-    );
-    el.addEventListener("submit", (event) => {
-      event.preventDefault();
-      body.querySelector(".account-notice")?.remove();
-      const code = input.value.trim();
-      if (!/^\d{6}$/.test(code)) return say("Enter the 6-digit code from the email.");
-      say(null);
-      submit.disabled = true;
-      submit.textContent = "Adding…";
-      api.verifyDevice(code).then(showDevices, (err) => {
-        submit.disabled = false;
-        submit.textContent = "Add this computer";
-        say(cleanError(err));
-        input.select();
-      });
-    });
-    return el;
-  }
-
-  /**
-   * Unusual use set the account aside for review: this computer is verified again with a code
-   * emailed to the account, which Email me a code asks for (the code's form then shows).
-   */
-  function reviewPanel(): HTMLElement {
-    const problem = h("div", { className: "form-error", role: "alert", hidden: !devices?.problem, textContent: devices?.problem ?? "" });
-    const send = h("button", { className: "primary", type: "button", textContent: "Email me a code" });
-    send.addEventListener("click", () => {
-      send.disabled = true;
-      api.resendDeviceCode().then(showDevices, (err) => {
-        send.disabled = false;
-        problem.hidden = false;
-        problem.textContent = cleanError(err);
-      });
-    });
-    return panel("warn", "Verify this computer again", null, panelText("We noticed unusual use of your account. To keep it safe, this computer needs a code we email you before it's used again."), problem, h("div", { className: "account-actions" }, send));
-  }
-
-  /** What this computer needs of the card, for a signed-in account: its code, or a computer removed for it; or the line and, managing, the list. */
+  /** What this computer needs of the card, for a signed-in account: a computer removed for it; or the line and, managing, the list. */
   function deviceParts(): HTMLElement[] {
     if (!devices) return [];
-    if (devices.state === "code") return [devices.codeNotSent ? codeNotSentPanel() : deviceCodeForm()];
-    if (devices.state === "review") return [reviewPanel()];
     if (devices.state === "limit") {
       const max = devices.limits?.maxDevices;
       const words = max === undefined || max === null ? "All the computers your plan allows are in use." : `Your ${planName()} allows ${computers(max)}, and ${max === 1 ? "it's" : "they're"} in use.`;
@@ -589,20 +486,14 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         ? ["Terms to accept", "needs-user"]
         : sessionElsewhere()
           ? ["In use elsewhere", "needs-user"]
-        : devices?.state === "code"
-          ? [devices.codeNotSent ? "Code not sent" : "Code needed", "needs-user"]
           : devices?.state === "limit"
             ? ["Computer limit", "needs-user"]
-            : devices?.state === "review"
-              ? ["Verify again", "needs-user"]
-              : screen
-                ? [screen.pill, PILL[screen.tone]]
-                : ["Signed in", "submitted"]
-      : view.step?.kind === "confirm-sign-up"
-        ? ["Confirm email", "needs-user"]
-        : view.step
-          ? [view.step.kind === "reset-password" ? "New password" : "Signing in", "running"]
-          : ["Not signed in", ""];
+            : screen
+              ? [screen.pill, PILL[screen.tone]]
+              : ["Signed in", "submitted"]
+      : view.step
+        ? [view.step.kind === "reset-password" ? "New password" : "Signing in", "running"]
+        : ["Not signed in", ""];
     pill.textContent = text;
     pill.className = `pill ${kind}`;
   }
@@ -614,8 +505,8 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     const signedIn = !!view.email;
     signOut.hidden = !signedIn;
     const notice = view.notice ? [h("p", { className: "account-notice", role: "status", textContent: view.notice })] : [];
-    // Open for what the account or this computer needs: a plan to act on, its code, a computer to remove; and while managing them.
-    const needsDevice = signedIn && (devices?.state === "code" || devices?.state === "limit" || devices?.state === "review" || managing);
+    // Open for what the account or this computer needs: a plan to act on, a computer to remove; and while managing them.
+    const needsDevice = signedIn && (devices?.state === "limit" || managing);
     const screen = signedIn && view.terms !== "required" ? accountStatus() : null;
     const needsPlan = !!screen && !screen.line && screen.kind !== "trial";
     const folded = signedIn && view.terms !== "required" && !needsDevice && !needsPlan;
@@ -741,7 +632,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   window.addEventListener("focus", () => {
     if (view?.email && view.terms !== "required" && (upgradeSaid || Date.now() - planAskedAt > 5 * 60_000)) askPlan();
     if (!view?.email || view.terms !== "accepted" || devicesFor !== view.email) return;
-    if (devices?.state === "code" || devices?.state === "limit") return;
+    if (devices?.state === "limit") return;
     if (devices?.state === "unknown" || Date.now() - devicesAskedAt > 5 * 60_000) askDevices();
   });
   // The session's changes: the line while it is elsewhere, and once it is back here, a notice for a while.

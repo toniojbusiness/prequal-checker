@@ -44,7 +44,7 @@ export interface BackendOptions {
  *
  * Any answer that says this computer was removed from the account (403 device_removed, or GET /me's
  * device REMOVED) signs it out here, whichever service asked. Any other refusal of the account
- * (its terms, its state, this computer waiting on a code or set aside for review) asks the backend
+ * (its terms, its state, this computer not yet one of its devices) asks the backend
  * again what the account is, so the Account card says it: the card only explains the backend's
  * answers, and never decides or unlocks anything itself. One that says another computer took
  * the account's session over (409 session_taken_over) tells the session; a route that needs the
@@ -128,6 +128,6 @@ export class Backend {
   private refused(path: string, code: string): void {
     if (code === "terms_required") this.auth.termsRefused();
     if (code === "terms_required" || code === "account_disabled" || code === "account_expired") void this.subscription.refresh();
-    if ((code === "review_required" || code === "device_pending" || code === "device_unregistered") && !path.startsWith("/devices")) void this.device.current();
+    if ((code === "review_required" || code === "device_unregistered") && !path.startsWith("/devices")) void this.device.current();
   }
 }

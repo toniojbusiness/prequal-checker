@@ -64,17 +64,12 @@ export class Cognito {
     this.endpoint = options.endpoint ?? `https://cognito-idp.${options.region}.amazonaws.com/`;
   }
 
-  /** Makes an account; Cognito emails its code, as the account is unconfirmed until ConfirmSignUp. */
-  signUp(email: string, password: string): Promise<{ UserConfirmed: boolean; UserSub: string; CodeDeliveryDetails?: CodeDelivery }> {
+  /**
+   * Makes an account. The user pool's pre sign-up trigger checks the email first (refusing one with
+   * UserLambdaValidationException) and confirms the account, so it emails nothing and is signed in to at once.
+   */
+  signUp(email: string, password: string): Promise<{ UserConfirmed: boolean; UserSub: string }> {
     return this.call("SignUp", { Username: email, Password: password, UserAttributes: [{ Name: "email", Value: email }] });
-  }
-
-  async confirmSignUp(email: string, code: string): Promise<void> {
-    await this.call("ConfirmSignUp", { Username: email, ConfirmationCode: code });
-  }
-
-  resendConfirmationCode(email: string): Promise<{ CodeDeliveryDetails?: CodeDelivery }> {
-    return this.call("ResendConfirmationCode", { Username: email });
   }
 
   /** Starts an SRP sign-in, with the device's key when this computer is a remembered device. */

@@ -94,14 +94,9 @@ wrong, even a misaligned button, is worth a note with a screenshot.
       (`DownloadsUrl` is the environment's entry in `config/backend.json`; dev's is
       `https://ds8hgu56nq2pu.cloudfront.net`).
 - [ ] Two accounts, each a Gmail address you can read (`you+pc1@gmail.com` works: Gmail delivers
-      plus-addresses to your inbox). The first is the owner's, unrestricted and never billed, for
-      the device and session steps; the second an ordinary one, for the checkout. In dev and staging,
-      SES is in its sandbox: each address gets codes only once it is verified there (deployment.md,
-      section 10), so verify both, and open the link SES emails to each:
-
-      ```sh
-      aws sesv2 create-email-identity --email-identity you+pc1@gmail.com --profile prequal-main --region us-east-1
-      ```
+      plus-addresses to your inbox), for a forgotten password's code, the one email OneProfile
+      sends. The first is the owner's, unrestricted and never billed, for the device and session
+      steps; the second an ordinary one, for the checkout.
 
 - [ ] The Mac has the same release installed (the `.dmg` beside the `.exe`), for the session step.
 
@@ -120,17 +115,18 @@ wrong, even a misaligned button, is worth a note with a screenshot.
 **Sign in, and add this computer**
 
 4. [ ] **Create account** on the Account card with the owner's address (or **Sign in** if it has
-       one: the owner's own account is made with an emailed temporary password, which the first
-       sign-in replaces with your own). The emailed code (from `no-reply@verificationemail.com`)
-       confirms the address.
+       one: the owner's own account is made with `owner --invite`, which prints a temporary
+       password that the first sign-in replaces with your own). It signs in at once: no code is
+       emailed. A mistyped address (`you@gmail.con`) is refused first, saying its domain doesn't
+       take email.
 5. [ ] Tick the box agreeing to the Terms of Service and Privacy Policy; both links open readable
        pages in the browser.
-6. [ ] The card asks to **Add this computer**, and an email with a code comes to the account's
-       address (from the environment's sender: "OneProfile (dev)" or "OneProfile (staging)").
-       Enter it: the card shows "This computer is on your account" (the owner's has no limit), and
-       the plan line says Owner. The sidebar's **Admin** button opens the Admin view's Testers
-       panel in the stage, and closes it again.
-7. [ ] **Send a new code** within a minute is refused; a wrong code says how many tries are left.
+6. [ ] The card shows this computer on your account at once, with no code (the owner's has no
+       limit), and the plan line says Owner. The sidebar's **Admin** button opens the Admin view's
+       Testers panel in the stage, and closes it again.
+7. [ ] Invite a tester there (a third address, `you+tester@gmail.com`): the panel shows their
+       temporary password once, with **Copy**, and **Done** closes it; nothing is emailed. **End
+       access** for it after.
 
 **Gmail codes**
 
@@ -159,8 +155,8 @@ wrong, even a misaligned button, is worth a note with a screenshot.
 
 **Billing, in test mode**
 
-13. [ ] Sign out, and sign in (or create the account) with the ordinary address, adding this
-        computer with its emailed code. Its card says it is on a trial.
+13. [ ] Sign out, and create the account with the ordinary address (or sign in), which adds this
+        computer at once. Its card says it is on a trial.
 14. [ ] **Get Pro**: Stripe Checkout opens in the browser, saying test mode, with the account's
         email filled in and $59.95 a month. Pay with the test card `4242 4242 4242 4242`, any
         future date, any CVC and ZIP. The page you come back to says to return to the app; within
@@ -172,13 +168,12 @@ wrong, even a misaligned button, is worth a note with a screenshot.
 **Taking the session over from a second computer**
 
 16. [ ] Sign out on the PC and sign in with the owner's account again. On the Mac, open OneProfile
-        and sign in with the same account, adding the Mac with its code if it asks.
+        and sign in with the same account: the Mac is added at once.
 17. [ ] The Mac says the account uses OneProfile on one computer at a time and names the PC: click
-        **Use it here instead**, enter the code emailed to the account, and the Mac has the
-        session.
+        **Use it here instead**, and the Mac has the session at once.
 18. [ ] Back on the PC, the app says another computer took over your session (and when), and
         nothing runs there; a run that was going stopped after its step. **Use it here instead**
-        on the PC, with its own emailed code, takes it back, and the Mac then says the same.
+        on the PC takes it back, and the Mac then says the same.
 
 **Restart, update and uninstall**
 
@@ -191,6 +186,5 @@ wrong, even a misaligned button, is worth a note with a screenshot.
         `%APPDATA%\prequal-checker` (profiles, encrypted with this Windows account's key, and the
         sign-in), so a reinstall finds it; delete that folder to remove everything.
 22. [ ] Afterwards, from the Mac: remove the PC from the accounts (the Account card's **Manage**
-        on the Mac, or `npm run admin -- --env <env> show <email>` to check), delete the test
-        accounts you made for it, and the SES identities:
-        `aws sesv2 delete-email-identity --email-identity you+pc1@gmail.com --profile prequal-main --region us-east-1`.
+        on the Mac, or `npm run admin -- --env <env> show <email>` to check), and delete the test
+        accounts you made for it.

@@ -30,8 +30,6 @@ export interface EnvironmentConfig {
   alarmEmail: string;
   /** Whether a deploy must name its AWS account and region (`-c account=... -c region=...`) rather than take the CLI's. */
   explicitTarget: boolean;
-  /** Who the user pool's emails (sign-up codes, password resets) come from. */
-  email: EmailSender;
   /** Who signs and publishes the site catalog (sites.ts). */
   catalog: CatalogPublishing;
   /**
@@ -41,40 +39,12 @@ export interface EnvironmentConfig {
    */
   github: GitHubEnvironment | null;
   /**
-   * Who each new device's code is emailed from (docs/aws-architecture.md, "Licensing and sharing",
-   * measure 4), with Amazon SES. None means the environment can't be deployed: there is no other
-   * way to send them, and no code means no new device can be used.
-   */
-  deviceCodes: DeviceCodeSender | null;
-  /**
    * The name in Secrets Manager of the environment's Stripe secret key (docs/deployment.md, section 9),
    * which the owner puts there and which no deploy makes or reads: only the billing functions and
    * the webhook may, as they run. Dev's and staging's are test keys; prod's a test key, then at
    * launch its live one.
    */
   stripeSecretKey: string;
-}
-
-/**
- * An SES identity the device codes are sent from: verified in SES in `region`, which the function
- * that sends them may send as, and nothing else. Prod's is its own domain, verified with production
- * access, set up at launch (docs/deployment.md, section 10).
- */
-export interface DeviceCodeSender {
-  /** The address the codes come from: the identity itself, or an address of its domain. */
-  from: string;
-  /** The name shown with it, such as "OneProfile". */
-  fromName?: string;
-  /** The SES identity: the address `from` (verified on its own), or its domain. */
-  identity: string;
-  /** The region SES is set up in: the stack's, by default. */
-  region?: string;
-  /**
-   * The account's SES is in its sandbox, where every recipient must be a verified identity too
-   * (dev's test accounts' addresses), and SES also authorizes each send against the recipient's
-   * identity: the function may then send to any identity of the account, from `from` alone.
-   */
-  sandbox?: boolean;
 }
 
 /**
@@ -119,28 +89,6 @@ export const REPOSITORY: GitHubRepository = {
 /** The deployer's roles: IAM Identity Center's AdministratorAccess (docs/deployment.md, section 3). */
 const DEPLOYER = ["aws-reserved/sso.amazonaws.com/*AWSReservedSSO_AdministratorAccess_*"];
 
-/**
- * Cognito's own sender, which needs no setup but sends at most 50 emails a day from
- * no-reply@verificationemail.com: enough for dev and staging. Or Amazon SES, from an address of a
- * domain verified in SES (with SES production access), which prod moves to before launch
- * (docs/deployment.md, "Email from your own domain"). Changing it updates the user pool in place.
- */
-export type EmailSender =
-  | { sender: "cognito" }
-  | {
-      sender: "ses";
-      /** The address the emails come from, such as no-reply@example.com: of `verifiedDomain`. */
-      from: string;
-      /** The name shown with it, such as "OneProfile". */
-      fromName?: string;
-      /** Where a reply goes, if not to `from`. */
-      replyTo?: string;
-      /** The domain verified in SES that `from` is in. */
-      verifiedDomain: string;
-      /** The region SES is set up in. */
-      sesRegion: string;
-    };
-
 /** Where every environment's alarm is emailed: the owner's own address. */
 export const ALARM_EMAIL = "toniojbusiness@gmail.com";
 
@@ -163,10 +111,6 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     throttle: { rateLimit: 5, burstLimit: 10 },
     alarmEmail: ALARM_EMAIL,
     explicitTarget: false,
-    email: { sender: "cognito" },
-    // A mail.tm mailbox verified in SES, in its sandbox: codes go only to addresses verified there
-    // too, such as the dev test accounts' own mailboxes (docs/deployment.md, section 10).
-    deviceCodes: { from: "quietharbor@maxxspace.com", fromName: "OneProfile (dev)", identity: "quietharbor@maxxspace.com", sandbox: true },
     catalog: { signers: DEPLOYER },
     // Deployed on each push to master (.github/workflows/deploy-dev.yml).
     github: { repository: REPOSITORY, environment: "dev" },
@@ -178,11 +122,6 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     logRetention: RetentionDays.ONE_MONTH,
     throttle: { rateLimit: 5, burstLimit: 10 },
     alarmEmail: ALARM_EMAIL,
-    email: { sender: "cognito" },
-    // Dev's mailbox, verified in SES, in the account's sandbox (as dev's): staging's test accounts
-    // are verified there too. Once the sending domain is verified with production access, it can
-    // move to an address of it (docs/deployment.md, section 10).
-    deviceCodes: { from: "quietharbor@maxxspace.com", fromName: "OneProfile (staging)", identity: "quietharbor@maxxspace.com", sandbox: true },
     catalog: { signers: DEPLOYER },
     // Deployed by hand from the Actions tab (.github/workflows/deploy-staging.yml), from master alone.
     github: { repository: REPOSITORY, environment: "staging" },
@@ -194,39 +133,12 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     logRetention: RetentionDays.THREE_MONTHS,
     throttle: { rateLimit: 20, burstLimit: 40 },
     alarmEmail: ALARM_EMAIL,
-    // Cognito's own sender until the sending domain is verified in SES, before launch: then
-    // { sender: "ses", from: "no-reply@<domain>", fromName: "OneProfile", verifiedDomain: "<domain>", sesRegion: "us-east-1" }.
-    email: { sender: "cognito" },
-    // The sending domain, verified in SES with production access, at launch (step 12): until then
-    // prod can't be deployed (devices.ts refuses), rather than send codes from anywhere else. Then
-    // { from: "no-reply@<domain>", fromName: "OneProfile", identity: "<domain>" }.
-    deviceCodes: null,
     catalog: { signers: DEPLOYER },
     // As staging's: by hand from the Actions tab (.github/workflows/deploy-prod.yml), from master alone.
     github: { repository: REPOSITORY, environment: "prod" },
     stripeSecretKey: "prequal-checker/prod/stripe-secret-key",
   },
 };
-
-/**
- * Why `config` can't be deployed as it emails device codes, or null when it can: it must name a
- * sender, and prod's must be a domain out of SES's sandbox, as customers' own addresses aren't
- * verified identities.
- */
-export function deviceCodesProblem(config: EnvironmentConfig): string | null {
-  const sender = config.deviceCodes;
-  if (!sender) {
-    return `${config.name} emails each new device's code with Amazon SES, and names no sender: set deviceCodes in infra/lib/environments.ts to an identity verified in SES (docs/deployment.md, section 10). There is no other way to send them.`;
-  }
-  const domain = sender.from.split("@")[1];
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(sender.from) || (sender.identity !== sender.from && sender.identity !== domain)) {
-    return `${config.name}'s device codes come from "${sender.from}", which isn't an address of the identity "${sender.identity}"`;
-  }
-  if (config.name === "prod" && (sender.identity.includes("@") || sender.sandbox)) {
-    return "prod sends device codes from its own domain, verified in SES with production access: an address, or SES's sandbox, can't reach customers";
-  }
-  return null;
-}
 
 /** The environment `value` names, or why it names none. */
 export function environmentNamed(value: unknown): EnvironmentConfig {

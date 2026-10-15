@@ -11,14 +11,12 @@ export interface AccountItem {
   /** Set by an administrator (the admin script): the account may do nothing until it is cleared. */
   disabledAt?: string;
   disabledReason?: string;
-  /** The devices that hold one of the plan's: PENDING and ACTIVE ones. */
+  /** The devices that hold one of the plan's: ACTIVE ones (and PENDING ones left from before codes were dropped). */
   activeDevices?: number;
   /** The people (PROFILE# claims) the account has. */
   activeProfiles?: number;
   /** When each device removal of the last 30 days was made, ISO 8601: the swaps used. */
   recentSwaps?: string[];
-  /** When each device code of the last day was emailed, ISO 8601. */
-  recentCodes?: string[];
   /** The random salt the app derives its profile fingerprints with (POST /profiles/claim), base64url. */
   profileSalt?: string;
   /** The payment provider's customer for the account (Stripe's cus_...), made at its first checkout; GSI1 finds the account by it. */
@@ -27,6 +25,11 @@ export interface AccountItem {
   version?: number;
 }
 
+/**
+ * A device's status. PENDING is left from before codes were dropped (a new device then waited on
+ * one): none is made now, and one left becomes ACTIVE at its next registration, as it holds one of
+ * the plan's devices already.
+ */
 export const DEVICE_STATUSES = ["PENDING", "ACTIVE", "REMOVED"] as const;
 export type DeviceStatus = (typeof DEVICE_STATUSES)[number];
 
@@ -42,22 +45,8 @@ export interface DeviceItem {
   verifiedAt?: string;
   lastSeenAt?: string;
   removedAt?: string;
-  /** The Cognito device (the access token's device_key) whose sign-in its code was entered on: the only one that may use it. */
+  /** The Cognito device (the access token's device_key) of the sign-in that last registered it: the only one that may use it. */
   cognitoDeviceKey?: string;
-}
-
-/** A VERIFY#<installationId> item: the code emailed for an installation, kept only as its hash. */
-export interface CodeItem {
-  installationId: string;
-  /** The backend's HMAC of the code (devices.ts), never the code. */
-  codeHash: string;
-  /** Wrong codes entered against it. */
-  attempts: number;
-  sentAt: string;
-  /** Where it was emailed, masked as the answers show it (s•••@example.com). */
-  sentTo?: string;
-  /** When it stops being accepted, in seconds since 1970: also the table's time to live. */
-  expiresAt: number;
 }
 
 /**
@@ -76,7 +65,7 @@ export interface LeaseItem {
   leaseUntil: string;
   /** The table's time to live, in seconds since 1970: a day after `leaseUntil`. */
   expiresAt: number;
-  /** The installation it was taken over from with an emailed code, and when: that one is told so at its next request. */
+  /** The installation it was taken over from, and when: that one is told so at its next request. */
   takenOverFrom?: string;
   takenOverAt?: string;
 }
@@ -147,7 +136,7 @@ export interface AuditEntry {
   target: string;
   /** A tester's end, as granted ("none": until cancelled). */
   endsAt?: string;
-  /** Whether Cognito emailed an invite with a temporary password. */
+  /** Whether a temporary password was made for the account (shown once to the owner or the operator, never kept). */
   invited?: boolean;
 }
 
@@ -162,32 +151,25 @@ export interface AccountRecord {
   entitlements: Record<string, unknown> | null;
   /** Its DEVICE# items, removed ones too. */
   devices: DeviceItem[];
-  /** Its VERIFY# items: the codes emailed for new devices and not yet entered. */
-  codes: CodeItem[];
   /** Its PROFILE# claims. */
   profiles: ProfileClaimItem[];
   /** Its LEASE: the session, whoever holds it, or held it last. */
   lease: LeaseItem | null;
-  /** Its TAKEOVER# items: the codes emailed to move the session to an installation, not yet entered. */
-  takeovers: CodeItem[];
 }
 
 /** The record of an account that has no items. */
-export const EMPTY_RECORD: Readonly<AccountRecord> = { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], codes: [], profiles: [], lease: null, takeovers: [] };
+export const EMPTY_RECORD: Readonly<AccountRecord> = { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], profiles: [], lease: null };
 
 /** A new record to sort an account's items into. */
-export const emptyRecord = (): AccountRecord => ({ account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], codes: [], profiles: [], lease: null, takeovers: [] });
-
-/** What an emailed code is for: a new device (VERIFY#), or moving the session to an installation (TAKEOVER#). */
-export type CodeKind = "device" | "takeover";
+export const emptyRecord = (): AccountRecord => ({ account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], profiles: [], lease: null });
 
 /** How a write conditioned on what was read went: made, or not, as something changed since (read again and decide again). */
 export type Written = "written" | "conflict";
 
 /**
- * A device registering, as one transaction (access pattern 3): the DEVICE# item put (new, or a
- * removed one coming back), its code kept, and on the account one more of the plan's devices taken,
- * on condition that fewer than `maxDevices` are, and that its `version` is still the one decided on.
+ * A device registering, as one transaction (access pattern 3): the DEVICE# item put ACTIVE (new, or
+ * a removed one coming back), and on the account one more of the plan's devices taken, on condition
+ * that fewer than `maxDevices` are, and that its `version` is still the one decided on.
  */
 export interface Registration {
   version: number;
@@ -196,43 +178,17 @@ export interface Registration {
   was: null | "REMOVED";
   /** The plan's devices; null for no limit (the owner's). */
   maxDevices: number | null;
-  code: CodeItem;
-  /** The account's code sends of the last day, with this one. */
-  recentCodes: string[];
-}
-
-/** A new code for a device that waits on one (PENDING), or an active one asking again from another sign-in: the device's status must still be `status`. */
-export interface CodeSend {
-  version: number;
-  status: "PENDING" | "ACTIVE";
-  code: CodeItem;
-  recentCodes: string[];
 }
 
 /**
- * A code that couldn't be emailed (a device's or a takeover's), taken back: its item deleted, if it is still the one written,
- * and the account's `recentCodes` set back to what they were before it, if nothing changed the
- * account since its write (`version`, the version that write left). A code never sent counts
- * against no limit, and leaves no code for the device to wait on.
+ * A device that holds one of the plan's taken by this sign-in: ACTIVE, bound to `cognitoDeviceKey`,
+ * only if its status and Cognito device are still as read (`from`).
  */
-export interface CodeWithdrawal {
-  version: number;
+export interface Rebinding {
   installationId: string;
-  codeHash: string;
-  recentCodes: string[];
-  /** A device's code (VERIFY#), by default, or a session takeover's (TAKEOVER#). */
-  kind?: CodeKind;
-}
-
-/** A code entered rightly: the device becomes ACTIVE, bound to `cognitoDeviceKey`, and the code goes, both only if neither changed since. */
-export interface Verification {
-  installationId: string;
-  /** The device's status and Cognito device before (ACTIVE: another sign-in's, which this one replaces). */
+  /** The device's status and Cognito device before: ACTIVE, another sign-in's, which this one replaces; or PENDING, left from before codes were dropped. */
   from: { status: "PENDING" | "ACTIVE"; cognitoDeviceKey: string | null };
   cognitoDeviceKey: string;
-  /** The code's hash and attempts as read. */
-  codeHash: string;
-  attempts: number;
   at: string;
   details: DeviceDetails;
 }
@@ -245,7 +201,7 @@ export interface DeviceDetails {
 }
 
 /**
- * A device removed (access pattern 4): REMOVED with the time, its code gone, and on the account one
+ * A device removed (access pattern 4): REMOVED with the time, and on the account one
  * fewer of the plan's devices and `recentSwaps` as given (the last 30 days' removals, with this one
  * for an ACTIVE device), on condition that its `version` is still the one decided on.
  */
@@ -257,25 +213,15 @@ export interface Removal {
   recentSwaps: string[];
 }
 
-/** A code emailed to move the session to an installation (TAKEOVER#), kept as the account's code sends allow at its `version`. */
-export interface TakeoverCodeSend {
-  version: number;
-  code: CodeItem;
-  recentCodes: string[];
-}
-
 /**
- * The session moved to the installation whose takeover code was entered rightly: the LEASE put, on
- * condition that it is still the holding read (`fromSessionId`), or none, or run out; and the code
- * taken, as read. Both or neither.
+ * The session moved to the installation that asked to take it over: the LEASE put, on condition
+ * that it is still the holding read (`fromSessionId`), or none, or run out.
  */
 export interface Takeover {
   lease: LeaseItem;
   fromSessionId: string | null;
   /** The server's time, ISO 8601: a lease run out by then may be taken whoever held it. */
   now: string;
-  codeHash: string;
-  attempts: number;
 }
 
 /** How a profile claim went: claimed now, claimed before (nothing used), or the plan's people all claimed. */
@@ -331,14 +277,8 @@ export interface Accounts {
   acceptTerms(userId: string, acceptance: Acceptance): Promise<string>;
   /** Registers a device within the plan's limit (Registration). */
   registerDevice(userId: string, registration: Registration): Promise<Written>;
-  /** Keeps a new code for a device (CodeSend), replacing any it had. */
-  sendCode(userId: string, send: CodeSend): Promise<Written>;
-  /** Takes back a code that couldn't be emailed (CodeWithdrawal). */
-  withdrawCode(userId: string, withdrawal: CodeWithdrawal): Promise<Written>;
-  /** Counts a wrong code against the installation's code of `kind` (a device's, by default), only if `attempts` is still what was read. */
-  countAttempt(userId: string, installationId: string, attempts: number, kind?: CodeKind): Promise<Written>;
-  /** Activates a device whose code was entered rightly (Verification). */
-  verifyDevice(userId: string, verification: Verification): Promise<Written>;
+  /** Binds a device that holds one of the plan's to this sign-in (Rebinding). */
+  rebindDevice(userId: string, rebinding: Rebinding): Promise<Written>;
   /** An ACTIVE device's details and when it was last seen, while it is still bound to `cognitoDeviceKey`. */
   touchDevice(userId: string, installationId: string, change: { cognitoDeviceKey: string; at: string; details: DeviceDetails }): Promise<Written>;
   /** Removes a device (Removal). */
@@ -365,9 +305,7 @@ export interface Accounts {
    * condition that there is none, it is that installation's, or it ran out by `now`.
    */
   putLease(userId: string, lease: LeaseItem, now: string): Promise<Written>;
-  /** Keeps a takeover code for an installation (TakeoverCodeSend), replacing any it had. */
-  sendTakeoverCode(userId: string, send: TakeoverCodeSend): Promise<Written>;
-  /** Moves the session to the installation whose takeover code was entered (Takeover). */
+  /** Moves the session to the installation that asked to take it over (Takeover). */
   takeOver(userId: string, takeover: Takeover): Promise<Written>;
   /** Gives the session up, if `installationId` holds it: "conflict" when it doesn't. */
   releaseLease(userId: string, installationId: string): Promise<Written>;
@@ -384,12 +322,8 @@ export const planKey = (plan: PlanId) => ({ PK: `PLAN#${plan}`, SK: "ENTITLEMENT
 /** A computer's trial claim: keyed by the backend's own HMAC of the app's machine key (computers.ts), never the machine's id. */
 export const trialComputerKey = (computer: string) => ({ PK: `TRIALCOMPUTER#${computer}`, SK: "CLAIM" });
 export const deviceKey = (userId: string, installationId: string) => ({ PK: userKey(userId), SK: `DEVICE#${installationId}` });
-export const codeKey = (userId: string, installationId: string) => ({ PK: userKey(userId), SK: `VERIFY#${installationId}` });
 export const profileKey = (userId: string, key: string) => ({ PK: userKey(userId), SK: `PROFILE#${key}` });
 export const leaseKey = (userId: string) => ({ PK: userKey(userId), SK: "LEASE" });
-export const takeoverKey = (userId: string, installationId: string) => ({ PK: userKey(userId), SK: `TAKEOVER#${installationId}` });
-/** The key of an installation's code of `kind`. */
-const codeKeyOf = (kind: CodeKind) => (kind === "takeover" ? takeoverKey : codeKey);
 export const testerKey = (userId: string) => ({ PK: userKey(userId), SK: "TESTER" });
 /** Every tester, in GSI1: the owner's list. */
 export const TESTERS_INDEX = "TESTERS";
@@ -403,22 +337,21 @@ function versionIs(version: number) {
     : { condition: "#version = :version", names: { "#version": "version" }, values: { ":version": version } };
 }
 
-/** An item's attributes with its keys, as the document client takes it. */
-const codeItem = (userId: string, code: CodeItem, kind: CodeKind = "device") => ({ ...codeKeyOf(kind)(userId, code.installationId), ...code });
-
-/** Files `item`, of sort key `sk`, into its place in `record`; items of other kinds (TERMS#, SIGNAL#) are left out. */
+/**
+ * Files `item`, of sort key `sk`, into its place in `record`; items of other kinds (TERMS#, SIGNAL#,
+ * and the VERIFY# and TAKEOVER# codes left from before codes were dropped, which the table's time to
+ * live tidies away) are left out.
+ */
 export function sortInto(record: AccountRecord, sk: string, item: Record<string, unknown>): void {
   if (sk === "ACCOUNT") record.account = item as AccountItem;
   else if (sk === "TRIAL") record.trial = item as unknown as TrialItem;
   else if (sk === "SUBSCRIPTION") record.subscription = item as unknown as SubscriptionItem;
   else if (sk === "TESTER") record.tester = item as unknown as TesterItem;
   else if (sk === "ENTITLEMENTS") record.entitlements = item;
-  // The installation, code and claim are their sort keys': what an item says of itself can't name another.
+  // The installation and claim are their sort keys': what an item says of itself can't name another.
   else if (sk.startsWith("DEVICE#")) record.devices.push({ ...item, installationId: sk.slice("DEVICE#".length) } as DeviceItem);
-  else if (sk.startsWith("VERIFY#")) record.codes.push({ ...item, installationId: sk.slice("VERIFY#".length) } as CodeItem);
   else if (sk.startsWith("PROFILE#")) record.profiles.push({ ...item, key: sk.slice("PROFILE#".length) } as ProfileClaimItem);
   else if (sk === "LEASE") record.lease = item as unknown as LeaseItem;
-  else if (sk.startsWith("TAKEOVER#")) record.takeovers.push({ ...item, installationId: sk.slice("TAKEOVER#".length) } as CodeItem);
 }
 
 /** `SET #a = :a, ...` for `fields`, with the names and values it uses: every name aliased, as DynamoDB reserves many (status, label). */
@@ -547,7 +480,7 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         return current.termsAcceptedAt;
       }
     },
-    async registerDevice(userId, { version, device, was, maxDevices, code, recentCodes }) {
+    async registerDevice(userId, { version, device, was, maxDevices }) {
       const pinned = versionIs(version);
       const { installationId, ...attributes } = device;
       return written(
@@ -564,17 +497,16 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
                     : { ConditionExpression: "#status = :removed", ExpressionAttributeNames: { "#status": "status" }, ExpressionAttributeValues: { ":removed": "REMOVED" } }),
                 },
               },
-              { Put: { TableName: tableName, Item: codeItem(userId, code) } },
               {
                 Update: {
                   TableName: tableName,
                   Key: accountKey(userId),
-                  UpdateExpression: "SET activeDevices = if_not_exists(activeDevices, :zero) + :one, recentCodes = :codes, #version = :next",
+                  UpdateExpression: "SET activeDevices = if_not_exists(activeDevices, :zero) + :one, #version = :next",
                   // The plan's limit is the transaction's own condition: two installations registering at once can't both pass it.
                   // With none (the owner's), the devices are still counted, should the account have one later.
                   ConditionExpression: `attribute_exists(PK) AND ${pinned.condition}${maxDevices === null ? "" : " AND (attribute_not_exists(activeDevices) OR activeDevices < :max)"}`,
                   ExpressionAttributeNames: pinned.names,
-                  ExpressionAttributeValues: { ...pinned.values, ":zero": 0, ":one": 1, ":codes": recentCodes, ":next": version + 1, ...(maxDevices === null ? {} : { ":max": maxDevices }) },
+                  ExpressionAttributeValues: { ...pinned.values, ":zero": 0, ":one": 1, ":next": version + 1, ...(maxDevices === null ? {} : { ":max": maxDevices }) },
                 },
               },
             ],
@@ -582,89 +514,23 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         ),
       );
     },
-    async sendCode(userId, { version, status, code, recentCodes }) {
-      const pinned = versionIs(version);
-      return written(
-        client.send(
-          new TransactWriteCommand({
-            TransactItems: [
-              { ConditionCheck: { TableName: tableName, Key: deviceKey(userId, code.installationId), ConditionExpression: "#status = :status", ExpressionAttributeNames: { "#status": "status" }, ExpressionAttributeValues: { ":status": status } } },
-              { Put: { TableName: tableName, Item: codeItem(userId, code) } },
-              {
-                Update: {
-                  TableName: tableName,
-                  Key: accountKey(userId),
-                  UpdateExpression: "SET recentCodes = :codes, #version = :next",
-                  ConditionExpression: `attribute_exists(PK) AND ${pinned.condition}`,
-                  ExpressionAttributeNames: pinned.names,
-                  ExpressionAttributeValues: { ...pinned.values, ":codes": recentCodes, ":next": version + 1 },
-                },
-              },
-            ],
-          }),
-        ),
-      );
-    },
-    async withdrawCode(userId, { version, installationId, codeHash, recentCodes, kind = "device" }) {
-      const pinned = versionIs(version);
-      return written(
-        client.send(
-          new TransactWriteCommand({
-            TransactItems: [
-              { Delete: { TableName: tableName, Key: codeKeyOf(kind)(userId, installationId), ConditionExpression: "codeHash = :hash", ExpressionAttributeValues: { ":hash": codeHash } } },
-              {
-                Update: {
-                  TableName: tableName,
-                  Key: accountKey(userId),
-                  UpdateExpression: "SET recentCodes = :codes, #version = :next",
-                  ConditionExpression: `attribute_exists(PK) AND ${pinned.condition}`,
-                  ExpressionAttributeNames: pinned.names,
-                  ExpressionAttributeValues: { ...pinned.values, ":codes": recentCodes, ":next": version + 1 },
-                },
-              },
-            ],
-          }),
-        ),
-      );
-    },
-    async countAttempt(userId, installationId, attempts, kind = "device") {
-      return written(
-        client.send(
-          new UpdateCommand({
-            TableName: tableName,
-            Key: codeKeyOf(kind)(userId, installationId),
-            UpdateExpression: "SET attempts = :next",
-            ConditionExpression: "attempts = :seen",
-            ExpressionAttributeValues: { ":next": attempts + 1, ":seen": attempts },
-          }),
-        ),
-      );
-    },
-    async verifyDevice(userId, { installationId, from, cognitoDeviceKey, codeHash, attempts, at, details }) {
+    async rebindDevice(userId, { installationId, from, cognitoDeviceKey, at, details }) {
       const set = setting({ status: "ACTIVE", cognitoDeviceKey, verifiedAt: at, lastSeenAt: at, ...details });
       const condition =
         from.status === "PENDING" ? "#status = :pending" : from.cognitoDeviceKey === null ? "#status = :active AND attribute_not_exists(#cognitoDeviceKey)" : "#status = :active AND #cognitoDeviceKey = :previous";
       return written(
         client.send(
-          new TransactWriteCommand({
-            TransactItems: [
-              {
-                Update: {
-                  TableName: tableName,
-                  Key: deviceKey(userId, installationId),
-                  UpdateExpression: `SET ${set.expression}`,
-                  ConditionExpression: condition,
-                  ExpressionAttributeNames: set.names,
-                  // Only the values the condition names: DynamoDB refuses one it doesn't use.
-                  ExpressionAttributeValues: {
-                    ...set.values,
-                    ...(from.status === "PENDING" ? { ":pending": "PENDING" } : { ":active": "ACTIVE", ...(from.cognitoDeviceKey ? { ":previous": from.cognitoDeviceKey } : {}) }),
-                  },
-                },
-              },
-              // The code entered is the one read, with no wrong attempt counted since.
-              { Delete: { TableName: tableName, Key: codeKey(userId, installationId), ConditionExpression: "codeHash = :hash AND attempts = :seen", ExpressionAttributeValues: { ":hash": codeHash, ":seen": attempts } } },
-            ],
+          new UpdateCommand({
+            TableName: tableName,
+            Key: deviceKey(userId, installationId),
+            UpdateExpression: `SET ${set.expression}`,
+            ConditionExpression: condition,
+            ExpressionAttributeNames: set.names,
+            // Only the values the condition names: DynamoDB refuses one it doesn't use.
+            ExpressionAttributeValues: {
+              ...set.values,
+              ...(from.status === "PENDING" ? { ":pending": "PENDING" } : { ":active": "ACTIVE", ...(from.cognitoDeviceKey ? { ":previous": from.cognitoDeviceKey } : {}) }),
+            },
           }),
         ),
       );
@@ -711,7 +577,6 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
                   ExpressionAttributeValues: { ...pinned.values, ":one": 1, ":swaps": recentSwaps, ":next": version + 1 },
                 },
               },
-              { Delete: { TableName: tableName, Key: codeKey(userId, installationId) } },
             ],
           }),
         ),
@@ -823,45 +688,15 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         ),
       );
     },
-    async sendTakeoverCode(userId, { version, code, recentCodes }) {
-      const pinned = versionIs(version);
+    async takeOver(userId, { lease, fromSessionId, now }) {
       return written(
         client.send(
-          new TransactWriteCommand({
-            TransactItems: [
-              { Put: { TableName: tableName, Item: codeItem(userId, code, "takeover") } },
-              {
-                Update: {
-                  TableName: tableName,
-                  Key: accountKey(userId),
-                  // The account's code sends, device and takeover codes alike, at its version.
-                  UpdateExpression: "SET recentCodes = :codes, #version = :next",
-                  ConditionExpression: `attribute_exists(PK) AND ${pinned.condition}`,
-                  ExpressionAttributeNames: pinned.names,
-                  ExpressionAttributeValues: { ...pinned.values, ":codes": recentCodes, ":next": version + 1 },
-                },
-              },
-            ],
-          }),
-        ),
-      );
-    },
-    async takeOver(userId, { lease, fromSessionId, now, codeHash, attempts }) {
-      return written(
-        client.send(
-          new TransactWriteCommand({
-            TransactItems: [
-              {
-                Put: {
-                  TableName: tableName,
-                  Item: { ...leaseKey(userId), ...lease },
-                  // The holding the code was asked against (its renewals keep its sessionId), or none left by now.
-                  ConditionExpression: `attribute_not_exists(PK) OR leaseUntil <= :now${fromSessionId ? " OR sessionId = :from" : ""}`,
-                  ExpressionAttributeValues: { ":now": now, ...(fromSessionId ? { ":from": fromSessionId } : {}) },
-                },
-              },
-              { Delete: { TableName: tableName, Key: takeoverKey(userId, lease.installationId), ConditionExpression: "codeHash = :hash AND attempts = :seen", ExpressionAttributeValues: { ":hash": codeHash, ":seen": attempts } } },
-            ],
+          new PutCommand({
+            TableName: tableName,
+            Item: { ...leaseKey(userId), ...lease },
+            // The holding the takeover was decided against (its renewals keep its sessionId), or none left by now.
+            ConditionExpression: `attribute_not_exists(PK) OR leaseUntil <= :now${fromSessionId ? " OR sessionId = :from" : ""}`,
+            ExpressionAttributeValues: { ":now": now, ...(fromSessionId ? { ":from": fromSessionId } : {}) },
           }),
         ),
       );
