@@ -1,6 +1,6 @@
-import type { AccountRecord } from "./accounts.ts";
+import type { AccountRecord, TrialItem } from "./accounts.ts";
 import { timestamp } from "./http.ts";
-import { isPlan, type PlanId, TESTER_PLAN } from "./plans.ts";
+import { isPlan, type PlanId, TESTER_PLAN, TRIAL_FINISH_MINUTES, TRIAL_SIGNUPS } from "./plans.ts";
 import { grantState, type GrantState } from "./roles.ts";
 
 /**
@@ -23,9 +23,9 @@ export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUSES)[number];
 /** How long a past-due account keeps its access, from the first failed payment. */
 export const PAST_DUE_GRACE_HOURS = 72;
 
-/** Why an account may use the app: the owner's (roles.ts); a tester's; a trial; paid; within a failed payment's grace; cancelled, its period running. */
+/** Why an account may use the app: the owner's (roles.ts); a tester's; a trial with sign-ups left (or its last one's TRIAL_FINISH_MINUTES); paid; within a failed payment's grace; cancelled, its period running. */
 export const ALLOWED = ["owner", "tester", "trial", "subscription_active", "past_due_grace", "cancelled_until_period_end"] as const;
-/** Why it may not: turned off; its trial over, or none to be had on this computer, or the app didn't say which computer it is; its tester grant over; neither a trial nor a subscription; unpaid past the grace; its subscription over. */
+/** Why it may not: turned off; its trial's sign-ups used, or none to be had on this computer, or the app didn't say which computer it is; its tester grant over; neither a trial nor a subscription; unpaid past the grace; its subscription over. */
 export const REFUSED = ["account_disabled", "trial_ended", "trial_used_on_this_computer", "computer_unidentified", "tester_ended", "no_trial_or_subscription", "payment_past_due", "subscription_ended"] as const;
 export type AccessReason = (typeof ALLOWED)[number] | (typeof REFUSED)[number];
 
@@ -41,7 +41,8 @@ export interface AccountStatus {
   plan: PlanId | null;
   role: Role;
   access: { allowed: boolean; reason: AccessReason };
-  trial: { plan: PlanId | null; startedAt: string; endsAt: string; remainingSeconds: number } | null;
+  /** The trial's sign-ups: how many it has, has taken and has left (none, once over). */
+  trial: { plan: PlanId | null; startedAt: string; signups: number; signupsUsed: number; signupsLeft: number } | null;
   subscription: { status: string; plan: PlanId | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null } | null;
   /** The owner's grant of tester access, running or not, and how it stands; null for an account never made a tester. */
   tester: { state: GrantState; grantedAt: string; endsAt: string | null; cancelledAt: string | null } | null;
@@ -55,7 +56,8 @@ export type StatusInput = Pick<AccountRecord, "account" | "trial" | "subscriptio
  * the owner's account is OWNER, whatever else it has; then a running tester grant is TESTER (Pro);
  * then a subscription decides (ACTIVE; PAST_DUE, with access for PAST_DUE_GRACE_HOURS from its
  * `pastDueSince`, then without; CANCELLED, with access until `currentPeriodEnd`, then EXPIRED);
- * then the trial (TRIAL while `endsAt` is ahead, then EXPIRED); an account with none of them is
+ * then the trial (TRIAL while it has sign-ups left, and for TRIAL_FINISH_MINUTES after its last was
+ * taken, so the sign-ups running then finish; then EXPIRED); an account with none of them is
  * EXPIRED, `tester_ended` where it had a grant. A time that isn't one, or a status no rule knows,
  * gives no access.
  */
@@ -77,7 +79,7 @@ export function accountStatus(record: StatusInput, now: Date): AccountStatus {
     else if (subscription.status === "PAST_DUE") [state, reason] = ["PAST_DUE", ahead(graceEnds) ? "past_due_grace" : "payment_past_due"];
     else if (subscription.status === "CANCELLED" && ahead(Date.parse(subscription.currentPeriodEnd ?? ""))) [state, reason] = ["CANCELLED", "cancelled_until_period_end"];
     else [state, reason] = ["EXPIRED", "subscription_ended"];
-  } else if (trial && ahead(Date.parse(trial.endsAt))) [state, reason] = ["TRIAL", "trial"];
+  } else if (trial && trialRuns(trial, at)) [state, reason] = ["TRIAL", "trial"];
   else if (tester) [state, reason] = ["EXPIRED", "tester_ended"];
   else if (trial) [state, reason] = ["EXPIRED", "trial_ended"];
   else [state, reason] = ["EXPIRED", record.trialRefused ?? "no_trial_or_subscription"];
@@ -89,9 +91,7 @@ export function accountStatus(record: StatusInput, now: Date): AccountStatus {
     plan: role === "owner" ? null : role === "tester" ? TESTER_PLAN : subscription ? planOf(subscription.plan) : trial ? planOf(trial.plan) : null,
     role,
     access: { allowed: (ALLOWED as readonly string[]).includes(reason), reason },
-    trial: trial
-      ? { plan: planOf(trial.plan), startedAt: trial.startedAt, endsAt: trial.endsAt, remainingSeconds: Math.max(0, Math.floor((Date.parse(trial.endsAt) - at) / 1000) || 0) }
-      : null,
+    trial: trial ? { plan: planOf(trial.plan), startedAt: trial.startedAt, ...trialSignups(trial) } : null,
     subscription: subscription
       ? {
           status: subscription.status,
@@ -103,6 +103,21 @@ export function accountStatus(record: StatusInput, now: Date): AccountStatus {
       : null,
     tester: tester && grant ? { state: grant, grantedAt: tester.grantedAt, endsAt: tester.endsAt ?? null, cancelledAt: tester.cancelledAt ?? null } : null,
   };
+}
+
+/** A trial's sign-ups: how many it has (TRIAL_SIGNUPS, on a TRIAL from the 24-hour trial), has taken, and has left. */
+export function trialSignups(trial: Pick<TrialItem, "signups" | "signupsUsed">): { signups: number; signupsUsed: number; signupsLeft: number } {
+  const whole = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null);
+  const signups = whole(trial.signups) ?? TRIAL_SIGNUPS;
+  // A count that isn't one is a trial used up: it gives nothing more.
+  const signupsUsed = trial.signupsUsed === undefined ? 0 : (whole(trial.signupsUsed) ?? signups);
+  return { signups, signupsUsed, signupsLeft: Math.max(0, signups - signupsUsed) };
+}
+
+/** Whether the trial still lets the account in at `at` (ms): sign-ups left, or its last taken less than TRIAL_FINISH_MINUTES ago. */
+function trialRuns(trial: TrialItem, at: number): boolean {
+  if (trialSignups(trial).signupsLeft > 0) return true;
+  return at < Date.parse(trial.usedUpAt ?? "") + TRIAL_FINISH_MINUTES * 60_000;
 }
 
 /**

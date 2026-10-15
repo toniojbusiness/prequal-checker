@@ -1,8 +1,8 @@
 // The gate the app opens through (src/main/api/accessGate.ts): shut signed out; open once GET /me
 // lets the account in, and for a day after on that answer, kept on disk for every process of the
 // installation; shut at once by an answer that doesn't; past the day, asked again, and shut while
-// the backend can't be reached; a new account's trial shown once first; another account's answer
-// never opens it.
+// the backend can't be reached; a new account's trial shown once first; a trial whose sign-ups are
+// used shut once nothing runs; another account's answer never opens it.
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 /** A process of the installation: its sign-in, its GET /me (answering `answers`, or failing), and its clock. */
-function processOf(file: string, shared: { userId: string | null; madeHere?: boolean; clock: { now: number }; answer: PlanView | "offline"; asked: number }) {
+function processOf(file: string, shared: { userId: string | null; madeHere?: boolean; busy?: boolean; clock: { now: number }; answer: PlanView | "offline"; asked: number }) {
   const authListeners: Array<(view: AuthView) => void> = [];
   const answerListeners: Array<(view: PlanView, userId: string) => void> = [];
   const gate = new AccessGate({
@@ -44,6 +44,7 @@ function processOf(file: string, shared: { userId: string | null; madeHere?: boo
     file,
     vault,
     now: () => shared.clock.now,
+    busy: () => !!shared.busy,
     schedule: () => ({ cancel: () => undefined }),
   });
   const seen: GateView[] = [];
@@ -55,7 +56,7 @@ function setup() {
   const dir = mkdtempSync(path.join(tmpdir(), "pq-gate-test-"));
   dirs.push(dir);
   const file = path.join(dir, "access-check.bin");
-  const shared = { userId: null as string | null, madeHere: false, clock: { now: Date.parse("2026-10-14T12:00:00Z") }, answer: TRIAL as PlanView | "offline", asked: 0 };
+  const shared = { userId: null as string | null, madeHere: false, busy: false, clock: { now: Date.parse("2026-10-14T12:00:00Z") }, answer: TRIAL as PlanView | "offline", asked: 0 };
   return { file, shared, open: () => processOf(file, shared) };
 }
 
@@ -140,6 +141,20 @@ test("a new account made here sees its trial once first; going on opens the app"
   assert.equal(app.gate.isOpen(), false);
   assert.equal(app.gate.continue().state, "open");
   assert.equal((await app.gate.check()).state, "open");
+});
+
+test("a trial whose sign-ups are all used shows the plan choice, but not while a site runs: its last sign-ups finish first", async () => {
+  const { shared, open } = setup();
+  shared.userId = "user-a";
+  shared.answer = { ...TRIAL, trialSignupsLeft: 1, trialSignups: 30 };
+  const app = open();
+  assert.equal((await app.gate.check()).state, "open");
+  shared.busy = true;
+  shared.answer = { ...TRIAL, trialSignupsLeft: 0, trialSignups: 30 };
+  assert.equal((await app.gate.check()).state, "open", "the 30th sign-up is running");
+  shared.busy = false;
+  assert.equal((await app.gate.check()).state, "plan");
+  assert.equal(app.gate.isOpen(), false);
 });
 
 test("a clock set back past the answer kept doesn't stretch the day", async () => {

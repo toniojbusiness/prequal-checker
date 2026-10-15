@@ -4,7 +4,7 @@ import type { AuthService } from "./authService";
 import { ACCOUNT_STATES, type Me, PLANS } from "./contract";
 
 /** No answer to show: signed out, offline, or a backend that doesn't say. */
-export const UNKNOWN_PLAN: PlanView = { state: "unknown", plan: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null };
+export const UNKNOWN_PLAN: PlanView = { state: "unknown", plan: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null };
 
 /**
  * The signed-in account's plan and state, from GET /me. A display of the backend's answer: what
@@ -22,14 +22,13 @@ export class SubscriptionService {
   constructor(
     private readonly api: ApiClient | null,
     private readonly auth: Pick<AuthService, "signedIn">,
-    private readonly now: () => number = Date.now,
   ) {}
 
   /** The account as GET /me says it now; "unknown" signed out, or where the answer doesn't say. A request that fails rejects. */
   async current(request: RequestOptions = {}): Promise<PlanView> {
     if (!this.api || !this.auth.signedIn()) return (this.said = UNKNOWN_PLAN);
     const me = await this.api.get<Me | undefined>("/me", request);
-    this.said = viewOf(me, this.now());
+    this.said = viewOf(me);
     for (const listener of this.answers) listener(this.said, typeof me?.userId === "string" ? me.userId : "");
     return this.said;
   }
@@ -67,11 +66,10 @@ export class SubscriptionService {
   }
 }
 
-/** The account as `me` (GET /me's answer, at `answered` on this computer's clock) says it; "unknown" where it doesn't say. */
-function viewOf(me: Me | undefined, answered: number): PlanView {
+/** The account as `me` (GET /me's answer) says it; "unknown" where it doesn't say. */
+function viewOf(me: Me | undefined): PlanView {
   const account: Partial<NonNullable<Me["account"]>> | undefined = me?.account;
   if (!account || !(ACCOUNT_STATES as readonly unknown[]).includes(account.state)) return UNKNOWN_PLAN;
-  const remaining: unknown = account.trial?.remainingSeconds;
   const reason: unknown = account.access?.reason;
   const testerEnd: unknown = account.tester?.endsAt;
   const runs: unknown = account.usage?.runs;
@@ -84,8 +82,8 @@ function viewOf(me: Me | undefined, answered: number): PlanView {
     testerEndsAt: typeof testerEnd === "string" && !Number.isNaN(Date.parse(testerEnd)) ? testerEnd : null,
     allowed: account.access?.allowed === true,
     reason: typeof reason === "string" ? reason : null,
-    trialEndsAt: typeof remaining === "number" && Number.isFinite(remaining) && remaining >= 0 ? answered + remaining * 1000 : null,
-    trialEnd: time(account.trial?.endsAt),
+    trialSignupsLeft: count(account.trial?.signupsLeft) ? account.trial.signupsLeft : null,
+    trialSignups: count(account.trial?.signups) ? account.trial.signups : null,
     periodEnd: time(account.subscription?.currentPeriodEnd),
     cancelAtPeriodEnd: account.subscription?.cancelAtPeriodEnd === true,
     graceEndsAt: time(account.subscription?.graceEndsAt),

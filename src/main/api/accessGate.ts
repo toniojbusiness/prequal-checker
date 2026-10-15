@@ -9,7 +9,9 @@ import type { SubscriptionService } from "./subscriptionService";
 /**
  * Whether the app opens (GateView): the window shows a profile, its sites, runs, Activity and Gmail,
  * and the main process answers them to it, only while an account is signed in here and the backend
- * said, within the last day, that it may use the app (a trial, a plan, the owner's or a tester's).
+ * said, within the last day, that it may use the app (a trial, a plan, the owner's or a tester's). A
+ * trial whose sign-ups are all used shows the plan choice as soon as no site is running: the backend
+ * lets the account in a while longer only so those running then can finish.
  *
  * The backend's last word is GET /me's, whoever asked it (SubscriptionService's answers). An answer
  * that lets the account in is kept, encrypted, in userData/access-check.bin, with when it came, for
@@ -44,6 +46,8 @@ export interface AccessGateOptions {
   file: string;
   vault: Vault;
   now?: () => number;
+  /** Whether a site's run is going, which a trial's last sign-ups finish in before the plan choice shows. */
+  busy?: () => boolean;
   /** Runs `work` in `ms`: setTimeout, unref'd, so a command-line run isn't kept going by it. */
   schedule?: (work: () => void, ms: number) => { cancel(): void };
 }
@@ -87,6 +91,7 @@ export class AccessGate {
     if (answer && answer.state !== "unknown") {
       if (answer.reason === "terms_required") return { state: "terms", offline: false, problem: null };
       if (!answer.allowed) return { state: "plan", offline: false, problem: null };
+      if (answer.state === "TRIAL" && answer.trialSignupsLeft === 0 && !this.options.busy?.()) return { state: "plan", offline: false, problem: null };
     }
     if (!this.withinDay(userId)) return { state: "checking", offline: false, problem: this.unreachable === userId ? UNREACHABLE : null };
     if (this.options.auth.signedUpHere() && this.welcomed !== userId && answer?.state === "TRIAL") return { state: "welcome", offline: false, problem: null };

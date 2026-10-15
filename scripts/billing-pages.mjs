@@ -32,11 +32,15 @@ export const BILLING = "billing";
 export const PAGES = {
   success: {
     title: "Thanks for subscribing",
-    lines: ["Stripe emails your receipt once your payment goes through, usually at once.", "Return to OneProfile: your plan shows there as soon as it does. You can close this tab."],
+    lines: [
+      "Stripe emails your receipt once your payment goes through, usually at once.",
+      "Your plan takes the free trial's place, so its 30-sign-up limit no longer applies.",
+      "Return to OneProfile: your plan shows there as soon as it does. You can close this tab.",
+    ],
   },
   cancel: {
     title: "No subscription was made",
-    lines: ["You weren't charged.", "Return to OneProfile to choose a plan whenever you like. You can close this tab."],
+    lines: ["You weren't charged.", "If you're on the free trial, the sign-ups it has left are still yours.", "Return to OneProfile to choose a plan whenever you like. You can close this tab."],
   },
   done: {
     title: "All set",

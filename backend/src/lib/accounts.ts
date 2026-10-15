@@ -84,12 +84,26 @@ export interface ProfileClaimItem {
   installationId?: string;
 }
 
-/** The account's one trial, started by the server at its first GET /me with the current terms accepted. */
+/**
+ * The account's one trial, started by the server at its first GET /me with the current terms
+ * accepted: its sign-ups (TRIAL_SIGNUPS, plans.ts), taken one a site and profile as each starts
+ * (POST /trial/signups). A TRIAL from the 24-hour trial (`endsAt`, no `signups`) is a trial of
+ * TRIAL_SIGNUPS, none used: its end is never read.
+ */
 export interface TrialItem {
   plan: string;
-  /** The server's times, ISO 8601. */
+  /** The server's time it started, ISO 8601. */
   startedAt: string;
-  endsAt: string;
+  /** How many sign-ups it has: TRIAL_SIGNUPS when it started. */
+  signups?: number;
+  /** How many it has taken. */
+  signupsUsed?: number;
+  /** When the last of them was taken (ISO 8601): the account is let in TRIAL_FINISH_MINUTES more. */
+  usedUpAt?: string;
+  /** The code of the one profile it is for (the app's, runs.ts), set by its first sign-up. */
+  profile?: string;
+  /** The 24-hour trial's end, on a TRIAL from before: never read. */
+  endsAt?: string;
   /** The installation it started on. */
   installationId?: string;
   /** The TRIALCOMPUTER# key of the computer it started on, which no other account's trial may start on. */
@@ -257,11 +271,12 @@ export interface Acceptance {
   network: string | null;
 }
 
-/** A trial to start: its times are the server's. */
+/** A trial to start: its time is the server's. */
 export interface TrialStart {
   plan: PlanId;
   startedAt: string;
-  endsAt: string;
+  /** Its sign-ups: TRIAL_SIGNUPS. */
+  signups: number;
   installationId: string | null;
   /** The computer's TRIALCOMPUTER# key (computers.ts). */
   computer: string;
@@ -269,6 +284,22 @@ export interface TrialStart {
 
 /** How starting a trial went: started; the account had one already (another request started it); or the computer had one, for another account. */
 export type TrialOutcome = "started" | "exists" | "computer_used";
+
+/**
+ * One of a trial's sign-ups to take (POST /trial/signups): the site's and profile's codes (the
+ * app's, runs.ts), on condition the TRIAL still has `seen` taken (another request's since means
+ * deciding again), and whether it is the trial's last.
+ */
+export interface TrialSignup {
+  profile: string;
+  site: string;
+  at: string;
+  seen: number;
+  last: boolean;
+}
+
+/** How taking a trial's sign-up went: taken now; taken before, for this site and profile (nothing used); or the TRIAL changed since it was read. */
+export type TrialSignupOutcome = "taken" | "exists" | "conflict";
 
 /** A tester as the owner's list has it: the grant, and whose account it is. */
 export type TesterGrant = TesterItem & { userId: string };
@@ -289,6 +320,15 @@ export interface Accounts {
    * item and the computer's TRIALCOMPUTER# claim, both or neither, each only if there is none.
    */
   startTrial(userId: string, trial: TrialStart): Promise<TrialOutcome>;
+  /**
+   * Takes one of the trial's sign-ups for a site and profile (access pattern 2b): the site's
+   * TRIALSIGNUP#<site> item put in the account's RUNS# partition, if there is none, and the TRIAL's
+   * count raised from `seen` (its profile set, the first time; when it was used up, for the last);
+   * both or neither.
+   */
+  takeTrialSignup(userId: string, signup: TrialSignup): Promise<TrialSignupOutcome>;
+  /** Whether the trial took a sign-up for the site `site` (its code), read consistently. */
+  trialSignupTaken(userId: string, site: string): Promise<boolean>;
   /**
    * Records `acceptance`: its TERMS#<version> item, kept as the record, and the account's
    * termsVersion and termsAcceptedAt, making the ACCOUNT item the first time. A version already
@@ -344,6 +384,8 @@ export const accountKey = (userId: string) => ({ PK: userKey(userId), SK: "ACCOU
 export const planKey = (plan: PlanId) => ({ PK: `PLAN#${plan}`, SK: "ENTITLEMENTS" });
 /** A computer's trial claim: keyed by the backend's own HMAC of the app's machine key (computers.ts), never the machine's id. */
 export const trialComputerKey = (computer: string) => ({ PK: `TRIALCOMPUTER#${computer}`, SK: "CLAIM" });
+/** A trial's sign-up of a site: in the account's runs partition (runs.ts), which the account's query never reads. */
+export const trialSignupKey = (userId: string, site: string) => ({ PK: `RUNS#${userId}`, SK: `TRIALSIGNUP#${site}` });
 export const deviceKey = (userId: string, installationId: string) => ({ PK: userKey(userId), SK: `DEVICE#${installationId}` });
 export const profileKey = (userId: string, key: string) => ({ PK: userKey(userId), SK: `PROFILE#${key}` });
 export const leaseKey = (userId: string) => ({ PK: userKey(userId), SK: "LEASE" });
@@ -442,7 +484,7 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
       }
       return seeded;
     },
-    async startTrial(userId, { plan, startedAt, endsAt, installationId, computer }) {
+    async startTrial(userId, { plan, startedAt, signups, installationId, computer }) {
       try {
         await client.send(
           new TransactWriteCommand({
@@ -450,7 +492,7 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
               {
                 Put: {
                   TableName: tableName,
-                  Item: { PK: userKey(userId), SK: "TRIAL", plan, startedAt, endsAt, computer, ...(installationId ? { installationId } : {}) },
+                  Item: { PK: userKey(userId), SK: "TRIAL", plan, startedAt, signups, signupsUsed: 0, computer, ...(installationId ? { installationId } : {}) },
                   ConditionExpression: "attribute_not_exists(PK)",
                 },
               },
@@ -468,6 +510,40 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         if (err instanceof TransactionCanceledException && err.CancellationReasons?.some((reason) => reason.Code === "TransactionConflict")) return "exists";
         throw err;
       }
+    },
+    async takeTrialSignup(userId, { profile, site, at, seen, last }) {
+      // The count as read: none on a TRIAL from the 24-hour trial, which has no count.
+      const counted = seen === 0 ? "(attribute_not_exists(signupsUsed) OR signupsUsed = :seen)" : "signupsUsed = :seen";
+      try {
+        await client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              { Put: { TableName: tableName, Item: { ...trialSignupKey(userId, site), profile, takenAt: at }, ConditionExpression: "attribute_not_exists(PK)" } },
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: { PK: userKey(userId), SK: "TRIAL" },
+                  UpdateExpression: `SET signupsUsed = :next, #profile = if_not_exists(#profile, :profile)${last ? ", usedUpAt = :at" : ""}`,
+                  ConditionExpression: `attribute_exists(PK) AND ${counted} AND (attribute_not_exists(#profile) OR #profile = :profile)`,
+                  ExpressionAttributeNames: { "#profile": "profile" },
+                  ExpressionAttributeValues: { ":seen": seen, ":next": seen + 1, ":profile": profile, ...(last ? { ":at": at } : {}) },
+                },
+              },
+            ],
+          }),
+        );
+        return "taken";
+      } catch (err) {
+        if (conditionFailed(err, 0)) return "exists";
+        if (conditionFailed(err, 1)) return "conflict";
+        // Two at once: the caller reads again, and the other's answers.
+        if (err instanceof TransactionCanceledException && err.CancellationReasons?.some((reason) => reason.Code === "TransactionConflict")) return "conflict";
+        throw err;
+      }
+    },
+    async trialSignupTaken(userId, site) {
+      const { Item } = (await client.send(new GetCommand({ TableName: tableName, Key: trialSignupKey(userId, site), ConsistentRead: true }))) as { Item?: Record<string, unknown> };
+      return !!Item;
     },
     async acceptTerms(userId, { version, at, installationId, network }) {
       try {

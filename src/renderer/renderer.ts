@@ -1582,7 +1582,9 @@ function renderYolo(): void {
     .map((state) => `${counted(state)} ${state === "needs-user" && counted(state) > 1 ? "need you" : YOLO_LABELS[state].toLowerCase()}`);
   if (deferred) tally.push(`${deferred} waiting for codes`);
   if (run.skipped) tally.push(`${run.skipped} skipped as done`);
-  $("yolo-summary").textContent = joinTally([ended, ...tally]);
+  // Stopped by itself (the free trial's sign-ups used): why, after the tally.
+  const summary = joinTally([ended, ...tally]);
+  $("yolo-summary").textContent = !going && run.stoppedFor ? `${summary}. ${run.stoppedFor}` : summary;
 
   const row = (entry: YoloSite) => {
     const time = [entry.startedAt && timeOf(entry.startedAt), durationOf(entry)].filter(Boolean).join(" · ");

@@ -38,12 +38,24 @@ export function memoryAccounts() {
       items.set(key(`PLAN#${plan}`, "ENTITLEMENTS"), seeded);
       return seeded;
     },
-    async startTrial(userId, { plan, startedAt, endsAt, installationId, computer }) {
+    async startTrial(userId, { plan, startedAt, signups, installationId, computer }) {
       if (items.has(key(user(userId), "TRIAL"))) return "exists";
       if (items.has(key(`TRIALCOMPUTER#${computer}`, "CLAIM"))) return "computer_used";
-      items.set(key(user(userId), "TRIAL"), { plan, startedAt, endsAt, computer, ...(installationId ? { installationId } : {}) });
+      items.set(key(user(userId), "TRIAL"), { plan, startedAt, signups, signupsUsed: 0, computer, ...(installationId ? { installationId } : {}) });
       items.set(key(`TRIALCOMPUTER#${computer}`, "CLAIM"), { userId, claimedAt: startedAt });
       return "started";
+    },
+    async takeTrialSignup(userId, { profile, site, at, seen, last }) {
+      writing("takeTrialSignup");
+      if (items.has(key(`RUNS#${userId}`, `TRIALSIGNUP#${site}`))) return "exists";
+      const trial = items.get(key(user(userId), "TRIAL"));
+      if (!trial || (trial.signupsUsed ?? 0) !== seen || (trial.profile !== undefined && trial.profile !== profile)) return "conflict";
+      items.set(key(`RUNS#${userId}`, `TRIALSIGNUP#${site}`), { profile, takenAt: at });
+      items.set(key(user(userId), "TRIAL"), { ...trial, signupsUsed: seen + 1, profile: trial.profile ?? profile, ...(last ? { usedUpAt: at } : {}) });
+      return "taken";
+    },
+    async trialSignupTaken(userId, site) {
+      return items.has(key(`RUNS#${userId}`, `TRIALSIGNUP#${site}`));
     },
     async acceptTerms(userId, { version, at, installationId, network }) {
       const found = account(userId);

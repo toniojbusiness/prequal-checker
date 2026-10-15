@@ -6,8 +6,9 @@ import { BackendFunction, type FeatureProps } from "./feature.ts";
 /**
  * The signed-in account (docs/api-contract.md): GET /me, who the caller is, their terms (with where
  * the documents are: `downloadsUrl`, the stack's distribution, under which config/terms.json places
- * them), their account's state, trial and plan, starting the trial; and POST /terms, which records
- * an acceptance. Each function is granted only the calls it makes on the table.
+ * them), their account's state, trial and plan, starting the trial; POST /trial/signups, which
+ * takes one of the trial's sign-ups; and POST /terms, which records an acceptance. Each function is
+ * granted only the calls it makes on the table.
  */
 export class Account extends Construct {
   constructor(scope: Construct, id: string, props: FeatureProps & { api: Api; data: Data; downloadsUrl: string }) {
@@ -27,6 +28,17 @@ export class Account extends Construct {
     data.grant(me.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem");
     data.fingerprintSecret.grantRead(me.role);
     api.route("GET", "/me", me.function);
+
+    // Queries the account's partition; reads whether a site's trial sign-up was taken (the
+    // account's runs partition), and takes one: a transaction of a put and an update.
+    const trialSignups = new BackendFunction(this, "TrialSignups", {
+      ...props,
+      handler: "trialSignups",
+      description: "POST /trial/signups: a sign-up starting on the free trial takes one of its 30",
+      environment,
+    });
+    data.grant(trialSignups.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem");
+    api.route("POST", "/trial/signups", trialSignups.function);
 
     // Reads the account to answer a repeat acceptance as the first; writes the record and the account in one transaction.
     const terms = new BackendFunction(this, "Terms", { ...props, handler: "terms", description: "POST /terms: the caller accepts the current terms", environment });

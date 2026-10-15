@@ -271,31 +271,31 @@ test("the subscription is unknown while no one is signed in, and asks for nothin
   assert.equal(seen.length, 0);
 });
 
-test("signed in, the subscription is GET /me's account: its state, plan, access and when its trial or paid period ends", async () => {
+test("signed in, the subscription is GET /me's account: its state, plan, access, its trial's sign-ups left and when its paid period ends", async () => {
   const auth = new SignedIn();
-  const subscription = new SubscriptionService(client({ token: () => auth.accessToken() }), auth, () => 1_791_892_800_000);
-  const trial = { plan: "pro", startedAt: "2026-10-14T00:00:00Z", endsAt: "2026-10-15T00:00:00Z", remainingSeconds: 82_800 };
-  answers = [json(200, { userId: "u", account: { state: "TRIAL", plan: "pro", access: { allowed: true, reason: "trial" }, trial, subscription: null }, entitlements: { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 } })];
-  // The trial's end on this computer's clock: the answer's time and the seconds left, whatever the backend's clock says it is.
-  assert.deepEqual(await subscription.current(), { state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialEndsAt: 1_791_892_800_000 + 82_800_000, trialEnd: "2026-10-15T00:00:00Z", periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null });
+  const subscription = new SubscriptionService(client({ token: () => auth.accessToken() }), auth);
+  const trial = { plan: "pro", startedAt: "2026-10-14T00:00:00Z", signups: 30, signupsUsed: 4, signupsLeft: 26 };
+  answers = [json(200, { userId: "u", account: { state: "TRIAL", plan: "pro", access: { allowed: true, reason: "trial" }, trial, subscription: null }, entitlements: { maxDevices: 2, maxProfiles: 1, swapsPer30Days: 2 } })];
+  // The trial's sign-ups, as the backend counts them.
+  assert.deepEqual(await subscription.current(), { state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 26, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null });
   assert.equal(seen[0]?.url, "/me");
   assert.equal(seen[0]?.headers.authorization, "Bearer token");
   const cancelled = { status: "CANCELLED", plan: "run", currentPeriodEnd: "2026-11-13T00:00:00Z", cancelAtPeriodEnd: true, graceEndsAt: null };
   answers = [json(200, { userId: "u", account: { state: "CANCELLED", plan: "run", access: { allowed: true, reason: "cancelled_until_period_end" }, trial: null, subscription: cancelled, usage: { runs: 3, centsPerRun: 999 } } })];
-  assert.deepEqual(await subscription.current(), { state: "CANCELLED", plan: "run", usage: { runs: 3, centsPerRun: 999 }, role: null, testerEndsAt: null, allowed: true, reason: "cancelled_until_period_end", trialEndsAt: null, trialEnd: null, periodEnd: "2026-11-13T00:00:00Z", cancelAtPeriodEnd: true, graceEndsAt: null });
+  assert.deepEqual(await subscription.current(), { state: "CANCELLED", plan: "run", usage: { runs: 3, centsPerRun: 999 }, role: null, testerEndsAt: null, allowed: true, reason: "cancelled_until_period_end", trialSignupsLeft: null, trialSignups: null, periodEnd: "2026-11-13T00:00:00Z", cancelAtPeriodEnd: true, graceEndsAt: null });
   const pastDue = { status: "PAST_DUE", plan: "pro", currentPeriodEnd: "2026-10-14T00:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: "2026-10-16T09:00:00Z" };
   answers = [json(200, { userId: "u", account: { state: "PAST_DUE", plan: "pro", access: { allowed: true, reason: "past_due_grace" }, trial: null, subscription: pastDue } })];
-  assert.deepEqual(await subscription.current(), { state: "PAST_DUE", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "past_due_grace", trialEndsAt: null, trialEnd: null, periodEnd: "2026-10-14T00:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: "2026-10-16T09:00:00Z" });
-  answers = [json(200, { userId: "u", account: { state: "EXPIRED", plan: "starter", access: { allowed: "yes", reason: 7 }, trial: { remainingSeconds: -5, endsAt: "yesterday" }, subscription: { cancelAtPeriodEnd: "yes", graceEndsAt: 5 }, usage: { runs: -1, centsPerRun: "999" } } })];
-  assert.deepEqual(await subscription.current(), { state: "EXPIRED", plan: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null }, "nothing it doesn't understand");
+  assert.deepEqual(await subscription.current(), { state: "PAST_DUE", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "past_due_grace", trialSignupsLeft: null, trialSignups: null, periodEnd: "2026-10-14T00:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: "2026-10-16T09:00:00Z" });
+  answers = [json(200, { userId: "u", account: { state: "EXPIRED", plan: "starter", access: { allowed: "yes", reason: 7 }, trial: { signupsLeft: -5, signups: "30" }, subscription: { cancelAtPeriodEnd: "yes", graceEndsAt: 5 }, usage: { runs: -1, centsPerRun: "999" } } })];
+  assert.deepEqual(await subscription.current(), { state: "EXPIRED", plan: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null }, "nothing it doesn't understand");
   // The owner's account and a tester's, as GET /me says them.
-  answers = [json(200, { userId: "u", account: { state: "OWNER", plan: null, access: { allowed: true, reason: "owner" }, trial: null, subscription: null, role: "owner", tester: null }, entitlements: { maxDevices: null, maxProfiles: null, swapsPer30Days: null, trialHours: null } })];
-  assert.deepEqual(await subscription.current(), { state: "OWNER", plan: null, usage: null, role: "owner", testerEndsAt: null, allowed: true, reason: "owner", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null });
+  answers = [json(200, { userId: "u", account: { state: "OWNER", plan: null, access: { allowed: true, reason: "owner" }, trial: null, subscription: null, role: "owner", tester: null }, entitlements: { maxDevices: null, maxProfiles: null, swapsPer30Days: null } })];
+  assert.deepEqual(await subscription.current(), { state: "OWNER", plan: null, usage: null, role: "owner", testerEndsAt: null, allowed: true, reason: "owner", trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null });
   const grant = { state: "ACTIVE", grantedAt: "2026-10-14T00:00:00Z", endsAt: "2026-12-01T05:00:00Z", cancelledAt: null };
   answers = [json(200, { userId: "u", account: { state: "TESTER", plan: "pro", access: { allowed: true, reason: "tester" }, trial: null, subscription: null, role: "tester", tester: grant } })];
-  assert.deepEqual(await subscription.current(), { state: "TESTER", plan: "pro", usage: null, role: "tester", testerEndsAt: "2026-12-01T05:00:00Z", allowed: true, reason: "tester", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null });
+  assert.deepEqual(await subscription.current(), { state: "TESTER", plan: "pro", usage: null, role: "tester", testerEndsAt: "2026-12-01T05:00:00Z", allowed: true, reason: "tester", trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null });
   answers = [json(200, { userId: "u", account: { state: "EXPIRED", plan: null, access: { allowed: false, reason: "tester_ended" }, role: "admin", tester: { ...grant, state: "ENDED", endsAt: "soon" } } })];
-  assert.deepEqual(await subscription.current(), { state: "EXPIRED", plan: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: "tester_ended", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null }, "a role it doesn't know is none");
+  assert.deepEqual(await subscription.current(), { state: "EXPIRED", plan: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: "tester_ended", trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null }, "a role it doesn't know is none");
   answers = [json(200, { userId: "u" })];
   assert.deepEqual(await subscription.current(), UNKNOWN_PLAN);
   answers = [json(200, { userId: "u", account: { state: "PAID" } })];
@@ -511,11 +511,54 @@ test("a run is said as it starts: its id, a YOLO start or a site alone, and its 
   }
 });
 
+test("a sign-up on the free trial takes one of its sign-ups first, by the site's and profile's codes; refused, it says why in words", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pq-runs-"));
+  try {
+    let told = 0;
+    const waits: number[] = [];
+    const runs = new RunService(dir, client({ token: async () => "token" }), { signedIn: () => true, plan: () => "pro", billed: () => void told++, wait: async (ms) => void waits.push(ms) });
+    answers = [json(200, { signup: { taken: true, reason: "new_site" }, trial: { signups: 30, signupsUsed: 1, signupsLeft: 29 } })];
+    assert.equal(await runs.trialSignup("profile-1", "a"), null);
+    assert.deepEqual([seen[0]?.method, seen[0]?.url, JSON.parse(seen[0]?.body ?? "{}")], ["POST", "/trial/signups", { profile: runs.profileCode("profile-1"), site: runs.siteCode("profile-1", "a") }]);
+    assert.equal(told, 1, "the card is asked again: one fewer left");
+    answers = [json(200, { signup: { taken: false, reason: "taken_before" }, trial: { signups: 30, signupsUsed: 1, signupsLeft: 29 } })];
+    assert.equal(await runs.trialSignup("profile-1", "a"), null, "a site taken before runs, taking none");
+    answers = [json(200, { signup: { taken: false, reason: "not_trial" }, trial: null })];
+    assert.equal(await runs.trialSignup("profile-1", "b"), null, "an account not on the trial runs as it would");
+    assert.equal(told, 1);
+    // Refused: why, the card asked again; a refusal isn't asked again, a failure that may pass is, with the same codes.
+    seen = [];
+    answers = [json(403, { error: "trial_signups_used", trial: { signups: 30, signupsUsed: 30, signupsLeft: 0 } })];
+    assert.equal(await runs.trialSignup("profile-1", "c"), "You've used your free trial's 30 sign-ups. Choose a plan to keep signing up.");
+    assert.deepEqual([seen.length, told], [1, 2]);
+    answers = [json(403, { error: "trial_one_profile" })];
+    assert.match((await runs.trialSignup("profile-2", "c")) ?? "", /^Your free trial is for one profile/);
+    seen = [];
+    answers = [json(503, {}), json(503, {}), json(503, {})];
+    assert.match((await runs.trialSignup("profile-1", "c")) ?? "", /couldn't count this sign-up/);
+    assert.equal(new Set(seen.map((request) => request.body)).size, 1);
+    assert.equal(seen.length, 3);
+    assert.deepEqual(waits, [1000, 2000], "a second more each time");
+    // Too many requests at once passes: said again after a wait, and taken.
+    seen = [];
+    answers = [json(429, { message: "Too Many Requests" }), json(200, { signup: { taken: true, reason: "new_site" }, trial: { signups: 30, signupsUsed: 2, signupsLeft: 28 } })];
+    assert.equal(await runs.trialSignup("profile-1", "d"), null);
+    assert.equal(seen.length, 2);
+    // Signed out, or no backend: nothing is asked.
+    seen = [];
+    assert.equal(await new RunService(dir, client(), { signedIn: () => false, plan: () => "pro" }).trialSignup("p", "a"), null);
+    assert.equal(await new RunService(dir, null, { signedIn: () => true, plan: () => "pro" }).trialSignup("p", "a"), null);
+    assert.equal(seen.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("on OneProfile Run, a run the backend couldn't count doesn't start, saying why; it is said again with the same id first; any other plan's goes on", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "pq-runs-"));
   try {
     let plan: PlanView["plan"] = "run";
-    const runs = new RunService(dir, client({ token: async () => "token" }), { signedIn: () => true, plan: () => plan });
+    const runs = new RunService(dir, client({ token: async () => "token" }), { signedIn: () => true, plan: () => plan, wait: async () => undefined });
     answers = [json(503, { error: "unavailable" }), json(502, {}), json(200, { run: { id: RUN, billed: true, reason: "new_run" }, usage: { runs: 1, centsPerRun: 999 } })];
     assert.equal((await runs.start({ runId: RUN, profileId: "p", kind: "yolo" }))?.run.billed, true, "answered at the third try");
     assert.deepEqual(new Set(seen.map((request) => request.body)).size, 1, "the same run each time");

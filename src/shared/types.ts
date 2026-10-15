@@ -457,6 +457,8 @@ export interface YoloRun {
   endedAt?: string;
   /** Stop was clicked: the queue ends after the current site. */
   stopping: boolean;
+  /** Why the queue stopped by itself, its sites left queued for Continue: the free trial's sign-ups used. */
+  stoppedFor?: string;
   /** The app closed before the run ended. */
   interrupted?: boolean;
   /** ISO time it was last continued after a stop or the app closing. */
@@ -785,10 +787,10 @@ export interface PlanView {
   allowed: boolean;
   /** Why (docs/api-contract.md, GET /me's `account.access.reason`). */
   reason: string | null;
-  /** When the trial ends, on this computer's clock: the time of the answer and the seconds it said were left. */
-  trialEndsAt: number | null;
-  /** When the trial ends or ended, as the backend said it (ISO 8601): for saying when an ended trial ended. */
-  trialEnd: string | null;
+  /** The free trial's sign-ups left, as the backend counts them; null with no trial. */
+  trialSignupsLeft: number | null;
+  /** How many sign-ups the trial has (30); null with no trial. */
+  trialSignups: number | null;
   /** When the subscription's paid period ends (ISO 8601): its renewal, or a cancelled one's end. */
   periodEnd: string | null;
   /** Whether the subscription ends at its period's end rather than renewing. */

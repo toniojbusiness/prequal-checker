@@ -4,7 +4,7 @@ import { type AccessReason, type AccountStatus, accountStatus, type StatusInput 
 import { type Caller, signedIn, signedOutRefusal } from "./caller.ts";
 import { deviceRefusal, removed, standingOf } from "./devices.ts";
 import { json, type Response } from "./http.ts";
-import { entitlementsOf, type Limits, NO_LIMITS, type PlanId } from "./plans.ts";
+import { entitlementsOf, type Limits, NO_LIMITS, type PlanId, TRIAL_PROFILES } from "./plans.ts";
 import { sessionRefusal } from "./session.ts";
 import { CURRENT_TERMS } from "./terms.ts";
 
@@ -27,8 +27,8 @@ export function accessOf(record: Pick<AccountRecord, "account">, status: Account
 /**
  * Why an account may not use a route that does something (docs/api-contract.md, "Account checks"),
  * as the answer that says so, or null when it may: 403 terms_required with the version to accept,
- * 403 account_disabled, or 403 account_expired with the reason (its trial or paid period over,
- * unpaid past the grace, or no trial to be had).
+ * 403 account_disabled, or 403 account_expired with the reason (its trial's sign-ups used, its paid
+ * period over, unpaid past the grace, or no trial to be had).
  */
 export function accountRefusal(record: StatusInput, now: Date): Response | null {
   const access = accessOf(record, accountStatus(record, now));
@@ -39,17 +39,20 @@ export function accountRefusal(record: StatusInput, now: Date): Response | null 
 }
 
 /** No plan, nothing allowed: what an account allowed in without one is given (a subscription's plan no rule knows). */
-const NOTHING: Limits = { maxDevices: 0, maxProfiles: 0, swapsPer30Days: 0, trialHours: 0 };
+const NOTHING: Limits = { maxDevices: 0, maxProfiles: 0, swapsPer30Days: 0 };
 
 /**
  * What an account in `status` may use: none of it limited for the owner's (roles.ts); otherwise its
  * plan's entitlements (the PLAN# item `planItem` reads, the account's own `overrides` over them),
- * a tester's being Pro's; and nothing for an account with no plan.
+ * a tester's being Pro's, and a trial's Pro's with TRIAL_PROFILES profile; and nothing for an
+ * account with no plan.
  */
-export async function limitsOf(status: Pick<AccountStatus, "role" | "plan">, planItem: (plan: PlanId) => Promise<Record<string, unknown>>, overrides: Record<string, unknown> | null): Promise<Limits> {
+export async function limitsOf(status: Pick<AccountStatus, "role" | "plan" | "state">, planItem: (plan: PlanId) => Promise<Record<string, unknown>>, overrides: Record<string, unknown> | null): Promise<Limits> {
   if (status.role === "owner") return NO_LIMITS;
   const plan = status.plan;
-  return plan ? entitlementsOf(plan, await planItem(plan), overrides) : NOTHING;
+  if (!plan) return NOTHING;
+  const limits = entitlementsOf(plan, await planItem(plan), overrides);
+  return status.state === "TRIAL" ? { ...limits, maxProfiles: TRIAL_PROFILES } : limits;
 }
 
 export interface CheckOptions {

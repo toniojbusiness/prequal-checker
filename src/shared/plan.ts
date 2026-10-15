@@ -12,6 +12,20 @@ export const PLAN_PRICES = { pro: "$59.95", run: "$9.99" } as const;
 /** What a run is, in a line under the plans' buttons: what OneProfile Run bills for (backend/src/lib/runs.ts). */
 export const RUN_EXPLAINED = "One run is one YOLO pass over all sections for one profile, or one site run alone. Running its sites again within 24 hours is included.";
 
+/** The free trial's sign-ups, as the terms give them (legal/terms-of-service.md, section 5): what's said before the backend counts them. */
+export const TRIAL_SIGNUPS = 30;
+
+/** From how many sign-ups left the trial's panel turns to the warning colour. */
+const TRIAL_FEW_LEFT = 3;
+
+/** The trial's sign-ups left, in words: "Free trial: 27 of 30 sign-ups left". */
+export function trialLeft(left: number, total: number = TRIAL_SIGNUPS): string {
+  return `Free trial: ${left} of ${total} sign-up${total === 1 ? "" : "s"} left`;
+}
+
+/** Why a site can't run on the free trial: it covers sign-ups and simple sign-ups. */
+export const TRIAL_SIGNUPS_ONLY = "Your free trial covers sign-ups and simple sign-ups. Prequalifications and quotes need a plan: choose one from your Account.";
+
 /** Where the terms say to reach us (legal/terms-of-service.md, section 3). */
 export const SUPPORT = "message us on Reddit: u/tonioreign";
 
@@ -59,13 +73,13 @@ export function runsSoFar(usage: PlanView["usage"]): string | null {
  */
 export interface PlanStatus {
   kind: "trial" | "active" | "past-due" | "paused" | "cancelled" | "trial-ended" | "trial-used" | "unidentified" | "no-plan" | "subscription-ended" | "disabled" | "owner" | "tester" | "tester-ended";
-  /** Its colour: info (the trial, a cancelled plan still on), ok (paid), warn (act soon), danger (not usable). */
+  /** Its colour: info (the trial, a cancelled plan still on), ok (paid), warn (act soon: the trial's last sign-ups, a failed payment), danger (not usable). */
   tone: "info" | "ok" | "warn" | "danger";
   /** The card's pill. */
   pill: string;
   title: string;
   text: string;
-  /** When the time shown counts down to, on this computer's clock (countdown()): the trial's end, or the payment's grace. */
+  /** When the time shown counts down to, on this computer's clock (countdown()): a failed payment's grace. */
   until: number | null;
   /** Its buttons, the main one last: the last is drawn as the primary one. */
   actions: readonly PlanAction[];
@@ -95,15 +109,17 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
   const subscribe = { actions: SUBSCRIBE_ACTIONS, note: RUN_EXPLAINED } as const;
   switch (view.state) {
     case "TRIAL": {
-      const ends = at(view.trialEnd);
+      const total = view.trialSignups ?? TRIAL_SIGNUPS;
+      const left = Math.min(view.trialSignupsLeft ?? total, total);
       return {
         ...base,
         kind: "trial",
-        tone: "info",
+        tone: left <= TRIAL_FEW_LEFT ? "warn" : "info",
         pill: "Trial",
-        title: `${name ?? "Free"} trial`,
-        text: `All of ${name ?? "OneProfile"}, free${ends ? ` until ${ends}` : " for now"}. Subscribe to keep using it after that.`,
-        until: view.trialEndsAt,
+        title: trialLeft(left, total),
+        text: left
+          ? "Sign-ups and simple sign-ups, for one profile. Prequalifications and quotes need a plan: subscribe any time."
+          : "Its last sign-ups are finishing. Choose a plan to keep using OneProfile.",
         ...subscribe,
       };
     }
@@ -165,8 +181,7 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
     case "EXPIRED": {
       const expired = { ...base, tone: "warn", pill: "Expired", ...subscribe } as const;
       if (view.reason === "trial_ended") {
-        const ended = at(view.trialEnd);
-        return { ...expired, kind: "trial-ended", title: "Your free trial has ended", text: `It ended${ended ? ` on ${ended}` : ""}. Subscribe to keep using OneProfile.` };
+        return { ...expired, kind: "trial-ended", title: "Your free trial is over", text: `You've used its ${view.trialSignups ?? TRIAL_SIGNUPS} sign-ups. Choose a plan to keep using OneProfile.` };
       }
       if (view.reason === "subscription_ended") return ended(base, name, day(view.periodEnd));
       if (view.reason === "trial_used_on_this_computer") {

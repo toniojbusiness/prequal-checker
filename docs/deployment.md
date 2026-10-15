@@ -545,7 +545,7 @@ npm run admin -- --env dev audit                                  # who changed 
 | `show <user>` | The account's state, access decision, plan and entitlements, and its items: its devices, its profile claims and its session among them |
 | `disable <user> --reason "<why>"` | Every route refuses the account (`403 account_disabled`) and `GET /me` says `DISABLED`, until it is enabled |
 | `enable <user>` | Turns it back on |
-| `grant <user> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N] [--trial-hours N] --reason "<why>"` | Overrides those of the plan's limits for this account (its `ENTITLEMENTS` item) |
+| `grant <user> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N] --reason "<why>"` | Overrides those of the plan's limits for this account (its `ENTITLEMENTS` item) |
 | `grant <user> --clear` | Removes the account's overrides |
 | `plan <pro\|run> [the same limits]` | Shows what a plan allows, or changes it for every account on it (its `PLAN#` item) |
 | `subscription <user> --status <ACTIVE\|PAST_DUE\|CANCELLED\|EXPIRED> --plan <pro\|run> [--period-end <time>] [--past-due-since <time>] [--cancel-at-period-end]` | For tests, in dev and staging only: sets the account's subscription (`provider: admin`). A past due one is past due from now unless told; a cancelled one needs `--period-end` |
@@ -1307,6 +1307,29 @@ GitHub environment dev, STS refused each of dev's three roles (AccessDenied); th
 workflow then ran from master and took the deployer (and deployed master, so dev's roles were
 master's again until the change merged). A Deploy dev run of #51 that started during the laptop's
 deploy failed on the stack being mid-update; the run from master just after deployed it.
+
+**dev, the free trial as 30 sign-ups**, on 2026-10-15 (UTC), with the diff read first under the
+dev lock: the `trialSignups` function and its `POST /trial/signups` route added, every other
+function's code updated in place, nothing replaced or removed. End to end, with two test accounts
+(`admin-create-user`, on one computer's machine key) deleted after with every item they made,
+through the app's own services (`Backend`: the sign-in, the device and session,
+`SubscriptionService`, `RunService`, `AccessGate`), no site loaded:
+
+- A new account's `GET /me` was `TRIAL`, 30 of 30 sign-ups left, `maxProfiles` 1, no end; the gate
+  opened on it.
+- A first sign-up took one (29 left); the same site again took none; another profile was refused
+  (`trial_one_profile`). The 30th took the last (`usedUpAt` set); a 31st site was refused
+  (`trial_signups_used`), a site taken before still ran. With none left the account was still let
+  in, the gate open while a site ran and showing the plan choice once none did.
+- Its `usedUpAt` moved an hour back, `GET /me` said `EXPIRED`, `trial_ended`, and sign-ups were
+  refused (`account_expired`). The `TRIAL` held 30 of 30 and one profile's code, with 30
+  `TRIALSIGNUP#` items in its runs partition. A test Pro subscription (the admin script) let it in
+  again, its sign-ups `not_trial`.
+- The second account on the same computer got no trial (`trial_used_on_this_computer`) and the plan
+  choice.
+- Set back to 28 taken, four new sites at once: two taken, two refused, the count 30.
+- Asked faster than dev's 5 requests a second, the API answered `429`: the app now says a run or a
+  sign-up again after a wait on a 429, as on a 5xx.
 
 Prod is not deployed yet: section 17 releases it. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

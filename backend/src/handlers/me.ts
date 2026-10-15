@@ -8,7 +8,7 @@ import { standingOf, swapsLeft } from "../lib/devices.ts";
 import { json, route, timestamp } from "../lib/http.ts";
 import { log as defaultLog, type Log } from "../lib/log.ts";
 import { PLAN_PRICES_CENTS } from "../lib/payments.ts";
-import { entitlementsOf, METERED_PLAN, type PlanId, TRIAL_PLAN } from "../lib/plans.ts";
+import { METERED_PLAN, type PlanId, TRIAL_PLAN, TRIAL_SIGNUPS } from "../lib/plans.ts";
 import { newProfileSalt } from "../lib/profiles.ts";
 import { meteredCustomer, runsIn } from "../lib/runs.ts";
 import { sessionView } from "../lib/session.ts";
@@ -28,9 +28,9 @@ export interface MeOptions {
  * the account may use the app and why, its trial and subscription, and what the plan allows. It
  * answers before the terms are accepted, so the app can ask for them.
  *
- * The account's first GET /me with the current terms accepted starts its trial, on the server's
- * clock: once an account, and once a computer (the app's X-Machine-Key), whichever account it is
- * signed in to. With the terms accepted it also says how the asking installation stands as a device
+ * The account's first GET /me with the current terms accepted starts its trial of TRIAL_SIGNUPS
+ * sign-ups (plans.ts): once an account, and once a computer (the app's X-Machine-Key), whichever
+ * account it is signed in to. With the terms accepted it also says how the asking installation stands as a device
  * (`device`, with X-Installation-Id: REMOVED tells the app it is signed out) and with the account's
  * session (`session`: held here, elsewhere, or by none), and the account's people with the salt
  * their fingerprints are derived with (`profiles`, the salt made the first time).
@@ -50,7 +50,7 @@ export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
     signedIn(async ({ caller }) => {
       const at = now();
       const table = accounts();
-      // Each plan's item is read once a request, whether for the trial's length or the answer.
+      // Each plan's item is read once a request.
       const plans = new Map<PlanId, Promise<Record<string, unknown>>>();
       const planItem = (plan: PlanId) => plans.get(plan) ?? plans.set(plan, table.plan(plan)).get(plan)!;
 
@@ -58,7 +58,7 @@ export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
       const signedOut = signedOutRefusal(record.account, caller);
       if (signedOut) return signedOut;
       let trialRefused: TrialRefused | undefined;
-      if (trialDue(record, caller)) ({ record, trialRefused } = await startTrial(table, caller, record, at, planItem, computerKey, log));
+      if (trialDue(record, caller)) ({ record, trialRefused } = await startTrial(table, caller, record, at, computerKey, log));
 
       const status = accountStatus({ ...record, owner: caller.owner, ...(trialRefused ? { trialRefused } : {}) }, at);
       const entitlements = status.role === "owner" || status.plan ? await limitsOf(status, planItem, record.entitlements) : null;
@@ -91,15 +91,15 @@ function trialDue(record: AccountRecord, caller: Caller): boolean {
 }
 
 /**
- * Starts the account's trial of TRIAL_PLAN, `trialHours` long from now, on this computer: the
- * record with it, or why there is none (the computer had one, or the app sent no machine key).
+ * Starts the account's trial of TRIAL_PLAN, its TRIAL_SIGNUPS sign-ups none used, on this
+ * computer: the record with it, or why there is none (the computer had one, or the app sent no
+ * machine key).
  */
 async function startTrial(
   table: Accounts,
   caller: Caller,
   record: AccountRecord,
   at: Date,
-  planItem: (plan: PlanId) => Promise<Record<string, unknown>>,
   computerKey: (machineKey: string) => Promise<string>,
   log: Log,
 ): Promise<{ record: AccountRecord; trialRefused?: TrialRefused }> {
@@ -107,15 +107,14 @@ async function startTrial(
     log.info("trial not started", { reason: "computer_unidentified" });
     return { record, trialRefused: "computer_unidentified" };
   }
-  const hours = entitlementsOf(TRIAL_PLAN, await planItem(TRIAL_PLAN), record.entitlements).trialHours;
-  const trial = { plan: TRIAL_PLAN, startedAt: timestamp(at), endsAt: timestamp(new Date(at.getTime() + hours * 3_600_000)), installationId: caller.installationId, computer: await computerKey(caller.machineKey) };
+  const trial = { plan: TRIAL_PLAN, startedAt: timestamp(at), signups: TRIAL_SIGNUPS, installationId: caller.installationId, computer: await computerKey(caller.machineKey) };
   // A second try only if another request was starting it at the same moment and none is there yet.
   for (let attempt = 0; attempt < 2; attempt++) {
     const outcome = await table.startTrial(caller.userId, trial);
     if (outcome === "started") {
-      log.info("trial started", { plan: trial.plan, hours });
+      log.info("trial started", { plan: trial.plan, signups: trial.signups });
       const { installationId, ...started } = trial;
-      return { record: { ...record, trial: { ...started, ...(installationId ? { installationId } : {}) } } };
+      return { record: { ...record, trial: { ...started, signupsUsed: 0, ...(installationId ? { installationId } : {}) } } };
     }
     if (outcome === "computer_used") {
       log.info("trial not started", { reason: "trial_used_on_this_computer" });

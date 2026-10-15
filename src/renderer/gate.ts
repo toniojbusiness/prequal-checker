@@ -1,5 +1,5 @@
 import { PASSWORD_POLICY, passwordProblem } from "../shared/password";
-import { countdown, type PlanAction, planStatus } from "../shared/plan";
+import { type PlanAction, planStatus } from "../shared/plan";
 import type { AccountDocument, Api, AuthView, GateView, PlanView, UpgradeView } from "../shared/types";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -329,15 +329,14 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
 
   /**
    * The account's trial or plan, before the app: what it is, what it means, and the buttons that
-   * help. `welcome`, a new account's trial with the plans to choose from and Continue; otherwise
+   * help. `welcome`, a new account's trial (its sign-ups left) with the plans to choose from and
+   * Continue; otherwise
    * an account that may not use the app now, with Check again once Stripe's page is done.
    */
   function planStep(welcome: boolean): HTMLElement[] {
     const status = plan ? planStatus(plan) : null;
     if (!status) return [h("h2", { className: "gate-title", textContent: "Checking your account…" }), note("This takes a moment.")];
-    const left = status.until === null ? [] : [h("span", { className: "status-left", textContent: countdown(status.until) })];
-    if (left[0]) left[0].dataset.until = String(status.until);
-    const panel = h("div", { className: `status ${status.tone}` }, h("div", { className: "status-head" }, h("p", { className: "status-title", textContent: status.title }), ...left), h("p", { className: "status-text", textContent: status.text }));
+    const panel = h("div", { className: `status ${status.tone}` }, h("div", { className: "status-head" }, h("p", { className: "status-title", textContent: status.title })), h("p", { className: "status-text", textContent: status.text }));
     const plans = status.actions.map((action) => upgradeButton(action, !welcome && action === status.actions.at(-1) ? "primary" : "secondary"));
     const said = upgradeSaid ? [h("p", { className: "gate-text", role: "status", textContent: upgradeSaid })] : [];
     // What a run is, under Run's button, as the Account card says it.
@@ -347,7 +346,7 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
         go.disabled = true;
         void api.continueGate().then(showGate);
       });
-      return [h("h2", { className: "gate-title", textContent: "Welcome to OneProfile" }), panel, ...(plans.length ? [note("Subscribe now, or any time before the trial ends:"), h("div", { className: "gate-plans" }, ...plans, ...explained)] : []), ...said, go];
+      return [h("h2", { className: "gate-title", textContent: "Welcome to OneProfile" }), panel, ...(plans.length ? [note("Subscribe now, or any time before your free sign-ups are used:"), h("div", { className: "gate-plans" }, ...plans, ...explained)] : []), ...said, go];
     }
     const again = button("secondary gate-submit", "Check again", () => {
       again.disabled = true;
@@ -461,10 +460,6 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
     plan = next;
     render(true);
   });
-  // The time left on a new account's trial, counted down.
-  setInterval(() => {
-    for (const left of screen.querySelectorAll<HTMLElement>("[data-until]")) left.textContent = countdown(Number(left.dataset.until));
-  }, 1000);
   void Promise.all([api.getAuth(), api.getGate()]).then(
     ([firstAuth, firstGate]) => {
       auth = firstAuth;
