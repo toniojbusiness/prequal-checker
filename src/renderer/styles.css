@@ -683,6 +683,148 @@ fieldset.field legend {
   margin-bottom: 10px;
 }
 
+/* The move file's Export and Import, in the profile card (moveFile.ts). */
+.move-panel {
+  margin-bottom: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.move-form {
+  display: grid;
+  gap: 10px;
+}
+
+.move-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 650;
+}
+
+.move-text {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.move-text strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.strength {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: -4px;
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.strength-bar {
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--border);
+  overflow: hidden;
+}
+
+.strength-bar span {
+  display: block;
+  width: 33%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--danger);
+}
+
+.strength[data-level="fair"] .strength-bar span {
+  width: 66%;
+  background: var(--warn-text);
+}
+
+.strength[data-level="strong"] .strength-bar span {
+  width: 100%;
+  background: var(--success-text);
+}
+
+.strength strong {
+  color: var(--danger);
+}
+
+.strength[data-level="fair"] strong {
+  color: var(--warn-text);
+}
+
+.strength[data-level="strong"] strong {
+  color: var(--success-text);
+}
+
+.move-profiles {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.move-profile {
+  display: grid;
+  gap: var(--space-2);
+  padding: 10px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.move-profile.off > :not(.move-check) {
+  display: none;
+}
+
+.move-profile.off .move-check > span {
+  opacity: 0.6;
+}
+
+.move-check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.move-check input {
+  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+
+.move-check > span {
+  display: grid;
+  min-width: 0;
+}
+
+.move-check strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.move-meta {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.move-same {
+  font-size: var(--text-sm);
+  color: var(--warn-text);
+}
+
+.move-form .field-error {
+  margin: 0;
+}
+
+/* No line left with one word, at the sidebar's width. */
+.move-form p {
+  text-wrap: pretty;
+}
+
 /* The profile card's count of site questions left to answer: opens them in the editor. */
 .questions-badge {
   margin-left: auto;

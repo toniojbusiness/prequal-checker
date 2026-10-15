@@ -42,7 +42,9 @@ import { pageAddress, watchReplies } from "./siteReplies";
 import { firstPartyOnlyRefusal, readBlockedHosts, registrableDomain, RequestFilter } from "./requestFilter";
 import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 import { endRunFolder, makeRunFolder, sweepRunFolders } from "./isolated";
-import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesAccount, profilesView, profileStore, renameProfile, switchProfile, useAccount, VAULT_UNAVAILABLE, withProfile, type Vault } from "./profiles";
+import { sealMoveFile } from "./moveFile";
+import { answerMoveDialogs, forgetMoveFile, registerMoveFileIpc } from "./moveFileIpc";
+import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesAccount, profilesContent, profilesView, profileStore, renameProfile, switchProfile, useAccount, VAULT_UNAVAILABLE, withProfile, type Vault } from "./profiles";
 import { KEEP, pruneUserData, sizeOfAsync } from "./retention";
 import { announceRunner, liveRunner, runnerView } from "./runnerPresence";
 import { siteFrom } from "./siteBundles";
@@ -1739,6 +1741,13 @@ function appEvent(event: IpcMainEvent): boolean {
 
 function registerIpc(): void {
   registerProfileIpc();
+  registerMoveFileIpc({
+    fromApp,
+    window: () => sidebar,
+    canChangeProfile,
+    profileChanged,
+    limit: () => backend().profiles.limit(),
+  });
   registerGmailIpc(fromApp, (status) => toSidebar("gmail:status", status));
   registerAccountIpc(
     fromSidebar,
@@ -2270,6 +2279,21 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await menuItem("Delete");
   await both("profile-delete");
   await js(`document.querySelector("#profile-delete .secondary").click()`);
+  // The move file's Export, and its Import's preview of a file made of these profiles, in the snapshot's own folder.
+  await js(`document.getElementById("profile-switch").click()`);
+  await menuItem("Export profiles");
+  await js(`(() => { const input = document.querySelector("[name=movePassphrase]"); input.value = "violet tractor seldom"; input.dispatchEvent(new Event("input")); })()`);
+  await both("profile-export");
+  await js(`document.querySelector("#profile-move .secondary").click()`);
+  const moveFile = path.join(app.getPath("userData"), "snapshot.oneprofile");
+  await writeFile(moveFile, await sealMoveFile({ exportedAt: new Date().toISOString(), appVersion: app.getVersion(), profiles: profilesContent() }, "violet tractor seldom harbor"));
+  answerMoveDialogs(moveFile);
+  await js(`document.getElementById("profile-switch").click()`);
+  await menuItem("Import profiles");
+  await js(`(() => { document.querySelector("[name=moveUnlock]").value = "violet tractor seldom harbor"; document.querySelector("#profile-move button[type=submit]").click(); })()`);
+  while (!(await js(`!!document.querySelector("#profile-move .move-profiles")`))) await new Promise((resolve) => setTimeout(resolve, 100));
+  await both("profile-import");
+  await js(`document.querySelector("#profile-move .secondary").click()`);
   await js(`document.getElementById("yolo").click()`);
   while (!(await js(`!document.getElementById("yolo-confirm").hidden`))) await new Promise((resolve) => setTimeout(resolve, 100));
   await both("yolo-confirm");
@@ -3139,6 +3163,7 @@ function shutApp(): void {
   useAccount(null);
   ledger.forget();
   forgetGmail();
+  forgetMoveFile();
   warnings.length = 0;
   if (site) profileChanged();
 }
