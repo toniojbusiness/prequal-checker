@@ -52,7 +52,7 @@ export class TesterService {
     }
     const who = answer.tester.email ?? address;
     const password = answer.invited && typeof answer.temporaryPassword === "string" ? answer.temporaryPassword : null;
-    if (password) return this.refreshed(answer.tester, `Invited ${who}. Give them the temporary password below: OneProfile doesn't email it.`, { email: who, password });
+    if (password) return this.refreshed(answer.tester, `Invited ${who}.`, { email: who, password });
     const notice = answer.tester.signedIn
       ? `${who} already has an account: it's now a tester's, with its own password.`
       : `${who} was invited before and hasn't signed in yet: they use the temporary password shown then. For a new one, run npm run admin -- temporary-password ${who}.`;

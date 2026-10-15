@@ -33,12 +33,15 @@ interface User {
   account?: Record<string, unknown>;
 }
 
-/** GET /me's `account` for a trial just started, as the backend answers it. */
+/** When the stand-in's trial started: a few minutes before it was made, so its 24 hours end a day on. */
+const TRIAL_STARTED = Date.now() - 400_000;
+
+/** GET /me's `account` for a trial just started, as the backend answers it: its end and its time left agree (the time left is counted again at each answer). */
 export const TRIAL_ACCOUNT = {
   state: "TRIAL",
   plan: "pro",
   access: { allowed: true, reason: "trial" },
-  trial: { plan: "pro", startedAt: "2026-10-14T01:30:00Z", endsAt: "2099-01-01T00:00:00Z", remainingSeconds: 86_000 },
+  trial: { plan: "pro", startedAt: new Date(TRIAL_STARTED).toISOString(), endsAt: new Date(TRIAL_STARTED + 86_400_000).toISOString(), remainingSeconds: 86_000 },
   subscription: null,
   role: null,
   tester: null,
@@ -157,7 +160,10 @@ export class FakeCognito {
     }
     if (req.url === "/me") {
       const accepted = user.termsAccepted === TERMS_VERSION;
-      const account = accepted ? (user.account ?? TRIAL_ACCOUNT) : { ...TRIAL_ACCOUNT, state: "TRIAL", access: { allowed: false, reason: "terms_required" }, trial: null };
+      const answered = accepted ? (user.account ?? TRIAL_ACCOUNT) : { ...TRIAL_ACCOUNT, state: "TRIAL", access: { allowed: false, reason: "terms_required" }, trial: null };
+      // As the backend counts it: the seconds from now to the trial's end.
+      const trial = (answered as { trial?: { endsAt?: string } | null }).trial;
+      const account = trial?.endsAt ? { ...answered, trial: { ...trial, remainingSeconds: Math.max(0, Math.floor((Date.parse(trial.endsAt) - Date.now()) / 1000)) } } : answered;
       return send(200, { userId: user.username, terms: { current: TERMS_VERSION, accepted: user.termsAccepted }, account, device: { status: "ACTIVE", swapsLeft: 2 }, profiles: { used: 0, max: 2, salt: "test-salt" } });
     }
     const installationId = String(req.headers["x-installation-id"] ?? "");

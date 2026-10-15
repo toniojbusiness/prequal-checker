@@ -159,7 +159,7 @@ wrong, even a misaligned button, is worth a note with a screenshot.
         this computer at once: a new account sees its trial first, and **Start using OneProfile**
         opens the app, with an empty profile of its own (none of the owner's). Its card says it is
         on a trial.
-14. [ ] **OneProfile Pro · $59.95/mo · 2 computers**: Stripe Checkout opens in the browser,
+14. [ ] **OneProfile Pro · $59.95/mo · 2 computers · 2 profiles**: Stripe Checkout opens in the browser,
         saying test mode, with the account's email filled in and $59.95 a month. Pay with the
         test card `4242 4242 4242 4242`, any future date, any CVC and ZIP. The page you come back
         to says to return to the app; within seconds the card says Pro, renewing in a month.

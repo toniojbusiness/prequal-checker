@@ -275,7 +275,7 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
     const { box, label } = agreement();
     const submit = h("button", { className: "primary gate-submit", type: "submit", textContent: "Continue" });
     const problem = problemBox();
-    const el = h("form", { className: "gate-form", noValidate: true }, h("h2", { className: "gate-title", textContent: "New terms to accept" }), note("To go on, agree to the Terms of Service and Privacy Policy."), label, problem, submit);
+    const el = h("form", { className: "gate-form", noValidate: true }, h("h2", { className: "gate-title", textContent: "Accept the terms" }), note("To go on, agree to the Terms of Service and Privacy Policy."), label, problem, submit);
     el.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!box.checked) return say(problem, "Tick the box to agree to the Terms of Service and Privacy Policy.");
@@ -320,6 +320,9 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
       b.title = action.detail;
       b.setAttribute("aria-label", `${action.label}: ${action.detail}`);
     }
+    // Its name over its price and what it covers, as the Account card's.
+    const at = action.kind === "subscribe" && action.plan ? action.label.indexOf(" · ") : -1;
+    if (at > 0) b.replaceChildren(h("span", { className: "plan-name", textContent: action.label.slice(0, at) }), h("span", { className: "plan-terms", textContent: action.label.slice(at + 3) }));
     b.disabled = !upgrade?.open;
     return b;
   }
@@ -337,12 +340,14 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
     const panel = h("div", { className: `status ${status.tone}` }, h("div", { className: "status-head" }, h("p", { className: "status-title", textContent: status.title }), ...left), h("p", { className: "status-text", textContent: status.text }));
     const plans = status.actions.map((action) => upgradeButton(action, !welcome && action === status.actions.at(-1) ? "primary" : "secondary"));
     const said = upgradeSaid ? [h("p", { className: "gate-text", role: "status", textContent: upgradeSaid })] : [];
+    // What a run is, under Run's button, as the Account card says it.
+    const explained = status.note && plans.length ? [h("p", { className: "status-note", textContent: status.note })] : [];
     if (welcome) {
       const go = button("primary gate-submit", "Start using OneProfile", () => {
         go.disabled = true;
         void api.continueGate().then(showGate);
       });
-      return [h("h2", { className: "gate-title", textContent: "Welcome to OneProfile" }), panel, ...(plans.length ? [note("Subscribe now, or any time before the trial ends:"), h("div", { className: "gate-plans" }, ...plans)] : []), ...said, go];
+      return [h("h2", { className: "gate-title", textContent: "Welcome to OneProfile" }), panel, ...(plans.length ? [note("Subscribe now, or any time before the trial ends:"), h("div", { className: "gate-plans" }, ...plans, ...explained)] : []), ...said, go];
     }
     const again = button("secondary gate-submit", "Check again", () => {
       again.disabled = true;
@@ -351,7 +356,7 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
       askPlan(true);
     });
     const title = status.kind === "paused" ? "Update your payment to go on" : status.kind === "disabled" ? "This account is turned off" : "Choose a plan to go on";
-    return [h("h2", { className: "gate-title", textContent: title }), panel, ...(plans.length ? [h("div", { className: "gate-plans" }, ...plans)] : []), ...said, again];
+    return [h("h2", { className: "gate-title", textContent: title }), panel, ...(plans.length ? [h("div", { className: "gate-plans" }, ...plans, ...explained)] : []), ...said, again];
   }
 
   /** Asks the backend for the account's plan (GET /me), which also tells the gate (the main process follows every answer). */
@@ -393,13 +398,18 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
     const key = JSON.stringify([gate, auth.email, auth.step, auth.notice, form]);
     if (!force && key === rendered) return;
     rendered = key;
+    const parts = contents();
+    // A form with its own box to agree to the terms (creating an account, new terms) isn't told of them twice.
+    const agreeing = parts.some((part) => part.querySelector("input[type=checkbox]"));
     screen.replaceChildren(
       h(
         "div",
         { className: "gate-card" },
         h("header", { className: "gate-brand" }, logo(), h("h1", { className: "gate-name", textContent: "OneProfile" }), h("p", { className: "gate-tagline", textContent: "Prequal checks and sign-ups, filled from your profile" })),
-        h("section", { className: "gate-panel", ariaLabel: "Your OneProfile account" }, ...contents()),
-        h("p", { className: "gate-terms" }, "Your profile stays on this computer, encrypted. By using OneProfile you agree to its ", doc("terms", "Terms of Service"), " and ", doc("privacy", "Privacy Policy"), "."),
+        h("section", { className: "gate-panel", ariaLabel: "Your OneProfile account" }, ...parts),
+        agreeing
+          ? h("p", { className: "gate-terms" }, "Your profile stays on this computer, encrypted.")
+          : h("p", { className: "gate-terms" }, "Your profile stays on this computer, encrypted. By using OneProfile you agree to its ", doc("terms", "Terms of Service"), " and ", doc("privacy", "Privacy Policy"), "."),
       ),
     );
     focusFirst();

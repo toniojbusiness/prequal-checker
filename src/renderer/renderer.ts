@@ -1323,7 +1323,7 @@ async function confirmPass(need: Need | null): Promise<void> {
   ];
   const message = $("pass-confirm-message");
   message.replaceChildren(parts.join(" "));
-  if (test) message.append(h("strong", { className: "test-note", textContent: "Test mode: every run stops before its final button, so nothing is created." }));
+  if (test) message.append(h("strong", { className: "test-note", textContent: "Test mode: every run stops before its final button, so nothing is submitted or created." }));
   ($("pass-go") as HTMLButtonElement).textContent = `Go through ${count}`;
   renderNeeds();
   const confirm = $("pass-confirm");
@@ -1450,7 +1450,7 @@ function renderConfirm(): void {
   }
   const message = $("yolo-confirm-message");
   message.replaceChildren(parts.join(" "));
-  if (test) message.append(h("strong", { className: "test-note", textContent: "Test mode: every run stops before its final button, so nothing is created." }));
+  if (test) message.append(h("strong", { className: "test-note", textContent: "Test mode: every run stops before its final button, so nothing is submitted or created." }));
   $("yolo-include").hidden = resume || !done;
   $("yolo-parallel-row").hidden = count < 2;
   $("yolo-include-label").textContent = `Include the ${done} ${planned === "signup" ? "done or with an account" : "already done"}`;

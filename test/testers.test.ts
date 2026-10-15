@@ -82,7 +82,7 @@ test("inviting sends the email and the end, shows a new tester's temporary passw
   assert.deepEqual(JSON.parse(seen[0]?.body ?? ""), { email: "tess@example.com", endsAt: AHEAD });
   assert.deepEqual(seen.map((r) => `${r.method} ${r.url}`), ["POST /admin/testers", "GET /admin/testers"]);
   assert.deepEqual(view.testers.map((row) => row.email), ["tess@example.com", "ollie@example.com"]);
-  assert.equal(view.notice, "Invited tess@example.com. Give them the temporary password below: OneProfile doesn't email it.");
+  assert.equal(view.notice, "Invited tess@example.com.");
   assert.deepEqual(view.issued, { email: "tess@example.com", password: "kQ7#vHn2-pXw9Rt4=mZa" });
   assert.equal(testers.issuedPassword(), "kQ7#vHn2-pXw9Rt4=mZa", "for the clipboard, from the main process");
   // Closed, it is forgotten; and the next view the panel asks for has none either.

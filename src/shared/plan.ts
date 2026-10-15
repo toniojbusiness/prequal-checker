@@ -26,15 +26,15 @@ export interface PlanAction {
   detail?: string;
 }
 
-/** Subscribe to either plan, each button saying what it costs and covers: Run first, Pro the main one. */
+/** Subscribe to either plan, each button saying what it costs and covers, the same facts for both (the terms' table): Run first, Pro the main one. */
 const SUBSCRIBE_ACTIONS: readonly PlanAction[] = [
-  { kind: "subscribe", label: `OneProfile Run · ${PLAN_PRICES.run} per run · any number of profiles`, plan: "run", detail: `${PLAN_PRICES.run} a run, billed monthly, for 1 computer and any number of profiles` },
-  { kind: "subscribe", label: `OneProfile Pro · ${PLAN_PRICES.pro}/mo · 2 computers`, plan: "pro", detail: `${PLAN_PRICES.pro} a month for 2 computers and 2 people` },
+  { kind: "subscribe", label: `OneProfile Run · ${PLAN_PRICES.run}/run · 1 computer · no profile limit`, plan: "run", detail: `${PLAN_PRICES.run} a run, billed monthly, for 1 computer and any number of profiles` },
+  { kind: "subscribe", label: `OneProfile Pro · ${PLAN_PRICES.pro}/mo · 2 computers · 2 profiles`, plan: "pro", detail: `${PLAN_PRICES.pro} a month for 2 computers and 2 profiles` },
 ];
 
 /** A move to the other plan, from a paid one (a checkout of it, in place of this one): to Pro's 2 computers, or to Run's runs. */
 export const SWITCH_ACTIONS: Readonly<Record<"pro" | "run", PlanAction>> = {
-  pro: { kind: "switch", label: "Switch to Pro", plan: "pro", detail: `${PLAN_PRICES.pro} a month for 2 computers and 2 people` },
+  pro: { kind: "switch", label: "Switch to Pro", plan: "pro", detail: `${PLAN_PRICES.pro} a month for 2 computers and 2 profiles` },
   run: { kind: "switch", label: "Switch to Run", plan: "run", detail: `${PLAN_PRICES.run} a run, billed monthly, for 1 computer and any number of profiles` },
 };
 
