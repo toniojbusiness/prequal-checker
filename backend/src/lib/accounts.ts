@@ -82,6 +82,8 @@ export interface ProfileClaimItem {
   key: string;
   claimedAt: string;
   installationId?: string;
+  /** Claimed by a fingerprint of the profile's name and address without its SSN or date of birth, or one of them: re-keyed once it has more (rekeyProfile). */
+  partial?: true;
 }
 
 /**
@@ -263,6 +265,8 @@ export interface Takeover {
 
 /** How a profile claim went: claimed now, claimed before (nothing used), or the plan's people all claimed. */
 export type ClaimOutcome = "claimed" | "exists" | "limit";
+/** How a re-key went: done, the partial claim gone (or not partial), or the new key claimed meanwhile. */
+export type RekeyOutcome = "rekeyed" | "missing" | "exists";
 
 /** A terms acceptance, as POST /terms records it. */
 export interface Acceptance {
@@ -350,7 +354,15 @@ export interface Accounts {
    * Claims a person (access pattern 9): the PROFILE#<key> item put, if there is none, and one more
    * of the plan's people taken, on condition that fewer than `maxProfiles` are; both or neither.
    */
-  claimProfile(userId: string, claim: { key: string; at: string; installationId: string | null; maxProfiles: number | null }): Promise<ClaimOutcome>;
+  claimProfile(userId: string, claim: { key: string; at: string; installationId: string | null; maxProfiles: number | null; partial?: boolean }): Promise<ClaimOutcome>;
+  /**
+   * Moves a partial claim (ProfileClaimItem.partial) to the key of the same person's fuller
+   * fingerprint: PROFILE#<from> deleted, on condition it is partial, and PROFILE#<to> put, if there
+   * is none, both or neither; the plan's people count stays as it is.
+   */
+  rekeyProfile(userId: string, rekey: { from: string; to: string; at: string; installationId: string | null; partial: boolean }): Promise<RekeyOutcome>;
+  /** Deletes a partial claim of a person already claimed by a fuller key, and gives back its one of the plan's people; both or neither. */
+  dropProfile(userId: string, key: string): Promise<Written>;
   /** The account's profile salt: `salt` kept the first time, the one kept after. Null for an account with no ACCOUNT item. */
   profileSalt(userId: string, salt: string): Promise<string | null>;
   /** Ends every sign-in of the account from before `at` (a password reset): its signedOutAt, where it has an ACCOUNT item ("conflict" where it hasn't). */
@@ -684,12 +696,12 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         ),
       );
     },
-    async claimProfile(userId, { key, at, installationId, maxProfiles }) {
+    async claimProfile(userId, { key, at, installationId, maxProfiles, partial }) {
       try {
         await client.send(
           new TransactWriteCommand({
             TransactItems: [
-              { Put: { TableName: tableName, Item: { ...profileKey(userId, key), claimedAt: at, ...(installationId ? { installationId } : {}) }, ConditionExpression: "attribute_not_exists(PK)" } },
+              { Put: { TableName: tableName, Item: { ...profileKey(userId, key), claimedAt: at, ...(installationId ? { installationId } : {}), ...(partial ? { partial: true } : {}) }, ConditionExpression: "attribute_not_exists(PK)" } },
               {
                 Update: {
                   TableName: tableName,
@@ -708,6 +720,48 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         if (conditionFailed(err, 1)) return "limit";
         // Two claims at once: the caller asks again, and the other's claim answers.
         if (err instanceof TransactionCanceledException && err.CancellationReasons?.some((reason) => reason.Code === "TransactionConflict")) return "exists";
+        throw err;
+      }
+    },
+    async rekeyProfile(userId, { from, to, at, installationId, partial }) {
+      try {
+        await client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              { Delete: { TableName: tableName, Key: profileKey(userId, from), ConditionExpression: "partial = :true", ExpressionAttributeValues: { ":true": true } } },
+              { Put: { TableName: tableName, Item: { ...profileKey(userId, to), claimedAt: at, ...(installationId ? { installationId } : {}), ...(partial ? { partial: true } : {}) }, ConditionExpression: "attribute_not_exists(PK)" } },
+            ],
+          }),
+        );
+        return "rekeyed";
+      } catch (err) {
+        if (conditionFailed(err, 0)) return "missing";
+        if (conditionFailed(err, 1)) return "exists";
+        if (err instanceof TransactionCanceledException && err.CancellationReasons?.some((reason) => reason.Code === "TransactionConflict")) return "exists";
+        throw err;
+      }
+    },
+    async dropProfile(userId, key) {
+      try {
+        await client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              { Delete: { TableName: tableName, Key: profileKey(userId, key), ConditionExpression: "partial = :true", ExpressionAttributeValues: { ":true": true } } },
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: accountKey(userId),
+                  UpdateExpression: "SET activeProfiles = activeProfiles - :one",
+                  ConditionExpression: "attribute_exists(PK) AND activeProfiles >= :one",
+                  ExpressionAttributeValues: { ":one": 1 },
+                },
+              },
+            ],
+          }),
+        );
+        return "written";
+      } catch (err) {
+        if (conditionFailed(err) || (err instanceof TransactionCanceledException && err.CancellationReasons?.some((reason) => reason.Code === "TransactionConflict"))) return "conflict";
         throw err;
       }
     },

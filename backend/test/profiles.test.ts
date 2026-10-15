@@ -60,3 +60,61 @@ test("a fingerprint that isn't one is refused", async () => {
   const t = await account("pro");
   for (const bad of [undefined, "short", 42, `${"a".repeat(42)}=`]) assert.equal((await t.claim(bad)).statusCode, 400, String(bad));
 });
+
+/** A claim with a body of its own: a partial fingerprint, or what it replaces. */
+async function claimWith(t: Awaited<ReturnType<typeof account>>, payload: Record<string, unknown>) {
+  const claim = claimHandler(() => t.accounts, { now: () => new Date("2026-10-14T12:00:00Z"), secret: async () => SECRET, log: quiet });
+  return claim(signedIn("POST /profiles/claim", { sub: "user-123", token_use: "access", device_key: KEY }, { headers: { "x-installation-id": INSTALLATION }, body: JSON.stringify(payload) }));
+}
+
+const SAM_PARTIAL = "s".repeat(43);
+const SAM_WITH_DOB = "d".repeat(43);
+
+test("a profile without its SSN or date of birth is claimed by its partial fingerprint, and counts against the plan's", async () => {
+  const t = await account("pro");
+  assert.deepEqual(body(await claimWith(t, { fingerprint: SAM_PARTIAL, partial: true })), { profile: { new: true }, profiles: { used: 1, max: 2 } });
+  assert.equal(t.item("USER#user-123", `PROFILE#${profileKeyOf(SAM_PARTIAL, SECRET)}`)?.partial, true);
+  await t.claim(JR);
+  // Pro's 2 people taken: a third, partial or not, is refused.
+  assert.equal((await claimWith(t, { fingerprint: "X".repeat(43), partial: true })).statusCode, 409);
+});
+
+test("adding the date of birth, then the SSN, re-keys the partial claim: still one person", async () => {
+  const t = await account("pro");
+  await claimWith(t, { fingerprint: SAM_PARTIAL, partial: true });
+  await t.claim(JR);
+  // At the plan's limit, so a new claim would be refused: the re-key isn't one.
+  assert.deepEqual(body(await claimWith(t, { fingerprint: SAM_WITH_DOB, partial: true, replaces: [SAM_PARTIAL] })), { profile: { new: false }, profiles: { used: 2, max: 2 } });
+  assert.deepEqual(body(await claimWith(t, { fingerprint: SAM, replaces: [SAM_PARTIAL, SAM_WITH_DOB, "Z".repeat(43)] })), { profile: { new: false }, profiles: { used: 2, max: 2 } });
+  const claims = t.keys().filter((k) => k.includes("PROFILE#"));
+  assert.equal(claims.length, 2);
+  assert.ok(claims.some((k) => k.endsWith(profileKeyOf(SAM, SECRET))));
+  assert.equal(t.item("USER#user-123", `PROFILE#${profileKeyOf(SAM, SECRET)}`)?.partial, undefined);
+  assert.equal(t.item("USER#user-123", "ACCOUNT")?.activeProfiles, 2);
+  // Asked again, nothing changes.
+  assert.deepEqual(body(await claimWith(t, { fingerprint: SAM, replaces: [SAM_PARTIAL, SAM_WITH_DOB] })), { profile: { new: false }, profiles: { used: 2, max: 2 } });
+});
+
+test("a partial claim of a person already claimed in full is given back", async () => {
+  const t = await account("pro");
+  await t.claim(SAM);
+  // Another computer's copy of the profile, still without its SSN.
+  await claimWith(t, { fingerprint: SAM_PARTIAL, partial: true });
+  assert.equal(t.item("USER#user-123", "ACCOUNT")?.activeProfiles, 2);
+  assert.deepEqual(body(await claimWith(t, { fingerprint: SAM, replaces: [SAM_PARTIAL] })), { profile: { new: false }, profiles: { used: 1, max: 2 } });
+  assert.equal(t.item("USER#user-123", `PROFILE#${profileKeyOf(SAM_PARTIAL, SECRET)}`), undefined);
+});
+
+test("only a partial claim is re-keyed: a full one named in replaces is left, and the claim is new", async () => {
+  const t = await account("run");
+  await t.claim(JR);
+  assert.deepEqual(body(await claimWith(t, { fingerprint: SAM, replaces: [JR] })), { profile: { new: true }, profiles: { used: 2, max: null } });
+  assert.ok(t.item("USER#user-123", `PROFILE#${profileKeyOf(JR, SECRET)}`));
+});
+
+test("a partial flag or replaces list that isn't one is refused", async () => {
+  const t = await account("pro");
+  for (const bad of [{ partial: "yes" }, { replaces: "S".repeat(43) }, { replaces: ["short"] }, { replaces: ["a", "b", "c", "d"].map((c) => c.repeat(43)) }]) {
+    assert.equal((await claimWith(t, { fingerprint: SAM, ...bad })).statusCode, 400, JSON.stringify(bad));
+  }
+});

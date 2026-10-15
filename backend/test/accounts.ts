@@ -97,14 +97,30 @@ export function memoryAccounts() {
       put(user(userId), "ACCOUNT", { activeDevices: Number(found?.activeDevices) - 1, recentSwaps, version: version + 1 });
       return "written";
     },
-    async claimProfile(userId, { key: claimed, at, installationId, maxProfiles }) {
+    async claimProfile(userId, { key: claimed, at, installationId, maxProfiles, partial }) {
       writing("claimProfile");
       if (items.has(key(user(userId), `PROFILE#${claimed}`))) return "exists";
       const found = account(userId);
       if (!found || (maxProfiles !== null && Number(found.activeProfiles ?? 0) >= maxProfiles)) return "limit";
-      items.set(key(user(userId), `PROFILE#${claimed}`), { claimedAt: at, ...(installationId ? { installationId } : {}) });
+      items.set(key(user(userId), `PROFILE#${claimed}`), { claimedAt: at, ...(installationId ? { installationId } : {}), ...(partial ? { partial: true } : {}) });
       put(user(userId), "ACCOUNT", { activeProfiles: Number(found.activeProfiles ?? 0) + 1 });
       return "claimed";
+    },
+    async rekeyProfile(userId, { from, to, at, installationId, partial }) {
+      writing("rekeyProfile");
+      if (items.get(key(user(userId), `PROFILE#${from}`))?.partial !== true) return "missing";
+      if (items.has(key(user(userId), `PROFILE#${to}`))) return "exists";
+      items.delete(key(user(userId), `PROFILE#${from}`));
+      items.set(key(user(userId), `PROFILE#${to}`), { claimedAt: at, ...(installationId ? { installationId } : {}), ...(partial ? { partial: true } : {}) });
+      return "rekeyed";
+    },
+    async dropProfile(userId, claimed) {
+      writing("dropProfile");
+      const found = account(userId);
+      if (items.get(key(user(userId), `PROFILE#${claimed}`))?.partial !== true || !found || Number(found.activeProfiles ?? 0) < 1) return "conflict";
+      items.delete(key(user(userId), `PROFILE#${claimed}`));
+      put(user(userId), "ACCOUNT", { activeProfiles: Number(found.activeProfiles) - 1 });
+      return "written";
     },
     async profileSalt(userId, salt) {
       const found = account(userId);
