@@ -1206,6 +1206,34 @@ the trigger logged `password reset: every computer signed out` and wrote `signed
 signed-in one was signed out 78 s later with the reset notice; both signed in again with the new
 password. The account, its items and its mailbox were deleted after.
 
+**staging, up to master and release 1.1.0**, on 2026-10-15 (UTC). `npm run diff -- -c env=staging`
+from a laptop, read first, added the pre sign-up and post confirmation triggers (their functions,
+roles, policies and log groups), `POST /runs` and its function, and the sign-out policy; updated in
+place the user pool (its invite template gone, the two triggers in its `LambdaConfig`), the stage
+(the billing routes' throttles), every function's code and four policies; nothing replaced or
+removed. Then the Deploy staging workflow from master deployed it and published the terms, privacy
+and billing pages and the catalog `20261015T082957Z-2e48a7505dae` (1055 sites). `package.json`'s
+version went to 1.1.0 (#43), and the Release the app workflow published it:
+`https://dzbvmexl5638v.cloudfront.net/releases/OneProfile-latest-mac-universal.dmg` and
+`-win-x64.exe`, both feeds naming 1.1.0.
+
+- **Stripe**: still no `prequal-checker/staging/stripe-secret-key`, so staging's billing waits on
+  its sandbox (launch checklist, step 5): **OneProfile Pro** and **OneProfile Run** say "Stripe's
+  page couldn't be opened", and the checkout function logs the missing secret.
+- **On the Mac**, the release's own app installed from the downloaded disk image (its SHA-512 the
+  feed's), two installations each in its own home folders with a mock keychain, and one throwaway
+  account (a mail.tm address) deleted after with its 6 items and mailbox. It opened to the sign-in
+  screen; **Create account** signed up and in at once, with no code, on its Pro trial with both
+  plan buttons; the first computer was added at once, held the session (its `LEASE`) and loaded
+  the catalog's 1055 sites (34 prequalifications, 1015 sign-ups, 826 simple, 6 quotes). A profile
+  saved there was exported with a passphrase (the file holds none of its details in the clear).
+  The second computer was added at once (2 of 2), refused the session and given no sites, took it
+  over and loaded them, and the first said OneProfile moved to another computer. There **Import**
+  refused a wrong passphrase, importing nothing, and with the right one replaced the empty profile
+  with the exported one. The second quit, its lease went, the first took the session back, and
+  quit, its lease went too. (The save and open dialogs were answered from the main process's
+  inspector, as nothing else can click them.)
+
 Prod is not deployed yet: section 17 releases it. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing
 of the backend is left there.)

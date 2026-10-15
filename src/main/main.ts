@@ -3032,7 +3032,7 @@ const SERVICE_WORKER_LIMIT = 256 * 1024 * 1024;
  * Prunes the debugging records runs leave in userData (retention.ts), and the service workers
  * sites install in each profile's browser storage, which grew to half a gigabyte a profile:
  * cookies, local storage and so sign-ins stay. The browser storage is left alone while another
- * process (`busy`) may be using it.
+ * process (`busy`) may be using it, and signed out, as only the account's profiles are open.
  */
 async function tidyUserData(busy: () => boolean): Promise<void> {
   const userData = app.getPath("userData");
@@ -3041,6 +3041,7 @@ async function tidyUserData(busy: () => boolean): Promise<void> {
   const files = Object.values(pruned).reduce((n, p) => n + p.files, 0);
   const bytes = Object.values(pruned).reduce((n, p) => n + p.bytes, 0);
   if (files) console.log(`TIDY removed ${files} old records (${(bytes / 1e6).toFixed(1)} MB) in ${Date.now() - started} ms: page shapes past each site's last ${KEEP.pageShapeRuns} runs or ${KEEP.maxAgeMs / 86_400_000} days, YOLO summaries past ${KEEP.yoloRunsPerKind} a section`);
+  if (!profilesAccount()) return;
   for (const { id } of profilesView().profiles) {
     if (busy()) return;
     const { partition } = profileStore(id);
