@@ -72,6 +72,8 @@ const RESULTS: Array<[string, boolean, ReturnType<typeof prequalResult>]> = [
   // OneMain's next step asks for the full SSN: offers named there aren't a decision.
   ["To see your prequalified offers, enter your full SSN.", true, { result: "no-decision", said: "" }],
   ["Unfortunately, we couldn't verify you. We are unable to offer you a loan.", true, { result: "declined", said: "Unfortunately, we couldn't verify you." }],
+  // Barclays' decision page, with nothing else that declines.
+  ["Thanks for your interest\nWe can’t match you with an offer at this time. In 7–10 business days you will receive a notification.", false, { result: "declined", said: "We can’t match you with an offer at this time." }],
 ];
 
 for (const [page, formStep, outcome] of RESULTS) {
