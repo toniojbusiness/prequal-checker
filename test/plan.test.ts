@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { machineIdOf, machineKeyOf, machineKeyReader, type MachineIdSources } from "../src/main/api/machineKey";
-import { countdown, lastDay, PLAN_PRICES, planStatus, RUN_EXPLAINED, runsSoFar } from "../src/shared/plan";
+import { countdown, lastDay, PLAN_PRICES, planStatus, RUN_EXPLAINED, runsSoFar, TRIAL_SIGNUPS, trialLeft } from "../src/shared/plan";
 import type { PlanView } from "../src/shared/types";
 
 const MAC_ID = "564D8B3C-1A2B-4C3D-9E8F-0123456789AB";
@@ -74,7 +74,7 @@ test("the machine key is read once a process, and again after a read that found 
 });
 
 const NOW = Date.parse("2026-10-14T12:00:00Z");
-const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view });
+const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view });
 const status = (view: Partial<PlanView>, now = NOW) => planStatus(plan(view), now, { locale: "en-US", timeZone: "UTC" });
 
 const SUBSCRIBE = [
@@ -82,18 +82,23 @@ const SUBSCRIBE = [
   { kind: "subscribe", label: "OneProfile Pro · $59.95/mo · 2 computers · 2 profiles", plan: "pro", detail: "$59.95 a month for 2 computers and 2 profiles" },
 ];
 
-test("a trial counts down to its end on this computer's clock, says when it ends, and offers either plan at its price, with what a run is", () => {
-  const trial = status({ trialEndsAt: NOW + 86_399_000, trialEnd: "2026-10-15T11:59:59Z" });
+test("a trial says its sign-ups left, never a countdown, what it covers, and offers either plan at its price, with what a run is", () => {
+  const trial = status({});
   assert.equal(trial?.kind, "trial");
   assert.equal(trial?.tone, "info");
-  assert.equal(trial?.title, "Pro trial");
-  assert.equal(trial?.text, "All of Pro, free until Oct 15 at 11:59 AM. Subscribe to keep using it after that.");
-  assert.equal(trial?.until, NOW + 86_399_000);
+  assert.equal(trial?.title, "Free trial: 27 of 30 sign-ups left");
+  assert.equal(trial?.text, "Sign-ups and simple sign-ups, for one profile. Prequalifications and quotes need a plan: subscribe any time.");
+  assert.equal(trial?.until, null);
   assert.deepEqual(trial?.actions, SUBSCRIBE);
   assert.equal(trial?.note, RUN_EXPLAINED);
   assert.equal(RUN_EXPLAINED, "One run is one YOLO pass over all sections for one profile, or one site run alone. Running its sites again within 24 hours is included.");
   assert.equal(trial?.line, false);
-  assert.equal(status({})?.text, "All of Pro, free for now. Subscribe to keep using it after that.", "no end given");
+  // Its last few in the warning colour; none left, its last sign-ups finishing.
+  assert.deepEqual([status({ trialSignupsLeft: 3 })?.tone, status({ trialSignupsLeft: 4 })?.tone], ["warn", "info"]);
+  const none = status({ trialSignupsLeft: 0 });
+  assert.deepEqual([none?.title, none?.text, none?.actions], ["Free trial: 0 of 30 sign-ups left", "Its last sign-ups are finishing. Choose a plan to keep using OneProfile.", SUBSCRIBE]);
+  assert.equal(status({ trialSignupsLeft: null, trialSignups: null })?.title, "Free trial: 30 of 30 sign-ups left", "counts not given: the terms' 30");
+  assert.equal(trialLeft(1, 1), "Free trial: 1 of 1 sign-up left");
 });
 
 test("the countdown: days and hours, hours and minutes, minutes and seconds, then ending", () => {
@@ -168,9 +173,9 @@ test("cancelled: on until its period's end, with Resubscribe; then ended, with e
 });
 
 test("expired: each way of having no plan says why, and offers either plan at its price", () => {
-  const ended = status({ state: "EXPIRED", allowed: false, reason: "trial_ended", trialEnd: "2026-10-14T07:00:00Z" });
-  assert.equal(ended?.title, "Your free trial has ended");
-  assert.equal(ended?.text, "It ended on Oct 14 at 7:00 AM. Subscribe to keep using OneProfile.");
+  const ended = status({ state: "EXPIRED", allowed: false, reason: "trial_ended", trialSignupsLeft: 0 });
+  assert.equal(ended?.title, "Your free trial is over");
+  assert.equal(ended?.text, "You've used its 30 sign-ups. Choose a plan to keep using OneProfile.");
   assert.equal(ended?.pill, "Expired");
   assert.deepEqual(ended?.actions, SUBSCRIBE);
   assert.equal(status({ state: "EXPIRED", plan: null, allowed: false, reason: "trial_used_on_this_computer" })?.title, "No free trial on this computer");
@@ -192,14 +197,15 @@ test("nothing before the backend says, or while the terms are to be accepted", (
   assert.equal(status({ state: "EXPIRED", plan: null, allowed: false, reason: "terms_required" }), null);
 });
 
-test("the prices said are the terms of service's, and the contact is theirs", () => {
+test("the prices and the trial's sign-ups said are the terms of service's, and the contact is theirs", () => {
   const terms = readFileSync(`${__dirname}/../legal/terms-of-service.md`, "utf8");
   assert.ok(terms.includes(`| Price | ${PLAN_PRICES.pro} a month | ${PLAN_PRICES.run} a run |`));
+  assert.ok(terms.includes(`free for ${TRIAL_SIGNUPS} sign-ups`), "the trial's size");
   assert.ok(terms.includes("u/tonioreign"));
 });
 
 test("the owner's account and a running tester's are a line; a tester's ended offers Subscribe", () => {
-  assert.deepEqual(status({ state: "OWNER", plan: null, role: "owner", reason: "owner", trialEndsAt: null }), { kind: "owner", tone: "ok", pill: "Owner", title: "Owner", text: "unrestricted, never billed", until: null, actions: [], line: true, note: null });
+  assert.deepEqual(status({ state: "OWNER", plan: null, role: "owner", reason: "owner", trialSignupsLeft: null, trialSignups: null }), { kind: "owner", tone: "ok", pill: "Owner", title: "Owner", text: "unrestricted, never billed", until: null, actions: [], line: true, note: null });
   const tester = status({ state: "TESTER", role: "tester", reason: "tester", testerEndsAt: "2026-12-01T00:00:00Z" });
   assert.deepEqual([tester?.kind, tester?.title, tester?.text, tester?.line, tester?.actions], ["tester", "Pro tester", "through Nov 30", true, []], "no billing button");
   assert.equal(status({ state: "TESTER", role: "tester", reason: "tester" })?.text, "no end date");

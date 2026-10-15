@@ -65,10 +65,10 @@ function deps(env: AdminDeps["env"] = "dev", items: Record<string, Record<string
 const run = (argv: string, context = deps()) => adminCommand(argv.match(/"[^"]*"|\S+/g)!.map((arg) => arg.replace(/^"|"$/g, "")), context.deps);
 
 test("show prints the account's state, access, plan and entitlements, and its items", async () => {
-  const context = deps("dev", { ACCOUNT: { termsVersion: "2026-10" }, TRIAL: { plan: "pro", startedAt: "2026-10-14T00:00:00Z", endsAt: "2026-10-15T00:00:00Z" } });
+  const context = deps("dev", { ACCOUNT: { termsVersion: "2026-10" }, TRIAL: { plan: "pro", startedAt: "2026-10-14T00:00:00Z", signups: 30, signupsUsed: 4 } });
   const shown = JSON.parse(await run(`--env dev show ${USER.email}`, context));
-  assert.deepEqual({ ...shown, items: undefined }, { environment: "dev", userId: USER.userId, email: USER.email, state: "TRIAL", access: { allowed: true, reason: "trial" }, role: null, groups: [], plan: "pro", entitlements: { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 }, items: undefined });
-  assert.deepEqual(shown.items.trial, { plan: "pro", startedAt: "2026-10-14T00:00:00Z", endsAt: "2026-10-15T00:00:00Z" });
+  assert.deepEqual({ ...shown, items: undefined }, { environment: "dev", userId: USER.userId, email: USER.email, state: "TRIAL", access: { allowed: true, reason: "trial" }, role: null, groups: [], plan: "pro", entitlements: { maxDevices: 2, maxProfiles: 1, swapsPer30Days: 2 }, items: undefined });
+  assert.deepEqual(shown.items.trial, { plan: "pro", startedAt: "2026-10-14T00:00:00Z", signups: 30, signupsUsed: 4 });
   assert.deepEqual(context.writes(), []);
 });
 
@@ -106,10 +106,10 @@ test("disable keeps why, when and by whom on the account; enable clears it", asy
 
 test("grant overrides the named limits on the account, with why and by whom; --clear removes the overrides", async () => {
   const context = deps();
-  await run(`--env dev grant ${USER.email} --max-devices 3 --trial-hours 48 --reason "a second laptop"`, context);
+  await run(`--env dev grant ${USER.email} --max-devices 3 --reason "a second laptop"`, context);
   const grant = context.writes()[0]?.input as UpdateCommand["input"];
   assert.deepEqual(grant.Key, { PK: `USER#${USER.userId}`, SK: "ENTITLEMENTS" });
-  assert.deepEqual(grant.ExpressionAttributeValues, { ":maxDevices": 3, ":trialHours": 48, ":grantedBy": "arn:aws:sts::000000000000:assumed-role/Admin/operator", ":grantedAt": "2026-10-14T12:00:00Z", ":reason": "a second laptop" });
+  assert.deepEqual(grant.ExpressionAttributeValues, { ":maxDevices": 3, ":grantedBy": "arn:aws:sts::000000000000:assumed-role/Admin/operator", ":grantedAt": "2026-10-14T12:00:00Z", ":reason": "a second laptop" });
   await run(`--env dev grant ${USER.email} --clear`, context);
   assert.deepEqual(context.writes()[1], { name: "DeleteCommand", input: { TableName: "prequal-checker-dev", Key: { PK: `USER#${USER.userId}`, SK: "ENTITLEMENTS" } } satisfies DeleteCommand["input"] });
   await assert.rejects(run(`--env dev grant ${USER.email} --reason why`), /at least one of --max-devices/);
@@ -119,7 +119,7 @@ test("grant overrides the named limits on the account, with why and by whom; --c
 
 test("plan shows what a plan allows, and changes the limits named, leaving the others or seeding them from the defaults", async () => {
   const context = deps();
-  assert.match(await run("--env dev plan pro", context), /^pro: \{"maxDevices":2,"maxProfiles":2,"swapsPer30Days":2,"trialHours":24\}$/);
+  assert.match(await run("--env dev plan pro", context), /^pro: \{"maxDevices":2,"maxProfiles":2,"swapsPer30Days":2\}$/);
   assert.deepEqual(context.writes(), []);
   await run("--env dev plan run --max-devices 2", context);
   const change = context.writes()[0]?.input as UpdateCommand["input"];
@@ -188,7 +188,7 @@ test("owner puts the account in the owners group, records who did it, and shows 
   assert.equal((record?.input as PutCommand["input"]).ConditionExpression, "attribute_not_exists(PK)");
   const after = JSON.parse(shown.slice(shown.indexOf("\n") + 1));
   assert.deepEqual([after.state, after.access, after.role, after.groups, after.plan], ["OWNER", { allowed: true, reason: "owner" }, "owner", ["owners"], null]);
-  assert.deepEqual(after.entitlements, { maxDevices: null, maxProfiles: null, swapsPer30Days: null, trialHours: null });
+  assert.deepEqual(after.entitlements, { maxDevices: null, maxProfiles: null, swapsPer30Days: null });
   await run(`--env dev owner ${USER.email} --remove`, context);
   assert.deepEqual(context.pool.at(-1), `remove ${USER.userId} owners`);
   assert.equal(((context.writes()[1]?.input as PutCommand["input"]).Item as Record<string, unknown>).action, "owner.remove");

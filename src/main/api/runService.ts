@@ -4,13 +4,17 @@ import path from "node:path";
 import type { PlanView } from "../../shared/types";
 import { updateShared, writeAtomic } from "../files";
 import { ApiError, type ApiClient } from "./apiClient";
-import type { RunStart, RunStarted } from "./contract";
+import type { RunStart, RunStarted, TrialSignupStart, TrialSignupTaken } from "./contract";
 
 /** How long the backend may take to say whether a run bills: it tells Stripe of a new one first. */
 const RUN_TIMEOUT_MS = 15_000;
 
 /** How many times a run is said before it is given up on: the same run id each time, so it is still one run. */
 const ATTEMPTS = 3;
+
+/** The wait before saying it again, ms, a second more each time; a 429's or 503's Retry-After where it asks for longer, up to MAX_WAIT_MS. */
+const WAIT_MS = 1000;
+const MAX_WAIT_MS = 5000;
 
 /** A profile's or a site's code: 16 bytes of the HMAC, base64url (22 characters). */
 const CODE_BYTES = 16;
@@ -23,8 +27,10 @@ export interface RunServiceOptions {
   signedIn: () => boolean;
   /** The account's plan as the backend last said it (SubscriptionService.last): a run on OneProfile Run waits on the backend's answer. */
   plan: () => PlanView["plan"];
-  /** Tells the Account card again what the account is, once a run was billed: its runs this month. */
+  /** Tells the Account card again what the account is, once a run was billed (its runs this month), or a trial's sign-up taken (those left). */
   billed?: () => void;
+  /** Waits `ms` before a request is said again: setTimeout's, by default. */
+  wait?: (ms: number) => Promise<void>;
 }
 
 /**
@@ -75,19 +81,52 @@ export class RunService {
     const { api } = this;
     if (!api || !this.options.signedIn()) return null;
     const body: RunStart = { runId: run.runId, kind: run.kind, profile: this.profileCode(run.profileId), ...(run.kind === "site" ? { site: this.siteCode(run.profileId, run.siteId) } : {}) };
-    let failure: unknown;
-    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+    try {
+      const answer = await this.say<RunStarted>(api, "/runs", body);
+      if (answer?.run?.billed) this.options.billed?.();
+      return answer;
+    } catch (failure) {
+      if (this.options.plan() === "run") throw new Error(`This run didn't start: ${problemOf(failure)}`);
+      return null;
+    }
+  }
+
+  /**
+   * Takes one of the free trial's sign-ups for the site `siteId`, of the profile `profileId`,
+   * before it runs (POST /trial/signups): one a site and profile, so a site run again takes none.
+   * Null where it may run (a sign-up taken, or taken before), or why it can't, in words: the
+   * trial's sign-ups used, another profile's, or the backend not reached to count it.
+   */
+  async trialSignup(profileId: string, siteId: string): Promise<string | null> {
+    const { api } = this;
+    if (!api || !this.options.signedIn()) return null;
+    const body: TrialSignupStart = { profile: this.profileCode(profileId), site: this.siteCode(profileId, siteId) };
+    try {
+      const answer = await this.say<TrialSignupTaken>(api, "/trial/signups", body);
+      if (answer?.signup?.taken) this.options.billed?.();
+      return null;
+    } catch (failure) {
+      // Refused: what the Account card says is now old, too.
+      this.options.billed?.();
+      return trialProblemOf(failure);
+    }
+  }
+
+  /**
+   * Posts `body` to `path` (the same each time, so it is still the one run or sign-up), and again
+   * after a wait where the failure may pass by itself, ATTEMPTS times in all: the answer, or the
+   * last failure thrown.
+   */
+  private async say<T>(api: ApiClient, path: string, body: object): Promise<T> {
+    const wait = this.options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    for (let attempt = 1; ; attempt++) {
       try {
-        const answer = await api.post<RunStarted>("/runs", body, { timeoutMs: RUN_TIMEOUT_MS });
-        if (answer?.run?.billed) this.options.billed?.();
-        return answer;
+        return await api.post<T>(path, body, { timeoutMs: RUN_TIMEOUT_MS });
       } catch (err) {
-        failure = err;
-        if (!passing(err)) break;
+        if (attempt >= ATTEMPTS || !passing(err)) throw err;
+        await wait(Math.min(MAX_WAIT_MS, Math.max(WAIT_MS * attempt, (err as ApiError).retryAfterMs ?? 0)));
       }
     }
-    if (this.options.plan() === "run") throw new Error(`This run didn't start: ${problemOf(failure)}`);
-    return null;
   }
 
   private code(text: string): string {
@@ -101,9 +140,9 @@ export class RunService {
   }
 }
 
-/** Whether `err` may pass by itself (no answer, or the backend's own failure), so saying the run again may get one. */
+/** Whether `err` may pass by itself (no answer, too many requests at once, or the backend's own failure), so saying it again may get one. */
 function passing(err: unknown): boolean {
-  return err instanceof ApiError && (err.kind === "network" || err.kind === "timeout" || (err.kind === "http" && (err.status ?? 0) >= 500));
+  return err instanceof ApiError && (err.kind === "network" || err.kind === "timeout" || (err.kind === "http" && ((err.status ?? 0) >= 500 || err.status === 429)));
 }
 
 /** Why a run on OneProfile Run couldn't be said, in words. */
@@ -116,6 +155,22 @@ function problemOf(err: unknown): string {
   if (err instanceof ApiError && (err.code === "device_unregistered" || err.code === "review_required")) return "this computer isn't one of your account's computers yet. Sign in on it again.";
   return "OneProfile's server couldn't count it, and OneProfile Run bills each run. Try again in a moment.";
 }
+
+/** Why a trial's sign-up can't run, in words. */
+function trialProblemOf(err: unknown): string {
+  if (err instanceof ApiError && err.code === "trial_signups_used") return TRIAL_USED_UP;
+  if (err instanceof ApiError && err.code === "trial_one_profile") return "Your free trial is for one profile, and it's another of yours. Choose a plan to sign this profile up too.";
+  if (err instanceof ApiError && err.code === "account_expired") return "Your free trial is over. Choose a plan to keep using OneProfile.";
+  if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) return "OneProfile's server couldn't be reached to count this sign-up, and your free trial counts each one. Check your internet connection and try again.";
+  if (err instanceof ApiError && err.code === "account_disabled") return "This account is turned off.";
+  if (err instanceof ApiError && err.code === "terms_required") return "Accept the Terms of Service and Privacy Policy first.";
+  if (err instanceof ApiError && (err.code === "session_in_use" || err.code === "session_taken_over")) return "OneProfile is in use on another computer.";
+  if (err instanceof ApiError && (err.code === "device_unregistered" || err.code === "review_required")) return "This computer isn't one of your account's computers yet. Sign in on it again.";
+  return "OneProfile's server couldn't count this sign-up, and your free trial counts each one. Try again in a moment.";
+}
+
+/** Why a sign-up can't start once the trial's sign-ups are all used. */
+export const TRIAL_USED_UP = "You've used your free trial's 30 sign-ups. Choose a plan to keep signing up.";
 
 function saved(file: string): Buffer | undefined {
   try {

@@ -254,3 +254,23 @@ test("the next step holds back a site only for those running, and marks one its 
   const step = await nextStep(newRun([shop]), [], d);
   assert.ok("wait" in step && step.wait === "codes" && step.reason === "Shopify is out");
 });
+
+test("a site that says stop (the free trial's sign-ups used) isn't run: the queue starts no other, those running finish, and the rest stay queued for Continue", async () => {
+  const sites = ["a", "b", "c", "d", "e", "f"].map((id) => site(id));
+  const run = newRun(sites);
+  const USED_UP = "You've used your free trial's 30 sign-ups. Choose a plan to keep signing up.";
+  // Lanes of two: "c" is refused as "b" still runs.
+  const d = deps(sites, {
+    lanes: [0, 1],
+    outcome: async (a) => {
+      if (a.id >= "c") return { state: "queued", reason: USED_UP, stop: true };
+      await new Promise((resolve) => setTimeout(resolve, a.id === "b" ? 120 : 20));
+      return { state: "done", reason: "Sign-up sent." };
+    },
+  });
+  await runQueue(run, d);
+  assert.deepEqual(run.sites.map((s) => s.state), ["done", "done", "queued", "queued", "queued", "queued"]);
+  assert.equal(run.sites[2]?.startedAt, undefined, "the refused site is left as it was");
+  assert.deepEqual([run.stopping, run.stoppedFor, !!run.endedAt], [true, USED_UP, true]);
+  assert.ok(!d.ran.some((r) => r.id > "c"), "no site after it starts");
+});

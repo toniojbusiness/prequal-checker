@@ -79,9 +79,10 @@ test("POST /billing/checkout makes the account's Stripe customer once, links it,
 test("POST /billing/checkout is for an expired account too, but not before the terms, a disabled account, a removed computer, or a plan that isn't one", async () => {
   const expired = await setup();
   assert.equal((await expired.me()).account.state, "TRIAL");
-  expired.at("2026-10-16T00:00:00Z");
+  expired.memory.put("USER#user-123", "TRIAL", { signupsUsed: 30, usedUpAt: "2026-10-14T12:00:00Z" });
+  expired.at("2026-10-14T13:00:00Z");
   assert.equal((await expired.me()).account.state, "EXPIRED");
-  assert.equal((await expired.checkout("run")).statusCode, 200, "the trial over: subscribing is what the account can do");
+  assert.equal((await expired.checkout("run")).statusCode, 200, "the trial's sign-ups used: subscribing is what the account can do");
 
   const before = await setup({ terms: "2025-01" });
   assert.deepEqual([(await before.checkout("pro")).statusCode, body(await before.checkout("pro"))], [403, { error: "terms_required", current: CURRENT_TERMS }]);

@@ -14,6 +14,8 @@ import { background, chromiumSwitches, keepInBackground, showInBackground } from
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerSessionIpc } from "./account";
 import { LOCKED, UNREACHABLE } from "./api/accessGate";
+import { TRIAL_USED_UP } from "./api/runService";
+import { TRIAL_SIGNUPS_ONLY } from "../shared/plan";
 import { REMOVED_NOTICE } from "./api/authService";
 import { Backend } from "./api/backend";
 import { builtBackend } from "./api/config";
@@ -313,6 +315,7 @@ function backend(): Backend {
         logError(line);
       },
       openUrl: (url) => shell.openExternal(url),
+      busy: () => !!activeRun || !!sideRuns.size || yoloGoing(),
     });
     if (!commandLine) backendApi.session.onChange(followSession);
   }
@@ -666,6 +669,46 @@ async function meteredForRun(siteId?: string): Promise<void> {
   await backendApi.runs.start(siteId === undefined ? { ...run, kind: "yolo" } : { ...run, kind: "site", siteId });
 }
 
+/** Whether the account signed in is on the free trial, as the backend last said. */
+function onTrial(): boolean {
+  return !trial && !!backendApi?.api && backendApi.auth.signedIn() && backendApi.subscription.last().state === "TRIAL";
+}
+
+/**
+ * Throws why the free trial can't run sites of `kinds` (a single run's, or a YOLO run's section):
+ * it covers sign-ups and simple sign-ups, and none once its sign-ups are used. The backend counts
+ * each sign-up as it starts (trialRefusal); this says it before anything starts.
+ */
+function trialAllows(kind: SiteInfo["kind"] | undefined): void {
+  if (!onTrial()) return;
+  if ((kind ?? "prequal") !== "signup") throw new Error(TRIAL_SIGNUPS_ONLY);
+  if (backendApi!.subscription.last().trialSignupsLeft === 0) throw new Error(TRIAL_USED_UP);
+}
+
+/**
+ * Why `adapter` can't run now on the free trial, or null where it may: a sign-up takes one of the
+ * trial's sign-ups first (POST /trial/signups, one a site and profile, so a site run again takes
+ * none), and a prequalification or quote needs a plan. Asked before every real run of a site, a
+ * YOLO run's, a spool job's and a command-line one's: where the backend hasn't said what the
+ * account is yet, a sign-up asks it (an account not on the trial takes nothing). Not in test runs,
+ * which create nothing; signed out, or with no backend, nothing is asked.
+ */
+async function trialRefusal(adapter: Adapter): Promise<string | null> {
+  if (trial || !backendApi?.api || !backendApi.auth.signedIn()) return null;
+  const state = backendApi.subscription.last().state;
+  if (state === "TRIAL" && adapter.kind !== "signup") return TRIAL_SIGNUPS_ONLY;
+  if (adapter.kind !== "signup" || (state !== "TRIAL" && state !== "unknown")) return null;
+  return backendApi.runs.trialSignup(profileId(), adapter.id);
+}
+
+/**
+ * After a site's run, or a YOLO run, on a trial whose sign-ups are used: the backend is asked
+ * again, so the gate shows the plan choice once nothing runs (accessGate.ts).
+ */
+function afterTrialRun(): void {
+  if (onTrial() && backendApi!.subscription.last().trialSignupsLeft === 0) void backendApi!.gate.check();
+}
+
 async function profileForRun(): Promise<Profile> {
   const stored = await loadProfile();
   if (!stored) throw new Error("Save your profile before running a site");
@@ -786,8 +829,9 @@ async function sessionForRun(): Promise<void> {
 /** Validates up front so the caller sees setup errors; progress then streams as status events. */
 async function startRun(siteId: string): Promise<void> {
   canRun();
-  await sessionForRun();
   const adapter = findAdapter(siteId);
+  trialAllows(adapter.kind);
+  await sessionForRun();
   const profile = await claimedForRun();
   await meteredForRun(adapter.id);
   // Run as asked, but said: its code may not come.
@@ -924,6 +968,25 @@ function notifyNeedsYou(adapter: Adapter, reason: string): void {
  * a YOLO run of several sites at once, in its `lane`. Returns how the run leaves the site.
  */
 async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warning?: string, lane: Lane = panelLane(), stop?: AbortSignal): Promise<Settled> {
+  const siteId = adapter.id;
+  // Not run on the free trial (its sign-ups used, or not a sign-up): said, and nothing recorded;
+  // a YOLO run stops there, the site left for Continue.
+  const refused = await trialRefusal(adapter);
+  if (refused) {
+    if (mode === "single") sendStatus(siteId, "failed", refused, null);
+    if (realCli) cliLog(`RUN ${siteId} not run: ${refused}`);
+    afterTrialRun();
+    return { state: "queued", reason: refused, stop: true };
+  }
+  try {
+    return await runSiteNow(adapter, profile, mode, warning, lane, stop);
+  } finally {
+    afterTrialRun();
+  }
+}
+
+/** runSite's run of the site, once the free trial (where the account is on it) let it. */
+async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, warning: string | undefined, lane: Lane, stop: AbortSignal | undefined): Promise<Settled> {
   const siteId = adapter.id;
   const park = mode === "park";
   const startedAt = new Date().toISOString();
@@ -1416,6 +1479,7 @@ async function planYolo(section: SiteSection): Promise<YoloPlan> {
  */
 async function startYolo(section: SiteSection, count: number, includeDone: boolean, parallel = 1): Promise<void> {
   canRun();
+  trialAllows(section === "simple" ? "signup" : section);
   await sessionForRun();
   await claimedForRun();
   const queue = await yoloQueue(section, includeDone);
@@ -1445,6 +1509,7 @@ async function resumeYolo(section: SiteSection, count: number, parallel = 1): Pr
   const run = lastYoloRun(section);
   const left = run ? yoloLeft(run) : [];
   if (!run || !left.length) throw new Error("That YOLO run has no sites left to run");
+  trialAllows(section === "simple" ? "signup" : section);
   if (run.test !== trial) throw new Error(run.test ? "That was a test YOLO run: continue it in test mode." : "That YOLO run wasn't a test: continue it outside test mode.");
   if (left.length !== count) throw new Error("That YOLO run changed. Click Continue again.");
   await sessionForRun();
@@ -1463,6 +1528,7 @@ async function resumeYolo(section: SiteSection, count: number, parallel = 1): Pr
   if (parallel > 1) run.parallel = parallel;
   else delete run.parallel;
   run.stopping = false;
+  delete run.stoppedFor;
   run.resumedAt = new Date().toISOString();
   yolo = run;
   publishYolo(run);
@@ -1492,6 +1558,7 @@ async function planPass(section: SiteSection, need: Need | null): Promise<YoloPl
 /** Validates up front, like startYolo; the pass then runs on as a YOLO run that waits for the user. */
 async function startPass(section: SiteSection, need: Need | null, count: number): Promise<void> {
   canRun();
+  trialAllows(section === "simple" ? "signup" : section);
   await sessionForRun();
   const profile = await claimedForRun();
   const queue = passQueue(section, need, ledger.records(profile.email));
@@ -1545,6 +1612,7 @@ async function runYolo(run: YoloRun): Promise<void> {
     });
   } finally {
     for (const lane of hidden) lane.close();
+    afterTrialRun();
   }
 }
 
@@ -2467,12 +2535,14 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   // cancelled, each way of having ended, and turned off, each with its buttons to Stripe's pages
   // (either plan, a switch to the other, Fix payment, Resubscribe, Manage).
   const hour = 3_600_000;
-  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialEndsAt: Date.now() + 23.5 * hour, trialEnd: new Date(Date.now() + 23.5 * hour).toISOString(), periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view } satisfies PlanView);
-  const paid = { trialEndsAt: null, trialEnd: null } as const;
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view } satisfies PlanView);
+  const paid = { trialSignupsLeft: null, trialSignups: null } as const;
   plan({});
   await both("account-status-trial");
-  plan({ trialEndsAt: Date.now() + 0.4 * hour });
-  await both("account-status-trial-last-hour");
+  plan({ trialSignupsLeft: 2 });
+  await both("account-status-trial-few-left");
+  plan({ trialSignupsLeft: 0 });
+  await both("account-status-trial-used-up");
   plan({ ...paid, state: "ACTIVE", plan: "pro", reason: "subscription_active", periodEnd: new Date(Date.now() + 20 * 24 * hour).toISOString() });
   await both("account-status-active");
   const run = { ...paid, state: "ACTIVE", plan: "run", reason: "subscription_active", periodEnd: new Date(Date.now() + 20 * 24 * hour).toISOString(), usage: { runs: 2, centsPerRun: 999 } } as const;
@@ -2486,7 +2556,7 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-status-paused");
   plan({ ...paid, state: "CANCELLED", reason: "cancelled_until_period_end", periodEnd: new Date(Date.now() + 12 * 24 * hour).toISOString(), cancelAtPeriodEnd: true });
   await both("account-status-cancelled");
-  plan({ state: "EXPIRED", allowed: false, reason: "trial_ended", trialEndsAt: 0, trialEnd: new Date(Date.now() - 5 * hour).toISOString() });
+  plan({ state: "EXPIRED", allowed: false, reason: "trial_ended", trialSignupsLeft: 0 });
   await both("account-status-trial-ended");
   plan({ ...paid, state: "EXPIRED", allowed: false, reason: "subscription_ended", periodEnd: new Date(Date.now() - 3 * 24 * hour).toISOString() });
   await both("account-status-subscription-ended");
@@ -2574,14 +2644,14 @@ async function snapshotGateScreens(both: (name: string) => Promise<void>, show: 
   gate({ state: "terms" });
   await both("gate-terms");
   show({ email: "sam@example.com", terms: "accepted" });
-  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialEndsAt: Date.now() + 23.5 * hour, trialEnd: new Date(Date.now() + 23.5 * hour).toISOString(), periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view } satisfies PlanView);
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view } satisfies PlanView);
   gate({ state: "welcome" });
   plan({});
   await both("gate-welcome-trial");
   gate({ state: "plan" });
-  plan({ state: "EXPIRED", allowed: false, reason: "trial_ended", trialEndsAt: 0, trialEnd: new Date(Date.now() - 5 * hour).toISOString() });
+  plan({ state: "EXPIRED", allowed: false, reason: "trial_ended", trialSignupsLeft: 0 });
   await both("gate-plan-trial-ended");
-  plan({ state: "PAST_DUE", allowed: false, reason: "payment_past_due", trialEndsAt: null, trialEnd: null, graceEndsAt: new Date(Date.now() - hour).toISOString() });
+  plan({ state: "PAST_DUE", allowed: false, reason: "payment_past_due", trialSignupsLeft: null, trialSignups: null, graceEndsAt: new Date(Date.now() - hour).toISOString() });
   await both("gate-plan-paused");
   gate({ state: "open" });
 }
@@ -2603,7 +2673,7 @@ async function snapshotOwner(
   const day = 86_400_000;
   const testers = (view: Partial<TestersView>) => ui.send("testers:status", { state: "ready", testers: [], problem: null, notice: null, issued: null, ...view } satisfies TestersView);
   const inTesters = (code: string) => js(`(() => { const card = document.getElementById("testers-card"); ${code} })()`);
-  plan({ state: "OWNER", plan: null, role: "owner", reason: "owner", trialEndsAt: null, trialEnd: null });
+  plan({ state: "OWNER", plan: null, role: "owner", reason: "owner", trialSignupsLeft: null, trialSignups: null });
   await settle();
   const third = { ...pc, installationId: "2d7c6a9f-5e3f-4a4b-9cad-9e8f7a6b5c4d", label: "Test Mac mini", platform: "darwin", status: "ACTIVE", lastSeenAt: new Date(Date.now() - 6 * day).toISOString() } as const;
   devices({ state: "active", devices: [{ ...mac, current: true }, { ...pc, status: "ACTIVE" }, third], limits: { maxDevices: null, used: 3, swapsPer30Days: null, swapsLeft: null, nextSwapAt: null } });
@@ -2644,13 +2714,13 @@ async function snapshotOwner(
   await js(`document.getElementById("admin-close").click()`);
   await both("admin-closed");
   // A tester's own account: Pro through its last day, then over.
-  plan({ state: "TESTER", plan: "pro", role: "tester", reason: "tester", testerEndsAt: new Date(2026, 11, 1).toISOString(), trialEndsAt: null, trialEnd: null });
+  plan({ state: "TESTER", plan: "pro", role: "tester", reason: "tester", testerEndsAt: new Date(2026, 11, 1).toISOString(), trialSignupsLeft: null, trialSignups: null });
   await settle();
   const tester: Partial<DevicesView> = { state: "active", devices: [{ ...mac, current: true }], limits: { maxDevices: 2, used: 1, swapsPer30Days: 2, swapsLeft: 2, nextSwapAt: null } };
   devices(tester);
   ui.send("profiles:claim", { profile: "Sam Sample", included: true, used: 1, max: 2 } satisfies ProfileClaimView);
   await both("account-tester");
-  plan({ state: "EXPIRED", plan: null, role: null, allowed: false, reason: "tester_ended", trialEndsAt: null, trialEnd: null });
+  plan({ state: "EXPIRED", plan: null, role: null, allowed: false, reason: "tester_ended", trialSignupsLeft: null, trialSignups: null });
   await settle();
   devices(tester);
   await both("account-tester-ended");

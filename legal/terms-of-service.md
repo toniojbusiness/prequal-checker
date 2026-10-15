@@ -47,7 +47,7 @@ Prices are in US dollars and do not include any sales tax, which we add where it
 
 ## 5. The free trial
 
-A new account can try OneProfile Pro free for 24 hours, once. Each account gets one trial, and each computer can be used for one trial, whichever account it is signed in to. The trial starts when you first sign in, and its time is measured by our servers. We don't ask for payment details for the trial, and it doesn't turn into a paid plan by itself: to keep using the Service afterwards, subscribe to a plan.
+A new account can try OneProfile free for 30 sign-ups, once. The trial covers the app's sign-ups and simple sign-ups, for one profile; prequalifications and quotes need a plan. Each sign-up uses one of the 30 when it starts, and our servers count them: running the same site again for the same profile doesn't use another. Each account gets one trial, and each computer can be used for one trial, whichever account it is signed in to. The trial starts when you first sign in, and ends once its 30 sign-ups are used (sign-ups already running then can finish). We don't ask for payment details for the trial, and it doesn't turn into a paid plan by itself: to keep using the Service afterwards, subscribe to a plan.
 
 ## 6. Billing, renewal and cancellation
 

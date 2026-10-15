@@ -101,7 +101,7 @@ test("the bundled GET /me queries the account's partition in DynamoDB through th
   assert.equal(sent[0]?.body.ConsistentRead, true);
 });
 
-test("the bundled GET /me starts a trial: the plan seeded, the secret read from Secrets Manager, and the trial's transaction, through the SDKs it carries", async () => {
+test("the bundled GET /me starts a trial: the secret read from Secrets Manager, the trial's transaction, and the plan seeded, through the SDKs it carries", async () => {
   accepted = "2026-10";
   sent.length = 0;
   try {
@@ -110,10 +110,10 @@ test("the bundled GET /me starts a trial: the plan seeded, the secret read from 
     assert.equal(response.statusCode, 200, response.body);
     const answer = JSON.parse(response.body ?? "");
     assert.equal(answer.account.state, "TRIAL");
-    assert.deepEqual(answer.entitlements, { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 });
+    assert.deepEqual([answer.account.trial.signupsLeft, answer.entitlements], [30, { maxDevices: 2, maxProfiles: 1, swapsPer30Days: 2 }]);
     assert.deepEqual(
       sent.map((call) => call.target),
-      ["DynamoDB_20120810.Query", "DynamoDB_20120810.GetItem", "DynamoDB_20120810.PutItem", "secretsmanager.GetSecretValue", "DynamoDB_20120810.TransactWriteItems", "DynamoDB_20120810.UpdateItem"],
+      ["DynamoDB_20120810.Query", "secretsmanager.GetSecretValue", "DynamoDB_20120810.TransactWriteItems", "DynamoDB_20120810.GetItem", "DynamoDB_20120810.PutItem", "DynamoDB_20120810.UpdateItem"],
     );
     assert.equal(answer.profiles.salt, "salt-of-the-stand-in");
     assert.ok(!JSON.stringify(sent).includes(machineKey), "the machine key itself is never written");
@@ -183,6 +183,25 @@ test("the bundled GET /devices and POST /profiles/claim answer through the SDKs 
     assert.equal(claimed.statusCode, 200, claimed.body);
     assert.equal(sent.at(-1)?.target, "DynamoDB_20120810.TransactWriteItems");
     assert.ok(!JSON.stringify(sent).includes("S".repeat(43)), "the fingerprint itself is never written");
+  } finally {
+    accepted = "2025-01";
+    more = [];
+  }
+});
+
+test("the bundled POST /trial/signups takes a trial's sign-up in one transaction, through the SDK it carries", async () => {
+  accepted = "2026-10";
+  more = [
+    { PK: { S: "USER#user-123" }, SK: { S: "TRIAL" }, plan: { S: "pro" }, startedAt: { S: "2026-10-14T00:00:00Z" }, signups: { N: "30" }, signupsUsed: { N: "2" } },
+    { PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${INSTALLATION}` }, status: { S: "ACTIVE" }, cognitoDeviceKey: { S: DEVICE_KEY } },
+    { PK: { S: "USER#user-123" }, SK: { S: "LEASE" }, installationId: { S: INSTALLATION }, sessionId: { S: "5f0c2a8e-1b3d-4c5e-8f7a-9b0c1d2e3f4a" }, leaseUntil: { S: "2100-01-01T00:00:00Z" } },
+  ];
+  sent.length = 0;
+  try {
+    const response = await (await bundled("trialSignups"))(fromDevice("POST /trial/signups", { body: JSON.stringify({ profile: "p".repeat(22), site: "s".repeat(22) }) }));
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(JSON.parse(response.body ?? ""), { signup: { taken: true, reason: "new_site" }, trial: { signups: 30, signupsUsed: 3, signupsLeft: 27 } });
+    assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.Query", "DynamoDB_20120810.TransactWriteItems"]);
   } finally {
     accepted = "2025-01";
     more = [];
@@ -282,6 +301,6 @@ test("the bundled GET /health answers, and each bundle logs its requests", async
   assert.equal((await (await bundled("health"))({ requestContext: { requestId: "r", routeKey: "GET /health" } })).statusCode, 200);
   assert.deepEqual(
     logged.flatMap((line) => (line as { route?: string }).route ?? []),
-    ["GET /me", "GET /me", "POST /terms", "POST /devices/register", "DELETE /devices/{installationId}", "GET /devices", "POST /profiles/claim", "GET /sites", "GET /sites", "POST /webhooks/stripe", "POST /webhooks/stripe", "POST /billing/checkout", "POST /billing/portal", "POST /sessions/lease", "POST /sessions/lease", "DELETE /sessions/lease", "GET /health"],
+    ["GET /me", "GET /me", "POST /terms", "POST /devices/register", "DELETE /devices/{installationId}", "GET /devices", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "GET /sites", "POST /webhooks/stripe", "POST /webhooks/stripe", "POST /billing/checkout", "POST /billing/portal", "POST /sessions/lease", "POST /sessions/lease", "DELETE /sessions/lease", "GET /health"],
   );
 });

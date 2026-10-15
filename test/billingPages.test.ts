@@ -23,6 +23,9 @@ test("a page for each place Stripe comes back to, as the billing functions name 
   for (const name of Object.keys(rendered)) assert.ok(billing.includes(`/billing/${name}.html`), `backend/src/lib/billing.ts gives Stripe billing/${name}.html`);
   assert.match(rendered.success ?? "", /<h1>Thanks for subscribing<\/h1>/);
   assert.match(rendered.cancel ?? "", /You weren&#39;t charged|You weren't charged/);
+  // The free trial: what a plan does to it, and that a checkout left takes none of it.
+  assert.match(rendered.success ?? "", /free trial&#39;s place|free trial's place/);
+  assert.match(rendered.cancel ?? "", /free trial, the sign-ups it has left are still yours/);
   for (const html of Object.values(rendered)) assert.match(html, /return to OneProfile|Return to OneProfile/);
 });
 

@@ -19,6 +19,8 @@ export interface Settled {
   need?: Need;
   /** What the site did, after its name: "showed a bot check", "blocked the connection (ERR_CONNECTION_RESET)". */
   wall?: string;
+  /** The site didn't run, and no other is to start (`reason` says why: the free trial's sign-ups used); it stays queued, for Continue. */
+  stop?: boolean;
 }
 
 /** What a YOLO run's queue runs with, so a test can stand in for the sites and the clock's waits. */
@@ -195,6 +197,20 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
         settled = await deps.runSite(deps.adapter(entry.id), lane);
       } catch (err) {
         settled = { state: "failed", reason: err instanceof Error ? err.message : String(err) };
+      }
+      if (settled.stop) {
+        // Not run: left as it was, and the queue stops, those running going on to their end.
+        Object.assign(entry, { state: "queued", reason: "" });
+        delete entry.startedAt;
+        run.stopping = true;
+        run.stoppedFor = settled.reason;
+        deps.log?.(`YOLO stopped: ${settled.reason}`);
+        running.delete(entry);
+        free.push(lane);
+        ends++;
+        deps.publish(run);
+        wake();
+        return;
       }
       entry.state = settled.state;
       entry.reason = settled.reason;

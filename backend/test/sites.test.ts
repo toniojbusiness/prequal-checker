@@ -85,7 +85,7 @@ test("GET /sites refuses an account that may not use the app, or a computer that
   const cases: Array<[string, (memory: Awaited<ReturnType<typeof allowedAccount>>) => void, Record<string, unknown>]> = [
     ["terms not accepted", ({ put }) => put("USER#user-123", "ACCOUNT", { termsVersion: "2025-01" }), { error: "terms_required", current: CURRENT_TERMS }],
     ["disabled", ({ put }) => put("USER#user-123", "ACCOUNT", { disabledAt: "2026-10-14T06:00:00Z" }), { error: "account_disabled" }],
-    ["trial over", ({ put }) => put("USER#user-123", "TRIAL", { endsAt: "2026-10-14T11:00:00Z" }), { error: "account_expired", reason: "trial_ended" }],
+    ["trial's sign-ups used, its last over an hour ago", ({ put }) => put("USER#user-123", "TRIAL", { signups: 30, signupsUsed: 30, usedUpAt: "2026-10-14T10:59:59Z" }), { error: "account_expired", reason: "trial_ended" }],
     ["neither trial nor subscription", ({ remove }) => remove("USER#user-123", "TRIAL"), { error: "account_expired", reason: "no_trial_or_subscription" }],
     ["no device", ({ remove }) => remove("USER#user-123", `DEVICE#${INSTALLATION}`), { error: "device_unregistered" }],
     ["a device left waiting on a code from before codes were dropped", ({ put }) => put("USER#user-123", `DEVICE#${INSTALLATION}`, { status: "PENDING" }), { error: "device_unregistered" }],

@@ -32,6 +32,8 @@ export interface BackendOptions {
   computerName?: () => Promise<string>;
   /** Where a site catalog that wasn't taken, and why, is told (sitesService.ts). */
   log?: (line: string) => void;
+  /** Whether a site's run (or a YOLO run) is going: a trial's last sign-ups finish before the gate shows the plan choice (accessGate.ts). */
+  busy?: () => boolean;
   /** Opens a page in the system's browser (Stripe's, for the billing buttons): Electron's shell.openExternal, from main. */
   openUrl?: (url: string) => Promise<void>;
   fetch?: typeof fetch;
@@ -93,7 +95,7 @@ export class Backend {
           })
         : null;
     this.subscription = new SubscriptionService(this.api, this.auth);
-    this.gate = new AccessGate({ auth: this.auth, subscription: this.subscription, config: this.config, file: path.join(options.userData, "access-check.bin"), vault: options.vault });
+    this.gate = new AccessGate({ auth: this.auth, subscription: this.subscription, config: this.config, file: path.join(options.userData, "access-check.bin"), vault: options.vault, ...(options.busy ? { busy: options.busy } : {}) });
     this.device = new DeviceService(options.userData, this.api, { signedIn: () => this.auth.signedIn(), appVersion: options.appVersion, ...(options.computerName ? { label: options.computerName } : {}) });
     this.testers = new TesterService(this.api, () => this.auth.signedIn());
     this.session = new SessionService(this.api, { signedIn: () => this.auth.signedIn() });

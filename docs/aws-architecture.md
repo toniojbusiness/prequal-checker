@@ -110,6 +110,7 @@ pool and the table.
 | Lambda function | `prequal-checker-<env>-preSignUp` | Cognito's pre sign-up trigger: checks a new account's email (its shape, and that its domain takes email, by DNS) and confirms the account and its email at once, so no sign-up code is emailed |
 | Lambda function | `prequal-checker-<env>-health` | `GET /health`: `{"status":"ok","environment":...,"version":...}` |
 | Lambda function | `prequal-checker-<env>-me` | `GET /me`: the signed-in caller, their terms, and their account's state, trial, plan and entitlements; starts the trial |
+| Lambda function | `prequal-checker-<env>-trialSignups` | `POST /trial/signups`: a sign-up starting on the free trial takes one of its 30 sign-ups, one a site and profile |
 | Lambda function | `prequal-checker-<env>-terms` | `POST /terms`: records an acceptance of the terms |
 | Lambda function | `prequal-checker-<env>-devicesRegister` | `POST /devices/register`: registers the installation within the plan's devices, ACTIVE at once for the sign-in that asked |
 | Lambda function | `prequal-checker-<env>-devicesList` | `GET /devices`: the account's devices and what the plan allows |
@@ -123,7 +124,7 @@ pool and the table.
 | Lambda function | `prequal-checker-<env>-runsStart` | `POST /runs`: a run starting; on OneProfile Run, told to Stripe once and counted, unless a retry |
 | Lambda function | `prequal-checker-<env>-billingPortal` | `POST /billing/portal`: Stripe's customer portal for the account (25 seconds) |
 | Lambda function | `prequal-checker-<env>-stripeWebhook` | `POST /webhooks/stripe`, open: Stripe's signed events, the only writer of a subscription (25 seconds) |
-| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `preSignUp` none (it asks DNS alone); `postConfirmation` `UpdateItem` on the table and Cognito's `AdminUserGlobalSignOut` on the user pool (in a policy of its own, as the pool names the function); `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, and Cognito's `AdminForgetDevice` on the user pool; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `sessionsLease` `Query` and `PutItem`; `sessionsRelease` `Query` and `DeleteItem`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal); `adminTestersCreate` `Query`, `PutItem`, and Cognito's `AdminCreateUser` (with a temporary password, no email) and `AdminGetUser`; `adminTestersList` `Query` on the table and on GSI1 alone, and `AdminGetUser`; `adminTestersCancel` `Query`, `PutItem`, `UpdateItem` and `AdminGetUser`; `billingCheckout` `Query`, `GetItem`, `PutItem`, `UpdateItem`, Stripe's key and `AdminGetUser`; `billingPortal` `Query` and Stripe's key; `runsStart` `Query`, `GetItem`, `PutItem`, `UpdateItem` and Stripe's key; `stripeWebhook` `GetItem`, `PutItem`, `UpdateItem`, `Query` on GSI1 alone, Stripe's key and the webhook secret. No role may change a user's groups, attributes or password, and none may send email or call SES |
+| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `preSignUp` none (it asks DNS alone); `postConfirmation` `UpdateItem` on the table and Cognito's `AdminUserGlobalSignOut` on the user pool (in a policy of its own, as the pool names the function); `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret; `trialSignups` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, and Cognito's `AdminForgetDevice` on the user pool; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `sessionsLease` `Query` and `PutItem`; `sessionsRelease` `Query` and `DeleteItem`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal); `adminTestersCreate` `Query`, `PutItem`, and Cognito's `AdminCreateUser` (with a temporary password, no email) and `AdminGetUser`; `adminTestersList` `Query` on the table and on GSI1 alone, and `AdminGetUser`; `adminTestersCancel` `Query`, `PutItem`, `UpdateItem` and `AdminGetUser`; `billingCheckout` `Query`, `GetItem`, `PutItem`, `UpdateItem`, Stripe's key and `AdminGetUser`; `billingPortal` `Query` and Stripe's key; `runsStart` `Query`, `GetItem`, `PutItem`, `UpdateItem` and Stripe's key; `stripeWebhook` `GetItem`, `PutItem`, `UpdateItem`, `Query` on GSI1 alone, Stripe's key and the webhook secret. No role may change a user's groups, attributes or password, and none may send email or call SES |
 | Cognito user pool | `prequal-checker-<env>` | Customers' accounts: self sign-up, confirmed at once by the pre sign-up trigger, email sign-in, verified email, 12-character passwords with all four character kinds, optional TOTP MFA, every device remembered (device tracking), Essentials plan; its one email, a forgotten password's code, from Cognito's own sender in every environment |
 | Cognito user pool group | `owners` | The owner's account (unrestricted, never billed), named in its access token's `cognito:groups`; only the admin script puts an account in it |
 | Cognito app client | `prequal-checker-<env>-desktop` | The desktop app: public (no secret), SRP sign-in, refresh tokens 30 days, access and ID tokens 1 hour, 10 minutes for a sign-in's steps, token revocation, no user-existence errors, OAuth off |
@@ -212,7 +213,7 @@ stack's one line that adds it (`infra/lib/backendStack.ts`):
 | `data.ts` | `Data` | The table, and the fingerprint secret its keys are made with |
 | `auth.ts` | `Auth` | The user pool, its pre sign-up trigger, the desktop app's client, and the `owners` group |
 | `api.ts` | `Api` | The HTTP API, its stage, access logs, alarm, the Cognito authorizer, and `GET /health`; `route()` adds a feature's route |
-| `account.ts` | `Account` | `GET /me` (the account's state, the trial) and `POST /terms` |
+| `account.ts` | `Account` | `GET /me` (the account's state, the trial), `POST /trial/signups` (the trial's sign-ups) and `POST /terms` |
 | `devices.ts` | `Devices` | Devices and the session (Phase 5): register, list, remove; the session lease, and its takeover |
 | `sites.ts` | `Sites` | The site catalog (Phase 6): its KMS key, bucket, `GET /sites` and the publisher role; and profile claims (Phase 5, of measure 7) |
 | `admin.ts` | `Admin` | The owner's testers: invite, list, cancel (`/admin/testers`) |
@@ -244,10 +245,11 @@ question is about one account, and a single query on the account's partition ans
 | --- | --- | --- | --- | --- | --- |
 | User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` (the `ACTIVE` devices, and `PENDING` ones left from before codes were dropped) and `activeProfiles` (counters), `recentSwaps` (the last 30 days' removals of active devices, their times), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `signedOutAt` (the last password reset: older access tokens are refused), `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `version`. The plan isn't kept here: it is the subscription's, or the trial's |
 | Terms acceptance | `USER#<sub>` | `TERMS#<version>` | | | `acceptedAt`, `installationId`, `network`: one an accepted version, kept as the record |
-| Trial | `USER#<sub>` | `TRIAL` | | | `plan` (`pro`), `startedAt`, `endsAt` (the server's times), `installationId` it started on, `computer`: the key of the computer's `TRIALCOMPUTER#` claim |
+| Trial | `USER#<sub>` | `TRIAL` | | | `plan` (`pro`), `startedAt` (the server's time), `signups` (30), `signupsUsed`, `usedUpAt` (when its last was taken), `profile` (the code of the one profile it is for, set by its first sign-up), `installationId` it started on, `computer`: the key of the computer's `TRIALCOMPUTER#` claim. One from the 24-hour trial before (`endsAt`, no `signups`) is a trial of 30, none taken: its `endsAt` is read by nothing |
+| Trial sign-up | `RUNS#<sub>` | `TRIALSIGNUP#<site>` | | | A sign-up the trial took (`POST /trial/signups`): `profile`, `takenAt`. `<site>` is the app's code of the profile and the site (opaque, as a run's), so running it again takes none. In the runs partition, which the account's query never reads |
 | Trial computer | `TRIALCOMPUTER#<key>` | `CLAIM` | | | `userId` (the account whose trial it was), `claimedAt`. `<key>` is the backend's HMAC-SHA256 of the app's machine key with the fingerprint secret, base64url: never the machine id, nor the app's key of it. Kept after an account goes (the privacy policy's trial records) |
 | Subscription | `USER#<sub>` | `SUBSCRIPTION` | | | `provider` (stripe; `admin` for a test's), `providerSubscriptionId`, `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`), `plan`, `currentPeriodEnd`, `cancelAtPeriodEnd`, `pastDueSince` (the first failed payment, which the grace runs from), `lastEventAt` |
-| Plan entitlements | `PLAN#<plan>` | `ENTITLEMENTS` | | | `maxDevices`, `maxProfiles`, `swapsPer30Days`, `trialHours` (Pro: 2, 2, 2, 24; Run: 1, null for any number, 2, 24), seeded from `backend/src/lib/plans.ts` the first time a plan is asked for; `updatedBy`, `updatedAt` once changed. A `PLAN#starter` item from before stays, read by nothing |
+| Plan entitlements | `PLAN#<plan>` | `ENTITLEMENTS` | | | `maxDevices`, `maxProfiles`, `swapsPer30Days` (Pro: 2, 2, 2; Run: 1, null for any number, 2), seeded from `backend/src/lib/plans.ts` the first time a plan is asked for; `updatedBy`, `updatedAt` once changed. A `PLAN#starter` item from before stays, read by nothing, as does a `trialHours` from the 24-hour trial |
 | Account entitlements | `USER#<sub>` | `ENTITLEMENTS` | | | Overrides of the plan's: any of the above, `grantedBy`, `grantedAt`, `reason` |
 | Tester grant | `USER#<sub>` | `TESTER` | `TESTERS` | `USER#<sub>` | The owner's grant of free Pro-level access: `grantedBy` (the owner's user id), `grantedAt`, `endsAt` (none: until cancelled), `cancelledAt`, `cancelledBy`. Read with the rest of the account at every request |
 | Audit record | `AUDIT` | `<time>#<uuid>` | | | Who changed an account's role, and when: `at`, `actor` (the owner's user id, or the operator's AWS identity for the admin script's), `action` (`tester.invite`, `tester.grant`, `tester.cancel`, `owner.add`, `owner.remove`), `target` (the account's user id), `endsAt`, `invited`. Kept, never changed |
@@ -275,9 +277,15 @@ Access patterns:
    defaults with `attribute_not_exists(PK)` the first time, which never overwrites one written).
 2. **A start of the trial, once per account and once per computer**: `TransactWriteItems` putting
    `TRIAL` and the computer's `TRIALCOMPUTER#<key>` claim, each with `attribute_not_exists(PK)`,
-   with the server's clock for `startedAt` and `endsAt`. Both or neither: a second attempt for the
+   with the server's clock for `startedAt`, its 30 `signups` none used. Both or neither: a second attempt for the
    account fails on its `TRIAL`, and another account's on the computer's claim, so no client can
    restart its trial, and deleting the app's data (a new installation) doesn't get another.
+   **Taking one of its sign-ups** (`POST /trial/signups`): `TransactWriteItems` putting the site's
+   `TRIALSIGNUP#<site>` with `attribute_not_exists(PK)`, and raising the `TRIAL`'s `signupsUsed`
+   from the count read (its `profile` set the first time, `usedUpAt` with the last) on condition the
+   count is still that and the profile the same. A site taken before fails on its item (taken
+   before: none used); another request's sign-up between the read and the write fails the count,
+   and the request reads again. So two sign-ups at once never take past 30.
 3. **Registering a device within the plan's limit**: `TransactWriteItems` putting the `DEVICE#`
    item `ACTIVE` (`attribute_not_exists`, or for a removed one coming back, on condition it is
    `REMOVED`), and adding 1 to the account's `activeDevices` on condition that it is below the
@@ -341,15 +349,15 @@ it from an administrator's machine or export it with point-in-time recovery.
 
 The state is worked out by the backend at each request, from the items above and the server's
 clock; nothing trusts the app's clock or the app's view of its own state, and nothing needs a
-scheduled job to expire trials.
+scheduled job to end trials or subscriptions.
 
 | State | When | May use the app |
 | --- | --- | --- |
-| `TRIAL` | A trial whose `endsAt` is still ahead, and no paid subscription | yes |
+| `TRIAL` | A trial with sign-ups left (or whose last was taken within the hour), and no paid subscription | yes: sign-ups and simple sign-ups, one profile |
 | `ACTIVE` | The provider says the subscription is paid | yes |
 | `PAST_DUE` | A renewal payment failed and the provider is retrying | yes, for 3 days from the first failed payment (`pastDueSince`), then no |
 | `CANCELLED` | Cancelled, with the paid period not over | yes, until `currentPeriodEnd` |
-| `EXPIRED` | The trial or the paid period is over, or there was neither | no |
+| `EXPIRED` | The trial's sign-ups are used, the paid period is over, or there was neither | no |
 | `DISABLED` | An administrator turned the account off (abuse, a chargeback), or unusual use set it aside for review | no |
 | `OWNER` | The owner's account: its token's `owners` group ("The owner and testers, as built") | yes, with no plan or limits |
 | `TESTER` | A tester's, while the owner's grant runs | yes, as Pro |
@@ -363,9 +371,11 @@ is checked again first (how is planned with the checks).
 As built (`backend/src/lib/accountState.ts`, a pure function of the items and the time, tested at
 every boundary): a subscription, when there is one, decides alone (`ACTIVE`; `PAST_DUE` with
 access until `pastDueSince` plus 72 hours, then without; `CANCELLED` with access until
-`currentPeriodEnd`, then `EXPIRED`; `EXPIRED`); without one, the trial (`TRIAL` while `endsAt` is
-ahead, then `EXPIRED`); with neither, `EXPIRED`. A time that isn't one, or a status no rule knows,
-gives no access. A boundary is exclusive: at `endsAt` itself the trial is over. Each answer carries
+`currentPeriodEnd`, then `EXPIRED`; `EXPIRED`); without one, the trial (`TRIAL` while its
+`signupsUsed` is below its `signups`, and until `usedUpAt` plus `TRIAL_FINISH_MINUTES` (60) once
+they are all taken, then `EXPIRED`); with neither, `EXPIRED`. A time or count that isn't one, or a
+status no rule knows, gives no access. A boundary is exclusive: at `usedUpAt` plus the hour itself
+the trial is over. Each answer carries
 why (`account.access.reason`, api-contract.md), and every later route refuses with it.
 
 ## The app's API layer
@@ -566,7 +576,11 @@ The desktop app is untrusted: a customer can read, change or rebuild it. So:
   account in it, with the operator's AWS credentials (prod needs `--yes`), and records it; no
   function's role has a group call, which a test holds. The owner's routes check the role at every
   request, after the account's own checks.
-- **Trial and subscription time is the server's**, as above.
+- **Trial and subscription time is the server's**, as above, and so is a trial's count: each
+  sign-up takes one of its 30 at the backend (`POST /trial/signups`) before it runs, one a site and
+  profile, and the backend refuses the 31st. The app is asked to say each one, as it says each
+  run on OneProfile Run: a changed app could leave one unsaid, which holds back ordinary customers,
+  as the computer key below does.
 - **Devices are an installation id**, a random UUID the app makes once (`userData/installation.json`),
   bound to the Cognito device of the sign-in that registered it. Deleting it makes a new device,
   which counts against the plan's limit until the old one is removed from the account; copying it
@@ -610,7 +624,7 @@ What the backend holds: in Cognito, the email address, a password verifier and a
 in DynamoDB, the Cognito user id, trial and subscription state, plan, the payment provider's
 customer and subscription ids, each device's installation id, platform, app version, name, Cognito
 device id and dates, which installation holds the account's session and since when (and which it
-took it over from), the keyed hashes of each computer a trial started on and of each profile
+took it over from), the keyed hashes of each computer a trial started on, the app's codes of each site and profile a trial signed up, and of each profile
 claimed; in CloudWatch, request metadata including source IP addresses and user ids, for as long
 as the retention above.
 
@@ -722,7 +736,7 @@ Built as planned, with the differences called out. Backend (`backend/`):
   account's `ENTITLEMENTS` item overrides any of them. Prices are Stripe's (Phase 8).
 - **The state** (`src/lib/accountState.ts`), as "Account states" above: pure, from the items and
   the server's time at each request. The past-due grace is 3 days from the first failed payment.
-- **The trial** starts at the account's first `GET /me` with the current terms accepted (the plan
+- **The trial** (since 30 sign-ups in place of 24 hours: "The free trial, as built", below) starts at the account's first `GET /me` with the current terms accepted (the plan
   said "the first sign-in": the terms come first, as nothing may be used before them), with no
   trial or subscription yet and not disabled: 24 hours of Pro (`PLAN#pro`'s `trialHours`, or the
   account's override), once an account and **once a computer**. The computer is known by the app's
@@ -832,12 +846,12 @@ screenshot in the Light and Dark themes by `--snapshot` (`account-status-*`, `ac
 
 | Answer | The card |
 | --- | --- |
-| `TRIAL` | A panel: "Pro trial", the time left counted down each second from `remainingSeconds` (on this computer's clock, so a wrong clock doesn't change it), when it ends (`endsAt`), and Upgrade |
+| `TRIAL` | A panel: "Free trial: 27 of 30 sign-ups left" (`signupsLeft` of `signups`, never a countdown), what it covers (sign-ups and simple sign-ups, one profile; prequalifications and quotes need a plan), and either plan's button; in the warning colour from 3 left, and with none left, its last sign-ups finishing |
 | `ACTIVE` | A line: "Pro plan · renews Nov 13" (`currentPeriodEnd`) |
 | `PAST_DUE`, `past_due_grace` | "Payment didn't go through": what happened, the grace counted down to `graceEndsAt`, and Fix payment |
 | `PAST_DUE`, `payment_past_due` | "Pro is paused", and Fix payment |
 | `CANCELLED` | "Subscription cancelled": on until `currentPeriodEnd`, no more charges, and Resubscribe |
-| `EXPIRED` | Why, by `reason` (the trial ended and when, the subscription ended and when, this computer had its trial, this computer couldn't be identified, no plan yet), the plans' prices (the terms', `PLAN_PRICES`), and Subscribe |
+| `EXPIRED` | Why, by `reason` (the trial's 30 sign-ups used, the subscription ended and when, this computer had its trial, this computer couldn't be identified, no plan yet), the plans' prices (the terms', `PLAN_PRICES`), and Subscribe |
 | `DISABLED` | "This account is turned off", and where to ask (the terms' contact) |
 | `OWNER`, `TESTER` | A line: "Owner · unrestricted, never billed", "Pro tester · through Nov 30" (its grant's last day) |
 | `device_limit_reached` | "Computer limit reached": the plan and its computers, the list to remove one from with the removals left in 30 days, and on Run, Switch to Pro |
@@ -849,8 +863,8 @@ The card's pill says the state too ("Trial", "Payment issue", "Paused", "Cancell
 (`Backend` sees every answer: `403 terms_required`, `account_disabled` or `account_expired` asks
 `GET /me` again and pushes it to the card, the terms are asked for again on the first; `403
 review_required` or `device_unregistered` from a route other than the device
-routes registers this computer again, whose answer the card shows), when the trial, the grace or
-a cancelled period runs out, when the window comes back after 5 minutes, and every 15 minutes
+routes registers this computer again, whose answer the card shows), after each of the trial's
+sign-ups (its count), when the grace or a cancelled period runs out, when the window comes back after 5 minutes, and every 15 minutes
 (at 100 users, about 300,000 `GET /me` a month: well within Lambda's free tier and under $1 of API
 Gateway and DynamoDB). Offline, the card keeps what the backend said last.
 
@@ -871,8 +885,10 @@ open without the account. Now:
   checkbox with its documents), and Cognito's steps, each problem in words. Signed in, what the
   account needs first: the backend asked ("Checking your account…"), the terms to accept, or the
   plan step, its status and the buttons to Stripe's pages, with Check again, where the account may
-  not use the app now; an account made here sees its trial first, with the plans, and **Start
-  using OneProfile**. Then the app. Signing out shows the screen again. Each screen is shot in
+  not use the app now; an account made here sees its trial first ("Free trial: 30 of 30 sign-ups
+  left"), with the plans, and **Start using OneProfile**. A trial whose sign-ups are all used shows
+  the plan step as soon as no site runs (`AccessGate`'s `busy`), the backend letting the account in
+  an hour more only so its last sign-ups finish. Then the app. Signing out shows the screen again. Each screen is shot in
   Light and Dark by `--snapshot` (`gate-*`).
 - **Enforced in the main process** (`AccessGate`, `src/main/main.ts` `followGate`): until it is
   open, every IPC call for a profile, the sites, runs, YOLO runs, the ledger, the health check,
@@ -1309,3 +1325,35 @@ Checked end to end on dev with Stripe's test mode and test clocks (deployment.md
 "dev, OneProfile Pro and Run").
 
 Cost: one more function within Lambda's free tier, a request a run, and Stripe's own fees.
+
+### The free trial, as built
+
+The captain's change (2026-10-15): the 24-hour trial is a trial of 30 free sign-ups instead.
+
+- **What it is** (`backend/src/lib/plans.ts`): once an account and once a computer, as before (the
+  `TRIALCOMPUTER#` claim, by the machine key), of Pro's computers for one profile
+  (`TRIAL_PROFILES`: `GET /me`'s `entitlements.maxProfiles` is 1, whatever the overrides) and
+  `TRIAL_SIGNUPS` (30) sign-ups: sign-up and simple sign-up sites alone. Prequalifications and
+  quotes need a plan. The clock never ends it; its sign-ups do. Its size is written on its `TRIAL`
+  as it starts (`signups`), so a trial keeps the number it began with. A `TRIAL` from the 24-hour
+  trial (dev and staging only) is a trial of 30, none taken.
+- **Each sign-up takes one as it starts** (`POST /trial/signups`, `src/handlers/trialSignups.ts`,
+  access pattern 2): one a site and profile, by the app's codes (`runService.ts`, as `POST /runs`
+  has them), so a retry or a run again takes none; the first sign-up sets the profile, and
+  another's is refused (`trial_one_profile`). Taking it before the site runs, rather than once it
+  ends, is what keeps a YOLO run's parallel lanes from passing 30, and stops the run before a 31st
+  form rather than in the middle of one. A site taken before can always run again for free.
+- **The last one** (`usedUpAt`): no new site after it (`trial_signups_used`), and the account is
+  let in `TRIAL_FINISH_MINUTES` (60) more so the sign-ups running then (the other lanes, the last
+  one's emailed code) finish, as the gate closing would stop them; then `EXPIRED`, `trial_ended`.
+- **The app** (`src/main/main.ts`): every real run of a sign-up site asks first (`trialRefusal`: a
+  single run, each of a YOLO run's sites, a spool job, a command-line run), and a site refused isn't
+  run or recorded. A YOLO run stops there (`Settled.stop`, `src/main/yoloQueue.ts`): those running
+  finish, the rest stay queued for Continue, and the run says why (`YoloRun.stoppedFor`). On the
+  trial, a prequalification or quote, a YOLO run of their sections and any run with no sign-ups
+  left are refused before they start, in words (`TRIAL_SIGNUPS_ONLY`, `TRIAL_USED_UP`). The Account
+  card counts the sign-ups left after each one; with none left the gate shows the plan choice as
+  soon as nothing runs. The countdown is gone.
+- **Terms**: section 5 says the 30-sign-up trial. Its substance on payment (none for the trial, no
+  plan by itself) didn't change, so the terms' version stays 2026-10.
+

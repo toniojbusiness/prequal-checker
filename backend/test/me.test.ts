@@ -45,34 +45,35 @@ test("GET /me says which terms the account accepted", async () => {
   assert.deepEqual(body(await ask(accounts)).terms, { current: CURRENT_TERMS, accepted: CURRENT_TERMS });
 });
 
-test("the first GET /me after the terms are accepted starts a 24-hour Pro trial on the server's clock, once", async () => {
-  const { accounts, item } = memoryAccounts();
+test("the first GET /me after the terms are accepted starts a Pro trial of 30 sign-ups, once", async () => {
+  const { accounts, item, put } = memoryAccounts();
   await accept(accounts);
   const first = body(await ask(accounts));
   assert.deepEqual(first.account, {
     state: "TRIAL",
     plan: "pro",
     access: { allowed: true, reason: "trial" },
-    trial: { plan: "pro", startedAt: "2026-10-14T12:00:00Z", endsAt: "2026-10-15T12:00:00Z", remainingSeconds: 86_399 },
+    trial: { plan: "pro", startedAt: "2026-10-14T12:00:00Z", signups: 30, signupsUsed: 0, signupsLeft: 30 },
     subscription: null,
     usage: null,
     role: null,
     tester: null,
   });
-  assert.deepEqual(first.entitlements, { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 });
+  // Pro's computers, for one profile.
+  assert.deepEqual(first.entitlements, { maxDevices: 2, maxProfiles: 1, swapsPer30Days: 2 });
   const computer = computerKeyOf(THIS_COMPUTER, "backend-secret-of-the-tests-0123456789");
-  assert.deepEqual(item("USER#user-123", "TRIAL"), { plan: "pro", startedAt: "2026-10-14T12:00:00Z", endsAt: "2026-10-15T12:00:00Z", computer, installationId: INSTALLATION });
+  assert.deepEqual(item("USER#user-123", "TRIAL"), { plan: "pro", startedAt: "2026-10-14T12:00:00Z", signups: 30, signupsUsed: 0, computer, installationId: INSTALLATION });
   assert.deepEqual(item(`TRIALCOMPUTER#${computer}`, "CLAIM"), { userId: "user-123", claimedAt: "2026-10-14T12:00:00Z" });
-  // An hour later, the same trial, an hour less of it: no second one starts.
-  const later = body(await ask(accounts, { more: { now: at("2026-10-14T13:00:00Z") } }));
-  assert.equal(later.account.trial.startedAt, "2026-10-14T12:00:00Z");
-  assert.equal(later.account.trial.remainingSeconds, 23 * 3600);
+  // A week later, the same trial, its sign-ups still there: no second one starts, and time doesn't end it.
+  const later = body(await ask(accounts, { more: { now: at("2026-10-21T13:00:00Z") } }));
+  assert.deepEqual([later.account.state, later.account.trial.startedAt, later.account.trial.signupsLeft], ["TRIAL", "2026-10-14T12:00:00Z", 30]);
   // From another computer, still the same trial.
   assert.equal(body(await ask(accounts, { key: machineKey("another computer") })).account.trial.startedAt, "2026-10-14T12:00:00Z");
-  // Once it ends, the account is expired: the trial doesn't start again.
-  const over = body(await ask(accounts, { key: machineKey("a third computer"), more: { now: at("2026-10-15T12:00:00Z") } }));
+  // Once its sign-ups are used, and the hour after the last is over, the account is expired: the trial doesn't start again.
+  put("USER#user-123", "TRIAL", { signupsUsed: 30, usedUpAt: "2026-10-14T12:30:00Z" });
+  const over = body(await ask(accounts, { key: machineKey("a third computer"), more: { now: at("2026-10-14T13:30:00Z") } }));
   assert.deepEqual([over.account.state, over.account.access], ["EXPIRED", { allowed: false, reason: "trial_ended" }]);
-  assert.equal(over.account.trial.remainingSeconds, 0);
+  assert.deepEqual([over.account.trial.signupsUsed, over.account.trial.signupsLeft], [30, 0]);
 });
 
 test("a second account from the same computer gets no trial; from a computer that had none, it does", async () => {
@@ -115,7 +116,7 @@ test("the owner's account (its token's owners group) is OWNER, with no limits, n
   for (const groups of ["[owners]", "[testers owners]", ["owners"]]) {
     const owner = body(await me(accounts)(signedIn("GET /me", { ...claims, "cognito:groups": groups }, { headers: { "x-installation-id": INSTALLATION, "x-machine-key": THIS_COMPUTER } })));
     assert.deepEqual([owner.account.state, owner.account.plan, owner.account.access, owner.account.role, owner.account.tester], ["OWNER", null, { allowed: true, reason: "owner" }, "owner", null], String(groups));
-    assert.deepEqual(owner.entitlements, { maxDevices: null, maxProfiles: null, swapsPer30Days: null, trialHours: null });
+    assert.deepEqual(owner.entitlements, { maxDevices: null, maxProfiles: null, swapsPer30Days: null });
     assert.deepEqual([owner.device.swapsLeft, owner.profiles.max], [null, null]);
   }
   assert.equal(item("USER#user-123", "TRIAL"), undefined);
@@ -137,7 +138,7 @@ test("a tester's account is TESTER on Pro while its grant runs, starts no trial,
   const running = body(await ask(accounts));
   assert.deepEqual([running.account.state, running.account.plan, running.account.access, running.account.role], ["TESTER", "pro", { allowed: true, reason: "tester" }, "tester"]);
   assert.deepEqual(running.account.tester, { state: "ACTIVE", grantedAt: "2026-10-14T10:00:00Z", endsAt: "2026-10-20T00:00:00Z", cancelledAt: null });
-  assert.deepEqual(running.entitlements, { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 });
+  assert.deepEqual(running.entitlements, { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2 });
   const ended = body(await ask(accounts, { more: { now: at("2026-10-20T00:00:00Z") } }));
   assert.deepEqual([ended.account.state, ended.account.access, ended.account.role, ended.account.tester.state], ["EXPIRED", { allowed: false, reason: "tester_ended" }, null, "ENDED"]);
   put("USER#user-123", "TESTER", { cancelledAt: "2026-10-15T00:00:00Z", endsAt: undefined });
@@ -177,7 +178,7 @@ test("no trial starts for an account that is disabled or already has a subscript
     role: null,
     tester: null,
   });
-  assert.deepEqual(subscribed.entitlements, { maxDevices: 1, maxProfiles: null, swapsPer30Days: 2, trialHours: 24 });
+  assert.deepEqual(subscribed.entitlements, { maxDevices: 1, maxProfiles: null, swapsPer30Days: 2 });
   assert.equal(item("USER#subscribed", "TRIAL"), undefined);
   // The computer's trial is still there for an account that needs one.
   await accept(accounts, "third");
@@ -206,20 +207,24 @@ test("each subscription state is answered with its access decision", async () =>
 test("the entitlements are the plan's item over the code's defaults, with the account's overrides over both", async () => {
   const { accounts, put, item } = memoryAccounts();
   await accept(accounts);
+  put("USER#user-123", "SUBSCRIPTION", { status: "ACTIVE", plan: "pro", currentPeriodEnd: "2026-11-14T00:00:00Z" });
+  // A trialHours left on an item from the 24-hour trial is no entitlement now.
   put("PLAN#pro", "ENTITLEMENTS", { maxDevices: 3, trialHours: 48, swapsPer30Days: "lots" });
   put("USER#user-123", "ENTITLEMENTS", { maxProfiles: 5, grantedBy: "support", reason: "a third person" });
-  const answer = body(await ask(accounts));
-  assert.deepEqual(answer.entitlements, { maxDevices: 3, maxProfiles: 5, swapsPer30Days: 2, trialHours: 48 });
-  // The trial's length is the plan's, as it was when it started.
-  assert.equal(answer.account.trial.endsAt, "2026-10-16T12:00:00Z");
-  assert.equal(item("USER#user-123", "TRIAL")?.endsAt, "2026-10-16T12:00:00Z");
+  assert.deepEqual(body(await ask(accounts)).entitlements, { maxDevices: 3, maxProfiles: 5, swapsPer30Days: 2 });
+  // On the trial, still one profile, whatever the overrides say.
+  const trial = memoryAccounts();
+  await accept(trial.accounts);
+  trial.put("USER#user-123", "ENTITLEMENTS", { maxProfiles: 5, maxDevices: 4 });
+  assert.deepEqual(body(await ask(trial.accounts)).entitlements, { maxDevices: 4, maxProfiles: 1, swapsPer30Days: 2 });
+  assert.equal(item("USER#user-123", "TRIAL"), undefined, "the subscribed account has no trial");
 });
 
 test("a plan asked for the first time is seeded into the table from the code's defaults", async () => {
   const { accounts, item } = memoryAccounts();
   await accept(accounts);
   await ask(accounts);
-  assert.deepEqual(item("PLAN#pro", "ENTITLEMENTS"), { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 });
+  assert.deepEqual(item("PLAN#pro", "ENTITLEMENTS"), { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2 });
   assert.equal(item("PLAN#run", "ENTITLEMENTS"), undefined, "only the plans asked for");
 });
 
@@ -230,7 +235,7 @@ test("a GET /me racing another to start the trial answers with the trial the oth
     ...accounts,
     async startTrial(userId, trial) {
       // The other request's write lands first.
-      put(`USER#${userId}`, "TRIAL", { plan: "pro", startedAt: "2026-10-14T11:59:59Z", endsAt: "2026-10-15T11:59:59Z" });
+      put(`USER#${userId}`, "TRIAL", { plan: "pro", startedAt: "2026-10-14T11:59:59Z", signups: 30, signupsUsed: 0 });
       return accounts.startTrial(userId, trial);
     },
   };

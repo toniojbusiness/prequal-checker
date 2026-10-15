@@ -156,9 +156,11 @@ wrong, even a misaligned button, is worth a note with a screenshot.
 
 13. [ ] Sign out: the window shows the sign-in screen alone, with nothing of the profile, the
         sites or Activity. Create the account with the ordinary address (or sign in), which adds
-        this computer at once: a new account sees its trial first, and **Start using OneProfile**
-        opens the app, with an empty profile of its own (none of the owner's). Its card says it is
-        on a trial.
+        this computer at once: a new account sees its trial first ("Free trial: 30 of 30 sign-ups
+        left", no countdown), and **Start using OneProfile** opens the app, with an empty profile of
+        its own (none of the owner's). Its card says the same. Run a prequalification: it is
+        refused, saying the trial covers sign-ups and simple sign-ups. Run one sign-up site (the
+        create button clicked): the card says 29 of 30; run the same site again: still 29.
 14. [ ] **OneProfile Pro · $59.95/mo · 2 computers · 2 profiles**: Stripe Checkout opens in the browser,
         saying test mode, with the account's email filled in and $59.95 a month. Pay with the
         test card `4242 4242 4242 4242`, any future date, any CVC and ZIP. The page you come back

@@ -7,8 +7,8 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
 /**
  * The Account card: the OneProfile account signed in (docs/aws-architecture.md, "Signing in"); the
  * window shows the sign-in screen in the app's place while no one is, and while the terms are to
- * accept (gate.ts). It folds to the account's email, its status (the trial with its time left,
- * counted down, or "Pro plan · renews Nov 13"), this computer among the account's ("This computer ·
+ * accept (gate.ts). It folds to the account's email, its status (the trial with its sign-ups left,
+ * "Free trial: 27 of 30 sign-ups left", or "Pro plan · renews Nov 13"), this computer among the account's ("This computer ·
  * 1 of 2 computers", Manage), and the backend's status line, with Sign out. It opens for what the account or this computer needs: a payment that
  * failed, a trial or plan that ended, an account turned off (each with what it means, and the one
  * button that helps); with the plan's computers all in use, the list to remove one from (removing
@@ -17,7 +17,7 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
  * All of it only explains what the backend answered (GET /me, and the refusals it pushes): the
  * backend decides what the account may do, and nothing here gates or unlocks anything (the gate's
  * own answers come from the same GET /me: accessGate.ts). Asked again
- * at each start and sign-in, after a refused request, when the trial or the payment's grace runs
+ * at each start and sign-in, after a refused request, after each of the trial's sign-ups, when the payment's grace runs
  * out, as the window comes back, and every 15 minutes. While another computer has the
  * account's session and its screen is closed, a line says which, with the link that opens the
  * screen again (session.ts). `onPlan` is told each plan the card learns, null signed out: the
@@ -459,13 +459,13 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     claim = next;
     if (view?.email) render();
   });
-  // The time left (the trial's, the payment's grace) counted down; once it is up, or every 15
+  // The time left (the payment's grace) counted down; once it, or a cancelled plan, is up, or every 15
   // minutes, the backend is asked again what the account is now.
   setInterval(() => {
     if (!view?.email || view.terms === "required") return;
     const now = Date.now();
     for (const left of body.querySelectorAll<HTMLElement>("[data-until]")) left.textContent = countdown(Number(left.dataset.until), now);
-    const end = plan?.state === "TRIAL" ? plan.trialEndsAt : plan?.state === "PAST_DUE" && plan.graceEndsAt ? Date.parse(plan.graceEndsAt) : plan?.state === "CANCELLED" && plan.periodEnd ? Date.parse(plan.periodEnd) : null;
+    const end = plan?.state === "PAST_DUE" && plan.graceEndsAt ? Date.parse(plan.graceEndsAt) : plan?.state === "CANCELLED" && plan.periodEnd ? Date.parse(plan.periodEnd) : null;
     if (end !== null && end <= now && endAsked !== end) {
       endAsked = end;
       askPlan();

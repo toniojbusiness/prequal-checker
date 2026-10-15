@@ -52,7 +52,7 @@ test("every later route refuses a disabled account (403 account_disabled) and an
     ["an account without the terms", { account: { createdAt: "2026-10-14T00:00:00Z" }, trial: null, subscription: null }, 403, { error: "terms_required", current: CURRENT_TERMS }],
     ["the terms, and nothing else", { account: accepted, trial: null, subscription: null }, 403, { error: "account_expired", reason: "no_trial_or_subscription" }],
     ["a trial under way", { account: accepted, trial: { plan: "pro", startedAt: "2026-10-14T00:00:00Z", endsAt: "2026-10-15T00:00:00Z" }, subscription: null }, null, null],
-    ["a trial over", { account: accepted, trial: { plan: "pro", startedAt: "2026-10-13T00:00:00Z", endsAt: "2026-10-14T00:00:00Z" }, subscription: null }, 403, { error: "account_expired", reason: "trial_ended" }],
+    ["a trial's sign-ups used", { account: accepted, trial: { plan: "pro", startedAt: "2026-10-13T00:00:00Z", signups: 30, signupsUsed: 30, usedUpAt: "2026-10-14T00:00:00Z" }, subscription: null }, 403, { error: "account_expired", reason: "trial_ended" }],
     ["disabled", { account: { ...accepted, disabledAt: "2026-10-14T00:00:00Z" }, trial: null, subscription: { status: "ACTIVE", plan: "pro" } }, 403, { error: "account_disabled" }],
     ["disabled, and without the terms", { account: { disabledAt: "2026-10-14T00:00:00Z" }, trial: null, subscription: null }, 403, { error: "terms_required", current: CURRENT_TERMS }],
     ["active", { account: accepted, trial: null, subscription: { status: "ACTIVE", plan: "pro" } }, null, null],

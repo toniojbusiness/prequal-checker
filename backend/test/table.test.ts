@@ -24,7 +24,7 @@ function table(answer: (command: Command) => unknown = () => ({})) {
 }
 
 const cancelled = (...codes: string[]) => new TransactionCanceledException({ message: "cancelled", $metadata: {}, CancellationReasons: codes.map((Code) => ({ Code })) });
-const TRIAL = { plan: "pro" as const, startedAt: "2026-10-14T12:00:00Z", endsAt: "2026-10-15T12:00:00Z", installationId: "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", computer: "k3y" };
+const TRIAL = { plan: "pro" as const, startedAt: "2026-10-14T12:00:00Z", signups: 30, installationId: "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", computer: "k3y" };
 
 test("an account's record is one consistent query on its partition, every page of it, sorted into its items", async () => {
   const pages = [
@@ -65,10 +65,10 @@ test("a plan's entitlements are its PLAN# item, read as it is", async () => {
 
 test("a plan without its item is seeded from the code's defaults, never over one written meanwhile", async () => {
   const { sent, accounts } = table();
-  assert.deepEqual(await accounts.plan("run"), { PK: "PLAN#run", SK: "ENTITLEMENTS", maxDevices: 1, maxProfiles: null, swapsPer30Days: 2, trialHours: 24 });
+  assert.deepEqual(await accounts.plan("run"), { PK: "PLAN#run", SK: "ENTITLEMENTS", maxDevices: 1, maxProfiles: null, swapsPer30Days: 2 });
   assert.deepEqual((sent[1] as PutCommand).input, {
     TableName: "prequal-checker-test",
-    Item: { PK: "PLAN#run", SK: "ENTITLEMENTS", maxDevices: 1, maxProfiles: null, swapsPer30Days: 2, trialHours: 24 },
+    Item: { PK: "PLAN#run", SK: "ENTITLEMENTS", maxDevices: 1, maxProfiles: null, swapsPer30Days: 2 },
     ConditionExpression: "attribute_not_exists(PK)",
   });
 
@@ -88,7 +88,7 @@ test("a trial starts in one transaction: the TRIAL item and the computer's claim
   const [put, claim] = (sent[0] as TransactWriteCommand).input.TransactItems ?? [];
   assert.deepEqual(put?.Put, {
     TableName: "prequal-checker-test",
-    Item: { PK: "USER#u", SK: "TRIAL", plan: "pro", startedAt: "2026-10-14T12:00:00Z", endsAt: "2026-10-15T12:00:00Z", computer: "k3y", installationId: TRIAL.installationId },
+    Item: { PK: "USER#u", SK: "TRIAL", plan: "pro", startedAt: "2026-10-14T12:00:00Z", signups: 30, signupsUsed: 0, computer: "k3y", installationId: TRIAL.installationId },
     ConditionExpression: "attribute_not_exists(PK)",
   });
   assert.deepEqual(claim?.Put, { TableName: "prequal-checker-test", Item: { PK: "TRIALCOMPUTER#k3y", SK: "CLAIM", userId: "u", claimedAt: "2026-10-14T12:00:00Z" }, ConditionExpression: "attribute_not_exists(PK)" });
@@ -106,6 +106,45 @@ test("a trial that can't start says why: the account had one, the computer had o
   assert.equal(await outcome(cancelled("TransactionConflict", "None")), "exists");
   await assert.rejects(outcome(cancelled("None", "ThrottlingError")), TransactionCanceledException);
   await assert.rejects(outcome(new Error("no network")), /no network/);
+});
+
+test("a trial's sign-up is one transaction: the site's put if new, and the TRIAL's count raised from the one read, its profile kept", async () => {
+  const P = "p".repeat(22);
+  const S = "s".repeat(22);
+  const { sent, accounts } = table();
+  assert.equal(await accounts.takeTrialSignup("u", { profile: P, site: S, at: "2026-10-14T12:00:00Z", seen: 0, last: false }), "taken");
+  const [signup, count] = (sent[0] as TransactWriteCommand).input.TransactItems ?? [];
+  assert.deepEqual(signup?.Put, { TableName: "prequal-checker-test", Item: { PK: "RUNS#u", SK: `TRIALSIGNUP#${S}`, profile: P, takenAt: "2026-10-14T12:00:00Z" }, ConditionExpression: "attribute_not_exists(PK)" });
+  assert.deepEqual(count?.Update, {
+    TableName: "prequal-checker-test",
+    Key: { PK: "USER#u", SK: "TRIAL" },
+    UpdateExpression: "SET signupsUsed = :next, #profile = if_not_exists(#profile, :profile)",
+    ConditionExpression: "attribute_exists(PK) AND (attribute_not_exists(signupsUsed) OR signupsUsed = :seen) AND (attribute_not_exists(#profile) OR #profile = :profile)",
+    ExpressionAttributeNames: { "#profile": "profile" },
+    ExpressionAttributeValues: { ":seen": 0, ":next": 1, ":profile": P },
+  });
+  // The last: when it was used up is kept, and the count read must still be there.
+  const last = table();
+  await last.accounts.takeTrialSignup("u", { profile: P, site: S, at: "2026-10-14T13:00:00Z", seen: 29, last: true });
+  const update = ((last.sent[0] as TransactWriteCommand).input.TransactItems ?? [])[1]?.Update;
+  assert.equal(update?.UpdateExpression, "SET signupsUsed = :next, #profile = if_not_exists(#profile, :profile), usedUpAt = :at");
+  assert.match(update?.ConditionExpression ?? "", / AND signupsUsed = :seen AND /);
+  assert.deepEqual(update?.ExpressionAttributeValues, { ":seen": 29, ":next": 30, ":profile": P, ":at": "2026-10-14T13:00:00Z" });
+  // A site taken before is "exists"; a TRIAL changed since (another sign-up, another profile, none) is "conflict".
+  const outcome = (err: unknown) =>
+    table(() => {
+      throw err;
+    }).accounts.takeTrialSignup("u", { profile: P, site: S, at: "2026-10-14T12:00:00Z", seen: 3, last: false });
+  assert.equal(await outcome(cancelled("ConditionalCheckFailed", "None")), "exists");
+  assert.equal(await outcome(cancelled("ConditionalCheckFailed", "ConditionalCheckFailed")), "exists");
+  assert.equal(await outcome(cancelled("None", "ConditionalCheckFailed")), "conflict");
+  assert.equal(await outcome(cancelled("TransactionConflict", "None")), "conflict");
+  await assert.rejects(outcome(new Error("no network")), /no network/);
+  // Whether a site was taken: its item, read consistently.
+  const read = table(() => ({ Item: { PK: "RUNS#u", SK: `TRIALSIGNUP#${S}` } }));
+  assert.equal(await read.accounts.trialSignupTaken("u", S), true);
+  assert.deepEqual((read.sent[0] as GetCommand).input, { TableName: "prequal-checker-test", Key: { PK: "RUNS#u", SK: `TRIALSIGNUP#${S}` }, ConsistentRead: true });
+  assert.equal(await table(() => ({})).accounts.trialSignupTaken("u", S), false);
 });
 
 test("the backend's key of a computer is an HMAC of the app's machine key with the backend's secret: fixed, and nothing like either", () => {

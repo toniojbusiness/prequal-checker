@@ -66,8 +66,8 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
   billing routes, which have their own, and the webhook; `checkedAccount` in
   `backend/src/lib/accountCheck.ts` makes a route one): `403
   terms_required` until the current terms are accepted, `403 account_disabled`,
-  `403 account_expired` with the `reason` (`GET /me`'s `account.access.reason`: a trial, paid
-  period or tester grant over, unpaid past the grace, no trial to be had), `403 review_required` (unusual use: the
+  `403 account_expired` with the `reason` (`GET /me`'s `account.access.reason`: a trial's sign-ups
+  used, a paid period or tester grant over, unpaid past the grace, no trial to be had), `403 review_required` (unusual use: the
   device is to be checked again, how to be decided with the checks). Built (`accountRefusal`) but for
   `review_required`, which comes with Phase 6's unusual-use checks; they are the same decision as
   `GET /me`'s `account.access`, made at the server's time. Before them all comes the token's: an
@@ -117,6 +117,8 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `session_in_use` | Another installation holds the session; `heldBy` (its `label`, `platform`, `since`, `lastSeenAt`) |
 | 409 | `session_taken_over` | Another installation took the session over from this one; `takenBy` (its `label`, `platform`, and `at`, when) |
 | 409 | `profile_limit_reached` | The plan's people are all claimed; `max` |
+| 403 | `trial_signups_used` | `POST /trial/signups` for a new site once the trial's sign-ups are all taken; `trial` (its counts) |
+| 403 | `trial_one_profile` | `POST /trial/signups` for another profile than the one the trial is for; `trial` |
 | 409 | `no_billing_account` | `POST /billing/portal` for an account that never subscribed: it has no Stripe customer |
 | 409 | `plan_too_small` | `POST /billing/checkout` moving to a plan that allows fewer computers or people than the account has (Pro to Run with 2 computers, Run to Pro with 3 or more people); `plan`, `maxDevices`, `maxProfiles` (null: any number), and the account's `devices` and `profiles` |
 | 410 | `session_lost` | The lease renewed had run out and another installation took the session; `heldBy` |
@@ -149,16 +151,16 @@ account's items and its own clock (aws-architecture.md, "Account states"):
     "state": "TRIAL",
     "plan": "pro",
     "access": { "allowed": true, "reason": "trial" },
-    "trial": { "plan": "pro", "startedAt": "2026-10-14T12:00:00Z", "endsAt": "2026-10-15T12:00:00Z", "remainingSeconds": 82800 },
+    "trial": { "plan": "pro", "startedAt": "2026-10-14T12:00:00Z", "signups": 30, "signupsUsed": 3, "signupsLeft": 27 },
     "subscription": null,
     "usage": null,
     "role": null,
     "tester": null
   },
-  "entitlements": { "maxDevices": 2, "maxProfiles": 2, "swapsPer30Days": 2, "trialHours": 24 },
+  "entitlements": { "maxDevices": 2, "maxProfiles": 1, "swapsPer30Days": 2 },
   "device": { "status": "ACTIVE", "swapsLeft": 2 },
   "session": { "state": "HELD", "leaseUntil": "2026-10-14T12:05:00Z" },
-  "profiles": { "used": 1, "max": 2, "salt": "q5Yc…" }
+  "profiles": { "used": 1, "max": 1, "salt": "q5Yc…" }
 }
 ```
 
@@ -180,13 +182,13 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
   | --- | --- | --- |
   | true | `owner` | The owner's account: whatever its trial or subscription say, only disabled stops it |
   | true | `tester` | A tester's, its grant running: over its trial or subscription |
-  | true | `trial` | A trial whose end is ahead |
+  | true | `trial` | A trial with sign-ups left, or whose last was taken less than an hour ago (`TRIAL_FINISH_MINUTES`), so the sign-ups running then finish |
   | true | `subscription_active` | Paid |
   | true | `past_due_grace` | A renewal's payment failed less than 3 days ago (`graceEndsAt`) |
   | true | `cancelled_until_period_end` | Cancelled, its paid period still running |
   | false | `terms_required` | The current terms aren't accepted (checked first) |
   | false | `account_disabled` | An administrator turned the account off |
-  | false | `trial_ended` | The trial is over, and there is no subscription |
+  | false | `trial_ended` | The trial's sign-ups are all used and its last one's hour is over, and there is no subscription |
   | false | `tester_ended` | The tester's grant ended or was cancelled, and there is no subscription or running trial |
   | false | `trial_used_on_this_computer` | No trial: this computer (`X-Machine-Key`) had one, on another account |
   | false | `computer_unidentified` | No trial: no machine key was sent |
@@ -194,8 +196,10 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
   | false | `payment_past_due` | Unpaid for 3 days or more |
   | false | `subscription_ended` | Cancelled and its period over, or ended |
 
-- `account.trial`, when there is one: its plan (`pro`), start and end (the server's times), and
-  the whole seconds left by the server's clock, never fewer than 0. Null otherwise.
+- `account.trial`, when there is one: its plan (`pro`), its start (the server's time), and its
+  sign-ups (`POST /trial/signups`): how many it has (`signups`, 30), has taken (`signupsUsed`) and
+  has left (`signupsLeft`, never fewer than 0). The clock never ends a trial: its sign-ups do. A
+  trial from the 24-hour trial before has 30, none taken. Null otherwise.
 - `account.subscription`, when there is one: its `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`,
   `EXPIRED`, as the payment provider's webhook writes it), `plan`, `currentPeriodEnd`,
   `cancelAtPeriodEnd`, and `graceEndsAt` (3 days from the first failed payment, for `PAST_DUE`;
@@ -206,8 +210,8 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
   what is charged. Null on any other plan, for the owner's and a tester's, and for a test
   subscription the admin script set.
 - `entitlements`: what the plan allows the account (the plan's limits with the account's own
-  overrides, if support granted any); null with no plan. For the owner's account each is null: no
-  limit at all.
+  overrides, if support granted any); null with no plan. On the trial, Pro's with one profile
+  (`maxProfiles: 1`, whatever the overrides). For the owner's account each is null: no limit at all.
 - `account.role`: `owner`, `tester` (its grant running) or null; disabled, it is still said.
 - `account.tester`, for an account the owner made a tester: `state` (`ACTIVE`, `ENDED` past its
   `endsAt`, `CANCELLED`), `grantedAt`, `endsAt` (null: until cancelled), `cancelledAt`. Null
@@ -217,7 +221,7 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
   removed and signed in anew, or one another sign-in holds; each may register), `ACTIVE`, `REMOVED`
   (this sign-in's device was removed: the app signs out); and `swapsLeft`, the plan's removals left in 30 days
   (null for the owner's: no limit).
-- `profiles`, once the current terms are accepted: the people claimed (`used`), the plan's (`max`, null for the owner's and on Run),
+- `profiles`, once the current terms are accepted: the people claimed (`used`), the plan's (`max`, 1 on the trial, null for the owner's and on Run),
   and the account's random `salt` for profile fingerprints (`POST /profiles/claim`), made the first
   time it is asked for and the same from then on.
 - `session`, with `X-Installation-Id`: the account's session as this installation stands with it.
@@ -227,8 +231,10 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
 
 **The trial starts here.** The account's first `GET /me` with the current terms accepted, no trial
 or subscription yet, not disabled, and neither the owner's nor ever a tester's (whose grant is its
-access, and once ended, over), starts a 24-hour trial of Pro (the plan's `trialHours`) on
-the server's clock: once an account, and once a computer, whichever account it is signed in to.
+access, and once ended, over), starts a trial of Pro's computers for 30 sign-ups (sign-up and
+simple sign-up sites, for one profile; prequalifications and quotes need a plan), each taken as it
+starts (`POST /trial/signups`): once an account, and once a computer, whichever account it is
+signed in to.
 Without an `X-Machine-Key` no trial starts (`computer_unidentified`); from a computer that had one,
 none does (`trial_used_on_this_computer`), and nothing is written, so the same account signed in on
 a computer that never had a trial gets its own. A trial, once started, is never started again.
@@ -239,7 +245,7 @@ For the owner's account:
 200 {
   "userId": "…",
   "account": { "state": "OWNER", "plan": null, "access": { "allowed": true, "reason": "owner" }, "trial": null, "subscription": null, "usage": null, "role": "owner", "tester": null },
-  "entitlements": { "maxDevices": null, "maxProfiles": null, "swapsPer30Days": null, "trialHours": null },
+  "entitlements": { "maxDevices": null, "maxProfiles": null, "swapsPer30Days": null },
   "device": { "status": "ACTIVE", "swapsLeft": null },
   "profiles": { "used": 3, "max": null, "salt": "…" }
 }
@@ -570,6 +576,35 @@ to end a subscription it pays). The owner's account, which can't check out, has 
 
 Errors: `409 no_billing_account`, `403 device_removed`.
 
+### `POST /trial/signups`
+
+Token, active device, session, the account checks. A sign-up (or simple sign-up) site is starting
+on the free trial, and takes one of its 30 sign-ups first: the app asks before every real run of a
+sign-up site (a single run, each of a YOLO run's sites, a spool job, a command-line run), and runs it
+only once answered. The codes are `POST /runs`'s: of the profile, and of the profile and the site.
+
+```json
+{ "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "site": "Jq3v9a8b7c6d5e4f3a2b0c" }
+200 { "signup": { "taken": true, "reason": "new_site" }, "trial": { "signups": 30, "signupsUsed": 4, "signupsLeft": 26 } }
+200 { "signup": { "taken": false, "reason": "taken_before" }, "trial": { "signups": 30, "signupsUsed": 4, "signupsLeft": 26 } }
+200 { "signup": { "taken": false, "reason": "not_trial" }, "trial": null }
+```
+
+- One a site and profile: a site taken before (a retry, a run again, the app asking twice) takes
+  none, `taken_before`, even once the 30 are used.
+- The trial is for one profile: the first a sign-up was taken for. Another's: `403
+  trial_one_profile`, nothing taken.
+- With the 30 taken, a new site is refused (`403 trial_signups_used`). The account is let in an
+  hour more (`TRIAL_FINISH_MINUTES`) so the sign-ups running then (a YOLO run's other sites, the
+  last one's emailed code) finish; then it is `EXPIRED` (`trial_ended`). The app shows the plan
+  choice as soon as no site runs.
+- Sign-ups taken at the same moment are counted one by one (the `TRIAL`'s count is the
+  condition), never past 30.
+- An account not on the trial (a plan, a tester's, the owner's): `not_trial`, nothing written.
+
+Errors: `400 bad_request`, `403 trial_signups_used`, `403 trial_one_profile`, the session, device
+and account checks (a trial over: `403 account_expired`, `trial_ended`).
+
 ### `POST /runs`
 
 Token, active device, session, the account checks. A run is starting: the app says it before each
@@ -604,8 +639,8 @@ pass's start, every YOLO start and every site run alone of the same profile is p
   only once answered: should Stripe not answer, the run isn't counted (`500`), and the app says it
   again with the same id or doesn't start it. A YOLO run started within a pass's 24 hours runs on
   past them without a charge: only starts are billed.
-- Any other account (Pro, a trial, the owner's, a running tester's, a test subscription the admin
-  script set): `not_metered`, nothing written, nothing told to Stripe.
+- Any other account (Pro, a trial, whose sign-ups `POST /trial/signups` counts, the owner's, a
+  running tester's, a test subscription the admin script set): `not_metered`, nothing written, nothing told to Stripe.
 
 Errors: `400 bad_request`, the session, device and account checks (an expired Run account may start
 none: `403 account_expired`).
@@ -628,7 +663,7 @@ what Stripe says now, whatever the event said or the order the events came in:
 | `past_due` | `PAST_DUE`, `pastDueSince` the first failed payment's event (kept while it stays past due): access for 3 days from it |
 | `canceled` | `CANCELLED`, `currentPeriodEnd` when it ended: no access from then |
 | `unpaid`, `paused` | `EXPIRED`: no access |
-| `incomplete` | unchanged (its first payment is on its way): a trial runs on |
+| `incomplete` | unchanged (its first payment is on its way): a trial goes on as it was |
 | `incomplete_expired` | `EXPIRED` if it is the item's subscription, else unchanged |
 
 The account is the one the customer is linked to (GSI1), or for a customer linked to none, the

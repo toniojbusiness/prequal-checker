@@ -59,7 +59,7 @@ void app.whenReady().then(async () => {
   fake.addUser(SECOND.email, SECOND.password).termsAccepted = "2026-10";
   const ended = fake.addUser(ENDED.email, ENDED.password);
   ended.termsAccepted = "2026-10";
-  ended.account = { ...TRIAL_ACCOUNT, state: "EXPIRED", access: { allowed: false, reason: "trial_ended" }, trial: { ...TRIAL_ACCOUNT.trial, endsAt: "2026-10-13T01:30:00Z", remainingSeconds: 0 } };
+  ended.account = { ...TRIAL_ACCOUNT, state: "EXPIRED", access: { allowed: false, reason: "trial_ended" }, trial: { ...TRIAL_ACCOUNT.trial, signupsUsed: 30, signupsLeft: 0 } };
   const dir = mkdtempSync(path.join(tmpdir(), "prequal-signin-gate-"));
   const home = path.join(dir, "home");
   const built = path.join(dir, "app");
@@ -178,10 +178,10 @@ void app.whenReady().then(async () => {
       await page.until(`!!document.querySelector("input[name=password]")?.getClientRects().length`, "the sign-in screen");
     });
 
-    await check("an account whose trial ended gets the plan step, and nothing of the app", async () => {
+    await check("an account whose trial's sign-ups are used gets the plan step, and nothing of the app", async () => {
       const { page } = open!;
       await signIn(page, ENDED);
-      await page.until(`document.body.innerText.includes("Choose a plan to go on") && document.body.innerText.includes("OneProfile Pro")`, "the plan step");
+      await page.until(`document.body.innerText.includes("Choose a plan to go on") && document.body.innerText.includes("Your free trial is over") && document.body.innerText.includes("OneProfile Pro")`, "the plan step");
       await nothingShown(page, "the plan step");
       await page.shot("9-plan-step");
       await click(page, "Sign out");
@@ -192,7 +192,8 @@ void app.whenReady().then(async () => {
       const { page } = open!;
       await click(page, "Create account");
       await fill(page, { email: NEW.email, password: NEW.password, agree: "on" }, "Create account");
-      await page.until(`document.body.innerText.includes("Welcome to OneProfile") && document.body.innerText.includes("Pro trial")`, "the trial step");
+      await page.until(`document.body.innerText.includes("Welcome to OneProfile") && document.body.innerText.includes("Free trial: 30 of 30 sign-ups left")`, "the trial step");
+      assert.ok(!(await page.js<boolean>(`/\\d+ (h|min|s) left|day(s)? .*left/.test(document.body.innerText)`)), "no countdown");
       await nothingShown(page, "the trial step");
       await page.shot("10-new-account-trial");
       await click(page, "Start using OneProfile");

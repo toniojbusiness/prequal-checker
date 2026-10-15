@@ -27,10 +27,10 @@ export const USAGE = `Usage: npm run admin -- --env <dev|staging|prod> <command>
   show <user>                          The account's items, state, access and entitlements
   disable <user> --reason "<why>"      Turns the account off: every route refuses it (403 account_disabled)
   enable <user>                        Turns it back on
-  grant <user> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N] [--trial-hours N] --reason "<why>"
+  grant <user> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N] --reason "<why>"
                                        Overrides the plan's limits for this account
   grant <user> --clear                 Removes the account's overrides
-  plan <pro|run> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N] [--trial-hours N]
+  plan <pro|run> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N]
                                        Shows, or changes, what a plan allows every account on it
   subscription <user> --status <ACTIVE|PAST_DUE|CANCELLED|EXPIRED> --plan <pro|run>
       [--period-end <time>] [--past-due-since <time>] [--cancel-at-period-end]
@@ -71,7 +71,7 @@ export interface AdminDeps {
 /** A mistake in how a command was given: its message and the usage are shown. */
 export class UsageError extends Error {}
 
-const ENTITLEMENT_FLAGS: Record<(typeof ENTITLEMENT_NAMES)[number], string> = { maxDevices: "max-devices", maxProfiles: "max-profiles", swapsPer30Days: "swaps-per-30-days", trialHours: "trial-hours" };
+const ENTITLEMENT_FLAGS: Record<(typeof ENTITLEMENT_NAMES)[number], string> = { maxDevices: "max-devices", maxProfiles: "max-profiles", swapsPer30Days: "swaps-per-30-days" };
 
 /** `value` as a time: ISO 8601, now, or now plus or minus days, hours or minutes (now-73h). */
 export function timeOf(value: string, now: Date): string {

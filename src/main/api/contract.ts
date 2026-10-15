@@ -38,7 +38,6 @@ export interface Entitlements {
   maxDevices: number | null;
   maxProfiles: number | null;
   swapsPer30Days: number | null;
-  trialHours: number | null;
 }
 
 /** An error's body: `{ "error": "device_limit_reached", ... }`. */
@@ -66,6 +65,8 @@ export type ErrorCode =
   | "session_lost"
   | "session_taken_over"
   | "profile_limit_reached"
+  | "trial_signups_used"
+  | "trial_one_profile"
   | "owner_required"
   | "tester_not_found"
   | "tester_end_past"
@@ -113,7 +114,8 @@ export interface Me {
     state: AccountState;
     plan: Plan | null;
     access: { allowed: boolean; reason: AccessReason };
-    trial: { plan: Plan | null; startedAt: string; endsAt: string; remainingSeconds: number } | null;
+    /** The free trial's sign-ups: how many it has, has taken and has left. */
+    trial: TrialSignups | null;
     subscription: { status: string; plan: Plan | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null } | null;
     /** On OneProfile Run, the runs billed in the subscription's period so far and what each costs, in US cents; null on any other plan. */
     usage?: RunUsage | null;
@@ -268,6 +270,27 @@ export interface RunStart {
 export interface RunStarted {
   run: { id: string; billed: boolean; reason: "new_run" | "retry" | "not_metered" };
   usage: RunUsage | null;
+}
+
+/** The free trial's sign-ups (GET /me's `account.trial`, POST /trial/signups's `trial`). */
+export interface TrialSignups {
+  plan?: Plan | null;
+  startedAt?: string;
+  signups: number;
+  signupsUsed: number;
+  signupsLeft: number;
+}
+
+/** POST /trial/signups {profile, site}: a sign-up starting on the free trial, the codes as POST /runs's. */
+export interface TrialSignupStart {
+  profile: string;
+  site: string;
+}
+
+/** POST /trial/signups's answer: whether a sign-up was taken now, and why; the trial's counts, null for an account not on it. */
+export interface TrialSignupTaken {
+  signup: { taken: boolean; reason: "new_site" | "taken_before" | "not_trial" };
+  trial: TrialSignups | null;
 }
 
 /** POST /profiles/claim: `max` null for no limit (the owner's account, and Run's). */
