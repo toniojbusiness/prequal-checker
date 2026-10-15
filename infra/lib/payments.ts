@@ -37,6 +37,10 @@ export class Payments extends Construct {
     const environment = { TABLE_NAME: data.table.tableName, STRIPE_SECRET_KEY_NAME: config.stripeSecretKey, DOWNLOADS_URL: props.downloadsUrl };
     // Stripe's calls, a few in a row (a customer, the open checkouts, the price, the session), each with its own time limit and retries.
     const timeout = Duration.seconds(25);
+    // Opened by a person's click, a request a second at most on dev (its access log, 2026-10-14), but
+    // each makes up to five calls of Stripe's, which allows the account 25 a second in test mode and
+    // 100 live, the webhook's reads included: one account's script can't spend them all.
+    const throttle = { rateLimit: 2, burstLimit: 5 };
 
     // Reads the account's partition and, for a move between the plans, the plan moved to (seeding it
     // the first time); links the account to its Stripe customer (an update); asks the user pool for
@@ -51,13 +55,13 @@ export class Payments extends Construct {
     data.grant(checkout.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem");
     stripeKey.grantRead(checkout.role);
     checkout.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["cognito-idp:AdminGetUser"], resources: [auth.userPool.userPoolArn] }));
-    api.route("POST", "/billing/checkout", checkout.function);
+    api.route("POST", "/billing/checkout", checkout.function, { throttle });
 
     // Reads the account's partition.
     const portal = new BackendFunction(this, "Portal", { ...props, handler: "billingPortal", description: "POST /billing/portal: Stripe's customer portal for the account", environment, timeout });
     data.grant(portal.role, "dynamodb:Query");
     stripeKey.grantRead(portal.role);
-    api.route("POST", "/billing/portal", portal.function);
+    api.route("POST", "/billing/portal", portal.function, { throttle });
 
     // Reads the account's partition, a run's record and its runs' sites of the last day (its own
     // partition) and the period's count; puts a run's record, then for a billed one, once Stripe has
