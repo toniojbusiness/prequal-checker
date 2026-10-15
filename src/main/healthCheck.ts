@@ -1,9 +1,11 @@
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import { renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { HEALTH_DUE_DAYS, needOf, type HealthCheck, type HealthOutcome, type HealthSite, type HealthView, type Profile } from "../shared/types";
 import { parkedReason } from "./adapters/guards";
 import type { FillOutcome, PageShape } from "./adapters/stepFiller";
-import { whyNotSaved, writeAtomic } from "./files";
+import { whyNotSaved } from "./files";
+import type { Vault } from "./profiles";
+import { type Kind, plainOf, readResult, vaultUnavailable, writeSealed } from "./sealed";
 
 /**
  * The weekly health check's rules (the run itself is healthRunner.ts): how a site's test run is
@@ -171,42 +173,63 @@ export function minutesFor(count: number, concurrency: number): number {
 }
 
 /** The saved health check: the last one, when the last full one ended, and each site's last fingerprint. */
-interface HealthFile {
+export interface HealthFile {
   check: HealthCheck | null;
   lastFull: string | null;
   fingerprints: Record<string, Fingerprint>;
 }
 
-/** The health check's file in a userData folder, global to every profile: it is about the sites. */
+/** When a saved check last moved: its end, else its start, or else when the last full one ended. */
+const movedAt = (data: HealthFile) => data.check?.endedAt ?? data.check?.startedAt ?? data.lastFull ?? "";
+
+/**
+ * The health check as a sealed record (sealed.ts): of it and a plaintext copy an older version
+ * wrote, the check that moved last, the last full one's end, and every site's latest fingerprint.
+ */
+export const HEALTH: Kind<HealthFile> = {
+  valid: (data): data is HealthFile => !!data && typeof data === "object" && !!(data as HealthFile).fingerprints && typeof (data as HealthFile).fingerprints === "object",
+  merge: (sealed, plain) => {
+    const [later, earlier] = movedAt(plain) > movedAt(sealed) ? [plain, sealed] : [sealed, plain];
+    const lastFull = [later.lastFull, earlier.lastFull].filter((at): at is string => !!at).sort().at(-1) ?? null;
+    return { check: later.check, lastFull, fingerprints: { ...earlier.fingerprints, ...later.fingerprints } };
+  },
+};
+
+/** The health check's file in a userData folder, global to every profile: it is about the sites. Sealed with `vault`. */
 export class HealthStore {
   /** `warn` hears what couldn't be read or saved, in words for the user. */
-  constructor(private readonly file: () => string, private readonly warn: (message: string) => void = () => undefined) {}
+  constructor(private readonly file: () => string, private readonly vault: Vault, private readonly warn: (message: string) => void = () => undefined) {}
 
   load(): HealthFile {
     const file = this.file();
-    try {
-      if (existsSync(file)) {
-        const data = JSON.parse(readFileSync(file, "utf8")) as HealthFile;
-        if (data && typeof data === "object" && data.fingerprints && typeof data.fingerprints === "object") return data;
-        throw new Error("not a health check record");
-      }
-    } catch (err) {
-      console.error("Could not read the health check record; starting a new one", err);
-      const aside = `${file}.unreadable-${Date.now()}`;
+    // A second time once an unreadable one is set aside, for a plaintext copy beside it.
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        renameSync(file, aside);
-        this.warn(`The saved health check couldn't be read, so a new record was started (the old one is kept as ${path.basename(aside)}).`);
-      } catch (renameErr) {
-        console.error("Could not set the unreadable health check record aside", renameErr);
+        const data = readResult(file, this.vault, HEALTH, { setAside: (name) => this.warn(`An older copy of the saved health check couldn't be read. It is kept as ${name}.`) });
+        if (data) return data;
+        break;
+      } catch (err) {
+        if (vaultUnavailable(err)) throw err;
+        console.error("Could not read the health check record; starting a new one", err);
+        const aside = `${file}.unreadable-${Date.now()}`;
+        try {
+          renameSync(file, aside);
+          this.warn(`The saved health check couldn't be read, so a new record was started (the old one is kept as ${path.basename(aside)}).`);
+        } catch (renameErr) {
+          console.error("Could not set the unreadable health check record aside", renameErr);
+          break;
+        }
       }
     }
     return { check: null, lastFull: null, fingerprints: {} };
   }
 
+  /** Writes the check, sealed, and removes a plaintext copy beside it, which the check written was loaded with. */
   save(data: HealthFile): void {
     const file = this.file();
     try {
-      writeAtomic(file, JSON.stringify(data, null, 2));
+      writeSealed(file, this.vault, data);
+      rmSync(plainOf(file), { force: true });
     } catch (err) {
       console.error("Could not save the health check", err);
       this.warn(`The health check couldn't be saved: ${whyNotSaved(err)}.`);
@@ -232,5 +255,5 @@ function interrupted(check: HealthCheck | null): HealthCheck | null {
 }
 
 export function healthFile(userData: string): string {
-  return path.join(userData, "health-check.json");
+  return path.join(userData, "health-check.bin");
 }

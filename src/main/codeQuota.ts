@@ -1,8 +1,10 @@
-import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { renameSync, rmSync } from "node:fs";
 import path from "node:path";
-import { updateShared, whyNotSaved, writeAtomic } from "./files";
+import { updateShared, whyNotSaved } from "./files";
 import type { Platform } from "./platforms";
+import type { Vault } from "./profiles";
+import { type Kind, plainOf, readResult, rekeyed, saltedKey, vaultUnavailable, writeSealed } from "./sealed";
 
 /**
  * How a code a run asked a site for went: it reached Gmail ("received"), Gmail was read and it
@@ -154,9 +156,34 @@ export function learnLimit(before: readonly CodeRequest[], miss: CodeRequest, le
 }
 
 /** The saved record: per platform, its learned limit and each address's requests, by salted hash. */
-interface QuotaFile {
+export interface QuotaFile {
   salt: string;
   platforms: Record<string, { learned?: CodeLimit; addresses: Record<string, CodeRequest[]> }>;
+}
+
+/**
+ * The record as a sealed one (sealed.ts): a plaintext copy an older version wrote is merged in, each
+ * platform's requests per address, the addresses of `emails` keyed again with the sealed record's
+ * salt where the copy has one of its own, and the limit learned last.
+ */
+export function quotaKind(emails: readonly string[]): Kind<QuotaFile> {
+  return {
+    valid: (data): data is QuotaFile => !!data && typeof (data as QuotaFile).salt === "string" && !!(data as QuotaFile).platforms && typeof (data as QuotaFile).platforms === "object",
+    merge: (sealed, plain) => {
+      const platforms = structuredClone(sealed.platforms);
+      for (const [id, theirs] of Object.entries(plain.platforms)) {
+        const entry = (platforms[id] ??= { addresses: {} });
+        const learned = [entry.learned, theirs.learned].filter((l): l is CodeLimit => !!l).sort((a, b) => (a.learnedAt ?? "").localeCompare(b.learnedAt ?? "")).at(-1);
+        if (learned) entry.learned = learned;
+        for (const [key, requests] of Object.entries(theirs.addresses ?? {})) {
+          const into = rekeyed(key, plain.salt, sealed.salt, emails);
+          const seen = new Set((entry.addresses[into] ?? []).map((r) => JSON.stringify(r)));
+          entry.addresses[into] = [...(entry.addresses[into] ?? []), ...requests.filter((r) => !seen.has(JSON.stringify(r)))].sort((a, b) => a.at - b.at);
+        }
+      }
+      return { salt: sealed.salt, platforms };
+    },
+  };
 }
 
 /**
@@ -168,33 +195,42 @@ interface QuotaFile {
  * couldn't be read or saved, in words for the user.
  */
 export class CodeQuotas {
-  constructor(private readonly file: () => string, private readonly warn: (message: string) => void = () => undefined) {}
+  /** Sealed with `vault` (sealed.ts). */
+  constructor(private readonly file: () => string, private readonly vault: Vault, private readonly warn: (message: string) => void = () => undefined) {}
 
-  private read(): QuotaFile {
+  /** The record as saved; a plaintext copy an older version wrote is merged in (`email`'s requests keyed again where it has a salt of its own). */
+  private read(email?: string): QuotaFile {
     const file = this.file();
-    try {
-      if (existsSync(file)) {
-        const data = JSON.parse(readFileSync(file, "utf8")) as QuotaFile;
-        if (typeof data.salt === "string" && data.platforms && typeof data.platforms === "object") return data;
-        throw new Error("not a code quota record");
-      }
-    } catch (err) {
-      console.error("Could not read the code quota record; starting a new one", err);
-      const aside = `${file}.unreadable-${Date.now()}`;
+    // A second time once an unreadable one is set aside, for a plaintext copy beside it.
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        renameSync(file, aside);
-        this.warn(`The record of the codes runs asked each platform for couldn't be read, so a new one was started (the old one is kept as ${path.basename(aside)}). Until it has learned again, a platform may be asked for more codes than it sends.`);
-      } catch (renameErr) {
-        console.error("Could not set the unreadable code quota record aside", renameErr);
+        const data = readResult(file, this.vault, quotaKind(email ? [email] : []), {
+          setAside: (name) => this.warn(`An older copy of the record of the codes runs asked each platform for couldn't be read. It is kept as ${name}.`),
+        });
+        if (data) return data;
+        break;
+      } catch (err) {
+        if (vaultUnavailable(err)) throw err;
+        console.error("Could not read the code quota record; starting a new one", err);
+        const aside = `${file}.unreadable-${Date.now()}`;
+        try {
+          renameSync(file, aside);
+          this.warn(`The record of the codes runs asked each platform for couldn't be read, so a new one was started (the old one is kept as ${path.basename(aside)}). Until it has learned again, a platform may be asked for more codes than it sends.`);
+        } catch (renameErr) {
+          console.error("Could not set the unreadable code quota record aside", renameErr);
+          break;
+        }
       }
     }
     return { salt: randomBytes(16).toString("hex"), platforms: {} };
   }
 
+  /** Writes the record, sealed, and removes a plaintext copy beside it, which the record written was read with. */
   private write(data: QuotaFile): void {
     const file = this.file();
     try {
-      writeAtomic(file, JSON.stringify(data, null, 2));
+      writeSealed(file, this.vault, data);
+      rmSync(plainOf(file), { force: true });
     } catch (err) {
       console.error("Could not save the code quota record", err);
       this.warn(`The code a run asked for couldn't be saved to the record of each platform's codes: ${whyNotSaved(err)}.`);
@@ -202,7 +238,7 @@ export class CodeQuotas {
   }
 
   private keyOf(data: QuotaFile, email: string): string {
-    return createHash("sha256").update(`${data.salt}:${email.trim().toLowerCase()}`).digest("hex");
+    return saltedKey(data.salt, email);
   }
 
   /** The platform's limit: known ahead, else learned. */
@@ -213,7 +249,7 @@ export class CodeQuotas {
 
   /** Whether a run may ask the platform for a code for `email` now (quotaState); `pending` codes are being asked for. */
   state(platform: Platform, email: string, now = Date.now(), pending = 0): QuotaState {
-    const data = this.read();
+    const data = this.read(email);
     const known = KNOWN_LIMITS[platform.id];
     const entry = data.platforms[platform.id];
     const limit = known ? { ...known, source: "known" as const } : entry?.learned;
@@ -225,11 +261,12 @@ export class CodeQuotas {
    * platform's limit where none is known (learnLimit); returns the limit learned, if it changed.
    */
   record(platform: Platform, email: string, request: CodeRequest): CodeLimit | undefined {
-    return updateShared(this.file(), () => this.add(platform, email, request));
+    // The plaintext file's lock, which older versions hold as they write it.
+    return updateShared(plainOf(this.file()), () => this.add(platform, email, request));
   }
 
   private add(platform: Platform, email: string, request: CodeRequest): CodeLimit | undefined {
-    const data = this.read();
+    const data = this.read(email);
     const entry = (data.platforms[platform.id] ??= { addresses: {} });
     const key = this.keyOf(data, email);
     const before = (entry.addresses[key] ?? []).filter((r) => r.at > request.at - KEEP_MS);
@@ -246,5 +283,5 @@ export class CodeQuotas {
 
 /** The record's file in a userData folder. */
 export function quotaFile(userData: string): string {
-  return path.join(userData, "code-quotas.json");
+  return path.join(userData, "code-quotas.bin");
 }

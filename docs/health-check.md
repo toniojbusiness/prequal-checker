@@ -45,7 +45,8 @@ first in the next check, so its sites are checked in turn.
 
 A site that passed or changed keeps its form for the next check to compare with, so a change is
 flagged once. The check, its outcomes and those forms (field wordings only, no values) are in
-`health-check.json` in the app's userData folder, one for every profile.
+`health-check.bin` in the app's userData folder, one for every profile, encrypted with the
+computer's key as the profiles are.
 
 ## From the command line
 

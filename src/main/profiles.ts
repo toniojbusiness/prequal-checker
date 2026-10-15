@@ -7,7 +7,7 @@ import { updateShared, withLock, writeAtomic } from "./files";
 
 /**
  * Several named profiles, each one person's: its encrypted profile (every field, password and
- * Site questions answer), Gmail connection, site ledger and YOLO history, under
+ * Site questions answer), Gmail connection, site ledger and YOLO history (sealed.ts), under
  * userData/profiles/<id>/, and its own browser storage (a partition). Which profiles there are,
  * their names, the OneProfile account each belongs to and each account's active one are in
  * userData/profiles.bin, encrypted like the profiles. A process uses one profile, its account's
@@ -50,8 +50,8 @@ const INDEX = "profiles.bin";
 const DIR = "profiles";
 /** Where the first start of this version moves the one profile's files older versions kept. */
 export const BACKUP = "backup-before-profiles";
-/** Those files, at the top of userData. */
-const OLD_FILES = ["profile.bin", "gmail.bin", "site-ledger.json", "site-ledger-test.json", "yolo-runs"];
+/** Those files, at the top of userData, and (sealed.ts) the backup's ledgers once sealed there. */
+const OLD_FILES = ["profile.bin", "gmail.bin", "site-ledger.json", "site-ledger-test.json", "site-ledger.bin", "site-ledger-test.bin", "yolo-runs"];
 /** In profiles/ while the migration that made it hasn't been saved in profiles.bin yet. */
 const MIGRATING = ".migrating";
 const DEFAULT_PARTITION = "persist:profile-default";
@@ -409,11 +409,13 @@ export function deleteProfile(id: string): void {
   if (current?.id === id) use(mine.find((p) => p.id === next)!);
 }
 
-/** A profile's own files that a move file carries (moveFile.ts): its values, encrypted, and its real site ledger. */
+/** A profile's own files that a move file carries (moveFile.ts): its values and its real site ledger, both encrypted. */
 const PROFILE_FILE = "profile.bin";
-const LEDGER_FILE = "site-ledger.json";
+const LEDGER_FILE = "site-ledger.bin";
+/** The ledger as older versions kept it, in plaintext (sealed.ts), until the start's sweep seals it. */
+const PLAIN_LEDGER_FILE = "site-ledger.json";
 /** What else makes a profile not empty: its Gmail connection, test outcomes and YOLO history. */
-const OTHER_FILES = ["gmail.bin", "site-ledger-test.json", "yolo-runs"];
+const OTHER_FILES = ["gmail.bin", "site-ledger-test.bin", "site-ledger-test.json", "yolo-runs"];
 
 /** One of the account's profiles as a move file carries it: its name, its values as saved (null for none) and its site ledger's. */
 export interface ProfileContent {
@@ -443,7 +445,7 @@ export function profilesContent(): ProfileContent[] {
     return {
       name: entry.name,
       profile: read(PROFILE_FILE, (data) => JSON.parse(theVault().decrypt(data)) as Record<string, unknown>),
-      ledger: read(LEDGER_FILE, (data) => JSON.parse(data.toString("utf8")) as Record<string, unknown>),
+      ledger: read(LEDGER_FILE, (data) => JSON.parse(theVault().decrypt(data)) as Record<string, unknown>) ?? read(PLAIN_LEDGER_FILE, (data) => JSON.parse(data.toString("utf8")) as Record<string, unknown>),
     };
   });
 }
@@ -451,16 +453,22 @@ export function profilesContent(): ProfileContent[] {
 /** The account's profiles here, each with whether it is empty: never filled in, with no site outcomes, Gmail or YOLO history. */
 export function profilesHere(): Array<ProfileRef & { empty: boolean }> {
   inUse();
-  return owned(readIndex()).map(({ id, name }) => ({ id, name, empty: ![PROFILE_FILE, LEDGER_FILE, ...OTHER_FILES].some((f) => existsSync(path.join(dirOf(id), f))) }));
+  return owned(readIndex()).map(({ id, name }) => ({ id, name, empty: ![PROFILE_FILE, LEDGER_FILE, PLAIN_LEDGER_FILE, ...OTHER_FILES].some((f) => existsSync(path.join(dirOf(id), f))) }));
 }
 
 /**
- * Writes `content`'s files into the profile folder `dir`, each whole or not at all and with its
- * lock held, as a command-line run or a spool runner may be writing it; a part it lacks is removed.
+ * Writes `content`'s files into the profile folder `dir`, each encrypted, whole or not at all and
+ * with its lock held, as a command-line run or a spool runner may be writing it; a part it lacks is
+ * removed. The ledger's lock is its plaintext file's, as ledger.ts holds it, and that file goes.
  */
 function writeContent(dir: string, content: ProfileContent): void {
   const ledger = path.join(dir, LEDGER_FILE);
-  updateShared(ledger, () => (content.ledger ? writeAtomic(ledger, JSON.stringify(content.ledger, null, 2)) : rmSync(ledger, { force: true })));
+  const plainLedger = path.join(dir, PLAIN_LEDGER_FILE);
+  updateShared(plainLedger, () => {
+    if (content.ledger) writeAtomic(ledger, theVault().encrypt(JSON.stringify(content.ledger)));
+    else rmSync(ledger, { force: true });
+    rmSync(plainLedger, { force: true });
+  });
   const values = path.join(dir, PROFILE_FILE);
   updateShared(values, () => (content.profile ? writeAtomic(values, theVault().encrypt(JSON.stringify(content.profile))) : rmSync(values, { force: true })));
 }

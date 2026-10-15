@@ -589,6 +589,18 @@ license), the saved site passwords, the Gmail OAuth client and tokens, the site 
 results, health checks and run logs all stay on the customer's computer, encrypted with the OS
 key as today. The backend never receives them, and the API has no route that takes them.
 
+On the computer, in userData, the results are sealed with the profiles' vault (Electron's
+`safeStorage`, `src/main/sealed.ts`): each profile's `site-ledger.bin` and `site-ledger-test.bin`
+and its `yolo-runs/*.bin` summaries, and `health-check.bin` and `code-quotas.bin`. Versions before
+these were sealed kept them as plaintext `.json`; each start seals any it finds
+(`src/main/sealing.ts`), first copying them to `backup-before-sealing/`, which goes once none is
+left in plaintext, and a start that can't seal one (a full disk) leaves it as it was and reads it
+from there until a later start can. A customer's build keeps no page shapes (`page-shapes/`, the
+forms each run saw), and the error and update logs (`logs/`) name no site run and no outcome.
+For the owner's tools, which can't read the sealed files,
+`electron . --export-ledger` (any build, with the account signed in) prints every profile's ledgers
+decrypted, as one line of JSON after `LEDGER `.
+
 The app fills forms locally in its own browser, so the backend has no use for them, and keeping
 them off it means a breach of the backend exposes only an email address and account metadata,
 never anything that could open credit in someone's name. It also keeps the backend out of the
