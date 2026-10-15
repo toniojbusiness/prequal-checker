@@ -177,7 +177,8 @@ GitHub roles (deployment.md, section 15). The account also has the CDK's
 | Table and user pool deletion protection | off | on | on |
 | Stack termination protection | off | on | on |
 | Log retention | 1 week | 1 month | 3 months |
-| API throttle (requests/s, burst) | 5, 10 | 5, 10 | 20, 40 |
+| API throttle (requests/s, burst), each route | 5, 10 | 5, 10 | 20, 40 |
+| `POST /billing/checkout` and `/billing/portal` (each a few of Stripe's calls, which Stripe limits the account to: 25 a second in test mode, 100 live) | 2, 5 | 2, 5 | 2, 5 |
 | 5xx alarm, emailed to the owner | yes | yes | yes |
 | The user pool's email (a forgotten password's code alone) | Cognito's own (50 a day) | Cognito's own | Cognito's own |
 | Account and region | may come from the CLI's profile | must be named | must be named |
