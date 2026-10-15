@@ -57,7 +57,7 @@ export function submitDecision(text: string, phrases: readonly string[] = []): S
 
 /** Wording on the page a submitted prequalification leads to, by what it means; the first that matches wins. */
 const RESULTS: ReadonlyArray<[Exclude<PrequalResult, "no-decision">, RegExp]> = [
-  ["declined", /\bunfortunately\b|\bwe(['’]re| are) (sorry|unable)\b|\b(unable|not able) to (approve|offer|pre-?approve|pre-?qualify|find)\b|\b(don['’]t|do not) have (an|any) (\w+ )?offers?\b|\bno (\w+ )?offers? (available|for you|at this time)\b|\b(aren['’]t|are not|weren['’]t|were not) (pre-?)?(approved|qualified)\b|\b(didn['’]t|did not) (pre-?)?qualify\b|\bdeclined\b/i],
+  ["declined", /\bunfortunately\b|\bwe(['’]re| are) (sorry|unable)\b|\b(unable|not able) to (approve|offer|pre-?approve|pre-?qualify|find)\b|\b(can['’]t|cannot|couldn['’]t|could not) (match|find) you (with )?(an|any) (\w+ )?offers?\b|\b(don['’]t|do not) have (an|any) (\w+ )?offers?\b|\bno (\w+ )?offers? (available|for you|at this time)\b|\b(aren['’]t|are not|weren['’]t|were not) (pre-?)?(approved|qualified)\b|\b(didn['’]t|did not) (pre-?)?qualify\b|\bdeclined\b/i],
   ["approved", /\bcongratulations\b|\byou(['’]re| are|['’]ve been| have been) (pre-?)?(approved|qualified)\b|\byou (pre-?)?qualified\b/i],
   ["offers", /\b(your|here are your|we found|you have|see your) (\w+ ){0,2}offers?\b|\b(choose|select) (a|an|your) (card|offer|loan)\b|\byour (rate|rates|offer|offers) (is|are)\b|\bprequalified offers?\b/i],
 ];
