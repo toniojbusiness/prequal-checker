@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EventEmitter } from "node:events";
-import { describeReplies, pageAddress, replyAddress, replyKeys, replyMade, replySaid, watchReplies } from "../src/main/siteReplies";
+import { blockedNavigation, describeReplies, pageAddress, replyAddress, replyKeys, replyMade, replySaid, watchReplies } from "../src/main/siteReplies";
 
 /** [what, body, status, what it says] */
 const SAID: Array<[string, string, number, string]> = [
@@ -64,6 +64,15 @@ test("page address: plain-word query values kept, a member number, a name or a t
   assert.equal(pageAddress("https://www.example.com/account/?messageType=NewAccount"), "https://www.example.com/account/?messageType=NewAccount");
   assert.equal(pageAddress("https://www.example.com/a/z@example.com/b"), "https://www.example.com/a/<email>/b");
   assert.equal(pageAddress("not a url"), "");
+});
+
+test("a refused navigation is logged without what its address carries: an emailed link's token, an email, a file's path", () => {
+  const line = blockedNavigation("https://accounts.example.com/verify/9f3c2a7b1e4d4c8a9b0e?email=sam%40example.com&code=482913&utm_source=email#done");
+  assert.equal(line, "Blocked navigation to https://accounts.example.com/verify/<x>?email=<x>&code=<x>&utm_source=email");
+  for (const secret of ["9f3c2a7b1e4d4c8a9b0e", "sam", "482913"]) assert.ok(!line.includes(secret), secret);
+  assert.equal(blockedNavigation("https://tracker.example.net/pixel/sam.sample@example.com"), "Blocked navigation to https://tracker.example.net/pixel/<email>");
+  assert.equal(blockedNavigation("file:///Users/sam/Downloads/Sam%20Sample%20statement.html"), "Blocked navigation to a file on this computer");
+  assert.equal(blockedNavigation("not a url"), "Blocked navigation to an address that isn't one");
 });
 
 /** [what, body, status, kept address, made] */

@@ -1,5 +1,6 @@
 import { BrowserWindow, type WebContents } from "electron";
 import type { Adapter } from "./adapters/types";
+import { blockedNavigation } from "./siteReplies";
 
 /**
  * Where a run loads its site: the site panel, or in a YOLO run of several sites at once, a hidden
@@ -43,7 +44,7 @@ export function hiddenLane(options: {
   const guard = (event: { preventDefault(): void }, url: string) => {
     if (!site || !options.allowed(site, url)) {
       event.preventDefault();
-      console.warn(`Blocked navigation to ${url}`);
+      console.warn(blockedNavigation(url));
     }
   };
   contents.on("will-navigate", guard);

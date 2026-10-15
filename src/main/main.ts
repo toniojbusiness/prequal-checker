@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { type AuthView, type BackendStatus, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type SitesView, HEALTH_EMAIL, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
@@ -38,7 +39,7 @@ import { fixtureSites } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
 import { isSimpleSignup } from "./simpleSignups";
 import { BLOCK_PAGE, NETWORK_BLOCKS } from "./walls";
-import { pageAddress, watchReplies } from "./siteReplies";
+import { blockedNavigation, pageAddress, watchReplies } from "./siteReplies";
 import { firstPartyOnlyRefusal, readBlockedHosts, registrableDomain, RequestFilter } from "./requestFilter";
 import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 import { endRunFolder, makeRunFolder, sweepRunFolders } from "./isolated";
@@ -49,7 +50,7 @@ import { siteFrom } from "./siteBundles";
 import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from "./spool";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { Updates, updateMode } from "./updates";
-import { rememberBounds, savedBounds } from "./window";
+import { keepOnPage, onPage, rememberBounds, savedBounds } from "./window";
 import { MAX_PARALLEL, runQueue, sendersOf, START_SPACING_MS, type Settled } from "./yoloQueue";
 
 /** The value given after `flag` on the command line, if the flag is there. */
@@ -420,6 +421,10 @@ app.commandLine.appendSwitch("disk-cache-size", String(256 * 1024 * 1024));
 // is its name without spaces, the storage name here (identity.ts), or once ready the product name.
 app.userAgentFallback = app.userAgentFallback.replace(new RegExp(` (Electron|${STORAGE_NAME}|${PRODUCT_NAME.replace(/\s/g, "")})/\\S+`, "g"), "");
 
+/** The sidebar's page, the one page its window ever shows (keepOnPage), and the only one the privileged IPC handlers answer (fromSidebar). */
+const SIDEBAR_FILE = path.join(__dirname, "renderer", "index.html");
+const SIDEBAR_PAGE = pathToFileURL(SIDEBAR_FILE).href;
+
 let sidebar: BrowserWindow;
 let site: WebContentsView;
 /** The site whose domains the panel may currently navigate within. */
@@ -475,7 +480,8 @@ function createWindow(): void {
   if (background) showInBackground(sidebar);
   rememberBounds(sidebar);
   followTheme(sidebar);
-  sidebar.loadFile(path.join(__dirname, "renderer", "index.html"));
+  keepOnPage(sidebar, SIDEBAR_PAGE);
+  sidebar.loadFile(SIDEBAR_FILE);
 
   createSiteView();
   sidebar.on("resize", layout);
@@ -507,7 +513,7 @@ function createSiteView(): void {
   const guard = (event: { preventDefault(): void }, url: string) => {
     if (!currentAdapter || !isAllowedUrl(currentAdapter, url)) {
       event.preventDefault();
-      console.warn(`Blocked navigation to ${url}`);
+      console.warn(blockedNavigation(url));
     }
   };
   contents.on("will-navigate", guard);
@@ -1718,9 +1724,19 @@ function registerProfileIpc(): void {
   });
 }
 
-/** Only the sidebar's own page may call the privileged IPC handlers. */
+/**
+ * Only the sidebar's own page may call the privileged IPC handlers: its window's top frame, showing
+ * the app's page (SIDEBAR_PAGE), never a page that came to be loaded in it nor a frame in one.
+ */
 function fromSidebar(event: IpcMainInvokeEvent | IpcMainEvent): void {
-  if (event.sender !== sidebar.webContents) throw new Error("IPC from untrusted sender");
+  let own = false;
+  try {
+    const frame = event.senderFrame;
+    own = event.sender === sidebar.webContents && !!frame && frame.parent === null && onPage(frame.url, SIDEBAR_PAGE);
+  } catch {
+    // The frame went away as it asked.
+  }
+  if (!own) throw new Error("IPC from untrusted sender");
 }
 
 /** The sidebar's own page, with the app open (appOpen): an account's profiles, sites, runs, Activity and Gmail are refused to it otherwise. */
