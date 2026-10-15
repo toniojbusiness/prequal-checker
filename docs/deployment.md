@@ -403,7 +403,7 @@ download from its CloudFront URL, and their installed apps update from it.
    higher than the one published, so a version's files are never replaced.
 2. Merge it to master, then **Actions > Release the app > Run workflow**: branch `master`, the
    environment, and its name typed again (`.github/workflows/release.yml`). On a Mac runner, with
-   the environment's deployer role (section 15), it runs `npm run release` as below. Ask the
+   the environment's releaser role (section 15), it runs `npm run release` as below. Ask the
    captain before each staging and prod run. Or from a Mac, with the deployer's credentials
    (section 3), from the checkout's root:
 
@@ -600,7 +600,7 @@ to AWS, which hands it credentials for an hour. No AWS key is stored in GitHub.
 | **Deploy dev** (`.github/workflows/deploy-dev.yml`) | On each push to master, and by hand | dev |
 | **Deploy staging** (`deploy-staging.yml`) | Only by hand, from master, with `staging` typed to confirm | staging |
 | **Deploy prod** (`deploy-prod.yml`) | Only by hand, from master, with `prod` typed to confirm | prod |
-| **Release the app** (`release.yml`) | Only by hand, from master, with the environment's name typed to confirm | The app's installers and update feeds, to that environment's downloads (section 12) |
+| **Release the app** (`release.yml`) | Only by hand, from master, with the environment's name typed to confirm | The app's installers and update feeds, to that environment's downloads (section 12), with the environment's releaser role, `prequal-checker-<env>-releaser` (`ReleaserRoleArn`) |
 
 Each deploy workflow calls `deploy.yml`, which, in the GitHub environment of the same name:
 
@@ -624,17 +624,36 @@ Run staging and prod from the **Actions** tab: the workflow, **Run workflow**, b
 type the environment's name, **Run workflow**. Ask the captain before each.
 
 **The roles** (`infra/lib/github.ts`) are the stack's own, made by its deploy: each trusts GitHub's
-OIDC provider for this repository's jobs in its own GitHub environment alone (the subject
-`repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:<env>`: this repository's
+OIDC provider for this repository's jobs in its own GitHub environment, run from master, alone:
+the token's subject is
+`repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:<env>` (this repository's
 subjects are immutable, naming the owner and the repository by their numeric ids too, so a renamed
-or recreated repository of the same name isn't trusted). The deployer may change its own stack and
+or recreated repository of the same name isn't trusted), and its `ref` claim, which AWS checks as
+its own condition key, is `refs/heads/master`. A run's workflow is the one on the ref it runs from,
+so a branch that changes a workflow, or adds one, gets an environment's token but none of its
+roles: STS answers AccessDenied (checked from a branch on 2026-10-15, for each of dev's roles).
+The deployer may change its own stack and
 nothing else: it may not assume the CDK bootstrap's deploy role, which could deploy any stack of
 the account, so the CDK CLI says "could not be used to assume ... Proceeding anyway" and goes on
 with the deployer's own credentials: it makes and runs its stack's change sets, hands
 CloudFormation the bootstrap's execution role, uploads to the bootstrap's bucket, reads the catalog
-key's public key, uploads to the downloads bucket's `legal/` and `billing/`, and reads and
-writes its `releases/` (the release workflow), and nothing else of it. It can't sign a catalog;
-the publisher can do nothing else.
+key's public key, and uploads to the downloads bucket's `legal/` and `billing/`, and nothing else
+of it. It can't sign a catalog; the publisher can do nothing else. The releaser (the release
+workflow's) may read its stack's outputs and read and write the downloads bucket's `releases/`,
+and nothing else: the release job runs `npm ci` and electron-builder, so it never holds the
+deployer.
+
+**The repository's Actions settings** (set on 2026-10-15): every action must be pinned to a full
+commit SHA, and only GitHub's own actions and `aws-actions/*` may run (a workflow naming another,
+or one at a tag, fails to start). To read them, or set them again:
+
+```sh
+R=repos/toniojbusiness/prequal-checker
+gh api $R/actions/permissions                    # allowed_actions: selected, sha_pinning_required: true
+gh api $R/actions/permissions/selected-actions   # github_owned_allowed: true, patterns_allowed: aws-actions/*
+gh api -X PUT $R/actions/permissions -F enabled=true -f allowed_actions=selected -F sha_pinning_required=true
+gh api -X PUT $R/actions/permissions/selected-actions -F github_owned_allowed=true -F verified_allowed=false -f 'patterns_allowed[]=aws-actions/*'
+```
 
 As the roles come with the stack, an environment's first deploy is from a laptop (section 5), and
 GitHub Actions deploys it from then on. Deleting dev deletes its roles too: deploy it again from a
@@ -707,13 +726,12 @@ email OneProfile sends is a forgotten password's code, from Cognito's own sender
 
 1. **GitHub environments take deploys from master alone**, once the plan enforces it. On GitHub's
    free plan this private repository's branch policies are not enforced: staging's, turned on with
-   no branch in it, still let the Deploy staging workflow run from master on 2026-10-15, and the
-   workflows' own check (from master, the name typed) is what refuses another branch. That check
-   is in the workflow files themselves, so it only refuses running master's workflows from another
-   branch: a branch that changes a workflow, or adds one, can run a job in any environment and get
-   that environment's AWS roles, until the roles' trust also names master's ref (GitHub's OIDC
-   subject customization, free on any plan). With GitHub Pro, the policies below hold; `dev` takes
-   any branch until this:
+   no branch in it, still let the Deploy staging workflow run from master on 2026-10-15. What
+   refuses another branch is the roles' trust (section 15): since 2026-10-15 each names master's
+   `ref`, so a branch that changes a workflow, or adds one, can run a job in an environment but
+   gets none of its AWS roles. The workflows' own check (from master, the name typed) keeps a run
+   of master's workflows from another branch from going further. With GitHub Pro, the policies
+   below hold too; `dev` takes any branch until this:
 
    ```sh
    R=repos/toniojbusiness/prequal-checker
@@ -782,6 +800,26 @@ email OneProfile sends is a forgotten password's code, from Cognito's own sender
    PC") against staging, and on the Mac.
 
 ### Releasing prod
+
+**Recommended first (not done): keep a change set from reaching prod.** Since 2026-10-15 only
+master's runs get an environment's GitHub roles (section 15), but every stack's change sets still
+run as the CDK bootstrap's execution role, `cdk-hnb659fds-cfn-exec-role-976033325938-us-east-1`,
+whose policy is AdministratorAccess, and dev, staging and prod share account 976033325938. So
+whatever reaches master can, through dev's own stack on its next deploy, make a role that reads or
+deletes prod's table and user pool. Either closes it, and both are free:
+
+- **Prod in an account of its own** (the stronger): an AWS Organizations member account for prod,
+  bootstrapped there (`cdk bootstrap aws://<prod account>/us-east-1`), with GitHub's OIDC provider
+  made there too (section 15) and the repository's `AWS_ACCOUNT_ID` read per environment. Dev's
+  and staging's change sets, whatever they make, can then reach nothing of prod's, and neither can
+  a Lambda concurrency burst on dev (one account's limit is shared).
+- **A scoped execution policy**: a customer-managed policy allowing only what the stack makes
+  (Lambda, API Gateway, DynamoDB, Cognito, S3, CloudFront, KMS, Secrets Manager, SNS, CloudWatch
+  and Logs, on resources named `prequal-checker-<env>-*` where the service allows it), handed to
+  the bootstrap with `cdk bootstrap --cloudformation-execution-policies <policy arn>`. IAM is the
+  hard part: `iam:CreateRole` and `iam:PutRolePolicy` limited to `role/prequal-checker-*` and
+  bound by a permissions boundary that every role the stack makes carries, or a role it makes can
+  still be given anything.
 
 10. **Its first deploy, from a laptop**, the diff read (every resource new), then commit
     `config/backend.json`:
@@ -1259,6 +1297,16 @@ through the app's own services (`Backend`: the sign-in, the device and session,
   Run", $9.99.
 - A forged signature, a real one 10 minutes old (a replay) and none were each answered `400
   signature_invalid`.
+
+**dev and staging, the GitHub roles bound to master**, on 2026-10-15 (UTC), from
+`fm/pq-security-decisions` (master `1d5610d9` with this change), with each diff read first: the
+deployer's and the catalog publisher's trust gained the `ref` condition (`refs/heads/master`), the
+deployer lost the downloads bucket's `releases/*`, and the releaser role and its policy were added,
+with the `ReleaserRoleArn` output; nothing else, nothing replaced or removed. From a branch, in the
+GitHub environment dev, STS refused each of dev's three roles (AccessDenied); the Deploy dev
+workflow then ran from master and took the deployer (and deployed master, so dev's roles were
+master's again until the change merged). A Deploy dev run of #51 that started during the laptop's
+deploy failed on the stack being mid-update; the run from master just after deployed it.
 
 Prod is not deployed yet: section 17 releases it. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

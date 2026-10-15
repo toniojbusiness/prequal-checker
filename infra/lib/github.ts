@@ -13,14 +13,23 @@ export const GITHUB_OIDC = "token.actions.githubusercontent.com";
 const CDK_QUALIFIER = "hnb659fds";
 
 /**
- * GitHub Actions' jobs of `github`'s repository in its GitHub environment alone, as GitHub's OpenID
- * Connect tokens name them: a token of another repository, another environment, or a job with no
- * environment is refused.
+ * GitHub Actions' jobs of `github`'s repository in its GitHub environment, run from the
+ * repository's deploy branch alone, as GitHub's OpenID Connect tokens name them: a token of another
+ * repository, another environment, a job with no environment, or a run of any other branch, tag or
+ * pull request is refused. The branch is the token's `ref` claim, which AWS checks as its own
+ * condition key: a run's workflow is the one on the ref it runs from, so a branch that changes a
+ * workflow, or adds one, gets no role.
  */
 export function gitHubPrincipal(github: GitHubEnvironment): FederatedPrincipal {
   return new FederatedPrincipal(
     `arn:${Aws.PARTITION}:iam::${Aws.ACCOUNT_ID}:oidc-provider/${GITHUB_OIDC}`,
-    { StringEquals: { [`${GITHUB_OIDC}:aud`]: "sts.amazonaws.com", [`${GITHUB_OIDC}:sub`]: `${github.repository.subjectPrefix}:environment:${github.environment}` } },
+    {
+      StringEquals: {
+        [`${GITHUB_OIDC}:aud`]: "sts.amazonaws.com",
+        [`${GITHUB_OIDC}:sub`]: `${github.repository.subjectPrefix}:environment:${github.environment}`,
+        [`${GITHUB_OIDC}:ref`]: `refs/heads/${github.repository.branch}`,
+      },
+    },
     "sts:AssumeRoleWithWebIdentity",
   );
 }
@@ -32,9 +41,8 @@ export function gitHubPrincipal(github: GitHubEnvironment): FederatedPrincipal {
  * role (it may not assume the bootstrap's deploy role, which could deploy any stack of the
  * account, so the CDK CLI goes on with its own credentials), and uploads the stack's code to the
  * bootstrap's bucket. After a deploy it may read the catalog key's public key (for
- * config/backend.json) and publish the terms and the billing pages to the downloads bucket; and
- * it publishes the app's releases there (.github/workflows/release.yml), reading the feeds
- * published before.
+ * config/backend.json) and publish the terms and the billing pages to the downloads bucket. The
+ * app's releases are the releaser's (Releaser), not its.
  */
 export class Deployer extends Construct {
   readonly role: Role;
@@ -78,6 +86,30 @@ export class Deployer extends Construct {
 
     allow(["kms:GetPublicKey"], [catalogKey.keyArn]);
     allow(["s3:PutObject"], [downloads.arnForObjects("legal/*"), downloads.arnForObjects("billing/*")]);
-    allow(["s3:GetObject", "s3:PutObject"], [downloads.arnForObjects("releases/*")]);
+  }
+}
+
+/**
+ * The role GitHub Actions publishes the app's releases with (.github/workflows/release.yml),
+ * trusted as the deployer is: it finds the downloads bucket in the stack's outputs, reads the
+ * update feeds published before, and uploads a release's installers and feeds to the bucket's
+ * releases/, and may do nothing else. The release job runs `npm ci` and electron-builder, so it
+ * holds no more than a release needs.
+ */
+export class Releaser extends Construct {
+  readonly role: Role;
+
+  constructor(scope: Construct, id: string, props: FeatureProps & { github: GitHubEnvironment; downloads: IBucket }) {
+    super(scope, id);
+    const { prefix, github, downloads } = props;
+    const stack = Stack.of(this);
+    this.role = new Role(this, "Role", {
+      roleName: `${prefix}-releaser`,
+      description: `${prefix}: GitHub Actions publishing the app's releases (${github.repository.name}, its ${github.environment} environment)`,
+      maxSessionDuration: Duration.hours(1),
+      assumedBy: gitHubPrincipal(github),
+    });
+    this.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["cloudformation:DescribeStacks"], resources: [stack.formatArn({ service: "cloudformation", resource: "stack", resourceName: `${stack.stackName}/*` })] }));
+    this.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["s3:GetObject", "s3:PutObject"], resources: [downloads.arnForObjects("releases/*")] }));
   }
 }
