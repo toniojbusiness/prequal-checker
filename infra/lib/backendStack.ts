@@ -10,7 +10,7 @@ import { Devices } from "./devices.ts";
 import { Distribution } from "./distribution.ts";
 import type { EnvironmentConfig } from "./environments.ts";
 import type { FeatureProps } from "./feature.ts";
-import { Deployer } from "./github.ts";
+import { Deployer, Releaser } from "./github.ts";
 import { Payments } from "./payments.ts";
 import { Sites } from "./sites.ts";
 
@@ -53,6 +53,7 @@ export class BackendStack extends Stack {
     new Admin(this, "Admin", { ...features, auth });
     const payments = new Payments(this, "Payments", { ...features, auth, downloadsUrl: distribution.url });
     const deployer = config.github ? new Deployer(this, "Deployer", { ...feature, github: config.github, downloads: distribution.bucket, catalogKey: sites.key }) : null;
+    const releaser = config.github ? new Releaser(this, "Releaser", { ...feature, github: config.github, downloads: distribution.bucket }) : null;
 
     // What the app's config (config/backend.json, made by infra/scripts/appConfig.ts) and an operator need: none of it secret.
     const output = (name: string, value: string, description: string) => new CfnOutput(this, name, { value, description });
@@ -70,5 +71,6 @@ export class BackendStack extends Stack {
     output("CatalogKeyArn", sites.key.keyArn, "The KMS key that signs the site catalog: its public key is in the app (config/backend.json)");
     if (sites.publisher) output("CatalogPublisherRoleArn", sites.publisher.roleArn, "The role GitHub Actions publishes the site catalog with (.github/workflows/deploy.yml)");
     if (deployer) output("DeployerRoleArn", deployer.role.roleArn, "The role GitHub Actions deploys this stack with (.github/workflows/deploy.yml)");
+    if (releaser) output("ReleaserRoleArn", releaser.role.roleArn, "The role GitHub Actions publishes the app's releases with (.github/workflows/release.yml)");
   }
 }

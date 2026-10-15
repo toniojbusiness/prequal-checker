@@ -139,8 +139,9 @@ pool and the table.
 | CloudFront cache policy | `prequal-checker-<env>-latest` | What each release changes (every name with `latest` in it: the feeds, the latest installers), cached a minute; the rest with the managed CachingOptimized policy |
 | KMS key | alias `prequal-checker-<env>-catalog` (`CatalogKeyArn` output) | Signs the site catalog's manifests: ECDSA P-256 (`ECC_NIST_P256`, `SIGN_VERIFY`). Its public key is in the app (`config/backend.json`'s `catalogPublicKey`). Its policy lets the account administer it but not use it (no `kms:*`, no grants), and `kms:Sign` to the deployer (IAM Identity Center's AdministratorAccess roles) and the publisher role alone; no function may use it. Retained in staging and prod, as every app built for them carries its public key |
 | S3 bucket | generated (`CatalogBucketName` output) | The signed site catalogs (`scripts/catalog.mjs`): private, public access blocked, versioned (old versions kept 90 days), encrypted (SSE-S3), HTTPS only; retained in staging and prod. Only `GET /sites` reads it, and only the deployer and the publisher write it |
-| IAM role | `prequal-checker-<env>-catalog-publisher` (`CatalogPublisherRoleArn` output) | GitHub Actions publishing the catalog as each deploy's last step (`.github/workflows/deploy.yml`), trusted through GitHub's OpenID Connect provider as this repository's job in its GitHub environment, for an hour at a time: it may read and write the bucket's `catalog/*`, list it, sign with the catalog key, and read its own stack's outputs, and nothing else |
-| IAM role | `prequal-checker-<env>-deployer` (`DeployerRoleArn` output) | GitHub Actions deploying the stack (`.github/workflows/deploy.yml`, `infra/lib/github.ts`), trusted as the publisher is, for an hour at a time: it makes, reads and runs its own stack's change sets, hands CloudFormation the CDK bootstrap's execution role, uploads to the bootstrap's bucket, reads the catalog key's public key, and uploads the terms and billing pages (the downloads bucket's `legal/*` and `billing/*`). It assumes no other role, so it can deploy no other stack, and it signs no catalog. Its own stack's change sets run as the CDK bootstrap's execution role, which has AdministratorAccess: what a change set makes can do anything in the account, the other environments' stacks included |
+| IAM role | `prequal-checker-<env>-catalog-publisher` (`CatalogPublisherRoleArn` output) | GitHub Actions publishing the catalog as each deploy's last step (`.github/workflows/deploy.yml`), trusted through GitHub's OpenID Connect provider as this repository's job in its GitHub environment, run from master (the token's `ref` is `refs/heads/master`, so no other branch's workflow gets it), for an hour at a time: it may read and write the bucket's `catalog/*`, list it, sign with the catalog key, and read its own stack's outputs, and nothing else |
+| IAM role | `prequal-checker-<env>-deployer` (`DeployerRoleArn` output) | GitHub Actions deploying the stack (`.github/workflows/deploy.yml`, `infra/lib/github.ts`), trusted as the publisher is, for an hour at a time: it makes, reads and runs its own stack's change sets, hands CloudFormation the CDK bootstrap's execution role, uploads to the bootstrap's bucket, reads the catalog key's public key, and uploads the terms and billing pages (the downloads bucket's `legal/*` and `billing/*`): not the releases. It assumes no other role, so it can deploy no other stack, and it signs no catalog. Its own stack's change sets run as the CDK bootstrap's execution role, which has AdministratorAccess: what a change set makes can do anything in the account, the other environments' stacks included |
+| IAM role | `prequal-checker-<env>-releaser` (`ReleaserRoleArn` output) | GitHub Actions publishing the app's releases (`.github/workflows/release.yml`), trusted as the publisher is, for an hour at a time: it reads its own stack's outputs and reads and writes the downloads bucket's `releases/*`, and nothing else, as the release job runs `npm ci` and electron-builder |
 
 There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the hour.
 
@@ -217,7 +218,7 @@ stack's one line that adds it (`infra/lib/backendStack.ts`):
 | `admin.ts` | `Admin` | The owner's testers: invite, list, cancel (`/admin/testers`) |
 | `distribution.ts` | `Distribution` | Installers and updates (Phase 7): the downloads bucket and its CloudFront distribution |
 | `payments.ts` | `Payments` | Stripe (Phase 8): checkout, the portal, the webhook and its secret |
-| `github.ts` | `Deployer` | GitHub Actions' deployer role, and the OIDC trust it and the catalog publisher share (`gitHubPrincipal`) |
+| `github.ts` | `Deployer`, `Releaser` | GitHub Actions' deployer and releaser roles, and the OIDC trust they and the catalog publisher share (`gitHubPrincipal`: the repository's environment, run from master) |
 | `feature.ts` | `BackendFunction` | A function with its own log group and role, for any feature |
 
 A feature adds a route with a function and its grants:
@@ -1098,7 +1099,8 @@ In place, except the release workflow:
   | `legal/terms-of-service.html`, `legal/privacy-policy.html`, and each version's copy in `legal/<version>/` | The terms and privacy pages (`npm run legal`, deployment.md section 13) | 5 minutes |
 
 - **The release script** (`npm run release`, `scripts/release.mjs`) builds the installers for an
-  environment and uploads them with the deployer's own credentials: a version's files first, then
+  environment and uploads them with the credentials at hand (the releaser's in GitHub Actions, the
+  administrator's on a laptop): a version's files first, then
   the latest-named copies, the feeds last, so no app reads a feed naming a file not there yet.
   It refuses a version not higher than the one published. How to run it: deployment.md,
   "Publishing a release".
@@ -1116,12 +1118,13 @@ In place, except the release workflow:
   it is allowed in System Settings > Privacy & Security (windows.md and deployment.md show both
   steps). The Mac build is ad-hoc signed (no certificate or key: Apple Silicon runs nothing
   unsigned at all). Updates are checked by the SHA-512 in the feed, which catches a damaged
-  download but not a replaced one, so the bucket's write access stays with the deployer and the
-  release pipeline alone.
+  download but not a replaced one, so the bucket's `releases/` is written by the releaser and the
+  account's administrators alone.
 - **From GitHub Actions** (`.github/workflows/release.yml`), run by hand from master with the
   environment's name typed: a Mac runner builds both platforms and publishes them with the
-  environment's deployer role, which may read and write the bucket's `releases/` (deployment.md,
-  section 12), so a release never needs anyone's laptop.
+  environment's releaser role, which may read the stack's outputs and read and write the bucket's
+  `releases/`, and nothing else (deployment.md, section 12), so a release never needs anyone's
+  laptop.
 
 ### Phase 8: payments, with Stripe
 

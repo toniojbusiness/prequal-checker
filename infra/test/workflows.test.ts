@@ -22,8 +22,11 @@ test("a deploy or a release runs from master alone, in the GitHub environment it
     assert.match(text, /if \[ "\$CONFIRM" != "\$PQ_ENV" \]; then/, name);
     assert.match(text, /environment: \$\{\{ inputs\.environment \}\}\n/, name);
     assert.match(text, /PQ_ENV: \$\{\{ inputs\.environment \}\}\n/, name);
-    // The roles are the environment's own, which trust that GitHub environment's jobs alone; no AWS key.
-    for (const role of text.matchAll(/role-to-assume: (.+)/g)) assert.match(role[1] ?? "", /^arn:aws:iam::\$\{\{ vars\.AWS_ACCOUNT_ID \}\}:role\/prequal-checker-\$\{\{ inputs\.environment \}\}-(deployer|catalog-publisher)$/, name);
+    // The roles are the environment's own, which trust that GitHub environment's jobs from master alone; no AWS key.
+    const roles = [...text.matchAll(/role-to-assume: arn:aws:iam::\$\{\{ vars\.AWS_ACCOUNT_ID \}\}:role\/prequal-checker-\$\{\{ inputs\.environment \}\}-([\w-]+)\n/g)].map((role) => role[1]);
+    assert.equal(roles.length, [...text.matchAll(/role-to-assume:/g)].length, `${name}: a role of the environment's own`);
+    // A release holds the releaser alone, which may write releases/ and nothing else: never the deployer.
+    assert.deepEqual(roles, name === "release.yml" ? ["releaser"] : ["deployer", "catalog-publisher"], name);
     assert.doesNotMatch(text, /secrets\.|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY/, name);
   }
   assert.match(workflow("deploy-dev.yml"), /environment: dev\n {6}confirm: dev\n/);

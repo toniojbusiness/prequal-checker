@@ -4,10 +4,10 @@
 # catalog.
 #
 # No AWS key is stored here: GitHub's OpenID Connect token is traded for the environment's roles,
-# which trust this repository's jobs in that GitHub environment alone (infra/lib/github.ts): its
-# deployer, which may change its own stack and nothing else, and its catalog publisher, which may
-# upload a catalog and sign one. The repository's variables AWS_ACCOUNT_ID and AWS_REGION say
-# where they are.
+# which trust this repository's jobs in that GitHub environment, run from master, alone
+# (infra/lib/github.ts): its deployer, which may change its own stack and nothing else, and its
+# catalog publisher, which may upload a catalog and sign one. The repository's variables
+# AWS_ACCOUNT_ID and AWS_REGION say where they are.
 #
 # The stack's change set is made, read, and refused if it replaces or removes the environment's data
 # (the table, user pool, secrets, buckets or catalog key: infra/scripts/changeSet.ts), and only then
