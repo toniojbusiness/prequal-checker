@@ -32,6 +32,11 @@ export interface CodeLimit {
   source: "known" | "learned";
   /** For a learned limit: when it was learned, ISO. */
   learnedAt?: string;
+  /**
+   * What the platform limits: emailed codes (the default), or new accounts, each sign-up run that
+   * clicks its create button counting as one (BigCommerce's).
+   */
+  counts?: "codes" | "accounts";
 }
 
 const MINUTE = 60_000;
@@ -48,7 +53,21 @@ const HOUR = 60 * MINUTE;
  */
 export const KNOWN_LIMITS: Record<string, Omit<CodeLimit, "source">> = {
   shopify: { codes: 4, windowMs: 65 * MINUTE, pauseMs: 3 * HOUR },
+  bigcommerce: { codes: 4, windowMs: 30 * MINUTE, pauseMs: 2 * HOUR, counts: "accounts" },
 };
+
+/**
+ * BigCommerce makes one address only so many new accounts across its stores: on 2026-10-15 each
+ * profile's first 5 shops (started 20 s apart, within 2 minutes) made theirs, and every one after
+ * answered "An internal error occurred while trying to create your account", still 15 minutes on,
+ * and a store refused then made both addresses' accounts 2 hours after the last refusal; on
+ * 2026-10-13 one address had made 8 in 25 minutes, a few minutes apart, and 22 that day. So it is
+ * a window, not a lifetime limit, paced at 4 new accounts per address per 30 minutes
+ * (KNOWN_LIMITS.bigcommerce).
+ */
+export function countsAccounts(platform: Platform): boolean {
+  return KNOWN_LIMITS[platform.id]?.counts === "accounts";
+}
 
 /** After a code that never came, where no limit is known: the platform is left this long. */
 const PAUSE_MS = 3 * HOUR;
@@ -88,7 +107,7 @@ export function quotaState(platform: Platform, requests: readonly CodeRequest[],
       return {
         open: false,
         until,
-        reason: `${platform.name} stopped sending this address codes at ${clock(requests.at(-1)!.at)}${misses > 1 ? ` (${misses} times in a row)` : ""}, so its sites wait until ${clock(until)}.`,
+        reason: `${platform.name} stopped ${limit?.counts === "accounts" ? "making this address new accounts" : "sending this address codes"} at ${clock(requests.at(-1)!.at)}${misses > 1 ? ` (${misses} times in a row)` : ""}, so its sites wait until ${clock(until)}.`,
       };
     }
   }
@@ -101,7 +120,9 @@ export function quotaState(platform: Platform, requests: readonly CodeRequest[],
   return {
     open: false,
     until: Math.max(until, now + MINUTE),
-    reason: `${platform.name} sends one address about ${limit.codes} code${limit.codes === 1 ? "" : "s"} per ${per}${limit.source === "learned" ? " (learned when it stopped sending them)" : ""}, and this one has had ${recent.length + pending}, so its sites wait until ${clock(Math.max(until, now + MINUTE))}.`,
+    reason: limit.counts === "accounts"
+      ? `${platform.name} makes one address about ${limit.codes} new account${limit.codes === 1 ? "" : "s"} per ${per}, and this one has had ${recent.length + pending}, so its sites wait until ${clock(Math.max(until, now + MINUTE))}.`
+      : `${platform.name} sends one address about ${limit.codes} code${limit.codes === 1 ? "" : "s"} per ${per}${limit.source === "learned" ? " (learned when it stopped sending them)" : ""}, and this one has had ${recent.length + pending}, so its sites wait until ${clock(Math.max(until, now + MINUTE))}.`,
   };
 }
 

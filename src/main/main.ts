@@ -22,7 +22,7 @@ import { followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
 import type { Adapter, AdapterContext, EmailReader, SubmitReport } from "./adapters/types";
-import { CodeQuotas, quotaFile, type CodeResult, type QuotaState } from "./codeQuota";
+import { CodeQuotas, countsAccounts, quotaFile, type CodeResult, type QuotaState } from "./codeQuota";
 import { checkOrder, HealthStore, healthFile, healthProfile, minutesFor } from "./healthCheck";
 import { runHealthCheck } from "./healthRunner";
 import { Cdp, DEEP, readPage } from "./cdp";
@@ -1223,6 +1223,12 @@ function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mo
   const prequal = result.prequal?.sent ? { ...result.prequal.outcome, said: redactReason(profile, result.prequal.outcome.said) } : undefined;
   // Which saved password to sign in with: only for an account the run made.
   const password = account === "created" ? result.password : undefined;
+  // A platform that makes one address only so many new accounts (BigCommerce) counts each real
+  // run that clicked the create button, made or not (codeQuota.ts), so later runs are paced.
+  const platform = sitePlatform(adapter);
+  if (!trial && makesAccounts && result.outcome === "submitted" && countsAccounts(platform)) {
+    quotas.record(platform, profile.email, { at: Date.parse(startedAt), site: adapter.id, result: account === "created" ? "received" : "unknown" });
+  }
   const record: SiteRecord = {
     state: park && state === "needs-user" ? "parked" : result.state, done: state === "done", reason, at,
     ...(account ? { account } : {}), ...(password ? { password } : {}), ...(need ? { need } : {}), ...(prequal ? { prequal } : {}),
@@ -2368,7 +2374,7 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   const reason = `Shopify sends one address about 4 codes per 65 min, and this one has had 4, so its sites wait until ${clock}.`;
   const waitingRun: YoloRun = {
     kind: "signup", test: false, startedAt: at(30), stopping: false,
-    waiting: { until, reason: `The 3 sites left wait for codes: ${reason}`, limit: true },
+    waiting: { until, reason: `The 3 sites left wait for their platform: ${reason}`, limit: true },
     sites: [
       ...others.map((a, i) => ({ id: a.id, name: a.name, state: "done" as const, reason: "Sign-up sent.", startedAt: at(30 - i * 3), endedAt: at(28 - i * 3) })),
       ...shopify.map((a) => ({ id: a.id, name: a.name, state: "queued" as const, reason: "", deferred: { until, reason: `Waits for Shopify to send this address codes again, about ${clock}.` } })),
