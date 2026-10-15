@@ -1096,6 +1096,15 @@ export const QUESTIONS: Question[] = [
     controls: ["text", "select", "radio"],
     answer: (p, f) => (!p.loanPurpose ? null : f.control === "text" ? text(LOAN_PURPOSE_TEXT[p.loanPurpose]) : choice(LOAN_PURPOSE[p.loanPurpose])),
   },
+  // A self-rated credit score (Bankrate's CardMatch: "What’s your credit score?", "Excellent
+  // (740-850)" ... "I’m not sure"; MoneyLion's approximate score): the profile has no score, so
+  // "I'm not sure" or "I don't know" where the site offers it, else the user answers it.
+  {
+    id: "creditScoreBand",
+    ask: [/what['’]?s your (estimated |approximate )?credit score/, /\b(estimated|approximate|self-?reported) credit score\b/, /\bcredit score (range|band)\b/, /how (would you rate|do you rate|is|['’]s) your credit\b/],
+    controls: CHOICE,
+    answer: () => choice(/^(i['’]?m |i am )?(not sure|unsure)\b|^(i )?don['’]t know\b/i),
+  },
   // U.S. Bank: "Would you like to transfer a balance?" Also a choice for each application.
   {
     id: "balanceTransfer",

@@ -13,6 +13,10 @@ function field(control: Control, label: string, question = "", inputType = contr
 /** [question id or null, field]: null means "must not be recognised". */
 const CASES: Array<[string | null, FieldInfo]> = [
   ["firstName", field("text", "First name")],
+  ["creditScoreBand", field("radio", "Good (670-739)", "What’s your credit score?")],
+  ["creditScoreBand", field("select", "Estimated credit score")],
+  ["creditScoreBand", field("select", "How would you rate your credit?")],
+  [null, field("checkbox", "I understand this will not affect my credit score")],
   ["firstName", field("text", "Legal first name")],
   ["firstName", field("text", "Given name")],
   ["middleName", field("text", "Middle name (optional)")],
@@ -455,6 +459,9 @@ const OPTION_CASES: Array<{ f: FieldInfo; options: string[]; profile: Partial<ty
     pick,
   })),
   { f: field("radio", "", "Are you a student? *"), options: ["Yes", "No"], profile: { employmentStatus: "student" }, pick: "Yes" },
+  // Bankrate's CardMatch: a self-rated credit score is answered "I'm not sure" where offered.
+  { f: field("radio", "", "What’s your credit score? Knowing your credit score helps us suggest cards you're more likely to be approved for."), options: ["Excellent (740-850)", "Good (670-739)", "Fair (580-669)", "Poor (300-579)", "No credit history", "I’m not sure"], profile: {}, pick: "I’m not sure" },
+  { f: field("select", "Estimated credit score"), options: ["Select", "Excellent (720+)", "Good (680-719)", "Fair (640-679)", "Poor (639 or less)", "I don't know"], profile: {}, pick: "I don't know" },
   // Delta: the dialing code in brackets, with no "+".
   { f: field("select", "Country/Region Code"), options: ["Select One", "Canada (1)", "United States (1)", "Afghanistan (93)", "Antigua and Barbuda (1-268)"], profile: {}, pick: "United States (1)" },
 ];

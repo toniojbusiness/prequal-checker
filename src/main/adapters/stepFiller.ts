@@ -2774,6 +2774,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       handedOff = scan.signature;
       continue;
     }
+    // A test run never sends a step that may be the final one, whatever its button reads.
+    const stopAt = ctx.testRun ? await testRunStopsAt(ctx, rules, scan, advance) : "";
+    if (stopAt) {
+      ctx.log(`Page ${page}: test mode: stopped at the final step, as ${redact(stopAt)}, so "${advance.text}" isn't clicked`);
+      return "final-step";
+    }
     const sentAt = Date.now();
     const alertsBefore = await alertsNow(ctx);
     await clickPastCover(ctx, sel(advance.pqId));
@@ -2802,6 +2808,64 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     }
   }
   throw new Error("Form had more pages than expected; stopping");
+}
+
+/**
+ * Wording on a step of a prequalification or quote that says it may send the check itself, beside
+ * whatever button it has: a soft-inquiry or credit-report disclosure, an authorization to obtain
+ * the user's credit information, or a "By clicking ..." consent naming the pre-qualification, the
+ * pre-approval, the rate check or the credit. Purefy's last step, "What is your social security
+ * number?" with "This is a soft inquiry, and it will not affect your credit score.", has only a
+ * "Next", which sends it.
+ */
+const SENDS_CHECK = [
+  /\bsoft (credit )?(inquiry|inquiries|pull|check)\b/i,
+  /\bcredit report\b/i,
+  /\bauthori[sz]e\b[^.]{0,160}\bto obtain\b/i,
+  /\bby (clicking|selecting|submitting|tapping|pressing|continuing)\b[^.]{0,200}\b(pre-?qualif|pre-?approv|check my rate|credit)/i,
+];
+/** A step's own button that names the check (a "Next: Check my rate"). */
+const CHECK_BUTTON = /\b(check (my |your )?rates?|pre-?qualif|pre-?approv|see (my |your )?(offers|rates?))\b/i;
+
+/**
+ * The text of a page that is on screen, or would be with the page scrolled down: a flow that keeps
+ * its steps side by side (Capital One's) lays the ones not showing past the window's edge, and
+ * their words aren't this step's.
+ */
+const ON_SCREEN_TEXT = `(() => {
+  const out = [];
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    const el = node.parentElement;
+    if (!el || !node.textContent.trim()) continue;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height || r.right <= 0 || r.left >= innerWidth || getComputedStyle(el).visibility === "hidden") continue;
+    out.push(node.textContent.trim());
+  }
+  return out.join("\\n");
+})()`;
+
+/**
+ * Why a test run (AdapterContext.testRun) must not click `button` on the step `scan`, as it may
+ * be the final one whatever it says: a prequalification's or quote's step that asks the SSN (on
+ * screen) or shows SENDS_CHECK wording or a CHECK_BUTTON, and a sign-up's step with a terms or
+ * consent box on screen. Empty when it may be clicked.
+ */
+async function testRunStopsAt(ctx: AdapterContext, rules: StepRules, scan: PageScan, button: PageScan["buttons"][number]): Promise<string> {
+  const onScreen = async (f: PageField) => ctx.cdp.evaluate<boolean>(`(el => { if (!el) return false; const r = el.getBoundingClientRect(); return r.right > 0 && r.left < innerWidth; })(${query(sel(f.pqId))})`);
+  if (rules.signUp) {
+    for (const f of scan.fields) {
+      if (f.control === "checkbox" && TERMS_BOX.test(f.haystack) && !NOT_TERMS.test(f.haystack) && (await onScreen(f))) return `it holds the terms box "${fieldName(f)}"`;
+    }
+    return "";
+  }
+  if (CHECK_BUTTON.test(button.text)) return `its button "${button.text}" names the check`;
+  for (const f of scan.fields) {
+    if (planFor(f, ctx, rules).question === "ssn" && (await onScreen(f))) return "it asks your Social Security number";
+  }
+  const text = await ctx.cdp.evaluate<string>(ON_SCREEN_TEXT);
+  const said = text.split(/\n+|(?<=[.!?])\s+/).find((line) => SENDS_CHECK.some((re) => re.test(line)));
+  return said ? `it says "${said.replace(/\s+/g, " ").trim().slice(0, 120)}"` : "";
 }
 
 /**

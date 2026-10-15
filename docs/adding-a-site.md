@@ -568,7 +568,15 @@ userData folder.
 
 1. **Never submit during development.** Only use `--test-run`, which stops on the final button
    ("ready-to-submit"). Never run the app normally against a site, never click the final button
-   yourself, and never call the site's sign-up or application API.
+   yourself, and never call the site's sign-up or application API. A test run (and a health check)
+   also never clicks any button, `next` included, on a step that may send the form whatever its
+   button says. For a prequalification or quote, that is a step that asks the SSN, carries a
+   credit-check disclosure ("soft inquiry", "credit report", "authorize ... to obtain", "By clicking
+   ... pre-qualify"), or has a button that names the check. For a sign-up, it is a step with its
+   terms box on screen. It stops there with "test mode: stopped at the final step"
+   (`testRunStopsAt` in `stepFiller.ts`). Purefy's last step, the SSN with only a "Next", sent its
+   prequalification from a test run before this guard existed. Know a one-question-a-page flow's
+   last step before its first test run, and keep `next` off it.
 2. **`submit` matches only the final button**, anchored (`^...$`): the button that creates the
    account, or the prequalification's final submit. `next` matches only buttons that move
    between steps; if the final button itself says "Continue", set `next: /(?!)/`. Where the
@@ -583,6 +591,16 @@ userData folder.
    shows where filling starts. A hard-pull-only, invitation-only or no-prequal product gets no
    adapter. Where the final step words its soft pull in a way the global wording misses, a phrase
    of it in `softPullPhrases` lets a YOLO run submit it.
+   **Before a new prequalification's first real run**, read its test-mode run: every page's title
+   and the final step's disclosure, up to the button the run stops on. The site must call the check
+   a pre-qualification or pre-approval, never an application, and must say that it won't affect
+   the credit score. Its final button must be the pre-qualification button ("See if I
+   pre-qualify", "Check my rate"), not "Apply" or "Submit application". If any page is titled
+   "Apply ..." or the like, or the final disclosure can't be read without submitting, the site
+   gets no real run: record it as skipped, with the title or the missing disclosure as evidence.
+   A partner card's pre-approval page reached through an in-store or partner-location address can
+   answer as an application ("Your application is complete") even where its start page says "no
+   risk to your credit score" (the Bass Pro Shops CLUB Card, removed).
 5. **Sign-ups are free accounts only.** Never start a paid membership, subscription, card
    application or purchase. Brands sharing one account system get one adapter whose name lists
    them all, since signing up on one creates the account on all.
