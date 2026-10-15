@@ -2,17 +2,18 @@
 // and the backend (fakeCognito.ts), launched with its own home folder and a mock keychain so it
 // never touches the real profiles, and driven over the DevTools protocol as a user would: nothing
 // of a profile, its sites, runs, Activity or Gmail shows, or is answered to the window, until an
-// account is signed in; signing out hides it all again and keeps it on disk; a second account on
-// the same computer sees none of the first's profiles. PQ_SHOTS=<dir> keeps a screenshot of each
-// screen, in Light and Dark.
+// account is signed in; no other page can be loaded in the window to ask for it; signing out hides
+// it all again and keeps it on disk; a second account on the same computer sees none of the first's
+// profiles. PQ_SHOTS=<dir> keeps a screenshot of each screen, in Light and Dark.
 import { app } from "electron";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { keepInBackground } from "../src/main/background";
 import type { ProfileInput } from "../src/shared/types";
-import { App, buildApp, click, commandLine, fill, type Page, shots, SIGNED_IN, signIn } from "./appDriver";
+import { App, buildApp, click, commandLine, fill, type Page, shots, SIGNED_IN, signIn, sleep } from "./appDriver";
 import { check, finish } from "./e2eChecks";
 import { FakeCognito, TRIAL_ACCOUNT } from "./fakeCognito";
 
@@ -118,6 +119,28 @@ void app.whenReady().then(async () => {
       await page.js(`location.reload()`);
       await page.until(`document.body.innerText.includes("Sam Sample")`, "the saved profile on its card");
       await page.shot("6-signed-in");
+    });
+
+    await check("the window keeps to the app's own page: a script or a link loads no other page in it, nor does a new window open", async () => {
+      const { page } = open!;
+      // A page that, loaded in the window, would read the profile's SSN through the preload's api.
+      const evil = path.join(dir, "evil.html");
+      writeFileSync(evil, `<!doctype html><title>evil</title><script>window.api && window.api.revealSecret("ssn").then((ssn) => (document.title = "evil " + ssn), (err) => (document.title = "evil refused: " + err.message))</script>`);
+      const url = pathToFileURL(evil).href;
+      const onAppPage = async (how: string) => {
+        await sleep(1500);
+        const now = await page.js<{ href: string; title: string; api: boolean }>(`({ href: location.href, title: document.title, api: typeof window.api === "object" })`);
+        assert.ok(now.href.endsWith("/renderer/index.html"), `${how}: the window went to ${now.href} ("${now.title}")`);
+        assert.equal(now.title, "OneProfile", `${how}: the window's page is "${now.title}"`);
+        assert.ok(now.api, `${how}: the window lost its api`);
+      };
+      await page.js(`location.href = ${JSON.stringify(url)}`);
+      await onAppPage("a script setting location");
+      await page.js(`(() => { const a = document.createElement("a"); a.href = ${JSON.stringify(url)}; document.body.append(a); a.click(); a.remove(); })()`);
+      await onAppPage("a link clicked");
+      assert.equal(await page.js(`window.open(${JSON.stringify(url)})`), null, "a new window opened");
+      assert.equal(await page.js(`window.open("https://example.com/")`), null, "a new window opened");
+      await page.until(`document.body.innerText.includes("Sam Sample")`, "the profile still on its card");
     });
 
     await check("signing out shows the sign-in screen alone, and the main process answers nothing of the account", async () => {
