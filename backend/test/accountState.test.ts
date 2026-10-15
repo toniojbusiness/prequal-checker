@@ -161,6 +161,7 @@ test("the subscription's answer: its status, plan, period, whether it cancels at
     currentPeriodEnd: "2026-11-01T00:00:00Z",
     cancelAtPeriodEnd: false,
     graceEndsAt: "2026-10-16T08:30:00Z",
+    followedBy: null,
   });
   const cancelled = status({ account: accepted, subscription: subscription("CANCELLED", { cancelAtPeriodEnd: true }) }).subscription;
   assert.equal(cancelled?.cancelAtPeriodEnd, true);

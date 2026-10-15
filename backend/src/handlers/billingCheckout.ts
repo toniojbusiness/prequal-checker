@@ -1,26 +1,28 @@
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
+import { accountStatus } from "../lib/accountState.ts";
 import { type BillingOptions, billingDeps, billingPages, billingRefusal, fitsPlan } from "../lib/billing.ts";
 import { signedIn } from "../lib/caller.ts";
 import { json, jsonBody, route } from "../lib/http.ts";
-import { isPlan, PLANS } from "../lib/plans.ts";
+import { isPlan, PLANS, RUN_PLAN } from "../lib/plans.ts";
 
 /**
  * POST /billing/checkout {plan} (docs/api-contract.md): where the app's Subscribe and Switch
- * buttons lead, opened in the browser. With no subscription of the account's still on, a Stripe
- * Checkout page for the plan's price (Pro's monthly, or Run's per run): for the account's own
- * Stripe customer (made the first time, with its verified email for receipts, and linked to the
- * account), the account's user id as its client_reference_id, so the webhook knows whose it is.
+ * buttons lead, opened in the browser. A Stripe Checkout page for the account's own Stripe customer
+ * (made the first time, with its verified email for receipts, and linked to the account), the
+ * account's user id as its client_reference_id, so the webhook knows whose it is: for Pro,
+ * subscribing to its monthly price; for Run, saving the card each run is charged on as it starts
+ * (setup mode: nothing charged now, nothing recurring).
  *
- * With one on, never a second alongside it: on `plan` already, or not paid up (its payment to fix
- * first), the customer portal; on the other plan and paid up, a move between the plans, which
- * Stripe's portal can't make to or from Run's price billed by use: a Checkout page for `plan` in
- * place of it (`replaces`), the old one ended by the webhook once the new one is paid for. A move
- * to a plan the account's computers or people don't fit is refused (409 plan_too_small): the terms
- * say computers over the plan's must be removed first, and Run's any number of people don't fit
- * Pro's 2.
+ * Never a second plan alongside one on: on `plan` already (Stripe's Pro subscription, or the
+ * table's Run), moving to Run already, or with Pro's payment to fix first, the customer portal. A
+ * move from Pro to Run saves the card now, and Pro runs to the end of the month paid for, then Run
+ * follows (the webhook sets it so); a move from Run to Pro is Pro's checkout, which once paid takes
+ * Run's place. A move to a plan the account's computers or people don't fit is refused (409
+ * plan_too_small): the terms say computers over the plan's must be removed first, and Run's any
+ * number of people don't fit Pro's 2.
  *
- * Nothing here changes what the account may do: only the webhook does, once Stripe says it is paid.
+ * Nothing here changes what the account may do: only the webhook does, once Stripe says it is done.
  */
 export function checkoutHandler(accounts: () => Accounts, options: BillingOptions = {}) {
   const deps = billingDeps(options);
@@ -28,7 +30,8 @@ export function checkoutHandler(accounts: () => Accounts, options: BillingOption
     signedIn(async ({ event, caller }) => {
       const table = accounts();
       const record = await table.record(caller.userId);
-      const refusal = billingRefusal(record, caller, "checkout", deps.now());
+      const now = deps.now();
+      const refusal = billingRefusal(record, caller, "checkout", now);
       if (refusal) return refusal;
       const plan = jsonBody(event)?.plan;
       if (!isPlan(plan)) return json(400, { error: "bad_request", message: `The body is {"plan": "${PLANS.join('" | "')}"}` });
@@ -44,23 +47,28 @@ export function checkoutHandler(accounts: () => Accounts, options: BillingOption
         if (!customerId) throw new Error("The account has no ACCOUNT item, though its terms were accepted");
         deps.log.info("payment customer linked", { made: made === customerId });
       }
-
-      // Stripe's word on what the customer has, not the table's.
-      const [live] = await provider.liveSubscriptions(customerId);
-      if (live && (live.plan === plan || (live.status !== "active" && live.status !== "trialing"))) {
+      const portal = async (reason: string) => {
         const { url } = await provider.createPortal({ customerId, returnUrl: pages.done });
-        deps.log.info("billing portal opened", { reason: "subscription_exists", plan });
+        deps.log.info("billing portal opened", { reason, plan });
         return json(200, { url, opens: "portal" });
-      }
-      if (live) {
+      };
+
+      // Stripe's word on Pro, not the table's; Run has no subscription, so the table's word on it.
+      const [live] = await provider.liveSubscriptions(customerId);
+      const status = accountStatus({ ...record, owner: caller.owner }, now);
+      const onRun = status.plan === RUN_PLAN && status.access.allowed;
+      const movingToRun = status.subscription?.followedBy === RUN_PLAN;
+      if (plan === RUN_PLAN ? onRun || movingToRun : !!live) return portal("subscription_exists");
+      if (live && live.status !== "active" && live.status !== "trialing") return portal("subscription_exists");
+      if (live || onRun) {
         const fit = await fitsPlan(table, record, plan);
         if (!fit.fits) {
           deps.log.info("plan switch refused", { reason: "plan_too_small", plan });
           return json(409, { error: "plan_too_small", plan, maxDevices: fit.maxDevices, maxProfiles: fit.maxProfiles, devices: fit.devices, profiles: fit.profiles });
         }
       }
-      const { url } = await provider.createCheckout({ userId: caller.userId, customerId, plan, ...(live ? { replaces: live.id } : {}), successUrl: pages.success, cancelUrl: pages.cancel });
-      deps.log.info("checkout opened", { plan, switching: !!live });
+      const { url } = await provider.createCheckout({ userId: caller.userId, customerId, plan, successUrl: pages.success, cancelUrl: pages.cancel });
+      deps.log.info("checkout opened", { plan, switching: !!live || onRun });
       return json(200, { url, opens: "checkout" });
     }),
     deps.log,

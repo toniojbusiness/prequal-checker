@@ -122,15 +122,17 @@ export interface SubscriptionItem {
   provider?: string;
   providerSubscriptionId?: string;
   lastEventAt?: string;
+  /** For a CANCELLED subscription, the plan that follows it once it ends: OneProfile Run, where the account moved to it (payments.ts, subscriptionItemFor). */
+  followedBy?: string;
 }
 
 /**
- * The account's USAGE item: how many runs of a OneProfile Run subscription's billing period were
- * billed (runs.ts), for the Account card's count and estimate. Stripe's meter counts what is
- * charged; this is the backend's own count of what it told Stripe.
+ * The account's USAGE item: how many of OneProfile Run's runs charged in a calendar month (UTC)
+ * went on to start their first site (runs.ts), for the Account card's count. Stripe holds the
+ * payments; this is the backend's own count of the runs it kept them for.
  */
 export interface UsageItem {
-  /** The period counted: the subscription's `currentPeriodEnd` as it was at the period's runs. */
+  /** The month counted, by its end: the first moment of the next month (UTC). */
   periodEnd: string;
   runs: number;
   /** When the last of them started. */
@@ -188,7 +190,7 @@ export interface AccountRecord {
   profiles: ProfileClaimItem[];
   /** Its LEASE: the session, whoever holds it, or held it last. */
   lease: LeaseItem | null;
-  /** Its USAGE: the runs of its OneProfile Run subscription's period. */
+  /** Its USAGE: its OneProfile Run runs of the month. */
   usage: UsageItem | null;
 }
 

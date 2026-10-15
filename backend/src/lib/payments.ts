@@ -1,32 +1,36 @@
 import type { SubscriptionItem } from "./accounts.ts";
 import { timestamp } from "./http.ts";
-import { isPlan, PLANS, type PlanId } from "./plans.ts";
+import { isPlan, type PlanId, RUN_PLAN } from "./plans.ts";
 
 /**
  * Payments (Phase 8, docs/aws-architecture.md): what the backend asks of its payment provider,
  * Stripe (stripe.ts), as an interface the routes and tests share. The provider holds the cards and
- * takes the money; the backend only opens its pages (Checkout to subscribe or switch plans, the
- * customer portal to change the card or cancel), tells it of each run a OneProfile Run account
- * starts (runs.ts), and learns what happened from its signed webhook, which alone writes an
+ * takes the money; the backend only opens its pages (Checkout to subscribe to Pro or save a card
+ * for Run, the customer portal to change the card or cancel), charges a OneProfile Run account's
+ * saved card as each run starts and refunds a charged run that never started (runs.ts), and learns
+ * what happened to a subscription from the provider's signed webhook, which alone writes an
  * account's SUBSCRIPTION item. Nothing the app says about a payment is ever believed.
  */
 
-/**
- * Each plan's price, found in the provider by this lookup key (backend/scripts/stripe.ts makes
- * them), never by an id written in code: Pro's monthly, and Run's per run, metered and invoiced at
- * the month's end.
- */
-export const PRICE_LOOKUP_KEYS: Readonly<Record<PlanId, string>> = { pro: "oneprofile-pro-monthly", run: "oneprofile-run-per-run" };
+/** The plans with a price in the provider: Pro's, monthly. Run's runs are charged by amount, one payment a run. */
+export const PRICED_PLANS = ["pro"] as const;
+export type PricedPlan = (typeof PRICED_PLANS)[number];
 
-/** What each plan costs, in US cents: Pro a month, Run a run. The terms of service's prices (legal/terms-of-service.md, section 4), which the setup script makes the provider's. */
-export const PLAN_PRICES_CENTS: Readonly<Record<PlanId, number>> = { pro: 5995, run: 999 };
+/** Each priced plan's price, found in the provider by this lookup key (backend/scripts/stripe.ts makes it), never by an id written in code. */
+export const PRICE_LOOKUP_KEYS: Readonly<Record<PricedPlan, string>> = { pro: "oneprofile-pro-monthly" };
 
-/** The name of the provider's meter Run's price counts, and of each run's event sent to it. */
-export const RUN_METER_EVENT = "oneprofile_run";
+/** What each plan costs, in US cents: Pro a month, Run a run of one profile. The terms of service's prices (legal/terms-of-service.md, section 4), which the setup script makes the provider's. */
+export const PLAN_PRICES_CENTS: Readonly<Record<PlanId, number>> = { pro: 5995, run: 1995 };
 
-/** The plan a price's lookup key is for, or null for a price that isn't one of the plans'. */
-export function planOfLookupKey(key: string | null | undefined): PlanId | null {
-  return PLANS.find((plan) => PRICE_LOOKUP_KEYS[plan] === key) ?? null;
+/** Run's product in the provider, which an on-session payment of a run names (backend/scripts/stripeSetup.ts makes it). */
+export const RUN_PRODUCT = "oneprofile-run";
+
+/** The subscription metadata that moves the account to Run once the subscription ends: the time it ends, as it was when the move was asked for (ISO 8601). */
+export const RUN_FROM_METADATA = "oneprofile_run_from";
+
+/** The plan a price's lookup key is for, or null for a price that isn't a priced plan's. */
+export function planOfLookupKey(key: string | null | undefined): PricedPlan | null {
+  return PRICED_PLANS.find((plan) => PRICE_LOOKUP_KEYS[plan] === key) ?? null;
 }
 
 /** A subscription as the provider says it is now: what the webhook writes from, read again from its API for every event. */
@@ -47,11 +51,11 @@ export interface ProviderSubscription {
   userId: string | null;
   /** Its one item (the plan's price). */
   itemId: string | null;
-  /** The subscription it was bought in place of (a move between the plans, the checkout's metadata): ended once this one is paid for. */
-  replaces: string | null;
+  /** Where a move to Run was asked for while it was on (RUN_FROM_METADATA): the time it was to end, when Run takes its place. */
+  runFrom: string | null;
 }
 
-/** A webhook's event, its signature checked: which subscription and account it is about, for the handler to read the subscription again. */
+/** A webhook's event, its signature checked: which subscription, Checkout session and account it is about, for the handler to read them again. */
 export interface WebhookEvent {
   id: string;
   type: string;
@@ -61,9 +65,12 @@ export interface WebhookEvent {
   customerId: string | null;
   /** Our user id, where the event carries it (a checkout's client_reference_id). */
   userId: string | null;
+  /** For a Checkout session's event, the session and its mode (subscription, setup or payment). */
+  sessionId?: string | null;
+  mode?: string | null;
 }
 
-/** The events the webhook acts on: each one reads the subscription it is about again, from the provider. */
+/** The events the webhook acts on: each one reads the subscription or the Checkout session it is about again, from the provider. */
 export const WEBHOOK_EVENTS = [
   "checkout.session.completed",
   "checkout.session.async_payment_succeeded",
@@ -88,40 +95,96 @@ export class SignatureInvalid extends Error {
   }
 }
 
+/** A Checkout session that saved a card for OneProfile Run (setup mode), as the provider has it now. */
+export interface RunCardSession {
+  id: string;
+  customerId: string | null;
+  /** The account it was made for (its client_reference_id). */
+  userId: string | null;
+  /** Whether it is complete and its card saved (its SetupIntent succeeded). */
+  saved: boolean;
+  /** The card it saved, once saved. */
+  paymentMethodId: string | null;
+}
+
+/**
+ * How a run's payment stands (one PaymentIntent a run): paid; refused by the card's bank (`code`,
+ * Stripe's decline code, and `message`, the reason in words the customer may be told); held for
+ * the customer to confirm with their bank (3-D Secure), which an off-session payment can't do;
+ * still going (processing, or not yet confirmed); or cancelled.
+ */
+export type RunPayment =
+  | { status: "succeeded" }
+  | { status: "declined"; code: string; message: string }
+  | { status: "needs_authentication" }
+  | { status: "pending" }
+  | { status: "canceled" };
+
+/** A run's on-session payment (a Checkout session for the run alone), where its bank asked for the customer to confirm it. */
+export interface RunConfirmation {
+  sessionId: string;
+  url: string;
+  /** "open" until paid or expired; "complete" once paid. */
+  status: "open" | "complete" | "expired";
+  /** Its PaymentIntent, once it made one, and the card that paid it (saved for the runs after). */
+  paymentIntentId: string | null;
+  paymentMethodId: string | null;
+}
+
 export interface PaymentProvider {
   /** The provider's customer for an account, made for it (once: a retry within a day gets the same one) with its email, for receipts, and its user id. */
   createCustomer(account: { userId: string; email: string | null }): Promise<string>;
   /** The customer's subscriptions that still bill or give access (active, trialing, past_due, unpaid), newest first. */
   liveSubscriptions(customerId: string): Promise<ProviderSubscription[]>;
   /**
-   * A Checkout page subscribing the customer to `plan`'s price (found by its lookup key), for the
-   * account `userId` (its client_reference_id and the subscription's metadata), coming back to
-   * `successUrl` or `cancelUrl`; in place of the subscription `replaces`, for a move between the
-   * plans, which the webhook ends once the new one is paid for. Any of the customer's checkouts
-   * still open are closed first, so only one can be paid.
+   * A Checkout page for the account `userId` (its client_reference_id) and the customer, coming
+   * back to `successUrl` or `cancelUrl`: for Pro, subscribing to its price (found by its lookup
+   * key); for Run, saving a card for the runs to be charged on as they start (setup mode, no
+   * subscription). Any of the customer's checkouts still open are closed first, so only one can be
+   * completed.
    */
-  createCheckout(request: { userId: string; customerId: string; plan: PlanId; replaces?: string; successUrl: string; cancelUrl: string }): Promise<{ url: string }>;
-  /**
-   * A customer portal session, returning to `returnUrl`: the card, the invoices, cancelling at the
-   * period's end and renewing. Not a move between the plans: the provider's portal can't move a
-   * subscription to or from a price billed by use, so that is a checkout (createCheckout's `replaces`).
-   */
+  createCheckout(request: { userId: string; customerId: string; plan: PlanId; successUrl: string; cancelUrl: string }): Promise<{ url: string }>;
+  /** A customer portal session, returning to `returnUrl`: the card, the invoices, cancelling Pro at the period's end and renewing it. */
   createPortal(request: { customerId: string; returnUrl: string }): Promise<{ url: string }>;
-  /**
-   * Ends the subscription `id` now, the plan moved from (a checkout's `replaces`): the unused time
-   * of a monthly price credited to the customer, the use of one billed by use invoiced. One ended
-   * already is left as it is.
-   */
-  endSubscription(id: string): Promise<void>;
-  /**
-   * Tells the provider of one run the customer started, at `at` (ISO 8601), for Run's price to
-   * count: once, by `identifier`, however many times it is sent within a day.
-   */
-  recordRun(request: { customerId: string; identifier: string; at: string }): Promise<void>;
   /** The event `body` (the request's exact bytes) is, if `signature` is the provider's for it; SignatureInvalid otherwise. */
   verifyWebhook(body: Buffer, signature: string | undefined): Promise<WebhookEvent>;
   /** The subscription `id` as the provider has it now; null where it has none. */
   subscription(id: string): Promise<ProviderSubscription | null>;
+  /** The Checkout session `id` as the provider has it now, where it saved a card for Run (setup mode); null for none, or another kind. */
+  runCardSession(id: string): Promise<RunCardSession | null>;
+  /** Makes the card `paymentMethodId` the customer's default, which each run is charged on. */
+  useCardForRuns(customerId: string, paymentMethodId: string): Promise<void>;
+  /**
+   * Sets the subscription `id` (Pro) to end at its period's end, nothing prorated or refunded, and
+   * marks it to be followed by Run then (RUN_FROM_METADATA), as a move to Run asks.
+   */
+  moveToRunAtPeriodEnd(id: string): Promise<void>;
+  /** Takes the move to Run off the subscription `id`, renewed since it was asked for. */
+  dropRunMove(id: string): Promise<void>;
+  /**
+   * The payment of the run `runId` of the account's, for `amountCents` on the customer's default
+   * card (or else its newest card), made but not confirmed: the same one however many times it is
+   * asked within a day. "no_card" where the customer has no card.
+   */
+  prepareRunPayment(request: { userId: string; customerId: string; runId: string; amountCents: number }): Promise<{ paymentIntentId: string } | "no_card">;
+  /** Confirms the run's payment off-session, as the customer isn't there to confirm it, where it isn't yet; and how it stands then. */
+  confirmRunPayment(paymentIntentId: string): Promise<RunPayment>;
+  /** How the run's payment stands, read alone. */
+  runPayment(paymentIntentId: string): Promise<RunPayment>;
+  /** Cancels a run's payment that didn't succeed, so nothing can charge it later; one cancelled, or paid, already is left as it is. */
+  cancelRunPayment(paymentIntentId: string): Promise<void>;
+  /**
+   * A Checkout page paying for the run `runId` alone, on-session, where its bank asked the customer
+   * to confirm it, open until `expiresAt` (ISO 8601), the card it is paid with saved for the runs
+   * after: one a run, the same however many times it is asked within a day.
+   */
+  createRunConfirmation(request: { userId: string; customerId: string; runId: string; amountCents: number; expiresAt: string; successUrl: string; cancelUrl: string }): Promise<RunConfirmation>;
+  /** The run's on-session payment as the provider has it now; null where it has none. */
+  runConfirmation(sessionId: string): Promise<RunConfirmation | null>;
+  /** Closes an on-session payment page that wasn't paid, so it can't be. */
+  expireRunConfirmation(sessionId: string): Promise<void>;
+  /** Refunds the run's payment in full, for `reason` (runs.ts's REFUND_REASONS): the same refund however many times it is asked. */
+  refundRunPayment(request: { paymentIntentId: string; runId: string; reason: string }): Promise<{ refundId: string }>;
 }
 
 /** Whether a SUBSCRIPTION item gives access at `now`: paid, past due (in or out of its grace: it can still be paid), or cancelled with its period running. */
@@ -131,15 +194,25 @@ export function stillOn(item: Pick<SubscriptionItem, "status" | "currentPeriodEn
   return item.status === "CANCELLED" && now.getTime() < Date.parse(item.currentPeriodEnd ?? "");
 }
 
+/** A SUBSCRIPTION item for OneProfile Run, as of the event made at `eventAt`: a card saved for its runs, nothing recurring, so on until the account moves to Pro. */
+export function runItem(eventAt: string): SubscriptionItem {
+  return { provider: "stripe", plan: RUN_PLAN, status: "ACTIVE", cancelAtPeriodEnd: false, lastEventAt: eventAt };
+}
+
+/** How much earlier than its move's time a subscription may end and still be followed by Run: Stripe ends one at its period's end, give or take its own processing. */
+const RUN_FROM_SLACK_MS = 60_000;
+
 /**
  * The account's SUBSCRIPTION item for `subscription` as the provider has it now, from the item
  * there was (`previous`), for an event made at `eventAt`; or null to leave it as it is.
  *
  * - active (or trialing): ACTIVE, renewing at `currentPeriodEnd`; or CANCELLED, on until it ends,
- *   when it is set to end there rather than renew;
+ *   when it is set to end there rather than renew; and where a move to Run set it so (`runFrom`
+ *   its end), followed by Run then (`followedBy`);
  * - past_due: PAST_DUE, its grace counted from the first failed payment (`pastDueSince`, kept from
  *   the item while it stays past due, else this event's time);
- * - canceled: CANCELLED, on until it ended (the period's end, for one cancelled at it);
+ * - canceled: CANCELLED, on until it ended (the period's end, for one cancelled at it); or, where it
+ *   ended at the time a move to Run set, OneProfile Run (runItem);
  * - unpaid, paused: EXPIRED (no access);
  * - incomplete (its first payment not made yet): nothing changes, so a trial keeps running;
  *   incomplete_expired: EXPIRED if it is the item's subscription, otherwise nothing changes.
@@ -158,17 +231,25 @@ export function subscriptionItemFor(subscription: ProviderSubscription, previous
     lastEventAt: eventAt,
   };
   const same = previous?.providerSubscriptionId === subscription.id;
+  const runFrom = subscription.runFrom ? Date.parse(subscription.runFrom) : Number.NaN;
   let next: SubscriptionItem | null;
   switch (subscription.status) {
     case "active":
     case "trialing":
-      next = subscription.cancelsAt ? { ...base, status: "CANCELLED", currentPeriodEnd: subscription.cancelsAt, cancelAtPeriodEnd: true } : { ...base, status: "ACTIVE" };
+      next = subscription.cancelsAt
+        ? { ...base, status: "CANCELLED", currentPeriodEnd: subscription.cancelsAt, cancelAtPeriodEnd: true, ...(Date.parse(subscription.cancelsAt) === runFrom ? { followedBy: RUN_PLAN } : {}) }
+        : { ...base, status: "ACTIVE" };
       break;
     case "past_due":
       next = { ...base, status: "PAST_DUE", cancelAtPeriodEnd: subscription.cancelsAt !== null, pastDueSince: same && previous?.status === "PAST_DUE" && previous.pastDueSince ? previous.pastDueSince : eventAt };
       break;
     case "canceled": {
       const ended = subscription.endedAt ?? subscription.currentPeriodEnd;
+      // Ended when the move to Run said: Run from then on, its card saved when the move was asked for.
+      if (ended && Date.parse(ended) >= runFrom - RUN_FROM_SLACK_MS) {
+        next = runItem(eventAt);
+        break;
+      }
       next = { ...base, status: "CANCELLED", ...(ended ? { currentPeriodEnd: ended } : {}) };
       break;
     }

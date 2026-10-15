@@ -12,7 +12,7 @@ export type PlanId = (typeof PLANS)[number];
 export interface Entitlements {
   /** Computers (installations) signed in to the account at once. */
   maxDevices: number;
-  /** People's profiles the account may use; null for any number (OneProfile Run's: each profile's runs are billed). */
+  /** People's profiles the account may use; null for any number (OneProfile Run's: each profile's runs are charged). */
   maxProfiles: number | null;
   /** Device removals in any 30 days. */
   swapsPer30Days: number;
@@ -21,18 +21,18 @@ export interface Entitlements {
 export const ENTITLEMENT_NAMES = ["maxDevices", "maxProfiles", "swapsPer30Days"] as const satisfies readonly (keyof Entitlements)[];
 
 /**
- * The captain's plans: OneProfile Pro, monthly, 2 computers and 2 people; OneProfile Run, billed by
- * the run (runs.ts), 1 computer and any number of people, as each profile's runs are its own; 2
- * swaps a month each. A `trialHours` left on a PLAN# or ENTITLEMENTS item from the 24-hour trial is
- * never read: the trial is TRIAL_SIGNUPS sign-ups now.
+ * The captain's plans: OneProfile Pro, monthly, 2 computers and 2 people; OneProfile Run, charged
+ * by the run as each starts (runs.ts), 1 computer and any number of people, as each profile's runs
+ * are its own; 2 swaps a month each. A `trialHours` left on a PLAN# or ENTITLEMENTS item from the
+ * 24-hour trial is never read: the trial is TRIAL_SIGNUPS sign-ups now.
  */
 export const PLAN_DEFAULTS: Readonly<Record<PlanId, Readonly<Entitlements>>> = {
   pro: { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2 },
   run: { maxDevices: 1, maxProfiles: null, swapsPer30Days: 2 },
 };
 
-/** The plan billed by the run: each run it starts is recorded with the payment provider (runs.ts), and invoiced at the month's end. */
-export const METERED_PLAN: PlanId = "run";
+/** The plan charged by the run: each run it starts is charged on the account's saved card before it starts (runs.ts). */
+export const RUN_PLAN = "run" satisfies PlanId;
 
 /**
  * The free trial (docs/aws-architecture.md, "The free trial"): once an account and once a computer,

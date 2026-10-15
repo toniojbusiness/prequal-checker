@@ -4,10 +4,14 @@ const NAMES = { pro: "Pro", run: "Run" } as const;
 
 /**
  * The plans' prices, as the terms of service give them (legal/terms-of-service.md, section 4): for
- * saying what subscribing costs, OneProfile Pro's a month and OneProfile Run's a run. Stripe charges
- * what its prices say (backend/scripts/stripeSetup.ts makes them); a test keeps these the terms'.
+ * saying what each costs, OneProfile Pro's a month and OneProfile Run's a run of one profile.
+ * Stripe charges what the backend asks (Pro's price, backend/scripts/stripeSetup.ts; Run's amount,
+ * backend/src/lib/payments.ts); a test keeps these the terms'.
  */
-export const PLAN_PRICES = { pro: "$59.95", run: "$9.99" } as const;
+export const PLAN_PRICES = { pro: "$59.95", run: "$19.95" } as const;
+
+/** What Run charges, in a line: a button's, and the Run plan's. */
+const RUN_CHARGE = `${PLAN_PRICES.run} per profile per run, charged when the run starts`;
 
 /** What a run is, in a line under the plans' buttons: what OneProfile Run bills for (backend/src/lib/runs.ts). */
 export const RUN_EXPLAINED = "One run is one YOLO pass over all sections for one profile, or one site run alone. Running its sites again within 24 hours is included.";
@@ -42,24 +46,29 @@ export interface PlanAction {
 
 /** Subscribe to either plan, each button saying what it costs and covers, the same facts for both (the terms' table): Run first, Pro the main one. */
 const SUBSCRIBE_ACTIONS: readonly PlanAction[] = [
-  { kind: "subscribe", label: `OneProfile Run · ${PLAN_PRICES.run}/run · 1 computer · no profile limit`, plan: "run", detail: `${PLAN_PRICES.run} a run, billed monthly, for 1 computer and any number of profiles` },
+  { kind: "subscribe", label: `OneProfile Run · ${RUN_CHARGE}`, plan: "run", detail: `${RUN_CHARGE}, on the card you save, for 1 computer and any number of profiles` },
   { kind: "subscribe", label: `OneProfile Pro · ${PLAN_PRICES.pro}/mo · 2 computers · 2 profiles`, plan: "pro", detail: `${PLAN_PRICES.pro} a month for 2 computers and 2 profiles` },
 ];
 
-/** A move to the other plan, from a paid one (a checkout of it, in place of this one): to Pro's 2 computers, or to Run's runs. */
+/** A move to the other plan, from a paid one (a checkout of it): to Pro's 2 computers, or to Run's runs once the Pro month paid for ends. */
 export const SWITCH_ACTIONS: Readonly<Record<"pro" | "run", PlanAction>> = {
   pro: { kind: "switch", label: "Switch to Pro", plan: "pro", detail: `${PLAN_PRICES.pro} a month for 2 computers and 2 profiles` },
-  run: { kind: "switch", label: "Switch to Run", plan: "run", detail: `${PLAN_PRICES.run} a run, billed monthly, for 1 computer and any number of profiles` },
+  run: { kind: "switch", label: "Switch to Run", plan: "run", detail: `${RUN_CHARGE}, for 1 computer and any number of profiles, from the end of the Pro month you paid for` },
 };
+
+/** A plan button's terms in lines, broken after each comma ("$19.95 per profile per run," over "charged when the run starts"): never mid-phrase at the sidebar's width. */
+export function termLines(terms: string): string[] {
+  return terms.split(/(?<=,) /);
+}
 
 /** What `cents` comes to, in dollars: "$19.98". */
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
-/** A Run account's runs this billing period and what they come to: "2 runs this month · $19.98 so far"; null where the backend didn't say. */
+/** A Run account's runs this month and what they were charged: "2 runs this month · $39.90 charged"; null where the backend didn't say. */
 export function runsSoFar(usage: PlanView["usage"]): string | null {
   if (!usage) return null;
   if (!usage.runs) return "No runs yet this month";
-  return `${usage.runs} run${usage.runs === 1 ? "" : "s"} this month · ${dollars(usage.runs * usage.centsPerRun)} so far`;
+  return `${usage.runs} run${usage.runs === 1 ? "" : "s"} this month · ${dollars(usage.runs * usage.centsPerRun)} charged`;
 }
 
 /**
@@ -67,12 +76,12 @@ export function runsSoFar(usage: PlanView["usage"]): string | null {
  * with a title, what it means and what to do, a time counted down to, and the buttons that help
  * (a plan to subscribe to, Resubscribe, Fix payment); or, for a paid plan in good standing (with
  * Manage, and a switch to the other plan), the owner's account or a tester's, a line ("Pro plan ·
- * renews Nov 13", "Run plan · 2 runs this month, $19.98 so far · bills Nov 13", "Owner ·
- * unrestricted, never billed", "Pro tester · through Nov 30"). An explanation only: the backend
- * decides what the account may do, at every request.
+ * renews Nov 13", "Run plan · $19.95 a run", "Pro plan · Run from Nov 13", "Owner · unrestricted,
+ * never billed", "Pro tester · through Nov 30"). An explanation only: the backend decides what the
+ * account may do, at every request.
  */
 export interface PlanStatus {
-  kind: "trial" | "active" | "past-due" | "paused" | "cancelled" | "trial-ended" | "trial-used" | "unidentified" | "no-plan" | "subscription-ended" | "disabled" | "owner" | "tester" | "tester-ended";
+  kind: "trial" | "active" | "switching" | "past-due" | "paused" | "cancelled" | "trial-ended" | "trial-used" | "unidentified" | "no-plan" | "subscription-ended" | "disabled" | "owner" | "tester" | "tester-ended";
   /** Its colour: info (the trial, a cancelled plan still on), ok (paid), warn (act soon: the trial's last sign-ups, a failed payment), danger (not usable). */
   tone: "info" | "ok" | "warn" | "danger";
   /** The card's pill. */
@@ -83,7 +92,7 @@ export interface PlanStatus {
   until: number | null;
   /** Its buttons, the main one last: the last is drawn as the primary one. */
   actions: readonly PlanAction[];
-  /** A line under the buttons: what a run is, where Run's button is one of them; or a Run plan's runs this month and what they come to, under its line or its cancelled panel. */
+  /** A line under the buttons: what a run is, where Run's button is one of them; or a Run plan's runs this month and what they were charged, or a switch to Run's terms, under its line. */
   note: string | null;
   /** A line in the folded card, not a panel. */
   line: boolean;
@@ -125,8 +134,8 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
     }
     case "ACTIVE": {
       const renews = day(view.periodEnd);
-      // Run's month is billed at its end, for its runs; Pro's renews, paid ahead.
-      const when = renews ? (view.cancelAtPeriodEnd ? `ends ${renews}` : view.plan === "run" ? `bills ${renews}` : `renews ${renews}`) : "active";
+      // Run's runs are each charged as they start, nothing renewing; Pro renews, paid ahead.
+      const when = view.plan === "run" ? `${PLAN_PRICES.run} a run` : renews ? (view.cancelAtPeriodEnd ? `ends ${renews}` : `renews ${renews}`) : "active";
       const other = view.plan === "run" ? SWITCH_ACTIONS.pro : view.plan === "pro" ? SWITCH_ACTIONS.run : null;
       return {
         ...base,
@@ -161,21 +170,28 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
     case "CANCELLED": {
       const ends = day(view.periodEnd);
       if (!view.allowed) return ended(base, name, ends);
-      const until = ends ? `until ${ends}` : "until the end of this month";
-      const runs = runsSoFar(view.usage);
+      // Switching to Run: Pro's month paid for runs on, then Run, its card saved already.
+      if (view.followedBy === "run") {
+        return {
+          ...base,
+          kind: "switching",
+          tone: "ok",
+          pill: "Signed in",
+          title: `${name ?? "Your"} plan`,
+          text: ends ? `Run from ${ends}` : "Run next",
+          line: true,
+          actions: [{ kind: "manage", label: "Manage" }],
+          note: `${name ?? "Your plan"} stays on ${ends ? `until ${ends}` : "until the end of the month you paid for"}, then OneProfile Run: ${RUN_CHARGE}.`,
+        };
+      }
       return {
         ...base,
         kind: "cancelled",
         tone: "info",
         pill: "Cancelled",
         title: "Subscription cancelled",
-        // Run's month is billed at its end: its runs so far, and any until then, are charged once more.
-        text:
-          view.plan === "run"
-            ? `Run stays on ${until}. This month's runs are billed then, and nothing after. Resubscribe to keep it after that.`
-            : `${name ?? "Your plan"} stays on ${ends ? `until ${ends}` : "until the end of the month you paid for"}, and you won't be charged again. Resubscribe to keep it after that.`,
+        text: `${name ?? "Your plan"} stays on ${ends ? `until ${ends}` : "until the end of the month you paid for"}, and you won't be charged again. Resubscribe to keep it after that.`,
         actions: [{ kind: "resubscribe", label: "Resubscribe" }],
-        note: view.plan === "run" ? runs : null,
       };
     }
     case "EXPIRED": {

@@ -1,6 +1,7 @@
-import type { AccountRecord, TrialItem } from "./accounts.ts";
+import type { AccountRecord, SubscriptionItem, TrialItem } from "./accounts.ts";
 import { timestamp } from "./http.ts";
-import { isPlan, type PlanId, TESTER_PLAN, TRIAL_FINISH_MINUTES, TRIAL_SIGNUPS } from "./plans.ts";
+import { runItem } from "./payments.ts";
+import { isPlan, type PlanId, RUN_PLAN, TESTER_PLAN, TRIAL_FINISH_MINUTES, TRIAL_SIGNUPS } from "./plans.ts";
 import { grantState, type GrantState } from "./roles.ts";
 
 /**
@@ -43,7 +44,8 @@ export interface AccountStatus {
   access: { allowed: boolean; reason: AccessReason };
   /** The trial's sign-ups: how many it has, has taken and has left (none, once over). */
   trial: { plan: PlanId | null; startedAt: string; signups: number; signupsUsed: number; signupsLeft: number } | null;
-  subscription: { status: string; plan: PlanId | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null } | null;
+  /** `followedBy`: the plan that follows a cancelled one at its end (Run, where the account moved to it). */
+  subscription: { status: string; plan: PlanId | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null; followedBy: PlanId | null } | null;
   /** The owner's grant of tester access, running or not, and how it stands; null for an account never made a tester. */
   tester: { state: GrantState; grantedAt: string; endsAt: string | null; cancelledAt: string | null } | null;
 }
@@ -55,16 +57,19 @@ export type StatusInput = Pick<AccountRecord, "account" | "trial" | "subscriptio
  * The state of the account whose items are `record`, at `now`. DISABLED wins over everything; then
  * the owner's account is OWNER, whatever else it has; then a running tester grant is TESTER (Pro);
  * then a subscription decides (ACTIVE; PAST_DUE, with access for PAST_DUE_GRACE_HOURS from its
- * `pastDueSince`, then without; CANCELLED, with access until `currentPeriodEnd`, then EXPIRED);
- * then the trial (TRIAL while it has sign-ups left, and for TRIAL_FINISH_MINUTES after its last was
- * taken, so the sign-ups running then finish; then EXPIRED); an account with none of them is
+ * `pastDueSince`, then without; CANCELLED, with access until `currentPeriodEnd`, then EXPIRED, or
+ * where the account moved to Run (`followedBy`), Run's ACTIVE from then on, though the webhook may
+ * not have written it yet); then the trial (TRIAL while it has sign-ups left, and for
+ * TRIAL_FINISH_MINUTES after its last was taken, so the sign-ups running then finish; then
+ * EXPIRED); an account with none of them is
  * EXPIRED, `tester_ended` where it had a grant. A time that isn't one, or a status no rule knows,
  * gives no access.
  */
 export function accountStatus(record: StatusInput, now: Date): AccountStatus {
   const at = now.getTime();
   const ahead = (time: number) => at < time;
-  const { account, trial, subscription } = record;
+  const { account, trial } = record;
+  const subscription = followed(record.subscription, now);
   const tester = record.tester ?? null;
   const grant = tester ? grantState(tester, now) : null;
   const graceEnds = subscription?.status === "PAST_DUE" ? Date.parse(subscription.pastDueSince ?? "") + PAST_DUE_GRACE_HOURS * 3_600_000 : Number.NaN;
@@ -99,6 +104,7 @@ export function accountStatus(record: StatusInput, now: Date): AccountStatus {
           currentPeriodEnd: subscription.currentPeriodEnd ?? null,
           cancelAtPeriodEnd: subscription.cancelAtPeriodEnd === true,
           graceEndsAt: Number.isFinite(graceEnds) ? timestamp(new Date(graceEnds)) : null,
+          followedBy: planOf(subscription.followedBy),
         }
       : null,
     tester: tester && grant ? { state: grant, grantedAt: tester.grantedAt, endsAt: tester.endsAt ?? null, cancelledAt: tester.cancelledAt ?? null } : null,
@@ -118,6 +124,12 @@ export function trialSignups(trial: Pick<TrialItem, "signups" | "signupsUsed">):
 function trialRuns(trial: TrialItem, at: number): boolean {
   if (trialSignups(trial).signupsLeft > 0) return true;
   return at < Date.parse(trial.usedUpAt ?? "") + TRIAL_FINISH_MINUTES * 60_000;
+}
+
+/** The subscription item as it stands at `now`: a cancelled one the account moved to Run from (`followedBy`), past its end, is Run's. */
+function followed(item: SubscriptionItem | null, now: Date): SubscriptionItem | null {
+  if (item?.status !== "CANCELLED" || item.followedBy !== RUN_PLAN || now.getTime() < Date.parse(item.currentPeriodEnd ?? "")) return item;
+  return runItem(item.lastEventAt ?? item.currentPeriodEnd ?? "");
 }
 
 /**

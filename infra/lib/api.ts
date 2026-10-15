@@ -20,6 +20,8 @@ import { BackendFunction, type FeatureProps } from "./feature.ts";
  */
 export class Api extends Construct {
   readonly httpApi: HttpApi;
+  /** The environment's alarms' topic, emailed to its alarm address: a feature's own alarms go to it too. */
+  readonly alarms: Topic;
   /** The stage, which holds each throttled route's own limits (route's `throttle`). */
   private readonly stage: CfnStage;
   /** The routes throttled below the stage's default, by route key: API Gateway's RouteSettings. */
@@ -68,6 +70,7 @@ export class Api extends Construct {
     // Every environment's: $0.10 a month, and dev's server errors are worth knowing about too.
     const topic = new Topic(this, "AlarmTopic", { topicName: `${prefix}-alarms`, enforceSSL: true });
     topic.addSubscription(new EmailSubscription(config.alarmEmail));
+    this.alarms = topic;
     const alarm = new Alarm(this, "ServerErrorAlarm", {
       alarmName: `${prefix}-api-5xx`,
       alarmDescription: "The API answered 5 or more server errors in 5 minutes",

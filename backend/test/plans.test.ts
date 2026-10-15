@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { entitlementsIn, entitlementsOf, isPlan, METERED_PLAN, PLAN_DEFAULTS, PLANS, TESTER_PLAN, TRIAL_FINISH_MINUTES, TRIAL_PLAN, TRIAL_PROFILES, TRIAL_SIGNUPS } from "../src/lib/plans.ts";
+import { entitlementsIn, entitlementsOf, isPlan, PLAN_DEFAULTS, PLANS, RUN_PLAN, TESTER_PLAN, TRIAL_FINISH_MINUTES, TRIAL_PLAN, TRIAL_PROFILES, TRIAL_SIGNUPS } from "../src/lib/plans.ts";
 
-test("the plans are Pro (2 computers, 2 people) and Run (1 computer, any number of people, billed by the run), each with 2 swaps in 30 days; the trial and testers are Pro's", () => {
+test("the plans are Pro (2 computers, 2 people) and Run (1 computer, any number of people, charged by the run), each with 2 swaps in 30 days; the trial and testers are Pro's", () => {
   assert.deepEqual(PLANS, ["pro", "run"]);
   assert.deepEqual(PLAN_DEFAULTS, {
     pro: { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2 },
     run: { maxDevices: 1, maxProfiles: null, swapsPer30Days: 2 },
   });
-  assert.deepEqual([TRIAL_PLAN, TESTER_PLAN, METERED_PLAN], ["pro", "pro", "run"]);
+  assert.deepEqual([TRIAL_PLAN, TESTER_PLAN, RUN_PLAN], ["pro", "pro", "run"]);
   assert.deepEqual([TRIAL_SIGNUPS, TRIAL_PROFILES, TRIAL_FINISH_MINUTES], [30, 1, 60], "the trial: 30 sign-ups, for one profile, the last given an hour to finish");
   assert.ok(isPlan("pro") && isPlan("run"));
   assert.ok(!isPlan("Pro") && !isPlan("starter") && !isPlan("enterprise") && !isPlan(undefined));

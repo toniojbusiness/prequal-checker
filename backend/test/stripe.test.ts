@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import Stripe from "stripe";
 import { SignatureInvalid } from "../src/lib/payments.ts";
-import { PORTAL_METADATA_KEY, PORTAL_SETTINGS, providerSubscriptionOf, SIGNATURE_TOLERANCE_SECONDS, STRIPE_API_VERSION, stripeProvider, webhookEventOf } from "../src/lib/stripe.ts";
+import { paymentOf, PORTAL_METADATA_KEY, PORTAL_SETTINGS, providerSubscriptionOf, SIGNATURE_TOLERANCE_SECONDS, STRIPE_API_VERSION, stripeProvider, webhookEventOf } from "../src/lib/stripe.ts";
 
 const SECRET = "whsec_test_secret_of_the_tests_0123456789";
 const period = { current_period_start: 1_791_979_200, current_period_end: 1_794_657_600 };
@@ -18,7 +18,7 @@ const stripeSubscription = (more: Partial<Stripe.Subscription> = {}) =>
     cancel_at_period_end: false,
     canceled_at: null,
     ended_at: null,
-    metadata: { userId: "user-123", plan: "run" },
+    metadata: { userId: "user-123", plan: "pro" },
     items: { object: "list", data: [{ id: "si_1", object: "subscription_item", ...period, price: { id: "price_1", object: "price", lookup_key: "oneprofile-pro-monthly", metadata: {} } }] },
     ...more,
   }) as unknown as Stripe.Subscription;
@@ -44,9 +44,9 @@ test("a subscription is read with its period from its item, its plan from its pr
     endedAt: null,
     userId: "user-123",
     itemId: "si_1",
-    replaces: null,
+    runFrom: null,
   });
-  assert.equal(providerSubscriptionOf(stripeSubscription({ metadata: { userId: "user-123", plan: "run", replaces: "sub_0" } })).replaces, "sub_0", "the one a move between the plans replaces");
+  assert.equal(providerSubscriptionOf(stripeSubscription({ metadata: { userId: "user-123", plan: "pro", oneprofile_run_from: "2026-11-14T12:00:00Z" } })).runFrom, "2026-11-14T12:00:00Z", "where a move to Run was asked for");
   assert.equal(providerSubscriptionOf(stripeSubscription({ cancel_at_period_end: true })).cancelsAt, "2026-11-14T12:00:00Z");
   assert.equal(providerSubscriptionOf(stripeSubscription({ cancel_at: 1_792_497_600 })).cancelsAt, "2026-10-20T12:00:00Z");
   assert.equal(providerSubscriptionOf(stripeSubscription({ customer: { id: "cus_2" } as Stripe.Customer })).customerId, "cus_2");
@@ -56,14 +56,17 @@ test("a subscription is read with its period from its item, its plan from its pr
 
 test("each event says which subscription, customer and account it is about", () => {
   const event = (type: string, object: Record<string, unknown>) => webhookEventOf(JSON.parse(eventJson(type, object, 1_792_000_000)) as Stripe.Event);
-  assert.deepEqual(event("checkout.session.completed", { mode: "subscription", subscription: "sub_1", customer: "cus_1", client_reference_id: "user-123" }), {
+  assert.deepEqual(event("checkout.session.completed", { id: "cs_1", mode: "subscription", subscription: "sub_1", customer: "cus_1", client_reference_id: "user-123" }), {
     id: "evt_1",
     type: "checkout.session.completed",
     created: "2026-10-14T17:46:40Z",
     subscriptionId: "sub_1",
     customerId: "cus_1",
     userId: "user-123",
+    sessionId: "cs_1",
+    mode: "subscription",
   });
+  assert.deepEqual(event("checkout.session.completed", { id: "cs_2", mode: "setup", customer: "cus_1", client_reference_id: "user-123" }), { id: "evt_1", type: "checkout.session.completed", created: "2026-10-14T17:46:40Z", subscriptionId: null, customerId: "cus_1", userId: "user-123", sessionId: "cs_2", mode: "setup" });
   assert.equal(event("checkout.session.completed", { mode: "payment", customer: "cus_1" }).subscriptionId, null);
   assert.deepEqual([event("customer.subscription.deleted", { id: "sub_2", customer: "cus_1", metadata: {} }).subscriptionId, event("customer.subscription.deleted", { id: "sub_2", customer: "cus_1", metadata: {} }).userId], ["sub_2", null]);
   // An invoice names its subscription under parent.subscription_details (since 2025-03-31.basil).
@@ -93,53 +96,94 @@ test("the webhook's signature is checked over the exact bytes with the endpoint'
 function fakeStripe() {
   const asked: Array<[string, unknown]> = [];
   const list = <T>(data: T[]) => Object.assign(Promise.resolve({ object: "list", data, has_more: false }), { async *[Symbol.asyncIterator]() { yield* data; } });
+  const invalid = (message: string, code?: string) => new Stripe.errors.StripeInvalidRequestError({ message, type: "invalid_request_error", ...(code ? { code } : {}) });
+  /** The payments by id, as Stripe has them. */
+  const intents = new Map<string, Record<string, unknown>>([
+    ["pi_new", { id: "pi_new", status: "requires_confirmation", last_payment_error: null }],
+    ["pi_declines", { id: "pi_declines", status: "requires_confirmation", last_payment_error: null }],
+    ["pi_authenticates", { id: "pi_authenticates", status: "requires_confirmation", last_payment_error: null }],
+    ["pi_paid", { id: "pi_paid", status: "succeeded", last_payment_error: null }],
+  ]);
+  const cardError = (intent: Record<string, unknown>, code: string, declineCode?: string) => {
+    const error = { code, ...(declineCode ? { decline_code: declineCode } : {}), message: "Your card was declined." };
+    Object.assign(intent, { status: "requires_payment_method", last_payment_error: error });
+    return new Stripe.errors.StripeCardError({ type: "card_error", ...error, payment_intent: { ...intent } as unknown as Stripe.PaymentIntent });
+  };
   const client = {
-    prices: {
-      list: (params: { lookup_keys: string[] }) => (
-        asked.push(["prices.list", params]),
-        list(params.lookup_keys[0] === "oneprofile-run-per-run" ? [{ id: "price_run_1", lookup_key: "oneprofile-run-per-run", recurring: { usage_type: "metered" } }] : [{ id: "price_pro_1", lookup_key: "oneprofile-pro-monthly", recurring: { usage_type: "licensed" } }])
-      ),
-    },
+    prices: { list: (params: unknown) => (asked.push(["prices.list", params]), list([{ id: "price_pro_1", lookup_key: "oneprofile-pro-monthly", recurring: { usage_type: "licensed" } }])) },
     checkout: {
       sessions: {
         list: (params: unknown) => (asked.push(["checkout.sessions.list", params]), list([{ id: "cs_open_1" }, { id: "cs_open_2" }])),
         expire: async (id: string) => {
           asked.push(["checkout.sessions.expire", id]);
-          if (id === "cs_open_2") throw new Stripe.errors.StripeInvalidRequestError({ message: "This Checkout Session is not open", type: "invalid_request_error" });
+          if (id === "cs_open_2") throw invalid("This Checkout Session is not open");
           return {};
         },
-        create: async (params: unknown) => (asked.push(["checkout.sessions.create", params]), { url: "https://checkout.stripe.com/c/pay/cs_test_new" }),
+        create: async (params: unknown, options?: unknown) => (asked.push(["checkout.sessions.create", options ? [params, options] : params]), { id: "cs_new", status: "open", url: "https://checkout.stripe.com/c/pay/cs_test_new", payment_intent: null }),
+        retrieve: async (id: string, params: unknown) => {
+          asked.push(["checkout.sessions.retrieve", [id, params]]);
+          if (id === "cs_gone") throw invalid("No such checkout session", "resource_missing");
+          if (id === "cs_setup") return { id, mode: "setup", status: "complete", customer: "cus_1", client_reference_id: "user-123", setup_intent: { id: "seti_1", status: "succeeded", payment_method: "pm_saved" } };
+          if (id === "cs_paid") return { id, mode: "payment", status: "complete", payment_status: "paid", url: null, payment_intent: { id: "pi_page", payment_method: "pm_confirmed" } };
+          return { id, mode: "payment", status: "expired", payment_status: "unpaid", url: null, payment_intent: null };
+        },
       },
     },
     billingPortal: {
       configurations: { list: (params: unknown) => (asked.push(["billingPortal.configurations.list", params]), list([{ id: "bpc_other", metadata: {} }, { id: "bpc_manage", metadata: { [PORTAL_METADATA_KEY]: PORTAL_SETTINGS } }])) },
       sessions: { create: async (params: unknown) => (asked.push(["billingPortal.sessions.create", params]), { url: "https://billing.stripe.com/p/session/test_1" }) },
     },
-    customers: { create: async (params: unknown, options: unknown) => (asked.push(["customers.create", [params, options]]), { id: "cus_new" }) },
+    customers: {
+      create: async (params: unknown, options: unknown) => (asked.push(["customers.create", [params, options]]), { id: "cus_new" }),
+      retrieve: async (id: string, params: unknown) => {
+        asked.push(["customers.retrieve", [id, params]]);
+        // cus_1's default is a card; cus_link's is Link, which runs aren't charged on; cus_none has neither.
+        const chosen = id === "cus_1" ? { id: "pm_default", type: "card" } : id === "cus_link" ? { id: "pm_link", type: "link" } : null;
+        return { id, email: id === "cus_none" ? null : "sam@example.com", invoice_settings: { default_payment_method: chosen } };
+      },
+      update: async (id: string, params: unknown) => (asked.push(["customers.update", [id, params]]), { id }),
+      listPaymentMethods: (id: string, params: unknown) => (asked.push(["customers.listPaymentMethods", [id, params]]), list(id === "cus_link" ? [{ id: "pm_newest_card", type: "card" }] : [])),
+    },
+    paymentIntents: {
+      create: async (params: unknown, options: unknown) => (asked.push(["paymentIntents.create", [params, options]]), { id: "pi_new" }),
+      retrieve: async (id: string) => (asked.push(["paymentIntents.retrieve", id]), { ...intents.get(id) }),
+      confirm: async (id: string, params: unknown, options: unknown) => {
+        asked.push(["paymentIntents.confirm", [id, params, options]]);
+        const intent = intents.get(id)!;
+        if (id === "pi_declines") throw cardError(intent, "card_declined", "insufficient_funds");
+        if (id === "pi_authenticates") throw cardError(intent, "authentication_required");
+        intent.status = "succeeded";
+        return { ...intent };
+      },
+      cancel: async (id: string, params: unknown) => (asked.push(["paymentIntents.cancel", [id, params]]), Object.assign(intents.get(id)!, { status: "canceled" })),
+    },
+    refunds: {
+      create: async (params: { payment_intent: string }, options: unknown) => {
+        asked.push(["refunds.create", [params, options]]);
+        if (params.payment_intent === "pi_refunded") throw invalid("Charge has already been refunded.", "charge_already_refunded");
+        return { id: "re_1" };
+      },
+      list: (params: unknown) => (asked.push(["refunds.list", params]), list([{ id: "re_earlier" }])),
+    },
     subscriptions: {
       list: (params: unknown) => (asked.push(["subscriptions.list", params]), list([stripeSubscription({ id: "sub_a", status: "canceled" }), stripeSubscription({ id: "sub_b", status: "past_due" })])),
       retrieve: async (id: string) => {
         asked.push(["subscriptions.retrieve", id]);
-        if (id === "sub_gone") throw new Stripe.errors.StripeInvalidRequestError({ message: "No such subscription", type: "invalid_request_error", code: "resource_missing" });
-        return stripeSubscription({ id, status: id === "sub_ended" ? "canceled" : "active" });
+        if (id === "sub_gone") throw invalid("No such subscription", "resource_missing");
+        return stripeSubscription({ id, ...(id === "sub_cancelling" ? { cancel_at: 1_794_657_600 } : {}) });
       },
-      cancel: async (id: string, params: unknown) => {
-        asked.push(["subscriptions.cancel", [id, params]]);
-        if (id === "sub_ended" || id === "sub_on") throw new Stripe.errors.StripeInvalidRequestError({ message: "A canceled subscription can only update its cancellation_details", type: "invalid_request_error" });
-        return stripeSubscription({ id, status: "canceled" });
-      },
+      update: async (id: string, params: unknown) => (asked.push(["subscriptions.update", [id, params]]), stripeSubscription({ id })),
     },
-    billing: { meterEvents: { create: async (params: unknown, options: unknown) => (asked.push(["billing.meterEvents.create", [params, options]]), { object: "billing.meter_event" }) } },
   };
-  return { asked, stripe: stripeProvider({ apiKey: async () => "sk_test_fake", client: () => client as unknown as Stripe }) };
+  return { asked, intents, stripe: stripeProvider({ apiKey: async () => "sk_test_fake", client: () => client as unknown as Stripe }) };
 }
 
-test("a checkout closes the customer's open ones first, then subscribes it to the plan's price by lookup key, for its account", async () => {
+test("Pro's checkout closes the customer's open ones first, then subscribes it to Pro's price by lookup key, for its account", async () => {
   const { asked, stripe } = fakeStripe();
   assert.deepEqual(await stripe.createCheckout({ userId: "user-123", customerId: "cus_1", plan: "pro", successUrl: "https://d/billing/success.html", cancelUrl: "https://d/billing/cancel.html" }), { url: "https://checkout.stripe.com/c/pay/cs_test_new" });
-  assert.deepEqual(asked.map(([call]) => call), ["prices.list", "checkout.sessions.list", "checkout.sessions.expire", "checkout.sessions.expire", "checkout.sessions.create"]);
-  assert.deepEqual(asked[0]?.[1], { lookup_keys: ["oneprofile-pro-monthly"], active: true, limit: 1 });
-  assert.deepEqual(asked[1]?.[1], { customer: "cus_1", status: "open", limit: 20 });
+  assert.deepEqual(asked.map(([call]) => call), ["checkout.sessions.list", "checkout.sessions.expire", "checkout.sessions.expire", "prices.list", "checkout.sessions.create"]);
+  assert.deepEqual(asked[0]?.[1], { customer: "cus_1", status: "open", limit: 20 });
+  assert.deepEqual(asked[3]?.[1], { lookup_keys: ["oneprofile-pro-monthly"], active: true, limit: 1 });
   const created = asked.at(-1)?.[1] as Record<string, unknown>;
   assert.deepEqual(
     { ...created, integration_identifier: undefined },
@@ -156,7 +200,31 @@ test("a checkout closes the customer's open ones first, then subscribes it to th
       integration_identifier: undefined,
     },
   );
-  assert.ok(!("payment_method_types" in created) && !("automatic_tax" in created), "Stripe's dynamic payment methods, and no tax (not set up)");
+  assert.ok(!("allowed_payment_method_types" in created) && !("automatic_tax" in created), "Stripe's dynamic payment methods, and no tax (not set up)");
+});
+
+test("Run's checkout saves a card for its runs (setup mode): no price, nothing charged now, and what each run is charged said on the page", async () => {
+  const { asked, stripe } = fakeStripe();
+  await stripe.createCheckout({ userId: "user-123", customerId: "cus_1", plan: "run", successUrl: "https://d/s", cancelUrl: "https://d/c" });
+  assert.ok(!asked.some(([call]) => call === "prices.list"));
+  const created = asked.at(-1)?.[1] as Record<string, unknown>;
+  assert.deepEqual(
+    { ...created, integration_identifier: undefined },
+    {
+      customer: "cus_1",
+      client_reference_id: "user-123",
+      metadata: { userId: "user-123", plan: "run" },
+      success_url: "https://d/s",
+      cancel_url: "https://d/c",
+      managed_payments: { enabled: false },
+      integration_identifier: undefined,
+      mode: "setup",
+      allowed_payment_method_types: ["card"],
+      wallet_options: { link: { display: "never" } },
+      setup_intent_data: { metadata: { userId: "user-123", plan: "run" }, description: "OneProfile Run: the card each run is charged on as it starts" },
+      custom_text: { submit: { message: "Nothing is charged now. OneProfile Run charges this card $19.95 per profile each time you start a run, before the run starts." } },
+    },
+  );
 });
 
 test("a customer is made once an account (an idempotency key), and the portal opens with its one settings, found once a container", async () => {
@@ -173,31 +241,95 @@ test("a customer is made once an account (an idempotency key), and the portal op
   assert.equal(await stripe.subscription("sub_gone"), null);
 });
 
-test("Run's checkout takes its price billed by use with no quantity, and a move between the plans names the subscription it replaces", async () => {
+test("a card saved for Run is read from its setup session and made the customer's default; a move to Run sets Pro to end at its period's end, nothing prorated", async () => {
   const { asked, stripe } = fakeStripe();
-  await stripe.createCheckout({ userId: "user-123", customerId: "cus_1", plan: "run", replaces: "sub_pro", successUrl: "https://d/s", cancelUrl: "https://d/c" });
-  assert.deepEqual(asked[0]?.[1], { lookup_keys: ["oneprofile-run-per-run"], active: true, limit: 1 });
-  const created = asked.at(-1)?.[1] as Record<string, unknown>;
-  assert.deepEqual([created.line_items, created.subscription_data, created.metadata], [[{ price: "price_run_1" }], { metadata: { userId: "user-123", plan: "run", replaces: "sub_pro" } }, { userId: "user-123", plan: "run", replaces: "sub_pro" }]);
+  assert.deepEqual(await stripe.runCardSession("cs_setup"), { id: "cs_setup", customerId: "cus_1", userId: "user-123", saved: true, paymentMethodId: "pm_saved" });
+  assert.deepEqual(asked.at(-1), ["checkout.sessions.retrieve", ["cs_setup", { expand: ["setup_intent"] }]]);
+  assert.equal(await stripe.runCardSession("cs_paid"), null, "a payment's session is no card saved for Run");
+  assert.equal(await stripe.runCardSession("cs_gone"), null);
+  await stripe.useCardForRuns("cus_1", "pm_saved");
+  assert.deepEqual(asked.at(-1), ["customers.update", ["cus_1", { invoice_settings: { default_payment_method: "pm_saved" } }]]);
+  await stripe.moveToRunAtPeriodEnd("sub_pro");
+  assert.deepEqual(asked.at(-1), ["subscriptions.update", ["sub_pro", { cancel_at_period_end: true, proration_behavior: "none", metadata: { oneprofile_run_from: "2026-11-14T12:00:00Z" } }]]);
+  // Cancelled in the portal already (it sets cancel_at): it ends then, and Run follows.
+  await stripe.moveToRunAtPeriodEnd("sub_cancelling");
+  assert.deepEqual(asked.at(-1), ["subscriptions.update", ["sub_cancelling", { proration_behavior: "none", metadata: { oneprofile_run_from: "2026-11-14T12:00:00Z" } }]]);
+  await stripe.dropRunMove("sub_pro");
+  assert.deepEqual(asked.at(-1), ["subscriptions.update", ["sub_pro", { metadata: { oneprofile_run_from: "" } }]]);
 });
 
-test("a replaced subscription is ended at once, prorated and invoiced now; one ended already is left as it is", async () => {
+test("a run's payment is made on the customer's card, by an idempotency key of the run, then confirmed off-session", async () => {
   const { asked, stripe } = fakeStripe();
-  await stripe.endSubscription("sub_pro");
-  assert.deepEqual(asked.at(-1), ["subscriptions.cancel", ["sub_pro", { prorate: true, invoice_now: true }]]);
-  await stripe.endSubscription("sub_ended");
-  assert.deepEqual(asked.at(-1), ["subscriptions.retrieve", "sub_ended"]);
-  await assert.rejects(stripe.endSubscription("sub_on"), Stripe.errors.StripeInvalidRequestError, "refused, though still on: not swallowed");
-});
-
-test("a run is one meter event of 1 for the customer, at its start, by its identifier and an idempotency key of it", async () => {
-  const { asked, stripe } = fakeStripe();
-  await stripe.recordRun({ customerId: "cus_1", identifier: "user-123.0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", at: "2026-10-14T12:00:00Z" });
+  assert.deepEqual(await stripe.prepareRunPayment({ userId: "user-123", customerId: "cus_1", runId: "run-1", amountCents: 1995 }), { paymentIntentId: "pi_new" });
   assert.deepEqual(asked.at(-1), [
-    "billing.meterEvents.create",
+    "paymentIntents.create",
     [
-      { event_name: "oneprofile_run", payload: { stripe_customer_id: "cus_1", value: "1" }, identifier: "user-123.0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", timestamp: 1_791_979_200 },
-      { idempotencyKey: "user-123.0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b" },
+      { amount: 1995, currency: "usd", customer: "cus_1", payment_method: "pm_default", allowed_payment_method_types: ["card"], description: "OneProfile Run: one run", metadata: { userId: "user-123", runId: "run-1" }, receipt_email: "sam@example.com" },
+      { idempotencyKey: "oneprofile-run-user-123-run-1" },
     ],
   ]);
+  // A default that isn't a card: the newest card. None at all: no card.
+  await stripe.prepareRunPayment({ userId: "user-123", customerId: "cus_link", runId: "run-2", amountCents: 1995 });
+  assert.equal((asked.at(-1)?.[1] as [{ payment_method: string }])[0].payment_method, "pm_newest_card");
+  assert.equal(await stripe.prepareRunPayment({ userId: "user-123", customerId: "cus_none", runId: "run-3", amountCents: 1995 }), "no_card");
+
+  assert.deepEqual(await stripe.confirmRunPayment("pi_new"), { status: "succeeded" });
+  assert.deepEqual(asked.at(-1), ["paymentIntents.confirm", ["pi_new", { off_session: true }, { idempotencyKey: "pi_new-confirm" }]]);
+  // Confirmed already: read, not confirmed again.
+  asked.length = 0;
+  assert.deepEqual(await stripe.confirmRunPayment("pi_paid"), { status: "succeeded" });
+  assert.deepEqual(asked.map(([call]) => call), ["paymentIntents.retrieve"]);
+  assert.deepEqual(await stripe.confirmRunPayment("pi_declines"), { status: "declined", code: "insufficient_funds", message: "Your card has insufficient funds." });
+  assert.deepEqual(await stripe.confirmRunPayment("pi_authenticates"), { status: "needs_authentication" });
+  await stripe.cancelRunPayment("pi_authenticates");
+  assert.deepEqual(asked.at(-1), ["paymentIntents.cancel", ["pi_authenticates", { cancellation_reason: "abandoned" }]]);
+  asked.length = 0;
+  await stripe.cancelRunPayment("pi_paid");
+  assert.deepEqual(asked.map(([call]) => call), ["paymentIntents.retrieve"], "a paid one isn't cancelled");
+});
+
+test("a payment's state, for the backend: a bank's reason told only where it helps the customer", () => {
+  const declined = (code: string, decline_code?: string) => paymentOf({ status: "requires_payment_method", last_payment_error: { code, ...(decline_code ? { decline_code } : {}), type: "card_error" } as Stripe.PaymentIntent.LastPaymentError });
+  assert.deepEqual(declined("card_declined", "stolen_card"), { status: "declined", code: "stolen_card", message: "Your card was declined." });
+  assert.deepEqual(declined("card_declined", "do_not_honor"), { status: "declined", code: "do_not_honor", message: "Your card was declined." });
+  assert.deepEqual(declined("expired_card"), { status: "declined", code: "expired_card", message: "Your card has expired." });
+  assert.deepEqual(declined("authentication_required"), { status: "needs_authentication" });
+  assert.deepEqual(paymentOf({ status: "requires_action", last_payment_error: null }), { status: "needs_authentication" });
+  assert.deepEqual(paymentOf({ status: "processing", last_payment_error: null }), { status: "pending" });
+  assert.deepEqual(paymentOf({ status: "canceled", last_payment_error: null }), { status: "canceled" });
+});
+
+test("a run's bank confirmation is a Checkout page for the run alone, one a run, its card saved for the runs after; a refund is one a payment", async () => {
+  const { asked, stripe } = fakeStripe();
+  const page = await stripe.createRunConfirmation({ userId: "user-123", customerId: "cus_1", runId: "run-1", amountCents: 1995, expiresAt: "2026-10-14T13:00:00Z", successUrl: "https://d/s", cancelUrl: "https://d/c" });
+  assert.deepEqual(page, { sessionId: "cs_new", url: "https://checkout.stripe.com/c/pay/cs_test_new", status: "open", paymentIntentId: null, paymentMethodId: null });
+  const [params, options] = asked.at(-1)?.[1] as [Record<string, unknown>, unknown];
+  assert.deepEqual(
+    { ...params, integration_identifier: undefined, custom_text: undefined },
+    {
+      mode: "payment",
+      customer: "cus_1",
+      client_reference_id: "user-123",
+      line_items: [{ price_data: { currency: "usd", product: "oneprofile-run", unit_amount: 1995 }, quantity: 1 }],
+      allowed_payment_method_types: ["card"],
+      wallet_options: { link: { display: "never" } },
+      payment_intent_data: { setup_future_usage: "off_session", description: "OneProfile Run: one run", metadata: { userId: "user-123", runId: "run-1", purpose: "run" } },
+      metadata: { userId: "user-123", runId: "run-1", purpose: "run" },
+      expires_at: 1_791_982_800,
+      success_url: "https://d/s",
+      cancel_url: "https://d/c",
+      managed_payments: { enabled: false },
+      integration_identifier: undefined,
+      custom_text: undefined,
+    },
+  );
+  assert.deepEqual(options, { idempotencyKey: "oneprofile-run-confirm-user-123-run-1" });
+  assert.deepEqual(await stripe.runConfirmation("cs_paid"), { sessionId: "cs_paid", url: "", status: "complete", paymentIntentId: "pi_page", paymentMethodId: "pm_confirmed" });
+  assert.deepEqual(asked.at(-1), ["checkout.sessions.retrieve", ["cs_paid", { expand: ["payment_intent"] }]]);
+  assert.equal((await stripe.runConfirmation("cs_expired"))?.status, "expired");
+  assert.equal(await stripe.runConfirmation("cs_gone"), null);
+
+  assert.deepEqual(await stripe.refundRunPayment({ paymentIntentId: "pi_paid", runId: "run-1", reason: "never_began" }), { refundId: "re_1" });
+  assert.deepEqual(asked.at(-1), ["refunds.create", [{ payment_intent: "pi_paid", reason: "requested_by_customer", metadata: { runId: "run-1", why: "never_began" } }, { idempotencyKey: "oneprofile-run-refund-pi_paid" }]]);
+  assert.deepEqual(await stripe.refundRunPayment({ paymentIntentId: "pi_refunded", runId: "run-2", reason: "start_failed" }), { refundId: "re_earlier" }, "refunded already: that refund");
 });

@@ -1,41 +1,42 @@
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { checkedAccount } from "../lib/accountCheck.ts";
 import { type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
-import { json, jsonBody, type Response, route, timestamp } from "../lib/http.ts";
+import { billingPages } from "../lib/billing.ts";
+import { json, jsonBody, type Response, route } from "../lib/http.ts";
 import { log as defaultLog, type Log } from "../lib/log.ts";
 import { type PaymentProvider, PLAN_PRICES_CENTS } from "../lib/payments.ts";
-import { METERED_PLAN } from "../lib/plans.ts";
-import { CODE, meteredCustomer, RETRY_HOURS, retryOf, RUN_ID, RUN_KINDS, RUN_RECORD_DAYS, type RunAsked, type RunItem, type RunKind, type Runs, runsFromEnvironment, runsIn, usageAfter } from "../lib/runs.ts";
+import { RUN_PLAN } from "../lib/plans.ts";
+import { startRun } from "../lib/runPayments.ts";
+import { CODE, monthEnd, RUN_ID, RUN_KINDS, type RunAsked, runCustomer, type RunKind, type Runs, runsFromEnvironment, runsIn } from "../lib/runs.ts";
 import { stripeFromEnvironment } from "../lib/stripe.ts";
 
-/** What POST /runs is given: the clock, the payment provider and the table's runs. Tests give their own. */
+/** What the run routes are given: the clock, the payment provider, the table's runs and the pages Stripe's come back to. Tests give their own. */
 export interface RunsOptions {
   now?: () => Date;
   provider?: PaymentProvider;
   runs?: Runs;
+  pages?: { success: string; cancel: string };
   log?: Log;
 }
-
-/** Why a run bills, or doesn't: a new run of a Run account's; part of a billed run (a pass's, or a site's again); or an account not billed by the run. */
-type Reason = "new_run" | "retry" | "not_metered";
 
 /**
  * POST /runs {runId, kind, profile, site} (docs/api-contract.md), behind the account checks, from
  * the device that holds the session: the app says a run is starting (runs.ts), and on a OneProfile
- * Run account the backend decides whether it bills. A new run is told to Stripe (its meter, Run's
- * price) and then counted; one a billed run of the last RETRY_HOURS covers (a pass of the same
- * profile, as the app's codes say; or for a site run alone, that site's own) is a retry and bills
- * nothing. The same run id said again (the app trying again after a timeout, or a crash) is the
- * same run, told to Stripe once. Any other account's run bills nothing and writes nothing: Pro, a
- * trial, a tester's or the owner's (`not_metered`).
+ * Run account the backend charges it before the app may start it: $19.95 for the run's one profile,
+ * on the account's saved card, off-session (runPayments.ts, startRun). A run that a charged run of
+ * the last RETRY_HOURS covers (a pass of the same profile, as the app's codes say; or for a site run
+ * alone, that site's own) is a retry, and charged nothing. The same run id said again (the app
+ * trying again after a timeout, or after its bank's confirmation) is the same run, charged once.
  *
- * The run is billed before the app starts it: should Stripe not answer, it isn't counted, and the
- * app tries again with the same id or doesn't start it.
+ * 200 says the run may start (`charged`, or a `retry`; `not_charged` for any other account, whose
+ * run writes nothing: Pro, a trial, a tester's or the owner's). A run that may not start is 402:
+ * its card refused (`payment_declined`, with why in words), no card saved
+ * (`payment_method_missing`), or its bank asking the customer to confirm the payment
+ * (`payment_needs_authentication`, with Stripe's page for it, after which the same run id starts
+ * it); or 409 `run_refunded` / `run_ended` for one settled already.
  */
 export function runsHandler(accounts: () => Accounts, options: RunsOptions = {}) {
   const now = options.now ?? (() => new Date());
-  const provider = () => options.provider ?? stripeFromEnvironment();
-  const runs = () => options.runs ?? runsFromEnvironment();
   const log = options.log ?? defaultLog;
   return route<APIGatewayProxyEventV2WithJWTAuthorizer>(
     checkedAccount(
@@ -51,29 +52,31 @@ export function runsHandler(accounts: () => Accounts, options: RunsOptions = {})
           return json(400, { error: "bad_request", message: 'The body is {"runId": "<a UUID>", "kind": "yolo" | "site", "profile": "<the profile\'s code>", "site": "<the site\'s code, for a site run alone>"}: codes of 22 base64url characters' });
         }
         const asked: RunAsked = { kind: kind as RunKind, profile, ...(kind === "site" ? { site: site as string } : {}) };
-        const customerId = meteredCustomer(record, status);
-        if (!customerId) return answer(runId, false, "not_metered", null);
-        const periodEnd = record.subscription?.currentPeriodEnd ?? "";
-        const table = runs();
-        const at = now();
-        const userId = caller.userId;
-
-        // Once for a new run, and again only where another request started or billed it at the same moment.
-        for (let round = 0; round < 4; round++) {
-          let run = await table.run(userId, runId);
-          if (!run) {
-            const covers = await table.covering(userId, timestamp(new Date(at.getTime() - RETRY_HOURS * 3_600_000)));
-            const of = retryOf(asked, covers, at);
-            run = { runId, kind: asked.kind, startedAt: timestamp(at), state: of ? "retry" : "pending", ...(of ? { retryOf: of } : {}), expiresAt: Math.floor(at.getTime() / 1000) + RUN_RECORD_DAYS * 86_400 };
-            if ((await table.start(userId, run)) === "conflict") continue;
-            log.info("run started", { kind: asked.kind, reason: of ? "retry" : "new_run" });
-          }
-          if (run.state === "retry") return answer(runId, false, "retry", runsIn(await table.usage(userId), periodEnd));
-          if (run.state === "billed") return answer(runId, true, "new_run", runsIn(await table.usage(userId), periodEnd));
-          const billed = await bill(table, provider(), log, { userId, customerId, run, asked, periodEnd, at: timestamp(now()) });
-          if (billed !== null) return answer(runId, true, "new_run", billed);
+        const customerId = runCustomer(record, status);
+        if (!customerId) return answer(runId, false, "not_charged", null);
+        const runs = options.runs ?? runsFromEnvironment();
+        const pages = options.pages ?? billingPages();
+        const started = await startRun(
+          { runs, provider: options.provider ?? stripeFromEnvironment(), now, log },
+          { userId: caller.userId, customerId, runId, asked, amountCents: PLAN_PRICES_CENTS[RUN_PLAN], pages: { success: pages.success, cancel: pages.cancel } },
+        );
+        const month = async () => runsIn(await runs.usage(caller.userId), monthEnd(now()));
+        switch (started.outcome) {
+          case "charged":
+            return answer(runId, true, "new_run", await month(), started.run.amountCents ?? PLAN_PRICES_CENTS[RUN_PLAN]);
+          case "retry":
+            return answer(runId, false, "retry", await month());
+          case "declined":
+            return json(402, { error: "payment_declined", code: started.code, declineMessage: started.message });
+          case "no_card":
+            return json(402, { error: "payment_method_missing" });
+          case "needs_authentication":
+            return json(402, { error: "payment_needs_authentication", url: started.url, expiresAt: started.expiresAt });
+          case "refunded":
+            return json(409, { error: "run_refunded", reason: started.reason });
+          case "ended":
+            return json(409, { error: "run_ended" });
         }
-        throw new Error("The run's record kept changing under the request");
       },
       { now },
     ),
@@ -81,30 +84,9 @@ export function runsHandler(accounts: () => Accounts, options: RunsOptions = {})
   );
 }
 
-/**
- * Tells Stripe of the pending run `run` (by its identifier, so twice is once) and records it billed:
- * what it ran (`asked`) covered for RETRY_HOURS and the period's count raised. Resolves to the period's runs,
- * or null where another request recorded it meanwhile (read it again).
- */
-async function bill(table: Runs, provider: PaymentProvider, log: Log, { userId, customerId, run, asked, periodEnd, at }: { userId: string; customerId: string; run: RunItem; asked: RunAsked; periodEnd: string; at: string }): Promise<number | null> {
-  await provider.recordRun({ customerId, identifier: `${userId}.${run.runId}`, at: run.startedAt });
-  const cover = { runId: run.runId, startedAt: run.startedAt, ...asked, expiresAt: Math.floor(Date.parse(run.startedAt) / 1000) + (RETRY_HOURS + 24) * 3600 };
-  for (let round = 0; round < 4; round++) {
-    const seen = await table.usage(userId);
-    const usage = usageAfter(seen, periodEnd, at);
-    if ((await table.bill(userId, { runId: run.runId, at, cover, seen, usage })) === "written") {
-      log.info("run billed", { kind: run.kind, runs: usage.runs });
-      return usage.runs;
-    }
-    // Billed by another request with the same id, or another run counted first: which, the record says.
-    if ((await table.run(userId, run.runId))?.state !== "pending") return null;
-  }
-  throw new Error("The account's runs kept changing under the request");
-}
-
-/** The answer: the run, whether it bills and why, and for a Run account, the period's billed runs and what each costs. */
-function answer(id: string, billed: boolean, reason: Reason, runs: number | null): Response {
-  return json(200, { run: { id, billed, reason }, usage: runs === null ? null : { runs, centsPerRun: PLAN_PRICES_CENTS[METERED_PLAN] } });
+/** The answer: the run, whether it was charged and why, and on a Run account, the month's runs and what each costs. */
+function answer(id: string, charged: boolean, reason: "new_run" | "retry" | "not_charged", runs: number | null, amountCents?: number): Response {
+  return json(200, { run: { id, charged, reason, ...(charged ? { amountCents } : {}) }, usage: runs === null ? null : { runs, centsPerRun: PLAN_PRICES_CENTS[RUN_PLAN] } });
 }
 
 export const handler = runsHandler(accountsFromEnvironment);

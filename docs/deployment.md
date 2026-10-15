@@ -240,18 +240,21 @@ only the billing functions and the webhook read, as they run; the webhook endpoi
 secret lives in the stack's `PaymentWebhookSecret`, which the webhook alone reads.
 
 The plans in Stripe: **OneProfile Pro**, product `oneprofile-pro`, $59.95 a month (price lookup key
-`oneprofile-pro-monthly`, paid ahead), and **OneProfile Run**, product `oneprofile-run`, $9.99 a run
-(`oneprofile-run-per-run`: metered on the Billing Meter `oneprofile_run`, which sums each run's
-event of 1 by the customer's id, and invoiced at the month's end). `POST /runs` sends the meter
-its events. Starter's product (`oneprofile-starter`) and its price are archived by the setup, never
-deleted, as their subscriptions and invoices refer to them.
+`oneprofile-pro-monthly`, paid ahead), and **OneProfile Run**, product `oneprofile-run`, with no
+price: choosing Run saves a card (Checkout in setup mode), and `POST /runs` charges each run $19.95
+on it as it starts, one PaymentIntent a run, refunding a run that never started (`POST
+/runs/{runId}/refund`, and the hourly sweep, `runsSweep`). Starter's product (`oneprofile-starter`)
+and its price, and Run's old metered price (`oneprofile-run-per-run`) and its Billing Meter
+(`oneprofile_run`), are archived by the setup, never deleted, as their subscriptions and invoices
+refer to them.
 
 **Setting an environment up** (dev is set up), with the operator's own credentials, from `backend/`:
 
 1. Put the account's secret key in Secrets Manager, without it passing through the shell's history.
-   A restricted key (`rk_`) with write access to Customers, Checkout Sessions, Customer portal,
-   Prices, Products, Subscriptions, Webhook Endpoints, Billing Meters and Meter Events does as well
-   as the secret key (`sk_`):
+   A restricted key (`rk_`) with write access to Customers, Payment Methods, PaymentIntents,
+   SetupIntents, Refunds, Checkout Sessions, Customer portal, Prices, Products, Subscriptions,
+   Webhook Endpoints and Billing Meters (to turn the old one off) does as well as the secret key
+   (`sk_`):
 
    ```sh
    umask 077; read -rs KEY; printf %s "$KEY" > ~/stripe-key.txt; unset KEY
@@ -261,15 +264,16 @@ deleted, as their subscriptions and invoices refer to them.
    ```
 
 2. Deploy the environment (section 5), so its routes and outputs exist.
-3. Run the setup, a dry run first. It makes Run's meter, the products and prices (by lookup key),
-   archives Starter's, makes the customer portal's settings (`manage`: the card, the invoices,
-   cancelling at the period's end; no move between the plans, which the portal can't make to or
-   from a price billed by use, so the app's Switch opens a checkout) and turns off the two of the
-   plans before, and makes the webhook endpoint for the environment's API, whose signing secret it
-   puts in the stack's `PaymentWebhookSecret`. Run again, it changes only what differs; it is how a
-   price change is made too (a new price takes the lookup key, the old is archived; email customers
-   30 days before, as the terms say). A meter's settings can't change: one counting otherwise
-   stops the setup, to be turned off in the Dashboard first.
+3. Run the setup, a dry run first. It makes the products and Pro's price (by lookup key), archives
+   Starter's and Run's old metered price, turns Run's old meter off, and in dev and staging
+   cancels any subscription still on that price (nothing invoiced; in prod one stops the setup, to
+   be moved by hand), makes the customer portal's settings (`manage`: the card, the invoices,
+   cancelling Pro at the period's end; no move between the plans, so the app's Switch opens a
+   checkout) and turns off the two of the plans before, and makes the webhook endpoint for the
+   environment's API, whose signing secret it puts in the stack's `PaymentWebhookSecret`. Run
+   again, it changes only what differs; it is how Pro's price change is made too (a new price
+   takes the lookup key, the old is archived; email customers 30 days before, as the terms say).
+   Run's price is `PLAN_PRICES_CENTS` in `backend/src/lib/payments.ts`, a deploy.
 
    ```sh
    export AWS_PROFILE=prequal-main
@@ -306,16 +310,22 @@ makes a new endpoint, puts its secret in the stack's, then deletes the old endpo
 changes the stack's secret: its properties stay as they are, so CloudFormation never generates a
 new value over Stripe's (a test holds them).
 
-**Checking it** end to end in a test mode, with a test card (4242 4242 4242 4242, any future date
-and CVC) and Stripe's test clocks for renewals: subscribe from the app's account card, and
-`GET /me` turns `ACTIVE` once the webhook told the backend; the webhook's log
+**Checking it** end to end in a test mode, with test cards (4242 4242 4242 4242 pays; 4000 0000
+0000 0002 is declined; 4000 0025 0000 3155 asks for 3-D Secure when saved, and then pays
+off-session; 4000 0027 6000 3184 asks for it on every payment; any future date and CVC) and
+Stripe's test clocks for renewals: subscribe from the app's account card, and `GET /me` turns
+`ACTIVE` once the webhook told the backend; the webhook's log
 (`/aws/lambda/prequal-checker-<env>-stripeWebhook`) has a line an event, and refuses a request
 without Stripe's signature with `400 signature_invalid`. Stripe's Dashboard (**Developers >
 Webhooks**) shows each delivery and its answer, and can send one again. On Run, start a YOLO run:
-the Account card's line says "1 run this month · $9.99 so far" (and YOLO in another section that
-day leaves it there: one pass), `POST /runs`' log
-(`/aws/lambda/prequal-checker-<env>-runsStart`) says `run billed`, and **Billing > Meters >
-OneProfile runs** shows the event; the customer's upcoming invoice lists the month's runs at $9.99.
+`POST /runs`' log (`/aws/lambda/prequal-checker-<env>-runsStart`) says `run charged`, Stripe's
+**Payments** shows a $19.95 payment, the run's first site starts (`runsBegin`'s log: `run
+begun`), and the Account card says "1 run this month · $19.95 charged" (YOLO in another section
+that day charges nothing: one pass). With a declined card the run doesn't start, and the card
+says why with **Update card**; with a card that asks for 3-D Secure on every payment, **Confirm
+payment** opens Stripe's page for the run, and the run started again goes on that payment. A
+charged run whose first site never started is refunded by `runsSweep` a day after it started
+(**Payments** shows the refund).
 
 ## 10. Email: forgotten passwords only
 
@@ -779,8 +789,8 @@ email OneProfile sends is a forgotten password's code, from Cognito's own sender
 
    Commit `config/backend.json` (a pull request of its own), so apps built for staging reach it.
 5. **Its Stripe sandbox**: a sandbox of its own (Dashboard, **Sandboxes > Create**), its test
-   secret key in `prequal-checker/staging/stripe-secret-key`, then Run's meter, both plans'
-   products and prices (Pro monthly, Run per run), the portal and the webhook (section 9):
+   secret key in `prequal-checker/staging/stripe-secret-key`, then both plans' products, Pro's
+   monthly price, the portal and the webhook (section 9):
 
    ```sh
    umask 077; read -rs KEY; printf %s "$KEY" > ~/stripe-key.txt; unset KEY
@@ -1330,6 +1340,50 @@ through the app's own services (`Backend`: the sign-in, the device and session,
 - Set back to 28 taken, four new sites at once: two taken, two refused, the count 30.
 - Asked faster than dev's 5 requests a second, the API answered `429`: the app now says a run or a
   sign-up again after a wait on a 429, as on a 5xx.
+
+**dev, OneProfile Run charged as each run starts**, on 2026-10-15 (UTC), from the branch rebased
+onto master, with the diff read first under the dev lock: the `runsBegin`, `runsRefund` and
+`runsSweep` functions, their two routes, the hourly rule and the sweep's alarm added, every other
+function's code updated in place, nothing replaced or removed. Then `npm run stripe -- --env dev
+setup`: Run's product updated, its metered price `oneprofile-run-per-run` archived, the meter
+`oneprofile_run` deactivated (no subscription was left on it). The same for staging's sandbox
+(`--env staging`, its stack not deployed): its metered price archived and its meter off, none on
+it either. End to end in dev's test mode, with four test accounts (`admin-create-user`) deleted
+after with every item they made (their `USER#`, `RUNS#` and `OPENRUNS` items), their Stripe
+customers and the test clock, through the app's own services (`Backend`: the sign-in, the device
+and session, `UpgradeService`, `RunService`; Stripe's Checkout and portal driven in a browser), no
+site loaded:
+
+- **Run** opened Checkout in setup mode ("Nothing is charged now. OneProfile Run charges this card
+  $19.95 per profile each time you start a run, before the run starts."; cards and Apple Pay, no
+  Link); saved with 4242 4242 4242 4242, the webhook made it the customer's default and `GET /me`
+  said `ACTIVE`, Run, 0 runs, within seconds. Stripe first refused setup mode while Managed
+  Payments was on by default: every Checkout now turns it off.
+- A YOLO start was charged $19.95 (one PaymentIntent, its receipt to the account's email); the same
+  run id said again, and twice at once, answered the same with no other payment; its begin counted
+  it (1 run). Another YOLO start of that profile within the day was a `retry`, charged nothing; a
+  site alone of another profile was a new charge. Stripe held two payments.
+- A charged run the app said failed to start was refunded at once (`start_failed`, the app's words
+  kept); a charged run never begun, its `OPENRUNS` item moved a day back (the clock simulated),
+  was refunded by the sweep (`aws lambda invoke`: `{"settled":{"refunded":1}}`, `never_began`),
+  then refused its begin and its start (`run_refunded`).
+- 4000 0000 0000 0002 was refused at saving ("Your card was declined"), the account left as it was.
+  With 4242 saved and then a card whose charges fail (4000 0000 0000 0341) the default, as a locked
+  card would be, a run was refused (`402 payment_declined`, "Your card was declined"), nothing
+  charged, the payment problem Update card; in the portal (from **Update card**) 4242 made the
+  default, the next run was charged.
+- 4000 0025 0000 3155 asked for 3-D Secure at saving (completed on Stripe's test page) and then
+  paid a run off-session. With 4000 0027 6000 3184 (3-D Secure on every payment) the default, a run
+  was `402 payment_needs_authentication`, the off-session payment cancelled; Stripe's page for the
+  run, paid through 3-D Secure, then the same run id started again was charged on that payment, its
+  card made the default.
+- **Pro to Run**, on a test clock: Pro paid ($59.95), then Run's checkout saved the card and the
+  webhook set Pro to end at its period's end (`oneprofile_run_from`); `GET /me` said `CANCELLED`,
+  `followedBy` run, runs not charged. The clock past the period's end: Pro `canceled` at it, Run's
+  item written, one invoice in all and a balance of 0 (nothing prorated or refunded), and the next
+  run charged on the saved card. **Run to Pro**: Pro's checkout, paid, took Run's place; runs not
+  charged.
+- No function logged an error but the first setup checkout's, before the fix.
 
 Prod is not deployed yet: section 17 releases it. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

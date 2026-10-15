@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SubscriptionItem } from "../src/lib/accounts.ts";
 import { accountStatus } from "../src/lib/accountState.ts";
-import { PLAN_PRICES_CENTS, planOfLookupKey, PRICE_LOOKUP_KEYS, type ProviderSubscription, stillOn, subscriptionItemFor } from "../src/lib/payments.ts";
+import { PLAN_PRICES_CENTS, planOfLookupKey, PRICE_LOOKUP_KEYS, type ProviderSubscription, runItem, stillOn, subscriptionItemFor } from "../src/lib/payments.ts";
 
 const NOW = new Date("2026-10-14T12:00:00Z");
 const EVENT = "2026-10-14T11:59:58Z";
@@ -16,18 +16,18 @@ const sub = (more: Partial<ProviderSubscription> = {}): ProviderSubscription => 
   endedAt: null,
   userId: "user-123",
   itemId: "si_1",
-  replaces: null,
+  runFrom: null,
   ...more,
 });
 /** What the account may do with `item` as its subscription, at `at`. */
 const access = (item: SubscriptionItem | null, at = NOW) => accountStatus({ account: { termsVersion: "2026-10" }, trial: null, subscription: item }, at).access;
 
-test("each plan's price has a lookup key of its own, and a lookup key names its plan: Pro $59.95 a month, Run $9.99 a run", () => {
-  assert.deepEqual(PRICE_LOOKUP_KEYS, { pro: "oneprofile-pro-monthly", run: "oneprofile-run-per-run" });
-  assert.deepEqual(PLAN_PRICES_CENTS, { pro: 5995, run: 999 });
+test("Pro's price has a lookup key, which names its plan; Run has none, each run charged its amount: Pro $59.95 a month, Run $19.95 a run", () => {
+  assert.deepEqual(PRICE_LOOKUP_KEYS, { pro: "oneprofile-pro-monthly" });
+  assert.deepEqual(PLAN_PRICES_CENTS, { pro: 5995, run: 1995 });
   assert.equal(planOfLookupKey("oneprofile-pro-monthly"), "pro");
-  assert.equal(planOfLookupKey("oneprofile-run-per-run"), "run");
-  assert.equal(planOfLookupKey("oneprofile-starter-monthly"), null, "Starter's is no plan's now");
+  assert.equal(planOfLookupKey("oneprofile-run-per-run"), null, "Run's metered price is no plan's now");
+  assert.equal(planOfLookupKey("oneprofile-starter-monthly"), null, "nor Starter's");
   assert.equal(planOfLookupKey("something-else"), null);
   assert.equal(planOfLookupKey(null), null);
 });
@@ -47,6 +47,22 @@ test("one set to cancel at its period's end is CANCELLED, with access until then
   // Cancelled at a time of its own (cancel_at), before the period's end: access until then.
   assert.equal(subscriptionItemFor(sub({ cancelsAt: "2026-10-20T00:00:00Z" }), null, EVENT, NOW)?.currentPeriodEnd, "2026-10-20T00:00:00Z");
   assert.equal(subscriptionItemFor(sub(), cancelled, "2026-10-14T13:00:00Z", NOW)?.status, "ACTIVE");
+});
+
+test("a Pro moved to Run is CANCELLED until its period's end and followed by Run, which is the account's from then, though Stripe hasn't said so yet", () => {
+  const moving = subscriptionItemFor(sub({ cancelsAt: "2026-11-14T12:00:00Z", runFrom: "2026-11-14T12:00:00Z" }), null, EVENT, NOW);
+  assert.deepEqual([moving?.status, moving?.currentPeriodEnd, moving?.followedBy], ["CANCELLED", "2026-11-14T12:00:00Z", "run"]);
+  const status = (at: Date) => accountStatus({ account: { termsVersion: "2026-10" }, trial: null, subscription: moving }, at);
+  assert.deepEqual([status(NOW).plan, status(NOW).access.reason, status(NOW).subscription?.followedBy], ["pro", "cancelled_until_period_end", "run"]);
+  const after = status(new Date("2026-11-14T12:00:00Z"));
+  assert.deepEqual([after.state, after.plan, after.access, after.subscription], ["ACTIVE", "run", { allowed: true, reason: "subscription_active" }, { status: "ACTIVE", plan: "run", currentPeriodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }]);
+  // Ended then: Run's item. Ended before (cancelled at once by hand), or a move dropped: no Run after.
+  assert.deepEqual(subscriptionItemFor(sub({ status: "canceled", endedAt: "2026-11-14T12:00:00Z", runFrom: "2026-11-14T12:00:00Z" }), moving, "2026-11-14T12:00:01Z", NOW), runItem("2026-11-14T12:00:01Z"));
+  assert.deepEqual(runItem("t"), { provider: "stripe", plan: "run", status: "ACTIVE", cancelAtPeriodEnd: false, lastEventAt: "t" });
+  assert.equal(subscriptionItemFor(sub({ status: "canceled", endedAt: "2026-10-20T00:00:00Z", runFrom: "2026-11-14T12:00:00Z" }), moving, EVENT, NOW)?.plan, "pro");
+  assert.equal(subscriptionItemFor(sub({ cancelsAt: "2026-12-14T12:00:00Z", runFrom: "2026-11-14T12:00:00Z" }), null, EVENT, NOW)?.followedBy, undefined, "cancelling at another time than the move's: no Run after");
+  // Run's item stands against an old Pro's late events.
+  assert.equal(subscriptionItemFor(sub({ id: "sub_old", status: "canceled", endedAt: "2026-09-01T00:00:00Z" }), runItem(EVENT), EVENT, NOW), null);
 });
 
 test("a failed renewal is PAST_DUE from the first failed payment, which later events keep, so the 3 days' grace counts from it", () => {

@@ -105,6 +105,7 @@ export class Backend {
       this.device.reset();
       this.testers.reset();
       this.session.reset();
+      this.runs.reset();
     });
     // The session is taken once this computer is one of the account's: as the app starts, and after a sign-in.
     this.device.onChange((view) => {
@@ -128,6 +129,7 @@ export class Backend {
       signedIn: () => this.auth.signedIn(),
       openUrl: options.openUrl ?? (async () => Promise.reject(new Error("This process has no browser to open"))),
       subscription: this.subscription,
+      runConfirmation: () => this.runs.confirmationUrl(),
     });
   }
 

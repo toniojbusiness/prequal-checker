@@ -9,15 +9,16 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AuthView, type BackendStatus, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AuthView, type BackendStatus, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
-import { registerAccountIpc, registerSessionIpc } from "./account";
+import { registerAccountIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
 import { LOCKED, UNREACHABLE } from "./api/accessGate";
 import { TRIAL_USED_UP } from "./api/runService";
 import { TRIAL_SIGNUPS_ONLY } from "../shared/plan";
 import { REMOVED_NOTICE } from "./api/authService";
 import { Backend } from "./api/backend";
+import { type StartedRun, UNCHARGED } from "./api/runService";
 import { builtBackend } from "./api/config";
 import { BUILD, HEALTH_EMAIL } from "./buildMode";
 import { followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
@@ -656,17 +657,34 @@ async function claimedForRun(): Promise<Profile> {
 }
 
 /**
- * Says the run starting for the profile in use to the backend (api/runService.ts), which bills it
- * on OneProfile Run: a YOLO start (no `siteId`: a section's, its Continue, a pass over Needs you),
- * or the site `siteId` run alone. Throws why it can't start where it waits on the answer (a Run
- * account's). Each start is said with a new id; the backend finds it part of a billed run where it
- * is one (a pass of the last 24 hours). Not in test runs, which submit nothing; signed out, or with
- * no backend, nothing is said.
+ * Says the run starting for the profile in use to the backend (api/runService.ts), which charges it
+ * on OneProfile Run before it may start: a YOLO start (no `siteId`: a section's, its Continue, a
+ * pass over Needs you), or the site `siteId` run alone. Throws why it can't start where it waits
+ * on the answer (a Run account's: its card refused, say). Each start is said with a new id (but a
+ * run whose payment the customer was asked to confirm, started again); the backend finds it part
+ * of a charged run where it is one (a pass of the last 24 hours). The run then says its first
+ * site's start (StartedRun.begin, beforeFirstSite), and a failure to start before it
+ * (StartedRun.failed, which refunds a charged run). Not in test runs, which submit nothing; signed
+ * out, or with no backend, nothing is said.
  */
-async function meteredForRun(siteId?: string): Promise<void> {
-  if (trial || !backendApi?.api || !backendApi.auth.signedIn()) return;
+async function chargedForRun(siteId?: string): Promise<StartedRun> {
+  if (trial || !backendApi?.api || !backendApi.auth.signedIn()) return UNCHARGED;
   const run = { runId: randomUUID(), profileId: profileId() };
-  await backendApi.runs.start(siteId === undefined ? { ...run, kind: "yolo" } : { ...run, kind: "site", siteId });
+  return backendApi.runs.start(siteId === undefined ? { ...run, kind: "yolo" } : { ...run, kind: "site", siteId });
+}
+
+/**
+ * What a run waits on as its first site starts: the backend told (`charge.begin`), once however
+ * many sites start at once; should it refuse (the run refunded meanwhile) or not answer, the run
+ * stops after that site's failure, saying why, and nothing more starts.
+ */
+function beforeFirstSite(charge: StartedRun, stop: () => void): () => Promise<void> {
+  let begun: Promise<void> | undefined;
+  return () =>
+    (begun ??= charge.begin().catch((err: unknown) => {
+      stop();
+      throw err;
+    }));
 }
 
 /** Whether the account signed in is on the free trial, as the backend last said. */
@@ -725,7 +743,7 @@ function yoloGoing(): boolean {
   return !!yolo && !yolo.endedAt;
 }
 
-/** Whether a run is starting: its checks, and the backend's word on it (meteredForRun), awaited before it shows as running. */
+/** Whether a run is starting: its checks, and the backend's word on it (chargedForRun), awaited before it shows as running. */
 let starting = false;
 
 /** Starts a run (`start`: startRun, startYolo, ...), the one starting: another asked meanwhile (a second click) is refused. */
@@ -833,9 +851,11 @@ async function startRun(siteId: string): Promise<void> {
   trialAllows(adapter.kind);
   await sessionForRun();
   const profile = await claimedForRun();
-  await meteredForRun(adapter.id);
+  const charge = await chargedForRun(adapter.id);
   // Run as asked, but said: its code may not come.
   const quota = quotaFor(adapter, profile.email);
+  // Its one site starts now: the backend told first, which a refunded run can't pass.
+  await charge.begin();
   void runSite(adapter, profile, "single", quota.open ? undefined : `${quota.reason.replace(/, so its sites wait until [^.]*\.$/, ".")} Its code may not come.`);
 }
 
@@ -1485,7 +1505,7 @@ async function startYolo(section: SiteSection, count: number, includeDone: boole
   const queue = await yoloQueue(section, includeDone);
   if (queue.length !== count) throw new Error("The list of sites changed. Click YOLO again.");
   if (!queue.length) throw new Error("There are no sites to run");
-  await meteredForRun();
+  const charge = await chargedForRun();
   const run: YoloRun = {
     kind: section,
     test: trial,
@@ -1497,7 +1517,7 @@ async function startYolo(section: SiteSection, count: number, includeDone: boole
   };
   yolo = run;
   publishYolo(run);
-  yoloDone = runYolo(run);
+  yoloDone = runYolo(run, charge);
 }
 
 /**
@@ -1515,7 +1535,7 @@ async function resumeYolo(section: SiteSection, count: number, parallel = 1): Pr
   await sessionForRun();
   await claimedForRun();
   // Within a day of its pass, part of it; after, a pass of its own.
-  await meteredForRun();
+  const charge = await chargedForRun();
   for (const entry of left) {
     Object.assign(entry, { state: "queued", reason: "" });
     delete entry.startedAt;
@@ -1532,7 +1552,7 @@ async function resumeYolo(section: SiteSection, count: number, parallel = 1): Pr
   run.resumedAt = new Date().toISOString();
   yolo = run;
   publishYolo(run);
-  yoloDone = runYolo(run);
+  yoloDone = runYolo(run, charge);
 }
 
 /**
@@ -1564,7 +1584,7 @@ async function startPass(section: SiteSection, need: Need | null, count: number)
   const queue = passQueue(section, need, ledger.records(profile.email));
   if (queue.length !== count) throw new Error("The Needs you list changed. Click Go through again.");
   if (!queue.length) throw new Error("No sites need you");
-  await meteredForRun();
+  const charge = await chargedForRun();
   const run: YoloRun = {
     kind: section,
     test: trial,
@@ -1575,7 +1595,7 @@ async function startPass(section: SiteSection, need: Need | null, count: number)
   };
   yolo = run;
   publishYolo(run);
-  yoloDone = runYolo(run);
+  yoloDone = runYolo(run, charge);
 }
 
 /** The address a run fills in: the saved profile's, or --test-email's in a test run that has one. */
@@ -1587,18 +1607,29 @@ async function runEmail(): Promise<string> {
  * Runs the run's queued sites in order (runQueue), as many at once as it takes (YoloRun.parallel):
  * the first in the site panel, the others each in a hidden window beside it, in the profile's
  * browser storage. A pass over Needs you takes one at a time, in the panel, as it waits for the user.
+ * Its first site waits on the backend (beforeFirstSite); a run that fails before its first site
+ * says so (`charge.failed`), which refunds a charged one.
  */
-async function runYolo(run: YoloRun): Promise<void> {
-  const parallel = run.attended ? 1 : Math.min(Math.max(1, run.parallel ?? 1), MAX_PARALLEL);
-  const [width, height] = site.getBounds().width > 0 ? [site.getBounds().width, site.getBounds().height] : [1280, 900];
-  const hidden = Array.from({ length: parallel - 1 }, () => hiddenLane({ partition: profilePartition(), parent: sidebar, width, height, allowed: isAllowedUrl, opened: (contents, adapter) => requests.open(contents, adapter) }));
+async function runYolo(run: YoloRun, charge: StartedRun = UNCHARGED): Promise<void> {
+  const first = beforeFirstSite(charge, () => {
+    run.stopping = true;
+  });
+  let started = false;
+  let hidden: Array<Lane & { close(): void }> = [];
   try {
+    const parallel = run.attended ? 1 : Math.min(Math.max(1, run.parallel ?? 1), MAX_PARALLEL);
+    const [width, height] = site.getBounds().width > 0 ? [site.getBounds().width, site.getBounds().height] : [1280, 900];
+    hidden = Array.from({ length: parallel - 1 }, () => hiddenLane({ partition: profilePartition(), parent: sidebar, width, height, allowed: isAllowedUrl, opened: (contents, adapter) => requests.open(contents, adapter) }));
     await runQueue<Lane>(run, {
       adapter: findAdapter,
       platformOf: sitePlatform,
       quota: async (adapter, pending) => quotas.state(sitePlatform(adapter), await runEmail(), Date.now(), pending),
       // Read for each site, as the profile can change while the queue runs.
-      runSite: async (adapter, lane) => runSite(adapter, await profileForRun(), run.attended ? "pass" : "park", undefined, lane),
+      runSite: async (adapter, lane) => {
+        started = true;
+        await first();
+        return runSite(adapter, await profileForRun(), run.attended ? "pass" : "park", undefined, lane);
+      },
       lanes: [panelLane(), ...hidden],
       // A command-line run loads its sites no faster than one every --gap seconds.
       gapMs: cliYoloIds ? cliGapMs : 0,
@@ -1610,6 +1641,10 @@ async function runYolo(run: YoloRun): Promise<void> {
         endYoloWait = end;
       },
     });
+  } catch (err) {
+    // Failed before any site started: a charged run is refunded.
+    if (!started) void charge.failed(err);
+    throw err;
   } finally {
     for (const lane of hidden) lane.close();
     afterTrialRun();
@@ -1874,6 +1909,7 @@ function registerIpc(): void {
     },
   );
   registerSessionIpc(fromSidebar, () => backend().session);
+  registerRunPaymentIpc(fromSidebar, () => backend().runs, (view) => toSidebar("runs:payment", view));
   // The gate, which the sign-in screen and the steps after it show: never an account's data.
   ipcMain.handle("gate:get", (event): GateView => {
     fromSidebar(event);
@@ -2531,11 +2567,12 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   show({ email: "sam@example.com", terms: "accepted" });
   await both("account-signed-in");
   // The account's status in each state, as GET /me would say it: the trial counted down, a paid
-  // plan (Pro, and Run with its runs this month), a payment that failed (in its grace, then paused),
-  // cancelled, each way of having ended, and turned off, each with its buttons to Stripe's pages
-  // (either plan, a switch to the other, Fix payment, Resubscribe, Manage).
+  // plan (Pro, and Run with its runs this month, and a run it couldn't charge), Pro switching to
+  // Run, a payment that failed (in its grace, then paused), cancelled, each way of having ended,
+  // and turned off, each with its buttons to Stripe's pages (either plan, a switch to the other,
+  // Fix payment, Resubscribe, Manage, Update card, Confirm payment).
   const hour = 3_600_000;
-  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view } satisfies PlanView);
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
   const paid = { trialSignupsLeft: null, trialSignups: null } as const;
   plan({});
   await both("account-status-trial");
@@ -2545,11 +2582,18 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-status-trial-used-up");
   plan({ ...paid, state: "ACTIVE", plan: "pro", reason: "subscription_active", periodEnd: new Date(Date.now() + 20 * 24 * hour).toISOString() });
   await both("account-status-active");
-  const run = { ...paid, state: "ACTIVE", plan: "run", reason: "subscription_active", periodEnd: new Date(Date.now() + 20 * 24 * hour).toISOString(), usage: { runs: 2, centsPerRun: 999 } } as const;
+  const run = { ...paid, state: "ACTIVE", plan: "run", reason: "subscription_active", usage: { runs: 2, centsPerRun: 1995 } } as const;
   plan(run);
   await both("account-status-active-run");
-  plan({ ...run, state: "CANCELLED", reason: "cancelled_until_period_end", cancelAtPeriodEnd: true });
-  await both("account-status-cancelled-run");
+  // A run Run couldn't charge: the card refused, or its bank asking to confirm the payment.
+  const payment = (view: RunPaymentView | null) => ui.send("runs:payment", view);
+  payment({ kind: "declined", title: "Card declined", text: "Your card has insufficient funds, so nothing was charged. Update your card, then start the run again.", action: "update-card" });
+  await both("account-run-declined");
+  payment({ kind: "authentication", title: "Confirm this run's payment", text: "Your card's bank asks you to confirm this payment. Confirm it on Stripe's page, then start the run again: it starts on the payment you confirmed.", action: "confirm-payment" });
+  await both("account-run-confirm-payment");
+  payment(null);
+  plan({ ...paid, state: "CANCELLED", plan: "pro", reason: "cancelled_until_period_end", periodEnd: new Date(Date.now() + 12 * 24 * hour).toISOString(), cancelAtPeriodEnd: true, followedBy: "run" });
+  await both("account-status-switching-to-run");
   plan({ ...paid, state: "PAST_DUE", reason: "past_due_grace", periodEnd: new Date(Date.now() - hour).toISOString(), graceEndsAt: new Date(Date.now() + 52 * hour).toISOString() });
   await both("account-status-past-due");
   plan({ ...paid, state: "PAST_DUE", allowed: false, reason: "payment_past_due", graceEndsAt: new Date(Date.now() - hour).toISOString() });
@@ -2644,7 +2688,7 @@ async function snapshotGateScreens(both: (name: string) => Promise<void>, show: 
   gate({ state: "terms" });
   await both("gate-terms");
   show({ email: "sam@example.com", terms: "accepted" });
-  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view } satisfies PlanView);
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
   gate({ state: "welcome" });
   plan({});
   await both("gate-welcome-trial");
@@ -3368,11 +3412,21 @@ async function runSpool(dir: string): Promise<void> {
       return spoolJob.run({ say, evidence, screenshot: files.screenshot }, () => withProfile(entry.job.profile, async () => {
         const adapter = spoolAdapter(entry.job);
         const profile = await profileForRun();
-        // A job is a site run alone: on OneProfile Run, billed unless a pass of the last day, or its own run, covers it.
-        await meteredForRun(adapter.id);
+        // A job is a site run alone: on OneProfile Run, charged unless a pass of the last day, or its own run, covers it.
+        const charge = await chargedForRun(adapter.id);
         // The lane tells the request filter which site it is open on, as a --yolo queue's lanes
         // do: a --first-party-only test runner's loads then keep to that site's own domains.
-        const lane = hiddenLane({ partition: profilePartition(), parent: sidebar, width, height, allowed: isAllowedUrl, opened: (contents, site) => requests.open(contents, site) });
+        let lane: Lane & { close(): void };
+        try {
+          lane = hiddenLane({ partition: profilePartition(), parent: sidebar, width, height, allowed: isAllowedUrl, opened: (contents, site) => requests.open(contents, site) });
+        } catch (err) {
+          void charge.failed(err);
+          throw err;
+        }
+        await charge.begin().catch((err: unknown) => {
+          lane.close();
+          throw err;
+        });
         // Ended by the watchdog: a run that doesn't stop within 15 s loses its window, so a page
         // stuck in a load or a script can't keep it.
         files.stop.addEventListener("abort", () => setTimeout(() => lane.close(), 15_000), { once: true });
