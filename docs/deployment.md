@@ -1234,6 +1234,32 @@ version went to 1.1.0 (#43), and the Release the app workflow published it:
   quit, its lease went too. (The save and open dialogs were answered from the main process's
   inspector, as nothing else can click them.)
 
+**staging, payments with Stripe (launch checklist, step 5)**, on 2026-10-15 (UTC). The captain made
+staging's sandbox ("OneProfile staging") and put its test key in
+`prequal-checker/staging/stripe-secret-key`. From a laptop with the `prequal-main` profile,
+`npm run stripe -- --env staging setup --dry-run` said test mode and staging's API, with all of it
+to make; then `npm run stripe -- --env staging setup` made the meter `oneprofile_run`, the products
+`oneprofile-pro` and `oneprofile-run`, the prices `oneprofile-pro-monthly` ($59.95 a month) and
+`oneprofile-run-per-run` ($9.99 a run, metered), the `manage` portal settings (the sandbox's
+default, with no plan moves) and the webhook endpoint for staging's `/webhooks/stripe`, whose
+signing secret it put in the stack's `PaymentWebhookSecret`. Run again, it changed nothing but the
+portal settings, which it always sends. The billing pages were already published (step 6).
+
+End to end, with two test accounts (`admin-create-user`) deleted after with every item they made
+(their `USER#` and `RUNS#` partitions, trial claims, webhook events) and their Stripe customers,
+through the app's own services (`Backend`: the sign-in, the device and session,
+`SubscriptionService`, `UpgradeService`, `RunService`; Stripe's Checkout driven in a browser):
+
+- **OneProfile Pro** and **OneProfile Run** each opened Checkout and, paid with 4242 4242 4242 4242,
+  turned `GET /me` `ACTIVE` through the webhook within seconds, Run's with `usage` 0 runs at 999
+  cents.
+- On Run, a YOLO start billed (`new_run`, 1 run; `POST /runs`' log said `run billed` once); the same
+  run id again answered the same, and another YOLO start of that profile the same day was `retry`.
+  **Billing > Meters** summed 1 for the customer, and the upcoming invoice said "1 run × OneProfile
+  Run", $9.99.
+- A forged signature, a real one 10 minutes old (a replay) and none were each answered `400
+  signature_invalid`.
+
 Prod is not deployed yet: section 17 releases it. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing
 of the backend is left there.)
