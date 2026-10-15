@@ -52,21 +52,25 @@ function profileFolders(userData: string): string[] {
   return [...entries(profiles).map((id) => path.join(profiles, id)), path.join(userData, PROFILES_BACKUP)].filter((dir) => existsSync(dir));
 }
 
-/** The results in `userData` an older version kept in plaintext: each with its sealed file and kind. */
+/**
+ * The results in `userData` an older version kept in plaintext: each with its sealed file and kind.
+ * A profile's email (the ledger's and the code record's keys) is read only for a record found.
+ */
 function plaintextResults(userData: string, vault: Vault): Found[] {
   const found: Found[] = [];
-  const add = (file: string, kind: Kind<unknown>) => {
-    if (existsSync(plainOf(file))) found.push({ file, kind });
-  };
   const folders = profileFolders(userData);
-  const emails = folders.map((dir) => emailIn(dir, vault)).filter((e): e is string => !!e);
-  add(healthFile(userData), HEALTH as Kind<unknown>);
-  add(quotaFile(userData), quotaKind(emails) as Kind<unknown>);
+  const plain = (file: string) => existsSync(plainOf(file));
+  if (plain(healthFile(userData))) found.push({ file: healthFile(userData), kind: HEALTH as Kind<unknown> });
+  if (plain(quotaFile(userData))) {
+    const emails = folders.map((dir) => emailIn(dir, vault)).filter((e): e is string => !!e);
+    found.push({ file: quotaFile(userData), kind: quotaKind(emails) as Kind<unknown> });
+  }
   for (const dir of folders) {
-    const email = emailIn(dir, vault);
-    for (const test of [false, true]) add(ledgerFile(dir, test), ledgerKind(email) as Kind<unknown>);
+    for (const test of [false, true]) {
+      if (plain(ledgerFile(dir, test))) found.push({ file: ledgerFile(dir, test), kind: ledgerKind(emailIn(dir, vault)) as Kind<unknown> });
+    }
     const runs = path.join(dir, "yolo-runs");
-    for (const name of entries(runs).filter((f) => f.endsWith(".json"))) add(path.join(runs, name.replace(/\.json$/, ".bin")), YOLO_RUN as Kind<unknown>);
+    for (const name of entries(runs).filter((f) => f.endsWith(".json"))) found.push({ file: path.join(runs, name.replace(/\.json$/, ".bin")), kind: YOLO_RUN as Kind<unknown> });
   }
   return found;
 }
