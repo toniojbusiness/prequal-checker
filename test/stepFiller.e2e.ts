@@ -22,7 +22,7 @@ import { declineCookies } from "../src/main/adapters/kit/cookieBanner";
 import { followEmailedLink, PASSWORD_SET } from "../src/main/adapters/emailed";
 import { enterEmail } from "../src/main/adapters/kit/emailFirst";
 import type { AdapterContext, SubmitReport } from "../src/main/adapters/types";
-import type { Profile } from "../src/shared/types";
+import { needOf, type Profile } from "../src/shared/types";
 import { Cdp } from "../src/main/cdp";
 import { watchReplies } from "../src/main/siteReplies";
 import { shopifyAccountsSignup } from "../src/main/sites/families/shopify-accounts";
@@ -3563,6 +3563,35 @@ app.whenReady().then(async () => {
     assert.equal(await fillSteps(ctx, PREQUAL), "final-step");
     const after = await cdp.evaluate<Record<string, unknown>>(READ_PREQUAL);
     assert.deepEqual([after.inc, after.submitted], ["85000", false]);
+  });
+
+  await check("a page that requires the date of birth and SSN a profile has none of names them, and asks for them to be added in the profile", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form action="javascript:void(0)">
+      <label for="fn">First name</label><input id="fn" required>
+      <label for="dob">Date of birth</label><input id="dob" required>
+      <label for="ssn">Social Security number</label><input id="ssn" required>
+      <label for="mmn">Mother's maiden name</label><input id="mmn" required>
+      <button id="go" onclick="window.sent = true">Continue</button></form>`));
+    const reasons: string[] = [];
+    const without = { ...testProfile, ssn: "", dateOfBirth: "" };
+    await fillSteps({ ...ctx, profile: without, handOff: async (reason) => {
+      reasons.push(reason);
+      throw new Error("stopped");
+    } }, { next: /^next$/i, submit: /^continue$/i, maxSteps: 2 }).catch(() => "");
+    assert.deepEqual(reasons, ["This site needs your date of birth and SSN; add them in your profile, or type them in the panel. It needs Mother's maiden name filled in. Then click Continue in the sidebar."]);
+    assert.equal(needOf(reasons[0]!), "question");
+    assert.equal(await cdp.evaluate<string>("fn.value"), testProfile.firstName, "the rest is filled");
+    assert.equal(await cdp.evaluate<string>("dob.value + ssn.value"), "");
+  });
+
+  await check("a profile with a date of birth fills it as before", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form action="javascript:void(0)">
+      <label for="dob">Date of birth</label><input id="dob" required>
+      <button id="go">Continue</button></form>`));
+    const reasons: string[] = [];
+    await fillSteps({ ...ctx, profile: { ...testProfile, ssn: "" }, handOff: async (reason) => void reasons.push(reason) }, { next: /^next$/i, submit: /^continue$/i, maxSteps: 2 });
+    assert.deepEqual(reasons, []);
+    assert.notEqual(await cdp.evaluate<string>("dob.value"), "");
   });
 
   finish();

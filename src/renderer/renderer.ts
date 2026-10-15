@@ -84,8 +84,8 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
         label: "Suffix (optional)",
         options: [["", "None"], ["jr", "Jr."], ["sr", "Sr."], ["ii", "II"], ["iii", "III"], ["iv", "IV"], ["v", "V"]],
       },
-      { key: "dateOfBirth", label: "Date of birth", type: "date" },
-      { key: "ssn", label: "SSN", type: "password", autocomplete: "off" },
+      { key: "dateOfBirth", label: "Date of birth (optional)", type: "date" },
+      { key: "ssn", label: "SSN (optional)", type: "password", autocomplete: "off" },
       { key: "email", label: "Email", type: "email", wide: true, autocomplete: "email" },
       { key: "username", label: "Username (optional)", wide: true, autocomplete: "username", hint: "Some sites ask you to choose one when you sign up. Leave it empty to choose it on each site." },
       { key: "phone", label: "Phone", type: "tel", wide: true, autocomplete: "tel" },
@@ -461,7 +461,7 @@ function renderSummary(): void {
   }
   summary.replaceChildren(
     h("p", { className: "name", textContent: `${profile.firstName} ${profile.lastName}` }),
-    h("p", { className: "meta", textContent: `${profile.city}, ${profile.state} · SSN ending ${profile.ssnLast4 ?? "----"}` }),
+    h("p", { className: "meta", textContent: `${profile.city}, ${profile.state} · ${profile.ssnLast4 ? `SSN ending ${profile.ssnLast4}` : "No SSN saved"}` }),
   );
   $("profile-edit").textContent = "Edit";
 }
@@ -486,7 +486,9 @@ function openForm(scrollTo?: "site-questions"): void {
   const asked = renderSiteQuestions(profile?.siteQuestions ?? []);
   const error = h("div", { className: "form-error", hidden: true });
   const cancel = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
-  const save = h("button", { className: "primary", type: "submit", textContent: "Save" });
+  // Add only for a profile with nothing saved yet; one saved, even one that can't be read, is edited.
+  const existing = !!profile || !!profileError;
+  const save = h("button", { className: "primary", type: "submit", textContent: existing ? "Save changes" : "Add profile" });
   cancel.addEventListener("click", closeForm);
   form.replaceChildren(jump, ...controls, ...asked.nodes, ...saved.nodes, error, h("div", { className: "form-actions" }, cancel, save));
   form.onsubmit = async (event) => {
@@ -521,7 +523,8 @@ function openForm(scrollTo?: "site-questions"): void {
   form.hidden = false;
   // The switcher hides while the editor is open: the heading says whose profile it is.
   const editing = profileList.profiles.find((p) => p.id === profileList.active);
-  $("profile-title").textContent = profileList.profiles.length > 1 && editing ? `Profile · ${editing.name}` : "Profile";
+  const title = existing ? "Edit profile" : "Add profile";
+  $("profile-title").textContent = profileList.profiles.length > 1 && editing ? `${title} · ${editing.name}` : title;
   switcher?.setEditing(true);
   $("profile-summary").hidden = true;
   $("profile-edit").hidden = true;
@@ -649,9 +652,14 @@ async function loadLedger(): Promise<void> {
 }
 
 /** A site's pill: its run going on, or else its last outcome, which survives a restart. */
-function siteState(id: string): { state: RunState; className: string; label: string; title: string; at?: string } {
+function siteState(site: SiteInfo): { state: RunState; className: string; label: string; title: string; at?: string } {
+  const { id } = site;
   const live = states.get(id);
   const record = live === "running" || live === "needs-user" ? undefined : records.get(id);
+  // A prequalification can't get far without the SSN, so while the profile has none it says so.
+  if (site.ssn && profile && !profile.ssnLast4 && (!live || live === "idle") && (!record || (!record.done && !record.account && record.skipped === undefined))) {
+    return { state: record?.state ?? "idle", className: "parked", label: "Needs SSN", title: "This site needs your SSN; add it in your profile.", ...(record ? { at: record.at } : {}) };
+  }
   if (!record) {
     const state = live ?? "idle";
     return { state, className: state, label: STATE_LABELS[state], title: "" };
@@ -1025,7 +1033,7 @@ function rowOf(site: SiteInfo): SiteRow {
 }
 
 function updateRow(row: SiteRow, site: SiteInfo, why: string): void {
-  const { state, className, label, title, at } = siteState(site.id);
+  const { state, className, label, title, at } = siteState(site);
   // The run waits on the user: its row carries Reload, Skip and Continue.
   const waiting = state === "needs-user";
   row.li.classList.toggle("waiting", waiting);
@@ -1365,6 +1373,7 @@ const YOLO_LABELS: Record<YoloState, string> = {
   "needs-user": "Needs you",
   failed: "Failed",
   stopped: "Stopped",
+  skipped: "Skipped",
 };
 
 /** The latest YOLO run of each section, as main last sent it. */
@@ -1577,7 +1586,7 @@ function renderYolo(): void {
   // Queued sites waiting for their platform's codes are counted as such, not as queued.
   const deferred = run.sites.filter((s) => deferredOf(s)).length;
   const counted = (state: YoloState) => count(state) - (state === "queued" ? deferred : 0);
-  const tally = (["running", "done", "needs-user", "failed", "stopped", "queued"] as const)
+  const tally = (["running", "done", "needs-user", "failed", "skipped", "stopped", "queued"] as const)
     .filter((state) => counted(state))
     .map((state) => `${counted(state)} ${state === "needs-user" && counted(state) > 1 ? "need you" : YOLO_LABELS[state].toLowerCase()}`);
   if (deferred) tally.push(`${deferred} waiting for codes`);
@@ -1634,7 +1643,7 @@ function renderPanel(): void {
   $("overview").hidden = !head.hidden || admin;
   $("admin").hidden = !head.hidden || !admin;
   if (!site) return;
-  const { state, className, label } = siteState(site.id);
+  const { state, className, label } = siteState(site);
   const live = states.get(site.id);
   const running = live === "running" || live === "needs-user";
   const waiting = live === "needs-user";
@@ -1904,7 +1913,7 @@ async function loadRunner(): Promise<void> {
   if (changed) renderSites();
 }
 
-const RUNNER_STATES: Partial<Record<YoloState, string>> = { done: "done", "needs-user": "need you", failed: "failed", stopped: "stopped" };
+const RUNNER_STATES: Partial<Record<YoloState, string>> = { done: "done", "needs-user": "need you", failed: "failed", skipped: "skipped", stopped: "stopped" };
 
 /** A site's name for the runner's lines, which name sites by id. */
 function siteName(id: string): string {

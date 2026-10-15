@@ -46,16 +46,33 @@ export interface QueueDeps<L> {
   log?(line: string): void;
   /** Given what ends the wait going on early (Go on now), or null once there is none. */
   onWait?(end: (() => void) | null): void;
-  /** How long the queue waits after `walls` sites in a row met a bot wall (wallWaitMs). */
-  wallWaitMs?(walls: number): number;
+  /** How long the queue waits after a site met a bot wall (WALL_WAIT_MS). */
+  wallWaitMs?: number;
 }
 
 /**
- * How long a YOLO run waits before its next site after the n-th site in a row with a bot wall:
- * a minute, doubling with each, to 16 minutes.
+ * How long a YOLO run waits before its next site after one met a bot wall: a few seconds, the same
+ * after every wall. A bot check concerns only the site that showed it, which is skipped for the
+ * rest of the run (skipWall), not all sites, so there is nothing to wait out longer.
  */
-export function wallWaitMs(walls: number): number {
-  return 60_000 * 2 ** Math.min(walls - 1, 4);
+export const WALL_WAIT_MS = 6000;
+
+/** Why a site that showed a bot wall is skipped for the rest of the run. */
+export const WALL_SKIP_REASON = "bot check";
+
+/**
+ * Where a run that met a bot wall leaves its site: skipped for the rest of the run (it isn't run
+ * again in it), its bot wall kept. Any other run as it was.
+ */
+export function skipWall<S extends Settled>(settled: S): S {
+  if (!settled.wall) return settled;
+  const { need: _, ...rest } = settled;
+  return { ...rest, state: "skipped", reason: WALL_SKIP_REASON } as S;
+}
+
+/** Why the queue waits after `site` met a bot wall (`wall`, what it did), for `ms`. */
+export function wallWaitReason(site: string, wall: string, ms: number): string {
+  return `${site} ${wall}, so it is skipped for this run, and the next site starts in ${Math.ceil(ms / 1000)} s.`;
 }
 
 /** The senders a site's emailed code or link comes from, lower-cased: none for a site that emails none. */
@@ -146,9 +163,9 @@ export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], dep
  * Runs a YOLO run's queued sites in order, as many at once as it has lanes, until they end or
  * Stop is clicked (run.stopping), then marks the run ended. Each site starts no sooner than
  * `spacingMs` after the last started and `gapMs` after the last ended, and `platformSpacingMs`
- * after the last of its shared platform started. A site that meets a bot
- * wall (Settled.wall) makes the queue wait before starting another, longer with each wall in a
- * row. A site whose platform won't send the address another code yet waits, and the next one
+ * after the last of its shared platform started. A site that meets a bot wall (Settled.wall) is
+ * skipped for the rest of the run (skipWall), and the queue waits `wallWaitMs` before starting
+ * another. A site whose platform won't send the address another code yet waits, and the next one
  * runs in its place (nextStep); while every site left waits so, the queue waits for the first
  * platform to send codes again.
  */
@@ -163,12 +180,11 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
     if (ends !== seen) resolve();
     else wake = resolve;
   });
-  let walls = 0;
   let wallUntil = 0;
   let lastStart = -Infinity;
   let lastEnd = -Infinity;
   const platformStarts = new Map<string, number>();
-  const wallMs = deps.wallWaitMs ?? wallWaitMs;
+  const wallMs = deps.wallWaitMs ?? WALL_WAIT_MS;
 
   /** Waits `ms`; with `endable`, or until Stop or the user's Go on now; with `seen`, or until a site's run ends since then. */
   const pause = async (ms: number, endable: boolean, seen?: number): Promise<void> => {
@@ -194,7 +210,7 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
     void (async () => {
       let settled: Settled;
       try {
-        settled = await deps.runSite(deps.adapter(entry.id), lane);
+        settled = skipWall(await deps.runSite(deps.adapter(entry.id), lane));
       } catch (err) {
         settled = { state: "failed", reason: err instanceof Error ? err.message : String(err) };
       }
@@ -219,16 +235,9 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
       entry.endedAt = new Date().toISOString();
       lastEnd = Date.now();
       deps.log?.(`YOLO ${entry.id} ${entry.state}: ${entry.reason}${settled.wall ? ` (bot wall: ${settled.wall})` : ""}`);
-      walls = settled.wall ? walls + 1 : 0;
       if (settled.wall) {
-        const ms = wallMs(walls);
-        wallUntil = Math.max(wallUntil, Date.now() + ms);
-        run.waiting = {
-          until: new Date(wallUntil).toISOString(),
-          reason: walls === 1
-            ? `${entry.name} ${settled.wall}, so the next site waits a while, in case sites are flagging this network.`
-            : `${walls} sites in a row met a bot wall (${entry.name} ${settled.wall}), so the next site waits longer.`,
-        };
+        wallUntil = Math.max(wallUntil, Date.now() + wallMs);
+        run.waiting = { until: new Date(wallUntil).toISOString(), reason: wallWaitReason(entry.name, settled.wall, wallMs) };
       }
       running.delete(entry);
       free.push(lane);

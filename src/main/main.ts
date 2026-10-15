@@ -40,7 +40,8 @@ import { hiddenLane, type Lane } from "./lanes";
 import { isDone, isSkipped, lastRecordsIn, savedLedger, SiteLedger } from "./ledger";
 import { fixtureSites } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
-import { isSimpleSignup } from "./simpleSignups";
+import { isSimpleSignup, needsSsn } from "./simpleSignups";
+import { missingReason } from "./adapters/questions";
 import { BLOCK_PAGE, NETWORK_BLOCKS } from "./walls";
 import { blockedNavigation, pageAddress, watchReplies } from "./siteReplies";
 import { firstPartyOnlyRefusal, readBlockedHosts, registrableDomain, RequestFilter } from "./requestFilter";
@@ -58,7 +59,7 @@ import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from 
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { Updates, updateMode } from "./updates";
 import { keepOnPage, onPage, rememberBounds, savedBounds } from "./window";
-import { MAX_PARALLEL, PLATFORM_SPACING_MS, runQueue, sendersOf, START_SPACING_MS, type Settled } from "./yoloQueue";
+import { MAX_PARALLEL, PLATFORM_SPACING_MS, runQueue, sendersOf, START_SPACING_MS, WALL_SKIP_REASON, type Settled } from "./yoloQueue";
 
 /** The value given after `flag` on the command line, if the flag is there. */
 function option(flag: string): string | undefined {
@@ -1131,6 +1132,11 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
 
   let replies: ReturnType<typeof watchReplies> | null = null;
   try {
+    // A YOLO run doesn't load a prequalification it can't get far in: it goes under Needs you, saying why.
+    if (park && needsSsn(adapter) && !profile.ssn) {
+      run.controller.abort(new Parked(`${missingReason(["ssn"])}, then run it again.`));
+      throw signal.reason;
+    }
     cdp.attach();
     replies = watchReplies(contents);
     ctx.replies = (at) => replies!.since(at);
@@ -1942,7 +1948,7 @@ function registerIpc(): void {
   ipcMain.handle("sites:list", (event) => {
     fromApp(event);
     if (fixture) return fixture.sites;
-    return adapters.map((a): SiteInfo => ({ id: a.id, name: a.name, kind: a.kind ?? "prequal", domain: domainOf(a.startUrl), category: siteCategory(a, domainOf(a.startUrl)), simple: isSimpleSignup(a) }));
+    return adapters.map((a): SiteInfo => ({ id: a.id, name: a.name, kind: a.kind ?? "prequal", domain: domainOf(a.startUrl), category: siteCategory(a, domainOf(a.startUrl)), simple: isSimpleSignup(a), ssn: needsSsn(a) }));
   });
   ipcMain.handle("sites:status", (event): SitesView => {
     fromApp(event);
@@ -2354,6 +2360,16 @@ async function snapshotUi(dir: string): Promise<void> {
   await inSnapshotPage(`document.querySelector(".profile-form .form-error:not([hidden])")?.scrollIntoView({ block: "center" })`);
   await shot("3-profile-error");
   await inSnapshotPage(`document.querySelector(".profile-form .secondary").click()`);
+  // Saved without the SSN or date of birth, both optional: the card says so, a prequalification's
+  // row says it needs the SSN, and the editor edits it. The theme shots save them later.
+  await saveProfile({ ...SAMPLE_PROFILE, ssn: "", dateOfBirth: "" });
+  ui.reload();
+  await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
+  while (!(await inSnapshotPage(`!!document.querySelector("#sites .site")`))) await new Promise((resolve) => setTimeout(resolve, 100));
+  await shot("3a-profile-no-ssn");
+  await inSnapshotPage(`document.getElementById("profile-edit").click(); document.querySelector(".profile-form .form-actions").scrollIntoView({ block: "end" })`);
+  await shot("3b-profile-form-edit");
+  await inSnapshotPage(`document.querySelector(".profile-form .secondary").click()`);
   sendStatus("capital-one", "running", "Opening Capital One");
   sendStatus("capital-one", "running", "Page 1: 0 fields filled");
   sendStatus("capital-one", "needs-user", "It needs Mother's maiden name filled in. Then click Continue in the sidebar.");
@@ -2453,11 +2469,11 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   states.forEach((state, i) => sendStatus(prequal[i + 1]!.id, state, `Sample ${state} status`));
   const now = Date.now();
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
-  const yoloStates: YoloState[] = ["done", "needs-user", "failed", "stopped", "running", "queued", "queued"];
+  const yoloStates: YoloState[] = ["done", "needs-user", "failed", "skipped", "stopped", "running", "queued", "queued"];
   const run: YoloRun = {
     kind: "prequal", test: false, startedAt: at(12), stopping: false,
     sites: yoloStates.map((state, i) => ({
-      id: prequal[i]!.id, name: prequal[i]!.name, state, reason: state === "queued" || state === "running" ? "" : `Sample ${state} reason`,
+      id: prequal[i]!.id, name: prequal[i]!.name, state, reason: state === "queued" || state === "running" ? "" : state === "skipped" ? WALL_SKIP_REASON : `Sample ${state} reason`,
       ...(state === "queued" ? {} : { startedAt: at(12 - i * 2) }),
       ...(state === "queued" || state === "running" ? {} : { endedAt: at(11 - i * 2) }),
     })),

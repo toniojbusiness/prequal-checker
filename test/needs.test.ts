@@ -6,6 +6,8 @@ import { needOf, needsYou, type Need } from "../src/shared/types";
 
 /** [a hand-off as a site, the step filler or a YOLO summary words it, its group] */
 const REASONS: Array<[string, Need]> = [
+  ["This site needs your date of birth; add it in your profile, or type it in the panel. Then click Continue in the sidebar.", "question"],
+  ["This site needs your SSN; add it in your profile, then run it again.", "question"],
   ["The site is asking for a CAPTCHA. Complete it in the panel, then click Continue in the sidebar.", "bot-check"],
   ["The site is asking you to tick the \"I'm not a robot\" box. Tick it in the panel, then click Continue in the sidebar.", "bot-check"],
   ["The site's check of the browser hasn't finished. Wait for the site in the panel, doing anything it asks, then click Continue in the sidebar.", "bot-check"],

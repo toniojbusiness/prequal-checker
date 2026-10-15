@@ -3,7 +3,7 @@ import { DEEP, type Cdp } from "../cdp";
 import { closeOfferPopup } from "./kit/overlays";
 import { blockerShowing, codeStepShowing, handOffIfBlocked, isCaptcha, theBlocker, type SiteBlocker } from "./guards";
 import { nameOf, nextPassword, ruleFromMessage, savedPasswords, withPassword } from "./passwords";
-import { plan, planSignUp, questionText, type Answer, type Control, type FieldInfo, type LookupMatcher, type Matcher, type SiteQuestion } from "./questions";
+import { missingFor, missingHandOff, plan, planSignUp, questionText, type Answer, type OptionalField, type Control, type FieldInfo, type LookupMatcher, type Matcher, type SiteQuestion } from "./questions";
 import { HOLDS_VALUE, redactor } from "./redact";
 import { answerControl, answerOf, findSiteQuestion, type AskedQuestion } from "./siteAnswers";
 import { prequalResult, submitDecision } from "./softPull";
@@ -1735,6 +1735,8 @@ function planFor(field: PageField, ctx: AdapterContext, rules: StepRules, keepTi
   const signUp = rules.signUp ? planSignUp(field, ctx.profile, rules.questions) : null;
   const tick = signUp && keepTicked && field.control === "checkbox" && (signUp.answer?.kind === "uncheck" || !signUp.answer || signUp.answer.kind === "leave");
   const planned = tick ? { question: signUp.question ?? "termsAgreement", answer: { kind: "check" } as Answer } : signUp ?? plan(field, ctx.profile, rules.questions);
+  // The profile has no SSN or date of birth for it: left to the user, who may add it in the profile.
+  if (missingFor(planned.question, ctx.profile)) return { question: planned.question, answer: null };
   if (planned.answer || (planned.question && NOT_FROM_SITE.has(planned.question))) return planned;
   // A question the profile can't answer that the user has answered under Profile > Site questions.
   const site = siteQuestionFor(ctx, field);
@@ -2104,6 +2106,8 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
   passwordRefused: { keys: string[]; said: string };
   /** A username the site suggested in place of the profile's, which the run took. */
   usernameTaken: string | null;
+  /** Questions left to the user only as the profile has no SSN or date of birth: which, and their names as `unknown` and `pending` have them. */
+  missing: Array<{ field: OptionalField; name: string }>;
 }> {
   const seen = new Set<string>();
   const failed = new Set<string>();
@@ -2276,6 +2280,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
   const unknown: string[] = [];
   const asked: PageField[] = [];
   const open: AskedQuestion[] = [];
+  const missing = new Map<string, { field: OptionalField; name: string }>();
   const judged = new Set<string>();
   for (const field of scan.fields) {
     const key = fieldKey(field, scan.fields);
@@ -2288,6 +2293,9 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
     const answered = isAnswered(field, scan.fields);
     const { question, answer } = planFor(field, ctx, rules, keepTicked.has(key));
     const known = question !== null && answer !== null;
+    // Unanswered as the profile has no SSN or date of birth: the reason names it, and no site question is listed for it.
+    const lacks = answered ? null : missingFor(question, ctx.profile);
+    if (lacks && (field.required || pending.has(key))) missing.set(key, { field: lacks, name: redact(fieldName(field)) });
     // A sign-up goes on without an optional field it couldn't fill: the account doesn't need it.
     const needed = field.required || (rules.signUp ? question !== null && ACCOUNT_ESSENTIALS.has(question) : !answered);
     if (failed.has(key) ? needed : !known && field.required && !answered) {
@@ -2301,14 +2309,14 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       // one whose options don't fit the profile's answer, or one whose saved answer was turned down.
       const own = answer === null && !!rules.questions?.some((q) => q.id === question);
       const unfit = failed.has(key) && (field.control === "select" || field.control === "radio") && !ACCOUNT_ESSENTIALS.has(question ?? "") && !notServed;
-      if (!answered && (siteRefused.has(key) || question === null || own || unfit)) {
+      if (!answered && !lacks && (siteRefused.has(key) || question === null || own || unfit)) {
         const q = await askedQuestion(ctx, field, scan.fields, redact, siteRefused.get(key)?.why);
         if (q) open.push(q);
       }
     }
     if (!answered && answer === null && (field.control === "radio" || field.control === "select")) asked.push(field);
   }
-  return { recognised, filled, unknown: [...new Set(unknown)], pending: [...new Set(pending.values())], fields, asked, failedKeys: failed, unticked, open, passwordRefused, usernameTaken };
+  return { recognised, filled, unknown: [...new Set(unknown)], pending: [...new Set(pending.values())], fields, asked, failedKeys: failed, unticked, open, passwordRefused, usernameTaken, missing: [...missing.values()] };
 }
 
 /**
@@ -2437,7 +2445,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     }
     const loaded = await loadedAt(ctx.cdp);
     const refusedHere = refused.get(scan.signature) ?? new Set<string>();
-    const { recognised, filled, unknown, pending, fields, asked, failedKeys, unticked, open, passwordRefused, usernameTaken } = await fillPage(ctx, redact, rules, refusedHere, keepTicked);
+    const { recognised, filled, unknown, pending, fields, asked, failedKeys, unticked, open, passwordRefused, usernameTaken, missing: lacking } = await fillPage(ctx, redact, rules, refusedHere, keepTicked);
     filledInRun += filled;
     // The rest of the run answers with the username the site suggested and the run took.
     if (usernameTaken) ctx = withUsername(ctx, usernameTaken);
@@ -2456,12 +2464,19 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     // Whatever the user picks for questions the profile can't answer is saved for next time. A
     // site question also goes under Profile > Site questions, for the user to answer there once.
     const handOff = async (reason: string) => {
-      const listing = open.length > 0 && !!ctx.recordQuestions && reason.startsWith("It needs ");
+      const listing = open.length > 0 && !!ctx.recordQuestions && reason.includes("It needs ");
       if (listing) await ctx.recordQuestions!(open);
       await ctx.handOff(listing ? withSiteQuestions(reason, open, open.length === unknown.length) : reason);
       await learnAnswers(ctx, asked, form);
     };
     const missing = pending.length ? ` Your profile has no answer for: ${listed(pending)}` : "";
+    /** The hand-off for fields only the user can fill: one the profile has no SSN or date of birth for named as such, first. */
+    const needs = (names: string[]) => {
+      const lacked = lacking.filter((m) => names.includes(m.name));
+      const others = names.filter((name) => !lacked.some((m) => m.name === name));
+      if (!lacked.length) return `${needsFilling(names)} Then click Continue in the sidebar.`;
+      return missingHandOff(lacked.map((m) => m.field), others.length ? needsFilling(others) : "");
+    };
     // A button that stays greyed out, or goes away, once marketing boxes are unticked may need
     // them ticked: a box the site requires is never left unticked, so they are ticked again as the
     // page is filled again. True when there were any.
@@ -2540,7 +2555,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // Teeter's, a moment after its step): it goes the code's way, from Gmail where it can.
       if (unknown.length && (await handOffIfBlocked(ctx, blockers))) continue;
       if (unknown.length) {
-        await handOff(`${needsFilling(unknown)} Then click Continue in the sidebar.`);
+        await handOff(needs(unknown));
         handedOff = scan.signature;
         continue; // rescan, then submit once nothing is left
       }
@@ -2686,7 +2701,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // A CAPTCHA left for the submit (ctx.captchaAtSubmit) is named with the rest.
       const captcha = ctx.captchaAtSubmit ? await blockerShowing(ctx.cdp, blockers) : "";
       if (isCaptcha(captcha)) toFill.push(theBlocker(captcha));
-      if (toFill.length) await handOff(`${needsFilling(toFill)} Then click Continue in the sidebar.`);
+      if (toFill.length) await handOff(needs(toFill));
       if (!ctx.prequalSubmit) return "final-step";
       // What the user filled is read again before anything is submitted (a YOLO run parks instead).
       if (toFill.length && handedOff !== scan.signature) {
@@ -2713,7 +2728,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     }
     if (unknown.length && (await handOffIfBlocked(ctx, blockers))) continue;
     if (unknown.length) {
-      await handOff(`${needsFilling(unknown)} Then click Continue in the sidebar.`);
+      await handOff(needs(unknown));
       handedOff = scan.signature;
       continue; // rescan: the user may also have moved to the next page
     }

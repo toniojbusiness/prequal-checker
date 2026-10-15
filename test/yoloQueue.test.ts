@@ -3,11 +3,11 @@
 // across the sites running on it, the spacing between starts, bot walls and Stop.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { YoloRun } from "../src/shared/types";
+import { type YoloRun, yoloLeft } from "../src/shared/types";
 import type { Adapter } from "../src/main/adapters/types";
 import type { QuotaState } from "../src/main/codeQuota";
 import type { Platform } from "../src/main/platforms";
-import { nextStep, runQueue, sendersOverlap, type QueueDeps, type Settled } from "../src/main/yoloQueue";
+import { nextStep, runQueue, sendersOverlap, WALL_WAIT_MS, type QueueDeps, type Settled } from "../src/main/yoloQueue";
 
 const site = (id: string, from?: string[], platform?: string): Adapter => ({
   kind: "signup", id, name: id, startUrl: `https://${id}.example/`, allowedDomains: [`${id}.example`],
@@ -176,16 +176,16 @@ test("spaces the starts of sites running at once", async () => {
   for (let i = 1; i < starts.length; i++) assert.ok(starts[i]! - starts[i - 1]! >= 95, `starts ${starts[i]! - starts[i - 1]!} ms apart`);
 });
 
-test("after a bot wall, starts no site until the wait is over, while those running go on", async () => {
+test("after a bot wall, skips that site for the run and starts no site until the wait is over, while those running go on", async () => {
   const sites = ["wall", "slow", "next"].map((id) => site(id));
   const run = newRun(sites);
   const reasons: string[] = [];
   const d = deps(sites, {
     lanes: [0, 1],
-    wallWaitMs: () => 400,
+    wallWaitMs: 400,
     outcome: async (a) => {
       await new Promise((resolve) => setTimeout(resolve, a.id === "wall" ? 20 : a.id === "slow" ? 200 : 20));
-      return a.id === "wall" ? { state: "failed", reason: "Bot check", wall: "showed a bot check" } : { state: "done", reason: "Sign-up sent." };
+      return a.id === "wall" ? { state: "needs-user", reason: "It needs the bot check done.", need: "bot-check", wall: "showed a bot check" } : { state: "done", reason: "Sign-up sent." };
     },
     publish: (r) => {
       if (r.waiting && !reasons.includes(r.waiting.reason)) reasons.push(r.waiting.reason);
@@ -195,8 +195,41 @@ test("after a bot wall, starts no site until the wait is over, while those runni
   const at = (id: string) => d.ran.find((r) => r.id === id)!;
   assert.ok(at("next").start - at("wall").end >= 390, `next started ${at("next").start - at("wall").end} ms after the wall`);
   assert.ok(at("slow").end < at("next").start && at("slow").end - at("wall").end < 300, "the site running beside it went on");
-  assert.deepEqual(reasons, ["wall showed a bot check, so the next site waits a while, in case sites are flagging this network."]);
+  assert.deepEqual(reasons, ["wall showed a bot check, so it is skipped for this run, and the next site starts in 1 s."]);
   assert.equal(run.waiting, undefined);
+  const walled = run.sites.find((s) => s.id === "wall")!;
+  assert.equal(walled.state, "skipped");
+  assert.equal(walled.reason, "bot check");
+  assert.equal(walled.need, undefined);
+  assert.equal(d.ran.filter((r) => r.id === "wall").length, 1, "the walled site isn't run again");
+  assert.ok(!yoloLeft(run).includes(walled), "Continue doesn't take it either");
+});
+
+test("a bot wall's wait is a flat 6 s, the same after walls in a row", async () => {
+  assert.equal(WALL_WAIT_MS, 6000);
+  const sites = ["one", "two", "next"].map((id) => site(id));
+  const run = newRun(sites);
+  const seen = new Set<string>();
+  const lengths: number[] = [];
+  const d = deps(sites, {
+    lanes: [0],
+    outcome: async (a) => (a.id === "next" ? { state: "done", reason: "Sign-up sent." } : { state: "failed", reason: "Bot check", wall: "showed a bot check" }),
+    // Published as the site ends: how long from then.
+    publish: (r) => {
+      if (r.waiting && !seen.has(r.waiting.until)) {
+        seen.add(r.waiting.until);
+        lengths.push(Date.parse(r.waiting.until) - Date.now());
+      }
+    },
+    // Go on now, so the test doesn't wait them out.
+    onWait: (end) => {
+      if (end) setTimeout(end, 10);
+    },
+  });
+  await runQueue(run, d);
+  assert.equal(lengths.length, 2);
+  for (const ms of lengths) assert.ok(ms > 5950 && ms <= 6000, `waited ${ms} ms`);
+  assert.deepEqual(run.sites.map((s) => s.state), ["skipped", "skipped", "done"]);
 });
 
 test("Go on now ends a bot wall's wait early", async () => {
@@ -204,7 +237,7 @@ test("Go on now ends a bot wall's wait early", async () => {
   let end: (() => void) | null = null;
   const d = deps(sites, {
     lanes: [0],
-    wallWaitMs: () => 60_000,
+    wallWaitMs: 60_000,
     outcome: async (a) => (a.id === "wall" ? { state: "failed", reason: "Bot check", wall: "showed a bot check" } : { state: "done", reason: "Sign-up sent." }),
     onWait: (e) => {
       end = e;

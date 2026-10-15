@@ -1,4 +1,4 @@
-import { leave, type SiteQuestion } from "../adapters/questions";
+import { leave, missingHandOff, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { PrequalAdapter } from "../adapters/types";
 
@@ -18,6 +18,8 @@ export default {
   softPullPhrases: ["no impact to your credit"],
   async fill(ctx) {
     await ctx.cdp.waitFor('input[name="dateOfBirth"]', 30_000);
+    // The boxes are left to the filler, which leaves them: without a date of birth, they are the user's.
+    if (!ctx.profile.dateOfBirth) await ctx.handOff(missingHandOff(["dateOfBirth"]));
     const [y, m, d] = ctx.profile.dateOfBirth.split("-");
     if (y && m && d) {
       for (const [i, part] of [m, d, y].entries()) {
