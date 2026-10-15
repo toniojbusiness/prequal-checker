@@ -1,0 +1,229 @@
+// Moving to a new computer with the move file (docs/moving-computers.md), in the real app as a
+// user does it: on the old computer, two profiles saved, a site left out and Gmail set up, then
+// Export with a passphrase typed twice; on a new computer (a fresh home folder, so a fresh
+// userData and Keychain key), the same account signed in, Import, a wrong passphrase and a changed
+// file refused with nothing changed, then the right one bringing every profile over with its
+// outcomes and no Gmail; and importing again, a same-named profile replaced as chosen within the
+// plan's limit. The system's save and open dialogs are answered through the main process's
+// inspector, as no page can click them. PQ_SHOTS=<dir> keeps a screenshot of each screen.
+import { app } from "electron";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { keepInBackground } from "../src/main/background";
+import type { MoveImported, ProfileInput, ProfilesView, SiteRecord } from "../src/shared/types";
+import { App, buildApp, click, commandLine, fill, type Page, shots, SIGNED_IN, signIn } from "./appDriver";
+import { check, finish } from "./e2eChecks";
+import { FakeCognito } from "./fakeCognito";
+
+keepInBackground();
+
+const MAIN = { email: "sam@example.com", password: "Correct-Horse-9-Battery" };
+const PASSPHRASE = "violet tractor seldom harbor";
+
+/** Made-up profiles, saved through the app as its editor saves them. */
+const SAM = {
+  firstName: "Sam", middleName: "", lastName: "Sample", nameSuffix: "", dateOfBirth: "1990-01-01", ssn: "000004321", email: "sam@example.com",
+  phone: "5555550100", phoneType: "mobile", addressLine1: "1 Example Street", addressLine2: "", city: "Springfield", state: "IL", zip: "00000",
+  annualIncome: 50000, netAnnualIncome: 38000, incomePeriod: "annual", netIncomePeriod: "annual", benefitIncome: "no", monthlyHousingPayment: 1000, housingStatus: "rent", employmentStatus: "employed",
+  occupation: "Teacher", bankAccounts: "checking", cashAdvance: "no", usCitizen: "yes", otherCitizenship: "no", preferredLanguage: "english",
+  accountPassword: "Main-Site-Pass-77", securityAnswer: "", savedAnswers: [{ question: "Favourite colour", answer: "Teal" }], siteAnswers: [],
+} as unknown as ProfileInput;
+const ALEX = { ...SAM, firstName: "Alex", lastName: "Example", ssn: "000008765", email: "alex@example.com", accountPassword: "" } as unknown as ProfileInput;
+const GMAIL_SECRET = "GOCSPX-old-computer-secret";
+
+/** The system's save or open dialog, answered with `file` in the main process, as the user picking it there. */
+async function answerDialogs(open: App, file: string): Promise<void> {
+  const answer = JSON.stringify(file);
+  await open.main!.js(`(() => {
+    const { dialog } = process.mainModule.require("electron");
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: ${answer} });
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [${answer}] });
+    return true;
+  })()`);
+}
+
+/** Opens the profile menu and picks `text`'s item. */
+async function menuItem(page: Page, text: string): Promise<void> {
+  await page.js(`document.getElementById("profile-switch").click()`);
+  await page.until(`!document.getElementById("profile-menu").hidden`, "the profile menu");
+  await page.js(`[...document.querySelectorAll("#profile-menu .menu-item")].find((b) => b.textContent.includes(${JSON.stringify(text)})).click()`);
+}
+
+const MOVE_SHOWING = `!document.getElementById("profile-move").hidden`;
+const moveText = (page: Page) => page.js<string>(`document.getElementById("profile-move").innerText`);
+const moveError = (includes: string) => `[...document.querySelectorAll("#profile-move .form-error")].some((e) => !e.hidden && e.textContent.includes(${JSON.stringify(includes)}))`;
+const activity = (includes: string) => `document.body.innerText.includes(${JSON.stringify(includes)})`;
+const names = async (page: Page) => (await page.js<ProfilesView>(`window.api.getProfiles()`)).profiles.map((p) => p.name);
+
+/** Opens the import of the dialog's file and types `passphrase`, as the user does. */
+async function unlock(page: Page, passphrase: string): Promise<void> {
+  await menuItem(page, "Import profiles");
+  await page.until(`${MOVE_SHOWING} && !!document.querySelector("input[name=moveUnlock]")`, "the import's passphrase");
+  await fill(page, { moveUnlock: passphrase }, "Open");
+}
+
+app.on("window-all-closed", () => {});
+
+void app.whenReady().then(async () => {
+  const fake = new FakeCognito();
+  await fake.start();
+  fake.addUser(MAIN.email, MAIN.password).termsAccepted = "2026-10";
+  const dir = mkdtempSync(path.join(tmpdir(), "prequal-move-file-"));
+  const oldHome = path.join(dir, "old-computer");
+  const newHome = path.join(dir, "new-computer");
+  const built = path.join(dir, "app");
+  const file = path.join(dir, "carried", "OneProfile profiles.oneprofile");
+  for (const folder of [oldHome, newHome, path.dirname(file)]) mkdirSync(folder, { recursive: true });
+  if (shots) mkdirSync(shots, { recursive: true });
+  let open: App | null = null;
+  const launch = async (home: string) => (open = await App.launch(built, home, { inspect: true }));
+  const quit = async () => {
+    await open?.quit();
+    open = null;
+  };
+  try {
+    await check("builds the app against the stand-in backend", () => buildApp(built, fake.url), 240_000);
+
+    await check("the old computer: two profiles saved, Gmail set up, and a site left out", async () => {
+      const { page } = await launch(oldHome);
+      await signIn(page, MAIN);
+      await page.until(SIGNED_IN, "the signed-in app");
+      await page.until(`document.querySelectorAll("#sites .site").length > 0`, "the site list");
+      const first = (await page.js<ProfilesView>(`window.api.getProfiles()`)).active;
+      await page.js(`window.api.renameProfile(${JSON.stringify(first)}, "Sam")`);
+      await page.js(`window.api.saveProfile(${JSON.stringify(SAM)})`);
+      await page.js(`window.api.saveGmailClient("123-abc.apps.googleusercontent.com", ${JSON.stringify(GMAIL_SECRET)})`);
+      await page.js(`window.api.addProfile("Alex", false).then(() => window.api.saveProfile(${JSON.stringify(ALEX)}))`);
+      await page.js(`window.api.switchProfile(${JSON.stringify(first)})`);
+      await quit();
+      const skip = await commandLine(built, oldHome, ["--skip-site", "bank-of-america", "--reason", "Not for me"]);
+      assert.equal(skip.code, 0, skip.output);
+    });
+
+    await check("Export asks for the passphrase twice, says how hard it is to guess, and saves one locked file", async () => {
+      const opened = await launch(oldHome);
+      const { page } = opened;
+      await page.until(`document.body.innerText.includes("Sam Sample")`, "Sam's profile");
+      await answerDialogs(opened, file);
+      await menuItem(page, "Export profiles");
+      await page.until(`${MOVE_SHOWING} && !!document.querySelector("input[name=movePassphrase]")`, "the export form");
+      assert.match(await moveText(page), /2 profiles \(Sam and Alex\).*Gmail isn't in it/s);
+      await page.shot("1-export");
+      await fill(page, { movePassphrase: "too short", movePassphraseAgain: "too short" }, "Export…");
+      await page.until(moveError("at least 12 characters"), "the short passphrase's error");
+      await fill(page, { movePassphrase: "password12345", movePassphraseAgain: "" }, "Export…");
+      await page.until(`document.querySelector("#profile-move .strength")?.dataset.level === "weak" && ${moveError("don't match")}`, "the weak hint and the mismatch's error");
+      await page.shot("2-export-weak-mismatch");
+      await fill(page, { movePassphrase: PASSPHRASE, movePassphraseAgain: PASSPHRASE }, "Export…");
+      await page.until(activity("Exported your 2 profiles"), "the export's line in Activity", 30_000);
+      assert.ok(await page.js<boolean>(`document.getElementById("profile-move").hidden`), "the export form closed");
+      await page.shot("3-exported");
+      const bytes = readFileSync(file);
+      assert.match(bytes.subarray(0, 200).toString(), /^\{"format":"oneprofile-move","version":1,"kdf":\{"name":"scrypt","N":131072/);
+      for (const secret of ["Sam Sample", "Springfield", "000004321", "Main-Site-Pass-77", "Teal", GMAIL_SECRET, "bank-of-america", "Not for me", "Alex"]) {
+        assert.ok(!bytes.toString("latin1").includes(secret), `the file shows "${secret}"`);
+      }
+      await quit();
+    });
+
+    await check("a new computer signed in to the account has one empty profile; a wrong passphrase opens nothing", async () => {
+      const opened = await launch(newHome);
+      const { page } = opened;
+      await signIn(page, MAIN);
+      await page.until(SIGNED_IN, "the signed-in app");
+      await page.until(`document.querySelectorAll("#sites .site").length > 0`, "the site list");
+      assert.deepEqual(await names(page), ["Profile 1"]);
+      await answerDialogs(opened, file);
+      await unlock(page, "violet tractor seldom harbour");
+      await page.until(moveError("passphrase doesn't open this file"), "the wrong passphrase's error", 30_000);
+      assert.match(await moveText(page), /From OneProfile profiles\.oneprofile/);
+      await page.shot("4-import-wrong-passphrase");
+      assert.deepEqual(await names(page), ["Profile 1"], "nothing imported");
+      assert.equal(await page.js(`window.api.getProfile()`), null);
+      await click(page, "Cancel");
+    });
+
+    await check("a file changed after its export, or one that isn't a move file, is refused in plain words", async () => {
+      const opened = open!;
+      const { page } = opened;
+      const changed = Buffer.from(readFileSync(file));
+      changed[changed.length - 40] = changed[changed.length - 40]! ^ 0x01;
+      const changedFile = path.join(dir, "carried", "changed.oneprofile");
+      writeFileSync(changedFile, changed);
+      await answerDialogs(opened, changedFile);
+      await unlock(page, PASSPHRASE);
+      await page.until(moveError("the file was changed after it was exported. Nothing was imported."), "the changed file's error", 30_000);
+      await click(page, "Cancel");
+      const notOne = path.join(dir, "carried", "notes.oneprofile");
+      writeFileSync(notOne, "just some notes\n");
+      await answerDialogs(opened, notOne);
+      await menuItem(page, "Import profiles");
+      await page.until(activity("This isn't a OneProfile move file"), "the wrong file's line in Activity");
+      assert.ok(await page.js<boolean>(`document.getElementById("profile-move").hidden`), "no passphrase is asked for");
+      assert.deepEqual(await names(page), ["Profile 1"], "nothing imported");
+    });
+
+    await check("the right passphrase previews the file's profiles, and Import brings them over with their outcomes, and no Gmail", async () => {
+      const opened = open!;
+      const { page } = opened;
+      await answerDialogs(opened, file);
+      await unlock(page, PASSPHRASE);
+      await page.until(`!!document.querySelector("#profile-move .move-profiles")`, "the import's preview", 30_000);
+      const preview = await moveText(page);
+      assert.match(preview, /Sam\s+Details · 1 Site questions answer/);
+      assert.match(preview, /Alex\s+Details · 1 Site questions answer/);
+      assert.match(preview, /empty profile "Profile 1" goes/);
+      assert.match(preview, /Your plan allows 2 profiles; this computer will have 2\./);
+      await page.shot("5-import-preview");
+      await click(page, "Import 2 profiles");
+      await page.until(activity(`Imported from "OneProfile profiles.oneprofile": added "Sam" and "Alex"`), "the import's line in Activity");
+      await page.until(`document.body.innerText.includes("Sam Sample")`, "Sam's profile on the card");
+      assert.deepEqual(await names(page), ["Sam", "Alex"]);
+      const ledger = await page.js<Record<string, SiteRecord>>(`window.api.siteLedger()`);
+      assert.equal(ledger["bank-of-america"]?.skipped, "Not for me", "the site left out stays left out");
+      assert.equal(await page.js(`window.api.revealSecret("accountPassword")`), "Main-Site-Pass-77");
+      assert.equal((await page.js<{ clientId: string }>(`window.api.getGmail()`)).clientId, "", "Gmail is connected again here, not copied");
+      await page.shot("6-imported");
+    });
+
+    await check("importing again: past the plan's limit is said, and a same-named profile is replaced only as chosen", async () => {
+      const opened = open!;
+      const { page } = opened;
+      // A change made on this computer since, which the replace then puts the file's value in place of.
+      await page.js(`window.api.saveProfile(${JSON.stringify({ ...SAM, city: "Shelbyville" })})`);
+      await answerDialogs(opened, file);
+      await unlock(page, PASSPHRASE);
+      await page.until(`!!document.querySelector("#profile-move .move-profiles")`, "the import's preview", 30_000);
+      const preview = await moveText(page);
+      assert.match(preview, /This computer has a profile named Sam\./);
+      assert.match(preview, /This computer has a profile named Alex\./);
+      assert.match(preview, /Your plan allows 2 profiles, and this would make 4 here\. Leave 2 out, or replace one of the same name\./);
+      assert.ok(await page.js<boolean>(`[...document.querySelectorAll("#profile-move button")].find((b) => b.textContent.startsWith("Import")).disabled`), "Import waits for choices that fit");
+      await page.shot("7-import-limit");
+      await page.js(`[...document.querySelectorAll("#profile-move .choice-option")].find((l) => l.textContent === "Replace Sam").querySelector("input").click()`);
+      await page.js(`document.querySelector("#profile-move input[name=moveProfile1]").click()`);
+      assert.match(await moveText(page), /Your plan allows 2 profiles; this computer will have 2\./);
+      await page.shot("8-import-replace");
+      const result = await page.js<MoveImported>(`new Promise((resolve) => { const done = setInterval(() => { if (document.getElementById("profile-move").hidden) { clearInterval(done); window.api.getProfiles().then(resolve); } }, 100); [...document.querySelectorAll("#profile-move button")].find((b) => b.textContent === "Import 1 profile").click(); })`);
+      assert.deepEqual(result.profiles.map((p) => p.name), ["Sam", "Alex"], "replaced in place: no profile added");
+      await page.until(activity(`replaced "Sam"`), "the replace's line in Activity");
+      assert.equal((await page.js<{ city: string }>(`window.api.getProfile()`)).city, "Springfield", "the file's values in place of this computer's");
+    });
+
+    await check("opened again, the imported profiles are as they were, encrypted with this computer's key", async () => {
+      await quit();
+      const { page } = await launch(newHome);
+      await page.until(`document.body.innerText.includes("Sam Sample")`, "Sam's profile");
+      assert.deepEqual(await names(page), ["Sam", "Alex"]);
+      const profiles = path.join(newHome, "Library", "Application Support", "prequal-checker", "profiles");
+      assert.ok(existsSync(profiles));
+    });
+  } finally {
+    await quit().catch(() => undefined);
+    await fake.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  finish();
+});

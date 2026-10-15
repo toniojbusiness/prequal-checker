@@ -148,6 +148,20 @@ export function isSkipped(record: SiteRecord | undefined): boolean {
   return record?.skipped !== undefined;
 }
 
+/** Whether `data` is a site ledger as saved: what a move file may carry in a profile's place. */
+export function isLedger(data: unknown): data is LedgerFile {
+  const file = data as LedgerFile | null;
+  return !!file && typeof file === "object" && typeof file.salt === "string" && !!file.profiles && typeof file.profiles === "object" && !Array.isArray(file.profiles);
+}
+
+/** A ledger's records for the profile email `email` (SiteLedger.records), from its saved JSON `data`. */
+export function ledgerRecords(data: unknown, email: string): Record<string, SiteRecord> {
+  if (!isLedger(data)) return {};
+  const key = createHash("sha256").update(`${data.salt}:${email.trim().toLowerCase()}`).digest("hex");
+  const records = data.profiles[key];
+  return records && typeof records === "object" ? { ...records } : {};
+}
+
 /**
  * Another profile's records, read fresh from its folder `dir` (a command-line run may be adding to
  * them): those of the email it last recorded a run for, as its own sidebar would show them unless

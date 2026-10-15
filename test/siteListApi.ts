@@ -47,6 +47,13 @@ const api: Api = {
   addProfile: async () => profiles,
   renameProfile: async () => profiles,
   deleteProfile: async () => profiles,
+  exportProfiles: async () => null,
+  chooseMoveFile: async () => null,
+  unlockMoveFile: async () => {
+    throw new Error("No move file in this test");
+  },
+  importMoveFile: async () => ({ ...profiles, added: [], replaced: [] }),
+  cancelMoveFile: async () => undefined,
   getProfile: async () => profile,
   saveProfile: async () => profile,
   revealSecret: async () => "",

@@ -1,4 +1,5 @@
 import type { Api, ProfileRef, ProfilesView } from "../shared/types";
+import { initMoveFile } from "./moveFile";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
@@ -21,9 +22,10 @@ interface Options {
 
 /**
  * The profile card's switcher: the profile in use, and a menu that lists every saved profile to
- * switch to, then New blank profile, New copy, Rename and Delete. Adding and renaming ask for a
- * name in the card; deleting asks first, naming the profile, and is never offered for the last
- * one. Every change is made by the main process, which also refuses to switch while a site runs.
+ * switch to, then New blank profile, New copy, Rename and Delete, then Export and Import of the
+ * move file (moveFile.ts). Adding and renaming ask for a name in the card; deleting asks first,
+ * naming the profile, and is never offered for the last one. Every change is made by the main
+ * process, which also refuses to switch while a site runs.
  */
 export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesView, opts: Options): ProfileSwitcher {
   const switcher = card.querySelector<HTMLElement>("#profile-switcher")!;
@@ -37,6 +39,20 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
   let asking: { kind: "add"; copy: boolean } | { kind: "rename" } | { kind: "delete" } | null = null;
 
   const active = (): ProfileRef => view.profiles.find((p) => p.id === view.active) ?? view.profiles[0]!;
+
+  const mover = initMoveFile(api, h, card.querySelector<HTMLElement>("#profile-move")!, {
+    cleanError: opts.cleanError,
+    profiles: () => view,
+    imported: async (result) => {
+      const before = active();
+      view = { active: result.active, profiles: result.profiles };
+      // Another profile in use, or this one's values replaced: everything shown of it is loaded again.
+      if (result.active !== before.id || result.replaced.includes(before.name)) await opts.switched(view);
+      await opts.changed(view);
+    },
+    log: opts.log,
+    changed: () => render(),
+  });
 
   const fail = (err: unknown) => {
     error.textContent = opts.cleanError(err);
@@ -122,7 +138,17 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
         className: "menu-item danger", disabled: only || !!why, title: only ? "Your only profile can't be deleted" : why || "Deletes this profile and everything kept for it, after you confirm",
       }),
     ];
-    menu.replaceChildren(...choices, sep, ...actions);
+    const moveSep = h("div", { className: "menu-sep" });
+    moveSep.setAttribute("role", "separator");
+    const move = [
+      item([h("span", { className: "menu-check" }), label("Export profiles to a file…")], () => moveTo(() => mover.openExport()), {
+        title: "Saves your profiles in one file locked with a passphrase you choose, to import on another computer",
+      }),
+      item([h("span", { className: "menu-check" }), label("Import profiles from a file…")], () => moveTo(() => mover.openImport()), {
+        disabled: !!why, title: why || "Adds the profiles of a file exported on another computer, after you choose which",
+      }),
+    ];
+    menu.replaceChildren(...choices, sep, ...actions, moveSep, ...move);
   }
 
   /** A name for a new profile that no other has: "Profile 2", or for a copy "Sam copy". */
@@ -135,7 +161,16 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     return `${base} ${n}`;
   }
 
+  /** Opens the export or the import in the card, in the place of anything else it asked. */
+  function moveTo(open: () => void): void {
+    asking = null;
+    error.hidden = true;
+    render();
+    open();
+  }
+
   function ask(next: NonNullable<typeof asking>): void {
+    mover.close();
     asking = next;
     error.hidden = true;
     render();
@@ -201,7 +236,7 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
   function render(): void {
     const current = active();
     switcher.hidden = editing;
-    button.disabled = !!asking;
+    button.disabled = !!asking || mover.open();
     card.querySelector("#profile-switch-name")!.textContent = current.name;
     button.title = `${current.name}: the profile every run uses. Click to switch, add, rename or delete profiles.`;
     const count = card.querySelector<HTMLElement>("#profile-switch-count")!;
@@ -247,10 +282,13 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     if (!switcher.contains(event.target as Node)) closeMenu(false);
   });
   card.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && asking) {
+    if (event.key === "Escape" && (asking || mover.open())) {
       event.preventDefault();
       event.stopPropagation();
-      cancel();
+      if (mover.open()) {
+        mover.close();
+        button.focus();
+      } else cancel();
     }
   });
   render();
@@ -261,6 +299,7 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
       if (editing) {
         closeMenu(false);
         asking = null;
+        if (mover.open()) mover.close();
       }
       render();
     },

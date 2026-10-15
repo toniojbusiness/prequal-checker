@@ -3,14 +3,13 @@
 The app runs on Windows 10 and 11 (64-bit) as it does on macOS. What is different there:
 
 - **Your profiles are encrypted with Windows' own key** (DPAPI, tied to your Windows account),
-  as the Mac's are with a Keychain key. So the encrypted files can't move from a Mac to a PC: on
-  Windows you add your profiles again and connect Gmail again. The app keeps its files in
+  as the Mac's are with a Keychain key. So the encrypted files can't be copied from a Mac to a PC:
+  export your profiles on the Mac and import the file on Windows ([moving-computers.md](moving-computers.md)),
+  then connect Gmail again. The app keeps its files in
   `%APPDATA%\prequal-checker` (on the Mac, `~/Library/Application Support/prequal-checker`), the
   folder of the app's earlier name, Prequal Checker, so the renamed app keeps what it had.
-- **Site progress starts over** on a new computer: each profile's `site-ledger.json` there is
-  new. It holds no secrets, so to carry one profile's progress over, copy the Mac's
-  `profiles/<id>/site-ledger.json` into the Windows profile's folder (the one folder in
-  `%APPDATA%\prequal-checker\profiles\` once you have added that profile) while the app is closed.
+- **Site progress comes over in the move file** with each profile: which sites have accounts,
+  are done or were left out. A profile added on Windows by hand starts it over.
 - **A run that needs you** flashes the app's taskbar button and shows a notification (the Mac
   bounces its Dock icon). Notifications show for the installed app and for `npm start`; the zip's
   copy flashes its taskbar button only.
@@ -181,16 +180,30 @@ wrong, even a misaligned button, is worth a note with a screenshot.
         nothing runs there; a run that was going stopped after its step. **Use it here instead**
         on the PC takes it back, and the Mac then says the same.
 
+**Moving the profiles over from the Mac**
+
+19. [ ] On the Mac, signed in with the owner's account (**Use it here instead** first, if it says
+        the PC has the session), open the profile menu and choose **Export profiles to a
+        file…**. A passphrase under 12 characters, or two that don't match, is refused; the hint
+        under it says Weak, Fair or Strong as you type. Export a strong one and save the
+        `.oneprofile` file, then carry it to the PC (a USB stick, or an email to yourself).
+20. [ ] On the PC, signed in with the same account (taking the session back the same way),
+        **Import profiles from a file…** and pick it. A wrong passphrase says so and changes
+        nothing. The right one lists the Mac's profiles with what each carries, and the plan's
+        limit under them; a profile named as one on the PC offers **Keep both** or **Replace**.
+        Import: the profiles show at once with their site outcomes, and the Gmail codes card asks
+        to connect Gmail again.
+
 **Restart, update and uninstall**
 
-19. [ ] Quit (close the window) and start OneProfile again from the Start menu: still signed in,
+21. [ ] Quit (close the window) and start OneProfile again from the Start menu: still signed in,
         with the profiles, Gmail connection and site outcomes as they were.
-20. [ ] If a newer release is published while the app runs, the sidebar's top says it is ready to
+22. [ ] If a newer release is published while the app runs, the sidebar's top says it is ready to
         install with **Restart to update** (within 4 hours, or at the next start).
-21. [ ] **Settings > Apps > Installed apps**, OneProfile's **...** menu, **Uninstall**: it goes from
+23. [ ] **Settings > Apps > Installed apps**, OneProfile's **...** menu, **Uninstall**: it goes from
         the Start menu and `%LOCALAPPDATA%\Programs\prequal-checker`. Its data stays in
         `%APPDATA%\prequal-checker` (profiles, encrypted with this Windows account's key, and the
         sign-in), so a reinstall finds it; delete that folder to remove everything.
-22. [ ] Afterwards, from the Mac: remove the PC from the accounts (the Account card's **Manage**
+24. [ ] Afterwards, from the Mac: remove the PC from the accounts (the Account card's **Manage**
         on the Mac, or `npm run admin -- --env <env> show <email>` to check), and delete the test
         accounts you made for it.

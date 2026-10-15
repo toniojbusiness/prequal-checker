@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ProfileRef, ProfilesView } from "../shared/types";
-import { withLock, writeAtomic } from "./files";
+import { updateShared, withLock, writeAtomic } from "./files";
 
 /**
  * Several named profiles, each one person's: its encrypted profile (every field, password and
@@ -407,6 +407,101 @@ export function deleteProfile(id: string): void {
   writeIndex({ ...index, active, actives: { ...index.actives, [entry.owner!]: next }, profiles });
   rmSync(dirOf(id), { recursive: true, force: true });
   if (current?.id === id) use(mine.find((p) => p.id === next)!);
+}
+
+/** A profile's own files that a move file carries (moveFile.ts): its values, encrypted, and its real site ledger. */
+const PROFILE_FILE = "profile.bin";
+const LEDGER_FILE = "site-ledger.json";
+/** What else makes a profile not empty: its Gmail connection, test outcomes and YOLO history. */
+const OTHER_FILES = ["gmail.bin", "site-ledger-test.json", "yolo-runs"];
+
+/** One of the account's profiles as a move file carries it: its name, its values as saved (null for none) and its site ledger's. */
+export interface ProfileContent {
+  name: string;
+  profile: Record<string, unknown> | null;
+  ledger: Record<string, unknown> | null;
+}
+
+/**
+ * Every profile of the account signed in, in the order they were made, as a move file carries it.
+ * A profile or ledger that can't be read throws, naming the profile, so an export never leaves
+ * one out unsaid.
+ */
+export function profilesContent(): ProfileContent[] {
+  inUse();
+  return owned(readIndex()).map((entry) => {
+    const dir = dirOf(entry.id);
+    const read = <T>(file: string, parse: (data: Buffer) => T): T | null => {
+      if (!existsSync(path.join(dir, file))) return null;
+      try {
+        return parse(readFileSync(path.join(dir, file)));
+      } catch (err) {
+        if ((err as { code?: unknown }).code === VAULT_UNAVAILABLE) throw err;
+        throw new Error(`The profile "${entry.name}" couldn't be read, so nothing was exported. Open it and save its details again, then export.`, { cause: err });
+      }
+    };
+    return {
+      name: entry.name,
+      profile: read(PROFILE_FILE, (data) => JSON.parse(theVault().decrypt(data)) as Record<string, unknown>),
+      ledger: read(LEDGER_FILE, (data) => JSON.parse(data.toString("utf8")) as Record<string, unknown>),
+    };
+  });
+}
+
+/** The account's profiles here, each with whether it is empty: never filled in, with no site outcomes, Gmail or YOLO history. */
+export function profilesHere(): Array<ProfileRef & { empty: boolean }> {
+  inUse();
+  return owned(readIndex()).map(({ id, name }) => ({ id, name, empty: ![PROFILE_FILE, LEDGER_FILE, ...OTHER_FILES].some((f) => existsSync(path.join(dirOf(id), f))) }));
+}
+
+/**
+ * Writes `content`'s files into the profile folder `dir`, each whole or not at all and with its
+ * lock held, as a command-line run or a spool runner may be writing it; a part it lacks is removed.
+ */
+function writeContent(dir: string, content: ProfileContent): void {
+  const ledger = path.join(dir, LEDGER_FILE);
+  updateShared(ledger, () => (content.ledger ? writeAtomic(ledger, JSON.stringify(content.ledger, null, 2)) : rmSync(ledger, { force: true })));
+  const values = path.join(dir, PROFILE_FILE);
+  updateShared(values, () => (content.profile ? writeAtomic(values, theVault().encrypt(JSON.stringify(content.profile))) : rmSync(values, { force: true })));
+}
+
+/**
+ * Imports a move file's profiles into the account's (moveFile.ts planImport): `add` as new
+ * profiles, each in a browser storage of its own and with no Gmail connection; `replace`'s values
+ * and ledger put in place of profile `id`'s, its Gmail connection, YOLO history and browser storage
+ * kept; and the empty profiles `remove` deleted. Each new profile's folder is made whole beside the
+ * others before the list names it, and the list is saved once, so a start cut short finds the
+ * profiles as they were or as imported. The profile in use stays, or is the first added if it was
+ * removed. Returns the removed profiles' browser storage, to clear.
+ */
+export function importProfiles(add: ReadonlyArray<{ name: string; content: ProfileContent }>, replace: ReadonlyArray<{ id: string; content: ProfileContent }>, remove: readonly string[]): string[] {
+  const from = inUse();
+  const index = readIndex();
+  const mine = owned(index);
+  for (const { id } of replace) entryOf(index, id);
+  for (const id of remove) entryOf(index, id);
+  const left = mine.filter((p) => !remove.includes(p.id));
+  const entries: Entry[] = [];
+  for (const { name, content } of add) {
+    const clean = cleanName(name, [...left, ...entries]);
+    const id = newId();
+    const staging = `${dirOf(id)}.partial`;
+    rmSync(staging, { recursive: true, force: true });
+    mkdirSync(staging, { recursive: true });
+    writeContent(staging, content);
+    renameSync(staging, dirOf(id));
+    entries.push({ id, name: clean, partition: `persist:profile-${id}`, owner: from.owner! });
+  }
+  if (!left.length && !entries.length) throw new Error("An import can't leave the account no profile");
+  for (const { id, content } of replace) writeContent(dirOf(id), content);
+  const removed = index.profiles.filter((p) => remove.includes(p.id));
+  const next = remove.includes(from.id) ? (entries[0] ?? left[0]!) : from;
+  const profiles = [...index.profiles.filter((p) => !remove.includes(p.id)), ...entries];
+  const active = remove.includes(index.active) ? next.id : index.active;
+  writeIndex({ ...index, active, actives: { ...index.actives, [from.owner!]: next.id }, profiles });
+  for (const entry of removed) rmSync(dirOf(entry.id), { recursive: true, force: true });
+  if (next.id !== from.id) use(next);
+  return removed.map((p) => p.partition);
 }
 
 /**

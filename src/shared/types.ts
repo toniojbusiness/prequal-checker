@@ -594,6 +594,50 @@ export interface ProfilesView {
 }
 
 /**
+ * A move file chosen to import (docs/moving-computers.md): its name, before the passphrase opens
+ * it. Nothing of what it holds is known yet.
+ */
+export interface MoveFileChosen {
+  file: string;
+}
+
+/** One profile of a move file, as the import's preview lists it. */
+export interface MovePreviewProfile {
+  name: string;
+  /** Whether it carries saved values: false for a profile that was never filled in. */
+  details: boolean;
+  /** The sites it has an account on, those done without one, its saved site passwords and its Site questions answers. */
+  accounts: number;
+  done: number;
+  passwords: number;
+  answers: number;
+  /** This computer's profile of the same name (any case), which the import keeps beside it or replaces, as chosen. */
+  sameAs: string | null;
+}
+
+/** What an opened move file would add, for the user to choose from before anything changes. */
+export interface MoveImportPreview {
+  file: string;
+  exportedAt: string;
+  profiles: MovePreviewProfile[];
+  /** This computer's profiles of the account that the import keeps: they count toward the plan's limit. */
+  kept: number;
+  /** Its empty profiles (never filled in, no site outcomes, no Gmail): the import takes their place. */
+  empty: string[];
+  /** How many profiles the plan allows; null for any number. */
+  max: number | null;
+}
+
+/** What to do with a move file's profile, by its place in the preview: left out, added, or (same name) put in place of this computer's. */
+export type MoveImportChoice = "skip" | "add" | "replace";
+
+/** The profiles after an import, with what was imported, by name, for the Activity line. */
+export interface MoveImported extends ProfilesView {
+  added: string[];
+  replaced: string[];
+}
+
+/**
  * Where a saved profile stands on the sites, for the site list's marks and the overview: the
  * sites it has an account on, and those done without one (a prequalification submitted). The
  * profile in use's comes from its ledger as it changes; the others' as last read from theirs.
@@ -896,6 +940,20 @@ export interface Api {
    * another first. `notice` is set when its Gmail access couldn't be revoked with Google.
    */
   deleteProfile(id: string): Promise<ProfilesView & { notice?: string }>;
+  /**
+   * Saves the account's profiles (values, passwords, Site questions answers and site outcomes; not
+   * Gmail) in one file locked with `passphrase`, typed twice, where the user picks in a save
+   * dialog: the file's name, or null when the dialog was cancelled. The passphrase is never kept.
+   */
+  exportProfiles(passphrase: string, again: string): Promise<{ file: string; count: number } | null>;
+  /** Picks a move file to import, in an open dialog: null when cancelled. */
+  chooseMoveFile(): Promise<MoveFileChosen | null>;
+  /** Opens the chosen file with `passphrase`: what it would add. A wrong passphrase or a changed file changes nothing. */
+  unlockMoveFile(passphrase: string): Promise<MoveImportPreview>;
+  /** Imports the opened file's profiles, one choice each in the preview's order, into the account's. */
+  importMoveFile(choices: MoveImportChoice[]): Promise<MoveImported>;
+  /** Forgets the chosen or opened file. */
+  cancelMoveFile(): Promise<void>;
   /** The saved profile in use, or null before its values are saved. */
   getProfile(): Promise<ProfileView | null>;
   saveProfile(input: ProfileInput): Promise<ProfileView>;
