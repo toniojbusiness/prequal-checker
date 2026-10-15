@@ -75,7 +75,7 @@ export function sendersOverlap(a: readonly string[], b: readonly string[]): bool
   }));
 }
 
-/** What the queue does next: start an entry, wait for a running site to end, or wait for codes. */
+/** What the queue does next: start an entry, wait for a running site to end, or wait for a platform's codes or new accounts. */
 export type NextStep =
   | { start: YoloSite; adapter: Adapter | null }
   | { wait: "running" }
@@ -253,7 +253,7 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
     const left = run.sites.filter((s) => s.state === "queued").length;
     run.waiting = {
       until: new Date(step.until).toISOString(),
-      reason: `${left === 1 ? "The site left waits" : `The ${left} sites left wait`} for codes: ${step.reason}`,
+      reason: `${left === 1 ? "The site left waits for its platform" : `The ${left} sites left wait for their platform`}: ${step.reason}`,
       limit: true,
     };
     const ms = Math.max(1000, step.until - Date.now());

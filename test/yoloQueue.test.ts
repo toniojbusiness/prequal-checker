@@ -162,7 +162,7 @@ test("marks the sites whose platform sends no codes now as waiting, runs the oth
   assert.match(seen[0] ?? "", /^Waits for shopify to send this address codes again, about /);
   assert.ok(d.ran[2]!.start >= 280, "shop waited for its platform");
   assert.equal(run.sites[0]!.deferred, undefined, "no longer marked waiting once it ran");
-  assert.ok(waits.some((w) => /^The site left waits for codes: Shopify sends/.test(w)));
+  assert.ok(waits.some((w) => /^The site left waits for its platform: Shopify sends/.test(w)));
   openAt = 0;
 });
 

@@ -25,6 +25,7 @@ const KNOWN: Array<{ id: string; name: string; families: RegExp }> = [
   // Deckers Brands' stores share one Salesforce storefront (families/deckers.ts).
   { id: "sfcc", name: "Salesforce Commerce Cloud", families: /sfcc|salesforce|demandware|^deckers$/ },
   { id: "magento", name: "Magento", families: /magento|adobe-commerce/ },
+  { id: "bigcommerce", name: "BigCommerce", families: /^bigcommerce$/ },
   { id: "kroger", name: "Kroger's B2C sign-in", families: /kroger/ },
 ];
 

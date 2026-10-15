@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { CodeQuotas, KNOWN_LIMITS, learnLimit, quotaFile, quotaState, type CodeRequest } from "../src/main/codeQuota";
+import { CodeQuotas, countsAccounts, KNOWN_LIMITS, learnLimit, quotaFile, quotaState, type CodeRequest } from "../src/main/codeQuota";
 import type { Platform } from "../src/main/platforms";
 
 const MIN = 60_000;
@@ -24,6 +24,21 @@ test("Shopify is paced at 4 codes an address per 65 minutes: the 5th waits until
   assert.equal(!state.open && state.until, T0 + 65 * MIN);
   assert.match(!state.open ? state.reason : "", /^Shopify sends one address about 4 codes per 65 min, and this one has had 4, so its sites wait until /);
   assert.deepEqual(quotaState(shopify, four, shopifyLimit, T0 + 65 * MIN), { open: true }, "open once the first code is 65 minutes old");
+});
+
+test("BigCommerce is paced at 4 new accounts an address per 30 minutes, which count its create runs, not codes", () => {
+  const bigcommerce: Platform = { id: "bigcommerce", name: "BigCommerce", shared: true };
+  assert.equal(countsAccounts(bigcommerce), true);
+  assert.equal(countsAccounts(shopify), false);
+  const limit = { ...KNOWN_LIMITS.bigcommerce!, source: "known" as const };
+  // 2026-10-15: five created within two minutes, then every create refused.
+  const four = [0, 0.5, 1, 1.5].map((m) => asked(m, "received", `shop${m}-signup`));
+  assert.deepEqual(quotaState(bigcommerce, four.slice(0, 3), limit, T0 + 2 * MIN), { open: true });
+  const state = quotaState(bigcommerce, four, limit, T0 + 2 * MIN);
+  assert.equal(!state.open && state.until, T0 + 30 * MIN);
+  assert.match(!state.open ? state.reason : "", /^BigCommerce makes one address about 4 new accounts per 30 min, and this one has had 4, so its sites wait until /);
+  assert.equal(quotaState(bigcommerce, four.slice(0, 2), limit, T0 + 2 * MIN, 2).open, false, "create runs still going count too");
+  assert.deepEqual(quotaState(bigcommerce, four, limit, T0 + 30 * MIN), { open: true });
 });
 
 test("codes being asked for count against the limit before their results are in", () => {
