@@ -568,7 +568,15 @@ userData folder.
 
 1. **Never submit during development.** Only use `--test-run`, which stops on the final button
    ("ready-to-submit"). Never run the app normally against a site, never click the final button
-   yourself, and never call the site's sign-up or application API.
+   yourself, and never call the site's sign-up or application API. A test run (and a health check)
+   also never clicks any button, `next` included, on a step that may send the form whatever its
+   button says. For a prequalification or quote, that is a step that asks the SSN, carries a
+   credit-check disclosure ("soft inquiry", "credit report", "authorize ... to obtain", "By clicking
+   ... pre-qualify"), or has a button that names the check. For a sign-up, it is a step with its
+   terms box on screen. It stops there with "test mode: stopped at the final step"
+   (`testRunStopsAt` in `stepFiller.ts`). Purefy's last step, the SSN with only a "Next", sent its
+   prequalification from a test run before this guard existed. Know a one-question-a-page flow's
+   last step before its first test run, and keep `next` off it.
 2. **`submit` matches only the final button**, anchored (`^...$`): the button that creates the
    account, or the prequalification's final submit. `next` matches only buttons that move
    between steps; if the final button itself says "Continue", set `next: /(?!)/`. Where the
