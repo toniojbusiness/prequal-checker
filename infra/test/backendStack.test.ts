@@ -19,7 +19,7 @@ function synth(name: EnvironmentName, config: EnvironmentConfig = deployable[nam
 }
 
 /** Every function, by its name after the environment's prefix. */
-const FUNCTIONS = ["preSignUp", "health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "sessionsLease", "sessionsRelease", "profilesClaim", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "billingCheckout", "billingPortal", "runsStart", "stripeWebhook"];
+const FUNCTIONS = ["preSignUp", "postConfirmation", "health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "sessionsLease", "sessionsRelease", "profilesClaim", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "billingCheckout", "billingPortal", "runsStart", "stripeWebhook"];
 /** Every route. */
 const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /billing/checkout", "POST /billing/portal", "POST /runs", "POST /webhooks/stripe"];
 /** The routes open to anyone: the health check, and Stripe's webhook, whose every request's signature the function checks. */
@@ -169,6 +169,11 @@ for (const name of ENVIRONMENTS) {
     assert.deepEqual(calls("health"), []);
     // The pre sign-up trigger asks DNS alone.
     assert.deepEqual(calls("preSignUp"), []);
+    // A password reset's: when it signed every computer out, on the ACCOUNT item, and Cognito's global sign-out of the user.
+    assert.deepEqual(calls("postConfirmation"), [
+      { actions: ["dynamodb:UpdateItem"], resource: table },
+      { actions: ["cognito-idp:AdminUserGlobalSignOut"], resource: pool },
+    ]);
     // The table's items alone: not its index, and no scan or batch. The fingerprint secret is read
     // by the functions that key what the app fingerprints (computers, profiles), and no other.
     const fingerprint = { actions: ["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"], resource: { Ref: "FingerprintSecret" } };
@@ -303,16 +308,19 @@ for (const name of ENVIRONMENTS) {
     assert.deepEqual(pool.EmailConfiguration, { EmailSendingAccount: "COGNITO_DEFAULT" });
   });
 
-  test(`${name}: the pre sign-up trigger checks a new account's email and confirms it, and Cognito alone may call it`, () => {
+  test(`${name}: the pre sign-up trigger checks a new account's email and confirms it, the post confirmation trigger signs a reset password's account out everywhere, and Cognito alone may call them`, () => {
     const pool = only(template, "AWS::Cognito::UserPool").Properties as Record<string, any>;
-    const trigger = Object.entries(template.findResources("AWS::Lambda::Function")).find(([, fn]) => fn.Properties.FunctionName === `prequal-checker-${name}-preSignUp`);
-    assert.ok(trigger);
-    assert.deepEqual(pool.LambdaConfig, { PreSignUp: { "Fn::GetAtt": [trigger[0], "Arn"] } });
-    const permissions = Object.values(template.findResources("AWS::Lambda::Permission")).filter((p) => JSON.stringify(p.Properties.FunctionName) === JSON.stringify({ "Fn::GetAtt": [trigger[0], "Arn"] }));
-    assert.deepEqual(
-      permissions.map((p) => [p.Properties.Principal, p.Properties.SourceArn]),
-      [["cognito-idp.amazonaws.com", { "Fn::GetAtt": ["UserPool", "Arn"] }]],
-    );
+    const trigger = (handler: string) => Object.entries(template.findResources("AWS::Lambda::Function")).find(([, fn]) => fn.Properties.FunctionName === `prequal-checker-${name}-${handler}`)!;
+    const [preSignUp, postConfirmation] = [trigger("preSignUp"), trigger("postConfirmation")];
+    assert.ok(preSignUp && postConfirmation);
+    assert.deepEqual(pool.LambdaConfig, { PreSignUp: { "Fn::GetAtt": [preSignUp[0], "Arn"] }, PostConfirmation: { "Fn::GetAtt": [postConfirmation[0], "Arn"] } });
+    for (const [id] of [preSignUp, postConfirmation]) {
+      const permissions = Object.values(template.findResources("AWS::Lambda::Permission")).filter((p) => JSON.stringify(p.Properties.FunctionName) === JSON.stringify({ "Fn::GetAtt": [id, "Arn"] }));
+      assert.deepEqual(
+        permissions.map((p) => [p.Properties.Principal, p.Properties.SourceArn]),
+        [["cognito-idp.amazonaws.com", { "Fn::GetAtt": ["UserPool", "Arn"] }]],
+      );
+    }
   });
 
   test(`${name}: the webhook's secret is the random placeholder CloudFormation made once, never regenerated over Stripe's`, () => {

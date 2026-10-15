@@ -89,6 +89,21 @@ test("the app is built internal unless PQ_BUILD says customer, whose main.js tak
   assert.ok(inputs[1] > 100, "an internal build holds every site");
 });
 
+test("only an internal build carries the health check's test address: a customer's main and sidebar have none", () => {
+  const found = catalogScript(`async (c) => {
+    const { build } = await import("esbuild");
+    const backend = { environment: "dev", endpoints: null };
+    const bundle = async (entry, platform, define) => (await build({ entryPoints: [entry], bundle: true, write: false, platform, format: platform === "node" ? "cjs" : "iife", external: ["electron"], logLevel: "silent", define, plugins: define?.__PQ_BUILD__ === '"customer"' ? [c.noSites] : [] })).outputFiles[0].text;
+    const has = (text) => text.includes(c.HEALTH_EMAIL);
+    return {
+      customerMain: has(await bundle("src/main/main.ts", "node", c.mainDefines("customer", backend))),
+      internalMain: has(await bundle("src/main/main.ts", "node", c.mainDefines("internal", backend))),
+      sidebar: has(await bundle("src/renderer/renderer.ts", "browser")),
+    };
+  }`);
+  assert.deepEqual(found, { customerMain: false, internalMain: true, sidebar: false });
+});
+
 test("a catalog is the sites bundle and its manifest: every site file, run as a registry, versioned by its build time and content", () => {
   const built = catalogScript(`async (c) => {
     const { code, manifest, manifestText } = await c.buildCatalog("dev", new Date("2026-10-14T11:00:00Z"));

@@ -34,6 +34,18 @@ export function buildMode(value = process.env.PQ_BUILD || "internal") {
   return value;
 }
 
+/**
+ * The address the owner's health check fills in, in place of the profile's (docs/health-check.md):
+ * an internal build's alone. A customer build carries none: its check fills in the customer's own
+ * profile and never sends it (src/main/healthRunner.ts).
+ */
+export const HEALTH_EMAIL = "test_app_cp123@gmail.com";
+
+/** What build.mjs defines in the main process's bundle: the backend, which build it is, and the health check's address (an internal build's, null in a customer's). */
+export function mainDefines(mode, backend) {
+  return { __PQ_BACKEND__: JSON.stringify(backend), __PQ_BUILD__: JSON.stringify(mode), __PQ_HEALTH_EMAIL__: JSON.stringify(mode === "internal" ? HEALTH_EMAIL : null) };
+}
+
 /** An esbuild plugin that puts src/main/noSites.ts, a registry of no sites, in place of the generated one: a customer build's. */
 export const noSites = {
   name: "no-sites",

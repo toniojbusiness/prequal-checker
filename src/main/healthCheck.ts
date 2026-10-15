@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
-import { HEALTH_DUE_DAYS, needOf, type HealthCheck, type HealthOutcome, type HealthSite, type HealthView } from "../shared/types";
+import { HEALTH_DUE_DAYS, needOf, type HealthCheck, type HealthOutcome, type HealthSite, type HealthView, type Profile } from "../shared/types";
 import { parkedReason } from "./adapters/guards";
 import type { FillOutcome, PageShape } from "./adapters/stepFiller";
 import { whyNotSaved, writeAtomic } from "./files";
@@ -9,6 +9,18 @@ import { whyNotSaved, writeAtomic } from "./files";
  * The weekly health check's rules (the run itself is healthRunner.ts): how a site's test run is
  * judged, how its form is compared with the last check's, and what is kept between checks.
  */
+
+/**
+ * The profile a check fills sites with, and what of it no request may carry: with `address` (the
+ * owner's internal build's, buildMode.ts), the profile with that address in place of its own, and
+ * nothing withheld, as its codes go to that address; with none (a customer's build), the profile
+ * as it is, its email, phone and SSN never sent, so no site creates, submits or emails or texts a
+ * code (healthRunner.ts stops a site's check at the first request that would carry one).
+ */
+export function healthProfile(saved: Profile, address: string | null): { profile: Profile; withheld: string[] } {
+  if (address) return { profile: { ...saved, email: address }, withheld: [] };
+  return { profile: saved, withheld: [saved.email, saved.phone, saved.ssn].map((value) => (value ?? "").trim()).filter(Boolean) };
+}
 
 /** A site's form as a check saw it: per page reached, its fields' controls and wordings, sorted. */
 export type Fingerprint = string[][];
@@ -75,6 +87,8 @@ export interface CheckEnd {
   blocked?: string;
   /** The page asked for a code texted to a phone. */
   texted?: boolean;
+  /** A customer's check: it stopped at a request that would have carried the profile's email, phone or SSN, which was never sent. */
+  withheld?: boolean;
   /** How its form differs from the last check's (formChange). */
   change?: string | null;
 }
@@ -122,7 +136,8 @@ export function judge(end: CheckEnd): { outcome: HealthOutcome; reason: string }
   // A changed form, said after what the run did: "..., and since the last check, "phone" was added."
   const withChange = (reason: string) => (end.change ? `${reason.replace(/[.!?]$/, "")}, and since the last check, ${end.change}.` : reason);
   let reached: string | undefined;
-  if (end.handOff && needOf(end.handOff) === "code") reached = "It reached its emailed-code step.";
+  if (end.withheld) reached = "It filled up to the step that sends your details, and stopped there.";
+  else if (end.handOff && needOf(end.handOff) === "code") reached = "It reached its emailed-code step.";
   else if (end.outcome === "final-step") reached = end.kind === "signup" ? "It filled up to its create button." : end.kind === "quote" ? "It filled up to its quote button." : "It filled up to its final step.";
   else if (end.outcome && REACHED[end.outcome]) reached = REACHED[end.outcome];
   if (reached) return { outcome: end.change ? "changed" : "passed", reason: withChange(reached) };

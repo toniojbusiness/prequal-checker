@@ -42,7 +42,7 @@ export class BackendStack extends Stack {
     const feature: FeatureProps = { config, code, prefix: `prequal-checker-${config.name}` };
 
     const data = new Data(this, "Data", feature);
-    const auth = new Auth(this, "Auth", feature);
+    const auth = new Auth(this, "Auth", { ...feature, data });
     const api = new Api(this, "Api", { ...feature, auth });
     const features = { ...feature, api, data };
     // Made before the account, which links the terms' documents published on it.

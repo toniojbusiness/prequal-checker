@@ -32,6 +32,12 @@ const REFRESH_MARGIN_MS = 5 * 60_000;
 /** What the card says once this computer was removed from the account (docs/api-contract.md, DELETE /devices/{installationId}). */
 export const REMOVED_NOTICE = "This computer was removed from your OneProfile account, so it's signed out here. Sign in again to add it back, if your plan has room for it.";
 
+/** Where the account's password was reset (an answer of 401 signed_out): every computer signed in was signed out. */
+export const PASSWORD_RESET_NOTICE = "Your OneProfile password was reset, which signed out every computer on your account. Sign in with the new password.";
+
+/** On the computer that reset it. */
+export const RESET_NOTICE = "Your password is changed, and every computer signed in to your account is signed out. Sign in with the new password.";
+
 /** This computer, as Cognito remembers it for an account. */
 interface StoredDevice {
   /** The account's USER_ID_FOR_SRP, which the device's sign-in names. */
@@ -275,7 +281,7 @@ export class AuthService {
       throw problem(err, "reset");
     }
     this.flow = null;
-    this.notice = "Your password is changed. Sign in with it.";
+    this.notice = RESET_NOTICE;
     return this.view();
   }
 
@@ -326,6 +332,16 @@ export class AuthService {
   removedHere(): void {
     const session = this.read().session;
     if (session) this.endSession(session.refreshToken, REMOVED_NOTICE);
+  }
+
+  /**
+   * The account's password was reset (an answer of 401 signed_out): the backend signed out every
+   * computer on it (backend/src/handlers/postConfirmation.ts), and this sign-in ends here too,
+   * saying why. Its refresh token was revoked with the rest.
+   */
+  signedOutByReset(): void {
+    const session = this.read().session;
+    if (session) this.endSession(session.refreshToken, PASSWORD_RESET_NOTICE);
   }
 
   /**

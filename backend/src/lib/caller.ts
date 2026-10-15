@@ -27,6 +27,8 @@ export interface Caller {
    * `cognito:groups`, which only the administrator's script can put it in. Never anything the app sends.
    */
   owner: boolean;
+  /** When the access token was issued (its `iat`), in seconds since the epoch; null in a token without one. */
+  issuedAt: number | null;
 }
 
 /** A machine key as the app makes them: an HMAC-SHA256, base64url (computers.ts). */
@@ -56,7 +58,21 @@ export function callerOf(event: APIGatewayProxyEventV2WithJWTAuthorizer): Caller
     deviceKey: typeof claims.device_key === "string" && DEVICE_KEY.test(claims.device_key) ? claims.device_key : null,
     username: typeof claims.username === "string" && claims.username ? claims.username : claims.sub,
     owner: groupsIn(claims["cognito:groups"]).includes(OWNER_GROUP),
+    // API Gateway hands a number claim to the function as a string.
+    issuedAt: Number.isSafeInteger(Number(claims.iat)) && Number(claims.iat) > 0 ? Number(claims.iat) : null,
   };
+}
+
+/**
+ * 401 signed_out where `caller`'s token is from a sign-in the account's last password reset ended
+ * (AccountItem.signedOutAt, postConfirmation.ts): issued before it. Cognito's own global sign-out
+ * revoked the refresh tokens, but an access token stays valid to API Gateway's authorizer until it
+ * expires, so the backend refuses it itself, and the app signs out at once. Null otherwise.
+ */
+export function signedOutRefusal(account: { signedOutAt?: string } | null | undefined, caller: Pick<Caller, "issuedAt">): Response | null {
+  const at = account?.signedOutAt ? Date.parse(account.signedOutAt) : Number.NaN;
+  if (Number.isNaN(at) || caller.issuedAt === null || caller.issuedAt * 1000 >= at) return null;
+  return json(401, { error: "signed_out", message: "The account's password was reset, which signed out every computer: sign in again" });
 }
 
 /** A route's work for a signed-in caller: the caller, or callerOf's 401. */

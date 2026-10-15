@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { ApiClient } from "../src/main/api/apiClient";
-import { AuthService, REMOVED_NOTICE } from "../src/main/api/authService";
+import { AuthService, PASSWORD_RESET_NOTICE, REMOVED_NOTICE, RESET_NOTICE } from "../src/main/api/authService";
 import { Cognito } from "../src/main/api/cognito";
 import type { BackendConfig } from "../src/main/api/config";
 import type { AuthView } from "../src/shared/types";
@@ -273,7 +273,8 @@ test("a forgotten password: a code emailed, then a new password, and signing in 
   assert.match(await refusal(auth.resetPassword(RESET_CODE, "weak")), /at least 12 characters/);
   const reset = await auth.resetPassword(RESET_CODE, NEW_PASSWORD);
   assert.equal(reset.step, null);
-  assert.equal(reset.notice, "Your password is changed. Sign in with it.");
+  assert.equal(reset.notice, RESET_NOTICE);
+  assert.match(RESET_NOTICE, /every computer signed in to your account is signed out/);
   assert.match(await refusal(auth.signIn("sam@example.com", PASSWORD)), /don't match/);
   assert.equal((await auth.signIn("sam@example.com", NEW_PASSWORD)).email, "sam@example.com");
 });
@@ -305,6 +306,18 @@ test("this computer removed from the account (an answer saying so) ends the sign
   assert.match(REMOVED_NOTICE, /removed from your OneProfile account/);
   // Signed out already, it is nothing more.
   auth.removedHere();
+  assert.equal(told.length, 1);
+});
+
+test("a password reset elsewhere (an answer of 401 signed_out) ends the sign-in here, saying why", async () => {
+  const { auth } = service();
+  await signedUp(auth);
+  const told: AuthView[] = [];
+  auth.onChange((view) => told.push(view));
+  auth.signedOutByReset();
+  assert.equal(auth.signedIn(), false);
+  assert.deepEqual([told.length, told[0]?.email, told[0]?.notice, told[0]?.lastEmail], [1, null, PASSWORD_RESET_NOTICE, "sam@example.com"]);
+  auth.signedOutByReset();
   assert.equal(told.length, 1);
 });
 

@@ -70,7 +70,11 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
   period or tester grant over, unpaid past the grace, no trial to be had), `403 review_required` (unusual use: the
   device is to be checked again, how to be decided with the checks). Built (`accountRefusal`) but for
   `review_required`, which comes with Phase 6's unusual-use checks; they are the same decision as
-  `GET /me`'s `account.access`, made at the server's time. Before them all comes the device's: a
+  `GET /me`'s `account.access`, made at the server's time. Before them all comes the token's: an
+  access token issued (`iat`) before the account's last password reset (`signedOutAt`, set by the
+  user pool's post confirmation trigger) is refused `401 signed_out` on every route that reads the
+  account (the checked ones, `GET /me` and the billing routes), as the reset signed out every
+  computer. Then the device's: a
   sign-in whose device was removed is refused `403 device_removed` on every route, the device
   routes too. Then, on the routes that need an active device, `403 device_unregistered`; and last, on the routes that need the session, `403 session_required` or
   `409 session_taken_over`.
@@ -98,6 +102,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 400 | `tester_email_invalid` | `POST /admin/testers` with an email the user pool won't take |
 | 400 | `tester_is_owner` | `POST /admin/testers` with the owner's own email |
 | 401 | `access_token_required` | An ID token, or a token without a subject, in place of an access token |
+| 401 | `signed_out` | The token is from a sign-in the account's password reset ended (issued before its `signedOutAt`): the app signs out, saying the password was reset |
 | 403 | `terms_required` | The current terms aren't accepted; `current` |
 | 403 | `account_disabled`, `account_expired`, `review_required` | The account's state, above; `account_expired` adds `reason` |
 | 403 | `device_unregistered` | This sign-in hasn't registered the installation as one of the account's devices (or sent no `X-Installation-Id`): register it |

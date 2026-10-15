@@ -1,7 +1,7 @@
 import type { AccountRecord, Accounts } from "./accounts.ts";
 import { accountStatus, neverBilled } from "./accountState.ts";
 import { removed, standingOf } from "./devices.ts";
-import type { Caller } from "./caller.ts";
+import { type Caller, signedOutRefusal } from "./caller.ts";
 import { json, type Response } from "./http.ts";
 import { log as defaultLog, type Log } from "./log.ts";
 import type { PaymentProvider } from "./payments.ts";
@@ -25,7 +25,9 @@ import { type Users, usersFromEnvironment } from "./users.ts";
  * The portal takes the terms, a disabled account and a tester as they are, as the terms let anyone
  * cancel: a customer made a tester can still end the subscription it had.
  */
-export function billingRefusal(record: AccountRecord, caller: Pick<Caller, "installationId" | "deviceKey" | "owner">, route: "checkout" | "portal", now: Date): Response | null {
+export function billingRefusal(record: AccountRecord, caller: Pick<Caller, "installationId" | "deviceKey" | "owner" | "issuedAt">, route: "checkout" | "portal", now: Date): Response | null {
+  const signedOut = signedOutRefusal(record.account, caller);
+  if (signedOut) return signedOut;
   if (standingOf(record, caller) === "REMOVED") return removed();
   if (route === "portal") return null;
   if (neverBilled(accountStatus({ ...record, owner: caller.owner }, now))) return json(403, { error: "billing_exempt", message: "This account is never billed" });

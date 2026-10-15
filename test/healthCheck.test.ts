@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { PageShape } from "../src/main/adapters/stepFiller";
-import { checkOrder, fingerprintOf, formChange, HealthStore, healthFile, isDue, judge, keepsFingerprint } from "../src/main/healthCheck";
+import { checkOrder, fingerprintOf, formChange, HealthStore, healthFile, healthProfile, isDue, judge, keepsFingerprint } from "../src/main/healthCheck";
+import { testProfile } from "./profile";
 import type { HealthCheck } from "../src/shared/types";
 
 const field = (label: string, control = "text"): PageShape["fields"][number] => ({ control: control as never, inputType: control, label, question: "", name: "", required: true, combobox: false, matched: null });
@@ -86,4 +87,19 @@ test("a saved check the app closed during shows as cut short, its running sites 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the owner's check fills in its test address; a customer's, their own, withholding their email, phone and SSN", () => {
+  const owner = healthProfile(testProfile, "test_app_cp123@gmail.com");
+  assert.equal(owner.profile.email, "test_app_cp123@gmail.com");
+  assert.deepEqual(owner.withheld, [], "the test address takes the codes");
+  const customer = healthProfile(testProfile, null);
+  assert.equal(customer.profile, testProfile, "the customer's profile, as it is");
+  assert.deepEqual(customer.withheld, [testProfile.email, testProfile.phone, testProfile.ssn]);
+  assert.deepEqual(healthProfile({ ...testProfile, phone: " ", ssn: "" }, null).withheld, [testProfile.email], "only values the profile has");
+});
+
+test("a customer's site stopped before sending their details passed, however far it got", () => {
+  assert.deepEqual(judge({ kind: "signup", withheld: true }), { outcome: "passed", reason: "It filled up to the step that sends your details, and stopped there." });
+  assert.equal(judge({ kind: "prequal", withheld: true, change: '"phone" was added' }).outcome, "changed");
 });

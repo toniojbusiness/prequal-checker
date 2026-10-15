@@ -175,6 +175,10 @@ class SignedIn extends AuthService {
   override removedHere(): void {
     this.removed++;
   }
+  reset = 0;
+  override signedOutByReset(): void {
+    this.reset++;
+  }
 }
 
 test("an answer saying this computer was removed signs it out here, whichever service asked; others don't", async () => {
@@ -193,6 +197,10 @@ test("an answer saying this computer was removed signs it out here, whichever se
   await assert.rejects(backend.profiles.claim("f".repeat(43)));
   assert.equal(auth.removed, 2);
   await backend.device.current();
+  // The account's password reset on another computer: every sign-in of it is over, this one too.
+  answers = [json(401, { error: "signed_out" })];
+  await assert.rejects(backend.api!.get("/me"));
+  assert.deepEqual([auth.reset, auth.removed], [1, 2]);
 });
 
 test("a request refused for the account asks the backend again what it is, for the card; the device routes' own refusals are theirs", async () => {
