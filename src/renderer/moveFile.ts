@@ -1,4 +1,5 @@
 import { PASSPHRASE_MIN, passphraseProblem, passphraseStrength, STRENGTH_LABELS } from "../shared/passphrase";
+import { profileLimitNote } from "../shared/plan";
 import type { Api, MoveImportChoice, MoveImported, MoveImportPreview, MovePreviewProfile, ProfilesView } from "../shared/types";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -221,14 +222,15 @@ export function initMoveFile(api: Api, h: H, panel: HTMLElement, opts: Options):
       const adding = choices.filter((c) => c === "add").length;
       const replacing = choices.filter((c) => c === "replace").length;
       const total = view.kept + adding;
-      const over = view.max !== null && total > view.max;
+      const { max } = view.limit;
+      const over = max !== null && total > max;
       limit.classList.toggle("field-error", over);
       limit.classList.toggle("field-hint", !over);
-      limit.textContent = view.max === null
+      limit.textContent = max === null
         ? `This computer will have ${plural(total, "profile")}.`
         : over
-          ? `Your plan allows ${plural(view.max, "profile")}, and this would make ${total} here. Leave ${total - view.max} out, or replace one of the same name.`
-          : `Your plan allows ${plural(view.max, "profile")}; this computer will have ${total}.`;
+          ? `${profileLimitNote(view.limit)} This would make ${total} here: leave ${total - max} out, or replace one of the same name.`
+          : `Your plan covers ${max} ${max === 1 ? "person" : "people"}; this computer will have ${plural(total, "profile")}.`;
       const count = adding + replacing;
       go.textContent = count ? `Import ${plural(count, "profile")}` : "Import";
       go.disabled = !count || over;

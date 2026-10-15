@@ -602,6 +602,18 @@ export interface ProfilesView {
 }
 
 /**
+ * How many people's profiles the account's plan covers (GET /me, the last answer within the
+ * offline day): `max` null for any number (OneProfile Run, the owner's) or where it isn't known;
+ * `trial` and `run` for what the note at the limit says (src/shared/plan.ts profileLimitNote). The
+ * backend still refuses a profile past it (POST /profiles/claim): this keeps one from being made.
+ */
+export interface ProfileLimit {
+  max: number | null;
+  trial: boolean;
+  run: boolean;
+}
+
+/**
  * A move file chosen to import (docs/moving-computers.md): its name, before the passphrase opens
  * it. Nothing of what it holds is known yet.
  */
@@ -632,8 +644,8 @@ export interface MoveImportPreview {
   kept: number;
   /** Its empty profiles (never filled in, no site outcomes, no Gmail): the import takes their place. */
   empty: string[];
-  /** How many profiles the plan allows; null for any number. */
-  max: number | null;
+  /** How many profiles the plan allows. */
+  limit: ProfileLimit;
 }
 
 /** What to do with a move file's profile, by its place in the preview: left out, added, or (same name) put in place of this computer's. */
@@ -779,6 +791,8 @@ export type AuthStep =
 export interface PlanView {
   state: "TRIAL" | "ACTIVE" | "PAST_DUE" | "CANCELLED" | "EXPIRED" | "DISABLED" | "OWNER" | "TESTER" | "unknown";
   plan: "pro" | "run" | null;
+  /** How many people's profiles the plan covers (GET /me's `profiles.max`, else `entitlements.maxProfiles`): null for any number, or where the answer doesn't say. */
+  maxProfiles: number | null;
   /** On OneProfile Run, the runs charged this month that started, and what each costs, in US cents: the card's count. Null on any other plan. */
   usage: { runs: number; centsPerRun: number } | null;
   /** The owner's account (unrestricted, never billed), a tester's while its grant runs, or neither: the backend's to say, from the token's group and the account's items. */
@@ -964,6 +978,10 @@ export interface Api {
    * another first. `notice` is set when its Gmail access couldn't be revoked with Google.
    */
   deleteProfile(id: string): Promise<ProfilesView & { notice?: string }>;
+  /** How many profiles the account's plan covers, as last known: Add profile waits at it. */
+  profileLimit(): Promise<ProfileLimit>;
+  /** Tells `callback` each time that changes (GET /me answered, signed in or out). */
+  onProfileLimit(callback: (limit: ProfileLimit) => void): void;
   /**
    * Saves the account's profiles (values, passwords, Site questions answers and site outcomes; not
    * Gmail) in one file locked with `passphrase`, typed twice, where the user picks in a save

@@ -212,6 +212,22 @@ app.whenReady().then(async () => {
       assert.equal(await js(`document.getElementById("sites-empty").hidden`), true);
     });
 
+    await check("the profile menu's New blank profile and New copy wait at the plan's people, saying why; below it, or with no limit, they don't", async () => {
+      const seen = (limit: object) => js<{ disabled: boolean[]; note: string | null }>(`(() => {
+        window.testHooks.emit("profileLimit", ${JSON.stringify(limit)});
+        const menu = document.getElementById("profile-menu");
+        if (menu.hidden) document.getElementById("profile-switch").click();
+        const items = [...menu.querySelectorAll(".menu-item")].filter((b) => /^New (blank profile|copy of)/.test(b.textContent));
+        return { disabled: items.map((b) => b.disabled), note: menu.querySelector(".menu-note")?.textContent ?? null };
+      })()`);
+      // Two profiles here: the trial's one person and Pro's two are taken; three, or Run's any number, aren't.
+      assert.deepEqual(await seen({ max: 1, trial: true, run: false }), { disabled: [true, true], note: "The free trial covers 1 person." });
+      assert.deepEqual(await seen({ max: 2, trial: false, run: false }), { disabled: [true, true], note: "Your plan covers 2 people. Remove one, or switch to OneProfile Run for any number." });
+      assert.deepEqual(await seen({ max: 3, trial: false, run: false }), { disabled: [false, false], note: null });
+      assert.deepEqual(await seen({ max: null, trial: false, run: true }), { disabled: [false, false], note: null });
+      await js(`document.getElementById("profile-switch").click(); ${frame}`);
+    });
+
     await check("the owner's Admin button opens the Admin view in the overview's place, its Testers panel listing them; any other account has neither", async () => {
       const plan = (view: object) => js(`window.testHooks.emit("plan", ${JSON.stringify({ state: "OWNER", plan: null, role: "owner", testerEndsAt: null, allowed: true, reason: "owner", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view })}); ${frame}`);
       const seen = () => js<{ button: boolean; pressed: string | null; admin: boolean; overview: boolean; panel: boolean; nav: string; summary: string; rows: string[] }>(`(() => ({

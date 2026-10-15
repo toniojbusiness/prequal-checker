@@ -2,7 +2,7 @@ import { app, dialog, ipcMain, session, type BrowserWindow, type IpcMainInvokeEv
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { passphraseProblem } from "../shared/passphrase";
-import type { MoveFileChosen, MoveImportChoice, MoveImported, MoveImportPreview } from "../shared/types";
+import type { MoveFileChosen, MoveImportChoice, MoveImported, MoveImportPreview, ProfileLimit } from "../shared/types";
 import { writeAtomic } from "./files";
 import { MOVE_FILE_EXTENSION, MOVE_FILE_MAX_BYTES, MoveFileError, openMoveFile, planImport, previewImport, readMoveHeader, sealMoveFile, type MovePayload } from "./moveFile";
 import { importProfiles, profileId, profilesAccount, profilesContent, profilesHere, profilesView } from "./profiles";
@@ -21,12 +21,12 @@ export interface MoveFileDeps {
   canChangeProfile(): void;
   /** The profile in use changed or its values were replaced: the panel is made again for it. */
   profileChanged(): void;
-  /** How many profiles the plan allows (ProfileService.limit): null for any number, undefined where it can't be asked. */
-  limit(): Promise<number | null | undefined>;
+  /** How many profiles the plan covers: GET /me asked again, or offline, as last known (AccessGate.profileLimit). */
+  limit(): Promise<ProfileLimit>;
 }
 
 /** The file chosen to import, for the account that chose it, and once opened what it holds and the plan's limit then. */
-let chosen: { account: string; file: string; bytes: Buffer; opened?: { payload: MovePayload; max: number | null } } | null = null;
+let chosen: { account: string; file: string; bytes: Buffer; opened?: { payload: MovePayload; limit: ProfileLimit } } | null = null;
 
 /** Where the dialogs are answered from: the system's, or a --snapshot's own file. */
 let choose = {
@@ -100,11 +100,11 @@ async function unlock(deps: MoveFileDeps, passphrase: string): Promise<MoveImpor
   const now = chosenNow();
   if (!passphrase) throw new Error("Type the passphrase the file was exported with.");
   const payload = await openMoveFile(now.bytes, passphrase);
-  const max = (await deps.limit()) ?? null;
+  const limit = await deps.limit();
   // Signed out or chosen again meanwhile: that answer is the one that counts.
   if (chosen !== now) throw new Error("Choose the move file to import first.");
-  now.opened = { payload, max };
-  return previewImport(now.file, payload, profilesHere(), max);
+  now.opened = { payload, limit };
+  return previewImport(now.file, payload, profilesHere(), limit);
 }
 
 /** Imports the opened file's profiles as `choices` says, and forgets the file. */
@@ -112,8 +112,8 @@ async function importOpened(deps: MoveFileDeps, choices: MoveImportChoice[]): Pr
   const now = chosenNow();
   if (!now.opened) throw new Error("Type the file's passphrase first.");
   deps.canChangeProfile();
-  const { payload, max } = now.opened;
-  const plan = planImport(payload, profilesHere(), choices, max);
+  const { payload, limit } = now.opened;
+  const plan = planImport(payload, profilesHere(), choices, limit);
   const before = profileId();
   const names = new Map(profilesView().profiles.map((p) => [p.id, p.name]));
   const cleared = importProfiles(plan.add.map(({ name, from }) => ({ name, content: from })), plan.replace.map(({ id, from }) => ({ id, content: from })), plan.remove);

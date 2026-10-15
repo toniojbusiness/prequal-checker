@@ -1,4 +1,5 @@
-import type { Api, ProfileRef, ProfilesView } from "../shared/types";
+import { atProfileLimit, profileLimitNote } from "../shared/plan";
+import type { Api, ProfileLimit, ProfileRef, ProfilesView } from "../shared/types";
 import { initMoveFile } from "./moveFile";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -13,6 +14,8 @@ interface Options {
   cleanError(err: unknown): string;
   /** Why the profile in use can't change now (a site is running), or "". */
   why(): string;
+  /** How many profiles the plan covers: at it, New blank profile and New copy wait, saying so. */
+  limit(): ProfileLimit;
   /** The profile in use changed: everything shown of the last one is dropped and this one's loaded. */
   switched(view: ProfilesView): Promise<void>;
   /** The profiles changed (one added, renamed or deleted, or another in use), after `switched`. */
@@ -23,7 +26,8 @@ interface Options {
 /**
  * The profile card's switcher: the profile in use, and a menu that lists every saved profile to
  * switch to, then New blank profile, New copy, Rename and Delete, then Export and Import of the
- * move file (moveFile.ts). Adding and renaming ask for a name in the card; deleting asks first,
+ * move file (moveFile.ts). Once the profiles take all the people the plan covers, the two New
+ * items are disabled under a note saying so: a profile past it couldn't run. Adding and renaming ask for a name in the card; deleting asks first,
  * naming the profile, and is never offered for the last one. Every change is made by the main
  * process, which also refuses to switch while a site runs.
  */
@@ -128,11 +132,20 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     const only = view.profiles.length === 1;
     const sep = h("div", { className: "menu-sep" });
     sep.setAttribute("role", "separator");
-    const actions = [
-      item([h("span", { className: "menu-check" }), label("New blank profile")], () => ask({ kind: "add", copy: false }), { disabled: !!why, title: why || "Adds an empty profile and switches to it" }),
+    const limit = opts.limit();
+    const full = atProfileLimit(limit, view.profiles.length) ? profileLimitNote(limit) : "";
+    const adds = [
+      item([h("span", { className: "menu-check" }), label("New blank profile")], () => ask({ kind: "add", copy: false }), { disabled: !!why || !!full, title: why || full || "Adds an empty profile and switches to it" }),
       item([h("span", { className: "menu-check" }), label(`New copy of ${current.name}`)], () => ask({ kind: "add", copy: true }), {
-        disabled: !!why, title: why || "Adds a profile with this one's details, passwords and Site questions answers (not its site outcomes, YOLO history or Gmail connection), and switches to it",
+        disabled: !!why || !!full, title: why || full || "Adds a profile with this one's details, passwords and Site questions answers (not its site outcomes, YOLO history or Gmail connection), and switches to it",
       }),
+    ];
+    const note = full ? [h("p", { className: "menu-note", id: "profile-limit-note", textContent: full })] : [];
+    for (const el of note) el.setAttribute("role", "none");
+    if (full) for (const el of adds) el.setAttribute("aria-describedby", "profile-limit-note");
+    const actions = [
+      ...adds,
+      ...note,
       item([h("span", { className: "menu-check" }), label(`Rename ${current.name}…`)], () => ask({ kind: "rename" })),
       item([h("span", { className: "menu-check" }), label(`Delete ${current.name}…`)], () => ask({ kind: "delete" }), {
         className: "menu-item danger", disabled: only || !!why, title: only ? "Your only profile can't be deleted" : why || "Deletes this profile and everything kept for it, after you confirm",

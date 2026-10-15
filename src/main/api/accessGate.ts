@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import type { GateView, PlanView } from "../../shared/types";
+import { NO_PROFILE_LIMIT, profileLimitOf } from "../../shared/plan";
+import type { GateView, PlanView, ProfileLimit } from "../../shared/types";
 import { stamp, writeAtomic } from "../files";
 import type { Vault } from "../profiles";
 import type { AuthService } from "./authService";
@@ -15,7 +16,7 @@ import type { SubscriptionService } from "./subscriptionService";
  *
  * The backend's last word is GET /me's, whoever asked it (SubscriptionService's answers). An answer
  * that lets the account in is kept, encrypted, in userData/access-check.bin, with when it came, for
- * the account and user pool it was for: the app, a spool runner and command-line runs share it, as
+ * the account and user pool it was for, with the plan's limit on profiles then: the app, a spool runner and command-line runs share it, as
  * they share the sign-in (authService.ts), so each opens on it without asking again for a day, the
  * same day the site catalog may be used offline (sitesService.ts). Past it, the backend is asked;
  * unreachable, the gate stays shut and says so. An answer that doesn't let the account in removes
@@ -52,11 +53,13 @@ export interface AccessGateOptions {
   schedule?: (work: () => void, ms: number) => { cancel(): void };
 }
 
-/** The answer kept: the account it let in, and when (this computer's clock, ms). */
+/** The answer kept: the account it let in, when (this computer's clock, ms), and the plan's limit on profiles then. */
 interface Checked {
   pool: string;
   userId: string;
   at: number;
+  /** Absent in one kept by a version before it. */
+  profiles?: ProfileLimit;
 }
 
 /** The backend's last answer for the account signed in, this process's own. */
@@ -108,6 +111,18 @@ export class AccessGate {
     return this.isOpen() ? this.options.auth.userId() : null;
   }
 
+  /**
+   * How many profiles the signed-in account's plan covers: as the backend's last answer said, or
+   * offline, as the one kept for the day said; no limit where neither says.
+   */
+  profileLimit(): ProfileLimit {
+    const userId = this.options.auth.signedIn() ? this.options.auth.userId() : null;
+    if (!userId) return NO_PROFILE_LIMIT;
+    if (this.answer?.userId === userId) return profileLimitOf(this.answer.view);
+    const kept = this.withinDay(userId) ? this.read()?.profiles : undefined;
+    return kept ?? NO_PROFILE_LIMIT;
+  }
+
   /** Tells `listener` each time the gate's view changes. */
   onChange(listener: (view: GateView) => void): void {
     this.listeners.add(listener);
@@ -151,7 +166,7 @@ export class AccessGate {
     if (!signedIn || (userId && userId !== signedIn) || view.state === "unknown") return;
     this.answer = { userId: signedIn, view };
     if (this.unreachable === signedIn) this.unreachable = null;
-    if (view.allowed) this.save(signedIn);
+    if (view.allowed) this.save(signedIn, profileLimitOf(view));
     else this.forget();
     // Told once the request that asked has its answer: the caller may be the gate's own check.
     queueMicrotask(() => this.emit());
@@ -215,18 +230,22 @@ export class AccessGate {
     if (!pool || !existsSync(file)) return null;
     try {
       const checked = JSON.parse(vault.decrypt(readFileSync(file))) as Partial<Checked>;
-      return checked.pool === pool && typeof checked.userId === "string" && typeof checked.at === "number" && Number.isFinite(checked.at) ? (checked as Checked) : null;
+      if (checked.pool !== pool || typeof checked.userId !== "string" || typeof checked.at !== "number" || !Number.isFinite(checked.at)) return null;
+      const limit = checked.profiles;
+      const max = limit?.max;
+      const profiles = limit && (max === null || (typeof max === "number" && Number.isSafeInteger(max) && max >= 0)) ? { max: max ?? null, trial: limit.trial === true, run: limit.run === true } : undefined;
+      return { pool, userId: checked.userId, at: checked.at, ...(profiles ? { profiles } : {}) };
     } catch {
       // Sealed with another key, or damaged: as good as none.
       return null;
     }
   }
 
-  private save(userId: string): void {
+  private save(userId: string, profiles: ProfileLimit): void {
     const pool = this.pool();
     if (!pool) return;
     try {
-      writeAtomic(this.options.file, this.options.vault.encrypt(JSON.stringify({ pool, userId, at: this.now() } satisfies Checked)));
+      writeAtomic(this.options.file, this.options.vault.encrypt(JSON.stringify({ pool, userId, at: this.now(), profiles } satisfies Checked)));
       this.kept = null;
     } catch {
       // Not kept: the next start asks the backend again.

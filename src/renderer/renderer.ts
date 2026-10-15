@@ -1,5 +1,6 @@
 import { type Category, CATEGORIES, CATEGORY_ORDER } from "../shared/categories";
-import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SiteSection, inSection, sectionKind, SITE_SECTIONS, type SitesView, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfileLimit, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SiteSection, inSection, sectionKind, SITE_SECTIONS, type SitesView, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { NO_PROFILE_LIMIT, profileLimitNote } from "../shared/plan";
 import { initAccount } from "./account";
 import { type AdminView, initAdmin } from "./admin";
 import { initGate } from "./gate";
@@ -489,8 +490,19 @@ function openForm(scrollTo?: "site-questions"): void {
   // Add only for a profile with nothing saved yet; one saved, even one that can't be read, is edited.
   const existing = !!profile || !!profileError;
   const save = h("button", { className: "primary", type: "submit", textContent: existing ? "Save changes" : "Add profile" });
+  // A new profile past the people the plan covers couldn't run: Add profile waits, saying so.
+  const full = h("p", { className: "field-hint form-limit", id: "profile-form-limit", hidden: true });
+  renderFormLimit = () => {
+    const over = !existing && profileLimit.max !== null && profileList.profiles.length > profileLimit.max;
+    full.hidden = !over;
+    full.textContent = over ? profileLimitNote(profileLimit) : "";
+    save.disabled = over;
+    if (over) save.setAttribute("aria-describedby", full.id);
+    else save.removeAttribute("aria-describedby");
+  };
+  renderFormLimit();
   cancel.addEventListener("click", closeForm);
-  form.replaceChildren(jump, ...controls, ...asked.nodes, ...saved.nodes, error, h("div", { className: "form-actions" }, cancel, save));
+  form.replaceChildren(jump, ...controls, ...asked.nodes, ...saved.nodes, error, full, h("div", { className: "form-actions" }, cancel, save));
   form.onsubmit = async (event) => {
     event.preventDefault();
     // Shown saved values go before reading the form: an empty box keeps the saved one.
@@ -518,6 +530,7 @@ function openForm(scrollTo?: "site-questions"): void {
       showFormError(error, cleanIpcError(err));
     } finally {
       save.disabled = false;
+      renderFormLimit?.();
     }
   };
   form.hidden = false;
@@ -606,6 +619,7 @@ function renderSavedAnswers(answers: SavedAnswer[]): { nodes: HTMLElement[]; cur
 
 function closeForm(): void {
   hideSecrets();
+  renderFormLimit = null;
   ($("profile-form") as HTMLFormElement).hidden = true;
   $("profile-title").textContent = "Profile";
   switcher?.setEditing(false);
@@ -766,6 +780,10 @@ function keepFocus(render: () => void): void {
 
 /** Every saved profile, as the switcher has them (init). */
 let profileList: ProfilesView = { active: "", profiles: [] };
+/** How many profiles the plan covers, as the main process last knew it: Add profile waits at it. */
+let profileLimit: ProfileLimit = NO_PROFILE_LIMIT;
+/** The open editor's Add profile, made again as that changes; null while the editor is closed. */
+let renderFormLimit: (() => void) | null = null;
 /** The other profiles' accounts and sites done, as last read from their ledgers. */
 let progress = new Map<string, { accounts: Set<string>; done: Set<string>; skipped: Set<string> }>();
 
@@ -2231,8 +2249,15 @@ async function openApp(): Promise<void> {
     if (document.visibilityState === "visible") void loadRunner();
   }, 10_000);
   showRuns(runs);
+  profileLimit = await orElse(api.profileLimit(), NO_PROFILE_LIMIT, "Your plan's limit on profiles");
+  api.onProfileLimit((limit) => {
+    profileLimit = limit;
+    switcher?.render();
+    renderFormLimit?.();
+  });
   switcher = initProfiles(api, h, $("profile-card"), profiles, {
     cleanError: cleanIpcError,
+    limit: () => profileLimit,
     changed: async (view) => {
       profileList = view;
       await loadProgress();

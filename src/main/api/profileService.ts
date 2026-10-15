@@ -127,23 +127,6 @@ export class ProfileService {
   }
 
   /**
-   * How many profiles the account's plan allows (GET /me), for an import (moveFile.ts): null for
-   * any number, undefined where it can't be asked (no backend, signed out). A request that fails
-   * rejects, saying so.
-   */
-  async limit(): Promise<number | null | undefined> {
-    if (!this.api || !this.signedIn()) return undefined;
-    let me: Me;
-    try {
-      me = await this.api.get<Me>("/me", { timeoutMs: 10_000, retries: 1 });
-    } catch (err) {
-      throw new Error(`OneProfile couldn't check how many profiles your plan allows (${err instanceof Error ? err.message : String(err)}). Nothing was imported; try again once you are online.`, { cause: err });
-    }
-    const max = me?.profiles?.max !== undefined ? me.profiles.max : me?.entitlements?.maxProfiles;
-    return typeof max === "number" ? max : null;
-  }
-
-  /**
    * Claims the person `identity` is against the plan's, with the account's salt: null where it
    * can't be asked (signed out, no backend, a profile without a name, or an address short of its whole identity, an account with no salt
    * yet). A request that fails rejects.

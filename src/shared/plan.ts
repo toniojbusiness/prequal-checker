@@ -1,4 +1,4 @@
-import type { PlanView, UpgradeAction } from "./types";
+import type { PlanView, ProfileLimit, UpgradeAction } from "./types";
 
 const NAMES = { pro: "Pro", run: "Run" } as const;
 
@@ -29,6 +29,27 @@ export function trialLeft(left: number, total: number = TRIAL_SIGNUPS): string {
 
 /** Why a site can't run on the free trial: it covers sign-ups and simple sign-ups. */
 export const TRIAL_SIGNUPS_ONLY = "Your free trial covers sign-ups and simple sign-ups. Prequalifications and quotes need a plan: choose one from your Account.";
+
+/** No limit known: Add profile never waits (the backend still refuses a profile past the plan's). */
+export const NO_PROFILE_LIMIT: ProfileLimit = { max: null, trial: false, run: false };
+
+/** The limit on profiles `view` (GET /me's answer) says. */
+export function profileLimitOf(view: PlanView): ProfileLimit {
+  return { max: view.maxProfiles, trial: view.state === "TRIAL", run: view.plan === "run" };
+}
+
+/** Whether `count` profiles already take all the people `limit` covers, so another can't be added. */
+export function atProfileLimit(limit: ProfileLimit, count: number): boolean {
+  return limit.max !== null && count >= limit.max;
+}
+
+/** What Add profile says while it waits at the limit: "Your plan covers 2 people. Remove one, or switch to OneProfile Run for any number." */
+export function profileLimitNote(limit: ProfileLimit): string {
+  const max = limit.max ?? 0;
+  const people = `${max} ${max === 1 ? "person" : "people"}`;
+  if (limit.trial) return `The free trial covers ${people}.`;
+  return `Your plan covers ${people}. ${limit.run ? "Remove one first." : "Remove one, or switch to OneProfile Run for any number."}`;
+}
 
 /** Where the terms say to reach us (legal/terms-of-service.md, section 3). */
 export const SUPPORT = "message us on Reddit: u/tonioreign";
