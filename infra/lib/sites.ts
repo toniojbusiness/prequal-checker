@@ -1,14 +1,12 @@
 import { Aws, Duration, Stack } from "aws-cdk-lib";
-import { AccountRootPrincipal, FederatedPrincipal, PolicyDocument, PolicyStatement, Role } from "aws-cdk-lib/aws-iam";
+import { AccountRootPrincipal, PolicyDocument, PolicyStatement, Role } from "aws-cdk-lib/aws-iam";
 import { type CfnKey, Key, KeySpec, KeyUsage } from "aws-cdk-lib/aws-kms";
 import { BlockPublicAccess, Bucket, BucketEncryption, type CfnBucket, ObjectOwnership } from "aws-cdk-lib/aws-s3";
 import { Construct } from "constructs";
 import type { Api } from "./api.ts";
 import type { Data } from "./data.ts";
 import { BackendFunction, type FeatureProps } from "./feature.ts";
-
-/** GitHub Actions' OpenID Connect provider: made once an account (docs/deployment.md, section 15), and trusted by each environment's publisher. */
-export const GITHUB_OIDC = "token.actions.githubusercontent.com";
+import { gitHubPrincipal } from "./github.ts";
 
 /**
  * What a key administrator may do with the catalog key: everything but use it (no Sign, and no
@@ -46,7 +44,7 @@ const KEY_ADMINISTRATION = [
 export class Sites extends Construct {
   readonly key: Key;
   readonly bucket: Bucket;
-  /** The publishing workflow's role, where the environment has one (EnvironmentConfig.catalog). */
+  /** The publishing workflow's role, where the environment has GitHub jobs (EnvironmentConfig.github). */
   readonly publisher: Role | null = null;
 
   constructor(scope: Construct, id: string, props: FeatureProps & { api: Api; data: Data }) {
@@ -55,7 +53,7 @@ export class Sites extends Construct {
     const role = (name: string) => `arn:${Aws.PARTITION}:iam::${Aws.ACCOUNT_ID}:role/${name}`;
     // Named, so the key's policy can name it without depending on it (the role's policy names the key).
     const publisherName = `${prefix}-catalog-publisher`;
-    const signers = [...(config.catalog.publisher ? [role(publisherName)] : []), ...config.catalog.signers.map(role)];
+    const signers = [...(config.github ? [role(publisherName)] : []), ...config.catalog.signers.map(role)];
 
     this.key = new Key(this, "Key", {
       description: `${prefix}: signs the site catalog, which the app checks against the key's public key`,
@@ -113,17 +111,13 @@ export class Sites extends Construct {
     data.fingerprintSecret.grantRead(claim.role);
     api.route("POST", "/profiles/claim", claim.function);
 
-    const publisher = config.catalog.publisher;
-    if (publisher) {
+    const github = config.github;
+    if (github) {
       this.publisher = new Role(this, "Publisher", {
         roleName: publisherName,
-        description: `${prefix}: GitHub Actions publishing the site catalog (${publisher.repository.name}, its ${publisher.environment} environment)`,
+        description: `${prefix}: GitHub Actions publishing the site catalog (${github.repository.name}, its ${github.environment} environment)`,
         maxSessionDuration: Duration.hours(1),
-        assumedBy: new FederatedPrincipal(
-          `arn:${Aws.PARTITION}:iam::${Aws.ACCOUNT_ID}:oidc-provider/${GITHUB_OIDC}`,
-          { StringEquals: { [`${GITHUB_OIDC}:aud`]: "sts.amazonaws.com", [`${GITHUB_OIDC}:sub`]: `${publisher.repository.subjectPrefix}:environment:${publisher.environment}` } },
-          "sts:AssumeRoleWithWebIdentity",
-        ),
+        assumedBy: gitHubPrincipal(github),
       });
       this.publisher.addToPrincipalPolicy(new PolicyStatement({ actions: ["s3:GetObject", "s3:PutObject"], resources: [this.bucket.arnForObjects("catalog/*")] }));
       this.publisher.addToPrincipalPolicy(new PolicyStatement({ actions: ["s3:ListBucket"], resources: [this.bucket.bucketArn] }));

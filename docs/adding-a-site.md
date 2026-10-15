@@ -57,11 +57,12 @@ There are two builds of the app (`PQ_BUILD`, `build.mjs`):
   of it, for a signed-in account that may use the app on one of its computers
   (aws-architecture.md, "Phase 6, as built"). The release refuses a build with a site in it.
 
-So a new or fixed site reaches customers once its file is merged to master: the GitHub workflow
-(`.github/workflows/catalog.yml`) publishes the catalog on every push to master, and signed-in
-apps take it within 30 minutes. Nothing in a site file changes for it, and nothing needs
-remembering. To publish by hand, or to a stage the workflow doesn't yet: `PQ_ENV=dev npm run
-catalog` (deployment.md, "Publishing the site catalog"). A site's code reaches customers with the
+So a new or fixed site reaches dev's apps once its file is merged to master: the GitHub workflow
+(`.github/workflows/deploy-dev.yml`) publishes dev's catalog on every push to master, and
+signed-in apps take it within 30 minutes; staging's and prod's go out with their next deploy
+(deployment.md, section 15). Nothing in a site file changes for it, and nothing needs
+remembering. To publish by hand: `PQ_ENV=dev npm run catalog` (deployment.md, "Publishing the
+site catalog"). A site's code reaches customers with the
 engine code it imports (`adapters/`, `kit/`, `families/`), so an engine change that an older app
 can't run raises the catalog's format (`CATALOG_FORMAT` in `src/main/catalog.ts`), which is engine
 work.

@@ -5,23 +5,23 @@ import { test } from "node:test";
 import { OWNER_GROUP } from "../../backend/src/lib/roles.ts";
 import { Auth } from "../lib/auth.ts";
 import { backendCode } from "../lib/backendCode.ts";
-import { BackendStack } from "../lib/backendStack.ts";
-import { deployTarget, type EnvironmentConfig, ENVIRONMENTS, environmentNamed, environments, type EnvironmentName } from "../lib/environments.ts";
+import { BackendStack, DATA_RESOURCES } from "../lib/backendStack.ts";
+import { ALARM_EMAIL, deployTarget, type EnvironmentConfig, ENVIRONMENTS, environmentNamed, environments, type EnvironmentName } from "../lib/environments.ts";
 
 /**
- * Each environment as it is to be deployed: staging and prod with the sending domain for device
- * codes they are given before their first deploy (until then they refuse, as tested below).
+ * Each environment as it is to be deployed: prod with the sending domain for device codes it is
+ * given before its first deploy (until then it refuses, as tested below).
  */
 const deployable: Record<EnvironmentName, EnvironmentConfig> = {
   dev: environments.dev,
-  staging: { ...environments.staging, deviceCodes: { from: "no-reply@staging.example.com", fromName: "OneProfile", identity: "staging.example.com" } },
+  staging: environments.staging,
   prod: { ...environments.prod, deviceCodes: { from: "no-reply@example.com", fromName: "OneProfile", identity: "example.com" } },
 };
 
 /** An environment's stack as a synth without credentials makes it: environment-agnostic. */
-function synth(name: EnvironmentName, alarmEmail?: string, config: EnvironmentConfig = deployable[name]): Template {
+function synth(name: EnvironmentName, config: EnvironmentConfig = deployable[name]): Template {
   const app = new App();
-  const stack = new BackendStack(app, `PrequalChecker-${name}`, { config, code: backendCode(), ...(alarmEmail ? { alarmEmail } : {}) });
+  const stack = new BackendStack(app, `PrequalChecker-${name}`, { config, code: backendCode() });
   return Template.fromStack(stack);
 }
 
@@ -344,10 +344,9 @@ for (const name of ENVIRONMENTS) {
   });
 
   test(`${name}: the outputs the app's config is made from`, () => {
-    for (const output of ["Environment", "Region", "ApiUrl", "UserPoolId", "UserPoolClientId", "TableName", "PaymentWebhookSecretArn", "StripeSecretKeyName", "DownloadsUrl", "DownloadsBucketName", "CatalogBucketName", "CatalogKeyArn"]) template.hasOutput(output, {});
+    for (const output of ["Environment", "Region", "ApiUrl", "UserPoolId", "UserPoolClientId", "TableName", "PaymentWebhookSecretArn", "StripeSecretKeyName", "DownloadsUrl", "DownloadsBucketName", "CatalogBucketName", "CatalogKeyArn", "CatalogPublisherRoleArn", "DeployerRoleArn"]) template.hasOutput(output, {});
     template.hasOutput("StripeSecretKeyName", { Value: `prequal-checker/${name}/stripe-secret-key` });
     template.hasOutput("Environment", { Value: name });
-    assert.equal(Object.hasOwn(template.toJSON().Outputs, "CatalogPublisherRoleArn"), name === "dev", "only dev's catalog is published by the workflow yet");
   });
 
   test(`${name}: installers and updates come from a private, versioned, encrypted bucket that only CloudFront reads`, () => {
@@ -407,7 +406,8 @@ for (const name of ENVIRONMENTS) {
     assert.deepEqual([sign?.Action].flat(), ["kms:Sign"]);
     const signers = JSON.stringify(sign?.Condition?.ArnLike?.["aws:PrincipalArn"]);
     assert.match(signers, /role\/aws-reserved\/sso\.amazonaws\.com\/\*AWSReservedSSO_AdministratorAccess_\*/);
-    assert.equal(signers.includes(`role/prequal-checker-${name}-catalog-publisher`), name === "dev");
+    assert.ok(signers.includes(`role/prequal-checker-${name}-catalog-publisher`), "the workflow's publisher");
+    assert.ok(!signers.includes("deployer"), "not the workflow's deployer");
     assert.equal(statements.length, 2, "no other use of the key");
   });
 
@@ -422,31 +422,71 @@ for (const name of ENVIRONMENTS) {
   });
 }
 
-test("dev's catalog is published by GitHub Actions through OIDC, as this repository's dev environment, with a role that may upload it and sign it, and nothing else", () => {
-  const [id, role] = Object.entries(templates.dev.findResources("AWS::IAM::Role")).find(([, r]) => r.Properties.RoleName === "prequal-checker-dev-catalog-publisher") ?? [];
-  assert.ok(id && role);
-  const trust = role.Properties.AssumeRolePolicyDocument.Statement;
+/** The role named `roleName` in `template`: its trust and its policies' statements. */
+function roleNamed(template: Template, roleName: string): { trust: any[]; maxSession: unknown; statements: Array<{ Action: string | string[]; Resource: unknown; Condition?: unknown }> } {
+  const [id, role] = Object.entries(template.findResources("AWS::IAM::Role")).find(([, r]) => r.Properties.RoleName === roleName) ?? [];
+  assert.ok(id && role, roleName);
+  type Policy = { Properties: { Roles: Array<{ Ref: string }>; PolicyDocument: { Statement: Array<{ Action: string | string[]; Resource: unknown; Condition?: unknown }> } } };
+  const statements = (Object.values(template.findResources("AWS::IAM::Policy")) as Policy[]).filter((p) => p.Properties.Roles.some((r) => r.Ref === id)).flatMap((p) => p.Properties.PolicyDocument.Statement);
+  return { trust: role.Properties.AssumeRolePolicyDocument.Statement, maxSession: role.Properties.MaxSessionDuration, statements };
+}
+
+/** GitHub's OIDC trust of this repository's jobs in `name`'s GitHub environment alone. */
+function assertTrustsGitHubEnvironment(trust: any[], name: EnvironmentName): void {
   assert.equal(trust.length, 1);
   assert.equal(trust[0].Action, "sts:AssumeRoleWithWebIdentity");
   assert.match(JSON.stringify(trust[0].Principal.Federated), /oidc-provider\/token\.actions\.githubusercontent\.com/);
-  assert.deepEqual(trust[0].Condition, { StringEquals: { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com", "token.actions.githubusercontent.com:sub": "repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:dev" } });
-  assert.equal(role.Properties.MaxSessionDuration, 3600);
-  type Policy = { Properties: { Roles: Array<{ Ref: string }>; PolicyDocument: { Statement: Array<{ Action: string | string[]; Resource: unknown }> } } };
-  const statements = (Object.values(templates.dev.findResources("AWS::IAM::Policy")) as Policy[]).filter((p) => p.Properties.Roles.some((r) => r.Ref === id)).flatMap((p) => p.Properties.PolicyDocument.Statement);
-  const catalog = { "Fn::GetAtt": ["CatalogBucket", "Arn"] };
-  assert.deepEqual(
-    statements.map((st) => ({ actions: [st.Action].flat().sort(), resource: st.Resource })),
-    [
-      { actions: ["s3:GetObject", "s3:PutObject"], resource: { "Fn::Join": ["", [catalog, "/catalog/*"]] } },
-      { actions: ["s3:ListBucket"], resource: catalog },
-      { actions: ["kms:Sign"], resource: { "Fn::GetAtt": ["CatalogKey", "Arn"] } },
-      { actions: ["cloudformation:DescribeStacks"], resource: { "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, ":cloudformation:", { Ref: "AWS::Region" }, ":", { Ref: "AWS::AccountId" }, ":stack/PrequalChecker-dev/*"]] } },
-    ],
-  );
-  for (const name of ["staging", "prod"] as const) {
-    assert.ok(!Object.values(templates[name].findResources("AWS::IAM::Role")).some((r) => /catalog-publisher/.test(String(r.Properties.RoleName))), `${name}'s workflow comes at launch`);
-  }
-});
+  assert.deepEqual(trust[0].Condition, { StringEquals: { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com", "token.actions.githubusercontent.com:sub": `repo:toniojbusiness@266634719/prequal-checker@1418142176:environment:${name}` } });
+}
+
+/** An ARN of the stack's own account and region, as CloudFormation joins it. */
+const arnOf = (service: string, rest: string) => ({ "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, `:${service}:`, { Ref: "AWS::Region" }, ":", { Ref: "AWS::AccountId" }, `:${rest}`]] });
+
+for (const name of ENVIRONMENTS) {
+  test(`${name}: its catalog is published by GitHub Actions through OIDC, as this repository's ${name} environment, with a role that may upload it and sign it, and nothing else`, () => {
+    const { trust, maxSession, statements } = roleNamed(templates[name], `prequal-checker-${name}-catalog-publisher`);
+    assertTrustsGitHubEnvironment(trust, name);
+    assert.equal(maxSession, 3600);
+    const catalog = { "Fn::GetAtt": ["CatalogBucket", "Arn"] };
+    assert.deepEqual(
+      statements.map((st) => ({ actions: [st.Action].flat().sort(), resource: st.Resource })),
+      [
+        { actions: ["s3:GetObject", "s3:PutObject"], resource: { "Fn::Join": ["", [catalog, "/catalog/*"]] } },
+        { actions: ["s3:ListBucket"], resource: catalog },
+        { actions: ["kms:Sign"], resource: { "Fn::GetAtt": ["CatalogKey", "Arn"] } },
+        { actions: ["cloudformation:DescribeStacks"], resource: arnOf("cloudformation", `stack/PrequalChecker-${name}/*`) },
+      ],
+    );
+  });
+
+  test(`${name}: GitHub Actions deploys it through OIDC, as this repository's ${name} environment, with a role that may change this stack alone`, () => {
+    const { trust, maxSession, statements } = roleNamed(templates[name], `prequal-checker-${name}-deployer`);
+    assertTrustsGitHubEnvironment(trust, name);
+    assert.equal(maxSession, 3600);
+    const actions = statements.flatMap((st) => [st.Action].flat());
+    // Not the bootstrap's deploy role, which may deploy any stack of the account: it assumes no role at all.
+    assert.ok(!actions.some((action) => action.startsWith("sts:")), "assumes no other role");
+    assert.ok(!actions.some((action) => action.includes("*")), "no wildcard action");
+    assert.ok(!actions.includes("kms:Sign"), "signs no catalog");
+    const changeSets = statements.find((st) => [st.Action].flat().includes("cloudformation:ExecuteChangeSet"));
+    assert.deepEqual(changeSets?.Resource, arnOf("cloudformation", `stack/PrequalChecker-${name}/*`), "its own stack's change sets alone");
+    const passRole = statements.find((st) => [st.Action].flat().includes("iam:PassRole"));
+    assert.match(JSON.stringify(passRole?.Resource), /role\/cdk-hnb659fds-cfn-exec-role-/);
+    assert.deepEqual(passRole?.Condition, { StringEquals: { "iam:PassedToService": "cloudformation.amazonaws.com" } });
+    const downloads = statements.filter((st) => JSON.stringify(st.Resource).includes("DownloadsBucket"));
+    const downloadsAccess = downloads.map((st) => ({ actions: [st.Action].flat().sort(), resource: st.Resource }));
+    const objects = (prefix: string) => ({ "Fn::Join": ["", [{ "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, `/${prefix}/*`]] });
+    assert.deepEqual(downloadsAccess, [
+      { actions: ["s3:PutObject"], resource: [objects("legal"), objects("billing")] },
+      { actions: ["s3:GetObject", "s3:PutObject"], resource: objects("releases") },
+    ], "the terms and billing pages, and the releases with their feeds: nothing else of the bucket, and no delete");
+    // Nothing of the account's but the stack's own and what the CDK's bootstrap made.
+    for (const statement of statements) {
+      const resource = JSON.stringify(statement.Resource);
+      assert.match(resource, /stack\/PrequalChecker-|stack\/CDKToolkit|cdk-hnb659fds-|cdk-bootstrap\/hnb659fds|DownloadsBucket|CatalogKey/);
+    }
+  });
+}
 
 test("prod and staging keep their data: retained table, user pool and secrets, point-in-time recovery, deletion protection", () => {
   for (const name of ["prod", "staging"] as const) {
@@ -466,14 +506,14 @@ test("prod and staging keep their data: retained table, user pool and secrets, p
   }
 });
 
-test("staging and prod refuse to deploy without a sender for the device codes, and prod's must be its own domain out of SES's sandbox", () => {
-  for (const name of ["staging", "prod"] as const) {
-    assert.equal(environments[name].deviceCodes, null, `${name} names none until launch`);
-    assert.throws(() => synth(name, undefined, environments[name]), /emails each new device's code with Amazon SES, and names no sender/);
-  }
-  assert.throws(() => synth("prod", undefined, { ...deployable.prod, deviceCodes: { from: "me@example.com", identity: "me@example.com" } }), /its own domain/);
-  assert.throws(() => synth("prod", undefined, { ...deployable.prod, deviceCodes: { from: "no-reply@example.com", identity: "example.com", sandbox: true } }), /its own domain/);
-  assert.throws(() => synth("dev", undefined, { ...environments.dev, deviceCodes: { from: "no-reply@other.example", identity: "example.com" } }), /isn't an address of the identity/);
+test("prod refuses to deploy without a sender for the device codes, and prod's must be its own domain out of SES's sandbox", () => {
+  assert.equal(environments.prod.deviceCodes, null, "prod names none until its domain is verified");
+  assert.throws(() => synth("prod", environments.prod), /emails each new device's code with Amazon SES, and names no sender/);
+  // Staging sends from dev's mailbox, in the account's sandbox, until the domain is verified.
+  assert.deepEqual(environments.staging.deviceCodes, { ...environments.dev.deviceCodes, fromName: "OneProfile (staging)" });
+  assert.throws(() => synth("prod", { ...deployable.prod, deviceCodes: { from: "me@example.com", identity: "me@example.com" } }), /its own domain/);
+  assert.throws(() => synth("prod", { ...deployable.prod, deviceCodes: { from: "no-reply@example.com", identity: "example.com", sandbox: true } }), /its own domain/);
+  assert.throws(() => synth("dev", { ...environments.dev, deviceCodes: { from: "no-reply@other.example", identity: "example.com" } }), /isn't an address of the identity/);
   // Dev's is an address of its own, verified in SES's sandbox.
   assert.match(environments.dev.deviceCodes?.from ?? "", /^[^@\s]+@[^@\s]+\.[a-z]+$/);
   assert.equal(environments.dev.deviceCodes?.identity, environments.dev.deviceCodes?.from);
@@ -481,7 +521,7 @@ test("staging and prod refuse to deploy without a sender for the device codes, a
 
 test("an environment can send the user pool's email from its own domain through SES", () => {
   const config: EnvironmentConfig = { ...deployable.prod, email: { sender: "ses", from: "no-reply@example.com", fromName: "OneProfile", verifiedDomain: "example.com", sesRegion: "us-east-1" } };
-  const pool = only(synth("prod", undefined, config), "AWS::Cognito::UserPool").Properties as { EmailConfiguration: Record<string, unknown> };
+  const pool = only(synth("prod", config), "AWS::Cognito::UserPool").Properties as { EmailConfiguration: Record<string, unknown> };
   assert.equal(pool.EmailConfiguration.EmailSendingAccount, "DEVELOPER");
   assert.equal(pool.EmailConfiguration.From, "OneProfile <no-reply@example.com>");
   assert.match(JSON.stringify(pool.EmailConfiguration.SourceArn), /ses:us-east-1:.*identity\/example\.com/);
@@ -515,11 +555,15 @@ test("the table is on demand, keyed PK and SK, with GSI1", () => {
   assert.deepEqual(table.TimeToLiveSpecification, { AttributeName: "expiresAt", Enabled: true });
 });
 
-test("the API's 5xx alarm is in staging and prod, emailed where an address is given", () => {
-  templates.dev.resourceCountIs("AWS::CloudWatch::Alarm", 0);
-  for (const name of ["staging", "prod"] as const) templates[name].hasResourceProperties("AWS::CloudWatch::Alarm", { MetricName: "5xx", Namespace: "AWS/ApiGateway", Threshold: 5 });
-  templates.prod.resourceCountIs("AWS::SNS::Subscription", 0);
-  synth("prod", "ops@example.com").hasResourceProperties("AWS::SNS::Subscription", { Protocol: "email", Endpoint: "ops@example.com" });
+test("every environment's API 5xx alarm is emailed to the owner", () => {
+  assert.equal(ALARM_EMAIL, "toniojbusiness@gmail.com");
+  for (const name of ENVIRONMENTS) {
+    assert.equal(environments[name].alarmEmail, ALARM_EMAIL, name);
+    templates[name].resourceCountIs("AWS::CloudWatch::Alarm", 1);
+    templates[name].hasResourceProperties("AWS::CloudWatch::Alarm", { AlarmName: `prequal-checker-${name}-api-5xx`, MetricName: "5xx", Namespace: "AWS/ApiGateway", Threshold: 5 });
+    templates[name].resourceCountIs("AWS::SNS::Subscription", 1);
+    templates[name].hasResourceProperties("AWS::SNS::Subscription", { Protocol: "email", Endpoint: ALARM_EMAIL });
+  }
 });
 
 test("an environment is named dev, staging or prod", () => {
@@ -554,11 +598,14 @@ test("the table, user pool, app client, secrets, buckets and catalog key keep th
     assert.equal(resources.DownloadsBucket?.Type, "AWS::S3::Bucket");
     assert.equal(resources.CatalogBucket?.Type, "AWS::S3::Bucket");
     assert.equal(resources.CatalogKey?.Type, "AWS::KMS::Key");
+    // What a deploy from GitHub Actions refuses to replace (scripts/changeSet.ts): every one of them.
+    assert.deepEqual([...DATA_RESOURCES].sort(), ["CatalogBucket", "CatalogKey", "DesktopClient", "DownloadsBucket", "FingerprintSecret", "PaymentWebhookSecret", "Table", "UserPool"]);
+    for (const id of DATA_RESOURCES) assert.ok(resources[id], id);
   }
 });
 
 test("each feature area is its own construct, so each phase changes its own file", () => {
   const app = new App();
   const stack = new BackendStack(app, "Features", { config: environments.dev, code: backendCode() });
-  for (const feature of ["Data", "Auth", "Api", "Account", "Devices", "Sites", "Admin", "Distribution", "Payments"]) assert.ok(stack.node.tryFindChild(feature), feature);
+  for (const feature of ["Data", "Auth", "Api", "Account", "Devices", "Sites", "Admin", "Distribution", "Payments", "Deployer"]) assert.ok(stack.node.tryFindChild(feature), feature);
 });

@@ -1,0 +1,20 @@
+# Deploys prod (deploy.yml) only when run by hand from the Actions tab, from master, with "prod"
+# typed to confirm. The GitHub environment prod takes deploys from master alone, and only its jobs
+# may assume prod's AWS roles. Ask the captain before each run.
+name: Deploy prod
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type "prod" to deploy prod
+        type: string
+        required: true
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  prod:
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: prod
+      confirm: ${{ inputs.confirm }}

@@ -1,0 +1,15 @@
+# Deploys dev (deploy.yml) on each push to master, and when run by hand from the Actions tab.
+name: Deploy dev
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  dev:
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: dev
+      confirm: dev

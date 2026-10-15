@@ -18,8 +18,8 @@ import { GENERATED, isMain, loadTs, ROOT, writeSites } from "./sites.mjs";
  * --force    Publishes a new version even when its script is the one published.
  *
  * The AWS CLI signs and uploads with the credentials at hand: the deployer's (AWS_PROFILE), or the
- * publishing workflow's (.github/workflows/catalog.yml, through GitHub's OIDC). A catalog whose
- * script is the one published is left as it is, so the workflow runs on every push to master.
+ * deploy workflow's publisher role (.github/workflows/deploy.yml, through GitHub's OIDC). A catalog
+ * whose script is the one published is left as it is, so the workflow runs it on every deploy.
  */
 
 /** esbuild's options for a bundle of every site (the generated registry and all it imports): dist/sites.js, and a catalog's script. */
