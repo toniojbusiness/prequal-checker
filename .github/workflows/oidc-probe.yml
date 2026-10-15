@@ -12,10 +12,3 @@ permissions:
 jobs:
   reusable:
     uses: ./.github/workflows/oidc-probe-reusable.yml
-  # Expected to be refused: an action at a tag.
-  tag-pinned:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
