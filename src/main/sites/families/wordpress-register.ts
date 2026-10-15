@@ -1,6 +1,13 @@
+import { text, type SiteQuestion } from "../../adapters/questions";
 import { fillSteps } from "../../adapters/stepFiller";
 import type { Category } from "../../../shared/categories";
 import type { SignupAdapter } from "../../adapters/types";
+
+/**
+ * WordPress's username box, user_login, known by its name, as a site's theme or plugin can relabel
+ * it so the global username wording misses it (America's Islamic Heritage Museum's).
+ */
+const QUESTIONS: SiteQuestion[] = [{ id: "username", ask: [/\buser_login\b/], controls: ["text"], answer: (p) => (p.username ? text(p.username) : null) }];
 
 /**
  * A site's own WordPress visitor registration ("Anyone can register"), so one account per site:
@@ -28,6 +35,7 @@ export function wordpressRegisterSignup(id: string, name: string, host: string, 
         submit: /^register$/i,
         signUp: true,
         form,
+        questions: QUESTIONS,
         maxSteps: 2,
         existingAccount: /\bthis (email|e-mail address) is already registered\b/i,
       });
