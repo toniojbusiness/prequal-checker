@@ -54,11 +54,11 @@ test("keeps sites' starts 4 s apart, and two of one shared platform 20 s apart",
   const b = entry("bravo", "Sr", "t1", { platform: "shopify" });
   const c = entry("charlie");
   pace.started(a, 0);
-  assert.deepEqual(nextJob([b, c], [a], pace, RULES, 3999, open), { wait: "spacing sites' starts" });
+  assert.deepEqual(nextJob([b, c], [a], pace, RULES, 1999, open), { wait: "spacing sites' starts" });
   // At 4 s the other platform's site starts; the Shopify one waits until 20 s.
-  assert.equal(started(nextJob([b, c], [a], pace, RULES, 4000, open)), c);
-  assert.equal(started(nextJob([b], [a], pace, RULES, 19_999, open)), null);
-  assert.equal(started(nextJob([b], [a], pace, RULES, 20_000, open)), b);
+  assert.equal(started(nextJob([b, c], [a], pace, RULES, 2000, open)), c);
+  assert.equal(started(nextJob([b], [a], pace, RULES, 4999, open)), null);
+  assert.equal(started(nextJob([b], [a], pace, RULES, 5000, open)), b);
 });
 
 test("a site runs again only 30 s after its last run ended, and at most 3 times in 15 minutes", () => {

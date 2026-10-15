@@ -54,6 +54,7 @@ function deps(sites: Adapter[], over: Partial<QueueDeps<number>> & { ms?: number
     lanes: [0, 1, 2, 3],
     gapMs: 0,
     spacingMs: 0,
+    platformSpacingMs: 0,
     publish: () => {},
     ran,
     most: () => most,

@@ -7,7 +7,10 @@ import type { Platform } from "./platforms";
 export const MAX_PARALLEL = 6;
 
 /** The least time between two sites of a parallel YOLO run starting, so loads stay spaced. */
-export const START_SPACING_MS = 4000;
+export const START_SPACING_MS = 2000;
+
+/** The least time between two sites of one shared platform starting in a parallel YOLO run. */
+export const PLATFORM_SPACING_MS = 5000;
 
 /** Where a run leaves its site in a YOLO run, and why; what for, if it needs the user; and the bot wall it met, if any. */
 export interface Settled {
@@ -33,6 +36,8 @@ export interface QueueDeps<L> {
   gapMs: number;
   /** The least time between two sites starting. */
   spacingMs: number;
+  /** The least time between two sites of one shared platform starting. */
+  platformSpacingMs: number;
   /** Saves and shows the run, after every change. */
   publish(run: YoloRun): void;
   /** A command-line run's lines. */
@@ -80,6 +85,7 @@ export type NextStep =
   | { start: YoloSite; adapter: Adapter | null }
   | { wait: "running" }
   | { wait: "codes"; until: number; reason: string }
+  | { wait: "spaced"; until: number }
   | { wait: "none" };
 
 /**
@@ -87,12 +93,15 @@ export type NextStep =
  * (`running`): not the same site, no sender one of them may also get an email from, and its
  * platform able to send the address one more code than those running on it may be asking for.
  * An entry whose platform won't send the address a code even with none asked for is marked as
- * waiting for codes (`deferred`), with why; one held back only by a running site isn't.
+ * waiting for codes (`deferred`), with why; one held back only by a running site isn't. One whose
+ * shared platform had a site start less than `platformSpacingMs` ago (`platformStarts`) waits
+ * that out, and the next one may start in its place.
  */
-export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], deps: Pick<QueueDeps<L>, "adapter" | "platformOf" | "quota">): Promise<NextStep> {
+export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], deps: Pick<QueueDeps<L>, "adapter" | "platformOf" | "quota"> & Partial<Pick<QueueDeps<L>, "platformSpacingMs">>, platformStarts: ReadonlyMap<string, number> = new Map()): Promise<NextStep> {
   const queued = run.sites.filter((s) => s.state === "queued");
   if (!queued.length) return { wait: "none" };
   let soonest: { until: number; reason: string } | null = null;
+  let spaced = Infinity;
   let held = false;
   for (const entry of queued) {
     let adapter: Adapter;
@@ -107,6 +116,11 @@ export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], dep
       continue;
     }
     const platform = deps.platformOf(adapter);
+    const platformFree = (platformStarts.get(platform.id) ?? -Infinity) + (deps.platformSpacingMs ?? 0);
+    if (platform.shared && platformFree > Date.now()) {
+      spaced = Math.min(spaced, platformFree);
+      continue;
+    }
     const alone = await deps.quota(adapter, 0);
     if (!alone.open) {
       const clock = new Date(alone.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
@@ -121,6 +135,7 @@ export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], dep
     }
     return { start: entry, adapter };
   }
+  if (spaced < Infinity) return { wait: "spaced", until: spaced };
   if (held || !soonest) return { wait: "running" };
   return { wait: "codes", ...soonest };
 }
@@ -128,7 +143,8 @@ export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], dep
 /**
  * Runs a YOLO run's queued sites in order, as many at once as it has lanes, until they end or
  * Stop is clicked (run.stopping), then marks the run ended. Each site starts no sooner than
- * `spacingMs` after the last started and `gapMs` after the last ended. A site that meets a bot
+ * `spacingMs` after the last started and `gapMs` after the last ended, and `platformSpacingMs`
+ * after the last of its shared platform started. A site that meets a bot
  * wall (Settled.wall) makes the queue wait before starting another, longer with each wall in a
  * row. A site whose platform won't send the address another code yet waits, and the next one
  * runs in its place (nextStep); while every site left waits so, the queue waits for the first
@@ -149,6 +165,7 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
   let wallUntil = 0;
   let lastStart = -Infinity;
   let lastEnd = -Infinity;
+  const platformStarts = new Map<string, number>();
   const wallMs = deps.wallWaitMs ?? wallWaitMs;
 
   /** Waits `ms`; with `endable`, or until Stop or the user's Go on now; with `seen`, or until a site's run ends since then. */
@@ -168,6 +185,7 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
     entry.state = "running";
     entry.startedAt = new Date().toISOString();
     lastStart = Date.now();
+    if (adapter) platformStarts.set(deps.platformOf(adapter).id, lastStart);
     deps.publish(run);
     // Set first: a run that fails at once ends before the line after this one.
     running.set(entry, adapter);
@@ -231,12 +249,16 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
       await pause(spaced, false);
       continue;
     }
-    const step = await nextStep(run, [...running.values()].filter((a) => a !== null), deps);
+    const step = await nextStep(run, [...running.values()].filter((a) => a !== null), deps, platformStarts);
     if ("start" in step) {
       start(step.start, step.adapter);
       continue;
     }
     if (step.wait === "none") continue;
+    if (step.wait === "spaced") {
+      await pause(step.until - Date.now(), false, seen);
+      continue;
+    }
     // Marked as waiting for codes on the way: shown at once.
     deps.publish(run);
     if (step.wait === "running") {
