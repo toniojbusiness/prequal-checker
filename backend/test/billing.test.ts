@@ -275,7 +275,7 @@ test("Run: the card saved through Checkout is the customer's default, and the ac
   ]);
   assert.deepEqual(memory.item("USER#user-123", "SUBSCRIPTION"), { provider: "stripe", plan: "run", status: "ACTIVE", cancelAtPeriodEnd: false, lastEventAt: "2026-10-14T12:05:00Z" });
   const account = (await me()).account;
-  assert.deepEqual([account.state, account.plan, account.subscription, account.usage], ["ACTIVE", "run", { status: "ACTIVE", plan: "run", currentPeriodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }, { runs: 0, centsPerRun: 5000 }]);
+  assert.deepEqual([account.state, account.plan, account.subscription, account.usage], ["ACTIVE", "run", { status: "ACTIVE", plan: "run", currentPeriodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }, { runs: 0, centsPerRun: 5000, chargedCents: 0 }]);
   assert.equal((await me()).entitlements.maxDevices, 1);
   assert.deepEqual(stripe.kept(), [], "nothing charged");
   // A session not complete, or no card saved: nothing written. A run's own payment page: not the webhook's.
@@ -306,7 +306,7 @@ test("Pro to Run: the card is saved at the switch, Pro runs to the end of the mo
   // Its end passed, before Stripe's event about it came: Run already, by the server's clock.
   at("2026-11-14T12:00:01Z");
   account = (await me()).account;
-  assert.deepEqual([account.state, account.plan, account.access, account.usage], ["ACTIVE", "run", { allowed: true, reason: "subscription_active" }, { runs: 0, centsPerRun: 5000 }]);
+  assert.deepEqual([account.state, account.plan, account.access, account.usage], ["ACTIVE", "run", { allowed: true, reason: "subscription_active" }, { runs: 0, centsPerRun: 5000, chargedCents: 0 }]);
   // Stripe ended it: Run's item written.
   stripe.subscriptions.set("sub_1", subscription({ status: "canceled", endedAt: "2026-11-14T12:00:00Z", cancelsAt: "2026-11-14T12:00:00Z", runFrom: "2026-11-14T12:00:00Z" }));
   await webhook(stripe.deliver({ type: "customer.subscription.deleted", subscriptionId: "sub_1", created: "2026-11-14T12:00:02Z" }));

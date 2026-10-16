@@ -1,5 +1,8 @@
+import { type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
 import { timestamp } from "../lib/http.ts";
 import { log as defaultLog } from "../lib/log.ts";
+import { creditReferral } from "../lib/referrals.ts";
+import { rewardsFromEnvironment } from "../lib/rewards.ts";
 import { settleRun } from "../lib/runPayments.ts";
 import { REFUND_AFTER_HOURS, type RunState, runsFromEnvironment } from "../lib/runs.ts";
 import { stripeFromEnvironment } from "../lib/stripe.ts";
@@ -19,8 +22,12 @@ const AT_STAKE: ReadonlySet<RunState> = new Set(["charging", "confirming", "paid
  * `never_began`; a charge that never finished closed, and refunded if it went through. A run that
  * couldn't be settled is logged and tried again at the next sweep, which the function's error
  * (after the others) also says.
+ *
+ * Then every referral whose first payment was kept and whose friend isn't credited yet (the
+ * OWEDREFERRALS items: the request that marked it paid couldn't finish) is settled
+ * (referrals.ts, creditReferral), the same way.
  */
-export function sweepHandler(options: RunsOptions & { batch?: number } = {}) {
+export function sweepHandler(options: RunsOptions & { batch?: number; accounts?: () => Accounts } = {}) {
   const now = options.now ?? (() => new Date());
   const log = options.log ?? defaultLog;
   return async (): Promise<{ settled: Record<string, number>; failed: number }> => {
@@ -44,8 +51,24 @@ export function sweepHandler(options: RunsOptions & { batch?: number } = {}) {
         log.error("run not settled", { startedAt: open.startedAt, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) });
       }
     }
+    const rewards = options.rewards ?? rewardsFromEnvironment();
+    const referrals = { accounts: (options.accounts ?? accountsFromEnvironment)(), rewards, provider: deps.provider, now, log };
+    const runsFailed = failed;
+    for (const owed of await rewards.owedReferrals(options.batch ?? SWEEP_BATCH)) {
+      try {
+        const outcome = await creditReferral(referrals, owed.userId);
+        // Left over from a referral settled already.
+        if (outcome === "none") await rewards.forgetOwed(owed);
+        const name = `referral_${outcome.toLowerCase()}`;
+        settled[name] = (settled[name] ?? 0) + 1;
+      } catch (err) {
+        failed++;
+        log.error("referral not credited", { paidAt: owed.paidAt, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) });
+      }
+    }
     log.info("runs swept", { before, ...settled, failed });
-    if (failed) throw new Error(`${failed} run${failed === 1 ? "" : "s"} couldn't be settled: the next sweep tries again`);
+    const some = (n: number, what: string) => (n ? [`${n} ${what}${n === 1 ? "" : "s"}`] : []);
+    if (failed) throw new Error(`${[...some(runsFailed, "run"), ...some(failed - runsFailed, "referral")].join(" and ")} couldn't be settled: the next sweep tries again`);
     return { settled, failed };
   };
 }

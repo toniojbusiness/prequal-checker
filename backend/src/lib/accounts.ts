@@ -33,6 +33,14 @@ export interface AccountItem {
   profileSalt?: string;
   /** The payment provider's customer for the account (Stripe's cus_...), made at its first checkout; GSI1 finds the account by it. */
   providerCustomerId?: string;
+  /** The account's own referral code (referrals.ts), made at its first GET /me with the terms accepted; its REFERRALCODE# item names the account. */
+  referralCode?: string;
+  /**
+   * The TRIALCOMPUTER# keys (computers.ts) of every computer the account asked GET /me from, the
+   * backend's HMAC of each machine key, never the machine's id: a referral between two accounts
+   * that share one is refused (referrals.ts).
+   */
+  computers?: Set<string> | string[];
   /** Raised by every change that decides on what the item said: a write conditioned on it fails if another came between. */
   version?: number;
 }
@@ -144,15 +152,65 @@ export interface SubscriptionItem {
 
 /**
  * The account's USAGE item: how many of OneProfile Run's runs charged in a calendar month (UTC)
- * went on to start their first site (runs.ts), for the Account card's count. Stripe holds the
- * payments; this is the backend's own count of the runs it kept them for.
+ * went on to start their first site (runs.ts), and what they were charged, for the Account card's
+ * count. Stripe holds the payments; this is the backend's own count of the runs it kept them for.
  */
 export interface UsageItem {
   /** The month counted, by its end: the first moment of the next month (UTC). */
   periodEnd: string;
   runs: number;
+  /** What they were charged, in US cents, after any promo code and credit; none on a month counted before runs could be charged less than Run's price. */
+  cents?: number;
   /** When the last of them started. */
   lastRunAt?: string;
+}
+
+/**
+ * The account's REFERRED item (referrals.ts): the friend's referral code it entered before choosing
+ * a plan, whose account (`referrerId`) is credited once this one makes its first payment, unless
+ * the two share a computer or a card. PENDING until then, CREDITED or REFUSED after.
+ */
+export interface ReferredItem {
+  referrerId: string;
+  code: string;
+  referredAt: string;
+  state: "PENDING" | "CREDITED" | "REFUSED";
+  /** When its first payment was kept: a Pro or Business invoice paid, or a Run run whose first site started. */
+  paidAt?: string;
+  /** When it was CREDITED or REFUSED, and why it was refused. */
+  settledAt?: string;
+  reason?: string;
+}
+
+/**
+ * The account's CREDITS item (referrals.ts): its referral credits, in US cents, never paid out as
+ * cash. `balanceCents` is what is left, taken from each Run charge before it is made and put on the
+ * Stripe customer's balance for each Pro or Business invoice before it is paid; `earnedCents` and
+ * `referrals` count every credit it earned.
+ */
+export interface CreditsItem {
+  balanceCents: number;
+  earnedCents?: number;
+  referrals?: number;
+}
+
+/**
+ * A PROMOTION#<promotionCodeId> item (promotions.ts): a promo code the account redeemed for
+ * OneProfile Run's runs, as Stripe's promotion code and coupon said then. One that is `once` takes
+ * off one run (`usedBy` it, given back where that run's money was); one `repeating` takes off every
+ * run until `until`.
+ */
+export interface PromotionItem {
+  promotionCodeId: string;
+  code: string;
+  percentOff?: number;
+  amountOffCents?: number;
+  duration: "once" | "repeating";
+  months?: number;
+  redeemedAt: string;
+  until?: string;
+  usedBy?: string;
+  usedAt?: string;
 }
 
 /**
@@ -240,13 +298,19 @@ export interface AccountRecord {
   lease: LeaseItem | null;
   /** Its USAGE: its OneProfile Run runs of the month. */
   usage: UsageItem | null;
+  /** The friend's referral code it entered, and how that stands; null for none. */
+  referred: ReferredItem | null;
+  /** Its referral credits; null for none ever earned. */
+  credits: CreditsItem | null;
+  /** The promo codes it redeemed for OneProfile Run. */
+  promotions: PromotionItem[];
 }
 
 /** The record of an account that has no items. */
-export const EMPTY_RECORD: Readonly<AccountRecord> = { account: null, trial: null, subscription: null, tester: null, business: null, entitlements: null, devices: [], profiles: [], lease: null, usage: null };
+export const EMPTY_RECORD: Readonly<AccountRecord> = { account: null, trial: null, subscription: null, tester: null, business: null, entitlements: null, devices: [], profiles: [], lease: null, usage: null, referred: null, credits: null, promotions: [] };
 
 /** A new record to sort an account's items into. */
-export const emptyRecord = (): AccountRecord => ({ account: null, trial: null, subscription: null, tester: null, business: null, entitlements: null, devices: [], profiles: [], lease: null, usage: null });
+export const emptyRecord = (): AccountRecord => ({ account: null, trial: null, subscription: null, tester: null, business: null, entitlements: null, devices: [], profiles: [], lease: null, usage: null, referred: null, credits: null, promotions: [] });
 
 /** How a write conditioned on what was read went: made, or not, as something changed since (read again and decide again). */
 export type Written = "written" | "conflict";
@@ -441,6 +505,14 @@ export interface Accounts {
   /** Ends every sign-in of the account from before `at` (a password reset): its signedOutAt, where it has an ACCOUNT item ("conflict" where it hasn't). */
   signOutBefore(userId: string, at: string): Promise<Written>;
   /**
+   * Makes `code` the account's referral code (referrals.ts), with the REFERRALCODE# item that names
+   * the account, unless it has one: resolves to its code now; "taken" where `code` is another
+   * account's (make another); null for an account with no ACCOUNT item.
+   */
+  assignReferralCode(userId: string, code: string, at: string): Promise<string | "taken" | null>;
+  /** Adds `computer` (a TRIALCOMPUTER# key) to the account's computers, where it has an ACCOUNT item. */
+  recordComputer(userId: string, computer: string): Promise<void>;
+  /**
    * Makes the account a tester (roles.ts), from `grant.grantedAt` until `grant.endsAt` (none: until
    * cancelled), replacing any grant it had (a new end, or one cancelled given again), and records
    * the action: both or neither.
@@ -494,6 +566,8 @@ export const deviceKey = (userId: string, installationId: string) => ({ PK: user
 export const profileKey = (userId: string, key: string) => ({ PK: userKey(userId), SK: `PROFILE#${key}` });
 export const leaseKey = (userId: string) => ({ PK: userKey(userId), SK: "LEASE" });
 export const testerKey = (userId: string) => ({ PK: userKey(userId), SK: "TESTER" });
+/** A REFERRALCODE#<code> item: the account whose referral code it is (referrals.ts). */
+export const referralCodeKey = (code: string) => ({ PK: `REFERRALCODE#${code}`, SK: "CODE" });
 /** Every tester, in GSI1: the owner's list. */
 export const TESTERS_INDEX = "TESTERS";
 export const businessKey = (userId: string) => ({ PK: userKey(userId), SK: "BUSINESS" });
@@ -526,6 +600,10 @@ export function sortInto(record: AccountRecord, sk: string, item: Record<string,
   else if (sk.startsWith("PROFILE#")) record.profiles.push({ ...item, key: sk.slice("PROFILE#".length) } as ProfileClaimItem);
   else if (sk === "LEASE") record.lease = item as unknown as LeaseItem;
   else if (sk === "USAGE") record.usage = item as unknown as UsageItem;
+  else if (sk === "REFERRED") record.referred = item as unknown as ReferredItem;
+  else if (sk === "CREDITS") record.credits = item as unknown as CreditsItem;
+  // One whose run was given back after it was replaced has its key alone: nothing to read.
+  else if (sk.startsWith("PROMOTION#") && typeof item.code === "string") record.promotions.push({ ...item, promotionCodeId: sk.slice("PROMOTION#".length) } as unknown as PromotionItem);
 }
 
 /** `SET #a = :a, ...` for `fields`, with the names and values it uses: every name aliased, as DynamoDB reserves many (status, label). */
@@ -901,6 +979,31 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
             ConditionExpression: "attribute_exists(PK)",
             ExpressionAttributeValues: { ":at": at },
           }),
+        ),
+      );
+    },
+    async assignReferralCode(userId, code, at) {
+      try {
+        await client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              { Put: { TableName: tableName, Item: { ...referralCodeKey(code), userId, createdAt: at }, ConditionExpression: "attribute_not_exists(PK)" } },
+              { Update: { TableName: tableName, Key: accountKey(userId), UpdateExpression: "SET referralCode = :code", ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(referralCode)", ExpressionAttributeValues: { ":code": code } } },
+            ],
+          }),
+        );
+        return code;
+      } catch (err) {
+        if (conditionFailed(err, 0)) return "taken";
+        // A code made a moment ago by another request, or no account: what it has now.
+        if (conditionFailed(err, 1) || (err instanceof TransactionCanceledException && err.CancellationReasons?.some((reason) => reason.Code === "TransactionConflict"))) return (await account(userId))?.referralCode ?? null;
+        throw err;
+      }
+    },
+    async recordComputer(userId, computer) {
+      await written(
+        client.send(
+          new UpdateCommand({ TableName: tableName, Key: accountKey(userId), UpdateExpression: "ADD computers :computer", ConditionExpression: "attribute_exists(PK)", ExpressionAttributeValues: { ":computer": new Set([computer]) } }),
         ),
       );
     },

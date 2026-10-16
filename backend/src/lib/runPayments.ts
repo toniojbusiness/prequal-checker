@@ -1,6 +1,7 @@
 import { timestamp } from "./http.ts";
 import type { Log } from "./log.ts";
 import type { PaymentProvider } from "./payments.ts";
+import type { RunPrice } from "./promotions.ts";
 import {
   CONFIRM_MINUTES,
   expiresAfter,
@@ -52,15 +53,20 @@ const NO_CARD = { code: "no_card", message: "There's no card on your account for
 
 /**
  * The run `runId` starting, for the Run account `userId` whose Stripe customer is `customerId`: a
- * retry where a charged run of the last RETRY_HOURS covers it (retryOf); otherwise charged
- * `amountCents` on the customer's card, off-session (one PaymentIntent, made before it is confirmed
- * so the record has it before any money moves); refused, or held for the customer to confirm on
- * Stripe's page (`pages`), where the card says so. The same run id said again goes on from where
- * the record is: charged or refused once, however many times it is said.
+ * retry where a charged run of the last RETRY_HOURS covers it (retryOf); otherwise charged what
+ * `price` says (Run's price, `listCents`, less what the account's promo code and credits take off,
+ * which its record takes as it is put) on the customer's card, off-session (one PaymentIntent,
+ * made before it is confirmed so the record has it before any money moves); refused, or held for
+ * the customer to confirm on Stripe's page (`pages`), where the card says so. The same run id said
+ * again goes on from where the record is: charged or refused once, however many times it is said.
+ * A run refused gives back what its charge took off.
  */
-export async function startRun(deps: RunDeps, request: { userId: string; customerId: string; runId: string; asked: RunAsked; amountCents: number; pages: { success: string; cancel: string } }): Promise<Started> {
+export async function startRun(
+  deps: RunDeps,
+  request: { userId: string; customerId: string; runId: string; asked: RunAsked; listCents: number; price: () => Promise<RunPrice>; pages: { success: string; cancel: string } },
+): Promise<Started> {
   const { runs, provider, log } = deps;
-  const { userId, customerId, runId, asked, amountCents } = request;
+  const { userId, customerId, runId, asked, listCents: amountCents } = request;
 
   const pay = async (run: RunItem, paymentIntentId: string): Promise<Started | null> => {
     const paidAt = timestamp(deps.now());
@@ -70,7 +76,7 @@ export async function startRun(deps: RunDeps, request: { userId: string; custome
     return { outcome: "charged", run: { ...run, state: "paid", paidAt, paymentIntentId } };
   };
   const decline = async (run: RunItem, declined: { code: string; message: string }): Promise<Started | null> => {
-    if ((await runs.move(userId, run, { from: [run.state], set: { state: "declined", declined }, settles: run })) === "conflict") return null;
+    if ((await runs.move(userId, run, { from: [run.state], set: { state: "declined", declined }, settles: run, returns: run })) === "conflict") return null;
     log.info("run declined", { kind: run.kind, code: declined.code });
     return declined.code === NO_CARD.code ? { outcome: "no_card" } : { outcome: "declined", ...declined };
   };
@@ -151,9 +157,14 @@ export async function startRun(deps: RunDeps, request: { userId: string; custome
       const startedAt = timestamp(now);
       const of = retryOf(asked, await runs.covering(userId, timestamp(new Date(now.getTime() - RETRY_HOURS * 3_600_000))), now);
       const base = { runId, kind: asked.kind, person: asked.person, startedAt, expiresAt: expiresAfter(startedAt, RUN_RECORD_DAYS) };
-      run = of ? { ...base, state: "retry", retryOf: of } : { ...base, state: "charging", amountCents };
+      if (of) run = { ...base, state: "retry", retryOf: of };
+      else {
+        // Read again each round: another run may have used the code or the credits a moment ago.
+        const price = await request.price();
+        run = { ...base, state: "charging", amountCents: price.amountCents, listCents: price.listCents, ...(price.promotion ? { promotion: price.promotion } : {}), ...(price.creditCents ? { creditCents: price.creditCents } : {}) };
+      }
       if ((await runs.start(userId, run, !of)) === "conflict") continue;
-      log.info("run started", { kind: asked.kind, reason: of ? "retry" : "new_run" });
+      log.info("run started", { kind: asked.kind, reason: of ? "retry" : "new_run", ...(run.promotion ? { promotionOffCents: run.promotion.offCents } : {}), ...(run.creditCents ? { creditCents: run.creditCents } : {}) });
     }
     const started = await step(run);
     if (started) return started;
@@ -179,7 +190,7 @@ export async function beginRun(deps: Pick<RunDeps, "runs" | "now" | "log">, requ
     const now = deps.now();
     const at = timestamp(now);
     const seen = await runs.usage(userId);
-    const next = usageAfter(seen, monthEnd(now), at);
+    const next = usageAfter(seen, monthEnd(now), at, Number(run.amountCents ?? 0));
     if ((await runs.move(userId, run, { from: ["paid"], set: { state: "begun", begunAt: at }, settles: run, usage: { seen, next } })) === "written") {
       log.info("run begun", { kind: run.kind, retry: asked !== run, runs: next.runs });
       return { outcome: "begun" };
@@ -192,8 +203,9 @@ export async function beginRun(deps: Pick<RunDeps, "runs" | "now" | "log">, requ
  * Settles a run whose first site never started (`run`, as read), for `reason`: where money was
  * taken, refunded in full (marked `refunding` first, so a begin after it is refused, then
  * `refunded`, its cover gone so a run after it is charged anew); where none was, its payment or
- * Stripe's page closed so none can be, and `abandoned`. A run settled already, begun or a retry is
- * left as it is. Resolves to the run's record after.
+ * Stripe's page closed so none can be, and `abandoned`. Either way what its charge took off (a
+ * once promo code, credits) is given back. A run settled already, begun or a retry is left as it
+ * is. Resolves to the run's record after.
  */
 export async function settleRun(deps: RunDeps, request: { userId: string; run: RunItem; reason: RefundReason; detail?: string }): Promise<RunItem> {
   const { runs, provider, log } = deps;
@@ -203,7 +215,7 @@ export async function settleRun(deps: RunDeps, request: { userId: string; run: R
     const at = timestamp(deps.now());
     const abandon = async (current: RunItem) => {
       const set = { state: "abandoned" as const, abandonedAt: at };
-      if ((await runs.move(userId, current, { from: [current.state], set, settles: current })) === "conflict") return null;
+      if ((await runs.move(userId, current, { from: [current.state], set, settles: current, returns: current })) === "conflict") return null;
       log.info("run abandoned", { kind: current.kind, reason: request.reason });
       return { ...current, ...set };
     };
@@ -213,7 +225,7 @@ export async function settleRun(deps: RunDeps, request: { userId: string; run: R
       }
       const { refundId } = await provider.refundRunPayment({ paymentIntentId, runId: current.runId, reason });
       const set = { state: "refunded" as const, refundedAt: at, refundId };
-      if ((await runs.move(userId, current, { from: ["refunding"], set, cover: { delete: current }, settles: current })) === "conflict") return null;
+      if ((await runs.move(userId, current, { from: ["refunding"], set, cover: { delete: current }, settles: current, returns: current })) === "conflict") return null;
       log.info("run refunded", { kind: current.kind, reason });
       return { ...current, ...set, paymentIntentId, refundReason: reason };
     };

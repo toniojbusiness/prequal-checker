@@ -5,6 +5,7 @@ import { settled } from "../lib/deviceRoutes.ts";
 import { json, route, timestamp } from "../lib/http.ts";
 import type { Log } from "../lib/log.ts";
 import { BUSINESS_PLAN } from "../lib/plans.ts";
+import { creditInvoice, referralPaid } from "../lib/referrals.ts";
 import { KNOWN_STATUSES, type PaymentProvider, type ProviderSubscription, runItem, SignatureInvalid, subscriptionItemFor, WEBHOOK_EVENTS, type WebhookEvent } from "../lib/payments.ts";
 import type { HandledEvent, Subscriptions } from "../lib/subscriptions.ts";
 
@@ -38,6 +39,12 @@ import type { HandledEvent, Subscriptions } from "../lib/subscriptions.ts";
  * tester's, say a customer the owner made one) has its subscription written as Stripe says too: its
  * OWNER or TESTER state wins over it, so no payment counts against it while it lasts, and once a
  * tester's grant ends, the subscription stands as it truly is rather than as it was when the grant began.
+ *
+ * Referral credits (referrals.ts): a subscription's invoice drafted (`invoice.created`, a renewal's,
+ * which Stripe finalizes an hour on) is given the account's credits, on its Stripe customer's
+ * balance (creditInvoice); and an invoice paid with money is a payment kept, so an account that
+ * entered a friend's code credits the friend (referralPaid). Both are read again from Stripe, and
+ * happen once however many times the event comes; a failure answers 500, so Stripe sends it again.
  */
 export function webhookHandler(accounts: () => Accounts, options: BillingOptions = {}) {
   const deps = billingDeps(options);
@@ -58,6 +65,9 @@ export function webhookHandler(accounts: () => Accounts, options: BillingOptions
       deps.log.info("webhook event ignored", { ...about, ...(received.mode ? { mode: received.mode } : {}) });
       return ok();
     }
+    if ((received.type === "invoice.created" || received.type === "invoice.paid") && received.invoiceId) await invoiceRewards(accounts, deps, received.type, received.invoiceId, about);
+    // A draft's subscription is the same as before: nothing more of it to write.
+    if (received.type === "invoice.created") return ok();
     const subscriptions = deps.subscriptions();
     if (await subscriptions.handled(received.id)) {
       deps.log.info("webhook event seen before", about);
@@ -137,6 +147,24 @@ async function runCardSaved(accounts: () => Accounts, deps: ReturnType<typeof bi
     return recorded === "conflict" ? "conflict" : recorded === "duplicate" ? "duplicate" : "written";
   });
   deps.log.info("webhook event handled", { ...about, outcome, status: "ACTIVE", plan: "run" });
+}
+
+/**
+ * An invoice's rewards, from the invoice as Stripe has it now: drafted, the account's credits put
+ * on it; paid with money, the referral it came by credited.
+ */
+async function invoiceRewards(accounts: () => Accounts, deps: ReturnType<typeof billingDeps>, type: string, invoiceId: string, about: Record<string, string>): Promise<void> {
+  const invoice = await deps.provider().invoice(invoiceId);
+  const userId = invoice?.customerId ? await deps.subscriptions().accountOfCustomer(invoice.customerId) : null;
+  if (!invoice || !userId) return;
+  if (type === "invoice.created") {
+    const cents = await creditInvoice({ rewards: deps.rewards(), provider: deps.provider(), now: deps.now, log: deps.log }, userId, invoice);
+    if (cents) deps.log.info("invoice given credits", { ...about, cents });
+    return;
+  }
+  if (invoice.amountPaidCents <= 0) return;
+  const outcome = await referralPaid({ accounts: accounts(), rewards: deps.rewards(), provider: deps.provider(), now: deps.now, log: deps.log }, userId);
+  if (outcome !== "none") deps.log.info("invoice paid by a referral", { ...about, outcome });
 }
 
 /** Takes the move to Run off a subscription renewed since it was asked for (on, set to end no more): it would otherwise follow a later cancelling. */

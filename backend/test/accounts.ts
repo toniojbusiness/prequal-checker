@@ -135,6 +135,21 @@ export function memoryAccounts() {
       put(user(userId), "ACCOUNT", { signedOutAt: at });
       return "written";
     },
+    async assignReferralCode(userId, code, at) {
+      if (items.get(key(`REFERRALCODE#${code}`, "CODE"))) return "taken";
+      const account = items.get(key(user(userId), "ACCOUNT"));
+      if (!account) return null;
+      if (account.referralCode) return account.referralCode as string;
+      put(`REFERRALCODE#${code}`, "CODE", { userId, createdAt: at });
+      put(user(userId), "ACCOUNT", { referralCode: code });
+      return code;
+    },
+    async recordComputer(userId, computer) {
+      const account = items.get(key(user(userId), "ACCOUNT"));
+      if (!account) return;
+      const seen = account.computers instanceof Set ? account.computers : new Set<string>();
+      put(user(userId), "ACCOUNT", { computers: new Set([...seen, computer]) });
+    },
     async grantTester(userId, grant, audit) {
       writing("grantTester");
       items.set(key(user(userId), "TESTER"), { GSI1PK: "TESTERS", GSI1SK: user(userId), ...grant });

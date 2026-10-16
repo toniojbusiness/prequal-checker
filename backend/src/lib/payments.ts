@@ -1,6 +1,7 @@
 import type { SubscriptionItem } from "./accounts.ts";
 import { timestamp } from "./http.ts";
 import { isPlan, type PlanId, RUN_PLAN } from "./plans.ts";
+import type { PromotionRequest, ProviderPromotion } from "./promotions.ts";
 
 /**
  * Payments (Phase 8, docs/aws-architecture.md): what the backend asks of its payment provider,
@@ -8,7 +9,9 @@ import { isPlan, type PlanId, RUN_PLAN } from "./plans.ts";
  * takes the money; the backend only opens its pages (Checkout to subscribe to Pro or Business or
  * save a card for Run, the customer portal to change the card or cancel), makes each Business
  * account's own price as the owner invites it, changes it or ends it (business.ts), charges a OneProfile Run account's
- * saved card as each run starts and refunds a charged run that never started (runs.ts), and learns
+ * saved card as each run starts and refunds a charged run that never started (runs.ts), makes and
+ * ends the owner's promo codes and puts referral credits on a customer's balance (promotions.ts,
+ * referrals.ts), and learns
  * what happened to a subscription from the provider's signed webhook, which alone writes an
  * account's SUBSCRIPTION item. Nothing the app says about a payment is ever believed.
  */
@@ -89,6 +92,18 @@ export interface WebhookEvent {
   /** For a Checkout session's event, the session and its mode (subscription, setup or payment). */
   sessionId?: string | null;
   mode?: string | null;
+  /** For an invoice's event, the invoice. */
+  invoiceId?: string | null;
+}
+
+/** An invoice as the provider has it now: whose, of which subscription, how it stands (draft, open, paid, ...), and its total and what was paid of it, in US cents. */
+export interface ProviderInvoice {
+  id: string;
+  customerId: string | null;
+  subscriptionId: string | null;
+  status: string;
+  totalCents: number;
+  amountPaidCents: number;
 }
 
 /** The events the webhook acts on: each one reads the subscription or the Checkout session it is about again, from the provider. */
@@ -98,6 +113,8 @@ export const WEBHOOK_EVENTS = [
   "customer.subscription.created",
   "customer.subscription.updated",
   "customer.subscription.deleted",
+  // A renewal's invoice, a draft for an hour: the account's referral credits are put on it then.
+  "invoice.created",
   "invoice.paid",
   "invoice.payment_failed",
 ] as const;
@@ -220,6 +237,20 @@ export interface PaymentProvider {
   expireRunConfirmation(sessionId: string): Promise<void>;
   /** Refunds the run's payment in full, for `reason` (runs.ts's REFUND_REASONS): the same refund however many times it is asked. */
   refundRunPayment(request: { paymentIntentId: string; runId: string; reason: string }): Promise<{ refundId: string }>;
+  /** The owner's promo codes (promotions.ts, PROMOTION_METADATA_KEY), newest first. */
+  promotions(): Promise<ProviderPromotion[]>;
+  /** The owner's promo code `code`, whatever its case: the active one, or else the newest; null for none. */
+  promotionByCode(code: string): Promise<ProviderPromotion | null>;
+  /** Makes a coupon of `request` and its promotion code; "code_taken" where an active promotion code is `code` already. */
+  createPromotion(request: PromotionRequest): Promise<ProviderPromotion | "code_taken">;
+  /** Ends the owner's promo code `id`, so no checkout or run takes it from now; null where it is no code of the owner's. */
+  endPromotion(id: string): Promise<ProviderPromotion | null>;
+  /** The fingerprints of the cards the customer has saved, which are the same for the same card on any customer. */
+  cardFingerprints(customerId: string): Promise<string[]>;
+  /** The invoice `id` as the provider has it now; null where it has none. */
+  invoice(id: string): Promise<ProviderInvoice | null>;
+  /** Puts `cents` of referral credit on the customer's balance for the invoice `invoiceId`, which takes it once it is finalized: once, however many times it is asked. Resolves to the balance transaction's id. */
+  creditCustomer(request: { customerId: string; cents: number; invoiceId: string }): Promise<string>;
 }
 
 /** Whether a SUBSCRIPTION item gives access at `now`: paid, past due (in or out of its grace: it can still be paid), or cancelled with its period running. */

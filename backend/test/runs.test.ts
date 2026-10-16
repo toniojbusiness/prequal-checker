@@ -9,10 +9,10 @@ import { runsHandler } from "../src/handlers/runsStart.ts";
 import { sweepHandler } from "../src/handlers/runsSweep.ts";
 import { logger } from "../src/lib/log.ts";
 import { profileKeyOf } from "../src/lib/profiles.ts";
-import { type CoverItem, monthEnd, RETRY_HOURS, retryOf, type RunAsked, runsIn, type Sender, tableRuns, usageAfter } from "../src/lib/runs.ts";
+import { chargedIn, type CoverItem, monthEnd, RETRY_HOURS, retryOf, type RunAsked, runsIn, type Sender, tableRuns, usageAfter } from "../src/lib/runs.ts";
 import { CURRENT_TERMS } from "../src/lib/terms.ts";
 import { memoryAccounts } from "./accounts.ts";
-import { type FakeCard, fakeProvider, memoryRuns } from "./billingFakes.ts";
+import { type FakeCard, fakeProvider, memoryRewards, memoryRuns } from "./billingFakes.ts";
 import { signedIn } from "./events.ts";
 import { reservedIn } from "./reservedWords.ts";
 
@@ -41,7 +41,7 @@ const ROBIN = "R".repeat(43);
 const body = (response: { body?: string }) => JSON.parse(response.body ?? "");
 const quiet = logger({ info: () => undefined, warn: () => undefined, error: () => undefined });
 const PAGES = { success: "https://downloads.example.com/billing/success.html", cancel: "https://downloads.example.com/billing/cancel.html" };
-const CHARGED = (id: string) => ({ run: { id, charged: true, reason: "new_run", amountCents: 5000 }, usage: { runs: 0, centsPerRun: 5000 } });
+const CHARGED = (id: string) => ({ run: { id, charged: true, reason: "new_run", amountCents: 5000, listCents: 5000, promotion: null, creditCents: 0 }, usage: { runs: 0, centsPerRun: 5000 } });
 
 /**
  * An account on `plan` (Run by default: its card saved through Stripe, which behaves as `card`), its
@@ -65,7 +65,8 @@ async function account(plan: "run" | "pro" | null = "run", more: { provider?: st
   const { runs, before } = memoryRuns(memory);
   let now = new Date("2026-10-14T12:00:00Z");
   const claims = { sub: userId, token_use: "access", device_key: KEY, ...(more.owner ? { "cognito:groups": "[owners]" } : {}) };
-  const options = { now: () => now, provider: stripe.provider, runs, pages: PAGES, secret: async () => SECRET, log: quiet };
+  const { rewards } = memoryRewards(memory);
+  const options = { now: () => now, provider: stripe.provider, runs, rewards, accounts: () => memory.accounts, pages: PAGES, secret: async () => SECRET, log: quiet };
   const headers = { "x-installation-id": INSTALLATION };
   const startHandler = runsHandler(() => memory.accounts, options);
   /** The person `fingerprint` claimed (POST /profiles/claim) as the person `person`, as the app claims a profile before it runs. */
@@ -97,7 +98,7 @@ test("a new run is charged before it may start, once: its id said again, or twic
   const first = await t.start(RUN_1, YOLO);
   assert.deepEqual([first.statusCode, body(first)], [200, CHARGED(RUN_1)]);
   assert.deepEqual(t.stripe.calls.filter((c) => c.call === "prepareRunPayment"), [{ call: "prepareRunPayment", userId: "user-123", customerId: "cus_1", runId: RUN_1, amountCents: 5000 }]);
-  assert.deepEqual(t.run(RUN_1), { runId: RUN_1, kind: "yolo", person: `person-${personOf(SAM).slice(0, 8)}`, startedAt: "2026-10-14T12:00:00Z", state: "paid", amountCents: 5000, paymentIntentId: "pi_2", paidAt: "2026-10-14T12:00:00Z", expiresAt: 1_791_979_200 + 400 * 86_400 });
+  assert.deepEqual(t.run(RUN_1), { runId: RUN_1, kind: "yolo", person: `person-${personOf(SAM).slice(0, 8)}`, startedAt: "2026-10-14T12:00:00Z", state: "paid", amountCents: 5000, listCents: 5000, paymentIntentId: "pi_2", paidAt: "2026-10-14T12:00:00Z", expiresAt: 1_791_979_200 + 400 * 86_400 });
   assert.deepEqual(t.item("RUNS#user-123", `COVER#2026-10-14T12:00:00Z#${RUN_1}`), { runId: RUN_1, startedAt: "2026-10-14T12:00:00Z", kind: "yolo", profile: SAM, person: `person-${personOf(SAM).slice(0, 8)}`, expiresAt: 1_791_979_200 + 48 * 3600 });
   assert.deepEqual(t.open(), [`OPENRUNS|2026-10-14T12:00:00Z#user-123#${RUN_1}`], "its money at stake until its first site starts");
   // The app trying again after a timeout: the same answer, nothing asked of Stripe again.
@@ -209,7 +210,7 @@ test("a profile edited into another person between runs is a new run, charged ag
 
 test("a site run alone is one run, and running that site again within 24 hours is part of it; another site, or a YOLO start, is a run of its own", async () => {
   const t = await account();
-  assert.deepEqual(body(await t.start(RUN_1, alone(1))).run, { id: RUN_1, charged: true, reason: "new_run", amountCents: 5000 });
+  assert.deepEqual(body(await t.start(RUN_1, alone(1))).run, { id: RUN_1, charged: true, reason: "new_run", amountCents: 5000, listCents: 5000, promotion: null, creditCents: 0 });
   assert.deepEqual(t.item("RUNS#user-123", `COVER#2026-10-14T12:00:00Z#${RUN_1}`), { runId: RUN_1, startedAt: "2026-10-14T12:00:00Z", kind: "site", profile: SAM, person: `person-${personOf(SAM).slice(0, 8)}`, site: site(1), expiresAt: 1_791_979_200 + 48 * 3600 });
   t.at("2026-10-14T18:00:00Z");
   assert.equal(body(await t.start(RUN_2, alone(1))).run.reason, "retry");
@@ -226,11 +227,11 @@ test("the first site starting begins the run: never refunded after, and counted 
   const begun = await t.begin(RUN_1);
   assert.deepEqual([begun.statusCode, body(begun)], [200, { run: { id: RUN_1, begun: true } }]);
   assert.deepEqual([t.run(RUN_1)?.state, t.run(RUN_1)?.begunAt, t.open()], ["begun", "2026-10-14T12:00:00Z", []]);
-  assert.deepEqual(t.item("USER#user-123", "USAGE"), { periodEnd: "2026-11-01T00:00:00Z", runs: 1, lastRunAt: "2026-10-14T12:00:00Z" });
+  assert.deepEqual(t.item("USER#user-123", "USAGE"), { periodEnd: "2026-11-01T00:00:00Z", runs: 1, cents: 5000, lastRunAt: "2026-10-14T12:00:00Z" });
   // Said again (a timeout): the same, counted once.
   assert.equal((await t.begin(RUN_1)).statusCode, 200);
   assert.equal(t.item("USER#user-123", "USAGE")?.runs, 1);
-  assert.deepEqual((await t.me()).account.usage, { runs: 1, centsPerRun: 5000 });
+  assert.deepEqual((await t.me()).account.usage, { runs: 1, centsPerRun: 5000, chargedCents: 5000 });
   assert.deepEqual(body(await t.start(RUN_1, YOLO)).usage, { runs: 1, centsPerRun: 5000 });
 
   // The app crashed after a pass was charged; started again within the day, the retry's first site begins the pass.
@@ -242,7 +243,7 @@ test("the first site starting begins the run: never refunded after, and counted 
   assert.deepEqual([t.run(RUN_2)?.state, t.run(RUN_3)?.state, t.item("USER#user-123", "USAGE")?.runs], ["begun", "retry", 2]);
   // A new month counts from 1.
   t.at("2026-11-01T00:00:00Z");
-  assert.deepEqual((await t.me()).account.usage, { runs: 0, centsPerRun: 5000 });
+  assert.deepEqual((await t.me()).account.usage, { runs: 0, centsPerRun: 5000, chargedCents: 0 });
 
   // A run never started, or charged nothing, has nothing to begin.
   assert.deepEqual([(await t.begin(RUN_5)).statusCode, body(await t.begin(RUN_5))], [404, { error: "run_not_found" }]);
@@ -406,8 +407,11 @@ test("the rules: a pass covers its profile's every start for 24 hours, a site ru
   assert.equal(retryOf(as(YOLO), [before as CoverItem], now), null, "a cover from before people were kept covers nothing more");
   assert.equal(retryOf(as(YOLO), covers, new Date(Date.parse("2026-10-14T12:00:01Z") + RETRY_HOURS * 3_600_000)), null, "at 24 hours, over");
   assert.deepEqual([monthEnd(new Date("2026-10-31T23:59:59Z")), monthEnd(new Date("2026-12-01T00:00:00Z"))], ["2026-11-01T00:00:00Z", "2027-01-01T00:00:00Z"]);
-  assert.deepEqual(usageAfter({ periodEnd: "p1", runs: 4 }, "p1", "t"), { periodEnd: "p1", runs: 5, lastRunAt: "t" });
-  assert.deepEqual(usageAfter({ periodEnd: "p0", runs: 4 }, "p1", "t"), { periodEnd: "p1", runs: 1, lastRunAt: "t" });
+  // What they were charged: a month counted before charges could be less than Run's price was charged its price for each.
+  assert.deepEqual(usageAfter({ periodEnd: "p1", runs: 4 }, "p1", "t", 4000), { periodEnd: "p1", runs: 5, cents: 24000, lastRunAt: "t" });
+  assert.deepEqual(usageAfter({ periodEnd: "p1", runs: 4, cents: 15000 }, "p1", "t", 50), { periodEnd: "p1", runs: 5, cents: 15050, lastRunAt: "t" });
+  assert.deepEqual(usageAfter({ periodEnd: "p0", runs: 4, cents: 20000 }, "p1", "t", 5000), { periodEnd: "p1", runs: 1, cents: 5000, lastRunAt: "t" });
+  assert.deepEqual([chargedIn({ periodEnd: "p1", runs: 4 }, "p1"), chargedIn({ periodEnd: "p1", runs: 2, cents: 5050 }, "p1"), chargedIn({ periodEnd: "p0", runs: 4 }, "p1"), chargedIn(null, "p1")], [20000, 5050, 0, 0]);
   assert.deepEqual([runsIn({ periodEnd: "p1", runs: 4 }, "p1"), runsIn({ periodEnd: "p0", runs: 4 }, "p1"), runsIn(null, "p1"), runsIn({ periodEnd: "p1", runs: 4 }, null)], [4, 0, 0, 0]);
 });
 
