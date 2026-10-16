@@ -1,17 +1,34 @@
 import { clickLink } from "../../adapters/kit/links";
 import { withPasswordRule } from "../../adapters/kit/password";
-import { check, leave, type SiteQuestion } from "../../adapters/questions";
+import { leave, type SiteQuestion } from "../../adapters/questions";
 import { clickButton, fillSteps } from "../../adapters/stepFiller";
-import type { SignupAdapter } from "../../adapters/types";
+import type { AdapterContext, SignupAdapter } from "../../adapters/types";
 
 /**
- * Its hidden "Enter website. This input is for robots only" box, a trap for bots: left empty. A
- * consent box labelled only "I agree" (J.B. Hunt's), which the create button needs: ticked.
+ * Its hidden "Enter website. This input is for robots only" box, a trap for bots: left empty. The
+ * form's one checkbox is the consent box, worded by each employer ("I agree", "Yes, I consent", "I
+ * have received the Boeing Applicant Privacy Notice."): ticked by `tickConsent`, and left as that
+ * leaves it.
  */
 const QUESTIONS: SiteQuestion[] = [
   { id: "honeypot", ask: [/\bfor robots only\b/i, /^enter website\b/i], controls: ["text"], answer: () => leave() },
-  { id: "termsAgreement", ask: [/^i agree\.?$/i], controls: ["checkbox"], answer: () => check() },
+  { id: "workdayConsent", ask: [/./], controls: ["checkbox"], answer: () => leave() },
 ];
+
+const CONSENT = 'input[type="checkbox"][data-automation-id="createAccountCheckbox"]';
+
+/**
+ * Ticks the create form's consent box, which the create button needs. Workday draws it over a
+ * hidden input, so the click goes to whichever of the two shows; a box already ticked is left.
+ */
+async function tickConsent(ctx: AdapterContext): Promise<void> {
+  const state = () => ctx.cdp.evaluate<"none" | "ticked" | "unticked">(`(() => { const box = document.querySelector('${CONSENT}'); return !box ? "none" : box.checked ? "ticked" : "unticked"; })()`);
+  if ((await state()) !== "unticked") return;
+  const shown = await ctx.cdp.exists(CONSENT);
+  await ctx.cdp.click(shown ? CONSENT : `${CONSENT} + *, label[for]:has(+ ${CONSENT})`, 5000).catch(() => undefined);
+  if ((await state()) === "unticked") await ctx.cdp.evaluate(`document.querySelector('${CONSENT}')?.click()`);
+  ctx.log((await state()) === "ticked" ? "Ticked the consent box the create button needs" : "Couldn't tick the consent box");
+}
 
 const CREATE_LINK = '[data-automation-id="createAccountLink"]';
 const VERIFY_PASSWORD = 'input[data-automation-id="verifyPassword"]';
@@ -21,7 +38,7 @@ const VERIFY_PASSWORD = 'input[data-automation-id="verifyPassword"]';
  * its own candidate account, apart from any store account. The site's /login page is its sign-in
  * form, whose "Create Account" button opens the create form: Email Address, Password and Verify
  * New Password (upper and lower case, a number and a special character, 8 or more), a consent box
- * on some sites (ticked), and a hidden "website" box for bots, left empty. That form's own "Create
+ * on most sites (ticked), and a hidden "website" box for bots, left empty. That form's own "Create
  * Account" creates the account; any profile or resume page after it is left alone.
  */
 export function workdayCareersSignup(id: string, name: string, startUrl: string): SignupAdapter {
@@ -49,6 +66,7 @@ export function workdayCareersSignup(id: string, name: string, startUrl: string)
         /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/,
         "Workday career sites take only passwords of 8 or more characters with upper and lower case letters, a number and a special character",
       );
+      await tickConsent(ctx);
       // One form, so there is never a button to advance with.
       return fillSteps(fill, { next: /(?!)/, submit: /^create account$/i, signUp: true, questions: QUESTIONS, maxSteps: 2 });
     },
