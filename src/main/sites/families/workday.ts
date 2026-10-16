@@ -1,10 +1,16 @@
 import { withPasswordRule } from "../../adapters/kit/password";
-import { leave, type SiteQuestion } from "../../adapters/questions";
+import { check, leave, type SiteQuestion } from "../../adapters/questions";
 import { clickButton, fillSteps } from "../../adapters/stepFiller";
 import type { SignupAdapter } from "../../adapters/types";
 
-/** Its hidden "Enter website. This input is for robots only" box, a trap for bots: left empty. */
-const QUESTIONS: SiteQuestion[] = [{ id: "honeypot", ask: [/\bfor robots only\b/i, /^enter website\b/i], controls: ["text"], answer: () => leave() }];
+/**
+ * Its hidden "Enter website. This input is for robots only" box, a trap for bots: left empty. A
+ * consent box labelled only "I agree" (J.B. Hunt's), which the create button needs: ticked.
+ */
+const QUESTIONS: SiteQuestion[] = [
+  { id: "honeypot", ask: [/\bfor robots only\b/i, /^enter website\b/i], controls: ["text"], answer: () => leave() },
+  { id: "termsAgreement", ask: [/^i agree\.?$/i], controls: ["checkbox"], answer: () => check() },
+];
 
 const CREATE_LINK = '[data-automation-id="createAccountLink"]';
 const VERIFY_PASSWORD = 'input[data-automation-id="verifyPassword"]';
