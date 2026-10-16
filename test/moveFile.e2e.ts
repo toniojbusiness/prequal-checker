@@ -14,7 +14,7 @@ import path from "node:path";
 import { keepInBackground } from "../src/main/background";
 import { saltedKey } from "../src/main/sealed";
 import type { MoveImported, ProfileInput, ProfilesView, SiteRecord } from "../src/shared/types";
-import { App, buildApp, click, commandLine, fill, type Page, shots, SIGNED_IN, signIn } from "./appDriver";
+import { App, buildApp, click, commandLine, fill, type Page, shots, SIGNED_IN, signIn, userDataIn } from "./appDriver";
 import { check, finish } from "./e2eChecks";
 import { FakeCognito, OWNER_ACCOUNT, RUN_ACCOUNT, TESTER_ACCOUNT } from "./fakeCognito";
 
@@ -76,9 +76,6 @@ async function unlock(page: Page, passphrase: string): Promise<void> {
   await page.until(`${MOVE_SHOWING} && !!document.querySelector("input[name=moveUnlock]")`, "the import's passphrase");
   await fill(page, { moveUnlock: passphrase }, "Open");
 }
-
-/** The app's userData in `home`, as macOS puts it. */
-const userDataIn = (home: string) => path.join(home, "Library", "Application Support", "prequal-checker");
 
 /** Every file under `dir`, by path. */
 function filesUnder(dir: string): string[] {
@@ -319,7 +316,7 @@ void app.whenReady().then(async () => {
       const { page } = await launch(newHome);
       await page.until(`document.body.innerText.includes("Sam Sample")`, "Sam's profile");
       assert.deepEqual(await names(page), ["Sam", "Alex"]);
-      const profiles = path.join(newHome, "Library", "Application Support", "prequal-checker", "profiles");
+      const profiles = path.join(userDataIn(newHome), "profiles");
       assert.ok(existsSync(profiles));
     });
   } finally {

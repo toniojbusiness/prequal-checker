@@ -13,7 +13,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { keepInBackground } from "../src/main/background";
 import type { ProfileInput } from "../src/shared/types";
-import { App, buildApp, click, commandLine, fill, type Page, shots, SIGNED_IN, signIn, sleep } from "./appDriver";
+import { App, buildApp, click, commandLine, fill, type Page, shots, SIGNED_IN, signIn, sleep, userDataIn } from "./appDriver";
 import { check, finish } from "./e2eChecks";
 import { FakeCognito, TRIAL_ACCOUNT } from "./fakeCognito";
 
@@ -159,7 +159,7 @@ void app.whenReady().then(async () => {
       const { page } = await launch();
       await page.until(`!!document.querySelector("input[name=password]")?.getClientRects().length`, "the sign-in form");
       await nothingShown(page, "opened again");
-      const profiles = path.join(home, "Library", "Application Support", "prequal-checker", "profiles");
+      const profiles = path.join(userDataIn(home), "profiles");
       assert.ok(readdirSync(profiles).some((id) => existsSync(path.join(profiles, id, "profile.bin"))), "the encrypted profile is still on disk");
     });
 

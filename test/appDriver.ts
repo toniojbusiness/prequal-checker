@@ -7,11 +7,16 @@ import { build, type BuildOptions } from "esbuild";
 import { type ChildProcess, spawn } from "node:child_process";
 import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { productName } from "../package.json";
+import { dataFolderName } from "../src/main/dataFolder";
 import { POOL_ID } from "./fakeCognito";
 
 const root = path.join(__dirname, "..");
 export const shots = process.env.PQ_SHOTS ? path.resolve(process.env.PQ_SHOTS) : null;
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The userData in `home` of the app buildApp makes, as macOS puts it: a dev build's (dataFolder.ts). */
+export const userDataIn = (home: string) => path.join(home, "Library", "Application Support", dataFolderName(productName, "dev"));
 
 /** Builds the app into `built` against the stand-in backend at `apiUrl`, its name the app's, so it uses the app's own (mock) Keychain key as `electron .` does. */
 export async function buildApp(built: string, apiUrl: string): Promise<void> {

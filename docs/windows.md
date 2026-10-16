@@ -6,8 +6,10 @@ The app runs on Windows 10 and 11 (64-bit) as it does on macOS. What is differen
   as the Mac's are with a Keychain key. So the encrypted files can't be copied from a Mac to a PC:
   export your profiles on the Mac and import the file on Windows ([moving-computers.md](moving-computers.md)),
   then connect Gmail again. The app keeps its files in
-  `%APPDATA%\prequal-checker` (on the Mac, `~/Library/Application Support/prequal-checker`), the
-  folder of the app's earlier name, Prequal Checker, so the renamed app keeps what it had.
+  `%APPDATA%\OneProfile` (on the Mac, `~/Library/Application Support/OneProfile`); a build for
+  staging or dev in `OneProfile Staging` or `OneProfile Dev` beside it. Versions up to 1.2.4 kept
+  them in `prequal-checker`, the folder of the app's earlier name, which the first start of a later
+  one copies where only that environment was signed in there (`src/main/dataFolder.ts`).
 - **Site progress comes over in the move file** with each profile: which sites have accounts,
   are done or were left out. A profile added on Windows by hand starts it over.
 - **A run that needs you** flashes the app's taskbar button and shows a notification (the Mac
@@ -52,7 +54,7 @@ release"), and downloaded from the environment's CloudFront address:
 
 The zip's copy shows **A new version is available** with **Download** (the installer) instead,
 as it can't replace itself. Offline, the app goes on as it is and checks again later; each check
-is logged in `%APPDATA%\prequal-checker\logs\updates.log`.
+is logged in `%APPDATA%\OneProfile\logs\updates.log`.
 
 ## First run on a Windows PC
 
@@ -207,7 +209,7 @@ wrong, even a misaligned button, is worth a note with a screenshot.
         install with **Restart to update** (within 4 hours, or at the next start).
 23. [ ] **Settings > Apps > Installed apps**, OneProfile's **...** menu, **Uninstall**: it goes from
         the Start menu and `%LOCALAPPDATA%\Programs\prequal-checker`. Its data stays in
-        `%APPDATA%\prequal-checker` (profiles, encrypted with this Windows account's key, and the
+        `%APPDATA%\OneProfile` (profiles, encrypted with this Windows account's key, and the
         sign-in), so a reinstall finds it; delete that folder to remove everything.
 24. [ ] Afterwards, from the Mac: remove the PC from the accounts (the Account card's **Manage**
         on the Mac, or `npm run admin -- --env <env> show <email>` to check), and delete the test

@@ -2,7 +2,8 @@
 // lets the account in, and for a day after on that answer, kept on disk for every process of the
 // installation; shut at once by an answer that doesn't; past the day, asked again, and shut while
 // the backend can't be reached; a new account's trial shown once first; a trial whose sign-ups are
-// used shut once nothing runs; another account's answer never opens it.
+// used shut once nothing runs; another account's answer never opens it; another environment's
+// process rewriting the file never shuts it; and a gate shut on no answer always asks, never waits.
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,7 +27,7 @@ afterEach(() => {
 });
 
 /** A process of the installation: its sign-in, its GET /me (answering `answers`, or failing), and its clock. */
-function processOf(file: string, shared: { userId: string | null; madeHere?: boolean; busy?: boolean; clock: { now: number }; answer: PlanView | "offline"; asked: number }) {
+function processOf(file: string, shared: { userId: string | null; madeHere?: boolean; busy?: boolean; clock: { now: number }; answer: PlanView | "offline"; asked: number; answeredFor?: string }, built: BackendConfig = config) {
   const authListeners: Array<(view: AuthView) => void> = [];
   const answerListeners: Array<(view: PlanView, userId: string) => void> = [];
   const gate = new AccessGate({
@@ -35,12 +36,12 @@ function processOf(file: string, shared: { userId: string | null; madeHere?: boo
       current: async () => {
         shared.asked++;
         if (shared.answer === "offline") throw new Error("offline");
-        for (const listener of answerListeners) listener(shared.answer, shared.userId ?? "");
+        for (const listener of answerListeners) listener(shared.answer, shared.answeredFor ?? shared.userId ?? "");
         return shared.answer;
       },
       onAnswer: (listener) => answerListeners.push(listener),
     },
-    config,
+    config: built,
     file,
     vault,
     now: () => shared.clock.now,
@@ -56,7 +57,7 @@ function setup() {
   const dir = mkdtempSync(path.join(tmpdir(), "pq-gate-test-"));
   dirs.push(dir);
   const file = path.join(dir, "access-check.bin");
-  const shared = { userId: null as string | null, madeHere: false, busy: false, clock: { now: Date.parse("2026-10-14T12:00:00Z") }, answer: TRIAL as PlanView | "offline", asked: 0 };
+  const shared = { userId: null as string | null, madeHere: false, busy: false, clock: { now: Date.parse("2026-10-14T12:00:00Z") }, answer: TRIAL as PlanView | "offline", asked: 0, answeredFor: undefined as string | undefined };
   return { file, shared, open: () => processOf(file, shared) };
 }
 
@@ -189,4 +190,55 @@ test("a clock set back past the answer kept doesn't stretch the day", async () =
   await open().gate.check();
   shared.clock.now -= 60 * 60_000;
   assert.equal(open().gate.view().state, "checking");
+});
+
+test("a process of another environment keeping its own answer in the file never shuts one the backend let in", async () => {
+  const { file, shared, open } = setup();
+  shared.userId = "prod-owner";
+  const app = open();
+  assert.equal((await app.gate.check()).state, "open");
+  // A dev build's run in the same folder, signed in to dev's user pool as dev's owner, asks and keeps its answer.
+  const dev = { ...shared, userId: "dev-owner", asked: 0 };
+  const run = processOf(file, dev, { ...config, environment: "dev", userPoolId: "us-east-1_Pool2" } as BackendConfig);
+  assert.equal((await run.gate.check(true)).state, "open");
+  assert.equal(dev.asked, 1);
+  // The app goes on, on its own answer, without asking.
+  const asked = shared.asked;
+  assert.deepEqual(app.gate.view(), { state: "open", offline: false, problem: null });
+  assert.equal(app.gate.account(), "prod-owner");
+  await tick();
+  assert.equal(shared.asked, asked, "nothing asked");
+  // Its day is its answer's.
+  shared.clock.now += OFFLINE_GRACE_MS + 1000;
+  shared.answer = "offline";
+  assert.equal(app.gate.view().state, "checking");
+});
+
+test("a gate shut on no answer asks at once: Checking always has a request under way", async () => {
+  const { shared, open } = setup();
+  shared.userId = "user-a";
+  const run = open();
+  assert.deepEqual(run.gate.view(), { state: "checking", offline: false, problem: null });
+  await tick();
+  assert.equal(shared.asked, 1, "asked as soon as it found itself shut");
+  assert.equal(run.gate.view().state, "open");
+  assert.ok(run.seen.some((view) => view.state === "open"), "told");
+});
+
+test("an ask that ends with no answer for the account says so, with Try again, rather than Checking", async () => {
+  const { shared, open } = setup();
+  shared.userId = "user-a";
+  shared.answeredFor = "user-b";
+  const app = open();
+  assert.deepEqual(await app.gate.check(), { state: "checking", offline: false, problem: UNREACHABLE });
+  await tick();
+  assert.equal(shared.asked, 1, "not asked again by itself: the screen's Try again asks");
+  shared.answeredFor = undefined;
+  assert.equal((await app.gate.check()).state, "open");
+  // GET /me answering nothing of the account is the same.
+  shared.userId = "user-c";
+  shared.answer = UNKNOWN_PLAN;
+  app.signedInOrOut();
+  await tick();
+  assert.deepEqual(app.gate.view(), { state: "checking", offline: false, problem: UNREACHABLE });
 });

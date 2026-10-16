@@ -77,7 +77,8 @@ app.whenReady().then(async () => {
     }
   });
 
-  // It builds the app and waits on the app it launches: about a minute.
+  // It builds the app and waits on the app it launches, which shoots every screen: a few minutes,
+  // more on a busy computer.
   await check("the real app, launched with a script's flag, never comes in front and still takes its screenshots", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "prequal-background-"));
     try {
@@ -105,7 +106,7 @@ app.whenReady().then(async () => {
       void exited.then((code) => (ended = code));
       const fronts = new Set<number | null>();
       for (let waited = 0; ended === undefined; waited += 100) {
-        if (waited > 120_000) {
+        if (waited > 420_000) {
           child.kill();
           throw new Error(`The app didn't end:\n${output}`);
         }
@@ -121,7 +122,7 @@ app.whenReady().then(async () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  }, 180_000);
+  }, 480_000);
 
   finish();
 });
