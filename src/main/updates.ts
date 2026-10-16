@@ -14,6 +14,10 @@ import type { UpdateView } from "../shared/types";
  *   and `PQ_UPDATES=0` or `--no-updates`.
  *
  * A check that fails (offline, the feed unreachable) is logged and tried again at the next one.
+ *
+ * Where the backend no longer serves this version (src/main/api/updateGate.ts), the Update
+ * required screen's **Update now** asks for the update at once (`installNow`): in install mode it
+ * downloads it and restarts into it as soon as no run goes on.
  */
 
 export type UpdateMode = { mode: "install" | "notify"; feedUrl: string } | { mode: "off"; reason: string };
@@ -100,12 +104,22 @@ export function downloadOf(info: FeedInfo, feedUrl: string, platform: NodeJS.Pla
   return null;
 }
 
+/**
+ * Where Update now (installNow) is: not asked ("idle"), downloading, downloaded and waiting for the
+ * run going on to end, restarting into it, or "failed" (the feed offered none, or its download failed).
+ */
+export type InstallStep = "idle" | "downloading" | "waiting" | "restarting" | "failed";
+
 /** The app's updates: when to check, what the sidebar shows, and the restart that installs one. */
 export class Updates {
   private view: UpdateView = { state: "none" };
   private timers: NodeJS.Timeout[] = [];
   private wasBusy = false;
   private readonly platform: NodeJS.Platform;
+  /** Update now was asked for: the update is installed once downloaded and no run goes on. */
+  private wanted = false;
+  private failed = false;
+  private restarting = false;
 
   constructor(private readonly options: UpdatesOptions) {
     this.platform = options.platform ?? process.platform;
@@ -119,14 +133,17 @@ export class Updates {
       this.show(url ? { state: "available", version: info.version, url } : { state: "none" });
     });
     updater.on("update-not-available", () => {
+      this.missed();
       if (this.view.state !== "ready") this.show({ state: "none" });
     });
     updater.on("update-downloaded", (info) => {
       log(`Update ${info.version} is downloaded and checked`);
       this.show({ state: "ready", version: info.version, busy: options.busy() });
+      if (this.wanted) this.install();
     });
     // Offline, or the feed or a download failing: the updater logs it, and the next check tries again.
     updater.on("error", () => {
+      if (this.view.state !== "ready") this.missed();
       if (this.view.state === "downloading") this.show({ state: "none" });
     });
   }
@@ -139,6 +156,7 @@ export class Updates {
     const busy = setInterval(() => {
       if (this.view.state !== "ready" || this.options.busy() === this.wasBusy) return;
       this.show({ ...this.view, busy: this.options.busy() });
+      if (this.wanted) this.install();
     }, BUSY_POLL_MS);
     for (const timer of [first, every, busy]) timer.unref();
     this.timers.push(first, every, busy);
@@ -169,8 +187,47 @@ export class Updates {
   install(): boolean {
     if (this.view.state !== "ready" || this.options.busy()) return false;
     this.options.log(`Restarting to install update ${this.view.version}`);
+    this.restarting = true;
+    this.options.changed(this.current());
     this.options.updater.quitAndInstall(true, true);
     return true;
+  }
+
+  /**
+   * Update now (install mode): the update downloaded, if it isn't yet, then installed with a
+   * restart as soon as no run goes on.
+   */
+  installNow(): void {
+    if (this.options.mode !== "install" || this.restarting) return;
+    this.wanted = true;
+    this.failed = false;
+    if (this.view.state === "ready") {
+      if (!this.install()) this.options.changed(this.current());
+      return;
+    }
+    this.options.changed(this.current());
+    void this.check();
+  }
+
+  /** Whether Update now installs in place (install mode), rather than opening the download. */
+  installs(): boolean {
+    return this.options.mode === "install";
+  }
+
+  /** Where Update now is. */
+  step(): InstallStep {
+    if (this.restarting) return "restarting";
+    if (this.failed) return "failed";
+    if (!this.wanted) return "idle";
+    return this.view.state === "ready" ? "waiting" : "downloading";
+  }
+
+  /** The feed offered no update, or its download failed: Update now has none to install. */
+  private missed(): void {
+    if (!this.wanted) return;
+    this.wanted = false;
+    this.failed = true;
+    this.options.changed(this.current());
   }
 
   private show(view: UpdateView): void {

@@ -80,6 +80,17 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
   sign-in whose device was removed is refused `403 device_removed` on every route, the device
   routes too. Then, on the routes that need an active device, `403 device_unregistered`; and last, on the routes that need the session, `403 session_required` or
   `409 session_taken_over`.
+- **Update required**: the app sends `X-App-Version: <its version>` (package.json's) with every
+  request. Where the environment has a minimum app version (an SSM parameter,
+  `/prequal-checker/<env>/min-app-version`, set by `npm run admin -- --env <env> min-version <x.y.z>`,
+  docs/deployment.md section 14; none until one is set), every route but `GET /health` and the
+  webhook refuses an older app, or one that sends no version, with `426 update_required` and the
+  `minimumVersion`, before any other check: the owner's and testers' too. A function reads the
+  minimum once a minute, so a change applies within it; a read that fails keeps the last one read
+  (none in a new container) rather than refusing everyone. `GET /health` says it
+  (`minimumAppVersion`), so the app shows **Update required** before it signs in; it compares
+  versions as the backend does (`src/main/api/updateGate.ts`, `backend/src/lib/appVersion.ts`):
+  as numbers, a prerelease before its version.
 - **Errors** answer `{ "error": "<code>", "message": "<words, optional>" }` with the codes below;
   some add fields, as listed. API Gateway's own answers keep its shape: `401
   {"message":"Unauthorized"}`, `404 {"message":"Not Found"}`, `429 {"message":"Too Many Requests"}`
@@ -132,6 +143,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `run_not_paid` | `POST /runs/{runId}/begin` for a run not charged: declined, or its charge not finished |
 | 409 | `run_begun` | `POST /runs/{runId}/refund` for a run whose first site started: it isn't refunded |
 | 410 | `session_lost` | The lease renewed had run out and another installation took the session; `heldBy` |
+| 426 | `update_required` | The app is older than the environment's minimum app version, or sent no `X-App-Version`; `minimumVersion`. Every route but `GET /health` and the webhook |
 | 500 | `internal_error` | Anything else; the details are in the function's log, never in the answer |
 | 503 | `catalog_unavailable` | `GET /sites` before any site catalog is published to the environment |
 
@@ -140,10 +152,11 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 ### `GET /health`
 
 Open. The backend answers, and says which environment and version it is, so the app can tell it
-reached the backend its build was made for.
+reached the backend its build was made for, and the oldest app version it serves
+(`minimumAppVersion`, null for none: "Update required", above). Never refused for the app's version.
 
 ```json
-200 { "status": "ok", "environment": "dev", "version": "0.1.0" }
+200 { "status": "ok", "environment": "dev", "version": "0.1.0", "minimumAppVersion": null }
 ```
 
 ### `GET /me`

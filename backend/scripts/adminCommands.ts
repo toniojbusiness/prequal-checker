@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import { accessOf, limitsOf } from "../src/lib/accountCheck.ts";
 import { accountKey, type AuditAction, type AuditEntry, auditKey, planKey, type Sender, tableAccounts, userKey } from "../src/lib/accounts.ts";
 import { accountStatus, SUBSCRIPTION_STATUSES } from "../src/lib/accountState.ts";
+import { isVersion, MINIMUM_TTL_MS, olderThan } from "../src/lib/appVersion.ts";
 import { timestamp } from "../src/lib/http.ts";
 import { ENTITLEMENT_NAMES, type Entitlements, entitlementsOf, isPlan, PLAN_DEFAULTS, PLANS } from "../src/lib/plans.ts";
 import { OWNER_GROUP } from "../src/lib/roles.ts";
@@ -43,6 +44,11 @@ export const USAGE = `Usage: npm run admin -- --env <dev|staging|prod> <command>
   temporary-password <user>            Gives an account that never signed in (a tester whose temporary
                                        password ran out or was lost) a new one, and shows it once
   audit [--limit N]                    The latest records of who changed an account's role (20 by default)
+  min-version                          The oldest app version the environment serves (none: any)
+  min-version <x.y.z> [--force]        Refuses every older app (426 update_required): it shows Update
+                                       required until updated. Refused where the environment's update
+                                       feeds don't offer that version yet, unless --force
+  min-version --clear                  Serves every version again
 
 <user> is the account's email or its user id. A <time> is ISO 8601 (2026-11-14T00:00:00Z), now,
 or now plus or minus days, hours or minutes: now+30d, now-73h, now+90m. In prod, a change also
@@ -66,6 +72,14 @@ export interface AdminDeps {
   /** Who runs the command: their AWS identity's ARN, written with each change. */
   operator(): Promise<string>;
   now(): Date;
+  /** The environment's minimum app version (its SSM parameter, backend/src/lib/appVersion.ts): null for none. */
+  minimumVersion: {
+    get(): Promise<{ version: string; setAt: string | null } | null>;
+    set(version: string): Promise<void>;
+    clear(): Promise<void>;
+  };
+  /** The versions the environment's update feeds offer (latest.yml, latest-mac.yml): none published, none. */
+  publishedVersions(): Promise<{ feed: string; version: string }[]>;
 }
 
 /** A mistake in how a command was given: its message and the usage are shown. */
@@ -105,6 +119,7 @@ export async function adminCommand(argv: string[], deps: AdminDeps): Promise<str
         remove: { type: "boolean" },
         limit: { type: "string" },
         clear: { type: "boolean" },
+        force: { type: "boolean" },
         yes: { type: "boolean" },
         ...Object.fromEntries(Object.values(ENTITLEMENT_FLAGS).map((flag) => [flag, { type: "string" as const }])),
       },
@@ -281,6 +296,30 @@ export async function adminCommand(argv: string[], deps: AdminDeps): Promise<str
       if (!/^\d+$/.test(given) || Number(given) < 1) throw new UsageError(`--limit takes a whole number of 1 or more, not "${given}"`);
       const { Items } = (await table.send(new QueryCommand({ TableName: tableName, KeyConditionExpression: "PK = :audit", ExpressionAttributeValues: { ":audit": "AUDIT" }, ScanIndexForward: false, Limit: Number(given) }))) as { Items?: Record<string, unknown>[] };
       return JSON.stringify((Items ?? []).map(({ PK, SK, ...entry }) => entry), null, 2);
+    }
+    case "min-version": {
+      const within = `within ${MINIMUM_TTL_MS / 60_000} minute`;
+      if (flags.clear) {
+        if (target) throw new UsageError("min-version --clear takes no version");
+        changing();
+        await deps.minimumVersion.clear();
+        return `Cleared ${env}'s minimum app version: every version is served again, ${within}.`;
+      }
+      if (target === undefined) {
+        const current = await deps.minimumVersion.get();
+        return current ? `${env}'s minimum app version: ${current.version}${current.setAt ? ` (set ${current.setAt})` : ""}` : `${env} has no minimum app version: every version is served.`;
+      }
+      if (!isVersion(target)) throw new UsageError(`min-version takes a version such as 1.3.0, not "${target}"`);
+      changing();
+      // A minimum no feed offers would leave every older app with nothing to update to.
+      const published = await deps.publishedVersions();
+      const behind = published.filter((feed) => olderThan(feed.version, target));
+      if (!flags.force && (!published.length || behind.length)) {
+        const offered = published.length ? published.map((feed) => `${feed.feed} offers ${feed.version}`).join(", ") : "no update feed is published";
+        throw new UsageError(`${env}'s ${offered}: apps refused for a minimum of ${target} would have nothing to update to. Publish ${target} first (npm run release), or add --force`);
+      }
+      await deps.minimumVersion.set(target);
+      return `Set ${env}'s minimum app version to ${target}: older apps are refused (426 update_required) ${within}, and show Update required.`;
     }
     case undefined:
     case "help":

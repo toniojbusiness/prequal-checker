@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, GateView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfileView, RunPaymentView, RunStatus, SessionView, SiteRecord, SitesView, TestersView, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, GateView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfileView, RunPaymentView, RunStatus, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -146,6 +146,12 @@ const api: Api = {
   },
   installUpdate: () => ipcRenderer.invoke("update:install"),
   downloadUpdate: () => ipcRenderer.send("update:download"),
+  getUpdateRequired: () => ipcRenderer.invoke("update:required"),
+  onUpdateRequired: (callback: (view: UpdateRequiredView) => void) => {
+    ipcRenderer.on("update:required", (_event, view: UpdateRequiredView) => callback(view));
+  },
+  updateNow: () => ipcRenderer.invoke("update:now"),
+  openInstaller: () => ipcRenderer.send("update:installer"),
 };
 
 contextBridge.exposeInMainWorld("api", api);

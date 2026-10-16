@@ -548,6 +548,9 @@ npm run admin -- --env prod plan run --max-devices 2 --yes        # for every Ru
 npm run admin -- --env dev owner owner@example.com --invite       # the owner's account, made if there is none
 npm run admin -- --env dev temporary-password tess@example.com    # a new temporary password, for an account never signed in
 npm run admin -- --env dev audit                                  # who changed whose role, newest first
+npm run admin -- --env prod min-version                           # the oldest app version prod serves
+npm run admin -- --env prod min-version 1.3.0 --yes               # every older app shows Update required
+npm run admin -- --env prod min-version --clear --yes             # every version served again
 ```
 
 | Command | What it does |
@@ -564,6 +567,8 @@ npm run admin -- --env dev audit                                  # who changed 
 | `owner <user> --remove` | Takes the owner's role back, within the hour |
 | `temporary-password <user>` | For an account never signed in (a tester, or `owner --invite`'s, whose temporary password ran out after 3 days or was lost): a new temporary password, printed once. An account that has signed in is refused: it resets its own from the app (**Forgot password**). No function or route can set a password, so this is the only way |
 | `audit [--limit N]` | The latest records (20 by default) of role changes: each tester invited, granted or cancelled from the app, and each `owner` change, with who made it and when |
+| `min-version [<x.y.z>] [--force]` | Shows, or sets, the oldest app version the environment serves (its SSM parameter `/prequal-checker/<env>/min-app-version`; none until set). Every route but `GET /health` and the webhook then refuses an older app `426 update_required` within a minute, the owner's and testers' too (api-contract.md, "Update required"), and the app shows **Update required** until it is updated: on Windows **Update now** installs the update and restarts, on a Mac it opens the download. A version the environment's update feeds (`latest.yml`, `latest-mac.yml`) don't offer yet is refused, as it would leave every app refused with nothing to update to: publish it first (section 12), or add `--force`. An app from before this check (1.2.2 and earlier) sends no version, so it is refused too, and shows the refusal as an error rather than the screen; its own update banner still offers the update |
+| `min-version --clear` | Serves every version again: the screen goes within a minute (the app asks `GET /health` again each minute while it shows) |
 
 `show` also says the account's role (`owner`, `tester` or none), its groups and its tester grant.
 The owner's role is given only here, never by the app or a route; the owner's own account is made

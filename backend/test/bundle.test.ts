@@ -31,6 +31,7 @@ const answers: Record<string, unknown> = {
   "AWSCognitoIdentityProviderService.AdminGetUser": () => ({ Username: "user-123", UserStatus: "CONFIRMED", UserAttributes: [{ Name: "email", Value: "sam@example.com" }, { Name: "email_verified", Value: "true" }] }),
   "AWSCognitoIdentityProviderService.AdminCreateUser": () => ({ User: { Username: "7e57e700-0000-4000-8000-000000000001", UserStatus: "FORCE_CHANGE_PASSWORD", Attributes: [{ Name: "sub", Value: "7e57e700-0000-4000-8000-000000000001" }] } }),
   "SESv2.SendEmail": () => ({ MessageId: "m-1" }),
+  "AmazonSSM.GetParameter": (asked: { Name?: string }) => ({ Parameter: { Name: asked.Name, Type: "String", Value: "1.3.0", Version: 1 } }),
 };
 /** The catalog bucket's current.json, as scripts/catalog.mjs writes it. */
 const CATALOG_VERSION = "20261014T110000Z-3fa9c2b41d07";
@@ -75,6 +76,7 @@ before(async () => {
     AWS_ENDPOINT_URL_SECRETS_MANAGER: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     AWS_ENDPOINT_URL_COGNITO_IDENTITY_PROVIDER: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     AWS_ENDPOINT_URL_S3: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    AWS_ENDPOINT_URL_SSM: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     CATALOG_BUCKET: "prequal-checker-test-catalog",
     FINGERPRINT_SECRET_ARN: "arn:aws:secretsmanager:us-east-1:000000000000:secret:fp",
     USER_POOL_ID: "us-east-1_Example1",
@@ -303,4 +305,32 @@ test("the bundled GET /health answers, and each bundle logs its requests", async
     logged.flatMap((line) => (line as { route?: string }).route ?? []),
     ["GET /me", "GET /me", "POST /terms", "POST /devices/register", "DELETE /devices/{installationId}", "GET /devices", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "GET /sites", "POST /webhooks/stripe", "POST /webhooks/stripe", "POST /billing/checkout", "POST /billing/portal", "POST /sessions/lease", "POST /sessions/lease", "DELETE /sessions/lease", "GET /health"],
   );
+});
+
+test("with a minimum app version, every bundled route the app calls refuses an older app 426 update_required before its own checks; GET /health says it, and Stripe's webhook is never refused", async () => {
+  process.env.MIN_APP_VERSION_PARAMETER = "/prequal-checker/test/min-app-version";
+  sent.length = 0;
+  try {
+    const routes = { me: "GET /me", terms: "POST /terms", devicesRegister: "POST /devices/register", devicesList: "GET /devices", devicesRemove: "DELETE /devices/{installationId}", sessionsLease: "POST /sessions/lease", sessionsRelease: "DELETE /sessions/lease", sites: "GET /sites", profilesClaim: "POST /profiles/claim", trialSignups: "POST /trial/signups", adminTestersCreate: "POST /admin/testers", adminTestersList: "GET /admin/testers", adminTestersCancel: "DELETE /admin/testers/{userId}", billingCheckout: "POST /billing/checkout", billingPortal: "POST /billing/portal", runsStart: "POST /runs", runsBegin: "POST /runs/{runId}/begin", runsRefund: "POST /runs/{runId}/refund" };
+    for (const [name, routeKey] of Object.entries(routes)) {
+      for (const version of [undefined, "1.2.2", "not-a-version"]) {
+        const request = signedIn(routeKey, { sub: "user-123", token_use: "access" }, { headers: version ? { "x-app-version": version } : {} });
+        const response = await (await bundled(name))(request);
+        assert.equal(response.statusCode, 426, `${routeKey} from ${version ?? "no version"}: ${response.body}`);
+        assert.deepEqual({ ...JSON.parse(response.body ?? ""), message: undefined }, { error: "update_required", minimumVersion: "1.3.0", message: undefined });
+      }
+    }
+    // Refused before anything of the account's was read: only the parameter was.
+    assert.deepEqual([...new Set(sent.map((call) => call.target))], ["AmazonSSM.GetParameter"]);
+    assert.deepEqual(sent[0]?.body, { Name: "/prequal-checker/test/min-app-version" });
+    const current = await (await bundled("me"))(signedIn("GET /me", { sub: "user-123", token_use: "access" }, { headers: { "x-app-version": "1.3.0" } }));
+    assert.equal(current.statusCode, 200, current.body);
+    const health = await (await bundled("health"))(event("GET /health"));
+    assert.equal(health.statusCode, 200);
+    assert.equal(JSON.parse(health.body ?? "").minimumAppVersion, "1.3.0");
+    const webhook = await (await bundled("stripeWebhook"))({ ...event("POST /webhooks/stripe"), body: "{}" });
+    assert.equal(webhook.statusCode, 400, webhook.body);
+  } finally {
+    delete process.env.MIN_APP_VERSION_PARAMETER;
+  }
 });
