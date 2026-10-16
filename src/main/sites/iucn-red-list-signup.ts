@@ -4,7 +4,8 @@ import type { SignupAdapter } from "../adapters/types";
 /**
  * The IUCN Red List of Threatened Species' free account, on its own Rails site: the sign-up page's
  * register form asks the first and last name, email, the password twice and the required privacy
- * policy box (ticked); "Register" creates it. The log-in form below it is never filled.
+ * policy box (ticked); "Register" creates it, sends the browser to the home page and emails a
+ * link to confirm the address. The log-in form below it is never filled.
  */
 export default {
   kind: "signup",
@@ -13,6 +14,7 @@ export default {
   startUrl: "https://www.iucnredlist.org/users/sign_up",
   allowedDomains: ["iucnredlist.org"],
   category: "education",
+  emailed: { from: ["iucnredlist.org"], link: "iucnredlist.org" },
   async fill(ctx) {
     await ctx.cdp.waitFor('input[name="user[password_confirmation]"]', 30_000);
     // One page, so there is never a button to advance with.
