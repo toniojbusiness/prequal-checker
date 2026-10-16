@@ -1,0 +1,52 @@
+import { withPasswordRule } from "../../adapters/kit/password";
+import { choice, type SiteQuestion } from "../../adapters/questions";
+import { clickButton, fillSteps } from "../../adapters/stepFiller";
+import type { SignupAdapter } from "../../adapters/types";
+
+/** Its phone's country code, on the tenants that ask a phone: the United States' +1. */
+const QUESTIONS: SiteQuestion[] = [
+  { id: "phoneCountryCode", ask: [/\bcountry code\b/i, /\bitu\b/i], controls: ["select"], answer: () => choice(/united states|^\+?1\b|\(\+1\)/i) },
+  { id: "country", ask: [/\bcountry\/region of residence\b/i], controls: ["select"], answer: () => choice(/^united states$/i) },
+];
+
+const COUNTRY = "select#fbclc_country";
+const PRIVACY_ACCEPTED = "#fbclc_dpcsId";
+
+/**
+ * Employers' career sites on SAP SuccessFactors Recruiting (`career<N>.successfactors.com/career?company=<id>`),
+ * each with its own candidate account. "Create an Account" (`#careerform`) asks the email twice,
+ * the password twice (upper and lower case and a number, 8 or more, is safe), the first and last
+ * name, the country of residence (the United States), on some tenants a phone with its country
+ * code or a search-visibility choice, and job-notification boxes (marketing ones unticked). Its
+ * "Terms of Use" needs the Data Privacy Statement accepted: choosing the country clears that, so
+ * the country is chosen first, then the statement opened and its "Accept" clicked. "Create
+ * Account" creates the account.
+ */
+export function successFactorsSignup(id: string, name: string, startUrl: string): SignupAdapter {
+  return {
+    kind: "signup",
+    id,
+    name,
+    startUrl,
+    allowedDomains: ["successfactors.com", "sapsf.com"],
+    category: "services",
+    async fill(ctx) {
+      await ctx.cdp.waitFor("form#careerform #fbclc_createAccountButton", 45_000);
+      await ctx.cdp.select(COUNTRY, "United States");
+      const accepted = () => ctx.cdp.evaluate<boolean>(`!!document.querySelector('${PRIVACY_ACCEPTED}')?.value`);
+      if (!(await accepted())) {
+        await ctx.cdp.click("#dataPrivacyId");
+        await clickButton(ctx.cdp, /^accept$/i);
+        await ctx.cdp.waitUntil(`!!document.querySelector('${PRIVACY_ACCEPTED}')?.value`, 15_000, "the Data Privacy Statement accepted");
+        ctx.log("Accepted the Data Privacy Statement the create button needs");
+      }
+      const fill = withPasswordRule(
+        ctx,
+        /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/,
+        "SuccessFactors career sites take passwords of 8 or more characters with upper and lower case letters and a number",
+      );
+      // One form, so there is never a button to advance with.
+      return fillSteps(fill, { next: /(?!)/, submit: /^create account$/i, signUp: true, form: "form#careerform", questions: QUESTIONS, maxSteps: 2 });
+    },
+  };
+}
