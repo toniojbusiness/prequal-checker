@@ -6,7 +6,8 @@ import type { SignupAdapter } from "../adapters/types";
  * Culinary Agents, the restaurant and hospitality job board, on its own Rails site: the "Sign up"
  * page shows social buttons above a "sign up with email" link, which opens the form `#signup-form`
  * (first and last name, email, the password twice). "Sign up" creates the job-seeker account and
- * agrees to the User Agreement by the click itself. The page's log-in form is never filled.
+ * agrees to the User Agreement by the click itself and opens its onboarding (/talents/signup), and
+ * the site emails a link to confirm the address. The page's log-in form is never filled.
  */
 export default {
   kind: "signup",
@@ -15,6 +16,7 @@ export default {
   startUrl: "https://culinaryagents.com/users/sign_up",
   allowedDomains: ["culinaryagents.com"],
   category: "services",
+  emailed: { from: ["culinaryagents.com"], link: "culinaryagents.com" },
   async fill(ctx) {
     const form = "form#signup-form";
     await ctx.cdp.waitFor(form, 30_000);
