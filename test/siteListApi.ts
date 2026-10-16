@@ -197,6 +197,15 @@ const api: Api = {
   suggestSite: async () => {
     throw new Error("This build of the app has no account service.");
   },
+  getRewards: async () => ({ state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null }),
+  enterReferralCode: async () => ({ state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null }),
+  redeemPromotion: async () => ({ state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null }),
+  copyReferralLink: async () => false,
+  onRewards: on("rewards"),
+  getPromotions: async () => ({ state: "unknown", promotions: [], problem: null, notice: null }),
+  createPromotion: async () => ({ state: "unknown", promotions: [], problem: null, notice: null }),
+  endPromotion: async () => ({ state: "unknown", promotions: [], problem: null, notice: null }),
+  onPromotions: on("promotions"),
   getSession: async () => ({ state: "unknown", heldBy: null, screen: false, problem: null, notice: null }),
   takeOverSession: async () => {
     throw new Error("This build of the app has no account service.");

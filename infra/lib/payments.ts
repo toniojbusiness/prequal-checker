@@ -70,11 +70,12 @@ export class Payments extends Construct {
     api.route("POST", "/billing/portal", portal.function, { throttle });
 
     // Reads the account's partition (the run's person's claim among it, keyed with the fingerprint
-    // secret), a run's record, its runs' covers of the last day (its own partition) and the month's
-    // count; puts a run's record with its OPENRUNS item (a transaction),
+    // secret), a run's record, its runs' covers of the last day (its own partition), its promo codes
+    // and credits, and the month's count; puts a run's record with its OPENRUNS item, taking the
+    // code and credits its charge takes off (a transaction of a put and updates),
     // then moves it on as Stripe answers: its payment's id, then charged with its cover put, waiting
-    // on the customer's bank, or refused with its OPENRUNS item deleted (transactions of an update,
-    // a put or a delete). Stripe's page for a bank's confirmation comes back to the downloads pages.
+    // on the customer's bank, or refused with its OPENRUNS item deleted and what it took given back
+    // (transactions of updates, a put or a delete). Stripe's page for a bank's confirmation comes back to the downloads pages.
     const runs = new BackendFunction(this, "Runs", {
       ...props,
       handler: "runsStart",
@@ -89,19 +90,23 @@ export class Payments extends Construct {
 
     // Reads the account's partition, a run's record (and a retry's run) and the month's count;
     // marks the run begun, deletes its OPENRUNS item and counts it (a transaction of an update, a
-    // delete and a put). Nothing of Stripe's.
+    // delete and a put). For an account that entered a friend's referral code, marks its first
+    // payment (an update and a put), reads the friend's partition and both accounts' cards in
+    // Stripe, and settles it, crediting the friend (a transaction of updates and a delete).
     const begin = new BackendFunction(this, "RunsBegin", {
       ...props,
       handler: "runsBegin",
       description: "POST /runs/{runId}/begin: a charged run's first site starting, after which it is never refunded",
-      environment: { TABLE_NAME: data.table.tableName },
+      environment: { TABLE_NAME: data.table.tableName, STRIPE_SECRET_KEY_NAME: config.stripeSecretKey },
+      timeout,
     });
     data.grant(begin.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
+    stripeKey.grantRead(begin.role);
     api.route("POST", "/runs/{runId}/begin", begin.function);
 
     // Reads the account's partition and a run's record; marks it refunding, refunds it in Stripe,
-    // then marks it refunded and deletes its cover and OPENRUNS item (a transaction of an update
-    // and two deletes).
+    // then marks it refunded, deletes its cover and OPENRUNS item and gives back the promo code
+    // and credits it took (a transaction of updates and two deletes).
     const refund = new BackendFunction(this, "RunsRefund", {
       ...props,
       handler: "runsRefund",
@@ -114,12 +119,13 @@ export class Payments extends Construct {
     api.route("POST", "/runs/{runId}/refund", refund.function, { throttle });
 
     // Every hour: the OPENRUNS items of runs started a day ago and more (a query), each run read
-    // and settled as the refund's are, a left-over item deleted. Up to 100 runs a sweep, a few of
-    // Stripe's calls each; its failures alarm, as a refund is owed.
+    // and settled as the refund's are, a left-over item deleted; then the OWEDREFERRALS items
+    // (a query), each referral settled as the begin's are. Up to 100 of each a sweep, a few of
+    // Stripe's calls each; its failures alarm, as a refund or a credit is owed.
     const sweep = new BackendFunction(this, "RunsSweep", {
       ...props,
       handler: "runsSweep",
-      description: "Hourly: refunds each charged OneProfile Run run whose first site never started within its day",
+      description: "Hourly: refunds each charged OneProfile Run run whose first site never started within its day, and credits referrals owed",
       environment: { TABLE_NAME: data.table.tableName, STRIPE_SECRET_KEY_NAME: config.stripeSecretKey },
       timeout: Duration.minutes(5),
     });
@@ -128,7 +134,7 @@ export class Payments extends Construct {
     new Rule(this, "RunsSweepSchedule", { description: `Prequal Checker (${config.name}): the hourly sweep of OneProfile Run's unstarted runs`, schedule: Schedule.rate(Duration.hours(1)), targets: [new LambdaFunction(sweep.function, { retryAttempts: 2 })] });
     new Alarm(this, "RunsSweepErrorAlarm", {
       alarmName: `${props.prefix}-runs-sweep-errors`,
-      alarmDescription: "The hourly sweep couldn't settle a OneProfile Run run whose first site never started (a refund may be owed): its log says which",
+      alarmDescription: "The hourly sweep couldn't settle a OneProfile Run run whose first site never started (a refund may be owed), or a referral owed its credit: its log says which",
       metric: sweep.function.metricErrors({ period: Duration.hours(1), statistic: "Sum" }),
       threshold: 1,
       evaluationPeriods: 1,
@@ -138,6 +144,9 @@ export class Payments extends Construct {
 
     // Finds the account by its customer (GSI1) or reads it; links it to its customer (an update);
     // reads the subscription and an event's id, and writes them together (a transaction of two puts).
+    // For an invoice drafted, takes the account's credits for it (a transaction of a put and an
+    // update) and puts them on the customer's balance in Stripe; for one paid, settles the account's
+    // referral as the begin does (its partition and the friend's read, an update, a put, a delete).
     const webhook = new BackendFunction(this, "Webhook", {
       ...props,
       handler: "stripeWebhook",
@@ -145,7 +154,7 @@ export class Payments extends Construct {
       environment: { TABLE_NAME: data.table.tableName, STRIPE_SECRET_KEY_NAME: config.stripeSecretKey, PAYMENT_WEBHOOK_SECRET_ARN: this.webhookSecret.secretArn },
       timeout,
     });
-    data.grant(webhook.role, "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem");
+    data.grant(webhook.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
     data.grantIndexQuery(webhook.role);
     stripeKey.grantRead(webhook.role);
     this.webhookSecret.grantRead(webhook.role);

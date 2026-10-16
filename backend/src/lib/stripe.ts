@@ -2,6 +2,7 @@ import Stripe from "stripe";
 import { timestamp } from "./http.ts";
 import { BUSINESS_PRODUCT, businessLookupKey, LIVE_STATUSES, type PaymentProvider, PLAN_PRICES_CENTS, planOfLookupKey, PRICE_LOOKUP_KEYS, type PricedPlan, type ProviderSubscription, providerTime, RUN_FROM_METADATA, RUN_PRODUCT, type RunConfirmation, type RunPayment, SignatureInvalid, type WebhookEvent } from "./payments.ts";
 import { BUSINESS_PLAN, isPlan, RUN_PLAN } from "./plans.ts";
+import { PROMOTION_METADATA_KEY, type ProviderPromotion } from "./promotions.ts";
 import { cachedSecret } from "./secrets.ts";
 
 /**
@@ -67,9 +68,33 @@ export function webhookEventOf(event: Stripe.Event): WebhookEvent {
   }
   if (event.type.startsWith("invoice.")) {
     const invoice = object as unknown as Stripe.Invoice;
-    return { ...base, subscriptionId: idOf(invoice.parent?.subscription_details?.subscription), customerId: idOf(invoice.customer), userId: null };
+    return { ...base, subscriptionId: idOf(invoice.parent?.subscription_details?.subscription), customerId: idOf(invoice.customer), userId: null, invoiceId: invoice.id ?? null };
   }
   return { ...base, subscriptionId: null, customerId: null, userId: null };
+}
+
+/** The metadata of a balance transaction that put referral credits on a customer's balance: the invoice they were for. */
+export const CREDIT_METADATA_KEY = "oneprofile_credit_invoice";
+
+/** `code` (its coupon expanded) as the backend reads a promo code; null for one that isn't the owner's, or gives nothing it knows. */
+export function promotionOf(code: Stripe.PromotionCode): ProviderPromotion | null {
+  const coupon = code.promotion?.coupon;
+  if (code.metadata?.[PROMOTION_METADATA_KEY] !== "true" || !coupon || typeof coupon === "string") return null;
+  if (coupon.percent_off === null && (coupon.amount_off === null || coupon.currency !== "usd")) return null;
+  return {
+    id: code.id,
+    code: code.code.toUpperCase(),
+    couponId: coupon.id,
+    percentOff: coupon.percent_off ?? null,
+    amountOffCents: coupon.percent_off === null ? coupon.amount_off : null,
+    duration: coupon.duration === "once" ? "once" : coupon.duration === "repeating" ? "repeating" : "forever",
+    months: coupon.duration === "repeating" ? (coupon.duration_in_months ?? null) : null,
+    expiresAt: providerTime(code.expires_at),
+    maxRedemptions: code.max_redemptions ?? null,
+    timesRedeemed: code.times_redeemed,
+    active: code.active,
+    createdAt: providerTime(code.created) ?? timestamp(new Date(0)),
+  };
 }
 
 export interface StripeOptions {
@@ -168,6 +193,8 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
               // Business: the account's own price, as its invitation says; Pro: its price, by its lookup key.
               line_items: [{ price: plan === BUSINESS_PLAN ? businessPrice(priceId) : (await priceOf(plan as PricedPlan)).id, quantity: 1 }],
               subscription_data: { metadata },
+              // The owner's promo codes (promotions.ts), which Stripe takes off the subscription as its coupon says.
+              allow_promotion_codes: true,
             });
       if (!session.url) throw new Error("Stripe made a Checkout session with no URL");
       return { url: session.url };
@@ -368,6 +395,98 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
         if (!refund) throw err;
         return { refundId: refund.id };
       }
+    },
+    async promotions() {
+      const found: ProviderPromotion[] = [];
+      // The newest thousand: more than the owner makes.
+      for await (const code of (await stripe()).promotionCodes.list({ limit: 100, expand: ["data.promotion.coupon"] })) {
+        const promotion = promotionOf(code);
+        if (promotion) found.push(promotion);
+        if (found.length >= 1000) break;
+      }
+      return found;
+    },
+    async promotionByCode(code) {
+      // Stripe's `code` is matched whatever its case.
+      const { data } = await (await stripe()).promotionCodes.list({ code, limit: 20, expand: ["data.promotion.coupon"] });
+      const ours = data.flatMap((found) => promotionOf(found) ?? []).filter((promotion) => promotion.code === code.toUpperCase());
+      return ours.find((promotion) => promotion.active) ?? ours[0] ?? null;
+    },
+    async createPromotion({ code, percentOff, amountOffCents, duration, months, expiresAt, maxRedemptions }) {
+      const client = await stripe();
+      const metadata = { [PROMOTION_METADATA_KEY]: "true" };
+      // Stripe's codes are unique among the active ones, whoever's: none made of a code that is.
+      if ((await client.promotionCodes.list({ code, active: true, limit: 1 })).data.length) return "code_taken";
+      const coupon = await client.coupons.create({
+        ...(percentOff !== null ? { percent_off: percentOff } : { amount_off: amountOffCents ?? 0, currency: "usd" }),
+        duration,
+        ...(duration === "repeating" ? { duration_in_months: months ?? 1 } : {}),
+        // What Checkout and the invoices show it as.
+        name: code,
+        metadata,
+      });
+      let made: Stripe.PromotionCode;
+      try {
+        made = await client.promotionCodes.create({
+          promotion: { type: "coupon", coupon: coupon.id },
+          code,
+          ...(expiresAt ? { expires_at: Math.floor(Date.parse(expiresAt) / 1000) } : {}),
+          ...(maxRedemptions !== null ? { max_redemptions: maxRedemptions } : {}),
+          metadata,
+          expand: ["promotion.coupon"],
+        });
+      } catch (err) {
+        // Its code taken a moment ago: the coupon made for it goes.
+        await client.coupons.del(coupon.id).catch(() => undefined);
+        if (err instanceof Stripe.errors.StripeInvalidRequestError && /already exists/i.test(err.message)) return "code_taken";
+        throw err;
+      }
+      const promotion = promotionOf(made);
+      if (!promotion) throw new Error(`Stripe made promotion code ${made.id} without its coupon`);
+      return promotion;
+    },
+    async endPromotion(id) {
+      const client = await stripe();
+      let found: Stripe.PromotionCode;
+      try {
+        found = await client.promotionCodes.retrieve(id, { expand: ["promotion.coupon"] });
+      } catch (err) {
+        if (missing(err)) return null;
+        throw err;
+      }
+      if (!promotionOf(found)) return null;
+      return found.active ? promotionOf(await client.promotionCodes.update(id, { active: false, expand: ["promotion.coupon"] })) : promotionOf(found);
+    },
+    async cardFingerprints(customerId) {
+      const fingerprints: string[] = [];
+      for await (const method of (await stripe()).customers.listPaymentMethods(customerId, { type: "card", limit: 100 })) {
+        if (method.card?.fingerprint) fingerprints.push(method.card.fingerprint);
+      }
+      return fingerprints;
+    },
+    async invoice(id) {
+      let invoice: Stripe.Invoice;
+      try {
+        invoice = await (await stripe()).invoices.retrieve(id);
+      } catch (err) {
+        if (missing(err)) return null;
+        throw err;
+      }
+      return { id, customerId: idOf(invoice.customer), subscriptionId: idOf(invoice.parent?.subscription_details?.subscription), status: invoice.status ?? "draft", totalCents: invoice.total, amountPaidCents: invoice.amount_paid };
+    },
+    async creditCustomer({ customerId, cents, invoiceId }) {
+      const client = await stripe();
+      // Put there already, by a delivery whose answer was lost (more than a day ago, when its idempotency key is gone): that one.
+      for (const transaction of (await client.customers.listBalanceTransactions(customerId, { limit: 100 })).data) {
+        if (transaction.metadata?.[CREDIT_METADATA_KEY] === invoiceId) return transaction.id;
+      }
+      const transaction = await client.customers.createBalanceTransaction(
+        customerId,
+        // Negative: a credit, which the invoice takes once it is finalized.
+        { amount: -cents, currency: "usd", description: "OneProfile referral credit", metadata: { [CREDIT_METADATA_KEY]: invoiceId } },
+        { idempotencyKey: `oneprofile-credit-${invoiceId}` },
+      );
+      return transaction.id;
     },
   };
 }

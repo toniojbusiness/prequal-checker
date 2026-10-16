@@ -7,6 +7,7 @@ import type { ApiClient } from "./apiClient";
 import { type AuthAnswer, type AuthenticationResult, Cognito, CognitoError } from "./cognito";
 import type { BackendConfig } from "./config";
 import type { Me, TermsAccepted } from "./contract";
+import { referralCodeOf } from "./rewardsService";
 import { cognitoTimestamp, deviceSecret, SrpSession } from "./srp";
 import { documentUrl, TERMS } from "./terms";
 
@@ -88,6 +89,8 @@ export interface AuthServiceOptions {
   now?: () => number;
   /** Run as a sign-out begins, while the sign-in still works: the account's session is given up (sessionService.ts). Its failure doesn't stop the sign-out. */
   beforeSignOut?: () => Promise<void>;
+  /** A friend's referral code typed at sign-up, once the new account's terms are accepted: entered with the backend (rewardsService.ts). */
+  referred?: (code: string) => Promise<unknown>;
 }
 
 /** A message for the user, from a step they took. */
@@ -95,8 +98,8 @@ class AuthProblem extends Error {}
 
 export class AuthService {
   private flow: Flow | null = null;
-  /** The terms checkbox ticked at sign-up, for the account it was ticked for: accepted with the backend at its first sign-in. */
-  private agreed: { email: string; version: string } | null = null;
+  /** The terms checkbox ticked at sign-up, for the account it was ticked for: accepted with the backend at its first sign-in, with the friend's referral code typed then. */
+  private agreed: { email: string; version: string; referral: string | null } | null = null;
   private access: { token: string; expiresAt: number; refreshToken: string } | null = null;
   private refreshing: Promise<string | null> | null = null;
   private checking: Promise<void> | null = null;
@@ -178,12 +181,15 @@ export class AuthService {
   /**
    * Makes an account for `email`, and signs in to it with the same password: the backend checks the
    * email's shape and that its domain takes email, and confirms the account at once, so there is no
-   * code to wait for. `agreed` is the required terms checkbox, accepted with the backend at the first sign-in.
+   * code to wait for. `agreed` is the required terms checkbox, accepted with the backend at the first sign-in,
+   * and `referralCode` a friend's (none for ""), entered then: one that can't be a code is refused here, before any account is made.
    */
-  async signUp(email: string, password: string, agreed: boolean): Promise<AuthView> {
+  async signUp(email: string, password: string, agreed: boolean, referralCode = ""): Promise<AuthView> {
     const cognito = this.cognitoOrFail();
     const address = emailOf(email);
     if (!agreed) throw new AuthProblem("Tick the box to agree to the Terms of Service and Privacy Policy.");
+    const referral = referralCode.trim() ? referralCodeOf(referralCode) : null;
+    if (referralCode.trim() && !referral) throw new AuthProblem("A referral code is 8 letters and numbers, like K7Q2M9XD. Check it, or leave it empty.");
     const weak = passwordProblem(password);
     if (weak) throw new AuthProblem(weak);
     this.begin(address);
@@ -193,7 +199,7 @@ export class AuthService {
     } catch (err) {
       throw problem(err, "sign-up");
     }
-    this.agreed = { email: address, version: TERMS.version };
+    this.agreed = { email: address, version: TERMS.version, referral };
     this.madeHere = address;
     return this.signIn(address, password);
   }
@@ -458,6 +464,8 @@ export class AuthService {
         const answer = await api.post<TermsAccepted>("/terms", { version: current });
         this.terms = { ...this.terms, state: answer.terms.accepted === answer.terms.current ? "accepted" : "required" };
         this.agreed = null;
+        // A new account, its terms accepted: the friend's code it was made with is entered now, before any plan.
+        if (ticked.referral) await this.options.referred?.(ticked.referral).catch(() => undefined);
       }
     } catch {
       // Not known yet ("unknown"): asked again the next time the card is shown.

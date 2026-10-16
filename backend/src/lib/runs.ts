@@ -3,7 +3,9 @@ import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCom
 import { type AccountRecord, userKey, type UsageItem, type Written } from "./accounts.ts";
 import type { AccountStatus } from "./accountState.ts";
 import { timestamp } from "./http.ts";
+import { PLAN_PRICES_CENTS } from "./payments.ts";
 import { RUN_PLAN } from "./plans.ts";
+import { creditsKey, promotionKey } from "./rewards.ts";
 
 /**
  * OneProfile Run's runs (docs/aws-architecture.md, "OneProfile Run, charged as each run starts"): a
@@ -96,8 +98,13 @@ export interface RunItem {
   state: RunState;
   /** For a retry, the charged run it is part of. */
   retryOf?: string;
-  /** What it is charged, in US cents. */
+  /** What it is charged, in US cents: Run's price (`listCents`), less what the account's promo code and credits take off (promotions.ts, runPrice). */
   amountCents?: number;
+  listCents?: number;
+  /** The promo code that took `offCents` off; `once` where that used it up, given back with the money where the run's is. */
+  promotion?: { promotionCodeId: string; code: string; offCents: number; once: boolean };
+  /** The account's referral credits it took, given back with the money where the run's is. */
+  creditCents?: number;
   /** Its payment: the off-session one made as it started, or the one its customer confirmed on Stripe's page. */
   paymentIntentId?: string;
   /** Stripe's page where its customer confirms the payment with their bank, while `confirming`. */
@@ -138,14 +145,16 @@ export interface OpenRun {
 /**
  * A run's record moved on, in one transaction: on condition its state is one of `from`, `set`
  * written on it (its new state among them); with its COVER# item put (charged) or deleted
- * (refunded); its OPENRUNS item deleted, as its money is settled (`settles`); and the month's count
- * raised, on condition the USAGE item is still as read.
+ * (refunded); its OPENRUNS item deleted, as its money is settled (`settles`); the promo code and
+ * credits it took given back, as none of its money was kept (`returns`: declined, refunded or
+ * abandoned); and the month's count raised, on condition the USAGE item is still as read.
  */
 export interface Transition {
   from: readonly RunState[];
   set: Partial<Omit<RunItem, "runId" | "kind" | "startedAt" | "expiresAt">>;
   cover?: { put: CoverItem } | { delete: Pick<CoverItem, "startedAt" | "runId"> };
   settles?: Pick<OpenRun, "startedAt">;
+  returns?: Pick<RunItem, "promotion" | "creditCents">;
   usage?: { seen: UsageItem | null; next: UsageItem };
 }
 
@@ -156,7 +165,12 @@ export interface Runs {
   covering(userId: string, since: string): Promise<CoverItem[]>;
   /** The account's USAGE item, read consistently, or null. */
   usage(userId: string): Promise<UsageItem | null>;
-  /** Puts the run's record, if it has none, with its OPENRUNS item where its money is at stake (`open`): "conflict" where it has (another request started it). */
+  /**
+   * Puts the run's record, if it has none, with its OPENRUNS item where its money is at stake
+   * (`open`), and takes what its charge takes off (`run.promotion` a once code, marked used by it;
+   * `run.creditCents`, from the account's balance): "conflict" where it has a record (another
+   * request started it), the code was used, or the credits aren't there any more.
+   */
   start(userId: string, run: RunItem, open: boolean): Promise<Written>;
   /** Moves the run's record on (Transition): "conflict" where its state, or the USAGE item, changed since it was read. */
   move(userId: string, run: Pick<RunItem, "runId">, transition: Transition): Promise<Written>;
@@ -200,9 +214,20 @@ export function monthEnd(at: Date): string {
   return timestamp(new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1)));
 }
 
-/** The USAGE item after one more run begun at `at`, in the month ending `periodEnd`: the count raised, or a new month's first. */
-export function usageAfter(seen: UsageItem | null, periodEnd: string, at: string): UsageItem {
-  return { periodEnd, runs: seen?.periodEnd === periodEnd ? seen.runs + 1 : 1, lastRunAt: at };
+/**
+ * The USAGE item after one more run, charged `cents`, begun at `at` in the month ending `periodEnd`:
+ * the count and what they were charged raised, or a new month's first. A month counted before runs
+ * could be charged less than Run's price was charged its price for each.
+ */
+export function usageAfter(seen: UsageItem | null, periodEnd: string, at: string, cents: number): UsageItem {
+  if (seen?.periodEnd !== periodEnd) return { periodEnd, runs: 1, cents, lastRunAt: at };
+  return { periodEnd, runs: seen.runs + 1, cents: (seen.cents ?? seen.runs * PLAN_PRICES_CENTS[RUN_PLAN]) + cents, lastRunAt: at };
+}
+
+/** What the runs counted in the month ending `periodEnd` were charged, in US cents, by `usage`. */
+export function chargedIn(usage: UsageItem | null, periodEnd: string | null | undefined): number {
+  if (!usage || !periodEnd || usage.periodEnd !== periodEnd) return 0;
+  return Number(usage.cents ?? (Number(usage.runs) || 0) * PLAN_PRICES_CENTS[RUN_PLAN]) || 0;
 }
 
 /** The runs counted in the month ending `periodEnd`, by `usage`: none where it counted another. */
@@ -257,15 +282,33 @@ export function tableRuns(tableName: string, client: Sender = DynamoDBDocumentCl
     async start(userId, run, open) {
       const record = { Put: { TableName: tableName, Item: { ...runKey(userId, run.runId), ...run }, ConditionExpression: "attribute_not_exists(PK)" } };
       const openRun: OpenRun = { userId, runId: run.runId, startedAt: run.startedAt, expiresAt: expiresAfter(run.startedAt, 30) };
+      const takes = [
+        ...(run.promotion?.once
+          ? [
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: promotionKey(userId, run.promotion.promotionCodeId),
+                  UpdateExpression: "SET usedBy = :run, usedAt = :at",
+                  ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(usedBy)",
+                  ExpressionAttributeValues: { ":run": run.runId, ":at": run.startedAt },
+                },
+              },
+            ]
+          : []),
+        ...(run.creditCents
+          ? [{ Update: { TableName: tableName, Key: creditsKey(userId), UpdateExpression: "SET balanceCents = balanceCents - :cents", ConditionExpression: "balanceCents >= :cents", ExpressionAttributeValues: { ":cents": run.creditCents } } }]
+          : []),
+      ];
       try {
-        await client.send(new TransactWriteCommand({ TransactItems: [record, ...(open ? [{ Put: { TableName: tableName, Item: { ...openKey(openRun), ...openRun } } }] : [])] }));
+        await client.send(new TransactWriteCommand({ TransactItems: [record, ...(open ? [{ Put: { TableName: tableName, Item: { ...openKey(openRun), ...openRun } } }] : []), ...takes] }));
         return "written";
       } catch (err) {
         if (conflicted(err)) return "conflict";
         throw err;
       }
     },
-    async move(userId, { runId }, { from, set, cover, settles, usage }) {
+    async move(userId, { runId }, { from, set, cover, settles, returns, usage }) {
       const names: Record<string, string> = { "#state": "state" };
       const values: Record<string, unknown> = {};
       const sets = Object.entries(set).map(([name, value], i) => {
@@ -298,6 +341,21 @@ export function tableRuns(tableName: string, client: Sender = DynamoDBDocumentCl
               ...(cover && "put" in cover ? [{ Put: { TableName: tableName, Item: { ...coverKey(userId, cover.put), ...cover.put }, ConditionExpression: "attribute_not_exists(PK)" } }] : []),
               ...(cover && "delete" in cover ? [{ Delete: { TableName: tableName, Key: coverKey(userId, cover.delete) } }] : []),
               ...(settles ? [{ Delete: { TableName: tableName, Key: openKey({ userId, runId, startedAt: settles.startedAt }) } }] : []),
+              // Given back, as none of its money was kept: the once code it used, and its credits.
+              ...(returns?.promotion?.once
+                ? [
+                    {
+                      Update: {
+                        TableName: tableName,
+                        Key: promotionKey(userId, returns.promotion.promotionCodeId),
+                        UpdateExpression: "REMOVE usedBy, usedAt",
+                        ConditionExpression: "usedBy = :run OR attribute_not_exists(usedBy)",
+                        ExpressionAttributeValues: { ":run": runId },
+                      },
+                    },
+                  ]
+                : []),
+              ...(returns?.creditCents ? [{ Update: { TableName: tableName, Key: creditsKey(userId), UpdateExpression: "ADD balanceCents :cents", ExpressionAttributeValues: { ":cents": returns.creditCents } } }] : []),
               ...(usage ? [{ Put: { TableName: tableName, Item: { ...usageKey(userId), ...usage.next }, ...asRead(usage.seen) } }] : []),
             ],
           }),

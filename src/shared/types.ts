@@ -892,8 +892,8 @@ export interface PlanView {
   plan: "pro" | "run" | "business" | null;
   /** How many people's profiles the plan covers (GET /me's `profiles.max`, else `entitlements.maxProfiles`): null for any number, or where the answer doesn't say. */
   maxProfiles: number | null;
-  /** On OneProfile Run, the runs charged this month that started, and what each costs, in US cents: the card's count. Null on any other plan. */
-  usage: { runs: number; centsPerRun: number } | null;
+  /** On OneProfile Run, the runs charged this month that started, what each costs, and what they were charged after promo codes and credits, in US cents: the card's count. Null on any other plan. */
+  usage: { runs: number; centsPerRun: number; chargedCents?: number } | null;
   /** The owner's account (unrestricted, never billed), a tester's while its grant runs, or neither: the backend's to say, from the token's group and the account's items. */
   role: "owner" | "tester" | null;
   /** A tester's grant's end, running or over; null with none (until cancelled) or no grant. */
@@ -1184,6 +1184,69 @@ export interface SiteRequestRow {
   requests: { userId: string; email: string; name: string; url: string; note: string; at: string }[];
 }
 
+/**
+ * The account's referral link and credits, and the promo code its OneProfile Run runs are charged
+ * with (src/main/api/rewardsService.ts), for the Account card: a display of GET /me's answer and of
+ * what entering a code answered. The backend decides every one of them.
+ */
+export interface RewardsView {
+  /** "unknown": not asked yet, signed out, the owner's (no referrals), or the backend didn't say. */
+  state: "unknown" | "ready";
+  /** The account's link to give a friend, and its code; what its referrals earned, and what is left of it. */
+  referral: { code: string; link: string | null; referrals: number; earnedCents: number; creditCents: number } | null;
+  /** The friend's code the account entered, and how it stands: waiting on the account's first payment, credited, or refused. */
+  referredBy: { code: string; state: "PENDING" | "CREDITED" | "REFUSED" } | null;
+  /** Whether a friend's code may still be entered: none entered, and no plan chosen yet. */
+  canEnterCode: boolean;
+  /** The promo code OneProfile Run's runs are charged with, and what it takes off, in words ("20% off your next run"); null for none. */
+  promotion: { code: string; words: string } | null;
+  /** Whether a promo code may be redeemed here: a OneProfile Run account with none taking anything off. Pro's and Business's are entered at checkout. */
+  canRedeem: boolean;
+  /** What a code entered answered, said for a while: applied, or why not. */
+  notice: string | null;
+}
+
+/**
+ * The owner's promo codes (src/main/api/promotionService.ts), for the Admin view's Promotions panel:
+ * offered only when the backend says the account is the owner's, and every action decided by it.
+ */
+export interface PromotionsPanelView {
+  /** "unknown": not asked yet, or not the owner's; "ready": listed; "offline": the backend didn't answer (`problem` says so). */
+  state: "unknown" | "ready" | "offline";
+  promotions: PromotionRow[];
+  problem: string | null;
+  /** What the owner should know that their request didn't answer: a code made, a code ended. */
+  notice: string | null;
+}
+
+/** One of the owner's promo codes, as the panel lists it. */
+export interface PromotionRow {
+  id: string;
+  code: string;
+  percentOff: number | null;
+  amountOffCents: number | null;
+  duration: "once" | "repeating" | "forever";
+  months: number | null;
+  expiresAt: string | null;
+  maxRedemptions: number | null;
+  /** Every redemption: at Stripe's checkouts and for OneProfile Run's runs. */
+  redemptions: number;
+  state: "ACTIVE" | "EXPIRED" | "USED_UP" | "ENDED";
+  createdAt: string;
+}
+
+/** A promo code as the owner asks for one: a percent or an amount off (in US cents), once or for `months`, an end and a most, if given. */
+export interface NewPromotion {
+  code: string;
+  percentOff: number | null;
+  amountOffCents: number | null;
+  duration: "once" | "repeating";
+  months: number | null;
+  /** Its last day, as a date ("2026-12-31"): it ends as that day does, in this computer's time zone. */
+  lastDay: string | null;
+  maxRedemptions: number | null;
+}
+
 /** The documents the sign-up's checkbox agrees to, opened in the browser (config/terms.json). */
 export type AccountDocument = "terms" | "privacy";
 
@@ -1353,8 +1416,11 @@ export interface Api {
   getUpgrade(): Promise<UpgradeView>;
   /** What such a button asks for, for `plan` where it buys one: Stripe's page, opened in the browser. */
   startUpgrade(action: UpgradeAction, plan?: "pro" | "run" | "business"): Promise<UpgradeView>;
-  /** Makes an account, `agreed` being the terms checkbox (it must be ticked), and signs in to it: the backend checks the email, and emails nothing. */
-  signUp(email: string, password: string, agreed: boolean): Promise<AuthView>;
+  /**
+   * Makes an account, `agreed` being the terms checkbox (it must be ticked), and signs in to it: the
+   * backend checks the email, and emails nothing. A friend's `referralCode`, if typed, is entered once the terms are accepted.
+   */
+  signUp(email: string, password: string, agreed: boolean, referralCode?: string): Promise<AuthView>;
   /** Emails the password reset's code again. */
   resendCode(): Promise<AuthView>;
   /** Signs in. The password is used for this sign-in only, never kept. */
@@ -1447,4 +1513,22 @@ export interface Api {
   setSiteRequestStatus(domain: string, status: SiteRequestStatus): Promise<AdminFetched<SiteRequestRow[]>>;
   /** Suggests a site to add (any signed-in account): what to tell the user, or a refusal thrown in words. */
   suggestSite(name: string, url: string, note: string): Promise<string>;
+  /** The account's referral link and credits and its Run promo code, as GET /me last said them (asked now if not yet). */
+  getRewards(): Promise<RewardsView>;
+  /** Enters a friend's referral code, before the account chooses a plan. A refusal is the view's notice. */
+  enterReferralCode(code: string): Promise<RewardsView>;
+  /** Redeems a promo code for OneProfile Run's runs. A refusal is the view's notice. */
+  redeemPromotion(code: string): Promise<RewardsView>;
+  /** Copies the account's referral link to the clipboard: false when there is none. */
+  copyReferralLink(): Promise<boolean>;
+  /** Told of the rewards as GET /me answers them, and signed out. */
+  onRewards(callback: (view: RewardsView) => void): void;
+  /** The owner's promo codes, asked of the backend now: refused there for any account but the owner's. */
+  getPromotions(): Promise<PromotionsPanelView>;
+  /** Makes a promo code in Stripe. A refusal throws, in words. */
+  createPromotion(request: NewPromotion): Promise<PromotionsPanelView>;
+  /** Ends a promo code: no checkout or run takes it from now. */
+  endPromotion(id: string): Promise<PromotionsPanelView>;
+  /** Told of the promo codes as they change outside a request (signed out, they are forgotten). */
+  onPromotions(callback: (view: PromotionsPanelView) => void): void;
 }

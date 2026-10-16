@@ -6,6 +6,7 @@ import { json, type Response } from "./http.ts";
 import { log as defaultLog, type Log } from "./log.ts";
 import type { PaymentProvider } from "./payments.ts";
 import { entitlementsOf, type PlanId } from "./plans.ts";
+import { type Rewards, rewardsFromEnvironment } from "./rewards.ts";
 import { stripeFromEnvironment } from "./stripe.ts";
 import { type Subscriptions, subscriptionsFromEnvironment } from "./subscriptions.ts";
 import { CURRENT_TERMS } from "./terms.ts";
@@ -56,10 +57,11 @@ export async function fitsPlan(accounts: Accounts, record: AccountRecord, plan: 
   return { fits: (maxDevices === null || devices <= maxDevices) && (maxProfiles === null || profiles <= maxProfiles), maxDevices, maxProfiles, devices, profiles };
 }
 
-/** What the billing routes are given: the provider, the table's subscriptions, the user pool, the clock. Tests give their own. */
+/** What the billing routes are given: the provider, the table's subscriptions and rewards, the user pool, the clock. Tests give their own. */
 export interface BillingOptions {
   provider?: PaymentProvider;
   subscriptions?: Subscriptions;
+  rewards?: Rewards;
   users?: Pick<Users, "verifiedEmail">;
   now?: () => Date;
   log?: Log;
@@ -70,6 +72,7 @@ export function billingDeps(options: BillingOptions) {
   return {
     provider: () => options.provider ?? stripeFromEnvironment(),
     subscriptions: () => options.subscriptions ?? subscriptionsFromEnvironment(),
+    rewards: () => options.rewards ?? rewardsFromEnvironment(),
     users: () => options.users ?? usersFromEnvironment(),
     now: options.now ?? (() => new Date()),
     log: options.log ?? defaultLog,

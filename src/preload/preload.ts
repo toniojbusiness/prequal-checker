@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, BusinessPanelView, GateView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfilesView, ProfileView, RunPaymentView, RunStatus, ScheduleView, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, BusinessPanelView, PromotionsPanelView, RewardsView, GateView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfilesView, ProfileView, RunPaymentView, RunStatus, ScheduleView, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -103,7 +103,7 @@ const api: Api = {
   },
   getUpgrade: () => ipcRenderer.invoke("upgrade:get"),
   startUpgrade: (action, plan) => ipcRenderer.invoke("upgrade:start", action, plan),
-  signUp: (email, password, agreed) => ipcRenderer.invoke("auth:sign-up", email, password, agreed),
+  signUp: (email, password, agreed, referralCode) => ipcRenderer.invoke("auth:sign-up", email, password, agreed, referralCode ?? ""),
   resendCode: () => ipcRenderer.invoke("auth:resend"),
   signIn: (email, password) => ipcRenderer.invoke("auth:sign-in", email, password),
   setNewPassword: (password) => ipcRenderer.invoke("auth:new-password", password),
@@ -166,6 +166,19 @@ const api: Api = {
   getSiteRequests: () => ipcRenderer.invoke("admin:site-requests"),
   setSiteRequestStatus: (domain, status) => ipcRenderer.invoke("admin:site-request-status", domain, status),
   suggestSite: (name, url, note) => ipcRenderer.invoke("sites:suggest", name, url, note),
+  getRewards: () => ipcRenderer.invoke("rewards:get"),
+  enterReferralCode: (code) => ipcRenderer.invoke("rewards:referral", code),
+  redeemPromotion: (code) => ipcRenderer.invoke("rewards:promotion", code),
+  copyReferralLink: () => ipcRenderer.invoke("rewards:copy-link"),
+  onRewards: (callback) => {
+    ipcRenderer.on("rewards:status", (_event, view: RewardsView) => callback(view));
+  },
+  getPromotions: () => ipcRenderer.invoke("promotions:get"),
+  createPromotion: (request) => ipcRenderer.invoke("promotions:create", request),
+  endPromotion: (id) => ipcRenderer.invoke("promotions:end", id),
+  onPromotions: (callback) => {
+    ipcRenderer.on("promotions:status", (_event, view: PromotionsPanelView) => callback(view));
+  },
   onWarning: (callback) => {
     ipcRenderer.on("app:warning", (_event, message: string) => callback(message));
   },

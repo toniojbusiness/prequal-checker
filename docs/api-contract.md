@@ -9,7 +9,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | Route | Auth | Phase | Construct | App service |
 | --- | --- | --- | --- | --- |
 | `GET /health` | open | 1, built | `api.ts` | `statusService.ts` |
-| `GET /me` | token | 1, built (`userId`; `terms` in 3; `account` and `entitlements` in 4; `device` and `profiles` in 5; `account.role` and `account.tester` with the owner and testers; `session` in 9; `account.usage` with OneProfile Run; `account.business` with OneProfile Business) | `account.ts` | `subscriptionService.ts`, `authService.ts`, `profileService.ts` |
+| `GET /me` | token | 1, built (`userId`; `terms` in 3; `account` and `entitlements` in 4; `device` and `profiles` in 5; `account.role` and `account.tester` with the owner and testers; `session` in 9; `account.usage` with OneProfile Run; `account.business` with OneProfile Business; `account.referral` and `account.promotion` with promo codes and referrals) | `account.ts` | `subscriptionService.ts`, `authService.ts`, `profileService.ts`, `rewardsService.ts` |
 | `POST /terms` | token | 3, built | `account.ts` | `authService.ts` |
 | `POST /devices/register` | token, installation | 5, built | `devices.ts` | `deviceService.ts` |
 | `GET /devices` | token | 5, built | `devices.ts` | `deviceService.ts` |
@@ -37,6 +37,11 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `POST /runs/{runId}/begin` | token, active device, session | built with Run charged as each run starts | `payments.ts` | `runService.ts` |
 | `POST /runs/{runId}/refund` | token, active device | built with Run charged as each run starts | `payments.ts` | `runService.ts` |
 | `POST /webhooks/stripe` | open, Stripe's signature | 8, built | `payments.ts` | none: Stripe calls it |
+| `POST /referrals/claim` | token, the terms, not disabled, not never billed, machine key | built with promo codes and referrals | `rewards.ts` | `rewardsService.ts` |
+| `POST /promotions/redeem` | token, active device, session, the account checks | built with promo codes and referrals | `rewards.ts` | `rewardsService.ts` |
+| `POST /admin/promotions` | token, active device, session, owner | built with promo codes and referrals | `rewards.ts` | `promotionService.ts` |
+| `GET /admin/promotions` | token, active device, session, owner | built with promo codes and referrals | `rewards.ts` | `promotionService.ts` |
+| `POST /admin/promotions/{promotionId}/end` | token, active device, session, owner | built with promo codes and referrals | `rewards.ts` | `promotionService.ts` |
 
 ## Conventions
 
@@ -140,7 +145,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 403 | `device_removed` | The device was removed from the account: this sign-in is over, and the app signs out |
 | 403 | `session_required` | The route needs the session, and this installation doesn't hold it: take it (`POST /sessions/lease`) and ask again |
 | 403 | `owner_required` | An owner route (`/admin/…`), from any account but the owner's |
-| 403 | `billing_exempt` | `POST /billing/checkout` for an account that is never billed: the owner's, or a tester's while its grant runs (`neverBilled`, `backend/src/lib/accountState.ts`) |
+| 403 | `billing_exempt` | `POST /billing/checkout` (and `POST /referrals/claim`) for an account that is never billed: the owner's, or a tester's while its grant runs (`neverBilled`, `backend/src/lib/accountState.ts`) |
 | 403 | `business_not_invited` | `POST /billing/checkout` of `business` for an account with no open invitation to it: never invited, or its access ended by the owner |
 | 404 | `device_not_found` | No such device on the account |
 | 404 | `tester_not_found` | No tester of that user id |
@@ -171,6 +176,20 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `run_not_paid` | `POST /runs/{runId}/begin` for a run not charged: declined, or its charge not finished |
 | 409 | `run_begun` | `POST /runs/{runId}/refund` for a run whose first site started: it isn't refunded |
 | 429 | `site_requests_limit` | `POST /site-requests` past the account's 5 a day (24 hours on from each); `perDay`, `nextRequestAt` (when it may ask again) |
+| 400 | `computer_unidentified` | `POST /referrals/claim` without a machine key (`X-Machine-Key`) |
+| 404 | `referral_code_unknown` | `POST /referrals/claim` with a code that is no account's |
+| 409 | `referral_exists` | `POST /referrals/claim` for an account that entered a referral code already |
+| 409 | `referral_too_late` | `POST /referrals/claim` for an account that chose a plan (a `SUBSCRIPTION` item) |
+| 409 | `referral_own_code` | `POST /referrals/claim` with the account's own code |
+| 409 | `referral_mutual` | `POST /referrals/claim` with the code of an account that entered this account's code |
+| 409 | `referral_same_computer` | `POST /referrals/claim` with the code of an account used on a computer this one was, or this one is on |
+| 404 | `promotion_not_found` | `POST /promotions/redeem` with a code that is none of the owner's; `POST /admin/promotions/{promotionId}/end` for one that isn't |
+| 409 | `promotion_not_for_plan` | `POST /promotions/redeem` for an account not on OneProfile Run: Pro's and Business's codes are entered at checkout |
+| 409 | `promotion_active` | `POST /promotions/redeem` while another code still takes something off the account's runs; `promotion` |
+| 409 | `promotion_redeemed` | `POST /promotions/redeem` of a code the account redeemed before |
+| 409 | `promotion_used_up` | `POST /promotions/redeem` of a code redeemed its most times, Stripe's and the runs' together |
+| 409 | `promotion_ended` | `POST /promotions/redeem` of a code that expired or was ended |
+| 409 | `promotion_code_taken` | `POST /admin/promotions` with a code an active promotion code in Stripe has already |
 | 410 | `session_lost` | The lease renewed had run out and another installation took the session; `heldBy` |
 | 426 | `update_required` | The app is older than the environment's minimum app version, or sent no `X-App-Version`; `minimumVersion`. Every route but `GET /health` and the webhook |
 | 500 | `internal_error` | Anything else; the details are in the function's log, never in the answer |
@@ -276,6 +295,22 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
 - `account.tester`, for an account the owner made a tester: `state` (`ACTIVE`, `ENDED` past its
   `endsAt`, `CANCELLED`), `grantedAt`, `endsAt` (null: until cancelled), `cancelledAt`. Null
   otherwise.
+- `account.referral`, once the current terms are accepted (null before, and for the owner's):
+  the account's referral `code` (8 of `ABCDEFGHJKMNPQRSTUVWXYZ23456789`, made at its first such
+  `GET /me` and the same from then on, its `REFERRALCODE#` item naming the account) and its
+  `link` (the environment's `billing/refer.html?code=<code>`, which says the code to enter and links
+  the latest installers; null without a downloads URL); `referrals` and `earnedCents`, the credits
+  its referrals earned ($50 each); `creditCents`, what is left of them, taken from the account's
+  next charges; `referredBy`, the friend's code it entered and how that stands (`PENDING` until its
+  first payment, then `CREDITED` or `REFUSED`), null for none; and `canEnterCode`: none entered and
+  no plan chosen (no `SUBSCRIPTION` item), so `POST /referrals/claim` takes one.
+- `account.promotion`: the promo code OneProfile Run's runs are charged with, while it takes
+  something off (`POST /promotions/redeem`): `code`, `percentOff` or `amountOffCents`, `duration`
+  (`once`: the next charged run; `repeating`: every run until `until`) and `months`; null for none.
+- `account.usage.chargedCents`, on Run: what the month's runs were charged, after promo codes and
+  credits (a month counted before them, each at Run's price).
+- `GET /me` records the computer it is asked from (the machine key, keyed as a trial's computer
+  is) on the account (`computers`), which a referral between two accounts on it is refused for.
 - `account.business`, for an account the owner invited to OneProfile Business: `state` (as the
   owner's list has it, `GET /admin/business`), `priceCents` (its monthly price, from the next
   billing period where the owner just changed it), `invitedAt`, and `endsAt`, where the owner ended
@@ -959,7 +994,8 @@ of it; within 24 hours of a charged site run alone, running that site again is.
 ```json
 { "runId": "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", "kind": "yolo", "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "fingerprint": "Jq3v…" }
 { "runId": "…", "kind": "site", "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "site": "Jq3v9a8b7c6d5e4f3a2b0c", "fingerprint": "Jq3v…" }
-200 { "run": { "id": "0b5a4f7e-…", "charged": true, "reason": "new_run", "amountCents": 5000 }, "usage": { "runs": 3, "centsPerRun": 5000 } }
+200 { "run": { "id": "0b5a4f7e-…", "charged": true, "reason": "new_run", "amountCents": 5000, "listCents": 5000, "promotion": null, "creditCents": 0 }, "usage": { "runs": 3, "centsPerRun": 5000 } }
+200 { "run": { "id": "…", "charged": true, "reason": "new_run", "amountCents": 3000, "listCents": 5000, "promotion": { "code": "SPRING20", "offCents": 1000 }, "creditCents": 1000 }, "usage": { "runs": 3, "centsPerRun": 5000 } }
 200 { "run": { "id": "…", "charged": false, "reason": "retry" }, "usage": { "runs": 3, "centsPerRun": 5000 } }
 200 { "run": { "id": "…", "charged": false, "reason": "not_charged" }, "usage": null }
 402 { "error": "payment_declined", "code": "insufficient_funds", "declineMessage": "Your card has insufficient funds." }
@@ -981,7 +1017,12 @@ of it; within 24 hours of a charged site run alone, running that site again is.
 - On OneProfile Run (a card saved through Stripe): a start a charged run of the last 24 hours
   covers (a pass of the same profile as the same person; for a site alone, also that site's own
   charged run alone) is a `retry`, charged nothing. The person is their claim's (corrected or
-  completed, still the same): a profile edited into another person is a new run, charged. Any other is a `new_run`, charged $50 for its one profile on the
+  completed, still the same): a profile edited into another person is a new run, charged. Any other is a `new_run`, charged $50 for its one profile
+  (`listCents`), less what the account's promo code takes off (`promotion`: its newest that still
+  gives, `POST /promotions/redeem`) and then its referral credits (`creditCents`), never less than
+  $0.50, Stripe's least (`amountCents`, what is charged). The run's record takes them as it is put,
+  in the same transaction: a `once` code marked used by the run, the credits taken from the
+  account's balance; a run refused, refunded or given up gives both back. Charged on the
   customer's default card (or its newest card) off-session: one PaymentIntent a run (made, its id
   recorded, then confirmed, by idempotency keys of the run's id), with the customer's email for the
   receipt. Only once it succeeded is the run answered `200` and what it covers kept for 24 hours;
@@ -1046,7 +1087,7 @@ endpoint's signing secret (the stack's `PaymentWebhookSecret`) within 5 minutes 
 anything else is refused before anything is read. The only writer of an account's subscription.
 
 For each event it acts on, `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
-`customer.subscription.created`, `updated` and `deleted`, `invoice.paid` and
+`customer.subscription.created`, `updated` and `deleted`, `invoice.created`, `invoice.paid` and
 `invoice.payment_failed`, the subscription (or the Checkout session) is read again from Stripe's
 API, so what is written is what Stripe says now, whatever the event said or the order the events
 came in:
@@ -1078,7 +1119,18 @@ with no Run after. A run's own payment page (payment mode, `POST /runs`) is `POS
 read: its events change nothing here. A Business subscription is written only for an account the
 owner invited to Business, on a price made for that account (its metadata's `userId`); any other is
 recorded, logged as an error, and written nowhere. One the owner ended at its period's end that the
-account renews in the portal is set to end then again. A tester's subscription (one it had as a customer) is written
+account renews in the portal is set to end then again.
+
+Referral credits: an invoice drafted (`invoice.created`: a renewal's, which Stripe finalizes an
+hour on, waiting for this answer) of a Pro or Business subscription, read again from Stripe, is
+given the account's referral credits, as many as its total: taken from the account's `CREDITS`
+balance with a `CREDITUSE#<invoiceId>` item (once an invoice), and put on its Stripe customer's
+balance (a balance transaction of the amount, negative, its metadata naming the invoice, made once
+however many times it is asked), which the invoice takes as it is finalized. An invoice paid with
+money (`invoice.paid`, `amount_paid` above 0) is a payment kept: an account that entered a friend's
+referral code has its first payment marked and the friend credited (`POST /referrals/claim`). Both
+happen before, and whatever, the rest of the event; a failure is `500`, so Stripe sends it again.
+A tester's subscription (one it had as a customer) is written
 as Stripe says too: its `TESTER` state wins over it while the grant runs, so no payment counts
 against it, and after the grant the subscription stands as it truly is.
 
@@ -1087,3 +1139,113 @@ against it, and after the grant the subscription stands as it truly is.
 ```
 
 Errors: `400 signature_invalid`; `500` where Stripe's API couldn't be read, which Stripe retries.
+
+### `POST /referrals/claim`
+
+Token, the current terms accepted (`403 terms_required`), not disabled (`403 account_disabled`),
+neither the owner's nor a running tester's (`403 billing_exempt`), and `X-Machine-Key` (`400
+computer_unidentified`); like the billing routes, no registered device or session, as the app sends
+it right after a sign-up. The account enters a friend's referral code (`GET /me`'s
+`account.referral.code` of theirs), as a new account typed it at sign-up or from the Account card.
+Once an account (`409 referral_exists`), and before it chooses a plan: an account with a
+`SUBSCRIPTION` item (Pro or Business subscribed, or a card saved for Run) is `409
+referral_too_late`. The code, as typed in any case with spaces or dashes, must be another account's
+(`404 referral_code_unknown`; `409 referral_own_code`), and that account must never have been used
+on this computer, nor this account on any of that one's (its computers, `GET /me`'s, and its trial's:
+`409 referral_same_computer`), nor have entered this account's code (`409 referral_mutual`: one
+referral between two accounts). Then a `REFERRED` item, `PENDING`, is put.
+
+```json
+{ "code": "K7Q2M9XD" }
+200 { "referral": { "code": "K7Q2M9XD", "state": "PENDING" } }
+```
+
+The friend is credited $50 (`REFERRAL_CREDIT_CENTS`) once this account makes its first payment that
+is kept: a Pro or Business invoice paid with money (the webhook's `invoice.paid`), or a OneProfile
+Run run whose first site started (`POST /runs/{runId}/begin`; a run refunded, never begun, is no
+payment). Its first payment is marked (`paidAt`, and an `OWEDREFERRALS` item), then the two
+accounts are compared again: any computer in common, or any card in common (the fingerprints of
+the cards each Stripe customer saved), and the referral is `REFUSED` (`same_computer`,
+`same_payment_method`); otherwise `CREDITED`, the friend's `CREDITS` balance, credits earned and
+referrals raised in the same transaction. Once a referral. Where crediting couldn't finish (Stripe
+not answering), the hourly sweep finishes it.
+
+Errors: `400 bad_request`, `400 computer_unidentified`, `403 terms_required`, `403
+account_disabled`, `403 billing_exempt`, `403 device_removed`, `404 referral_code_unknown`, `409
+referral_exists`, `409 referral_too_late`, `409 referral_own_code`, `409 referral_same_computer`, `409
+referral_mutual`.
+
+### `POST /promotions/redeem`
+
+Token, active device, session, the account checks. A OneProfile Run account redeems one of the
+owner's promo codes for its runs (`POST /admin/promotions`): each run's charge then takes it off
+(`POST /runs`), a percent of $50 or an amount, never below $0.50. `once`: the next charged run, given
+back where that run's money is (refused, refunded, given up); `repeating` (and a code Stripe has
+as `forever`, a year): every run for its months from now (`until`). Pro's and Business's codes are
+entered on Stripe's checkout page (`allow_promotion_codes`): any other account is `409
+promotion_not_for_plan`.
+
+The code (any case) is read from Stripe now: one that isn't the owner's (its metadata
+`oneprofile_promotion`) is `404 promotion_not_found`; expired or ended `409 promotion_ended`;
+redeemed its most times, Stripe's redemptions at checkouts and the runs' together, `409
+promotion_used_up`, the code then ended in Stripe too, as it is once its last is redeemed here.
+Once an account a code (`409 promotion_redeemed`), and one at a time: while one still takes
+something off, `409 promotion_active` (with it). The account's `PROMOTION#<promotionCodeId>` item
+and the code's count (`PROMO#<promotionCodeId>`, on condition it is below the room left) are written
+in one transaction.
+
+```json
+{ "code": "spring20" }
+200 { "promotion": { "code": "SPRING20", "percentOff": 20, "amountOffCents": null, "duration": "once", "months": null, "until": null } }
+```
+
+Errors: `400 bad_request`, `404 promotion_not_found`, `409 promotion_not_for_plan`, `409
+promotion_active`, `409 promotion_redeemed`, `409 promotion_used_up`, `409 promotion_ended`, the
+session, device and account checks.
+
+### `POST /admin/promotions`
+
+Token, active device, session, the account checks, owner. Makes a promo code in Stripe: a coupon
+(its `name` the code; a `percentOff` of 1 to 100, or an `amountOffCents` in US dollars; `duration`
+`once`, or `repeating` for `months`, 1 to 36), and its promotion code of `code` (3 to 20 letters,
+digits and dashes, kept in capitals), which ends at `expiresAt` (a time ahead) and may be redeemed
+`maxRedemptions` times (Stripe's own at checkouts, and the runs', together), if given; both marked
+`oneprofile_promotion`. A code an active promotion code in Stripe has already, whoever's, is `409
+promotion_code_taken`, and no coupon is made.
+
+```json
+{ "code": "FIRSTMONTH20", "percentOff": 20, "duration": "once" }
+{ "code": "SPRING10", "amountOffCents": 1000, "duration": "repeating", "months": 3, "expiresAt": "2026-12-01T05:00:00Z", "maxRedemptions": 100 }
+200 { "promotion": { "id": "promo_1Q…", "code": "FIRSTMONTH20", "percentOff": 20, "amountOffCents": null, "duration": "once", "months": null, "expiresAt": null, "maxRedemptions": null, "redemptions": 0, "runRedemptions": 0, "state": "ACTIVE", "createdAt": "2026-10-16T18:00:00Z" } }
+```
+
+Errors: `400 bad_request` (with what is wrong), `409 promotion_code_taken`, `403 owner_required`,
+the device and account checks, `403 session_required`, `409 session_taken_over`.
+
+### `GET /admin/promotions`
+
+Token, active device, session, the account checks, owner. Every promo code the owner made, newest
+first, as Stripe has it now (its most recent thousand), each with its `redemptions` (Stripe's at
+checkouts and the runs', `runRedemptions`, together) and its `state`: `ACTIVE`, `EXPIRED` (past
+`expiresAt`), `USED_UP` (redeemed its most times) or `ENDED`.
+
+```json
+200 { "promotions": [{ "id": "promo_1Q…", "code": "FIRSTMONTH20", "percentOff": 20, "amountOffCents": null, "duration": "once", "months": null, "expiresAt": null, "maxRedemptions": null, "redemptions": 14, "runRedemptions": 2, "state": "ACTIVE", "createdAt": "2026-10-16T18:00:00Z" }] }
+```
+
+Errors: `403 owner_required`, the device and account checks, `403 session_required`, `409
+session_taken_over`.
+
+### `POST /admin/promotions/{promotionId}/end`
+
+Token, active device, session, the account checks, owner. Ends a promo code (Stripe's promotion
+code, `active` false): no checkout takes it, and no Run account redeems it, from now. What it gave
+stays: a subscription's discount runs its course, as a Run account's code does. Said again, the same
+answer.
+
+```json
+200 { "promotion": { "id": "promo_1Q…", "code": "FIRSTMONTH20", "state": "ENDED", … } }
+```
+
+Errors: `404 promotion_not_found` (no code of the owner's), `403 owner_required`, the device and
+account checks, `403 session_required`, `409 session_taken_over`.

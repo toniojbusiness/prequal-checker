@@ -97,6 +97,20 @@ export type ErrorCode =
   | "run_not_paid"
   | "run_begun"
   | "update_required"
+  | "computer_unidentified"
+  | "referral_exists"
+  | "referral_too_late"
+  | "referral_code_unknown"
+  | "referral_own_code"
+  | "referral_same_computer"
+  | "referral_mutual"
+  | "promotion_not_for_plan"
+  | "promotion_active"
+  | "promotion_not_found"
+  | "promotion_redeemed"
+  | "promotion_used_up"
+  | "promotion_ended"
+  | "promotion_code_taken"
   | "internal_error";
 
 /** GET /health. */
@@ -151,6 +165,10 @@ export interface Me {
     tester?: { state: TesterState; grantedAt: string; endsAt: string | null; cancelledAt: string | null } | null;
     /** The owner's invitation to OneProfile Business, running or over: its monthly price, in US cents; null for an account never invited. */
     business?: { state: BusinessState; priceCents: number; invitedAt: string; endsAt: string | null } | null;
+    /** With the terms accepted: the account's referral code and link, its credits, the friend's code it entered, and whether it may still enter one; null for the owner's. */
+    referral?: Referral | null;
+    /** The promo code OneProfile Run's runs are charged with, while it takes something off; null for none. */
+    promotion?: AccountPromotion | null;
   };
   terms?: { current: string; accepted: string | null };
   /** What the account's plan allows it; null with no plan. */
@@ -278,10 +296,85 @@ export interface BillingLink {
   opens?: "checkout" | "portal";
 }
 
-/** OneProfile Run's runs charged this month that started, and what each costs, in US cents. */
+/** OneProfile Run's runs charged this month that started, what each costs, and what they were charged after promo codes and credits, in US cents. */
 export interface RunUsage {
   runs: number;
   centsPerRun: number;
+  chargedCents?: number;
+}
+
+/** GET /me's `account.referral`: the account's referral code and link, its referrals' credits (earned, and left), and the friend's code it entered. */
+export interface Referral {
+  code: string | null;
+  link: string | null;
+  referrals: number;
+  earnedCents: number;
+  /** What is left of the credits, taken from the account's next charges. */
+  creditCents: number;
+  referredBy: { code: string; state: "PENDING" | "CREDITED" | "REFUSED" } | null;
+  /** Whether a friend's code may still be entered: none entered yet, and no plan chosen. */
+  canEnterCode: boolean;
+}
+
+/** POST /referrals/claim {code}'s answer. */
+export interface ReferralClaimed {
+  referral: { code: string; state: "PENDING" };
+}
+
+/** A promo code an account's OneProfile Run runs are charged with: a percent or an amount off, once (its next run) or repeating until `until`. */
+export interface AccountPromotion {
+  code: string;
+  percentOff: number | null;
+  amountOffCents: number | null;
+  duration: "once" | "repeating";
+  months: number | null;
+  until: string | null;
+}
+
+/** POST /promotions/redeem {code}'s answer. */
+export interface PromotionRedeemed {
+  promotion: AccountPromotion;
+}
+
+/** How one of the owner's promo codes stands. */
+export type PromotionState = "ACTIVE" | "EXPIRED" | "USED_UP" | "ENDED";
+
+/** One of the owner's promo codes, as the /admin/promotions routes answer it. */
+export interface Promotion {
+  id: string;
+  code: string;
+  percentOff: number | null;
+  amountOffCents: number | null;
+  duration: "once" | "repeating" | "forever";
+  months: number | null;
+  expiresAt: string | null;
+  maxRedemptions: number | null;
+  /** Every redemption: Stripe's at checkouts, and OneProfile Run's (`runRedemptions`). */
+  redemptions: number;
+  runRedemptions: number;
+  state: PromotionState;
+  createdAt: string;
+}
+
+/** POST /admin/promotions: the owner's alone. */
+export interface CreatePromotion {
+  code: string;
+  percentOff?: number;
+  amountOffCents?: number;
+  duration: "once" | "repeating";
+  months?: number;
+  expiresAt?: string;
+  maxRedemptions?: number;
+}
+
+/** POST /admin/promotions, and POST /admin/promotions/{promotionId}/end's answer. */
+export interface PromotionMade {
+  promotion: Promotion;
+}
+
+/** GET /admin/promotions. */
+export interface PromotionList {
+  promotions: Promotion[];
 }
 
 /**
@@ -306,7 +399,7 @@ export interface RunStart {
  * run_ended for one settled already.
  */
 export interface RunStarted {
-  run: { id: string; charged: boolean; reason: "new_run" | "retry" | "not_charged"; amountCents?: number };
+  run: { id: string; charged: boolean; reason: "new_run" | "retry" | "not_charged"; amountCents?: number; listCents?: number; promotion?: { code: string; offCents: number } | null; creditCents?: number };
   usage: RunUsage | null;
 }
 
