@@ -1277,7 +1277,11 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     }
     if (cliYoloIds || spoolDir) await reportPage(siteId, profile, contents);
     // Only a queue backs off from a wall (runYolo), and only a site it got stuck on.
-    if (mode !== "single" && !wall && ["failed", "stopped", "parked"].includes(result.state) && (await blockPageShowing(contents))) wall = "showed an Access Denied page";
+    if (mode !== "single" && !wall && ["failed", "stopped", "parked"].includes(result.state) && (await blockPageShowing(contents))) {
+      wall = "showed an Access Denied page";
+      // The site's row says what it showed, as a health check's does, not the wait it timed out in.
+      if (result.state === "failed") status("failed", "The site showed an Access Denied page.");
+    }
     // The hosts the page loaded from, kept with its page shapes, to name a host a security filter
     // on the machine blocked; a command-line run says which failed.
     const hosts = replies?.hosts();

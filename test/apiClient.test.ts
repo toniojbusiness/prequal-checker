@@ -354,6 +354,21 @@ test("a refresh asks GET /me once however often it is asked meanwhile, tells its
   assert.equal(told.length, 1);
 });
 
+test("any GET /me answer that changed the account tells the listeners, as the access gate's ask every half hour does: another computer's trial sign-ups show on this one's card", async () => {
+  const subscription = new SubscriptionService(client({ token: async () => "token" }), new SignedIn());
+  const told: (number | null)[] = [];
+  subscription.onChange((view) => told.push(view.trialSignupsLeft));
+  const trial = (left: number) => ({ userId: "u", account: { state: "TRIAL", plan: "pro", access: { allowed: true, reason: "trial" }, trial: { plan: "pro", startedAt: "2026-10-14T12:00:00Z", signups: 30, signupsUsed: 30 - left, signupsLeft: left }, subscription: null } });
+  answers = [json(200, trial(30)), json(200, trial(30)), json(200, trial(2)), json(200, trial(2))];
+  await subscription.current();
+  await subscription.current();
+  assert.deepEqual(told, [30], "the same answer again tells nothing");
+  await subscription.current();
+  assert.deepEqual(told, [30, 2], "the other computer's 28 sign-ups are told");
+  await subscription.refresh();
+  assert.deepEqual(told, [30, 2, 2], "a refresh tells its answer once, changed or not");
+});
+
 test("in a build with no backend, the billing buttons say subscriptions open soon, and nothing is asked", async () => {
   const subscription = new SubscriptionService(null, new SignedIn());
   const upgrade = new UpgradeService({ api: null, signedIn: () => true, openUrl: async () => assert.fail("nothing opens"), subscription });
