@@ -9,7 +9,8 @@ const QUESTIONS: SiteQuestion[] = [{ id: "userType", ask: [/\buser ?type\b/i, /\
  * DesignCrowd, the graphic design freelance marketplace, on its own site: "Account Registration"
  * asks the first name, email and a password, and whether you are a customer or a designer (a
  * designer); the project-notification and agency boxes are left unticked. "Continue" creates the
- * account; the design-skills pages after it are onboarding and left alone.
+ * account and the site emails a link to confirm the address; the design-skills pages after it are
+ * onboarding and left alone.
  */
 export default {
   kind: "signup",
@@ -18,6 +19,7 @@ export default {
   startUrl: "https://www.designcrowd.com/registration",
   allowedDomains: ["designcrowd.com", "dcassetcdn.com"],
   category: "services",
+  emailed: { from: ["designcrowd.com"], link: "designcrowd.com" },
   async fill(ctx) {
     await ctx.cdp.waitFor('input[name="password"]', 30_000);
     // One page: its only button, "Continue", is the create button.
