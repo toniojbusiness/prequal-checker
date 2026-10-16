@@ -25,8 +25,11 @@ function account() {
       update: async (id: string, params: Record<string, unknown>) => (changes.push(`product~ ${id}`), products.set(id, { ...products.get(id), ...params })),
     },
     prices: {
+      // As Stripe answers: a product that doesn't exist is refused, not an empty list.
       list: async ({ lookup_keys, product, active }: { lookup_keys?: string[]; product?: string; active?: boolean }) =>
-        list(prices.filter((p) => (lookup_keys ? p.lookup_key === lookup_keys[0] : p.product === product) && (active === undefined || p.active === active))),
+        product !== undefined && !products.has(product)
+          ? Promise.reject(missing())
+          : list(prices.filter((p) => (lookup_keys ? p.lookup_key === lookup_keys[0] : p.product === product) && (active === undefined || p.active === active))),
       create: async (params: Record<string, unknown>) => {
         changes.push(`price+ ${params.lookup_key} ${params.unit_amount}`);
         if (params.transfer_lookup_key) for (const p of prices) if (p.lookup_key === params.lookup_key) p.lookup_key = null;
@@ -189,7 +192,7 @@ test("Run billed by the month is retired: its metered price archived, its meter 
   assert.equal(prod.subscriptions[0]?.status, "active");
 });
 
-test("an endpoint whose secret the stack doesn't have, or of another API version, is made anew; a dry run changes nothing", async () => {
+test("an endpoint whose secret the stack doesn't have, or of another API version, is made anew; a dry run changes nothing, on an empty account too", async () => {
   const stripe = account();
   await setUpStripe(stripe.deps());
   stripe.endpoints[0]!.api_version = "2024-06-20";

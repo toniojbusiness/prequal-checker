@@ -117,7 +117,8 @@ export async function setUpStripe(deps: SetupDeps, options: SetupOptions = {}): 
   }
 
   // Run's product keeps no price: its metered one archived, and in dev and staging the subscriptions still on it cancelled.
-  const runPrices = (await stripe.prices.list({ product: RUN_PRODUCT, limit: 100 })).data;
+  // A dry run on an account that has none yet: Stripe refuses a missing product's prices, so it has none.
+  const runPrices = (await retrieved(RUN_PRODUCT)) ? (await stripe.prices.list({ product: RUN_PRODUCT, limit: 100 })).data : [];
   for (const price of runPrices) {
     const live = (await stripe.subscriptions.list({ price: price.id, status: "all", limit: 100 })).data.filter((subscription) => !["canceled", "incomplete_expired"].includes(subscription.status));
     if (live.length && deps.env === "prod") throw new Error(`${live.length} subscription${live.length === 1 ? " is" : "s are"} on Run's retired price ${price.id}: move ${live.length === 1 ? "it" : "them"} by hand first`);
