@@ -669,6 +669,19 @@ fieldset.field legend {
   background: var(--border);
 }
 
+/* The editor's note over Add profile while the plan's people are all taken: the form's whole width. */
+.form-limit {
+  grid-column: 1 / -1;
+}
+
+/* Under New blank profile and New copy while the plan's people are all taken: why they wait. */
+.menu-note {
+  margin: 2px 10px 4px 28px;
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  color: var(--muted);
+}
+
 .profile-name-form {
   display: grid;
   gap: 10px;

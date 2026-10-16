@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, scrypt } from "node:crypto";
-import type { MoveImportChoice, MoveImportPreview, MovePreviewProfile, ProfileRef } from "../shared/types";
+import { profileLimitNote } from "../shared/plan";
+import type { MoveImportChoice, MoveImportPreview, MovePreviewProfile, ProfileLimit, ProfileRef } from "../shared/types";
 import { isDone, isLedger, ledgerRecords } from "./ledger";
 
 /**
@@ -147,9 +148,10 @@ function checkedPayload(text: string): MovePayload {
   return { exportedAt: typeof data.exportedAt === "string" ? data.exportedAt : "", appVersion: typeof data.appVersion === "string" ? data.appVersion : "", profiles };
 }
 
-/** A profile of the account's on this computer, as the import sees it: empty is one never filled in, with no site outcomes or Gmail. */
+/** A profile of the account's on this computer, as the import sees it: empty is one never filled in, with no site outcomes or Gmail; saved, one with details, which counts toward the plan's people. */
 export interface ProfileHere extends ProfileRef {
   empty: boolean;
+  saved: boolean;
 }
 
 /**
@@ -172,6 +174,7 @@ function previewOf(moved: MovedProfile, kept: readonly ProfileHere[]): MovePrevi
   const passwords = isObject(profile.sitePasswords) ? Object.values(profile.sitePasswords).filter((v) => typeof v === "string" && v).length : 0;
   const questions = Array.isArray(profile.siteQuestions) ? profile.siteQuestions : [];
   const saved = Array.isArray(profile.savedAnswers) ? profile.savedAnswers : [];
+  const same = kept.find((p) => sameName(p.name, moved.name));
   const answers = questions.filter((q) => isObject(q) && typeof q.answer === "string" && q.answer.trim()).length + saved.length;
   return {
     name: moved.name,
@@ -180,20 +183,21 @@ function previewOf(moved: MovedProfile, kept: readonly ProfileHere[]): MovePrevi
     done: records.filter((r) => isDone(r) && !r.account).length,
     passwords,
     answers,
-    sameAs: kept.find((p) => sameName(p.name, moved.name))?.name ?? null,
+    sameAs: same?.name ?? null,
+    sameAsSaved: same?.saved ?? false,
   };
 }
 
-/** The preview of `payload` from the file `file`, beside this computer's profiles `here`, under a plan allowing `max` (null: any number). */
-export function previewImport(file: string, payload: MovePayload, here: readonly ProfileHere[], max: number | null): MoveImportPreview {
+/** The preview of `payload` from the file `file`, beside this computer's profiles `here`, under the plan's `limit`. */
+export function previewImport(file: string, payload: MovePayload, here: readonly ProfileHere[], limit: ProfileLimit): MoveImportPreview {
   const { kept, gone } = split(here);
   return {
     file,
     exportedAt: payload.exportedAt,
     profiles: payload.profiles.map((p) => previewOf(p, kept)),
-    kept: kept.length,
+    kept: kept.filter((p) => p.saved).length,
     empty: gone.map((p) => p.name),
-    max,
+    limit,
   };
 }
 
@@ -218,11 +222,11 @@ function freeName(name: string, taken: readonly string[]): string {
 
 /**
  * What importing `payload` with `choices` (one each, in its order) does to this computer's
- * profiles `here`, under a plan allowing `max`: a profile of the same name as one kept here is
+ * profiles `here`, under the plan's `limit`: a profile of the same name as one kept here is
  * added beside it under a free name, or replaces it, never silently; a new computer's empty
  * profile makes way (split). Throws, in words, for choices that don't fit the file or the plan's limit.
  */
-export function planImport(payload: MovePayload, here: readonly ProfileHere[], choices: readonly MoveImportChoice[], max: number | null): ImportPlan {
+export function planImport(payload: MovePayload, here: readonly ProfileHere[], choices: readonly MoveImportChoice[], limit: ProfileLimit): ImportPlan {
   if (choices.length !== payload.profiles.length || choices.some((c) => c !== "skip" && c !== "add" && c !== "replace")) throw new Error("Bad import request");
   const { kept, gone } = split(here);
   const plan: ImportPlan = { add: [], replace: [], remove: [] };
@@ -244,10 +248,13 @@ export function planImport(payload: MovePayload, here: readonly ProfileHere[], c
     plan.add.push({ name, from: moved });
   });
   if (!plan.add.length && !plan.replace.length) throw new Error("Choose at least one profile to import.");
-  const total = kept.length + plan.add.length;
+  // Only profiles with details count toward the plan's people: a blank one here or in the file doesn't.
+  const { max } = limit;
+  const saved = kept.filter((p) => p.saved);
+  const total = saved.filter((p) => !plan.replace.some((r) => r.id === p.id)).length + [...plan.add, ...plan.replace].filter(({ from }) => from.profile !== null).length;
   if (max !== null && total > max) {
-    const room = Math.max(0, max - kept.length);
-    throw new Error(`Your plan allows ${max} profile${max === 1 ? "" : "s"}, and this computer has ${kept.length}, so ${room ? `only ${room} more can be added` : "no more can be added"}. Leave some out, replace a profile of the same name, or delete one here first.`);
+    const room = Math.max(0, max - saved.length);
+    throw new Error(`${profileLimitNote(limit)} This computer has ${saved.length} saved profile${saved.length === 1 ? "" : "s"}, so ${room ? `only ${room} more can be added` : "no more can be added"}: leave some out, or replace a profile of the same name.`);
   }
   plan.remove = gone.map((p) => p.id);
   return plan;

@@ -4,7 +4,7 @@ import type { AuthService } from "./authService";
 import { ACCOUNT_STATES, type Me, PLANS } from "./contract";
 
 /** No answer to show: signed out, offline, or a backend that doesn't say. */
-export const UNKNOWN_PLAN: PlanView = { state: "unknown", plan: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null };
+export const UNKNOWN_PLAN: PlanView = { state: "unknown", plan: null, maxProfiles: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null };
 
 /**
  * The signed-in account's plan and state, from GET /me. A display of the backend's answer: what
@@ -74,9 +74,11 @@ function viewOf(me: Me | undefined): PlanView {
   const testerEnd: unknown = account.tester?.endsAt;
   const runs: unknown = account.usage?.runs;
   const cents: unknown = account.usage?.centsPerRun;
+  const maxProfiles: unknown = me?.profiles?.max !== undefined ? me.profiles.max : me?.entitlements?.maxProfiles;
   return {
     state: account.state as PlanView["state"],
     plan: (PLANS as readonly unknown[]).includes(account.plan) ? (account.plan as PlanView["plan"]) : null,
+    maxProfiles: count(maxProfiles) ? maxProfiles : null,
     usage: count(runs) && count(cents) ? { runs, centsPerRun: cents } : null,
     role: account.role === "owner" || account.role === "tester" ? account.role : null,
     testerEndsAt: typeof testerEnd === "string" && !Number.isNaN(Date.parse(testerEnd)) ? testerEnd : null,

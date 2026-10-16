@@ -9,13 +9,13 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AuthView, type BackendStatus, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AuthView, type BackendStatus, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
 import { LOCKED, UNREACHABLE } from "./api/accessGate";
 import { TRIAL_USED_UP } from "./api/runService";
-import { TRIAL_SIGNUPS_ONLY } from "../shared/plan";
+import { atProfileLimit, NO_PROFILE_LIMIT, profileLimitNote, TRIAL_SIGNUPS_ONLY } from "../shared/plan";
 import { REMOVED_NOTICE } from "./api/authService";
 import { Backend } from "./api/backend";
 import { type StartedRun, UNCHARGED } from "./api/runService";
@@ -1833,10 +1833,18 @@ function registerProfileIpc(): void {
     }
     return profilesView();
   });
+  ipcMain.handle("profiles:limit", (event): ProfileLimit => {
+    fromApp(event);
+    return profileLimit();
+  });
   ipcMain.handle("profiles:add", (event, name: unknown, copy: unknown): ProfilesView => {
     fromApp(event);
     if (typeof name !== "string" || typeof copy !== "boolean") throw new Error("Bad profile request");
     canChangeProfile();
+    // A profile past the plan's people couldn't run (POST /profiles/claim refuses it): not made
+    // while the profiles with details saved take them all (a blank one doesn't count).
+    const limit = profileLimit();
+    if (atProfileLimit(limit, profilesView().saved.length)) throw new Error(profileLimitNote(limit));
     // Each profile connects its own Gmail, with the same client to start with.
     addProfile(name, copy, copyGmailClient);
     profileChanged();
@@ -1891,7 +1899,11 @@ function registerIpc(): void {
     window: () => sidebar,
     canChangeProfile,
     profileChanged,
-    limit: () => backend().profiles.limit(),
+    // Asked again for an import; offline, the last answer's within the day (the gate's) counts.
+    limit: async () => {
+      await backend().subscription.current({ timeoutMs: 10_000, retries: 1 }).catch(() => undefined);
+      return profileLimit();
+    },
   });
   registerGmailIpc(fromApp, (status) => toSidebar("gmail:status", status));
   registerAccountIpc(
@@ -1938,6 +1950,10 @@ function registerIpc(): void {
   });
   ipcMain.handle("profile:save", async (event, input: ProfileInput) => {
     fromApp(event);
+    // A blank profile's first details, past the plan's people, would make one that couldn't run.
+    const { active, saved } = profilesView();
+    const limit = profileLimit();
+    if (!saved.includes(active) && atProfileLimit(limit, saved.length)) throw new Error(profileLimitNote(limit));
     return profileView(await saveProfile(input));
   });
   ipcMain.handle("profile:reveal", async (event, field: Revealable) => {
@@ -2588,7 +2604,7 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   // and turned off, each with its buttons to Stripe's pages (either plan, a switch to the other,
   // Fix payment, Resubscribe, Manage, Update card, Confirm payment).
   const hour = 3_600_000;
-  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", maxProfiles: 1, usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
   const paid = { trialSignupsLeft: null, trialSignups: null } as const;
   plan({});
   await both("account-status-trial");
@@ -2704,7 +2720,7 @@ async function snapshotGateScreens(both: (name: string) => Promise<void>, show: 
   gate({ state: "terms" });
   await both("gate-terms");
   show({ email: "sam@example.com", terms: "accepted" });
-  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", maxProfiles: 1, usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
   gate({ state: "welcome" });
   plan({});
   await both("gate-welcome-trial");
@@ -3278,6 +3294,25 @@ function gateNow(): GateView {
   return snapshotGate ?? backend().gate.view();
 }
 
+/** For --snapshot: the limit on profiles its screens show, in place of the backend's. */
+let snapshotLimit: ProfileLimit | null = null;
+/** The limit the sidebar was told last, as JSON. */
+let limitTold = "";
+
+/** How many profiles the account's plan covers, as last known (AccessGate.profileLimit), or a snapshot's. */
+function profileLimit(): ProfileLimit {
+  return snapshotLimit ?? (snapshotGate ? NO_PROFILE_LIMIT : backend().gate.profileLimit());
+}
+
+/** Tells the sidebar the limit on profiles, where it changed: Add profile waits at it. */
+function sendProfileLimit(): void {
+  const limit = profileLimit();
+  const told = JSON.stringify(limit);
+  if (told === limitTold) return;
+  limitTold = told;
+  toSidebar("profiles:limit", limit);
+}
+
 /** Whether the app is open: the account's profiles, sites, runs, Activity and Gmail may be shown and answered. */
 function appOpen(): boolean {
   return openFor !== null;
@@ -3560,6 +3595,8 @@ app.whenReady().then(async () => {
   } else {
     // The app: open where the backend let the account in within the day, and asked again now.
     backend().gate.onChange(followGate);
+    backend().gate.onChange(sendProfileLimit);
+    backend().subscription.onAnswer(sendProfileLimit);
     followGate(backend().gate.view());
     void backend().gate.check();
   }

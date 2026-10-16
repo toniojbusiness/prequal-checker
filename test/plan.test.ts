@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { machineIdOf, machineKeyOf, machineKeyReader, type MachineIdSources } from "../src/main/api/machineKey";
-import { countdown, lastDay, PLAN_PRICES, planStatus, RUN_EXPLAINED, runsSoFar, termLines, TRIAL_SIGNUPS, trialLeft } from "../src/shared/plan";
+import { atProfileLimit, countdown, lastDay, PLAN_PRICES, planStatus, profileLimitNote, profileLimitOf, RUN_EXPLAINED, runsSoFar, termLines, TRIAL_SIGNUPS, trialLeft } from "../src/shared/plan";
 import type { PlanView } from "../src/shared/types";
 
 const MAC_ID = "564D8B3C-1A2B-4C3D-9E8F-0123456789AB";
@@ -74,7 +74,7 @@ test("the machine key is read once a process, and again after a read that found 
 });
 
 const NOW = Date.parse("2026-10-14T12:00:00Z");
-const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pro", usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view });
+const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pro", maxProfiles: 1, usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view });
 const status = (view: Partial<PlanView>, now = NOW) => planStatus(plan(view), now, { locale: "en-US", timeZone: "UTC" });
 
 const SUBSCRIBE = [
@@ -99,6 +99,22 @@ test("a trial says its sign-ups left, never a countdown, what it covers, and off
   assert.deepEqual([none?.title, none?.text, none?.actions], ["Free trial: 0 of 30 sign-ups left", "Its last sign-ups are finishing. Choose a plan to keep using OneProfile.", SUBSCRIBE]);
   assert.equal(status({ trialSignupsLeft: null, trialSignups: null })?.title, "Free trial: 30 of 30 sign-ups left", "counts not given: the terms' 30");
   assert.equal(trialLeft(1, 1), "Free trial: 1 of 1 sign-up left");
+});
+
+test("profiles wait at the plan's people, the note in the captain's words: a tester's and Pro's 2, the trial's 1; Run and the owner's never", () => {
+  const tester = profileLimitOf(plan({ state: "TESTER", role: "tester", reason: "tester", maxProfiles: 2 }));
+  assert.deepEqual(tester, { max: 2, trial: false, run: false });
+  assert.equal(atProfileLimit(tester, 1), false, "below it");
+  assert.equal(atProfileLimit(tester, 2), true, "at it");
+  assert.equal(atProfileLimit(tester, 3), true, "past it, as one made before");
+  assert.equal(profileLimitNote(tester), "Your plan covers 2 people. Remove one, or switch to OneProfile Run for any number.");
+  const trial = profileLimitOf(plan({ maxProfiles: 1 }));
+  assert.equal(atProfileLimit(trial, 1), true);
+  assert.equal(profileLimitNote(trial), "The free trial covers 1 person.");
+  const run = profileLimitOf(plan({ state: "ACTIVE", plan: "run", reason: "subscription_active", maxProfiles: null }));
+  const owner = profileLimitOf(plan({ state: "OWNER", plan: null, role: "owner", reason: "owner", maxProfiles: null }));
+  for (const limit of [run, owner]) assert.equal(atProfileLimit(limit, 500), false, "no limit");
+  assert.equal(profileLimitNote({ max: 1, trial: false, run: false }), "Your plan covers 1 person. Remove one, or switch to OneProfile Run for any number.");
 });
 
 test("the countdown: days and hours, hours and minutes, minutes and seconds, then ending", () => {

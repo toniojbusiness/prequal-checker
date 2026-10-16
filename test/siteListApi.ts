@@ -34,7 +34,7 @@ const profile = {
   ssnLast4: "0000", hasAccountPassword: true, hasAccountPasswordNoSpecial: false, hasAccountPasswordLong: false, hasAccountPasswordLongSpecial: false, hasSecurityAnswer: false, hasDriversLicenseNumber: false,
 } as unknown as ProfileView;
 
-const profiles = { active: "a", profiles: [{ id: "a", name: "Sam Sample" }, { id: "b", name: "Sam Sample Jr" }] };
+const profiles = { active: "a", profiles: [{ id: "a", name: "Sam Sample" }, { id: "b", name: "Sam Sample Jr" }], saved: ["a", "b"] };
 const none = () => {};
 const noAccount: AuthView = { available: false, email: null, step: null, terms: null, lastEmail: null, notice: null };
 const noBackend = async (): Promise<AuthView> => {
@@ -47,6 +47,8 @@ const api: Api = {
   addProfile: async () => profiles,
   renameProfile: async () => profiles,
   deleteProfile: async () => profiles,
+  profileLimit: async () => ({ max: null, trial: false, run: false }),
+  onProfileLimit: on("profileLimit"),
   exportProfiles: async () => null,
   chooseMoveFile: async () => null,
   unlockMoveFile: async () => {
@@ -121,7 +123,7 @@ const api: Api = {
   downloadUpdate: () => updateActions.push("download"),
   // No backend, so no account: the Account card stays hidden.
   getAuth: async () => noAccount,
-  getPlan: async () => ({ state: "unknown", plan: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }),
+  getPlan: async () => ({ state: "unknown", plan: null, maxProfiles: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }),
   getUpgrade: async () => ({ open: true, message: null }),
   startUpgrade: async () => ({ open: true, message: null }),
   signUp: noBackend,

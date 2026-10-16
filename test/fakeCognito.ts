@@ -31,6 +31,8 @@ interface User {
   termsAccepted: string | null;
   /** GET /me's `account`, once the terms are accepted: a trial, unless a test says otherwise. */
   account?: Record<string, unknown>;
+  /** GET /me's `profiles.max`: 2, Pro's and a tester's, unless a test says otherwise (null: any number). */
+  maxProfiles?: number | null;
 }
 
 /** When the stand-in's trial started: a few minutes before it was made. */
@@ -46,6 +48,15 @@ export const TRIAL_ACCOUNT = {
   role: null,
   tester: null,
 };
+
+/** GET /me's `account` for a tester whose grant runs (Pro's limits, never billed). */
+export const TESTER_ACCOUNT = { ...TRIAL_ACCOUNT, state: "TESTER", access: { allowed: true, reason: "tester" }, trial: null, role: "tester", tester: { endsAt: null } };
+
+/** GET /me's `account` on OneProfile Run, paid for. */
+export const RUN_ACCOUNT = { ...TRIAL_ACCOUNT, state: "ACTIVE", plan: "run", access: { allowed: true, reason: "subscription_active" }, trial: null, subscription: { status: "active", plan: "run", currentPeriodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null } };
+
+/** GET /me's `account` for the owner's: unrestricted, never billed. */
+export const OWNER_ACCOUNT = { ...TRIAL_ACCOUNT, state: "OWNER", plan: null, access: { allowed: true, reason: "owner" }, trial: null, role: "owner" };
 
 /** A sign-in under way: the server's secret b, its B, and what it waits for next. */
 interface Pending {
@@ -161,7 +172,7 @@ export class FakeCognito {
     if (req.url === "/me") {
       const accepted = user.termsAccepted === TERMS_VERSION;
       const account = accepted ? (user.account ?? TRIAL_ACCOUNT) : { ...TRIAL_ACCOUNT, state: "TRIAL", access: { allowed: false, reason: "terms_required" }, trial: null };
-      return send(200, { userId: user.username, terms: { current: TERMS_VERSION, accepted: user.termsAccepted }, account, device: { status: "ACTIVE", swapsLeft: 2 }, profiles: { used: 0, max: 2, salt: "test-salt" } });
+      return send(200, { userId: user.username, terms: { current: TERMS_VERSION, accepted: user.termsAccepted }, account, device: { status: "ACTIVE", swapsLeft: 2 }, profiles: { used: 0, max: user.maxProfiles === undefined ? 2 : user.maxProfiles, salt: "test-salt" } });
     }
     const installationId = String(req.headers["x-installation-id"] ?? "");
     const device = { installationId, status: "ACTIVE", label: "Test Mac", platform: "darwin", current: true, lastSeenAt: "2026-10-14T01:30:00Z" };

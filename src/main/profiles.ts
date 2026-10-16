@@ -334,9 +334,16 @@ export function profileVault(): Vault {
   return theVault();
 }
 
-/** Every profile of the account by name, in the order they were made, and the one in use. */
+/** Every profile of the account by name, in the order they were made, the one in use, and those with details saved. */
 export function profilesView(): ProfilesView {
-  return { active: inUse().id, profiles: owned(readIndex()).map(({ id, name }) => ({ id, name })) };
+  const active = inUse().id;
+  const mine = owned(readIndex());
+  return { active, profiles: mine.map(({ id, name }) => ({ id, name })), saved: mine.filter((p) => hasDetails(p.id)).map((p) => p.id) };
+}
+
+/** Whether profile `id` has details saved, so it counts toward the plan's people. */
+function hasDetails(id: string): boolean {
+  return existsSync(path.join(dirOf(id), PROFILE_FILE));
 }
 
 /** Profile `id`, the account's: another account's is as good as not there. */
@@ -450,10 +457,10 @@ export function profilesContent(): ProfileContent[] {
   });
 }
 
-/** The account's profiles here, each with whether it is empty: never filled in, with no site outcomes, Gmail or YOLO history. */
-export function profilesHere(): Array<ProfileRef & { empty: boolean }> {
+/** The account's profiles here, each with whether it is empty (never filled in, with no site outcomes, Gmail or YOLO history) and whether it has details saved. */
+export function profilesHere(): Array<ProfileRef & { empty: boolean; saved: boolean }> {
   inUse();
-  return owned(readIndex()).map(({ id, name }) => ({ id, name, empty: ![PROFILE_FILE, LEDGER_FILE, PLAIN_LEDGER_FILE, ...OTHER_FILES].some((f) => existsSync(path.join(dirOf(id), f))) }));
+  return owned(readIndex()).map(({ id, name }) => ({ id, name, empty: ![PROFILE_FILE, LEDGER_FILE, PLAIN_LEDGER_FILE, ...OTHER_FILES].some((f) => existsSync(path.join(dirOf(id), f))), saved: hasDetails(id) }));
 }
 
 /**

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, GateView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileView, RunPaymentView, RunStatus, SessionView, SiteRecord, SitesView, TestersView, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, GateView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfileView, RunPaymentView, RunStatus, SessionView, SiteRecord, SitesView, TestersView, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -7,6 +7,10 @@ const api: Api = {
   addProfile: (name, copy) => ipcRenderer.invoke("profiles:add", name, copy),
   renameProfile: (id, name) => ipcRenderer.invoke("profiles:rename", id, name),
   deleteProfile: (id) => ipcRenderer.invoke("profiles:delete", id),
+  profileLimit: () => ipcRenderer.invoke("profiles:limit"),
+  onProfileLimit: (callback) => {
+    ipcRenderer.on("profiles:limit", (_event, limit: ProfileLimit) => callback(limit));
+  },
   exportProfiles: (passphrase, again) => ipcRenderer.invoke("move:export", passphrase, again),
   chooseMoveFile: () => ipcRenderer.invoke("move:choose"),
   unlockMoveFile: (passphrase) => ipcRenderer.invoke("move:unlock", passphrase),
