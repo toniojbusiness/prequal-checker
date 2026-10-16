@@ -1,0 +1,49 @@
+# Publishes one environment's site catalog (docs/deployment.md, section 16), called by catalog.yml
+# on each push to master that changes a site: deploy.yml's last step, without the deploy.
+name: Publish one catalog
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: dev, staging or prod
+        type: string
+        required: true
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 20
+    concurrency:
+      group: catalog-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      PQ_ENV: ${{ inputs.environment }}
+    steps:
+      - name: Check what is published, and from where
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          case "$PQ_ENV" in dev|staging|prod) ;; *) echo "::error::No environment \"$PQ_ENV\""; exit 1 ;; esac
+          if [ "$REF" != "refs/heads/master" ]; then echo "::error::Catalogs come from master, not $REF"; exit 1; fi
+      # Each action at a commit, as in deploy.yml: a tag can be moved to other code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      # The catalog needs esbuild and the site files: not Electron's binary.
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/prequal-checker-${{ inputs.environment }}-catalog-publisher
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Publish the site catalog
+        run: npm run catalog

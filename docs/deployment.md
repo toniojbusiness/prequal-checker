@@ -639,6 +639,7 @@ to AWS, which hands it credentials for an hour. No AWS key is stored in GitHub.
 | **Deploy dev** (`.github/workflows/deploy-dev.yml`) | On each push to master, and by hand | dev |
 | **Deploy staging** (`deploy-staging.yml`) | Only by hand, from master, with `staging` typed to confirm | staging |
 | **Deploy prod** (`deploy-prod.yml`) | Only by hand, from master, with `prod` typed to confirm | prod |
+| **Publish the site catalog** (`catalog.yml`, calling `publish-catalog.yml`) | On each push to master that changes `src/main/sites/` | The site catalog alone (section 16), to dev, then staging, then prod, each with its catalog publisher role |
 | **Release the app** (`release.yml`) | Only by hand, from master, with the environment's name typed to confirm | The app's installers and update feeds, to that environment's downloads (section 12), with the environment's releaser role, `prequal-checker-<env>-releaser` (`ReleaserRoleArn`) |
 
 Each deploy workflow calls `deploy.yml`, which, in the GitHub environment of the same name:
@@ -742,8 +743,11 @@ Only the deployer (IAM Identity Center's AdministratorAccess roles, `catalog.sig
 them, and no function may use the key. Signed-in apps take a new catalog at their next check: at
 the start, at a sign-in, and every 30 minutes.
 
-**From GitHub Actions**, as each deploy's last step (section 15): dev's on every push to master,
-staging's and prod's when their workflow is run. GitHub's OpenID Connect token is traded for the
+**From GitHub Actions** (section 15): as each deploy's last step, dev's on every push to master,
+staging's and prod's when their workflow is run; and, without a deploy, all three on each push to
+master that changes `src/main/sites/` (`.github/workflows/catalog.yml`), dev's first, then
+staging's, then prod's, each only once the one before it is published and read back. So a merged
+site reaches every environment's apps within the 30 minutes, prod's included. GitHub's OpenID Connect token is traded for the
 environment's publisher role `prequal-checker-<env>-catalog-publisher` (`CatalogPublisherRoleArn`),
 made by the stack and trusted only for this repository's jobs in the GitHub environment of the
 same name, which may upload a catalog, sign one and read its stack's outputs. No AWS key is stored

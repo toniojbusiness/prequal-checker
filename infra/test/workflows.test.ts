@@ -33,6 +33,25 @@ test("a deploy or a release runs from master alone, in the GitHub environment it
   for (const env of ["staging", "prod"]) assert.match(workflow(`deploy-${env}.yml`), new RegExp(`environment: ${env}\\n {6}confirm: \\$\\{\\{ inputs\\.confirm \\}\\}\\n`), env);
 });
 
+test("a pushed site publishes the catalog alone, from master, to dev, then staging, then prod, with each one's publisher role", () => {
+  const text = workflow("catalog.yml");
+  assert.deepEqual(triggers(text), ["push"]);
+  assert.match(text, /push:\n {4}branches: \[master\]\n {4}paths: \["src\/main\/sites\/\*\*"\]\n/);
+  assert.match(text, /\n {2}dev:\n {4}uses: \.\/\.github\/workflows\/publish-catalog\.yml\n {4}with:\n {6}environment: dev\n/);
+  assert.match(text, /\n {2}staging:\n {4}needs: dev\n {4}uses: \.\/\.github\/workflows\/publish-catalog\.yml\n {4}with:\n {6}environment: staging\n/);
+  assert.match(text, /\n {2}prod:\n {4}needs: staging\n {4}uses: \.\/\.github\/workflows\/publish-catalog\.yml\n {4}with:\n {6}environment: prod\n/);
+
+  const publish = workflow("publish-catalog.yml");
+  assert.deepEqual(triggers(publish), ["workflow_call"]);
+  assert.match(publish, /if \[ "\$REF" != "refs\/heads\/master" \]; then echo "::error::\w+ come from master/);
+  assert.match(publish, /environment: \$\{\{ inputs\.environment \}\}\n/);
+  assert.match(publish, /PQ_ENV: \$\{\{ inputs\.environment \}\}\n/);
+  // The publisher alone, which may upload a catalog and sign one: never the deployer, and no AWS key.
+  assert.deepEqual([...publish.matchAll(/role-to-assume: (.*)\n/g)].map((role) => role[1]), ["arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/prequal-checker-${{ inputs.environment }}-catalog-publisher"]);
+  assert.doesNotMatch(publish, /secrets\.|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY/);
+  assert.ok(publish.indexOf("Catalogs come from master") < publish.indexOf("role-to-assume") && publish.indexOf("role-to-assume") < publish.indexOf("npm run catalog"), "the master check, then the role, then the catalog");
+});
+
 test("a deploy reads its change set, refusing one that replaces the environment's data, before it runs it", () => {
   const steps = workflow("deploy.yml");
   const order = ["--no-execute --change-set-name", "changeSet.ts check", "changeSet.ts execute", "appConfig.ts", "npm run legal", "npm run billing-pages", "npm run catalog"].map((step) => steps.indexOf(step));
