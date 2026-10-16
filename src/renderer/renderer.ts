@@ -7,6 +7,7 @@ import { initGate } from "./gate";
 import { initGmail } from "./gmail";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
+import { initSchedule } from "./schedule";
 import { initTesters } from "./testers";
 import { initBusiness } from "./business";
 import { initOverview } from "./adminOverview";
@@ -14,6 +15,7 @@ import { initRuns } from "./adminRuns";
 import { initCustomers } from "./customers";
 import { initSiteRequests } from "./siteRequests";
 import { initSuggestSite } from "./suggestSite";
+import { initPromotions } from "./promotions";
 import { initSession } from "./session";
 import { initUpdateRequired } from "./updateRequired";
 import { initUpdates } from "./updates";
@@ -555,6 +557,7 @@ function openForm(scrollTo?: "site-questions"): void {
   const title = existing ? "Edit profile" : "Add profile";
   $("profile-title").textContent = profileList.profiles.length > 1 && editing ? `${title} · ${editing.name}` : title;
   switcher?.setEditing(true);
+  api.setEditing(true);
   $("profile-summary").hidden = true;
   $("profile-edit").hidden = true;
   $("profile-questions").hidden = true;
@@ -639,6 +642,7 @@ function closeForm(): void {
   ($("profile-form") as HTMLFormElement).hidden = true;
   $("profile-title").textContent = "Profile";
   switcher?.setEditing(false);
+  api.setEditing(false);
   $("profile-summary").hidden = false;
   $("profile-edit").hidden = false;
   renderSummary();
@@ -1773,7 +1777,7 @@ function renderYolo(): void {
   resume.disabled = !!why;
   resume.title = why || `Runs the ${left} sites this YOLO run didn't get to`;
   resume.textContent = `Continue the ${left} left`;
-  const began = run.resumedAt ? `Continued ${timeOf(run.resumedAt)}` : `Started ${timeOf(run.startedAt)}`;
+  const began = run.retriedAt ? `Failed sites retried ${timeOf(run.retriedAt)}` : run.resumedAt ? `Continued ${timeOf(run.resumedAt)}` : `Started ${timeOf(run.startedAt)}`;
   const ended = going ? began
     : run.interrupted ? `${began}; the app closed before it ended`
     : `${count("queued") ? "Stopped" : "Finished"} ${timeOf(run.endedAt!)}`;
@@ -1793,7 +1797,7 @@ function renderYolo(): void {
   $("yolo-summary").textContent = !going && run.stoppedFor ? `${summary}. ${run.stoppedFor}` : summary;
 
   const row = (entry: YoloSite) => {
-    const time = [entry.startedAt && timeOf(entry.startedAt), durationOf(entry)].filter(Boolean).join(" · ");
+    const time = [entry.startedAt && timeOf(entry.startedAt), durationOf(entry), entry.retried && "retried"].filter(Boolean).join(" · ");
     // A pass's site waiting on the user right now.
     const waiting = entry.state === "running" && states.get(entry.id) === "needs-user";
     const deferred = deferredOf(entry);
@@ -2540,9 +2544,10 @@ async function openApp(): Promise<void> {
   const customers = initCustomers(api, h, $("customers-card"), (to, email) => adminView?.go(to, email));
   const testers = initTesters(api, h, $("testers-card"), cleanIpcError, () => adminView?.render());
   const business = initBusiness(api, h, $("business-card"), cleanIpcError, () => adminView?.render());
+  const promotions = initPromotions(api, h, $("promotions-card"), cleanIpcError, () => adminView?.render());
   const requests = initSiteRequests(api, h, $("requests-card"), cleanIpcError, () => adminView?.render());
   suggest = initSuggestSite(api, h, $("suggest-site"), $("suggest-open") as HTMLButtonElement, cleanIpcError, () => renderSites());
-  adminView = initAdmin(h, $("admin"), $("admin-open") as HTMLButtonElement, [overview.panel, runsPanel.panel, customers.panel, testers.panel, business.panel, requests.panel], {
+  adminView = initAdmin(h, $("admin"), $("admin-open") as HTMLButtonElement, [overview.panel, runsPanel.panel, customers.panel, testers.panel, business.panel, promotions.panel, requests.panel], {
     // A run's page holds the panel until the run ends; any other the panel hides, as Close does.
     why: () => {
       const live = panel.siteId ? states.get(panel.siteId) : undefined;
@@ -2559,6 +2564,7 @@ async function openApp(): Promise<void> {
     customers.show(plan);
     testers.show(plan);
     business.show(plan);
+    promotions.show(plan);
     requests.show(plan);
     suggest?.show(plan);
     adminView?.show(plan);
@@ -2621,30 +2627,51 @@ async function openApp(): Promise<void> {
     switcher?.render();
     renderFormLimit?.();
   });
+  const changed = async (view: ProfilesView) => {
+    profileList = view;
+    await loadProgress();
+    renderSites();
+  };
+  const switched = async () => {
+    // Nothing of the last profile stays: its runs' states and lines, its outcomes, YOLO runs and Gmail.
+    closeConfirm();
+    closePass();
+    states.clear();
+    messages.clear();
+    clearLog();
+    let ledger: Record<string, SiteRecord>;
+    let runs: YoloRun[];
+    [, ledger, runs, panel] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, "The sites' outcomes"), orElse(api.lastYoloRuns(), [], "The last YOLO runs"), api.panel(), gmail.refresh()]);
+    records = new Map(Object.entries(ledger));
+    showRuns(runs);
+    renderSummary();
+    renderSites();
+  };
   switcher = initProfiles(api, h, $("profile-card"), profiles, {
     cleanError: cleanIpcError,
     limit: () => profileLimit,
-    changed: async (view) => {
-      profileList = view;
-      await loadProgress();
-      renderSites();
-    },
+    changed,
     why: () => (isBusy() ? "A site is running. Wait for it to end, or stop it, to change profiles." : ""),
-    switched: async () => {
-      // Nothing of the last profile stays: its runs' states and lines, its outcomes, YOLO runs and Gmail.
-      closeConfirm();
-      closePass();
-      states.clear();
-      messages.clear();
-      clearLog();
-      let ledger: Record<string, SiteRecord>;
-      let runs: YoloRun[];
-      [, ledger, runs, panel] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, "The sites' outcomes"), orElse(api.lastYoloRuns(), [], "The last YOLO runs"), api.panel(), gmail.refresh()]);
-      records = new Map(Object.entries(ledger));
-      showRuns(runs);
-      renderSummary();
-      renderSites();
-    },
+    switched,
+    log: addLog,
+  });
+  // A scheduled run changed the profile in use, between its YOLO runs, the editor closed.
+  api.onProfilesSwitched((view) => {
+    switcher?.update(view);
+    void (async () => {
+      await switched();
+      await changed(view);
+      const name = view.profiles.find((p) => p.id === view.active)?.name;
+      if (name) addLog(`The scheduled run switched to the profile ${name}.`);
+    })();
+  });
+  initSchedule(api, h, $("schedule-card"), {
+    cleanError: cleanIpcError,
+    profiles: () => profileList,
+    sections: () => SITE_SECTIONS.filter((s) => !$(`tab-${s}`).hidden),
+    section: () => section,
+    title: (s) => KIND_TITLES[s],
+    timeOf,
     log: addLog,
   });
   renderSummary();

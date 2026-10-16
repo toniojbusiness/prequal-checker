@@ -8,8 +8,9 @@
   </head>
   <body>
     <!--
-      The sidebar, in the order it is used: the account and the profile, then the sites to run and
-      what their runs need, then setting up Gmail and the weekly health check, then Activity.
+      The sidebar, in the order it is used: the account and the profile, then the sites to run,
+      what their runs need and the scheduled run, then setting up Gmail and the weekly health
+      check, then Activity.
     -->
     <aside class="sidebar" hidden>
       <header class="brand">
@@ -168,6 +169,19 @@
         </details>
       </section>
 
+      <!-- A YOLO run at a time of day while the app is open: its next start, its last result, and its form (schedule.ts). -->
+      <section class="card" id="schedule-card">
+        <div class="card-head">
+          <h2>Scheduled</h2>
+          <span class="pill schedule-state" id="schedule-state" hidden></span>
+          <button class="link danger" id="schedule-stop" type="button" hidden>Stop</button>
+          <button class="link" id="schedule-edit" type="button">Schedule</button>
+        </div>
+        <p class="schedule-next" id="schedule-next"></p>
+        <div class="schedule-last" id="schedule-last" hidden></div>
+        <form class="schedule-form" id="schedule-form" hidden novalidate></form>
+      </section>
+
       <section class="card" id="gmail-card">
         <div class="card-head">
           <h2>Gmail codes</h2>
@@ -289,6 +303,15 @@
               </header>
               <p class="admin-panel-intro">The sites customers suggested from the app, those most asked for first. Mark each planned, added or declined as you decide.</p>
               <div id="requests-body" class="testers-body"></div>
+            </section>
+            <!-- The owner's promo codes: make one in Stripe, list them, end one (promotions.ts). -->
+            <section class="admin-panel" id="promotions-card" aria-labelledby="promotions-title" hidden>
+              <header class="admin-panel-head">
+                <h2 id="promotions-title">Promotions</h2>
+                <p class="testers-summary" id="promotions-summary" role="status"></p>
+              </header>
+              <p class="admin-panel-intro">Make promo codes for a percent or an amount off, once or for several months. Customers enter them at Pro's and Business's checkout, or for OneProfile Run on their Account card.</p>
+              <div id="promotions-body" class="testers-body"></div>
             </section>
           </div>
         </div>

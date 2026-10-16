@@ -10,7 +10,9 @@ import { log as defaultLog, type Log } from "../lib/log.ts";
 import { PLAN_PRICES_CENTS } from "../lib/payments.ts";
 import { type Limits, type PlanId, RUN_PLAN, TRIAL_PLAN, TRIAL_SIGNUPS } from "../lib/plans.ts";
 import { newProfileSalt, personSwapsLeft } from "../lib/profiles.ts";
-import { monthEnd, runCustomer, runsIn } from "../lib/runs.ts";
+import { accountPromotionView, activePromotion } from "../lib/promotions.ts";
+import { computersOf, newReferralCode, referralView } from "../lib/referrals.ts";
+import { chargedIn, monthEnd, runCustomer, runsIn } from "../lib/runs.ts";
 import { severalSessions, sessionView } from "../lib/session.ts";
 import { CURRENT_TERMS, termsOf } from "../lib/terms.ts";
 
@@ -19,6 +21,8 @@ export interface MeOptions {
   now?: () => Date;
   /** The TRIALCOMPUTER# key of an app's machine key: the backend's HMAC of it, with its secret (computers.ts). */
   computerKey?: (machineKey: string) => Promise<string>;
+  /** Makes a new referral code: newReferralCode's, or a test's. */
+  newCode?: () => string;
   log?: Log;
 }
 
@@ -43,10 +47,17 @@ export interface MeOptions {
  * a trial, and the owner's has no limits (null). And the owner's invitation to OneProfile Business
  * (`account.business`, business.ts), which starts no trial either: its price, and how it stands. A
  * Business account's computers each hold a session of their own (`session` HELD on any active one).
+ *
+ * With the terms accepted, it says the account's referral code (made the first time) and link,
+ * the credits its referrals earned and what is left of them, and the friend's code it entered
+ * (`account.referral`, referrals.ts; null for the owner's); and the promo code its OneProfile Run
+ * runs are charged with (`account.promotion`, promotions.ts). It records the computer the app
+ * asks from (its machine key, keyed as a trial's is), which a referral between two accounts on it
+ * is refused for.
  */
 export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
   const now = options.now ?? (() => new Date());
-  const computerKey = options.computerKey ?? computerKeyFromEnvironment;
+  const keyOf = options.computerKey ?? computerKeyFromEnvironment;
   const log = options.log ?? defaultLog;
   return route<APIGatewayProxyEventV2WithJWTAuthorizer>(
     signedIn(async ({ caller }) => {
@@ -59,6 +70,9 @@ export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
       let record = await table.record(caller.userId);
       const signedOut = signedOutRefusal(record.account, caller);
       if (signedOut) return signedOut;
+      // The computer's key, made once a request: for the trial, and the referrals' check.
+      let computer: Promise<string> | undefined;
+      const computerKey = (machineKey: string) => (computer ??= keyOf(machineKey));
       let trialRefused: TrialRefused | undefined;
       if (trialDue(record, caller)) ({ record, trialRefused } = await startTrial(table, caller, record, at, computerKey, log));
 
@@ -68,11 +82,28 @@ export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
       const accepted = record.account?.termsVersion === CURRENT_TERMS;
       const salt = accepted ? (record.account?.profileSalt ?? (await table.profileSalt(caller.userId, newProfileSalt()))) : null;
       const session = sessionView(record, caller, at, severalSessions(status) && standing === "ACTIVE");
-      const usage = runCustomer(record, status) ? { runs: runsIn(record.usage, monthEnd(at)), centsPerRun: PLAN_PRICES_CENTS[RUN_PLAN] } : null;
+      const usage = runCustomer(record, status) ? { runs: runsIn(record.usage, monthEnd(at)), centsPerRun: PLAN_PRICES_CENTS[RUN_PLAN], chargedCents: chargedIn(record.usage, monthEnd(at)) } : null;
+      if (accepted && caller.machineKey) {
+        const key = await computerKey(caller.machineKey);
+        if (!computersOf({ account: record.account, trial: null }).has(key)) await table.recordComputer(caller.userId, key);
+      }
+      const referral = accepted && status.role !== "owner" ? referralView(record, record.account?.referralCode ?? (await referralCode(table, caller.userId, options.newCode ?? newReferralCode, at, log))) : null;
       return json(200, {
         userId: caller.userId,
         terms: termsOf(record.account?.termsVersion),
-        account: { state: status.state, plan: status.plan, access: accessOf(record, status), trial: status.trial, subscription: status.subscription, usage, role: status.role, tester: status.tester, business: status.business },
+        account: {
+          state: status.state,
+          plan: status.plan,
+          access: accessOf(record, status),
+          trial: status.trial,
+          subscription: status.subscription,
+          usage,
+          role: status.role,
+          tester: status.tester,
+          business: status.business,
+          referral,
+          promotion: accepted ? accountPromotionView(activePromotion(record.promotions, at)) : null,
+        },
         entitlements,
         ...(standing ? { device: { status: standing, swapsLeft: swapsLeft(record.account, entitlements ? entitlements.swapsPer30Days : 0, at).left } } : {}),
         ...(session ? { session } : {}),
@@ -81,6 +112,19 @@ export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
     }),
     log,
   );
+}
+
+/** The account's referral code, made now (`newCode`), another where one made is another account's: null where none could be. */
+async function referralCode(table: Accounts, userId: string, newCode: () => string, at: Date, log: Log): Promise<string | null> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const made = newCode();
+    const code = await table.assignReferralCode(userId, made, timestamp(at));
+    if (code !== "taken") {
+      if (code === made) log.info("referral code made");
+      return code;
+    }
+  }
+  return null;
 }
 
 /** The person swaps (POST /profiles/claim `swap`) the account has left in 30 days, of how many, and when the next frees up with none left: null with no limit (the owner's). */

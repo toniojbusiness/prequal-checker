@@ -6,8 +6,10 @@ import { json, jsonBody, type Response, route } from "../lib/http.ts";
 import { log as defaultLog, type Log } from "../lib/log.ts";
 import { type PaymentProvider, PLAN_PRICES_CENTS } from "../lib/payments.ts";
 import { RUN_PLAN } from "../lib/plans.ts";
+import { runPrice } from "../lib/promotions.ts";
+import { type Rewards, rewardsFromEnvironment } from "../lib/rewards.ts";
 import { startRun } from "../lib/runPayments.ts";
-import { CODE, monthEnd, RUN_ID, RUN_KINDS, type RunAsked, runCustomer, type RunKind, type Runs, runsFromEnvironment, runsIn } from "../lib/runs.ts";
+import { CODE, monthEnd, RUN_ID, RUN_KINDS, type RunAsked, runCustomer, type RunItem, type RunKind, type Runs, runsFromEnvironment, runsIn } from "../lib/runs.ts";
 import { fingerprintSecret } from "../lib/computers.ts";
 import { claimOf, FINGERPRINT, notClaimed, personOf, profileKeyOf } from "../lib/profiles.ts";
 import { stripeFromEnvironment } from "../lib/stripe.ts";
@@ -19,6 +21,8 @@ export interface RunsOptions {
   secret?: () => Promise<string>;
   provider?: PaymentProvider;
   runs?: Runs;
+  /** The table's promo codes and credits, which a charge takes off. */
+  rewards?: Rewards;
   pages?: { success: string; cancel: string };
   log?: Log;
 }
@@ -28,15 +32,18 @@ export interface RunsOptions {
  * checks, from the device that holds the session: the app says a run is starting (runs.ts), for
  * the person whose fingerprint it sends, which must be one of the account's claimed people (409
  * profile_not_claimed otherwise, on any plan: a profile edited into a person past the plan's can't
- * run). On a OneProfile Run account the backend charges it before the app may start it: $19.95 for
- * the run's one profile, on the account's saved card, off-session (runPayments.ts, startRun). A run
+ * run). On a OneProfile Run account the backend charges it before the app may start it: $50 for
+ * the run's one profile, less what the account's promo code and referral credits take off, never
+ * less than $0.50 (promotions.ts, runPrice), on the account's saved card, off-session
+ * (runPayments.ts, startRun). A run
  * that a charged run of the last RETRY_HOURS covers (a pass of the same profile as the same person,
  * as the app's codes and the person's claim say; or for a site run alone, that site's own) is a
  * retry, and charged nothing. The same run id said again (the app
  * trying again after a timeout, or after its bank's confirmation) is the same run, charged once.
  *
- * 200 says the run may start (`charged`, or a `retry`; `not_charged` for any other account, whose
- * run writes nothing: Pro, a trial, a tester's or the owner's). A run that may not start is 402:
+ * 200 says the run may start (`charged`, with what was charged and what came off it, or a `retry`;
+ * `not_charged` for any other account, whose run writes nothing: Pro, a trial, a tester's or the
+ * owner's). A run that may not start is 402:
  * its card refused (`payment_declined`, with why in words), no card saved
  * (`payment_method_missing`), or its bank asking the customer to confirm the payment
  * (`payment_needs_authentication`, with Stripe's page for it, after which the same run id starts
@@ -68,15 +75,17 @@ export function runsHandler(accounts: () => Accounts, options: RunsOptions = {})
         const customerId = runCustomer(record, status);
         if (!customerId) return answer(runId, false, "not_charged", null);
         const runs = options.runs ?? runsFromEnvironment();
+        const rewards = options.rewards ?? rewardsFromEnvironment();
         const pages = options.pages ?? billingPages();
+        const listCents = PLAN_PRICES_CENTS[RUN_PLAN];
         const started = await startRun(
           { runs, provider: options.provider ?? stripeFromEnvironment(), now, log },
-          { userId: caller.userId, customerId, runId, asked, amountCents: PLAN_PRICES_CENTS[RUN_PLAN], pages: { success: pages.success, cancel: pages.cancel } },
+          { userId: caller.userId, customerId, runId, asked, listCents, price: async () => runPrice(listCents, await rewards.wallet(caller.userId), now()), pages: { success: pages.success, cancel: pages.cancel } },
         );
         const month = async () => runsIn(await runs.usage(caller.userId), monthEnd(now()));
         switch (started.outcome) {
           case "charged":
-            return answer(runId, true, "new_run", await month(), started.run.amountCents ?? PLAN_PRICES_CENTS[RUN_PLAN]);
+            return answer(runId, true, "new_run", await month(), started.run);
           case "retry":
             return answer(runId, false, "retry", await month());
           case "declined":
@@ -97,9 +106,15 @@ export function runsHandler(accounts: () => Accounts, options: RunsOptions = {})
   );
 }
 
-/** The answer: the run, whether it was charged and why, and on a Run account, the month's runs and what each costs. */
-function answer(id: string, charged: boolean, reason: "new_run" | "retry" | "not_charged", runs: number | null, amountCents?: number): Response {
-  return json(200, { run: { id, charged, reason, ...(charged ? { amountCents } : {}) }, usage: runs === null ? null : { runs, centsPerRun: PLAN_PRICES_CENTS[RUN_PLAN] } });
+/**
+ * The answer: the run, whether it was charged and why (charged, what: Run's price, what its promo
+ * code and credits took off, and what was charged), and on a Run account, the month's runs and
+ * what each costs.
+ */
+function answer(id: string, charged: boolean, reason: "new_run" | "retry" | "not_charged", runs: number | null, run?: RunItem): Response {
+  const amountCents = run?.amountCents ?? PLAN_PRICES_CENTS[RUN_PLAN];
+  const paid = charged ? { amountCents, listCents: run?.listCents ?? amountCents, promotion: run?.promotion ? { code: run.promotion.code, offCents: run.promotion.offCents } : null, creditCents: run?.creditCents ?? 0 } : {};
+  return json(200, { run: { id, charged, reason, ...paid }, usage: runs === null ? null : { runs, centsPerRun: PLAN_PRICES_CENTS[RUN_PLAN] } });
 }
 
 export const handler = runsHandler(accountsFromEnvironment);

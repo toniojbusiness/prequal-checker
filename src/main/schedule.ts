@@ -1,0 +1,276 @@
+import { renameSync } from "node:fs";
+import path from "node:path";
+import { SITE_SECTIONS, type ProfileRef, type Schedule, type ScheduledPass, type ScheduledRun, type SiteSection, type YoloRun, type YoloSite } from "../shared/types";
+import { whyNotSaved } from "./files";
+import type { Vault } from "./profiles";
+import { type Kind, readResult, vaultUnavailable, writeSealed } from "./sealed";
+import { PACE } from "./spool";
+import { MAX_PARALLEL } from "./yoloQueue";
+
+/**
+ * A scheduled YOLO run: at a time of day, once or every day, while the app is open (it can open
+ * itself at login, see main.ts), a YOLO run of each of its sections for each of its profiles, one
+ * after another, each as one the user starts: the plan's rules apply, a Run account's charged as
+ * it starts. There is no service beside the app: closed, or the computer asleep, at its time, it
+ * is missed, and the card says so.
+ *
+ * Its sites that failed (a page that didn't load, a timeout) are run once more, in the same
+ * scheduled run, once RETRY_AFTER_MS has passed since the last of them failed: no site is loaded
+ * more often than the spool runner's pace allows (PACE, 3 runs of a site in 15 minutes). A site
+ * skipped for a bot check, and one set aside under Needs you, stay as they are: running them
+ * again would meet the same wall, or wait for the same answer.
+ */
+
+/** How late a scheduled run may start: a run due while a site ran, or the computer slept a minute past it. */
+export const GRACE_MS = 30 * 60_000;
+
+/** How long after a site failed its scheduled run runs it again: PACE's window, so the retry never makes a burst. */
+export const RETRY_AFTER_MS = PACE.siteWindowMs;
+
+/** The saved scheduled run of one account: what to run, the last time it was due that was dealt with, and the last run. */
+export interface ScheduleRecord {
+  schedule: Schedule | null;
+  /** The last time it was due that started, was missed or didn't start, ISO: it isn't due again before its next time. */
+  handled?: string;
+  last?: ScheduledRun;
+}
+
+/** Hours 0 to 23 and minutes, "HH:MM". */
+const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+/** The schedule asked for, checked (an IPC request's), or why not. */
+export function checkSchedule(input: unknown, profiles: readonly ProfileRef[]): Omit<Schedule, "savedAt"> {
+  const s = input as Partial<Schedule> | null;
+  if (!s || typeof s !== "object") throw new Error("Bad schedule request");
+  if (typeof s.time !== "string" || !TIME.test(s.time)) throw new Error("Pick a time for the scheduled run");
+  if (s.repeat !== "once" && s.repeat !== "daily") throw new Error("Bad schedule request");
+  if (!Number.isInteger(s.parallel) || s.parallel! < 1 || s.parallel! > MAX_PARALLEL) throw new Error("Bad schedule request");
+  if (!Array.isArray(s.sections) || !s.sections.every((x) => SITE_SECTIONS.includes(x))) throw new Error("Bad schedule request");
+  if (!Array.isArray(s.profiles) || !s.profiles.every((x) => typeof x === "string")) throw new Error("Bad schedule request");
+  const sections = SITE_SECTIONS.filter((x) => s.sections!.includes(x));
+  const chosen = profiles.filter((p) => s.profiles!.includes(p.id)).map((p) => p.id);
+  if (!sections.length) throw new Error("Pick at least one section of sites to run");
+  if (!chosen.length) throw new Error("Pick at least one profile to run");
+  return { sections, profiles: chosen, time: s.time, repeat: s.repeat, parallel: s.parallel! };
+}
+
+/** The first time after `after` (ms) that the clock reads `time` ("HH:MM"), in the computer's time zone. */
+export function timeAfter(time: string, after: number): number {
+  const [, hours, minutes] = TIME.exec(time) ?? [];
+  const at = new Date(after);
+  at.setHours(Number(hours), Number(minutes), 0, 0);
+  // A day on by the calendar, not 24 hours, so a change to or from summer time keeps the time of day.
+  while (at.getTime() <= after) at.setDate(at.getDate() + 1);
+  return at.getTime();
+}
+
+/** When the schedule is next due, after the last time `handled` (ms, or null for none): null once a once run's time has been. */
+export function nextDue(schedule: Schedule, handled: number | null): number | null {
+  const saved = Date.parse(schedule.savedAt);
+  const first = timeAfter(schedule.time, saved);
+  if (schedule.repeat === "once") return handled !== null && handled >= first ? null : first;
+  return timeAfter(schedule.time, Math.max(saved, handled ?? -Infinity));
+}
+
+/**
+ * The time the schedule is due at, if it is by `now`: its latest time not after `now` (a daily one
+ * the app was closed for days past is due once, at its last), and whether it was `missed`, too
+ * long ago (GRACE_MS) to start now.
+ */
+export function dueAt(schedule: Schedule, handled: number | null, now: number): { at: number; missed: boolean } | null {
+  let at = nextDue(schedule, handled);
+  if (at === null || at > now) return null;
+  if (schedule.repeat === "daily") for (let later = timeAfter(schedule.time, at); later <= now; later = timeAfter(schedule.time, at)) at = later;
+  return { at, missed: now - at > GRACE_MS };
+}
+
+/** How a YOLO run left its sites, for a pass's tally. */
+export function tallyOf(run: YoloRun): Required<Pick<ScheduledPass, "done" | "needsYou" | "failed" | "skipped">> {
+  const count = (state: YoloSite["state"]) => run.sites.filter((s) => s.state === state).length;
+  return { done: count("done"), needsYou: count("needs-user"), failed: count("failed"), skipped: count("skipped") };
+}
+
+/** The sites of a run its scheduled run runs again: those that failed, once. */
+export function toRetry(run: YoloRun): YoloSite[] {
+  return run.sites.filter((s) => s.state === "failed" && !s.retried);
+}
+
+/** When the scheduled run may run these runs' failed sites again: RETRY_AFTER_MS after the last of them failed. */
+export function retryTime(runs: readonly YoloRun[], now: number): number {
+  const ends = runs.flatMap((run) => toRetry(run).map((s) => (s.endedAt ? Date.parse(s.endedAt) : now)));
+  return Math.max(now, ...ends) + RETRY_AFTER_MS;
+}
+
+/** What a scheduled run runs with, so a test can stand in for the app's profiles and YOLO runs. */
+export interface ScheduledDeps {
+  /** The account's profiles now, in the menu's order. */
+  profiles(): ProfileRef[];
+  /** The profile in use. */
+  inUse(): string;
+  /** Makes profile `id` the one in use, once nothing runs (with `wait`, waiting for that; without, only if nothing does). Throws why it couldn't. */
+  use(id: string, wait: boolean): Promise<void>;
+  /** Starts a YOLO run of `section`'s sites not done for the profile in use, and resolves once it ends: null where there was none to run. Throws why it couldn't start. */
+  yolo(section: SiteSection, parallel: number): Promise<YoloRun | null>;
+  /** Runs the sites `ids` of `section`'s last YOLO run (the one started at `startedAt`) again, and resolves once it ends: null where none of them is still failed. */
+  retry(section: SiteSection, startedAt: string, ids: string[], parallel: number): Promise<YoloRun | null>;
+  /** Why the YOLO run that just ended stopped before its last site, as it was stopped (Stop, the session going to another computer). */
+  stopped(): string;
+  /** Waits until `until` (ms), or `signal` aborts. */
+  sleep(until: number, signal: AbortSignal): Promise<void>;
+  /** Saves and shows the run, after every change. */
+  publish(run: ScheduledRun): void;
+  now(): number;
+}
+
+/** Why a pass didn't run, from what its start threw. */
+function noteOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Runs a scheduled run: a YOLO run of each section for each profile, one after another, the
+ * profile in use changed between them as needed; then, once RETRY_AFTER_MS has passed, their
+ * failed sites again, once. A pass that can't start says why, and the next goes on. A YOLO run
+ * stopped part way (Stop, the session going to another computer), or `signal` (the card's Stop),
+ * ends it there. The profile in use at its start is in use again at its end, where nothing runs.
+ */
+export async function runScheduled(run: ScheduledRun, schedule: Schedule, deps: ScheduledDeps, signal: AbortSignal): Promise<void> {
+  const before = deps.inUse();
+  const profiles = deps.profiles().filter((p) => schedule.profiles.includes(p.id));
+  run.passes = profiles.flatMap((p) => schedule.sections.map((section): ScheduledPass => ({ profile: p.id, name: p.name, section, state: "queued" })));
+  if (!run.passes.length) run.note = "None of its profiles is saved any more.";
+  deps.publish(run);
+  /** The passes whose run ended, with it. */
+  const ran: Array<{ pass: ScheduledPass; yolo: YoloRun }> = [];
+  /** Ends a pass, saying why where it ran no site. */
+  const end = (pass: ScheduledPass, note?: string) => {
+    pass.state = "ended";
+    if (note) pass.note = note;
+    deps.publish(run);
+  };
+  try {
+    for (const pass of run.passes) {
+      if (signal.aborted) break;
+      pass.state = "running";
+      deps.publish(run);
+      let yolo: YoloRun | null;
+      try {
+        await deps.use(pass.profile, true);
+        yolo = await deps.yolo(pass.section, schedule.parallel);
+      } catch (err) {
+        end(pass, noteOf(err));
+        continue;
+      }
+      if (!yolo) {
+        end(pass, "Every site is done.");
+        continue;
+      }
+      Object.assign(pass, tallyOf(yolo));
+      ran.push({ pass, yolo });
+      // Stopped by itself (the free trial's sign-ups used): the next pass may still run.
+      if (yolo.stoppedFor) {
+        end(pass, yolo.stoppedFor);
+        continue;
+      }
+      end(pass);
+      if (yolo.stopping) {
+        run.note = deps.stopped();
+        break;
+      }
+    }
+    for (const pass of run.passes) if (pass.state === "queued") end(pass, "Not run: the scheduled run was stopped.");
+    const failed = ran.filter(({ yolo }) => toRetry(yolo).length);
+    if (run.note || signal.aborted || !failed.length) return;
+    run.retryAt = new Date(retryTime(failed.map(({ yolo }) => yolo), deps.now())).toISOString();
+    deps.publish(run);
+    await deps.sleep(Date.parse(run.retryAt), signal);
+    delete run.retryAt;
+    deps.publish(run);
+    for (const { pass, yolo } of failed) {
+      if (signal.aborted) break;
+      const ids = toRetry(yolo).map((s) => s.id);
+      pass.state = "running";
+      deps.publish(run);
+      try {
+        await deps.use(pass.profile, true);
+        const again = await deps.retry(pass.section, yolo.startedAt, ids, schedule.parallel);
+        if (again) Object.assign(pass, tallyOf(again), { retried: again.sites.filter((s) => s.retried && ids.includes(s.id)).length });
+        end(pass);
+        if (again?.stopping && !again.stoppedFor) {
+          run.note = deps.stopped();
+          break;
+        }
+      } catch (err) {
+        end(pass, `Its failed sites weren't run again. ${noteOf(err)}`);
+      }
+    }
+  } finally {
+    if (signal.aborted && !run.note) run.note = "You stopped it.";
+    delete run.retryAt;
+    // Back to the profile the user had, where it is still saved and nothing runs.
+    if (deps.inUse() !== before && deps.profiles().some((p) => p.id === before)) await deps.use(before, false).catch(() => undefined);
+    run.endedAt = new Date(deps.now()).toISOString();
+    deps.publish(run);
+  }
+}
+
+/** The saved scheduled runs, by account, as a sealed record. */
+const SCHEDULES: Kind<Record<string, ScheduleRecord>> = {
+  valid: (data): data is Record<string, ScheduleRecord> => !!data && typeof data === "object" && !Array.isArray(data),
+  merge: (sealed) => sealed,
+};
+
+/** userData's scheduled runs: one file for every account, each its own. */
+export function scheduleFile(userData: string): string {
+  return path.join(userData, "schedules.bin");
+}
+
+/** The scheduled runs saved in userData, sealed: each account's, by its id. */
+export class ScheduleStore {
+  /** `warn` hears what couldn't be read or saved, in words for the user. */
+  constructor(private readonly file: () => string, private readonly vault: Vault, private readonly warn: (message: string) => void = () => undefined) {}
+
+  private all(): Record<string, ScheduleRecord> {
+    const file = this.file();
+    try {
+      return readResult(file, this.vault, SCHEDULES) ?? {};
+    } catch (err) {
+      if (vaultUnavailable(err)) throw err;
+      console.error("Could not read the scheduled runs; starting again with none", err);
+      const aside = `${file}.unreadable-${Date.now()}`;
+      try {
+        renameSync(file, aside);
+        this.warn(`The scheduled run couldn't be read, so none is set now (the old record is kept as ${path.basename(aside)}). Schedule it again.`);
+      } catch (renameErr) {
+        console.error("Could not set the unreadable scheduled runs aside", renameErr);
+      }
+      return {};
+    }
+  }
+
+  /** `account`'s, a run left going cut short by the app closing, unless it is `going`, the one going on. */
+  load(account: string, going?: ScheduledRun | null): ScheduleRecord {
+    const record = this.all()[account] ?? { schedule: null };
+    const last = record.last;
+    if (last && !last.endedAt && last.dueAt !== going?.dueAt) {
+      last.interrupted = true;
+      delete last.retryAt;
+      delete last.stopping;
+      for (const pass of last.passes) if (pass.state !== "ended") pass.state = "ended";
+    }
+    return record;
+  }
+
+  save(account: string, record: ScheduleRecord): void {
+    const file = this.file();
+    try {
+      const all = this.all();
+      all[account] = record;
+      writeSealed(file, this.vault, all);
+    } catch (err) {
+      if (vaultUnavailable(err)) throw err;
+      console.error("Could not save the scheduled run", err);
+      this.warn(`The scheduled run couldn't be saved: ${whyNotSaved(err)}.`);
+    }
+  }
+}

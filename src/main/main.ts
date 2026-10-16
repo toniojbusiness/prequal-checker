@@ -1,6 +1,6 @@
 import { started } from "./startup";
 import { APP_ID, PRODUCT_NAME, STORAGE_NAME } from "./identity";
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, safeStorage, session, shell, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type Session, type WebContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, powerSaveBlocker, safeStorage, session, shell, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type Session, type WebContents } from "electron";
 import { MacUpdater, NsisUpdater } from "electron-updater";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
@@ -9,10 +9,10 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
-import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
+import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
 import { LOCKED, UNREACHABLE } from "./api/accessGate";
 import { type AdminService, type SiteRequestService, UNKNOWN as ADMIN_UNKNOWN } from "./api/adminService";
 import { TRIAL_USED_UP } from "./api/runService";
@@ -56,6 +56,7 @@ import { KEEP, pruneUserData, sizeOfAsync } from "./retention";
 import { announceRunner, liveRunner, runnerView } from "./runnerPresence";
 import { plainOf, readResult, writeSealed } from "./sealed";
 import { sealUserData, YOLO_RUN } from "./sealing";
+import { checkSchedule, dueAt, GRACE_MS, nextDue, runScheduled, ScheduleStore, scheduleFile, timeAfter, type ScheduleRecord } from "./schedule";
 import { siteFrom } from "./siteBundles";
 import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from "./spool";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
@@ -521,6 +522,8 @@ let yolo: YoloRun | null = null;
 let yoloDone: Promise<void> | null = null;
 /** Ends that YOLO run's wait before its next site, while it waits (see runQueue). */
 let endYoloWait: (() => void) | null = null;
+/** Why that YOLO run stopped as its first site started: the backend refused it (beforeFirstSite). */
+let yoloRefused: string | null = null;
 /** The notification that a run needs the user, kept so its click still works (one collected loses it). */
 let notice: Notification | null = null;
 /** The site panel: the site whose page it holds, and whether it shows (see PanelStatus). */
@@ -787,11 +790,11 @@ async function chargedForRun(fingerprint: string | null, siteId?: string): Promi
  * many sites start at once; should it refuse (the run refunded meanwhile) or not answer, the run
  * stops after that site's failure, saying why, and nothing more starts.
  */
-function beforeFirstSite(charge: StartedRun, stop: () => void): () => Promise<void> {
+function beforeFirstSite(charge: StartedRun, stop: (err: unknown) => void): () => Promise<void> {
   let begun: Promise<void> | undefined;
   return () =>
     (begun ??= charge.begin().catch((err: unknown) => {
-      stop();
+      stop(err);
       throw err;
     }));
 }
@@ -1680,7 +1683,35 @@ async function resumeYolo(section: SiteSection, count: number, parallel = 1): Pr
   const { fingerprint } = await claimedForRun();
   // Within a day of its pass, part of it (while the profile is the same person); after, a pass of its own.
   const charge = await chargedForRun(fingerprint);
-  for (const entry of left) {
+  run.resumedAt = new Date().toISOString();
+  requeue(run, left, parallel, charge);
+}
+
+/**
+ * Runs the sites `ids` of the section's last YOLO run, the one started at `startedAt`, again, those
+ * of them still failed, `parallel` at once: a scheduled run's one retry of them (schedule.ts). Each
+ * is marked as retried. Null where none is still failed (run by hand since, say).
+ */
+async function retryYolo(section: SiteSection, startedAt: string, ids: readonly string[], parallel: number): Promise<YoloRun | null> {
+  canRun();
+  const run = lastYoloRun(section);
+  if (!run || run.startedAt !== startedAt || run.test !== trial) throw new Error("Another YOLO run of its section has run since.");
+  const again = run.sites.filter((s) => ids.includes(s.id) && s.state === "failed");
+  if (!again.length) return null;
+  trialAllows(section === "simple" ? "signup" : section);
+  await sessionForRun();
+  const { fingerprint } = await claimedForRun();
+  // Within a day of its pass, part of it, as a Continue is.
+  const charge = await chargedForRun(fingerprint);
+  for (const entry of again) entry.retried = true;
+  run.retriedAt = new Date().toISOString();
+  requeue(run, again, Math.min(parallel, again.length), charge);
+  return run;
+}
+
+/** Puts `entries` of the ended `run` back in its queue, and runs it on (runYolo), `parallel` of them at once. */
+function requeue(run: YoloRun, entries: readonly YoloSite[], parallel: number, charge: StartedRun): void {
+  for (const entry of entries) {
     Object.assign(entry, { state: "queued", reason: "" });
     delete entry.startedAt;
     delete entry.endedAt;
@@ -1693,7 +1724,6 @@ async function resumeYolo(section: SiteSection, count: number, parallel = 1): Pr
   else delete run.parallel;
   run.stopping = false;
   delete run.stoppedFor;
-  run.resumedAt = new Date().toISOString();
   yolo = run;
   publishYolo(run);
   yoloDone = runYolo(run, charge);
@@ -1755,8 +1785,10 @@ async function runEmail(): Promise<string> {
  * says so (`charge.failed`), which refunds a charged one.
  */
 async function runYolo(run: YoloRun, charge: StartedRun = UNCHARGED): Promise<void> {
-  const first = beforeFirstSite(charge, () => {
+  yoloRefused = null;
+  const first = beforeFirstSite(charge, (err) => {
     run.stopping = true;
+    yoloRefused = err instanceof Error ? err.message : String(err);
   });
   let started = false;
   let hidden: Array<Lane & { close(): void }> = [];
@@ -1814,6 +1846,248 @@ function codesWaiting(sites: Adapter[], email: string): NonNullable<YoloPlan["wa
     byPlatform.set(platform.id, entry);
   }
   return [...byPlatform.values()];
+}
+
+// Scheduled runs: YOLO runs at a time of day, while the app is open (schedule.ts)
+
+/** The scheduled runs, each account's. */
+const scheduleStore = new ScheduleStore(() => scheduleFile(app.getPath("userData")), vault, warnUser);
+/** The scheduled run going on, if any: its account's, what stops it, and the YOLO run it has going. */
+let scheduled: { run: ScheduledRun; account: string; stop: AbortController; current: YoloRun | null } | null = null;
+/** A scheduled run due now that waits to start, while a run of the user's goes on: when it was due, and why it waits. */
+let scheduleWaits: { at: string; why: string } | null = null;
+/** Whether the profile editor is open: a scheduled run changes the profile in use only once it closes. */
+let editing = false;
+/** How often the clock is read for a scheduled run due. */
+const SCHEDULE_TICK_MS = 15_000;
+
+/** Whether this app can open itself when the user logs in: a packaged one, on macOS or Windows (a checkout's would open a bare Electron). */
+function loginItems(): boolean {
+  return app.isPackaged && (process.platform === "darwin" || process.platform === "win32");
+}
+
+/** The account's scheduled run, a run left going by the app closing marked as cut short. */
+function scheduleRecord(account: string): ScheduleRecord {
+  return scheduleStore.load(account, scheduled?.run);
+}
+
+/** The time a scheduled run last dealt with was due, in ms, or null for none. */
+function handledOf(record: ScheduleRecord): number | null {
+  return record.handled ? Date.parse(record.handled) : null;
+}
+
+function scheduleView(): ScheduleView {
+  const account = profilesAccount();
+  const record: ScheduleRecord = account ? scheduleRecord(account) : { schedule: null };
+  const { schedule } = record;
+  let next = schedule ? nextDue(schedule, handledOf(record)) : null;
+  // A daily one's time passed while the app was closed: missed (scheduleTick says so), and due next at its time after now.
+  if (schedule?.repeat === "daily" && next !== null && next < Date.now() - GRACE_MS) next = timeAfter(schedule.time, Date.now());
+  return {
+    schedule,
+    next: next === null ? null : new Date(next).toISOString(),
+    last: (scheduled?.account === account ? scheduled?.run : undefined) ?? record.last ?? null,
+    openAtLogin: loginItems() && app.getLoginItemSettings().openAtLogin,
+    loginItems: loginItems(),
+  };
+}
+
+function sendSchedule(): void {
+  toSidebar("schedule:status", scheduleView());
+}
+
+/** Saves `account`'s scheduled run as `change` leaves it, and shows it. */
+function changeSchedule(account: string, change: (record: ScheduleRecord) => void): void {
+  const record = scheduleRecord(account);
+  change(record);
+  scheduleStore.save(account, record);
+  if (account === profilesAccount()) sendSchedule();
+}
+
+/**
+ * Why a scheduled run can't start its next YOLO run yet, in a clause: a run of the user's going on,
+ * or, to change profiles (`switching`), Gmail signing in or the profile editor open, whose edits a
+ * change would leave behind. Null while nothing holds it.
+ */
+function scheduleBusy(switching: boolean): string | null {
+  if (starting || activeRun || sideRuns.size || yoloGoing()) return "a site was running";
+  if (health) return "a health check was running";
+  if (switching && gmailSigningIn()) return "Gmail was signing in";
+  if (switching && editing) return "the profile editor was open";
+  return null;
+}
+
+/** Waits for nothing to hold the scheduled run (scheduleBusy) GRACE_MS at most, then throws why. */
+async function whenFree(switching: boolean, signal: AbortSignal): Promise<void> {
+  const until = Date.now() + GRACE_MS;
+  for (let why = scheduleBusy(switching); why; why = scheduleBusy(switching)) {
+    signal.throwIfAborted();
+    if (Date.now() > until) throw new Error(`Not run: ${why} for ${GRACE_MS / 60_000} minutes.`);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  signal.throwIfAborted();
+}
+
+/** The YOLO run just started by a scheduled run, once it ends. */
+async function scheduledEnd(): Promise<YoloRun> {
+  const run = yolo!;
+  if (scheduled) scheduled.current = run;
+  try {
+    await yoloDone;
+  } finally {
+    if (scheduled) scheduled.current = null;
+  }
+  return run;
+}
+
+/**
+ * Runs `account`'s scheduled run due at `at` (schedule.ts runScheduled): its YOLO runs started as
+ * the user's are, the profile in use changed between them. The computer is kept from sleeping
+ * while it goes on (its display may), as a run cut short by sleep would wait until morning.
+ */
+async function startScheduled(account: string, schedule: Schedule, at: string): Promise<void> {
+  const run: ScheduledRun = { dueAt: at, passes: [] };
+  const stop = new AbortController();
+  scheduled = { run, account, stop, current: null };
+  const awake = powerSaveBlocker.start("prevent-app-suspension");
+  const publish = (shown: ScheduledRun) => changeSchedule(account, (record) => (record.last = shown));
+  console.log(`SCHEDULE started, due ${at}`);
+  try {
+    await runScheduled(run, schedule, {
+      profiles: () => profilesView().profiles,
+      inUse: profileId,
+      use: async (id, wait) => {
+        if (id === profileId()) return;
+        if (wait) await whenFree(true, stop.signal);
+        else if (scheduleBusy(true)) return;
+        canChangeProfile();
+        switchProfile(id);
+        profileChanged();
+        toSidebar("profiles:switched", profilesView());
+      },
+      yolo: async (section, parallel) => {
+        await whenFree(false, stop.signal);
+        const queue = await yoloQueue(section, false);
+        if (!queue.length) return null;
+        await oneStart(() => startYolo(section, queue.length, false, Math.min(parallel, queue.length)));
+        return scheduledEnd();
+      },
+      retry: async (section, startedAt, ids, parallel) => {
+        await whenFree(false, stop.signal);
+        let started: YoloRun | null = null;
+        await oneStart(async () => {
+          started = await retryYolo(section, startedAt, ids, parallel);
+        });
+        return started && scheduledEnd();
+      },
+      stopped: () => yoloRefused ?? sessionEnded ?? (backendApi?.updates.current() ? "OneProfile needs an update, so it stopped." : "You stopped it."),
+      sleep: (until, signal) =>
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, Math.max(0, until - Date.now()));
+          signal.addEventListener("abort", () => {
+            clearTimeout(timer);
+            resolve();
+          }, { once: true });
+        }),
+      publish,
+      now: Date.now,
+    }, stop.signal);
+  } catch (err) {
+    console.error("The scheduled run ended on an error", err);
+    run.note ??= err instanceof Error ? err.message : String(err);
+    run.endedAt ??= new Date().toISOString();
+  } finally {
+    powerSaveBlocker.stop(awake);
+    scheduled = null;
+    publish(run);
+    console.log(`SCHEDULE ended${run.note ? `: ${run.note}` : ""}`);
+  }
+}
+
+/** Ends the scheduled run going on: the YOLO run it has going after its sites running, and its wait to run failed sites again. */
+function stopScheduled(): void {
+  if (!scheduled || scheduled.run.stopping) return;
+  scheduled.run.stopping = true;
+  scheduled.stop.abort(new Error("You stopped it."));
+  if (scheduled.current && yolo === scheduled.current) stopYolo();
+  changeSchedule(scheduled.account, (record) => (record.last = scheduled!.run));
+}
+
+/**
+ * Reads the clock for the account's scheduled run: one due now starts, or, while a run of the
+ * user's goes on, waits for it to end, GRACE_MS at most; one whose time passed longer ago than
+ * that (the app closed, or the computer asleep, then) is recorded as missed, or as not started
+ * and why. Only in the app as the user opens it, the window up.
+ */
+function scheduleTick(): void {
+  const account = profilesAccount();
+  if (!account || !appOpen() || scheduled) return;
+  const record = scheduleRecord(account);
+  if (!record.schedule) return;
+  const due = dueAt(record.schedule, handledOf(record), Date.now());
+  if (!due) return;
+  const at = new Date(due.at).toISOString();
+  if (due.missed) {
+    const waited = scheduleWaits?.at === at ? scheduleWaits.why : null;
+    scheduleWaits = null;
+    changeSchedule(account, (r) => {
+      r.handled = at;
+      r.last = { dueAt: at, endedAt: new Date().toISOString(), passes: [], ...(waited ? { note: `Not started: ${waited} for ${GRACE_MS / 60_000} minutes after its time.` } : { missed: true }) };
+    });
+    return;
+  }
+  const why = scheduleBusy(false);
+  if (why) {
+    scheduleWaits = { at, why };
+    return;
+  }
+  scheduleWaits = null;
+  const schedule = record.schedule;
+  changeSchedule(account, (r) => (r.handled = at));
+  void startScheduled(account, schedule, at);
+}
+
+/** Reads the clock for a scheduled run from now on: every SCHEDULE_TICK_MS, and as the computer wakes. */
+function startSchedules(): void {
+  sidebar.webContents.on("did-start-loading", () => {
+    editing = false;
+  });
+  setInterval(scheduleTick, SCHEDULE_TICK_MS);
+  powerMonitor.on("resume", scheduleTick);
+  scheduleTick();
+}
+
+function registerScheduleIpc(): void {
+  ipcMain.handle("schedule:get", (event): ScheduleView => {
+    fromApp(event);
+    return scheduleView();
+  });
+  ipcMain.handle("schedule:save", (event, input: unknown): ScheduleView => {
+    fromApp(event);
+    const schedule = { ...checkSchedule(input, profilesView().profiles), savedAt: new Date().toISOString() };
+    changeSchedule(profilesAccount()!, (record) => (record.schedule = schedule));
+    return scheduleView();
+  });
+  ipcMain.handle("schedule:remove", (event): ScheduleView => {
+    fromApp(event);
+    changeSchedule(profilesAccount()!, (record) => (record.schedule = null));
+    return scheduleView();
+  });
+  ipcMain.handle("schedule:login", (event, open: unknown): ScheduleView => {
+    fromApp(event);
+    if (typeof open !== "boolean") throw new Error("Bad schedule request");
+    if (!loginItems()) throw new Error("This copy of OneProfile can't open itself at login.");
+    app.setLoginItemSettings({ openAtLogin: open });
+    return scheduleView();
+  });
+  ipcMain.on("schedule:stop", (event) => {
+    if (!appEvent(event)) return;
+    stopScheduled();
+  });
+  ipcMain.on("profile:editing", (event, open: unknown) => {
+    if (!appEvent(event)) return;
+    editing = open === true;
+  });
 }
 
 // Health checks: every site once in test mode, a few at a time (healthRunner.ts)
@@ -2047,6 +2321,7 @@ function appEvent(event: IpcMainEvent): boolean {
 
 function registerIpc(): void {
   registerProfileIpc();
+  registerScheduleIpc();
   registerMoveFileIpc({
     fromApp,
     window: () => sidebar,
@@ -2081,6 +2356,8 @@ function registerIpc(): void {
   );
   registerBusinessIpc(fromSidebar, () => backend().business, (view) => toSidebar("business:status", view));
   registerAdminIpc(fromSidebar, () => snapshotAdmin ?? backend().admin, () => snapshotSuggest ?? backend().siteRequests);
+  registerPromotionsIpc(fromSidebar, () => backend().promotions, (view) => toSidebar("promotions:status", view));
+  registerRewardsIpc(fromSidebar, () => backend().rewards, (view) => toSidebar("rewards:status", view));
   registerSessionIpc(fromSidebar, () => backend().session);
   registerRunPaymentIpc(fromSidebar, () => backend().runs, (view) => toSidebar("runs:payment", view));
   // The gate, which the sign-in screen and the steps after it show: never an account's data.
@@ -2710,6 +2987,7 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await both("yolo-waiting-codes");
   await js(`document.getElementById("yolo-details").open = false; document.getElementById("tab-prequal").click()`);
   await snapshotHealth(both);
+  await snapshotSchedule(both);
   // A sign-up's account made with another of the saved passwords, as the ledger has it.
   const signup = adapters.find((a) => a.kind === "signup")!;
   ui.send("ledger:update", signup.id, { state: "submitted", done: true, reason: "Sample account created", at: at(5), account: "created", password: "long-special" } satisfies SiteRecord);
@@ -2807,6 +3085,55 @@ async function snapshotYoloProgress(both: (name: string) => Promise<void>): Prom
 }
 
 /**
+ * The Scheduled card in each of its states, as the main process would push them: none yet, its
+ * form, set with the last run's result, going on, waiting to run failed sites again, and missed.
+ * Nothing is saved, and no login item is set.
+ */
+async function snapshotSchedule(both: (name: string) => Promise<void>): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = (code: string) => inSnapshotPage(code);
+  const top = () => js(`document.querySelector(".sidebar").scrollTop = 0; document.getElementById("schedule-card").scrollIntoView({ block: "start" })`);
+  const [sam, alex] = profilesView().profiles;
+  const now = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const tonight = timeAfter("02:00", now);
+  const lastNight = tonight - 24 * 60 * 60_000;
+  const schedule: Schedule = { sections: ["prequal", "signup"], profiles: [sam!.id, alex!.id], time: "02:00", repeat: "daily", parallel: 3, savedAt: iso(lastNight - 60 * 60_000) };
+  const view = (over: Partial<ScheduleView>): ScheduleView => ({ schedule, next: iso(tonight), last: null, openAtLogin: false, loginItems: true, ...over });
+  const pass = (profile: typeof sam, section: SiteSection, over: Partial<ScheduledPass>): ScheduledPass => ({ profile: profile!.id, name: profile!.name, section, state: "ended", ...over });
+  ui.send("schedule:status", view({ schedule: null, next: null }));
+  await top();
+  await both("schedule-none");
+  await js(`document.getElementById("schedule-edit").click()`);
+  await top();
+  await both("schedule-form");
+  await js(`document.querySelector("#schedule-form .secondary").click()`);
+  const ended: ScheduledRun = {
+    dueAt: iso(lastNight), endedAt: iso(lastNight + 3 * 60 * 60_000),
+    passes: [
+      pass(sam, "prequal", { done: 41, needsYou: 6, failed: 1, skipped: 2, retried: 3 }),
+      pass(sam, "signup", { done: 212, needsYou: 18, failed: 2, skipped: 9, retried: 5 }),
+      pass(alex, "prequal", { note: "Every site is done." }),
+      pass(alex, "signup", { note: "Your profile needs updating before this run (click Edit): SSN is required" }),
+    ],
+  };
+  ui.send("schedule:status", view({ last: ended }));
+  await top();
+  await both("schedule-set");
+  const going: ScheduledRun = { dueAt: iso(now - 40 * 60_000), passes: [pass(sam, "prequal", { done: 41, needsYou: 6, failed: 4, skipped: 2 }), pass(sam, "signup", { state: "running" }), pass(alex, "prequal", { state: "queued" }), pass(alex, "signup", { state: "queued" })] };
+  ui.send("schedule:status", view({ last: going }));
+  await top();
+  await both("schedule-running");
+  ui.send("schedule:status", view({ last: { ...going, retryAt: iso(now + 11 * 60_000), passes: going.passes.map((p) => ({ ...p, state: "ended", done: 120, needsYou: 9, failed: 3 })) } }));
+  await top();
+  await both("schedule-retry-wait");
+  ui.send("schedule:status", view({ last: { dueAt: iso(lastNight), endedAt: iso(lastNight + 31 * 60_000), missed: true, passes: [] } }));
+  await top();
+  await both("schedule-missed");
+  ui.send("schedule:status", view({ schedule: null, next: null }));
+}
+
+/**
  * The Gmail setup guide, every step in both themes as a user would go through it, Gmail's states
  * pushed as the main process would; nothing is saved and no browser opens.
  */
@@ -2869,7 +3196,13 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
   const paid = { trialSignupsLeft: null, trialSignups: null } as const;
   plan({});
+  // A new account may still enter a friend's referral code, until it chooses a plan.
+  ui.send("rewards:status", { state: "ready", referral: { code: "K7Q2M9XD", link: "https://d1example.cloudfront.net/billing/refer.html?code=K7Q2M9XD", referrals: 0, earnedCents: 0, creditCents: 0 }, referredBy: null, canEnterCode: true, promotion: null, canRedeem: false, notice: null } satisfies RewardsView);
   await both("account-status-trial");
+  await click("Have a referral code?");
+  await js(`document.querySelector("#account-card [name=referral-code]").value = "K7Q2M9XD"`);
+  await both("account-referral-entering");
+  await click("Cancel");
   plan({ trialSignupsLeft: 2 });
   await both("account-status-trial-few-left");
   plan({ trialSignupsLeft: 0 });
@@ -2879,6 +3212,18 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   const run = { ...paid, state: "ACTIVE", plan: "run", reason: "subscription_active", usage: { runs: 2, centsPerRun: 5000 } } as const;
   plan(run);
   await both("account-status-active-run");
+  // The referral link and its credits, and Run's promo code: entered under its line, then applied.
+  const rewards = (view: Partial<RewardsView>) => ui.send("rewards:status", { state: "ready", referral: { code: "K7Q2M9XD", link: "https://d1example.cloudfront.net/billing/refer.html?code=K7Q2M9XD", referrals: 0, earnedCents: 0, creditCents: 0 }, referredBy: null, canEnterCode: false, promotion: null, canRedeem: true, notice: null, ...view } satisfies RewardsView);
+  rewards({});
+  await both("account-run-referral");
+  await click("Have a promo code?");
+  await js(`document.querySelector("#account-card [name=promotion-code]").value = "spring20"`);
+  await both("account-run-promo-entering");
+  await click("Cancel");
+  rewards({ promotion: { code: "SPRING20", words: "20% off your next run" }, canRedeem: false, notice: "SPRING20 applied: 20% off your next run.", referral: { code: "K7Q2M9XD", link: "https://d1example.cloudfront.net/billing/refer.html?code=K7Q2M9XD", referrals: 2, earnedCents: 10000, creditCents: 5000 } });
+  plan({ ...run, usage: { runs: 3, centsPerRun: 5000, chargedCents: 9050 } });
+  await both("account-run-promo-credits");
+  rewards({ canRedeem: false });
   // A run Run couldn't charge: the card refused, or its bank asking to confirm the payment.
   const payment = (view: RunPaymentView | null) => ui.send("runs:payment", view);
   payment({ kind: "declined", title: "Card declined", text: "Your card has insufficient funds, so nothing was charged. Update your card, then start the run again.", action: "update-card" });
@@ -3023,6 +3368,8 @@ async function snapshotOwner(
   const testers = (view: Partial<TestersView>) => ui.send("testers:status", { state: "ready", testers: [], problem: null, notice: null, issued: null, ...view } satisfies TestersView);
   const inTesters = (code: string) => js(`(() => { const card = document.getElementById("testers-card"); ${code} })()`);
   plan({ state: "OWNER", plan: null, role: "owner", reason: "owner", trialSignupsLeft: null, trialSignups: null });
+  // The owner's account refers no one: GET /me says no referral for it.
+  ui.send("rewards:status", { state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null } satisfies RewardsView);
   await settle();
   const third = { ...pc, installationId: "2d7c6a9f-5e3f-4a4b-9cad-9e8f7a6b5c4d", label: "Test Mac mini", platform: "darwin", status: "ACTIVE", lastSeenAt: new Date(Date.now() - 6 * day).toISOString() } as const;
   devices({ state: "active", devices: [{ ...mac, current: true }, { ...pc, status: "ACTIVE" }, third], limits: { maxDevices: null, used: 3, swapsPer30Days: null, swapsLeft: null, nextSwapAt: null } });
@@ -3097,6 +3444,36 @@ async function snapshotOwner(
   sidebar.setBounds(bounds);
   business({ state: "offline", accounts: [], problem: "Can't reach OneProfile's server. Check your internet connection and try again." });
   await both("admin-business-offline");
+
+  // The Promotions panel: making a code, the codes in each state, an end asked under its row.
+  const promotions = (view: Partial<PromotionsPanelView>) => ui.send("promotions:status", { state: "ready", promotions: [], problem: null, notice: null, ...view } satisfies PromotionsPanelView);
+  const inPromotions = (code: string) => js(`(() => { const card = document.getElementById("promotions-card"); ${code} })()`);
+  await js(`document.querySelector('.admin-nav-item[data-panel="promotions"]').click()`);
+  await settle();
+  promotions({ state: "unknown" });
+  await both("admin-promotions-loading");
+  promotions({});
+  await both("admin-promotions-empty");
+  const codes: PromotionsPanelView["promotions"] = [
+    { id: "promo_1", code: "FIRSTMONTH20", percentOff: 20, amountOffCents: null, duration: "once", months: null, expiresAt: null, maxRedemptions: null, redemptions: 14, state: "ACTIVE", createdAt: new Date().toISOString() },
+    { id: "promo_2", code: "SPRING10", percentOff: null, amountOffCents: 1000, duration: "repeating", months: 3, expiresAt: new Date(Date.now() + 40 * day).toISOString(), maxRedemptions: 100, redemptions: 37, state: "ACTIVE", createdAt: new Date(Date.now() - 2 * day).toISOString() },
+    { id: "promo_3", code: "LAUNCH50", percentOff: 50, amountOffCents: null, duration: "once", months: null, expiresAt: null, maxRedemptions: 25, redemptions: 25, state: "USED_UP", createdAt: new Date(Date.now() - 20 * day).toISOString() },
+    { id: "promo_4", code: "BETA", percentOff: 100, amountOffCents: null, duration: "once", months: null, expiresAt: new Date(Date.now() - 5 * day).toISOString(), maxRedemptions: null, redemptions: 3, state: "EXPIRED", createdAt: new Date(Date.now() - 60 * day).toISOString() },
+  ];
+  promotions({ promotions: codes, notice: "FIRSTMONTH20 made. Customers enter it at Pro's or Business's checkout, or under OneProfile Run on their Account card." });
+  await both("admin-promotions-made");
+  promotions({ promotions: codes });
+  await inPromotions(`card.querySelector("[name=promotion-duration]").value = "repeating"; card.querySelector("[name=promotion-duration]").dispatchEvent(new Event("change"));`);
+  await both("admin-promotions-list");
+  await inPromotions(`[...card.querySelectorAll(".promotion-row .link")][1].click();`);
+  await both("admin-promotions-end-confirm");
+  await inPromotions(`[...card.querySelectorAll("button")].find((b) => b.textContent === "Keep").click(); card.querySelector("[name=promotion-code]").value = "no spaces"; card.querySelector("form.promotion-form button[type=submit]").click();`);
+  await both("admin-promotions-make-error");
+  sidebar.setBounds({ ...bounds, width: sidebar.getMinimumSize()[0]! });
+  await both("admin-promotions-narrow");
+  sidebar.setBounds(bounds);
+  promotions({ state: "offline", promotions: [], problem: "Can't reach OneProfile's server. Check your internet connection and try again." });
+  await both("admin-promotions-offline");
   await js(`document.getElementById("admin-close").click()`);
   await both("admin-closed");
   // A tester's own account: Pro through its last day, then over.
@@ -3869,6 +4246,7 @@ function followGate(view: GateView): void {
  */
 function shutApp(): void {
   openFor = null;
+  stopScheduled();
   stopYolo();
   stopHealth();
   for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) run.controller.abort(new Error("Stopped: signed out of OneProfile"));
@@ -4207,6 +4585,7 @@ app.whenReady().then(async () => {
   // A spool runner using the same browser storage keeps it as it is.
   tidyNowAndThen(runGoingOn);
   startUpdates();
+  startSchedules();
   // From here on an error nothing caught is logged and shown, and the app goes on: a dialog
   // would sit over a run in progress, and quitting would cut it short.
   process.on("uncaughtException", (err) => caughtLate("uncaught exception", err));

@@ -1255,6 +1255,33 @@ fieldset.field legend {
   font-variant-numeric: tabular-nums;
 }
 
+/* The referral link's line, set a little apart from the plan's and the computer's above it. */
+#account-card.folded .account-referral {
+  margin-top: 6px;
+}
+
+/* A friend's referral code or a promo code, asked under its line on the Account card: its field, what was wrong, Cancel and Apply. */
+.account-code {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+#account-card.folded .account-code {
+  margin: 4px 0;
+}
+
+.account-code input {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.account-code input::placeholder {
+  letter-spacing: normal;
+}
+
 /* The account's session on another computer, once its screen is closed: in the warning colour, with the link that opens it again. */
 .account-session {
   display: flex;
@@ -1769,6 +1796,75 @@ fieldset.field legend {
   background: var(--accent-soft);
 }
 
+
+/* Scheduled run */
+
+.schedule-state {
+  flex: none;
+  margin-left: auto;
+}
+
+#schedule-card .card-head h2 {
+  margin-right: 8px;
+}
+
+.schedule-next,
+.schedule-last {
+  color: var(--muted);
+}
+
+.schedule-last {
+  margin-top: var(--space-1);
+}
+
+/* Each pass that didn't run, or ran no site, and why. */
+.schedule-notes {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+  padding-left: 18px;
+  font-size: var(--text-sm);
+}
+
+.schedule-notes strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* Its form, in the card: what it runs, then its time and how often side by side, then how many at once. */
+.schedule-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.schedule-form .wide,
+.schedule-form .confirm-list {
+  grid-column: 1 / -1;
+}
+
+.schedule-form .parallel {
+  margin-top: 0;
+}
+
+/* Its label as the fields' beside it. */
+.schedule-form .parallel span {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.schedule-rules {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.schedule-form .form-actions .link {
+  margin-right: auto;
+}
 
 /* Health check */
 
@@ -3181,6 +3277,77 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/*
+ * Promotions: the code on two rows (its code, its discount with % or $, once or several months
+ * and how many; then its last day and how many uses, if any, and Make code), the codes listed under it.
+ */
+.promotion-form {
+  grid-template-columns: minmax(150px, 1.2fr) minmax(150px, 1fr) minmax(130px, 1fr) 80px;
+}
+
+.promotion-form .field,
+.promotion-form input,
+.promotion-form select {
+  min-width: 0;
+}
+
+.promotion-form .promotion-last-day {
+  grid-column: 1;
+}
+
+.promotion-form .promotion-most {
+  grid-column: 2;
+}
+
+.promotion-form .invite-submit {
+  grid-column: 3 / -1;
+  justify-self: end;
+}
+
+/* Where the stage is narrow (the narrowest window), two fields a row, Make code under them. */
+@media (max-width: 1180px) {
+  .promotion-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .promotion-form .promotion-last-day,
+  .promotion-form .promotion-most {
+    grid-column: auto;
+  }
+
+  .promotion-form .invite-submit {
+    grid-column: 1 / -1;
+  }
+}
+
+/* The amount and its unit, one field: the number, then "% off" or "$ off". */
+.promotion-discount {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px;
+  gap: 6px;
+}
+
+/* In its field's label, but not the label's small type: the inputs read as any other field's. */
+.field .promotion-discount {
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+}
+
+.promotion-discount input {
+  font-variant-numeric: tabular-nums;
+}
+
+.promotion-code-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.02em;
+}
+
+/* A row per code: its code, its discount and use, its pill, End. */
+.promotion-row {
+  grid-template-columns: minmax(0, 1fr) 84px 56px;
 }
 
 /* A price change, asked under its row: nothing lost by it, so not in the danger colour. */

@@ -14,6 +14,7 @@ import type { EnvironmentConfig } from "./environments.ts";
 import type { FeatureProps } from "./feature.ts";
 import { Deployer, Releaser } from "./github.ts";
 import { Payments } from "./payments.ts";
+import { Rewards } from "./rewards.ts";
 import { SiteRequests } from "./siteRequests.ts";
 import { Sites } from "./sites.ts";
 
@@ -58,6 +59,7 @@ export class BackendStack extends Stack {
     new Dashboard(this, "Dashboard", { ...features, auth });
     new SiteRequests(this, "SiteRequests", { ...features, auth });
     const payments = new Payments(this, "Payments", { ...features, auth, downloadsUrl: distribution.url });
+    new Rewards(this, "Rewards", features);
     const deployer = config.github ? new Deployer(this, "Deployer", { ...feature, github: config.github, downloads: distribution.bucket, catalogKey: sites.key }) : null;
     const releaser = config.github ? new Releaser(this, "Releaser", { ...feature, github: config.github, downloads: distribution.bucket }) : null;
 

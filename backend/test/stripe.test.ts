@@ -194,6 +194,7 @@ test("Pro's checkout closes the customer's open ones first, then subscribes it t
       client_reference_id: "user-123",
       line_items: [{ price: "price_pro_1", quantity: 1 }],
       subscription_data: { metadata: { userId: "user-123", plan: "pro" } },
+      allow_promotion_codes: true,
       metadata: { userId: "user-123", plan: "pro" },
       success_url: "https://d/billing/success.html",
       cancel_url: "https://d/billing/cancel.html",
@@ -333,4 +334,61 @@ test("a run's bank confirmation is a Checkout page for the run alone, one a run,
   assert.deepEqual(await stripe.refundRunPayment({ paymentIntentId: "pi_paid", runId: "run-1", reason: "never_began" }), { refundId: "re_1" });
   assert.deepEqual(asked.at(-1), ["refunds.create", [{ payment_intent: "pi_paid", reason: "requested_by_customer", metadata: { runId: "run-1", why: "never_began" } }, { idempotencyKey: "oneprofile-run-refund-pi_paid" }]]);
   assert.deepEqual(await stripe.refundRunPayment({ paymentIntentId: "pi_refunded", runId: "run-2", reason: "start_failed" }), { refundId: "re_earlier" }, "refunded already: that refund");
+});
+
+test("the owner's promo codes are a coupon and a promotion code marked OneProfile's: made, found by code whatever its case, ended; another's is left alone", async () => {
+  const asked: Array<[string, unknown]> = [];
+  const list = <T>(data: T[]) => Object.assign(Promise.resolve({ object: "list", data, has_more: false }), { async *[Symbol.asyncIterator]() { yield* data; } });
+  const coupon = { id: "coupon_1", percent_off: 20, amount_off: null, currency: null, duration: "repeating", duration_in_months: 3 };
+  const code = (more: Record<string, unknown> = {}) => ({ id: "promo_1", code: "spring20", active: true, expires_at: 1_794_657_600, max_redemptions: 50, times_redeemed: 4, created: 1_791_979_200, metadata: { oneprofile_promotion: "true" }, promotion: { type: "coupon", coupon }, ...more });
+  let taken = false;
+  const client = {
+    coupons: {
+      create: async (params: unknown) => (asked.push(["coupons.create", params]), coupon),
+      del: async (id: string) => (asked.push(["coupons.del", id]), {}),
+    },
+    promotionCodes: {
+      list: (params: { active?: boolean }) => (asked.push(["promotionCodes.list", params]), list(params.active ? (taken ? [code()] : []) : [code({ id: "promo_theirs", metadata: {} }), code({ active: false, id: "promo_old" }), code()])),
+      create: async (params: unknown) => (asked.push(["promotionCodes.create", params]), code()),
+      retrieve: async (id: string) => (asked.push(["promotionCodes.retrieve", id]), id === "promo_theirs" ? code({ id, metadata: {} }) : code({ id })),
+      update: async (id: string, params: unknown) => (asked.push(["promotionCodes.update", [id, params]]), code({ id, active: false })),
+    },
+  };
+  const stripe = stripeProvider({ apiKey: async () => "sk_test_fake", client: () => client as unknown as Stripe });
+  const made = await stripe.createPromotion({ code: "SPRING20", percentOff: 20, amountOffCents: null, duration: "repeating", months: 3, expiresAt: "2026-11-14T12:00:00Z", maxRedemptions: 50 });
+  assert.deepEqual(made, { id: "promo_1", code: "SPRING20", couponId: "coupon_1", percentOff: 20, amountOffCents: null, duration: "repeating", months: 3, expiresAt: "2026-11-14T12:00:00Z", maxRedemptions: 50, timesRedeemed: 4, active: true, createdAt: "2026-10-14T12:00:00Z" });
+  assert.deepEqual(asked.slice(1).map(([, params]) => params), [
+    { percent_off: 20, duration: "repeating", duration_in_months: 3, name: "SPRING20", metadata: { oneprofile_promotion: "true" } },
+    { promotion: { type: "coupon", coupon: "coupon_1" }, code: "SPRING20", expires_at: 1_794_657_600, max_redemptions: 50, metadata: { oneprofile_promotion: "true" }, expand: ["promotion.coupon"] },
+  ]);
+  taken = true;
+  asked.length = 0;
+  assert.equal(await stripe.createPromotion({ code: "SPRING20", percentOff: null, amountOffCents: 500, duration: "once", months: null, expiresAt: null, maxRedemptions: null }), "code_taken");
+  assert.deepEqual(asked.map(([call]) => call), ["promotionCodes.list"], "no coupon made for a code taken");
+  // Found by its code: the active one of the owner's, not another's.
+  assert.equal((await stripe.promotionByCode("Spring20"))?.id, "promo_1");
+  assert.deepEqual((await stripe.promotions()).map((promotion) => promotion.id), ["promo_old", "promo_1"]);
+  assert.equal((await stripe.endPromotion("promo_1"))?.active, false);
+  assert.deepEqual(asked.at(-1), ["promotionCodes.update", ["promo_1", { active: false, expand: ["promotion.coupon"] }]]);
+  assert.equal(await stripe.endPromotion("promo_theirs"), null);
+});
+
+test("a referral credit goes on the customer's balance once an invoice, and a referral's cards are compared by fingerprint", async () => {
+  const asked: Array<[string, unknown]> = [];
+  const list = <T>(data: T[]) => Object.assign(Promise.resolve({ object: "list", data, has_more: false }), { async *[Symbol.asyncIterator]() { yield* data; } });
+  const client = {
+    customers: {
+      listBalanceTransactions: (id: string, params: unknown) => (asked.push(["customers.listBalanceTransactions", [id, params]]), list([{ id: "cbtxn_earlier", metadata: { oneprofile_credit_invoice: "in_earlier" } }])),
+      createBalanceTransaction: async (id: string, params: unknown, options: unknown) => (asked.push(["customers.createBalanceTransaction", [id, params, options]]), { id: "cbtxn_new" }),
+      listPaymentMethods: (id: string, params: unknown) => (asked.push(["customers.listPaymentMethods", [id, params]]), list([{ card: { fingerprint: "fp_1" } }, { card: null }, { card: { fingerprint: "fp_2" } }])),
+    },
+    invoices: { retrieve: async (id: string) => ({ id, customer: "cus_1", status: "draft", total: 19900, amount_paid: 0, parent: { subscription_details: { subscription: "sub_1" } } }) },
+  };
+  const stripe = stripeProvider({ apiKey: async () => "sk_test_fake", client: () => client as unknown as Stripe });
+  assert.equal(await stripe.creditCustomer({ customerId: "cus_1", cents: 5000, invoiceId: "in_earlier" }), "cbtxn_earlier", "put there already");
+  assert.equal(await stripe.creditCustomer({ customerId: "cus_1", cents: 5000, invoiceId: "in_1" }), "cbtxn_new");
+  assert.deepEqual(asked.at(-1), ["customers.createBalanceTransaction", ["cus_1", { amount: -5000, currency: "usd", description: "OneProfile referral credit", metadata: { oneprofile_credit_invoice: "in_1" } }, { idempotencyKey: "oneprofile-credit-in_1" }]]);
+  assert.deepEqual(await stripe.cardFingerprints("cus_1"), ["fp_1", "fp_2"]);
+  assert.deepEqual(await stripe.invoice("in_1"), { id: "in_1", customerId: "cus_1", subscriptionId: "sub_1", status: "draft", totalCents: 19900, amountPaidCents: 0 });
+  assert.equal(webhookEventOf(JSON.parse(eventJson("invoice.created", { id: "in_1", customer: "cus_1", parent: null })) as Stripe.Event).invoiceId, "in_1");
 });

@@ -246,7 +246,7 @@ question is about one account, and a single query on the account's partition ans
 
 | Entity | PK | SK | GSI1PK | GSI1SK | Attributes |
 | --- | --- | --- | --- | --- | --- |
-| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` (the `ACTIVE` devices, and `PENDING` ones left from before codes were dropped) and `activeProfiles` (counters), `recentSwaps` (the last 30 days' removals of active devices, their times), `recentPersonSwaps` and `recentCorrections` (the last 30 days' person swaps and name corrections, `POST /profiles/claim`), `recentSiteRequests` (the last day's site requests, `POST /site-requests`), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `signedOutAt` (the last password reset: older access tokens are refused), `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `version`. The plan isn't kept here: it is the subscription's, or the trial's |
+| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` (the `ACTIVE` devices, and `PENDING` ones left from before codes were dropped) and `activeProfiles` (counters), `recentSwaps` (the last 30 days' removals of active devices, their times), `recentPersonSwaps` and `recentCorrections` (the last 30 days' person swaps and name corrections, `POST /profiles/claim`), `recentSiteRequests` (the last day's site requests, `POST /site-requests`), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `signedOutAt` (the last password reset: older access tokens are refused), `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `referralCode` (its own, made at its first `GET /me` with the terms accepted), `computers` (a string set of the `TRIALCOMPUTER#` keys of every computer `GET /me` was asked from: a referral between accounts that share one is refused), `version`. The plan isn't kept here: it is the subscription's, or the trial's |
 | Terms acceptance | `USER#<sub>` | `TERMS#<version>` | | | `acceptedAt`, `installationId`, `network`: one an accepted version, kept as the record |
 | Trial | `USER#<sub>` | `TRIAL` | | | `plan` (`pro`), `startedAt` (the server's time), `signups` (30), `signupsUsed`, `usedUpAt` (when its last was taken), `installationId` it started on, `computer`: the key of the computer's `TRIALCOMPUTER#` claim. One from the 24-hour trial before (`endsAt`, no `signups`) is a trial of 30, none taken: its `endsAt` is read by nothing, as is a `profile` from when the trial was for one profile |
 | Trial sign-up | `RUNS#<sub>` | `TRIALSIGNUP#<site>#<person>` | | | A sign-up the trial took (`POST /trial/signups`): `profile`, `person`, `takenAt`. `<site>` is the app's code of the profile and the site (opaque, as a run's), and `<person>` the person's id (their claim's), so running it again takes none, but the profile edited into another person takes one of its own. A `TRIALSIGNUP#<site>` from before people were kept is read by nothing. In the runs partition, which the account's query never reads |
@@ -263,12 +263,19 @@ question is about one account, and a single query on the account's partition ans
 | Profile claim | `USER#<sub>` | `PROFILE#<key>` | | | A person of the plan's: `claimedAt`, `installationId`, `partial` (claimed without the date of birth or SSN, or one of them) with its `parts` (which of them it has), `profile` (the app's code of the profile that claimed it last, as `POST /runs` has it), `person` (the person's id, kept through every move of the claim; on a claim from before, its key), `anchor` (for a whole identity, the backend's HMAC of the app's fingerprint of the date of birth and SSN alone); `<key>` is the app's fingerprint keyed again with the backend's secret ("Licensing and sharing") |
 | Use signal | `USER#<sub>` | `SIGNAL#<time>` | | | `installationId`, `network` (a hash of the source address's /24 or /48), `country`, `expiresAt` (30 days) |
 | Webhook event | `WEBHOOK#stripe#<eventId>` | `EVENT` | | | `created` (Stripe's time of it), `receivedAt`, `expiresAt` (30 days) |
-| Run usage | `USER#<sub>` | `USAGE` | | | OneProfile Run's runs of the calendar month (UTC) that were charged and began: `periodEnd` (the first moment of the next month), `runs`, `lastRunAt`. Read with the account (access pattern 1), for `GET /me`'s count |
-| Run | `RUNS#<sub>` | `RUN#<runId>` | | | A run a Run account started (`POST /runs`): `kind` (`yolo` or `site`), `startedAt` (the server's time of its first request: its 24 hours start then), `state` (`charging`, `confirming` (its bank asked the customer to confirm), `paid`, `begun`, `declined`, `refunding`, `refunded`, `abandoned`, or `retry`), `retryOf` (the charged run a retry is part of), `amountCents`, `paymentIntentId`, `confirmation` (Stripe's page for the bank's confirmation: `sessionId`, `url`, `expiresAt`), `paidAt`, `begunAt`, `declined` (`code`, `message`), `refundedAt`, `refundReason` (`start_failed`, `never_began`, `charge_unfinished`), `refundDetail` (the app's words), `refundId`, `abandonedAt`, `expiresAt` (400 days). A partition of its own, so the account's query never reads the runs |
+| Run usage | `USER#<sub>` | `USAGE` | | | OneProfile Run's runs of the calendar month (UTC) that were charged and began: `periodEnd` (the first moment of the next month), `runs`, `cents` (what they were charged, after promo codes and credits; none on a month counted before them, each then Run's price), `lastRunAt`. Read with the account (access pattern 1), for `GET /me`'s count |
+| Run | `RUNS#<sub>` | `RUN#<runId>` | | | A run a Run account started (`POST /runs`): `kind` (`yolo` or `site`), `startedAt` (the server's time of its first request: its 24 hours start then), `state` (`charging`, `confirming` (its bank asked the customer to confirm), `paid`, `begun`, `declined`, `refunding`, `refunded`, `abandoned`, or `retry`), `retryOf` (the charged run a retry is part of), `amountCents` (what is charged), `listCents` (Run's price), `promotion` (the promo code that took `offCents` off, and `once` where that used it), `creditCents` (the referral credits it took), `paymentIntentId`, `confirmation` (Stripe's page for the bank's confirmation: `sessionId`, `url`, `expiresAt`), `paidAt`, `begunAt`, `declined` (`code`, `message`), `refundedAt`, `refundReason` (`start_failed`, `never_began`, `charge_unfinished`), `refundDetail` (the app's words), `refundId`, `abandonedAt`, `expiresAt` (400 days). A partition of its own, so the account's query never reads the runs |
 | Run's cover | `RUNS#<sub>` | `COVER#<startedAt>#<runId>` | | | What a charged run covers for 24 hours, as the app's codes (opaque: HMACs with a key that never leaves the computer): `kind`, `profile`, `person` (its person's id), and for a site run alone `site`; a pass covers every start of its profile while it is the same person, a site alone that site. Deleted when the run is refunded. `expiresAt` (48 hours) |
 | Site request | `SITEREQUESTS` | `REQUEST#<domain>#<sub>` | | | An account's request of a site to add (`POST /site-requests`): `userId`, `name`, `url`, `domain`, `note`, `at` (when last asked), `firstAt`. One an account and domain: asking again changes it |
 | Requested domain | `SITEREQUESTS` | `DOMAIN#<domain>` | | | `domain`, `name` (the first request's), `count` (the accounts that asked), `firstAt`, `lastAt`, `status` (`new`, `planned`, `added`, `declined`: the owner's), `statusChangedAt`, `statusBy` (the owner's user id) |
 | Open run | `OPENRUNS` | `<startedAt>#<sub>#<runId>` | | | A run whose money is at stake (its charge not settled, or charged and not begun): `userId`, `runId`, `startedAt`; deleted when it begins, is refused, refunded or given up. The hourly sweep reads those a day old. `expiresAt` (30 days, a backstop) |
+| Referral code | `REFERRALCODE#<code>` | `CODE` | | | `userId` (the account whose code it is), `createdAt`: put with the account's `referralCode`, each on condition there was none |
+| Referral | `USER#<sub>` | `REFERRED` | | | The friend's code the account entered (`POST /referrals/claim`): `referrerId` (the friend's account), `code`, `referredAt`, `state` (`PENDING`, `CREDITED`, `REFUSED`), `paidAt` (its first payment kept), `settledAt`, `reason` (a refusal's: `same_computer`, `same_payment_method`, `own_code`). Read with the account |
+| Referral owed | `OWEDREFERRALS` | `<paidAt>#<sub>` | | | A referral whose first payment was kept and whose friend isn't credited yet: `userId`, `paidAt`; deleted as it is settled. The hourly sweep reads them all. `expiresAt` (90 days, a backstop) |
+| Credits | `USER#<sub>` | `CREDITS` | | | The account's referral credits, in US cents: `balanceCents` (what is left), `earnedCents`, `referrals`. Read with the account |
+| Credit used on an invoice | `RUNS#<sub>` | `CREDITUSE#<invoiceId>` | | | Credits taken for a Pro or Business invoice: `invoiceId`, `customerId`, `cents`, `at`, and once on the Stripe customer's balance, `balanceTransactionId`. In the runs partition, which the account's query never reads |
+| Promo code redeemed | `USER#<sub>` | `PROMOTION#<promotionCodeId>` | | | A promo code the account redeemed for Run's runs (`POST /promotions/redeem`), as Stripe's said then: `code`, `percentOff` or `amountOffCents`, `duration` (`once`, `repeating`), `months`, `redeemedAt`, `until` (a repeating one's end), and for a once one, `usedBy` (the run that used it) and `usedAt`. Read with the account. One with its key alone (a once code given back after it was replaced) is read by nothing |
+| Promo code's runs | `PROMO#<promotionCodeId>` | `COUNT` | | | `code`, `runRedemptions`: the Run accounts that redeemed it, counted with Stripe's own against its most |
 
 `<sub>` is the Cognito user id; `<plan>` is `pro` or `run`. The `VERIFY#` and `TAKEOVER#`
 codes of before codes were dropped (and the account's `recentCodes`) are read by nothing; each
@@ -374,6 +381,24 @@ Access patterns:
     worked out from (`ACCOUNT`, `TRIAL`, `SUBSCRIPTION`, `TESTER`, `BUSINESS`, `USAGE`, `DEVICE#`),
     the `RUN#` records and the `TRIALSIGNUP#` items (of which only `takenAt` is read), with the user
     pool's listing for emails and sign-up times.
+19. **A referral**: its code made with the account's, a `TransactWriteItems` putting
+    `REFERRALCODE#<code>` and setting the account's `referralCode`, each on condition there was
+    none; entered, a `PutItem` of `REFERRED` (`attribute_not_exists`); its first payment marked, a
+    transaction setting its `paidAt` (on condition it is `PENDING` without one) and putting its
+    `OWEDREFERRALS` item; settled, a transaction setting its `state` (on condition it is still
+    `PENDING`), deleting the `OWEDREFERRALS` item and, credited, adding the credit to the friend's
+    `CREDITS` (`ADD`, which makes the item the first time). So a friend is credited once a
+    referral, however many payments or sweeps meet it.
+20. **A charge's codes and credits**: a run's record put (access pattern 15) in one
+    transaction with, for a `once` code, its `PROMOTION#` item's `usedBy` set on condition it has
+    none, and for credits, `CREDITS`' `balanceCents` lowered on condition it has them; a run settled
+    with no money kept gives them back in its own transaction (`usedBy` removed, the credits added).
+    An invoice's credits: a transaction putting `CREDITUSE#<invoiceId>` (`attribute_not_exists`)
+    and lowering `balanceCents` on condition it has them.
+21. **A promo code redeemed for Run**: a transaction putting the account's `PROMOTION#` item
+    (`attribute_not_exists`) and adding 1 to the code's `PROMO#` count on condition it is below its
+    room (its most, less Stripe's own redemptions), so two accounts redeeming its last at once can't
+    both pass it.
 
 Time to live only tidies expired items away (it can lag by hours); every check compares times
 itself (`leaseUntil`, a code's `expiresAt`), so nothing depends on when an item is deleted.
@@ -1697,3 +1722,63 @@ The captain's change: "Monthly price is now updated to $199 and per run is updat
   alone: "Your tester access covers 2 people. Remove one first.", as is a refused claim's.
 - **Terms**: section 4's prices and profiles, section 5's trial and section 6's run charge and plan
   moves. Prod's Stripe is still in test mode with no customer billed, so the version stays 2026-10.
+
+### Promo codes and referrals
+
+The captain's ask (firstmate's brief, `data/pq-promo-referral`): "Promo codes and referrals:
+Stripe promotion codes at checkout ('first month 20% off'), and a refer-a-friend credit."
+
+**Promo codes** are Stripe's: the owner makes them in the Admin view's **Promotions** panel
+(`POST /admin/promotions`, the owner's alone), each a coupon (a percent or an amount off, once or
+for 1 to 36 months, its name the code) with a promotion code of the owner's words, which may end
+on a last day and be redeemed a most number of times; both carry the metadata
+`oneprofile_promotion`, and only those are listed, ended or redeemed. Pro's and Business's
+Checkout take them themselves (`allow_promotion_codes`), so Stripe takes a code off the
+subscription as its coupon says and counts it. OneProfile Run's runs are charged by the backend,
+one PaymentIntent a run, which no coupon applies to, so a Run account redeems a code in the app
+(the Account card's **Have a promo code?**, `POST /promotions/redeem`): the code is read from
+Stripe then, and the account keeps it (`PROMOTION#`) as it was. Each run's charge takes it off
+(`runPrice`, `backend/src/lib/promotions.ts`): once, the next charged run (the run's record marks
+it used in the same transaction, and gives it back where the run's money is); repeating, every
+run until its months from the redemption are over. A code's most counts Stripe's redemptions and
+the Run accounts' (`PROMO#` count, its condition) together; the one that reaches it ends the code
+in Stripe, so no checkout takes it after. One at a time on Run, each once an account.
+
+**Referrals**: every account has a referral code, made at its first `GET /me` with the terms
+accepted (8 of `ABCDEFGHJKMNPQRSTUVWXYZ23456789`, with no 0, 1, I, L or O to misread, its
+`REFERRALCODE#` item naming the account), and a link to give (`billing/refer.html?code=<code>` on
+the downloads distribution, published by `scripts/billing-pages.mjs`, which says the code to
+enter and links the latest installers: an installer can't carry the code, so the new account types
+it). A new account enters it at sign-up (the form's **Referral code (optional)**, sent once its
+terms are accepted) or from the Account card's **Have a referral code?**, before it chooses a plan
+(`POST /referrals/claim`). Its first payment that is kept credits the friend $50 (`referralPaid`,
+`backend/src/lib/referrals.ts`): a Pro or Business invoice paid with money (the webhook's
+`invoice.paid`), or a Run run whose first site started (`POST /runs/{runId}/begin`): a run refunded
+because it never began is no payment, or a referral would cost nothing. A refusal of oneself is
+checked twice: when the code is entered (the two accounts' computers: each `GET /me` records its
+computer's key on the account, `computers`, as a trial's is keyed), and when the payment comes,
+the computers again and the cards (Stripe's fingerprints of each customer's saved cards, which are
+the same for the same card on any customer): either in common, `REFUSED`. One credit a referred
+account (its `REFERRED` item settles once), recorded on the friend's `CREDITS`. Should crediting
+fail after the payment was marked (Stripe not answering), the hourly sweep settles it
+(`OWEDREFERRALS`).
+
+**Credits** are the backend's, never cash. A Run charge takes them after the code, before it is
+made, never below $0.50 (the run's record takes them in its own transaction, and gives them back
+where its money is). A Pro or Business invoice gets them through Stripe's customer balance:
+`invoice.created` (a renewal's draft, which Stripe finalizes an hour on, after the webhook answered)
+takes as many as its total (`CREDITUSE#`, once an invoice) and puts them on the customer's balance
+(a negative balance transaction, made once, its metadata naming the invoice), which the invoice
+takes as it is finalized. A subscription's first invoice, finalized at its checkout, gets none:
+credits come off the next. The Account card shows the referral link with **Copy link**, and what
+the account's referrals earned and has left.
+
+| | Where |
+| --- | --- |
+| Owner's codes | `POST`, `GET /admin/promotions`, `POST /admin/promotions/{promotionId}/end` (`infra/lib/rewards.ts`) |
+| A Run account's code | `POST /promotions/redeem`; taken off in `POST /runs` |
+| A friend's code | `POST /referrals/claim`; credited in `POST /runs/{runId}/begin`, the webhook's `invoice.paid` and the sweep |
+| Credits on an invoice | the webhook's `invoice.created`, a new event of the endpoint's (`npm run stripe -- setup` adds it) |
+
+The terms (section 6) say what a code and a credit give; the privacy policy what is kept for them.
+The version stays 2026-10, as no customer is billed in live mode yet.

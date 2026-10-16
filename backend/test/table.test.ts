@@ -45,6 +45,9 @@ test("an account's record is one consistent query on its partition, every page o
     profiles: [],
     lease: null,
     usage: { PK: "USER#u", SK: "USAGE", periodEnd: "p", runs: 2 },
+    referred: null,
+    credits: null,
+    promotions: [],
   });
   assert.deepEqual(
     sent.map((command) => command.input),
@@ -56,7 +59,7 @@ test("an account's record is one consistent query on its partition, every page o
 });
 
 test("a new account's record is empty", async () => {
-  assert.deepEqual(await table(() => ({ Items: [] })).accounts.record("u"), { account: null, trial: null, subscription: null, tester: null, business: null, entitlements: null, devices: [], profiles: [], lease: null, usage: null });
+  assert.deepEqual(await table(() => ({ Items: [] })).accounts.record("u"), { account: null, trial: null, subscription: null, tester: null, business: null, entitlements: null, devices: [], profiles: [], lease: null, usage: null, referred: null, credits: null, promotions: [] });
 });
 
 test("a plan's entitlements are its PLAN# item, read as it is", async () => {
@@ -187,7 +190,7 @@ test("an account's devices and profile claims are sorted into its record, each n
   }));
   const record = await accounts.record("u");
   assert.deepEqual(record.devices.map((device) => [device.installationId, device.status]), [[DEVICE.installationId, "ACTIVE"]]);
-  assert.deepEqual(Object.keys(record).sort(), ["account", "business", "devices", "entitlements", "lease", "profiles", "subscription", "tester", "trial", "usage"]);
+  assert.deepEqual(Object.keys(record).sort(), ["account", "business", "credits", "devices", "entitlements", "lease", "profiles", "promotions", "referred", "subscription", "tester", "trial", "usage"]);
   assert.deepEqual(record.profiles.map((profile) => profile.key), ["key1"]);
 });
 

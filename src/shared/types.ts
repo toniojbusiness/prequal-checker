@@ -445,6 +445,8 @@ export interface YoloSite {
    * (src/main/codeQuota.ts). Until when, ISO, and why.
    */
   deferred?: { until: string; reason: string };
+  /** Run again, once, by its scheduled run after it failed. */
+  retried?: boolean;
 }
 
 /**
@@ -467,6 +469,8 @@ export interface YoloRun {
   interrupted?: boolean;
   /** ISO time it was last continued after a stop or the app closing. */
   resumedAt?: string;
+  /** ISO time its scheduled run ran its failed sites again. */
+  retriedAt?: string;
   /** How many of the section's sites it left out as done or with an account. */
   skipped?: number;
   /** How many of its sites it takes at once, when more than one: the first in the site panel, the others beside it, unseen. */
@@ -482,6 +486,77 @@ export interface YoloRun {
    */
   waiting?: { until: string; reason: string; limit?: boolean };
   sites: YoloSite[];
+}
+
+/** How often a scheduled YOLO run starts: once, at the next time of day it names, or every day at it. */
+export type ScheduleRepeat = "once" | "daily";
+
+/**
+ * A scheduled YOLO run (src/main/schedule.ts): at its time of day, while the app is open, a YOLO run
+ * of each of its sections for each of its profiles, one after another, as one started by hand;
+ * then, once, its sites that failed again. It holds no profile values.
+ */
+export interface Schedule {
+  /** In the sidebar's order (SITE_SECTIONS). */
+  sections: SiteSection[];
+  /** Profile ids, in the profile menu's order. */
+  profiles: string[];
+  /** The time of day, "HH:MM" on a 24-hour clock, in the computer's time zone. */
+  time: string;
+  repeat: ScheduleRepeat;
+  /** How many sites each run takes at once, as the YOLO confirmation's Sites at once. */
+  parallel: number;
+  /** When it was saved, ISO: it starts at the first of its times after. */
+  savedAt: string;
+}
+
+/** One YOLO run of a scheduled run: a section, for a profile. */
+export interface ScheduledPass {
+  /** The profile's id, and its name as it was then. */
+  profile: string;
+  name: string;
+  section: SiteSection;
+  state: "queued" | "running" | "ended";
+  /** Why it didn't run, or ran no site: "Every site is done.", the free trial's words. */
+  note?: string;
+  /** How its run left its sites, once it ran: after its failed sites were run again, as they were then. */
+  done?: number;
+  needsYou?: number;
+  failed?: number;
+  skipped?: number;
+  /** How many of its failed sites were run again. */
+  retried?: number;
+}
+
+/** A scheduled run: going on, or the last one, ended, missed or not started. */
+export interface ScheduledRun {
+  /** The time it was due, ISO. */
+  dueAt: string;
+  /** Unset while it goes on. */
+  endedAt?: string;
+  /** Stop was clicked: the run going on ends after its site, and no more start. */
+  stopping?: boolean;
+  /** It didn't start (the app wasn't open then, or a site was running), or it ended before its last pass: why. */
+  note?: string;
+  /** It didn't start: the app wasn't open at its time, or the computer was asleep. */
+  missed?: boolean;
+  /** Its failed sites run again at this time, ISO, while it waits for it. */
+  retryAt?: string;
+  /** The app closed before it ended. */
+  interrupted?: boolean;
+  passes: ScheduledPass[];
+}
+
+/** The scheduled run as the sidebar shows it. */
+export interface ScheduleView {
+  schedule: Schedule | null;
+  /** When it next starts, ISO, or null for none (a once run that has run). */
+  next: string | null;
+  /** The one going on, or the last. */
+  last: ScheduledRun | null;
+  /** Whether the app opens when the user logs in to the computer, where it can (`loginItems`). */
+  openAtLogin: boolean;
+  loginItems: boolean;
 }
 
 /** The sites a YOLO run that has ended didn't get to, which Continue runs: queued, or stopped part way. */
@@ -817,8 +892,8 @@ export interface PlanView {
   plan: "pro" | "run" | "business" | null;
   /** How many people's profiles the plan covers (GET /me's `profiles.max`, else `entitlements.maxProfiles`): null for any number, or where the answer doesn't say. */
   maxProfiles: number | null;
-  /** On OneProfile Run, the runs charged this month that started, and what each costs, in US cents: the card's count. Null on any other plan. */
-  usage: { runs: number; centsPerRun: number } | null;
+  /** On OneProfile Run, the runs charged this month that started, what each costs, and what they were charged after promo codes and credits, in US cents: the card's count. Null on any other plan. */
+  usage: { runs: number; centsPerRun: number; chargedCents?: number } | null;
   /** The owner's account (unrestricted, never billed), a tester's while its grant runs, or neither: the backend's to say, from the token's group and the account's items. */
   role: "owner" | "tester" | null;
   /** A tester's grant's end, running or over; null with none (until cancelled) or no grant. */
@@ -1109,6 +1184,69 @@ export interface SiteRequestRow {
   requests: { userId: string; email: string; name: string; url: string; note: string; at: string }[];
 }
 
+/**
+ * The account's referral link and credits, and the promo code its OneProfile Run runs are charged
+ * with (src/main/api/rewardsService.ts), for the Account card: a display of GET /me's answer and of
+ * what entering a code answered. The backend decides every one of them.
+ */
+export interface RewardsView {
+  /** "unknown": not asked yet, signed out, the owner's (no referrals), or the backend didn't say. */
+  state: "unknown" | "ready";
+  /** The account's link to give a friend, and its code; what its referrals earned, and what is left of it. */
+  referral: { code: string; link: string | null; referrals: number; earnedCents: number; creditCents: number } | null;
+  /** The friend's code the account entered, and how it stands: waiting on the account's first payment, credited, or refused. */
+  referredBy: { code: string; state: "PENDING" | "CREDITED" | "REFUSED" } | null;
+  /** Whether a friend's code may still be entered: none entered, and no plan chosen yet. */
+  canEnterCode: boolean;
+  /** The promo code OneProfile Run's runs are charged with, and what it takes off, in words ("20% off your next run"); null for none. */
+  promotion: { code: string; words: string } | null;
+  /** Whether a promo code may be redeemed here: a OneProfile Run account with none taking anything off. Pro's and Business's are entered at checkout. */
+  canRedeem: boolean;
+  /** What a code entered answered, said for a while: applied, or why not. */
+  notice: string | null;
+}
+
+/**
+ * The owner's promo codes (src/main/api/promotionService.ts), for the Admin view's Promotions panel:
+ * offered only when the backend says the account is the owner's, and every action decided by it.
+ */
+export interface PromotionsPanelView {
+  /** "unknown": not asked yet, or not the owner's; "ready": listed; "offline": the backend didn't answer (`problem` says so). */
+  state: "unknown" | "ready" | "offline";
+  promotions: PromotionRow[];
+  problem: string | null;
+  /** What the owner should know that their request didn't answer: a code made, a code ended. */
+  notice: string | null;
+}
+
+/** One of the owner's promo codes, as the panel lists it. */
+export interface PromotionRow {
+  id: string;
+  code: string;
+  percentOff: number | null;
+  amountOffCents: number | null;
+  duration: "once" | "repeating" | "forever";
+  months: number | null;
+  expiresAt: string | null;
+  maxRedemptions: number | null;
+  /** Every redemption: at Stripe's checkouts and for OneProfile Run's runs. */
+  redemptions: number;
+  state: "ACTIVE" | "EXPIRED" | "USED_UP" | "ENDED";
+  createdAt: string;
+}
+
+/** A promo code as the owner asks for one: a percent or an amount off (in US cents), once or for `months`, an end and a most, if given. */
+export interface NewPromotion {
+  code: string;
+  percentOff: number | null;
+  amountOffCents: number | null;
+  duration: "once" | "repeating";
+  months: number | null;
+  /** Its last day, as a date ("2026-12-31"): it ends as that day does, in this computer's time zone. */
+  lastDay: string | null;
+  maxRedemptions: number | null;
+}
+
 /** The documents the sign-up's checkbox agrees to, opened in the browser (config/terms.json). */
 export type AccountDocument = "terms" | "privacy";
 
@@ -1230,6 +1368,21 @@ export interface Api {
   /** Ends the health check going on: no more sites start, and those running stop. */
   stopHealth(): void;
   onHealth(callback: (view: HealthView) => void): void;
+  /** The scheduled run, its next start and the last one. */
+  getSchedule(): Promise<ScheduleView>;
+  /** Saves the scheduled run in place of any, from its next time on. */
+  saveSchedule(schedule: Omit<Schedule, "savedAt">): Promise<ScheduleView>;
+  /** Removes the scheduled run; one going on goes on. */
+  removeSchedule(): Promise<ScheduleView>;
+  /** Opens the app when the user logs in to the computer, or no longer. */
+  setOpenAtLogin(open: boolean): Promise<ScheduleView>;
+  /** Ends the scheduled run going on: its YOLO run after its sites running, and its wait to run failed sites again. */
+  stopScheduled(): void;
+  onSchedule(callback: (view: ScheduleView) => void): void;
+  /** The main process changed the profile in use itself, for a scheduled run: everything shown of the last one is dropped. */
+  onProfilesSwitched(callback: (view: ProfilesView) => void): void;
+  /** Whether the profile editor is open: a scheduled run waits for it to close before changing profiles. */
+  setEditing(editing: boolean): void;
   getTheme(): Promise<Theme>;
   /** Applies the theme at once and remembers it across restarts. */
   setTheme(theme: Theme): Promise<void>;
@@ -1263,8 +1416,11 @@ export interface Api {
   getUpgrade(): Promise<UpgradeView>;
   /** What such a button asks for, for `plan` where it buys one: Stripe's page, opened in the browser. */
   startUpgrade(action: UpgradeAction, plan?: "pro" | "run" | "business"): Promise<UpgradeView>;
-  /** Makes an account, `agreed` being the terms checkbox (it must be ticked), and signs in to it: the backend checks the email, and emails nothing. */
-  signUp(email: string, password: string, agreed: boolean): Promise<AuthView>;
+  /**
+   * Makes an account, `agreed` being the terms checkbox (it must be ticked), and signs in to it: the
+   * backend checks the email, and emails nothing. A friend's `referralCode`, if typed, is entered once the terms are accepted.
+   */
+  signUp(email: string, password: string, agreed: boolean, referralCode?: string): Promise<AuthView>;
   /** Emails the password reset's code again. */
   resendCode(): Promise<AuthView>;
   /** Signs in. The password is used for this sign-in only, never kept. */
@@ -1357,4 +1513,22 @@ export interface Api {
   setSiteRequestStatus(domain: string, status: SiteRequestStatus): Promise<AdminFetched<SiteRequestRow[]>>;
   /** Suggests a site to add (any signed-in account): what to tell the user, or a refusal thrown in words. */
   suggestSite(name: string, url: string, note: string): Promise<string>;
+  /** The account's referral link and credits and its Run promo code, as GET /me last said them (asked now if not yet). */
+  getRewards(): Promise<RewardsView>;
+  /** Enters a friend's referral code, before the account chooses a plan. A refusal is the view's notice. */
+  enterReferralCode(code: string): Promise<RewardsView>;
+  /** Redeems a promo code for OneProfile Run's runs. A refusal is the view's notice. */
+  redeemPromotion(code: string): Promise<RewardsView>;
+  /** Copies the account's referral link to the clipboard: false when there is none. */
+  copyReferralLink(): Promise<boolean>;
+  /** Told of the rewards as GET /me answers them, and signed out. */
+  onRewards(callback: (view: RewardsView) => void): void;
+  /** The owner's promo codes, asked of the backend now: refused there for any account but the owner's. */
+  getPromotions(): Promise<PromotionsPanelView>;
+  /** Makes a promo code in Stripe. A refusal throws, in words. */
+  createPromotion(request: NewPromotion): Promise<PromotionsPanelView>;
+  /** Ends a promo code: no checkout or run takes it from now. */
+  endPromotion(id: string): Promise<PromotionsPanelView>;
+  /** Told of the promo codes as they change outside a request (signed out, they are forgotten). */
+  onPromotions(callback: (view: PromotionsPanelView) => void): void;
 }

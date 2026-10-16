@@ -116,7 +116,8 @@ test("the bundled GET /me starts a trial: the secret read from Secrets Manager, 
     assert.deepEqual([answer.account.trial.signupsLeft, answer.entitlements], [30, { maxDevices: 2, maxProfiles: null, swapsPer30Days: 2 }]);
     assert.deepEqual(
       sent.map((call) => call.target),
-      ["DynamoDB_20120810.Query", "secretsmanager.GetSecretValue", "DynamoDB_20120810.TransactWriteItems", "DynamoDB_20120810.GetItem", "DynamoDB_20120810.PutItem", "DynamoDB_20120810.UpdateItem"],
+      // The account's query, the trial's transaction, the plan seeded, the salt, the computer recorded and the referral code made.
+      ["DynamoDB_20120810.Query", "secretsmanager.GetSecretValue", "DynamoDB_20120810.TransactWriteItems", "DynamoDB_20120810.GetItem", "DynamoDB_20120810.PutItem", "DynamoDB_20120810.UpdateItem", "DynamoDB_20120810.UpdateItem", "DynamoDB_20120810.TransactWriteItems"],
     );
     assert.equal(answer.profiles.salt, "salt-of-the-stand-in");
     assert.ok(!JSON.stringify(sent).includes(machineKey), "the machine key itself is never written");

@@ -17,7 +17,9 @@ const machineKey = (id: string) => createHmac("sha256", "app").update(id).digest
 const THIS_COMPUTER = machineKey("this computer");
 const quiet = logger({ info: () => undefined, warn: () => undefined, error: () => undefined });
 const at = (iso: string) => () => new Date(iso);
-const options = (more: MeOptions = {}): MeOptions => ({ now: at("2026-10-14T12:00:00.250Z"), computerKey: async (key) => computerKeyOf(key, "backend-secret-of-the-tests-0123456789"), log: quiet, ...more });
+/** Referral codes made in turn: REF1, REF2, ... */
+let codes = 0;
+const options = (more: MeOptions = {}): MeOptions => ({ now: at("2026-10-14T12:00:00.250Z"), computerKey: async (key) => computerKeyOf(key, "backend-secret-of-the-tests-0123456789"), newCode: () => `REF${++codes}`, log: quiet, ...more });
 const me = (accounts: Accounts, more: MeOptions = {}) => meHandler(() => accounts, options(more));
 const ask = (accounts: Accounts, request: { sub?: string; key?: string | null; more?: MeOptions } = {}) =>
   me(accounts, request.more)(signedIn("GET /me", { ...claims, sub: request.sub ?? "user-123" }, { headers: { "x-installation-id": INSTALLATION, ...(request.key === null ? {} : { "x-machine-key": request.key ?? THIS_COMPUTER }) } }));
@@ -30,7 +32,7 @@ test("GET /me says who the caller of an access token is, and that a new account 
   assert.deepEqual(body(response), {
     userId: "user-123",
     terms: { current: CURRENT_TERMS, accepted: null },
-    account: { state: "EXPIRED", plan: null, access: { allowed: false, reason: "terms_required" }, trial: null, subscription: null, usage: null, role: null, tester: null, business: null },
+    account: { state: "EXPIRED", plan: null, access: { allowed: false, reason: "terms_required" }, trial: null, subscription: null, usage: null, role: null, tester: null, business: null, referral: null, promotion: null },
     entitlements: null,
   });
   assert.deepEqual(keys(), [], "nothing is written before the terms are accepted");
@@ -49,6 +51,7 @@ test("the first GET /me after the terms are accepted starts a Pro trial of 30 si
   const { accounts, item, put } = memoryAccounts();
   await accept(accounts);
   const first = body(await ask(accounts));
+  const code = first.account.referral.code;
   assert.deepEqual(first.account, {
     state: "TRIAL",
     plan: "pro",
@@ -59,7 +62,12 @@ test("the first GET /me after the terms are accepted starts a Pro trial of 30 si
     role: null,
     tester: null,
     business: null,
+    // Its referral code, made now, and no friend's entered yet: it may enter one until it chooses a plan.
+    referral: { code, link: null, referrals: 0, earnedCents: 0, creditCents: 0, referredBy: null, canEnterCode: true },
+    promotion: null,
   });
+  assert.match(code, /^REF\d+$/);
+  assert.deepEqual(item(`REFERRALCODE#${code}`, "CODE"), { userId: "user-123", createdAt: "2026-10-14T12:00:00Z" });
   // Pro's computers, for any number of profiles.
   assert.deepEqual(first.entitlements, { maxDevices: 2, maxProfiles: null, swapsPer30Days: 2 });
   const computer = computerKeyOf(THIS_COMPUTER, "backend-secret-of-the-tests-0123456789");
@@ -83,7 +91,8 @@ test("a second account from the same computer gets no trial; from a computer tha
   await accept(accounts, "second");
   assert.equal(body(await ask(accounts, { sub: "first" })).account.state, "TRIAL");
   const second = body(await ask(accounts, { sub: "second" }));
-  assert.deepEqual(second.account, { state: "EXPIRED", plan: null, access: { allowed: false, reason: "trial_used_on_this_computer" }, trial: null, subscription: null, usage: null, role: null, tester: null, business: null });
+  const { referral: _referral, ...account } = second.account;
+  assert.deepEqual(account, { state: "EXPIRED", plan: null, access: { allowed: false, reason: "trial_used_on_this_computer" }, trial: null, subscription: null, usage: null, role: null, tester: null, business: null, promotion: null });
   assert.equal(second.entitlements, null);
   assert.equal(item("USER#second", "TRIAL"), undefined);
   // The refusal isn't kept: signed in on a computer that never had a trial, the account gets its own.
@@ -111,14 +120,15 @@ test("GET /me's profiles: the people claimed, the plan's, the salt, and the pers
   assert.deepEqual(body(await ask(accounts)).profiles.nextSwapAt, "2026-10-31T00:00:00Z");
 });
 
-test("without a machine key, or with one that isn't one, no trial starts, and nothing is written", async () => {
+test("without a machine key, or with one that isn't one, no trial starts, and nothing is written but the account's referral code", async () => {
   for (const key of [null, "", "not-a-key", `${THIS_COMPUTER}x`, "../../etc/passwd/../../etc/passwd/../../etc/pa"]) {
-    const { accounts, keys } = memoryAccounts();
+    const { accounts, keys, item } = memoryAccounts();
     await accept(accounts);
     const before = keys().length;
     const answer = body(await ask(accounts, { key }));
     assert.deepEqual([answer.account.state, answer.account.access.reason], ["EXPIRED", "computer_unidentified"], String(key));
-    assert.equal(keys().length, before, String(key));
+    assert.deepEqual(keys().slice(before), [`REFERRALCODE#${answer.account.referral.code}|CODE`], String(key));
+    assert.equal(item("USER#user-123", "ACCOUNT")?.computers, undefined, "no computer recorded");
   }
 });
 
@@ -197,6 +207,9 @@ test("no trial starts for an account that is disabled or already has a subscript
     role: null,
     tester: null,
     business: null,
+    // A plan chosen: too late to enter a friend's referral code.
+    referral: { code: subscribed.account.referral.code, link: null, referrals: 0, earnedCents: 0, creditCents: 0, referredBy: null, canEnterCode: false },
+    promotion: null,
   });
   assert.deepEqual(subscribed.entitlements, { maxDevices: 1, maxProfiles: null, swapsPer30Days: 2 });
   assert.equal(item("USER#subscribed", "TRIAL"), undefined);

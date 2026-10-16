@@ -52,8 +52,9 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
   let upgrade: UpgradeView | null = null;
   let upgradeSaid: string | null = null;
   let form: Form = "sign-in";
-  /** What the user typed that isn't secret, kept across a re-render: the email. Never a password or a code. */
+  /** What the user typed that isn't secret, kept across a re-render: the email, and a friend's referral code. Never a password or a code. */
   let email = "";
+  let referral = "";
   let rendered = "";
   let open = false;
 
@@ -160,14 +161,21 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
 
   function signUpForm(): HTMLElement {
     const { box, label } = agreement();
+    // A friend's code, from their referral link's page: 8 letters and numbers, entered once the account is made.
+    const code = h("input", { name: "referral", value: referral, autocomplete: "off", spellcheck: false, maxLength: 12, placeholder: "K7Q2M9XD" });
+    code.addEventListener("input", () => (referral = code.value));
+    const codeProblem = () => (referral.trim() && !/^[A-HJ-KM-NP-Z2-9]{8}$/.test(referral.toUpperCase().replace(/[\s-]+/g, "")) ? "A referral code is 8 letters and numbers, like K7Q2M9XD. Check it, or leave it empty." : null);
     return stepForm({
       title: "Create your account",
-      fields: [field("Email", emailInput()), field("Password", passwordInput(true), PASSWORD_POLICY), label],
+      fields: [field("Email", emailInput()), field("Password", passwordInput(true), PASSWORD_POLICY), field("Referral code (optional)", code, "From a friend's OneProfile referral link."), label],
       submit: "Create account",
       busy: "Creating account…",
       after: [other("Already have an account?", "Sign in", "sign-in")],
-      check: (el) => (!emailOf(el) ? "Enter your email address." : (passwordProblem(valueOf(el, "password")) ?? (box.checked ? null : "Tick the box to agree to the Terms of Service and Privacy Policy."))),
-      send: (el) => api.signUp(email, valueOf(el, "password"), box.checked),
+      check: (el) => (!emailOf(el) ? "Enter your email address." : (passwordProblem(valueOf(el, "password")) ?? codeProblem() ?? (box.checked ? null : "Tick the box to agree to the Terms of Service and Privacy Policy."))),
+      send: (el) => api.signUp(email, valueOf(el, "password"), box.checked, referral.trim()),
+      done: (next) => {
+        if (next.email) referral = "";
+      },
     });
   }
 

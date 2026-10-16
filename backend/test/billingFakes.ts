@@ -1,5 +1,7 @@
-import type { SubscriptionItem, UsageItem } from "../src/lib/accounts.ts";
-import { type PaymentProvider, type ProviderSubscription, type RunCardSession, type RunConfirmation, type RunPayment, SignatureInvalid, type WebhookEvent } from "../src/lib/payments.ts";
+import type { CreditsItem, PromotionItem, SubscriptionItem, UsageItem } from "../src/lib/accounts.ts";
+import { type PaymentProvider, type ProviderInvoice, type ProviderSubscription, type RunCardSession, type RunConfirmation, type RunPayment, SignatureInvalid, type WebhookEvent } from "../src/lib/payments.ts";
+import type { ProviderPromotion } from "../src/lib/promotions.ts";
+import { type CreditUse, OWED_REFERRALS, type OwedReferral, type Rewards } from "../src/lib/rewards.ts";
 import { type CoverItem, expiresAfter, OPEN_RUNS, type OpenRun, type RunItem, type Runs, type Transition } from "../src/lib/runs.ts";
 import { customerIndexKey, type Subscriptions } from "../src/lib/subscriptions.ts";
 import type { memoryAccounts } from "./accounts.ts";
@@ -72,6 +74,15 @@ export function fakeProvider() {
   const confirmations = new Map<string, RunConfirmation & { runId: string; card?: string }>();
   /** The prices made for Business accounts, by id: whose, how much, and whether still active (the account's lookup key is on its newest). */
   const prices = new Map<string, { userId: string; amountCents: number; active: boolean }>();
+  /** The owner's promo codes, by promotion code id; and others' (not the owner's), by code, which take a code too. */
+  const promotionCodes = new Map<string, ProviderPromotion>();
+  const othersCodes = new Set<string>();
+  /** The fingerprints of each customer's cards, where a test says them; else its card's own. */
+  const fingerprints = new Map<string, string[]>();
+  /** The invoices, by id. */
+  const invoices = new Map<string, ProviderInvoice>();
+  /** The credits put on each customer's balance: for which invoice, how much. */
+  const balances = new Map<string, Array<{ id: string; invoiceId: string; cents: number }>>();
   /** Makes the next calls of `call` fail, as Stripe not answering would. */
   const failing = new Set<string>();
   const fail = (call: string) => {
@@ -228,6 +239,68 @@ export function fakeProvider() {
       refunds.set(paymentIntentId, refund);
       return { refundId: refund.id };
     },
+    async promotions() {
+      calls.push({ call: "promotions" });
+      return [...promotionCodes.values()].reverse().map((promotion) => ({ ...promotion }));
+    },
+    async promotionByCode(code) {
+      calls.push({ call: "promotionByCode", code });
+      fail("promotionByCode");
+      const ours = [...promotionCodes.values()].filter((promotion) => promotion.code === code.toUpperCase()).reverse();
+      const found = ours.find((promotion) => promotion.active) ?? ours[0];
+      return found ? { ...found } : null;
+    },
+    async createPromotion(request) {
+      calls.push({ call: "createPromotion", ...request });
+      fail("createPromotion");
+      if (othersCodes.has(request.code) || [...promotionCodes.values()].some((promotion) => promotion.active && promotion.code === request.code)) return "code_taken";
+      const id = `promo_${++made}`;
+      const promotion: ProviderPromotion = {
+        id,
+        code: request.code,
+        couponId: `coupon_${made}`,
+        percentOff: request.percentOff,
+        amountOffCents: request.amountOffCents,
+        duration: request.duration,
+        months: request.months,
+        expiresAt: request.expiresAt,
+        maxRedemptions: request.maxRedemptions,
+        timesRedeemed: 0,
+        active: true,
+        createdAt: `2026-10-14T12:${String(made % 60).padStart(2, "0")}:00Z`,
+      };
+      promotionCodes.set(id, promotion);
+      return { ...promotion };
+    },
+    async endPromotion(id) {
+      calls.push({ call: "endPromotion", id });
+      fail("endPromotion");
+      const found = promotionCodes.get(id);
+      if (!found) return null;
+      found.active = false;
+      return { ...found };
+    },
+    async cardFingerprints(customerId) {
+      calls.push({ call: "cardFingerprints", customerId });
+      fail("cardFingerprints");
+      const card = customers.get(customerId)?.card;
+      return fingerprints.get(customerId) ?? (card ? [`fp_${card}`] : []);
+    },
+    async invoice(id) {
+      calls.push({ call: "invoice", id });
+      const found = invoices.get(id);
+      return found ? { ...found } : null;
+    },
+    async creditCustomer({ customerId, cents, invoiceId }) {
+      calls.push({ call: "creditCustomer", customerId, cents, invoiceId });
+      fail("creditCustomer");
+      const list = balances.get(customerId) ?? [];
+      const existing = list.find((entry) => entry.invoiceId === invoiceId);
+      if (existing) return existing.id;
+      const entry = { id: `cbtxn_${++made}`, invoiceId, cents };
+      balances.set(customerId, [...list, entry]);
+      return entry.id;
+    },
   };
   /** The events whose "signature" is good: by the signature header that carries them. */
   const signed = new Map<string, { body: string; event: WebhookEvent }>();
@@ -243,6 +316,11 @@ export function fakeProvider() {
     setups,
     confirmations,
     prices,
+    promotionCodes,
+    othersCodes,
+    fingerprints,
+    invoices,
+    balances,
     failing,
     /** Saves a card on the customer as its default, behaving as `behaves`. */
     card(customerId: string, behaves: FakeCard = "pays", id = `pm_${behaves}_${++made}`) {
@@ -285,7 +363,7 @@ export function fakeProvider() {
  */
 export function memoryRuns(memory: ReturnType<typeof memoryAccounts>) {
   const { item, put, keys } = memory;
-  const before: { move?: (transition: Transition) => void } = {};
+  const before: { move?: (transition: Transition) => void; start?: (run: RunItem) => void } = {};
   const runs: Runs = {
     async run(userId, runId) {
       const found = item(`RUNS#${userId}`, `RUN#${runId}`);
@@ -302,14 +380,21 @@ export function memoryRuns(memory: ReturnType<typeof memoryAccounts>) {
       return found ? (structuredClone(found) as unknown as UsageItem) : null;
     },
     async start(userId, run, open) {
+      before.start?.(run);
       if (item(`RUNS#${userId}`, `RUN#${run.runId}`)) return "conflict";
+      const promotion = run.promotion?.once ? item(`USER#${userId}`, `PROMOTION#${run.promotion.promotionCodeId}`) : undefined;
+      if (run.promotion?.once && (!promotion || promotion.usedBy)) return "conflict";
+      const credits = item(`USER#${userId}`, "CREDITS");
+      if (run.creditCents && Number(credits?.balanceCents ?? Number.NaN) < run.creditCents) return "conflict";
+      if (run.promotion?.once) put(`USER#${userId}`, `PROMOTION#${run.promotion.promotionCodeId}`, { usedBy: run.runId, usedAt: run.startedAt });
+      if (run.creditCents) put(`USER#${userId}`, "CREDITS", { balanceCents: Number(credits?.balanceCents) - run.creditCents });
       put(`RUNS#${userId}`, `RUN#${run.runId}`, { ...run });
       if (open) put(OPEN_RUNS, `${run.startedAt}#${userId}#${run.runId}`, { userId, runId: run.runId, startedAt: run.startedAt, expiresAt: expiresAfter(run.startedAt, 30) });
       return "written";
     },
     async move(userId, { runId }, transition) {
       before.move?.(transition);
-      const { from, set, cover, settles, usage } = transition;
+      const { from, set, cover, settles, returns, usage } = transition;
       const current = item(`RUNS#${userId}`, `RUN#${runId}`) as RunItem | undefined;
       if (!current || !from.includes(current.state)) return "conflict";
       if (cover && "put" in cover && item(`RUNS#${userId}`, `COVER#${cover.put.startedAt}#${cover.put.runId}`)) return "conflict";
@@ -322,6 +407,13 @@ export function memoryRuns(memory: ReturnType<typeof memoryAccounts>) {
       if (cover && "put" in cover) put(`RUNS#${userId}`, `COVER#${cover.put.startedAt}#${cover.put.runId}`, { ...cover.put });
       if (cover && "delete" in cover) memory.remove(`RUNS#${userId}`, `COVER#${cover.delete.startedAt}#${cover.delete.runId}`);
       if (settles) memory.remove(OPEN_RUNS, `${settles.startedAt}#${userId}#${runId}`);
+      if (returns?.promotion?.once) {
+        const key = `PROMOTION#${returns.promotion.promotionCodeId}`;
+        const { usedBy: _by, usedAt: _at, ...rest } = item(`USER#${userId}`, key) ?? {};
+        memory.remove(`USER#${userId}`, key);
+        put(`USER#${userId}`, key, rest);
+      }
+      if (returns?.creditCents) put(`USER#${userId}`, "CREDITS", { balanceCents: Number(item(`USER#${userId}`, "CREDITS")?.balanceCents ?? 0) + returns.creditCents });
       if (usage) {
         memory.remove(`USER#${userId}`, "USAGE");
         put(`USER#${userId}`, "USAGE", { ...usage.next });
@@ -340,4 +432,94 @@ export function memoryRuns(memory: ReturnType<typeof memoryAccounts>) {
     },
   };
   return { runs, before };
+}
+
+/**
+ * The table's rewards in memory, over the same items as memoryAccounts (so GET /me and the runs read
+ * what they wrote), checking the conditions tableRewards gives DynamoDB.
+ */
+export function memoryRewards(memory: ReturnType<typeof memoryAccounts>) {
+  const { item, put, keys } = memory;
+  const before: { settle?: () => void } = {};
+  const user = (userId: string) => `USER#${userId}`;
+  const credits = (userId: string) => item(user(userId), "CREDITS") as unknown as CreditsItem | undefined;
+  const add = (userId: string, fields: Partial<Record<"balanceCents" | "earnedCents" | "referrals", number>>) => {
+    const found = credits(userId);
+    put(user(userId), "CREDITS", Object.fromEntries(Object.entries(fields).map(([name, n]) => [name, Number(found?.[name as keyof CreditsItem] ?? 0) + Number(n)])));
+  };
+  const promotions = (userId: string) =>
+    keys()
+      .filter((key) => key.startsWith(`${user(userId)}|PROMOTION#`))
+      .map((key) => ({ ...structuredClone(item(...(key.split("|") as [string, string]))), promotionCodeId: key.split("|PROMOTION#")[1] }) as unknown as PromotionItem)
+      .filter((promotion) => typeof promotion.code === "string");
+  const rewards: Rewards = {
+    async referrerOf(code) {
+      return (item(`REFERRALCODE#${code}`, "CODE")?.userId as string | undefined) ?? null;
+    },
+    async claimReferral(userId, referred) {
+      if (item(user(userId), "REFERRED")) return "conflict";
+      put(user(userId), "REFERRED", { ...referred });
+      return "written";
+    },
+    async markReferralPaid(userId, at) {
+      const referred = item(user(userId), "REFERRED");
+      if (referred?.state !== "PENDING" || referred.paidAt) return "conflict";
+      put(user(userId), "REFERRED", { paidAt: at });
+      put(OWED_REFERRALS, `${at}#${userId}`, { userId, paidAt: at, expiresAt: Math.floor(Date.parse(at) / 1000) + 90 * 86_400 });
+      return "written";
+    },
+    async settleReferral(userId, { state, reason, at, paidAt, referrerId, cents }) {
+      before.settle?.();
+      if (item(user(userId), "REFERRED")?.state !== "PENDING") return "conflict";
+      put(user(userId), "REFERRED", { state, settledAt: at, ...(reason ? { reason } : {}) });
+      memory.remove(OWED_REFERRALS, `${paidAt}#${userId}`);
+      if (state === "CREDITED") add(referrerId, { balanceCents: cents, earnedCents: cents, referrals: 1 });
+      return "written";
+    },
+    async owedReferrals(limit) {
+      return keys()
+        .filter((key) => key.startsWith(`${OWED_REFERRALS}|`))
+        .sort()
+        .slice(0, limit)
+        .map((key) => structuredClone(item(...(key.split("|") as [string, string]))) as unknown as OwedReferral);
+    },
+    async forgetOwed(owed) {
+      memory.remove(OWED_REFERRALS, `${owed.paidAt}#${owed.userId}`);
+    },
+    async credits(userId) {
+      const found = credits(userId);
+      return found ? structuredClone(found) : null;
+    },
+    async wallet(userId) {
+      const found = credits(userId);
+      return { credits: found ? structuredClone(found) : null, promotions: promotions(userId) };
+    },
+    async creditUse(userId, invoiceId) {
+      const found = item(`RUNS#${userId}`, `CREDITUSE#${invoiceId}`);
+      return found ? (structuredClone(found) as unknown as CreditUse) : null;
+    },
+    async useCredit(userId, use) {
+      if (item(`RUNS#${userId}`, `CREDITUSE#${use.invoiceId}`)) return "conflict";
+      if (Number(credits(userId)?.balanceCents ?? Number.NaN) < use.cents) return "conflict";
+      put(`RUNS#${userId}`, `CREDITUSE#${use.invoiceId}`, { ...use });
+      add(userId, { balanceCents: -use.cents });
+      return "written";
+    },
+    async creditApplied(userId, invoiceId, balanceTransactionId) {
+      if (!item(`RUNS#${userId}`, `CREDITUSE#${invoiceId}`)) throw new Error("The condition failed: no CREDITUSE item");
+      put(`RUNS#${userId}`, `CREDITUSE#${invoiceId}`, { balanceTransactionId });
+    },
+    async promotionRedemptions(ids) {
+      return new Map(ids.map((id) => [id, Number(item(`PROMO#${id}`, "COUNT")?.runRedemptions ?? 0)]));
+    },
+    async redeemPromotion(userId, { promotionCodeId, ...promotion }, room) {
+      if (item(user(userId), `PROMOTION#${promotionCodeId}`)) return "redeemed_before";
+      const count = Number(item(`PROMO#${promotionCodeId}`, "COUNT")?.runRedemptions ?? 0);
+      if (room !== null && count >= room) return "used_up";
+      put(user(userId), `PROMOTION#${promotionCodeId}`, { ...promotion });
+      put(`PROMO#${promotionCodeId}`, "COUNT", { code: promotion.code, runRedemptions: count + 1 });
+      return "redeemed";
+    },
+  };
+  return { rewards, before };
 }

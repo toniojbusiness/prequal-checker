@@ -10,6 +10,9 @@ const NAMES = { pro: "Pro", run: "Run", business: "Business" } as const;
  */
 export const PLAN_PRICES = { pro: "$199", run: "$50" } as const;
 
+/** What a referral earns the friend whose code it was, as the terms give it (legal/terms-of-service.md, section 6): taken off their next charges. */
+export const REFERRAL_CREDIT = "$50";
+
 /** What Run charges, in a line: a button's, and the Run plan's. */
 const RUN_CHARGE = `${PLAN_PRICES.run} per profile per run, charged when the run starts`;
 
@@ -122,7 +125,7 @@ export function termLines(terms: string): string[] {
 }
 
 /** What `cents` comes to, in dollars: "$19.98", "$1,250.00"; with `whole`, whole dollars without cents, as the plans' prices are written: "$100". */
-const dollars = (cents: number, whole = false) => {
+export const dollars = (cents: number, whole = false) => {
   const digits = whole && cents % 100 === 0 ? 0 : 2;
   return `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 };
@@ -131,7 +134,18 @@ const dollars = (cents: number, whole = false) => {
 export function runsSoFar(usage: PlanView["usage"]): string | null {
   if (!usage) return null;
   if (!usage.runs) return "No runs yet this month";
-  return `${usage.runs} run${usage.runs === 1 ? "" : "s"} this month · ${dollars(usage.runs * usage.centsPerRun, true)} charged`;
+  return `${usage.runs} run${usage.runs === 1 ? "" : "s"} this month · ${dollars(usage.chargedCents ?? usage.runs * usage.centsPerRun, true)} charged`;
+}
+
+/** A promo code's discount, in words: "20% off", "$10 off". */
+export function discountWords(promotion: { percentOff: number | null; amountOffCents: number | null }): string {
+  return promotion.percentOff !== null ? `${promotion.percentOff}% off` : `${dollars(promotion.amountOffCents ?? 0, true)} off`;
+}
+
+/** What a Run account's promo code takes off, in words: "20% off your next run", "$10 off each run until Jan 14". */
+export function promotionWords(promotion: { percentOff: number | null; amountOffCents: number | null; duration: string; until: string | null }): string {
+  const until = promotion.until && !Number.isNaN(Date.parse(promotion.until)) ? new Date(promotion.until).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : null;
+  return promotion.duration === "once" ? `${discountWords(promotion)} your next run` : `${discountWords(promotion)} each run${until ? ` until ${until}` : ""}`;
 }
 
 /**

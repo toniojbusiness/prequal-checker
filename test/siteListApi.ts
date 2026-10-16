@@ -3,7 +3,7 @@
 // send what main would (a run's status) and see what the sidebar asked for (the sites it ran).
 import { contextBridge } from "electron";
 import { fixtureSites } from "../src/main/fixtureSites";
-import type { Api, AuthView, ProfileView } from "../src/shared/types";
+import type { Api, AuthView, ProfileView, ScheduleView } from "../src/shared/types";
 
 const count = Number(process.argv.find((a) => a.startsWith("--fixture-sites="))?.split("=")[1] ?? 1500);
 const { sites, records, other } = fixtureSites(count);
@@ -36,6 +36,7 @@ const profile = {
 
 const profiles = { active: "a", profiles: [{ id: "a", name: "Sam Sample" }, { id: "b", name: "Sam Sample Jr" }], saved: ["a", "b"] };
 const none = () => {};
+const noSchedule: ScheduleView = { schedule: null, next: null, last: null, openAtLogin: false, loginItems: false };
 const noAccount: AuthView = { available: false, email: null, step: null, terms: null, lastEmail: null, notice: null };
 const noBackend = async (): Promise<AuthView> => {
   throw new Error("This build of the app has no account service to sign in to.");
@@ -111,6 +112,14 @@ const api: Api = {
   startHealth: async () => {},
   stopHealth: none,
   onHealth: on("health"),
+  getSchedule: async () => noSchedule,
+  saveSchedule: async () => noSchedule,
+  removeSchedule: async () => noSchedule,
+  setOpenAtLogin: async () => noSchedule,
+  stopScheduled: none,
+  onSchedule: on("schedule"),
+  onProfilesSwitched: on("profilesSwitched"),
+  setEditing: none,
   getTheme: async () => "light",
   setTheme: async () => {},
   warnings: async () => [],
@@ -188,6 +197,15 @@ const api: Api = {
   suggestSite: async () => {
     throw new Error("This build of the app has no account service.");
   },
+  getRewards: async () => ({ state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null }),
+  enterReferralCode: async () => ({ state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null }),
+  redeemPromotion: async () => ({ state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null }),
+  copyReferralLink: async () => false,
+  onRewards: on("rewards"),
+  getPromotions: async () => ({ state: "unknown", promotions: [], problem: null, notice: null }),
+  createPromotion: async () => ({ state: "unknown", promotions: [], problem: null, notice: null }),
+  endPromotion: async () => ({ state: "unknown", promotions: [], problem: null, notice: null }),
+  onPromotions: on("promotions"),
   getSession: async () => ({ state: "unknown", heldBy: null, screen: false, problem: null, notice: null }),
   takeOverSession: async () => {
     throw new Error("This build of the app has no account service.");
