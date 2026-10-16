@@ -19,7 +19,9 @@ const FORM = "form#apply";
 
 /**
  * Employers' career sites on ApplicantPro (isolved Talent Acquisition, `<tenant>.applicantpro.com`
- * or `<tenant>.isolvedhire.com`), each with its own applicant account. Its /account/ page's "Create
+ * or `<tenant>.isolvedhire.com`). One applicant account per email serves every employer on the same
+ * domain: after the first, each tenant's create answers that the email already has an account, so
+ * the app lists one site per domain. Its /account/ page's "Create
  * Job Profile" form asks the name, the email twice, a phone and its type, the street address,
  * country, state, city and ZIP, the password twice, whether it may text you (No), how to contact
  * you (Email) and the privacy-policy box; "Create Job Profile" creates the account. The country is
