@@ -2,6 +2,7 @@ import path from "node:path";
 import { registryOf } from "../catalog";
 import type { Vault } from "../profiles";
 import { AccessGate } from "./accessGate";
+import { AdminService, SiteRequestService } from "./adminService";
 import { ApiClient } from "./apiClient";
 import { AuthService } from "./authService";
 import { BusinessService } from "./businessService";
@@ -73,6 +74,10 @@ export class Backend {
   readonly runs: RunService;
   readonly testers: TesterService;
   readonly business: BusinessService;
+  /** The owner's figures: accounts, revenue, the sites customers ask for. */
+  readonly admin: AdminService;
+  /** Suggesting a site, for any signed-in account. */
+  readonly siteRequests: SiteRequestService;
   readonly status: StatusService;
   readonly upgrade: UpgradeService;
   /** Whether the backend still serves this version of the app. */
@@ -109,6 +114,8 @@ export class Backend {
     this.device = new DeviceService(options.userData, this.api, { signedIn: () => this.auth.signedIn(), appVersion: options.appVersion, ...(options.computerName ? { label: options.computerName } : {}) });
     this.testers = new TesterService(this.api, () => this.auth.signedIn());
     this.business = new BusinessService(this.api, () => this.auth.signedIn());
+    this.admin = new AdminService(this.api, () => this.auth.signedIn());
+    this.siteRequests = new SiteRequestService(this.api);
     this.session = new SessionService(this.api, { signedIn: () => this.auth.signedIn() });
     // Signed out, however (here, elsewhere, or removed), the devices, testers, Business accounts and session known are another account's.
     this.auth.onChange((view) => {

@@ -9,6 +9,11 @@ import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
 import { initTesters } from "./testers";
 import { initBusiness } from "./business";
+import { initOverview } from "./adminOverview";
+import { initRuns } from "./adminRuns";
+import { initCustomers } from "./customers";
+import { initSiteRequests } from "./siteRequests";
+import { initSuggestSite } from "./suggestSite";
 import { initSession } from "./session";
 import { initUpdateRequired } from "./updateRequired";
 import { initUpdates } from "./updates";
@@ -749,6 +754,8 @@ function nameParts(name: string): [string, string] {
 let healthCard: HealthCard | null = null;
 /** The owner's Admin view, once made (init). */
 let adminView: AdminView | null = null;
+/** Suggesting a site, once made (init): offered while the account may use the app. */
+let suggest: ReturnType<typeof initSuggestSite> | null = null;
 
 /** A site runs, or a YOLO run or pass goes on. */
 function siteBusy(): boolean {
@@ -1089,7 +1096,10 @@ function renderEmpty(shownCount: number, finished: number): void {
     : allDone ? `${finished === 1 ? "The one site here is" : `All ${finished} sites here are`} done.`
     : text ? `No sites match “${($("site-filter") as HTMLInputElement).value.trim()}”${chip !== "all" || categoryFilter !== "all" || accountFilter !== "all" || newOnly ? " with these filters" : ""}.`
     : chip === "all" || !passing("chip").length ? "No sites match these filters." : EMPTY_CHIP[chip];
-  const signature = JSON.stringify([why, sites.length && filtered(), allDone]);
+  // A search that found nothing may be a site to add: offered to suggest, by the name searched for.
+  const searched = text && sites.length && !allDone ? ($("site-filter") as HTMLInputElement).value.trim() : "";
+  const offer = !!searched && !!suggest?.available();
+  const signature = JSON.stringify([why, sites.length && filtered(), allDone, offer]);
   if (empty.dataset.signature === signature) return;
   empty.dataset.signature = signature;
   const action = allDone
@@ -1099,7 +1109,9 @@ function renderEmpty(shownCount: number, finished: number): void {
     showFinished = true;
     renderSites();
   } : clearFilters);
-  empty.replaceChildren(h("p", { textContent: why }), ...(sites.length && (allDone || filtered()) ? [action] : []));
+  const ask = h("button", { className: "link", type: "button", textContent: "Suggest it as a site to add" });
+  ask.addEventListener("click", () => suggest?.open(($("site-filter") as HTMLInputElement).value.trim()));
+  empty.replaceChildren(h("p", { textContent: why }), ...(sites.length && (allDone || filtered()) ? [h("div", { className: "sites-empty-actions" }, action, ...(offer ? [ask] : []))] : []));
 }
 
 // The list itself: a row per site, under a heading per category, made only while in view
@@ -2523,9 +2535,14 @@ async function openApp(): Promise<void> {
   new ResizeObserver(() => {
     if (panel.open) api.setPanelTop($("panel-head").offsetHeight);
   }).observe($("panel-head"));
+  const overview = initOverview(api, h, $("overview-card"));
+  const runsPanel = initRuns(api, h, $("runs-card"));
+  const customers = initCustomers(api, h, $("customers-card"), (to, email) => adminView?.go(to, email));
   const testers = initTesters(api, h, $("testers-card"), cleanIpcError, () => adminView?.render());
   const business = initBusiness(api, h, $("business-card"), cleanIpcError, () => adminView?.render());
-  adminView = initAdmin(h, $("admin"), $("admin-open") as HTMLButtonElement, [testers.panel, business.panel], {
+  const requests = initSiteRequests(api, h, $("requests-card"), cleanIpcError, () => adminView?.render());
+  suggest = initSuggestSite(api, h, $("suggest-site"), $("suggest-open") as HTMLButtonElement, cleanIpcError, () => renderSites());
+  adminView = initAdmin(h, $("admin"), $("admin-open") as HTMLButtonElement, [overview.panel, runsPanel.panel, customers.panel, testers.panel, business.panel, requests.panel], {
     // A run's page holds the panel until the run ends; any other the panel hides, as Close does.
     why: () => {
       const live = panel.siteId ? states.get(panel.siteId) : undefined;
@@ -2537,8 +2554,13 @@ async function openApp(): Promise<void> {
     changed: () => renderSites(),
   });
   accountCard = initAccount(api, h, $("account-card"), cleanIpcError, (plan) => {
+    overview.show(plan);
+    runsPanel.show(plan);
+    customers.show(plan);
     testers.show(plan);
     business.show(plan);
+    requests.show(plan);
+    suggest?.show(plan);
     adminView?.show(plan);
   }, guideLink);
   initSession(api, h, $("session-screen"), cleanIpcError);

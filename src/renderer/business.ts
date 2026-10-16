@@ -404,6 +404,13 @@ export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (er
         if (owner) load();
         form.querySelector<HTMLInputElement>("[name=business-email]")?.focus();
       },
+      prefill(address) {
+        // The invite made again with the address, its price next to type.
+        email = address;
+        form.replaceChildren();
+        render();
+        form.querySelector<HTMLInputElement>("[name=business-price]")?.focus();
+      },
     },
   };
 }

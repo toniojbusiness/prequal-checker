@@ -1037,6 +1037,78 @@ export interface BusinessRow {
   endsAt: string | null;
 }
 
+/**
+ * One of the owner's Admin figure panels (src/main/api/adminService.ts): what the backend answered
+ * last, or why it couldn't be had. Offered only when the backend says the account is the owner's,
+ * which it checks at every request.
+ */
+export interface AdminFetched<T> {
+  /** "unknown": not asked yet, or not the owner's; "ready": answered; "offline": the backend didn't answer (`problem` says so), `data` the last answer, if any. */
+  state: "unknown" | "ready" | "offline";
+  data: T | null;
+  problem: string | null;
+}
+
+/** An account's state as the Admin panels say it: its own, NEW before it accepted the terms, INVITED to a Business it hasn't subscribed to. */
+export type CustomerState = "NEW" | "TRIAL" | "ACTIVE" | "PAST_DUE" | "CANCELLED" | "INVITED" | "EXPIRED" | "DISABLED" | "TESTER" | "OWNER";
+export const CUSTOMER_STATES: readonly CustomerState[] = ["NEW", "TRIAL", "ACTIVE", "PAST_DUE", "CANCELLED", "INVITED", "EXPIRED", "DISABLED", "TESTER", "OWNER"];
+
+/** What an account is on, as the Admin panels say it. */
+export type CustomerPlan = "trial" | "pro" | "run" | "business" | "tester" | "owner" | "none";
+export const CUSTOMER_PLANS: readonly CustomerPlan[] = ["trial", "pro", "run", "business", "tester", "owner", "none"];
+
+/** The Overview panel's figures (GET /admin/overview). */
+export interface OverviewFigures {
+  total: number;
+  byState: Record<CustomerState, number>;
+  byPlan: Record<CustomerPlan, number>;
+  /** New accounts a day, the last 30 days (UTC), oldest first. */
+  newAccounts: { day: string; count: number }[];
+  /** What the paid subscriptions bill a month, in US cents, and how many there are. */
+  monthlyCents: number;
+  pro: { subscriptions: number; monthlyCents: number };
+  business: { subscriptions: number; monthlyCents: number };
+  /** OneProfile Run's charges this calendar month (UTC: "2026-10"). */
+  run: { month: string; charges: number; chargedCents: number };
+  /** Whether the amounts are Stripe's, or the backend's own prices (Stripe unreachable). */
+  amountsFrom: "stripe" | "backend";
+}
+
+/** The Runs panel's figures (GET /admin/runs): what the backend records of runs, the last 30 days (UTC). */
+export interface RunsFigures {
+  /** Each day, oldest first: OneProfile Run's runs started, their free retries, the runs charged, and the trial's sign-ups. */
+  days: { day: string; runStarted: number; runRetries: number; runCharged: number; trialSignups: number }[];
+  totals: { runStarted: number; runRetries: number; runCharged: number; chargedCents: number; refunded: number; declined: number; trialSignups: number };
+}
+
+/** An account, as the Customers panel lists it. */
+export interface CustomerRow {
+  userId: string;
+  /** "" for an account no longer in the user pool. */
+  email: string;
+  createdAt: string | null;
+  signedIn: boolean;
+  state: CustomerState;
+  plan: CustomerPlan;
+  computers: number;
+  lastSeenAt: string | null;
+}
+
+/** Where a site customers asked for stands, as the owner sets it. */
+export type SiteRequestStatus = "new" | "planned" | "added" | "declined";
+export const SITE_REQUEST_STATUSES: readonly SiteRequestStatus[] = ["new", "planned", "added", "declined"];
+
+/** A site customers asked for, by its domain, as the Site requests panel lists it, with its requests. */
+export interface SiteRequestRow {
+  domain: string;
+  name: string;
+  status: SiteRequestStatus;
+  count: number;
+  firstAt: string;
+  lastAt: string;
+  requests: { userId: string; email: string; name: string; url: string; note: string; at: string }[];
+}
+
 /** The documents the sign-up's checkbox agrees to, opened in the browser (config/terms.json). */
 export type AccountDocument = "terms" | "privacy";
 
@@ -1273,4 +1345,16 @@ export interface Api {
   copyBusinessPassword(): Promise<boolean>;
   /** Told of the Business accounts as they change outside a request (signed out, they are forgotten). */
   onBusiness(callback: (view: BusinessPanelView) => void): void;
+  /** The owner's figures (accounts, new ones a day, revenue), asked of the backend now: refused there for any account but the owner's. */
+  getAdminOverview(): Promise<AdminFetched<OverviewFigures>>;
+  /** The runs the backend records, a day at a time, asked of the backend now: the owner's alone. */
+  getAdminRuns(): Promise<AdminFetched<RunsFigures>>;
+  /** Every account, asked of the backend now: the owner's alone. */
+  getCustomers(): Promise<AdminFetched<CustomerRow[]>>;
+  /** The sites customers asked for, by domain, asked of the backend now: the owner's alone. */
+  getSiteRequests(): Promise<AdminFetched<SiteRequestRow[]>>;
+  /** Marks a requested domain new, planned, added or declined: the list after, or a refusal thrown in words. */
+  setSiteRequestStatus(domain: string, status: SiteRequestStatus): Promise<AdminFetched<SiteRequestRow[]>>;
+  /** Suggests a site to add (any signed-in account): what to tell the user, or a refusal thrown in words. */
+  suggestSite(name: string, url: string, note: string): Promise<string>;
 }

@@ -66,6 +66,8 @@
   --focus-ring: color-mix(in srgb, var(--accent) 35%, transparent);
   --scrollbar: #c3c8d0;
   --radius: 10px;
+  /* The Admin figures' one data colour (dataviz: validated against each theme's surface). */
+  --chart-bar: #2459d6;
   color-scheme: light;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   font-size: var(--text-md);
@@ -96,6 +98,7 @@
     --banner-border: #6b5418;
     --shadow: rgb(0 0 0 / 0.4);
     --scrollbar: #4a4f58;
+    --chart-bar: #5b8cf0;
     color-scheme: dark;
   }
 }
@@ -3183,6 +3186,359 @@ kbd {
 /* A price change, asked under its row: nothing lost by it, so not in the danger colour. */
 .row-ask {
   background: var(--bg);
+}
+
+/* Overview: three figures over the new accounts a day, then the accounts by plan and by state. */
+.figures {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.stat-tile {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.stat-label {
+  font-size: var(--text-sm);
+  font-weight: 550;
+  color: var(--muted);
+}
+
+.stat-value {
+  font-size: var(--text-hero);
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+.stat-detail {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.figure {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+}
+
+.figure > .admin-group {
+  margin: 0;
+}
+
+/* A column a day: the most and 0 on the axis at its left, a hairline at each, the days under it. */
+.columns-chart {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: 132px auto;
+  column-gap: var(--space-2);
+  row-gap: 6px;
+}
+
+.columns-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  margin: -7px 0;
+  min-width: 12px;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--muted);
+}
+
+.columns-area {
+  position: relative;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.columns-plot {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 100%;
+}
+
+/* The whole slot is the hover target, the column grows from the baseline. */
+.column {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  min-width: 0;
+  border-radius: var(--radius-xs);
+  outline: none;
+}
+
+.column.hovered,
+.column:focus-visible {
+  background: var(--neutral-soft);
+}
+
+.column-bar {
+  width: 100%;
+  max-width: 24px;
+  border-radius: 4px 4px 0 0;
+  background: var(--chart-bar);
+}
+
+.chart-tip {
+  position: absolute;
+  top: var(--space-1);
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: 0 2px 6px var(--shadow);
+  font-size: var(--text-sm);
+  font-weight: 550;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Under the plot alone, in the axis' column's place. */
+.columns-days {
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.figure-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6);
+}
+
+.breakdown {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.breakdown-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 22px;
+}
+
+.breakdown-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.breakdown-track {
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--neutral-soft);
+  overflow: hidden;
+}
+
+.breakdown-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--chart-bar);
+}
+
+.breakdown-count {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+@media (max-width: 1180px) {
+  .stat-value {
+    font-size: var(--text-3xl);
+  }
+}
+
+/* Customers: a search and a plan over the accounts, a row each: email and detail, plan, state, actions. */
+.customers-tools {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.customers-tools .filter {
+  padding-right: 8px;
+}
+
+.customers-tools .facet {
+  width: 168px;
+  padding: 0 6px;
+}
+
+/* Every row's columns the same width, those with no actions too, so they line up as a table's. */
+.customer-row {
+  grid-template-columns: minmax(0, 1fr) 72px 92px 224px;
+}
+
+.customer-row .tester-action .link {
+  white-space: nowrap;
+}
+
+/* Where the stage is narrow, a row's actions go under its email, so the email keeps its room. */
+@media (max-width: 1180px) {
+  .customer-row {
+    grid-template-columns: minmax(0, 1fr) 72px 92px;
+    row-gap: 2px;
+  }
+
+  .customer-row .tester-action {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+
+  .customer-row .tester-action:empty {
+    display: none;
+  }
+}
+
+.customer-row .tester-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.customer-row .tester-action {
+  display: flex;
+  gap: var(--space-4);
+}
+
+.customer-plan {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.customers-more {
+  padding-top: var(--space-2);
+  text-align: center;
+}
+
+/* Site requests: chips by status, a row a domain, its status chosen at its end, its requests under it. */
+#requests-body .chips {
+  display: flex;
+  margin-top: 0;
+}
+
+#requests-body .chip {
+  min-width: 76px;
+}
+
+/* A row a domain: its name and what was asked, its status (the owner's to set), Show. */
+.request-row {
+  grid-template-columns: minmax(0, 1fr) 112px 40px;
+}
+
+.request-row .tester-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-select {
+  width: 100%;
+  padding: 0 6px;
+}
+
+.request-list {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.requests {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.request {
+  display: grid;
+  gap: 1px;
+  padding: 6px 0;
+  font-size: var(--text-sm);
+}
+
+.request + .request {
+  border-top: 1px solid var(--border);
+}
+
+.request-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.request-who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+
+.request-when {
+  flex: none;
+  color: var(--muted);
+}
+
+.request-url {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  user-select: all;
+}
+
+.request-note {
+  overflow-wrap: anywhere;
+}
+
+.request-row + .request-list + .tester,
+.request-list + .tester {
+  border-top: 1px solid var(--border);
+}
+
+/* Suggest a site, in the Sites card under its heading: the form, or what was sent. */
+.suggest-site {
+  margin-bottom: var(--space-2);
+}
+
+.suggest-form {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.suggest-title {
+  font-weight: 600;
+}
+
+.sites-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-4);
 }
 
 .row-ask-form {

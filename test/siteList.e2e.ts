@@ -237,7 +237,7 @@ app.whenReady().then(async () => {
       await js(`document.getElementById("profile-switch").click(); ${frame}`);
     });
 
-    await check("the owner's Admin button opens the Admin view in the overview's place, its Testers panel listing them; any other account has neither", async () => {
+    await check("the owner's Admin button opens the Admin view in the overview's place on its Overview, the Testers panel listing them; any other account has neither", async () => {
       const plan = (view: object) => js(`window.testHooks.emit("plan", ${JSON.stringify({ state: "OWNER", plan: null, role: "owner", testerEndsAt: null, allowed: true, reason: "owner", trialEndsAt: null, trialEnd: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, ...view })}); ${frame}`);
       const seen = () => js<{ button: boolean; pressed: string | null; admin: boolean; overview: boolean; panel: boolean; nav: string; summary: string; rows: string[] }>(`(() => ({
         button: !document.getElementById("admin-open").hidden,
@@ -253,6 +253,9 @@ app.whenReady().then(async () => {
       await plan({});
       assert.equal((await seen()).button, true);
       await js(`document.getElementById("admin-open").click(); ${frame}`);
+      // The view opens on its Overview, figures asked of the backend as it does.
+      assert.deepEqual([(await seen()).nav, await js(`!document.getElementById("overview-card").hidden`)], ["Overview", true]);
+      await js(`document.querySelector('.admin-nav-item[data-panel="testers"]').click(); ${frame}`);
       const day = new Date(Date.now() + 30 * 86_400_000).toISOString();
       await js(`window.testHooks.emit("testers", ${JSON.stringify({ state: "ready", problem: null, notice: null, testers: [
         { userId: "t1", email: "tess@example.com", state: "ACTIVE", signedIn: false, grantedAt: day, endsAt: day, cancelledAt: null },

@@ -69,7 +69,10 @@
       <section class="card sites-card" id="sites-card">
         <div class="card-head">
           <h2>Sites</h2>
+          <!-- Suggest a site to add, while the account may use the app (suggestSite.ts). -->
+          <button class="link" id="suggest-open" type="button" aria-expanded="false" aria-controls="suggest-site" hidden>Suggest a site</button>
         </div>
+        <div class="suggest-site" id="suggest-site" hidden></div>
         <div class="sites-bar">
           <div class="tabs" role="tablist" aria-label="Kind of site">
             <button class="tab" id="tab-prequal" type="button" role="tab" aria-selected="true" aria-controls="sites">Prequalification</button>
@@ -235,6 +238,31 @@
         <div class="admin-body">
           <nav class="admin-nav" id="admin-nav" aria-label="Admin sections"></nav>
           <div class="admin-panels">
+            <!-- The owner's figures: revenue, accounts, new ones a day, plans and states (adminOverview.ts). -->
+            <section class="admin-panel" id="overview-card" aria-labelledby="overview-title" hidden>
+              <header class="admin-panel-head">
+                <h2 id="overview-title">Overview</h2>
+                <p class="testers-summary" id="overview-summary" role="status"></p>
+              </header>
+              <div id="overview-body" class="figures"></div>
+            </section>
+            <!-- The runs the backend records: Run's runs and the trial's sign-ups, a day at a time (adminRuns.ts). -->
+            <section class="admin-panel" id="runs-card" aria-labelledby="runs-title" hidden>
+              <header class="admin-panel-head">
+                <h2 id="runs-title">Runs</h2>
+                <p class="testers-summary" id="runs-summary" role="status"></p>
+              </header>
+              <div id="runs-body" class="figures"></div>
+            </section>
+            <!-- Every account: its plan, state and computers, searched by email (customers.ts). -->
+            <section class="admin-panel" id="customers-card" aria-labelledby="customers-title" hidden>
+              <header class="admin-panel-head">
+                <h2 id="customers-title">Customers</h2>
+                <p class="testers-summary" id="customers-summary" role="status"></p>
+              </header>
+              <p class="admin-panel-intro">Every account, newest first. Make one a tester or invite it to Business from its row.</p>
+              <div id="customers-body" class="testers-body"></div>
+            </section>
             <!-- The owner's testers: invite by email, list, end access (testers.ts). -->
             <section class="admin-panel" id="testers-card" aria-labelledby="testers-title" hidden>
               <header class="admin-panel-head">
@@ -252,6 +280,15 @@
               </header>
               <p class="admin-panel-intro">Invite a business to OneProfile Business: any number of computers and profiles, several in use at once, at the monthly price you agree with them. You get a temporary password to send them, and they pay through Stripe.</p>
               <div id="business-body" class="testers-body"></div>
+            </section>
+            <!-- The sites customers asked for, by domain, and where each stands (siteRequests.ts). -->
+            <section class="admin-panel" id="requests-card" aria-labelledby="requests-title" hidden>
+              <header class="admin-panel-head">
+                <h2 id="requests-title">Site requests</h2>
+                <p class="testers-summary" id="requests-summary" role="status"></p>
+              </header>
+              <p class="admin-panel-intro">The sites customers suggested from the app, those most asked for first. Mark each planned, added or declined as you decide.</p>
+              <div id="requests-body" class="testers-body"></div>
             </section>
           </div>
         </div>

@@ -1,5 +1,6 @@
 import { clipboard, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import type { AuthView, BusinessPanelView, DevicesView, PlanView, RunPaymentView, SessionView, TestersView, UpgradeAction, UpgradeView } from "../shared/types";
+import { type AuthView, type BusinessPanelView, type DevicesView, type PlanView, type RunPaymentView, type SessionView, SITE_REQUEST_STATUSES, type SiteRequestStatus, type TestersView, type UpgradeAction, type UpgradeView } from "../shared/types";
+import type { AdminService, SiteRequestService } from "./api/adminService";
 import type { AuthService } from "./api/authService";
 import type { BusinessService } from "./api/businessService";
 import type { DeviceService } from "./api/deviceService";
@@ -161,6 +162,26 @@ export function registerBusinessIpc(fromSidebar: (event: IpcMainInvokeEvent | Ip
     if (password) clipboard.writeText(password);
     return !!password;
   });
+}
+
+/**
+ * The owner's Admin figure panels (adminService.ts): the overview, the runs, the customers and the sites
+ * customers asked for, each asked of the backend as its panel opens, and a requested site's status
+ * set; and suggesting a site, for any signed-in account. From the sidebar's own page only: the
+ * backend refuses the owner's for any other account.
+ */
+export function registerAdminIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void, admin: () => Pick<AdminService, "overview" | "runs" | "customers" | "siteRequests" | "setSiteRequestStatus">, siteRequests: () => Pick<SiteRequestService, "suggest">): void {
+  const handle = (channel: string, work: (...args: unknown[]) => Promise<unknown>) =>
+    ipcMain.handle(channel, (event, ...args: unknown[]) => {
+      fromSidebar(event);
+      return work(...args);
+    });
+  handle("admin:overview", () => admin().overview());
+  handle("admin:runs", () => admin().runs());
+  handle("admin:customers", () => admin().customers());
+  handle("admin:site-requests", () => admin().siteRequests());
+  handle("admin:site-request-status", (domain, status) => admin().setSiteRequestStatus(text(domain), (SITE_REQUEST_STATUSES.includes(status as SiteRequestStatus) ? status : "") as SiteRequestStatus));
+  handle("sites:suggest", (name, url, note) => siteRequests().suggest(text(name), text(url), text(note)));
 }
 
 /**

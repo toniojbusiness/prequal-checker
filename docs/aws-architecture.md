@@ -246,7 +246,7 @@ question is about one account, and a single query on the account's partition ans
 
 | Entity | PK | SK | GSI1PK | GSI1SK | Attributes |
 | --- | --- | --- | --- | --- | --- |
-| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` (the `ACTIVE` devices, and `PENDING` ones left from before codes were dropped) and `activeProfiles` (counters), `recentSwaps` (the last 30 days' removals of active devices, their times), `recentPersonSwaps` and `recentCorrections` (the last 30 days' person swaps and name corrections, `POST /profiles/claim`), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `signedOutAt` (the last password reset: older access tokens are refused), `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `version`. The plan isn't kept here: it is the subscription's, or the trial's |
+| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` (the `ACTIVE` devices, and `PENDING` ones left from before codes were dropped) and `activeProfiles` (counters), `recentSwaps` (the last 30 days' removals of active devices, their times), `recentPersonSwaps` and `recentCorrections` (the last 30 days' person swaps and name corrections, `POST /profiles/claim`), `recentSiteRequests` (the last day's site requests, `POST /site-requests`), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `signedOutAt` (the last password reset: older access tokens are refused), `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `version`. The plan isn't kept here: it is the subscription's, or the trial's |
 | Terms acceptance | `USER#<sub>` | `TERMS#<version>` | | | `acceptedAt`, `installationId`, `network`: one an accepted version, kept as the record |
 | Trial | `USER#<sub>` | `TRIAL` | | | `plan` (`pro`), `startedAt` (the server's time), `signups` (30), `signupsUsed`, `usedUpAt` (when its last was taken), `installationId` it started on, `computer`: the key of the computer's `TRIALCOMPUTER#` claim. One from the 24-hour trial before (`endsAt`, no `signups`) is a trial of 30, none taken: its `endsAt` is read by nothing, as is a `profile` from when the trial was for one profile |
 | Trial sign-up | `RUNS#<sub>` | `TRIALSIGNUP#<site>#<person>` | | | A sign-up the trial took (`POST /trial/signups`): `profile`, `person`, `takenAt`. `<site>` is the app's code of the profile and the site (opaque, as a run's), and `<person>` the person's id (their claim's), so running it again takes none, but the profile edited into another person takes one of its own. A `TRIALSIGNUP#<site>` from before people were kept is read by nothing. In the runs partition, which the account's query never reads |
@@ -266,6 +266,8 @@ question is about one account, and a single query on the account's partition ans
 | Run usage | `USER#<sub>` | `USAGE` | | | OneProfile Run's runs of the calendar month (UTC) that were charged and began: `periodEnd` (the first moment of the next month), `runs`, `lastRunAt`. Read with the account (access pattern 1), for `GET /me`'s count |
 | Run | `RUNS#<sub>` | `RUN#<runId>` | | | A run a Run account started (`POST /runs`): `kind` (`yolo` or `site`), `startedAt` (the server's time of its first request: its 24 hours start then), `state` (`charging`, `confirming` (its bank asked the customer to confirm), `paid`, `begun`, `declined`, `refunding`, `refunded`, `abandoned`, or `retry`), `retryOf` (the charged run a retry is part of), `amountCents`, `paymentIntentId`, `confirmation` (Stripe's page for the bank's confirmation: `sessionId`, `url`, `expiresAt`), `paidAt`, `begunAt`, `declined` (`code`, `message`), `refundedAt`, `refundReason` (`start_failed`, `never_began`, `charge_unfinished`), `refundDetail` (the app's words), `refundId`, `abandonedAt`, `expiresAt` (400 days). A partition of its own, so the account's query never reads the runs |
 | Run's cover | `RUNS#<sub>` | `COVER#<startedAt>#<runId>` | | | What a charged run covers for 24 hours, as the app's codes (opaque: HMACs with a key that never leaves the computer): `kind`, `profile`, `person` (its person's id), and for a site run alone `site`; a pass covers every start of its profile while it is the same person, a site alone that site. Deleted when the run is refunded. `expiresAt` (48 hours) |
+| Site request | `SITEREQUESTS` | `REQUEST#<domain>#<sub>` | | | An account's request of a site to add (`POST /site-requests`): `userId`, `name`, `url`, `domain`, `note`, `at` (when last asked), `firstAt`. One an account and domain: asking again changes it |
+| Requested domain | `SITEREQUESTS` | `DOMAIN#<domain>` | | | `domain`, `name` (the first request's), `count` (the accounts that asked), `firstAt`, `lastAt`, `status` (`new`, `planned`, `added`, `declined`: the owner's), `statusChangedAt`, `statusBy` (the owner's user id) |
 | Open run | `OPENRUNS` | `<startedAt>#<sub>#<runId>` | | | A run whose money is at stake (its charge not settled, or charged and not begun): `userId`, `runId`, `startedAt`; deleted when it begins, is refused, refunded or given up. The hourly sweep reads those a day old. `expiresAt` (30 days, a backstop) |
 
 `<sub>` is the Cognito user id; `<plan>` is `pro` or `run`. The `VERIFY#` and `TAKEOVER#`
@@ -361,14 +363,26 @@ Access patterns:
     `refunding`, then `refunded` with its `COVER#` and `OPENRUNS` items deleted; `abandoned`.
 16. **The runs to settle**: `Query` on `PK = OPENRUNS` with `SK < <a day ago>`, oldest first, up
     to 100 an hour (the sweep); each run read again before it is settled.
+17. **A site requested**: a consistent `GetItem` of the account's `REQUEST#<domain>#<sub>`, then one
+    `TransactWriteItems`: the account's `recentSiteRequests` set on condition of its `version` (so
+    two at once can't pass the day's 5), the request put (`attribute_not_exists`, or on condition
+    its `at` is the one read), and the domain's item updated (`ADD count 1` the account's first
+    time, its `status` and `firstAt` set only if absent). **The owner's list**: a consistent `Query`
+    on `PK = SITEREQUESTS`; a status, an `UpdateItem` of the domain on condition it exists.
+18. **The owner's dashboard** (`GET /admin/overview`, `GET /admin/runs`, `GET /admin/customers`): a
+    parallel `Scan` of the whole table in 4 segments, filtered to the items an account's state is
+    worked out from (`ACCOUNT`, `TRIAL`, `SUBSCRIPTION`, `TESTER`, `BUSINESS`, `USAGE`, `DEVICE#`),
+    the `RUN#` records and the `TRIALSIGNUP#` items (of which only `takenAt` is read), with the user
+    pool's listing for emails and sign-up times.
 
 Time to live only tidies expired items away (it can lag by hours); every check compares times
 itself (`leaseUntil`, a code's `expiresAt`), so nothing depends on when an item is deleted.
 The one scheduled job is the runs sweep (access pattern 16), which refunds money taken for a run
 that never started; no account's state depends on it.
 
-No access pattern scans the table. Reports over all accounts (at about 100 customers) can scan
-it from an administrator's machine or export it with point-in-time recovery.
+Only the owner's dashboard scans the table (access pattern 18), at a click of theirs: about a
+read unit for every 8 KB of the table, which at a few thousand accounts is cents a month and a
+second or two. Past that, a summary item kept as accounts change would replace the scan.
 
 ### Account states
 
@@ -1040,6 +1054,57 @@ for each account as they invite it (one Stripe price an invitation).
 
 Cost: four functions within Lambda's free tier, a few table items, and a Stripe price an
 invitation; nothing bills by the hour. A Business computer's renewals cost what a lease's do.
+
+### The Admin dashboard, as built
+
+The captain's ask (firstmate's brief, `data/pq-admin-dashboard`): the owner's customers, plans,
+monthly revenue and runs, as more panels in the Admin view beside Testers and Business.
+
+- **Overview** (`GET /admin/overview`, `infra/lib/dashboard.ts`): what the Pro and Business
+  subscriptions paid now bill a month, each at the amount Stripe bills it (one listing of Stripe's
+  active subscriptions; Stripe unreachable, the backend's own prices, and the panel says so),
+  OneProfile Run's charges this month from the backend's run records (those that stand: paid or
+  begun), the accounts and the new ones a day for 30 days (the user pool's sign-up times), and how
+  many are on each plan and in each state.
+- **Runs** (`GET /admin/runs`): what the backend already records, a day at a time for 30 days:
+  OneProfile Run's runs started (their free retries apart) and charged, and the trial's sign-ups.
+  Pro's, Business's and testers' runs are recorded nowhere, and no site's outcome is: which sites
+  fail or show bot checks stays on each customer's computer, as the privacy policy promises, so the
+  dashboard has no failing-sites list (a possible later opt-in, sent only by customers who agree).
+- **Customers** (`GET /admin/customers`): every account in the user pool, newest first, its email
+  and sign-up time from the user pool, its state and plan worked out as its own requests have them
+  (`accountStatus`, with `NEW` for one that never accepted the terms and `INVITED` for a Business
+  invitation not paid), its active computers and when one was last seen; searched by email, shown
+  by plan. Its row's **Make tester** and **Invite to Business** open those panels with the email
+  filled in: no new route changes an account.
+- **Read only, the owner's alone.** Each route is an owner route (`ownerRoute`: the token's group,
+  an active device and the session). Their functions alone may scan the table and list the user
+  pool (`ListUsers`, and `ListUsersInGroup` of the owners, which the owner's state needs); none
+  writes anything, and the overview's alone reads Stripe's key. No profile data is read: it never
+  reaches the backend, and the scan reads no `PROFILE#` claim.
+- Both read the whole table (access pattern 18), so they take 25 seconds and 512 MB at most, and
+  the app asks for them only as their panel opens.
+
+Cost: three functions within Lambda's free tier, a scan at each opening of a panel (cents a month),
+and a free Stripe listing.
+
+### Site requests, as built
+
+The captain's ask (the same brief): customers suggest sites from the app, and the owner sees them
+in Admin to prioritize.
+
+- **Suggest a site** (`POST /site-requests`, `infra/lib/siteRequests.ts`): any account that may use
+  the app, from the Sites card's link or a search that found nothing, sends a site's name, its
+  address and an optional note. The backend keeps them with the account and the time (access
+  pattern 17), counted under the address's domain once an account, and holds each account to 5 a
+  day; the route is throttled to 2 a second (burst 5) across accounts.
+- **Site requests panel** (`GET /admin/site-requests`, `POST /admin/site-requests/{domain}`): the
+  domains most asked for first, each with how many accounts asked and when, its requests (each
+  account's email from the user pool, the address and note) under it on Show, and its status the
+  owner sets: new, planned, added or declined. The accounts aren't told; the address is shown as
+  text, never opened from the app.
+
+Cost: three functions within Lambda's free tier, and a few items a request.
 
 ### Phase 5, as built (step 9 of the captain's list): one session at a time
 

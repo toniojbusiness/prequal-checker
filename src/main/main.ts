@@ -9,11 +9,12 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AuthView, type BackendStatus, type BusinessPanelView, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
-import { registerAccountIpc, registerBusinessIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
+import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
 import { LOCKED, UNREACHABLE } from "./api/accessGate";
+import { type AdminService, type SiteRequestService, UNKNOWN as ADMIN_UNKNOWN } from "./api/adminService";
 import { TRIAL_USED_UP } from "./api/runService";
 import { atProfileLimit, claimRefusal, NO_PROFILE_LIMIT, profileLimitNote, TRIAL_SIGNUPS_ONLY } from "../shared/plan";
 import { REMOVED_NOTICE } from "./api/authService";
@@ -241,6 +242,30 @@ const fixture = (() => {
   if (!(Number.isInteger(count) && count > 0)) throw new Error(`--fixture-sites takes a number of sites, not "${value}"`);
   return fixtureSites(count);
 })();
+
+/**
+ * --snapshot's answers to the owner's Admin panels and to Suggest a site, as each shot sets them
+ * (snapshotAdminPanels): its signed-out userData asks no backend. Null outside a snapshot.
+ */
+const snapshotAnswers: {
+  overview: Promise<AdminFetched<OverviewFigures>> | AdminFetched<OverviewFigures>;
+  runs: Promise<AdminFetched<RunsFigures>> | AdminFetched<RunsFigures>;
+  customers: Promise<AdminFetched<CustomerRow[]>> | AdminFetched<CustomerRow[]>;
+  requests: Promise<AdminFetched<SiteRequestRow[]>> | AdminFetched<SiteRequestRow[]>;
+  suggest: () => Promise<string>;
+} | null = process.argv.includes("--snapshot")
+  ? { overview: ADMIN_UNKNOWN, runs: ADMIN_UNKNOWN, customers: ADMIN_UNKNOWN, requests: ADMIN_UNKNOWN, suggest: async () => "Thanks. We'll look at adding acme-outdoor.com." }
+  : null;
+const snapshotAdmin: Pick<AdminService, "overview" | "runs" | "customers" | "siteRequests" | "setSiteRequestStatus"> | null = snapshotAnswers
+  ? {
+      overview: async () => snapshotAnswers.overview,
+      runs: async () => snapshotAnswers.runs,
+      customers: async () => snapshotAnswers.customers,
+      siteRequests: async () => snapshotAnswers.requests,
+      setSiteRequestStatus: async () => snapshotAnswers.requests,
+    }
+  : null;
+const snapshotSuggest: Pick<SiteRequestService, "suggest"> | null = snapshotAnswers ? { suggest: () => snapshotAnswers.suggest() } : null;
 
 /** --snapshot's own gate, as it shows each screen: open on a made-up account of its temp userData, which no backend knows. */
 let snapshotGate: GateView | null = process.argv.includes("--snapshot") ? { state: "open", offline: false, problem: null } : null;
@@ -2055,6 +2080,7 @@ function registerIpc(): void {
     },
   );
   registerBusinessIpc(fromSidebar, () => backend().business, (view) => toSidebar("business:status", view));
+  registerAdminIpc(fromSidebar, () => snapshotAdmin ?? backend().admin, () => snapshotSuggest ?? backend().siteRequests);
   registerSessionIpc(fromSidebar, () => backend().session);
   registerRunPaymentIpc(fromSidebar, () => backend().runs, (view) => toSidebar("runs:payment", view));
   // The gate, which the sign-in screen and the steps after it show: never an account's data.
@@ -3012,6 +3038,9 @@ async function snapshotOwner(
   ];
   await js(`document.getElementById("admin-open").click()`);
   await settle();
+  await snapshotAdminPanels(both, { js, settle });
+  await js(`document.querySelector('.admin-nav-item[data-panel="testers"]').click()`);
+  await settle();
   testers({ state: "unknown" });
   await both("admin-testers-loading");
   testers({});
@@ -3103,6 +3132,179 @@ async function snapshotOwner(
  * would push the session: another computer has it, the screen closed, taken over from this one,
  * and back here. Nothing is sent.
  */
+/**
+ * The owner's Overview, Customers and Site requests panels in their states, answered by
+ * snapshotAnswers (made-up figures, no backend), at the narrowest window too; then Suggest a site
+ * in the Sites card, and offered by a search that found nothing.
+ */
+async function snapshotAdminPanels(both: (name: string) => Promise<void>, given: { js: (code: string) => Promise<unknown>; settle: () => Promise<unknown> }): Promise<void> {
+  const answers = snapshotAnswers!;
+  const { js, settle } = given;
+  const day = 86_400_000;
+  const nav = async (panel: string) => {
+    await js(`document.querySelector('.admin-nav-item[data-panel="${panel}"]').click()`);
+    await settle();
+  };
+  const ago = (days: number) => new Date(Date.now() - days * day).toISOString();
+  const offline = { state: "offline", data: null, problem: "Can't reach OneProfile's server. Check your internet connection and try again." } as const;
+  const counts = [0, 1, 0, 2, 1, 0, 0, 3, 1, 2, 0, 1, 4, 2, 1, 0, 2, 3, 1, 5, 2, 1, 0, 3, 2, 6, 3, 2, 4, 1];
+  const figures: OverviewFigures = {
+    total: 64,
+    byState: { NEW: 4, TRIAL: 17, ACTIVE: 26, PAST_DUE: 1, CANCELLED: 2, INVITED: 1, EXPIRED: 9, DISABLED: 0, TESTER: 3, OWNER: 1 },
+    byPlan: { trial: 17, pro: 18, run: 8, business: 3, tester: 3, owner: 1, none: 14 },
+    newAccounts: counts.map((count, i) => ({ day: new Date(Date.now() - (29 - i) * day).toISOString().slice(0, 10), count })),
+    monthlyCents: 16 * 19900 + 174800,
+    pro: { subscriptions: 16, monthlyCents: 16 * 19900 },
+    business: { subscriptions: 2, monthlyCents: 174800 },
+    run: { month: new Date().toISOString().slice(0, 7), charges: 23, chargedCents: 115000 },
+    amountsFrom: "stripe",
+  };
+  answers.overview = new Promise(() => undefined);
+  await nav("customers");
+  await nav("overview");
+  await both("admin-overview-loading");
+  answers.overview = { state: "ready", data: figures, problem: null };
+  await nav("customers");
+  await nav("overview");
+  await both("admin-overview");
+  const bounds = sidebar.getBounds();
+  sidebar.setBounds({ ...bounds, width: sidebar.getMinimumSize()[0]! });
+  await both("admin-overview-narrow");
+  sidebar.setBounds(bounds);
+  answers.overview = { state: "ready", data: { ...figures, amountsFrom: "backend", total: 0, byState: { ...figures.byState, ...Object.fromEntries(Object.keys(figures.byState).map((k) => [k, 0])) } as OverviewFigures["byState"], byPlan: Object.fromEntries(Object.keys(figures.byPlan).map((k) => [k, 0])) as OverviewFigures["byPlan"], newAccounts: figures.newAccounts.map((d) => ({ ...d, count: 0 })), monthlyCents: 0, pro: { subscriptions: 0, monthlyCents: 0 }, business: { subscriptions: 0, monthlyCents: 0 }, run: { ...figures.run, charges: 0, chargedCents: 0 } }, problem: null };
+  await nav("customers");
+  await nav("overview");
+  await both("admin-overview-empty");
+  answers.overview = offline;
+  await nav("customers");
+  await nav("overview");
+  await both("admin-overview-offline");
+
+  const started = [0, 0, 1, 0, 2, 1, 0, 0, 3, 1, 1, 0, 2, 4, 1, 0, 2, 3, 1, 2, 0, 1, 3, 2, 1, 4, 2, 0, 3, 2];
+  const signups = [2, 4, 1, 3, 5, 2, 0, 6, 3, 2, 4, 1, 7, 3, 2, 0, 5, 4, 2, 8, 3, 2, 1, 6, 4, 9, 5, 3, 6, 2];
+  const runs: RunsFigures = {
+    days: started.map((count, i) => ({ day: new Date(Date.now() - (29 - i) * day).toISOString().slice(0, 10), runStarted: count, runRetries: i % 7 === 0 ? 1 : 0, runCharged: Math.max(0, count - (i % 9 === 0 ? 1 : 0)), trialSignups: signups[i]! })),
+    totals: { runStarted: 42, runRetries: 5, runCharged: 39, chargedCents: 195000, refunded: 2, declined: 1, trialSignups: 105 },
+  };
+  answers.runs = new Promise(() => undefined);
+  await nav("runs");
+  await both("admin-runs-loading");
+  answers.runs = { state: "ready", data: runs, problem: null };
+  await nav("overview");
+  await nav("runs");
+  await both("admin-runs");
+  await js(`(() => { const c = [...document.querySelectorAll("#runs-card .column")]; c[13].dispatchEvent(new MouseEvent("mouseenter")); })()`);
+  await both("admin-runs-hover");
+  sidebar.setBounds({ ...bounds, width: sidebar.getMinimumSize()[0]! });
+  await both("admin-runs-narrow");
+  sidebar.setBounds(bounds);
+  answers.runs = offline;
+  await nav("overview");
+  await nav("runs");
+  await both("admin-runs-offline");
+
+  const customers: CustomerRow[] = [
+    { userId: "c0000000-0000-4000-8000-000000000001", email: "jordan.lee@example.com", createdAt: ago(0), signedIn: true, state: "TRIAL", plan: "trial", computers: 1, lastSeenAt: ago(0) },
+    { userId: "c0000000-0000-4000-8000-000000000002", email: "priya.n@example.com", createdAt: ago(1), signedIn: true, state: "NEW", plan: "none", computers: 0, lastSeenAt: null },
+    { userId: "c0000000-0000-4000-8000-000000000003", email: "marcus.whitfield-longname@credit-builders.example.com", createdAt: ago(3), signedIn: true, state: "ACTIVE", plan: "pro", computers: 2, lastSeenAt: ago(1) },
+    { userId: "c0000000-0000-4000-8000-000000000004", email: "ana@example.com", createdAt: ago(6), signedIn: true, state: "ACTIVE", plan: "run", computers: 1, lastSeenAt: ago(2) },
+    { userId: "c0000000-0000-4000-8000-000000000005", email: "it@brightpath-credit.example", createdAt: ago(10), signedIn: true, state: "ACTIVE", plan: "business", computers: 6, lastSeenAt: ago(0) },
+    { userId: "c0000000-0000-4000-8000-000000000006", email: "ops@acme-lending.example", createdAt: ago(12), signedIn: false, state: "INVITED", plan: "business", computers: 0, lastSeenAt: null },
+    { userId: "c0000000-0000-4000-8000-000000000007", email: "tess.tester@example.com", createdAt: ago(14), signedIn: true, state: "TESTER", plan: "tester", computers: 1, lastSeenAt: ago(4) },
+    { userId: "c0000000-0000-4000-8000-000000000008", email: "sam.k@example.com", createdAt: ago(20), signedIn: true, state: "PAST_DUE", plan: "pro", computers: 1, lastSeenAt: ago(5) },
+    { userId: "c0000000-0000-4000-8000-000000000009", email: "lee.r@example.com", createdAt: ago(33), signedIn: true, state: "CANCELLED", plan: "pro", computers: 1, lastSeenAt: ago(9) },
+    { userId: "c0000000-0000-4000-8000-000000000010", email: "chris@example.com", createdAt: ago(41), signedIn: true, state: "EXPIRED", plan: "none", computers: 1, lastSeenAt: ago(30) },
+    { userId: "c0000000-0000-4000-8000-000000000011", email: "", createdAt: ago(60), signedIn: false, state: "EXPIRED", plan: "none", computers: 0, lastSeenAt: null },
+  ];
+  answers.customers = new Promise(() => undefined);
+  await nav("customers");
+  await both("admin-customers-loading");
+  answers.customers = { state: "ready", data: customers, problem: null };
+  await nav("overview");
+  await nav("customers");
+  await both("admin-customers");
+  await js(`(() => { const i = document.querySelector("[name=customers-search]"); i.value = "example.com lee"; i.dispatchEvent(new Event("input")); })()`);
+  await both("admin-customers-search");
+  await js(`(() => { const i = document.querySelector("[name=customers-search]"); i.value = "nobody"; i.dispatchEvent(new Event("input")); })()`);
+  await both("admin-customers-no-match");
+  await js(`(() => { const i = document.querySelector("[name=customers-search]"); i.value = ""; i.dispatchEvent(new Event("input")); const s = document.querySelector("#customers-card .facet"); s.value = "pro"; s.dispatchEvent(new Event("change")); })()`);
+  await both("admin-customers-plan");
+  sidebar.setBounds({ ...bounds, width: sidebar.getMinimumSize()[0]! });
+  await both("admin-customers-narrow");
+  sidebar.setBounds(bounds);
+  answers.customers = offline;
+  await nav("overview");
+  await nav("customers");
+  await both("admin-customers-offline");
+
+  const requests: SiteRequestRow[] = [
+    {
+      domain: "acme-outdoor.com",
+      name: "Acme Outdoor",
+      status: "new",
+      count: 3,
+      firstAt: ago(9),
+      lastAt: ago(1),
+      requests: [
+        { userId: "c0000000-0000-4000-8000-000000000001", email: "jordan.lee@example.com", name: "Acme Outdoor", url: "https://www.acme-outdoor.com/account/register", note: "Their store card has 10% off the first order.", at: ago(1) },
+        { userId: "c0000000-0000-4000-8000-000000000003", email: "marcus.whitfield-longname@credit-builders.example.com", name: "Acme", url: "https://acme-outdoor.com/", note: "", at: ago(4) },
+        { userId: "c0000000-0000-4000-8000-000000000004", email: "ana@example.com", name: "ACME outdoor gear", url: "https://acme-outdoor.com/signup", note: "", at: ago(9) },
+      ],
+    },
+    { domain: "boltbikes.example", name: "Bolt Bikes", status: "planned", count: 2, firstAt: ago(15), lastAt: ago(3), requests: [] },
+    { domain: "northwind-credit-union.example.org", name: "Northwind Credit Union: Visa Platinum prequalification", status: "new", count: 1, firstAt: ago(2), lastAt: ago(2), requests: [] },
+    { domain: "fernleaf.example", name: "Fernleaf Books", status: "added", count: 1, firstAt: ago(25), lastAt: ago(25), requests: [] },
+    { domain: "quickloans.example", name: "Quick Loans", status: "declined", count: 1, firstAt: ago(30), lastAt: ago(30), requests: [] },
+  ];
+  answers.requests = new Promise(() => undefined);
+  await nav("requests");
+  await both("admin-requests-loading");
+  answers.requests = { state: "ready", data: [], problem: null };
+  await nav("overview");
+  await nav("requests");
+  await both("admin-requests-empty");
+  answers.requests = { state: "ready", data: requests, problem: null };
+  await nav("overview");
+  await nav("requests");
+  await both("admin-requests");
+  await js(`[...document.querySelectorAll("#requests-card .request-row .link")][0].click()`);
+  await both("admin-requests-open");
+  await js(`[...document.querySelectorAll("#requests-card .chip")][1].click()`);
+  await both("admin-requests-new");
+  sidebar.setBounds({ ...bounds, width: sidebar.getMinimumSize()[0]! });
+  await both("admin-requests-narrow");
+  sidebar.setBounds(bounds);
+  answers.requests = offline;
+  await nav("overview");
+  await nav("requests");
+  await both("admin-requests-offline");
+  answers.requests = { state: "ready", data: requests, problem: null };
+
+  // Suggest a site, from the Sites card: the form, a refusal, what was sent; and offered by a search that found nothing.
+  await js(`document.getElementById("admin-close").click()`);
+  await settle();
+  await js(`document.getElementById("suggest-open").click()`);
+  await both("sites-suggest");
+  answers.suggest = async () => {
+    throw new Error("You've suggested 5 sites today, the most for a day. You can suggest another Fri 2:30 PM.");
+  };
+  await js(`(() => { document.querySelector("[name=suggest-name]").value = "Acme Outdoor"; document.querySelector("[name=suggest-url]").value = "acme-outdoor.com/signup"; document.querySelector(".suggest-form button[type=submit]").click(); })()`);
+  await settle();
+  await both("sites-suggest-error");
+  answers.suggest = async () => "Thanks. We'll look at adding acme-outdoor.com.";
+  await js(`document.querySelector(".suggest-form button[type=submit]").click()`);
+  await settle();
+  await both("sites-suggest-sent");
+  await js(`(() => { const i = document.getElementById("site-filter"); i.value = "acme outdoor"; i.dispatchEvent(new Event("input")); })()`);
+  await settle();
+  await both("sites-no-match-suggest");
+  await js(`(() => { [...document.querySelectorAll("#sites-empty .link")].find((b) => b.textContent.startsWith("Suggest")).click(); })()`);
+  await both("sites-no-match-suggest-form");
+  await js(`(() => { document.querySelector(".suggest-form .secondary").click(); const i = document.getElementById("site-filter"); i.value = ""; i.dispatchEvent(new Event("input")); })()`);
+  await js(`document.getElementById("admin-open").click()`);
+  await settle();
+}
+
 async function snapshotSession(both: (name: string) => Promise<void>): Promise<void> {
   const ui = sidebar.webContents;
   const js = (code: string) => inSnapshotPage(code);

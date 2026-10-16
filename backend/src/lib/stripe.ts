@@ -441,3 +441,46 @@ export function stripeFromEnvironment(env: NodeJS.ProcessEnv = process.env): Pay
   });
   return fromEnvironment;
 }
+
+/** What a subscription item of `price` bills a month, in US cents: a yearly price's twelfth, a weekly one's 52 twelfths. Null for a price that isn't recurring in dollars. */
+export function monthlyCentsOf(price: Pick<Stripe.Price, "unit_amount" | "currency" | "recurring"> | null | undefined, quantity = 1): number | null {
+  if (!price?.recurring || price.currency !== "usd" || typeof price.unit_amount !== "number") return null;
+  const { interval, interval_count: count } = price.recurring;
+  const times: Record<string, number> = { day: 365, week: 52, month: 12, year: 1 };
+  const perYear = (times[interval] ?? Number.NaN) / Math.max(1, count);
+  if (!Number.isFinite(perYear)) return null;
+  return Math.round((price.unit_amount * quantity * perYear) / 12);
+}
+
+/** The paid subscriptions as Stripe bills them, for the owner's revenue (dashboard.ts). */
+export interface Billed {
+  /** What each subscription billing now (active) bills a month, in US cents, by its id. */
+  monthlyAmounts(): Promise<Map<string, number>>;
+}
+
+/** Stripe's subscriptions, read with the key `apiKey` gives. */
+export function stripeBilled(options: Pick<StripeOptions, "apiKey" | "client">): Billed {
+  const make = options.client ?? stripeClient;
+  return {
+    async monthlyAmounts() {
+      const client = make(await options.apiKey());
+      const amounts = new Map<string, number>();
+      for await (const subscription of client.subscriptions.list({ status: "active", limit: 100 })) {
+        const cents = subscription.items.data.reduce<number | null>((sum, item) => {
+          const each = monthlyCentsOf(item.price, item.quantity ?? 1);
+          return each === null ? sum : (sum ?? 0) + each;
+        }, null);
+        if (cents !== null) amounts.set(subscription.id, cents);
+      }
+      return amounts;
+    },
+  };
+}
+
+let billed: Billed | undefined;
+
+/** Stripe's subscriptions, with the secret key the infrastructure names (STRIPE_SECRET_KEY_NAME), made at the first call. */
+export function billedFromEnvironment(env: NodeJS.ProcessEnv = process.env): Billed {
+  billed ??= stripeBilled({ apiKey: cachedSecret(() => env.STRIPE_SECRET_KEY_NAME, "Stripe's secret key") });
+  return billed;
+}

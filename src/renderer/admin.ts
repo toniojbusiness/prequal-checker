@@ -13,6 +13,8 @@ export interface AdminPanel {
   badge(): string;
   /** Its panel shows: what it lists is asked again, and the keyboard goes where the user starts. */
   opened(): void;
+  /** Starts its invite with an account's email (the Customers panel's row actions), where it invites by email. */
+  prefill?(email: string): void;
 }
 
 export interface AdminView {
@@ -22,11 +24,13 @@ export interface AdminView {
   show(plan: PlanView | null): void;
   /** The Admin button's state (greyed out while a run holds the site panel) and the nav's counts. */
   render(): void;
+  /** Shows the panel `id`, its invite started with `email` where given (prefill). */
+  go(id: string, email?: string): void;
 }
 
 /**
  * The owner's Admin view, in the stage in the overview's place: a nav with one item per area
- * (Testers, then Business) and the chosen area's panel beside it. The sidebar's Admin button
+ * (Overview, Runs, Customers, Testers, Business, Site requests) and the chosen area's panel beside it. The sidebar's Admin button
  * opens and closes it, and shows only while the backend says the account is the owner's, as the
  * panels' requests are the owner's alone; the backend refuses them for any other account, whatever
  * the view asks. Opening it hides a site's page that stays in the panel (Show page brings it back);
@@ -78,7 +82,7 @@ export function initAdmin(h: H, root: HTMLElement, button: HTMLButtonElement, pa
     const why = options.why();
     // Closing never waits; opening does while a run holds the site panel.
     button.disabled = !open && !!why;
-    button.title = !open && why ? why : open ? "Back to the overview" : "Owner's tools: testers and Business accounts";
+    button.title = !open && why ? why : open ? "Back to the overview" : "Owner's tools: figures, runs, customers, testers, Business accounts and site requests";
     button.setAttribute("aria-pressed", String(open));
     for (const { panel, item, count } of items) {
       const chosen = panel.id === current;
@@ -113,5 +117,12 @@ export function initAdmin(h: H, root: HTMLElement, button: HTMLButtonElement, pa
       render();
     },
     render,
+    go(id, email) {
+      const panel = panels.find((p) => p.id === id);
+      if (!panel) return;
+      choose(id);
+      items.find((entry) => entry.panel === panel)?.item.scrollIntoView({ block: "nearest" });
+      if (email !== undefined) panel.prefill?.(email);
+    },
   };
 }
