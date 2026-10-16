@@ -9,6 +9,9 @@ type Form = "sign-in" | "sign-up" | "forgot";
 
 const SVG = "http://www.w3.org/2000/svg";
 
+/** What the trial or plan step says where GET /me answered nothing of the account. */
+const PLAN_UNKNOWN = "OneProfile's server didn't say what your account can do. Check your internet connection and try again.";
+
 /** OneProfile's mark: a profile's card, filled in. */
 function logo(): SVGSVGElement {
   const svg = document.createElementNS(SVG, "svg");
@@ -334,6 +337,15 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
    * an account that may not use the app now, with Check again once Stripe's page is done.
    */
   function planStep(welcome: boolean): HTMLElement[] {
+    // GET /me answered nothing of the account (offline, say): why, with Try again, not a wait that never ends.
+    if (plan?.state === "unknown") {
+      const again = button("primary gate-submit", "Try again", () => {
+        again.disabled = true;
+        again.textContent = "Checking…";
+        askPlan(true);
+      });
+      return [h("h2", { className: "gate-title", textContent: "Can't check your account" }), h("div", { className: "form-error", role: "alert", textContent: PLAN_UNKNOWN }), again];
+    }
     const status = plan ? planStatus(plan) : null;
     if (!status) return [h("h2", { className: "gate-title", textContent: "Checking your account…" }), note("This takes a moment.")];
     const panel = h("div", { className: `status ${status.tone}` }, h("div", { className: "status-head" }, h("p", { className: "status-title", textContent: status.title })), h("p", { className: "status-text", textContent: status.text }));

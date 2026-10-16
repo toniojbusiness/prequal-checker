@@ -939,8 +939,11 @@ open without the account. Now:
   first."), and nothing of them is pushed to the window. It opens on `GET /me`'s
   `access.allowed`, whoever asked it; an answer that lets the account in is kept, encrypted, in
   `userData/access-check.bin` with when it came, and lets it in for a day without asking again (the
-  catalog's offline day). Past it, the backend is asked; unreachable, the screen says so, with Try
-  again. An answer that doesn't let it in (the trial or plan over, a payment late, turned off,
+  catalog's offline day); a process's own answer counts for its day too, whatever another process
+  kept in the file since. Past it, the backend is asked; unreachable, the screen says so, with Try
+  again. "Checking your account…" shows only while the backend is being asked: a gate shut on no
+  answer asks at once, and an ask that ends with no answer for the account says so, with Try again,
+  as the plan step does where `GET /me` answered nothing. An answer that doesn't let it in (the trial or plan over, a payment late, turned off,
   terms to accept) shuts the app at once. Shut, runs stop, the panel is made again empty, the
   account's profile, ledger and Gmail tokens are forgotten, and the window's page loads again, so
   it holds none of it. The encrypted files stay on disk.
@@ -949,6 +952,15 @@ open without the account. Now:
   account sees only its own; one with none here gets an empty "Profile 1". Profiles of no account
   (made before this, or listed again from their folders) are claimed by the first account to sign
   in here.
+- **Each environment's app has its own data folder** (`src/main/dataFolder.ts`): prod's
+  `OneProfile` (as Electron would name it), staging's `OneProfile Staging`, dev's `OneProfile Dev`,
+  in the OS's application data folder. Every build once shared `prequal-checker`, so a dev build's
+  spool runner and the prod app on one Mac each kept their own account's answer in the other's
+  `access-check.bin`, and the prod app sat on "Checking your account…". An environment's first
+  start copies that folder into its own where the data is its: always for dev, and for staging or
+  prod only where `auth.json` was signed in to that environment alone (a customer's), never a
+  running process's presence files or Chromium's caches; the shared folder is left as it was. The
+  Keychain key keeps the old name (`identity.ts`), so the copy opens.
 - **Command-line runs and spool runners** use the installation's sign-in and the backend's last
   answer, as they use its session lease: `--test-run`, `--isolated`, `--test-mode`, `--yolo`,
   `--yolo-spool` and the rest open the signed-in account's profiles, asking `GET /me` only past

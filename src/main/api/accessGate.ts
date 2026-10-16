@@ -18,9 +18,13 @@ import type { SubscriptionService } from "./subscriptionService";
  * that lets the account in is kept, encrypted, in userData/access-check.bin, with when it came, for
  * the account and user pool it was for, with the plan's limit on profiles then: the app, a spool runner and command-line runs share it, as
  * they share the sign-in (authService.ts), so each opens on it without asking again for a day, the
- * same day the site catalog may be used offline (sitesService.ts). Past it, the backend is asked;
- * unreachable, the gate stays shut and says so. An answer that doesn't let the account in removes
- * it at once.
+ * same day the site catalog may be used offline (sitesService.ts). A process's own answer counts
+ * for its day too, whatever the file says since: another process may have kept another account's
+ * answer there, or removed it. Past the day, the backend is asked; unreachable, the gate stays shut
+ * and says so. An answer that doesn't let the account in removes it at once.
+ *
+ * "Checking" without a problem always has a request under way: a gate that finds itself shut on no
+ * answer asks, and an ask that ends with no answer for the account says so, with Try again.
  *
  * It only keeps what the backend answered from showing where it said no: every request is still
  * the backend's to allow.
@@ -62,16 +66,17 @@ interface Checked {
   profiles?: ProfileLimit;
 }
 
-/** The backend's last answer for the account signed in, this process's own. */
+/** The backend's last answer for the account signed in, this process's own, and when it came (this computer's clock, ms). */
 interface Answer {
   userId: string;
   view: PlanView;
+  at: number;
 }
 
 export class AccessGate {
   private answer: Answer | null = null;
   private asking: Promise<GateView> | null = null;
-  /** The last ask's failure, for the account it was for: the backend unreachable. */
+  /** The last ask's failure, for the account it was for: the backend unreachable, or no answer for the account. */
   private unreachable: string | null = null;
   /** A new account's trial step, gone on from. */
   private welcomed: string | null = null;
@@ -96,7 +101,13 @@ export class AccessGate {
       if (!answer.allowed) return { state: "plan", offline: false, problem: null };
       if (answer.state === "TRIAL" && answer.trialSignupsLeft === 0 && !this.options.busy?.()) return { state: "plan", offline: false, problem: null };
     }
-    if (!this.withinDay(userId)) return { state: "checking", offline: false, problem: this.unreachable === userId ? UNREACHABLE : null };
+    if (!this.letIn(userId)) {
+      const problem = this.unreachable === userId ? UNREACHABLE : null;
+      // Shut on no answer, with nothing asked (the day kept over, or another process's answer on
+      // disk): asked now, so the screen that says it is checking is.
+      if (!problem && !this.asking) queueMicrotask(() => void this.check());
+      return { state: "checking", offline: false, problem };
+    }
     if (this.options.auth.signedUpHere() && this.welcomed !== userId && answer?.state === "TRIAL") return { state: "welcome", offline: false, problem: null };
     return { state: "open", offline: this.unreachable === userId, problem: null };
   }
@@ -119,7 +130,7 @@ export class AccessGate {
     const userId = this.options.auth.signedIn() ? this.options.auth.userId() : null;
     if (!userId) return NO_PROFILE_LIMIT;
     if (this.answer?.userId === userId) return profileLimitOf(this.answer.view);
-    const kept = this.withinDay(userId) ? this.read()?.profiles : undefined;
+    const kept = this.keptFor(userId)?.profiles;
     return kept ?? NO_PROFILE_LIMIT;
   }
 
@@ -136,13 +147,13 @@ export class AccessGate {
   check(whenNeeded = false): Promise<GateView> {
     const userId = this.options.auth.signedIn() ? this.options.auth.userId() : null;
     if (!userId) return Promise.resolve(this.emit());
-    if (whenNeeded && this.answer === null && this.withinDay(userId)) return Promise.resolve(this.emit());
+    if (whenNeeded && this.answer === null && this.keptFor(userId)) return Promise.resolve(this.emit());
     this.asking ??= this.options.subscription
       .current({ timeoutMs: 8000, retries: 1 })
       .then(
-        (view) => {
-          // An answer that doesn't say what the account is was no answer.
-          if (view.state === "unknown" && this.options.auth.userId() === userId) this.unreachable = userId;
+        () => {
+          // An answer that doesn't say what the account is (or says it of another) was no answer.
+          if (this.answer?.userId !== userId && this.options.auth.userId() === userId) this.unreachable = userId;
         },
         () => {
           if (this.options.auth.userId() === userId) this.unreachable = userId;
@@ -164,7 +175,7 @@ export class AccessGate {
   private answered(view: PlanView, userId: string): void {
     const signedIn = this.options.auth.signedIn() ? this.options.auth.userId() : null;
     if (!signedIn || (userId && userId !== signedIn) || view.state === "unknown") return;
-    this.answer = { userId: signedIn, view };
+    this.answer = { userId: signedIn, view, at: this.now() };
     if (this.unreachable === signedIn) this.unreachable = null;
     if (view.allowed) this.save(signedIn, profileLimitOf(view));
     else this.forget();
@@ -197,20 +208,36 @@ export class AccessGate {
     this.timer = null;
     const userId = view.state === "signed-out" ? null : this.options.auth.userId();
     if (userId) {
-      const checked = this.read();
-      const dayLeft = checked?.userId === userId ? checked.at + OFFLINE_GRACE_MS - this.now() : ASK_EVERY_MS;
+      const at = this.letInAt(userId);
+      const dayLeft = at === null ? ASK_EVERY_MS : at + OFFLINE_GRACE_MS - this.now();
       const schedule = this.options.schedule ?? defaultSchedule;
       this.timer = schedule(() => void this.check(), Math.max(1000, Math.min(ASK_EVERY_MS, dayLeft + 1000)));
     }
     return view;
   }
 
-  /** Whether the backend let `userId` in within the last day, as kept on disk. */
-  private withinDay(userId: string): boolean {
+  /** Whether the backend let `userId` in within the last day: this process's own answer, or the one kept on disk. */
+  private letIn(userId: string): boolean {
+    return this.letInAt(userId) !== null;
+  }
+
+  /** When the backend last let `userId` in, within the last day (its own answer, or the one kept on disk, the later), or null. */
+  private letInAt(userId: string): number | null {
+    const own = this.answer?.userId === userId && this.answer.view.allowed && this.fresh(this.answer.at) ? this.answer.at : null;
+    const kept = this.keptFor(userId)?.at ?? null;
+    return own === null ? kept : kept === null ? own : Math.max(own, kept);
+  }
+
+  /** The answer kept on disk, where it let `userId` in within the last day. */
+  private keptFor(userId: string): Checked | null {
     const checked = this.read();
-    if (!checked || checked.userId !== userId) return false;
+    return checked?.userId === userId && this.fresh(checked.at) ? checked : null;
+  }
+
+  /** Whether an answer that came at `at` is within its day, by a clock not set back past it. */
+  private fresh(at: number): boolean {
     const now = this.now();
-    return now >= checked.at - CLOCK_SLACK_MS && now - checked.at < OFFLINE_GRACE_MS;
+    return now >= at - CLOCK_SLACK_MS && now - at < OFFLINE_GRACE_MS;
   }
 
   private pool(): string | null {

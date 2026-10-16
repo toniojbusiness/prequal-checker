@@ -2999,6 +2999,9 @@ async function snapshotGateScreens(both: (name: string) => Promise<void>, show: 
   // An account the owner invited to OneProfile Business: its checkout, at its own price, is all it is offered.
   plan({ state: "EXPIRED", plan: "business", maxProfiles: null, allowed: false, reason: "business_invited", businessPriceCents: 49900, trialSignupsLeft: null, trialSignups: null });
   await both("gate-plan-business-invited");
+  // GET /me answered nothing of the account as the plan step asked: why, with Try again.
+  plan({ state: "unknown", plan: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, businessPriceCents: null });
+  await both("gate-plan-unknown");
   gate({ state: "open" });
 }
 
@@ -3886,9 +3889,13 @@ function shutReason(view: GateView): string {
   return "The OneProfile account signed in here can't use OneProfile now (its trial or plan has ended), so no profile is read. Open the app to see why.";
 }
 
-/** Throws why a profile may not be read now, for a spool job: and follows a sign-in of another account meanwhile. */
-function spoolAccount(): void {
-  const view = backend().gate.view();
+/**
+ * Throws why a profile may not be read now, for a spool job, once an ask under way has its answer:
+ * and follows a sign-in of another account meanwhile.
+ */
+async function spoolAccount(): Promise<void> {
+  let view = backend().gate.view();
+  if (view.state === "checking" && !view.problem) view = await backend().gate.check();
   if (view.state !== "open") throw new Error(shutReason(view));
   const owner = backend().auth.userId();
   if (owner && owner !== profilesAccount()) {
@@ -3949,15 +3956,15 @@ async function runSpool(dir: string): Promise<void> {
     rules: { ...PACE, parallel: spoolParallel },
     resolve: async (job): Promise<SpoolEntry> => {
       // Only for the account signed in here, let in by the backend within the day: refused otherwise, saying why.
-      spoolAccount();
+      await spoolAccount();
       const adapter = spoolAdapter(job);
       const { email } = await withProfile(job.profile, profileForRun);
       return { job, platform: sitePlatform(adapter), senders: sendersOf(adapter), email };
     },
     quota: (platform, email, pending) => quotas.state(platform, email, Date.now(), pending),
-    run: (entry, say, files) => {
+    run: async (entry, say, files) => {
       const evidence: string[] = [];
-      spoolAccount();
+      await spoolAccount();
       return spoolJob.run({ say, evidence, screenshot: files.screenshot }, () => withProfile(entry.job.profile, async () => {
         const adapter = spoolAdapter(entry.job);
         const profile = await profileForRun();
