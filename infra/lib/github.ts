@@ -92,8 +92,9 @@ export class Deployer extends Construct {
 /**
  * The role GitHub Actions publishes the app's releases with (.github/workflows/release.yml),
  * trusted as the deployer is: it finds the downloads bucket in the stack's outputs, reads the
- * update feeds published before, and uploads a release's installers and feeds to the bucket's
- * releases/, and may do nothing else. The release job runs `npm ci` and electron-builder, so it
+ * update feeds published before (listing the bucket, to tell a feed not published yet from a
+ * refusal), and uploads a release's installers and feeds to the bucket's releases/, and may do
+ * nothing else. The release job runs `npm ci` and electron-builder, so it
  * holds no more than a release needs.
  */
 export class Releaser extends Construct {
@@ -111,5 +112,9 @@ export class Releaser extends Construct {
     });
     this.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["cloudformation:DescribeStacks"], resources: [stack.formatArn({ service: "cloudformation", resource: "stack", resourceName: `${stack.stackName}/*` })] }));
     this.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["s3:GetObject", "s3:PutObject"], resources: [downloads.arnForObjects("releases/*")] }));
+    // Without it, S3 answers a feed not published yet (an environment's first release) 403, not 404,
+    // and the release can't tell it from a refusal. With no prefix condition, as a GetObject carries
+    // no prefix: the bucket's files are all public anyway.
+    this.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["s3:ListBucket"], resources: [downloads.bucketArn] }));
   }
 }
