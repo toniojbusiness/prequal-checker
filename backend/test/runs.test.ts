@@ -41,7 +41,7 @@ const ROBIN = "R".repeat(43);
 const body = (response: { body?: string }) => JSON.parse(response.body ?? "");
 const quiet = logger({ info: () => undefined, warn: () => undefined, error: () => undefined });
 const PAGES = { success: "https://downloads.example.com/billing/success.html", cancel: "https://downloads.example.com/billing/cancel.html" };
-const CHARGED = (id: string) => ({ run: { id, charged: true, reason: "new_run", amountCents: 1995 }, usage: { runs: 0, centsPerRun: 1995 } });
+const CHARGED = (id: string) => ({ run: { id, charged: true, reason: "new_run", amountCents: 5000 }, usage: { runs: 0, centsPerRun: 5000 } });
 
 /**
  * An account on `plan` (Run by default: its card saved through Stripe, which behaves as `card`), its
@@ -96,8 +96,8 @@ test("a new run is charged before it may start, once: its id said again, or twic
   const t = await account();
   const first = await t.start(RUN_1, YOLO);
   assert.deepEqual([first.statusCode, body(first)], [200, CHARGED(RUN_1)]);
-  assert.deepEqual(t.stripe.calls.filter((c) => c.call === "prepareRunPayment"), [{ call: "prepareRunPayment", userId: "user-123", customerId: "cus_1", runId: RUN_1, amountCents: 1995 }]);
-  assert.deepEqual(t.run(RUN_1), { runId: RUN_1, kind: "yolo", person: `person-${personOf(SAM).slice(0, 8)}`, startedAt: "2026-10-14T12:00:00Z", state: "paid", amountCents: 1995, paymentIntentId: "pi_2", paidAt: "2026-10-14T12:00:00Z", expiresAt: 1_791_979_200 + 400 * 86_400 });
+  assert.deepEqual(t.stripe.calls.filter((c) => c.call === "prepareRunPayment"), [{ call: "prepareRunPayment", userId: "user-123", customerId: "cus_1", runId: RUN_1, amountCents: 5000 }]);
+  assert.deepEqual(t.run(RUN_1), { runId: RUN_1, kind: "yolo", person: `person-${personOf(SAM).slice(0, 8)}`, startedAt: "2026-10-14T12:00:00Z", state: "paid", amountCents: 5000, paymentIntentId: "pi_2", paidAt: "2026-10-14T12:00:00Z", expiresAt: 1_791_979_200 + 400 * 86_400 });
   assert.deepEqual(t.item("RUNS#user-123", `COVER#2026-10-14T12:00:00Z#${RUN_1}`), { runId: RUN_1, startedAt: "2026-10-14T12:00:00Z", kind: "yolo", profile: SAM, person: `person-${personOf(SAM).slice(0, 8)}`, expiresAt: 1_791_979_200 + 48 * 3600 });
   assert.deepEqual(t.open(), [`OPENRUNS|2026-10-14T12:00:00Z#user-123#${RUN_1}`], "its money at stake until its first site starts");
   // The app trying again after a timeout: the same answer, nothing asked of Stripe again.
@@ -136,7 +136,7 @@ test("a card whose bank asks to confirm each payment: Stripe's page for the run,
   const t = await account("run", { card: "authenticates" });
   const held = await t.start(RUN_1, YOLO);
   assert.deepEqual([held.statusCode, body(held)], [402, { error: "payment_needs_authentication", url: "https://checkout.stripe.com/c/pay/cs_run_3", expiresAt: "2026-10-14T13:00:00Z" }]);
-  assert.deepEqual(t.stripe.calls.find((c) => c.call === "createRunConfirmation"), { call: "createRunConfirmation", userId: "user-123", customerId: "cus_1", runId: RUN_1, amountCents: 1995, expiresAt: "2026-10-14T13:00:00Z" });
+  assert.deepEqual(t.stripe.calls.find((c) => c.call === "createRunConfirmation"), { call: "createRunConfirmation", userId: "user-123", customerId: "cus_1", runId: RUN_1, amountCents: 5000, expiresAt: "2026-10-14T13:00:00Z" });
   assert.equal(t.stripe.payments.get("pi_2")?.status, "canceled", "the off-session payment closed: only the page can pay the run");
   assert.equal(t.run(RUN_1)?.state, "confirming");
   // Asked again before it is paid: the same page, nothing charged.
@@ -162,7 +162,7 @@ test("within 24 hours of a charged pass, every start of the same profile is part
   await t.start(RUN_1, YOLO);
   for (const [hour, id] of [["13", RUN_2], ["20", RUN_3]] as const) {
     t.at(`2026-10-14T${hour}:00:00Z`);
-    assert.deepEqual(body(await t.start(id, YOLO)), { run: { id, charged: false, reason: "retry" }, usage: { runs: 0, centsPerRun: 1995 } }, hour);
+    assert.deepEqual(body(await t.start(id, YOLO)), { run: { id, charged: false, reason: "retry" }, usage: { runs: 0, centsPerRun: 5000 } }, hour);
   }
   assert.deepEqual([t.run(RUN_2)?.state, t.run(RUN_2)?.retryOf], ["retry", RUN_1]);
   assert.deepEqual(t.open(), [`OPENRUNS|2026-10-14T12:00:00Z#user-123#${RUN_1}`], "a retry has no money at stake");
@@ -209,7 +209,7 @@ test("a profile edited into another person between runs is a new run, charged ag
 
 test("a site run alone is one run, and running that site again within 24 hours is part of it; another site, or a YOLO start, is a run of its own", async () => {
   const t = await account();
-  assert.deepEqual(body(await t.start(RUN_1, alone(1))).run, { id: RUN_1, charged: true, reason: "new_run", amountCents: 1995 });
+  assert.deepEqual(body(await t.start(RUN_1, alone(1))).run, { id: RUN_1, charged: true, reason: "new_run", amountCents: 5000 });
   assert.deepEqual(t.item("RUNS#user-123", `COVER#2026-10-14T12:00:00Z#${RUN_1}`), { runId: RUN_1, startedAt: "2026-10-14T12:00:00Z", kind: "site", profile: SAM, person: `person-${personOf(SAM).slice(0, 8)}`, site: site(1), expiresAt: 1_791_979_200 + 48 * 3600 });
   t.at("2026-10-14T18:00:00Z");
   assert.equal(body(await t.start(RUN_2, alone(1))).run.reason, "retry");
@@ -230,8 +230,8 @@ test("the first site starting begins the run: never refunded after, and counted 
   // Said again (a timeout): the same, counted once.
   assert.equal((await t.begin(RUN_1)).statusCode, 200);
   assert.equal(t.item("USER#user-123", "USAGE")?.runs, 1);
-  assert.deepEqual((await t.me()).account.usage, { runs: 1, centsPerRun: 1995 });
-  assert.deepEqual(body(await t.start(RUN_1, YOLO)).usage, { runs: 1, centsPerRun: 1995 });
+  assert.deepEqual((await t.me()).account.usage, { runs: 1, centsPerRun: 5000 });
+  assert.deepEqual(body(await t.start(RUN_1, YOLO)).usage, { runs: 1, centsPerRun: 5000 });
 
   // The app crashed after a pass was charged; started again within the day, the retry's first site begins the pass.
   t.at("2026-10-14T13:00:00Z");
@@ -242,7 +242,7 @@ test("the first site starting begins the run: never refunded after, and counted 
   assert.deepEqual([t.run(RUN_2)?.state, t.run(RUN_3)?.state, t.item("USER#user-123", "USAGE")?.runs], ["begun", "retry", 2]);
   // A new month counts from 1.
   t.at("2026-11-01T00:00:00Z");
-  assert.deepEqual((await t.me()).account.usage, { runs: 0, centsPerRun: 1995 });
+  assert.deepEqual((await t.me()).account.usage, { runs: 0, centsPerRun: 5000 });
 
   // A run never started, or charged nothing, has nothing to begin.
   assert.deepEqual([(await t.begin(RUN_5)).statusCode, body(await t.begin(RUN_5))], [404, { error: "run_not_found" }]);
@@ -431,7 +431,7 @@ test("in DynamoDB: a run's items are in a partition of their own, its money at s
   assert.deepEqual(sent.at(-1)?.input, { TableName: T, KeyConditionExpression: "PK = :pk AND SK BETWEEN :from AND :to", ExpressionAttributeValues: { ":pk": "RUNS#u", ":from": "COVER#2026-10-14T00:00:00Z", ":to": "COVER#~" }, ConsistentRead: true });
 
   answer = () => ({});
-  const run = { runId: RUN_1, kind: "yolo" as const, startedAt: "2026-10-14T12:00:00Z", state: "charging" as const, amountCents: 1995, expiresAt: 1 };
+  const run = { runId: RUN_1, kind: "yolo" as const, startedAt: "2026-10-14T12:00:00Z", state: "charging" as const, amountCents: 5000, expiresAt: 1 };
   assert.equal(await runs.start("u", run, true), "written");
   assert.deepEqual((sent.at(-1) as TransactWriteCommand).input.TransactItems, [
     { Put: { TableName: T, Item: { PK: "RUNS#u", SK: `RUN#${RUN_1}`, ...run }, ConditionExpression: "attribute_not_exists(PK)" } },

@@ -84,10 +84,10 @@ function newComputer(): string {
   return root;
 }
 
-/** Pro's limit, a tester's too: 2 people. */
-const PRO: ProfileLimit = { max: 2, trial: false, run: false };
-/** OneProfile Run's and the owner's: any number. */
-const ANY: ProfileLimit = { max: null, trial: false, run: false };
+/** A tester's limit: 2 people. */
+const TESTER: ProfileLimit = { max: 2, tester: true };
+/** Every plan's, the trial's and the owner's: any number. */
+const ANY: ProfileLimit = { max: null, tester: false };
 
 function importAll(payload: MovePayload, choices: MoveImportChoice[], limit: ProfileLimit = ANY): void {
   const plan = planImport(payload, profilesHere(), choices, limit);
@@ -103,11 +103,11 @@ test("an export opened with its passphrase on a new computer brings every profil
   }
   const root = newComputer();
   const opened = await openMoveFile(bytes, PASSPHRASE);
-  const preview = previewImport("profiles.oneprofile", opened, profilesHere(), PRO);
+  const preview = previewImport("profiles.oneprofile", opened, profilesHere(), TESTER);
   assert.deepEqual(preview.profiles.map((p) => [p.name, p.details, p.accounts, p.passwords, p.answers, p.sameAs]), [["Profile 1", true, 1, 1, 2, null], ["Alex", true, 0, 0, 2, null]]);
   assert.deepEqual(preview.empty, ["Profile 1"], "the new computer's empty profile makes way");
   assert.equal(preview.kept, 0);
-  importAll(opened, ["add", "add"], PRO);
+  importAll(opened, ["add", "add"], TESTER);
   const view = profilesView();
   assert.deepEqual(view.profiles.map((p) => p.name), ["Profile 1", "Alex"], "the file's profiles, the empty one gone");
   assert.equal(view.active, view.profiles[0]!.id, "the first imported is the one in use");
@@ -174,16 +174,16 @@ test("the plan's limit is said and kept: an import that would pass it changes no
   newComputer();
   saveValues({ firstName: "Pat", email: "pat@example.com" });
   const here = profilesHere();
-  assert.equal(previewImport("f", payload, here, PRO).kept, 1, "a profile filled in here stays, and counts");
-  assert.throws(() => planImport(payload, here, ["add", "add"], PRO), /^Error: Your plan covers 2 people\. Remove one, or switch to OneProfile Run for any number\. This computer has 1 saved profile, so only 1 more can be added: leave some out, or replace a profile of the same name\.$/);
-  assert.throws(() => planImport(payload, here, ["skip", "skip"], PRO), /Choose at least one profile/);
-  assert.throws(() => planImport(payload, here, ["add"], PRO), /Bad import request/);
+  assert.equal(previewImport("f", payload, here, TESTER).kept, 1, "a profile filled in here stays, and counts");
+  assert.throws(() => planImport(payload, here, ["add", "add"], TESTER), /^Error: Your tester access covers 2 people\. Remove one first\. This computer has 1 saved profile, so only 1 more can be added: leave some out, or replace a profile of the same name\.$/);
+  assert.throws(() => planImport(payload, here, ["skip", "skip"], TESTER), /Choose at least one profile/);
+  assert.throws(() => planImport(payload, here, ["add"], TESTER), /Bad import request/);
   assert.equal(profilesView().profiles.length, 1);
-  importAll(payload, ["skip", "add"], PRO);
+  importAll(payload, ["skip", "add"], TESTER);
   assert.deepEqual(profilesView().profiles.map((p) => p.name), ["Profile 1", "Alex"]);
   // At the limit, nothing more is added; any number on a plan without one.
-  assert.throws(() => planImport(payload, profilesHere(), ["skip", "add"], PRO), /no more can be added/);
-  assert.throws(() => planImport(payload, profilesHere(), ["skip", "add"], { max: 1, trial: true, run: false }), /^Error: The free trial covers 1 person\. This computer has 2 saved profiles, so no more can be added/);
+  assert.throws(() => planImport(payload, profilesHere(), ["skip", "add"], TESTER), /no more can be added/);
+  assert.throws(() => planImport(payload, profilesHere(), ["skip", "add"], { max: 1, tester: false }), /^Error: Your plan covers 1 person\. Remove one first\. This computer has 2 saved profiles, so no more can be added/);
   importAll(payload, ["skip", "add"], ANY);
   assert.deepEqual(profilesView().profiles.map((p) => p.name), ["Profile 1", "Alex", "Alex 2"]);
 });
@@ -196,13 +196,13 @@ test("only profiles with details count toward the plan's people: a blank one her
   const here = profilesHere();
   assert.deepEqual(here.map((p) => [p.name, p.saved]), [["Profile 1", true], ["Blank here", false]]);
   const file = { ...payload, profiles: [payload.profiles[1]!, { ...payload.profiles[0]!, name: "Blank there", profile: null }] };
-  const preview = previewImport("f", file, here, PRO);
+  const preview = previewImport("f", file, here, TESTER);
   assert.equal(preview.kept, 1, "the blank one here doesn't count");
   // Pat and Alex are Pro's 2 people; the blank ones beside them count for none.
-  importAll(file, ["add", "add"], PRO);
+  importAll(file, ["add", "add"], TESTER);
   assert.deepEqual(profilesView().profiles.map((p) => p.name), ["Profile 1", "Blank here", "Alex", "Blank there"]);
   assert.deepEqual(profilesView().saved.length, 2);
-  assert.throws(() => planImport(payload, profilesHere(), ["add", "skip"], PRO), /This computer has 2 saved profiles, so no more can be added/);
+  assert.throws(() => planImport(payload, profilesHere(), ["add", "skip"], TESTER), /This computer has 2 saved profiles, so no more can be added/);
 });
 
 test("a profile of the same name is kept beside this computer's, or replaces its values and outcomes but not its Gmail, as chosen", async () => {

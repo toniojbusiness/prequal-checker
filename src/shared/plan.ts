@@ -8,7 +8,7 @@ const NAMES = { pro: "Pro", run: "Run", business: "Business" } as const;
  * Stripe charges what the backend asks (Pro's price, backend/scripts/stripeSetup.ts; Run's amount,
  * backend/src/lib/payments.ts); a test keeps these the terms'.
  */
-export const PLAN_PRICES = { pro: "$59.95", run: "$19.95" } as const;
+export const PLAN_PRICES = { pro: "$199", run: "$50" } as const;
 
 /** What Run charges, in a line: a button's, and the Run plan's. */
 const RUN_CHARGE = `${PLAN_PRICES.run} per profile per run, charged when the run starts`;
@@ -31,11 +31,11 @@ export function trialLeft(left: number, total: number = TRIAL_SIGNUPS): string {
 export const TRIAL_SIGNUPS_ONLY = "Your free trial covers sign-ups and simple sign-ups. Prequalifications and quotes need a plan: choose one from your Account.";
 
 /** No limit known: Add profile never waits (the backend still refuses a profile past the plan's). */
-export const NO_PROFILE_LIMIT: ProfileLimit = { max: null, trial: false, run: false };
+export const NO_PROFILE_LIMIT: ProfileLimit = { max: null, tester: false };
 
-/** The limit on profiles `view` (GET /me's answer) says. */
+/** The limit on profiles `view` (GET /me's answer) says: none on any plan, the trial's too; a tester's 2. */
 export function profileLimitOf(view: PlanView): ProfileLimit {
-  return { max: view.maxProfiles, trial: view.state === "TRIAL", run: view.plan === "run" };
+  return { max: view.maxProfiles, tester: view.role === "tester" };
 }
 
 /** Whether `count` profiles already take all the people `limit` covers, so another can't be added. */
@@ -43,12 +43,10 @@ export function atProfileLimit(limit: ProfileLimit, count: number): boolean {
   return limit.max !== null && count >= limit.max;
 }
 
-/** What Add profile says while it waits at the limit: "Your plan covers 2 people. Remove one, or switch to OneProfile Run for any number." */
+/** What Add profile says while it waits at the limit, a tester's (every plan covers any number): "Your tester access covers 2 people. Remove one first." */
 export function profileLimitNote(limit: ProfileLimit): string {
   const max = limit.max ?? 0;
-  const people = `${max} ${max === 1 ? "person" : "people"}`;
-  if (limit.trial) return `The free trial covers ${people}.`;
-  return `Your plan covers ${people}. ${limit.run ? "Remove one first." : "Remove one, or switch to OneProfile Run for any number."}`;
+  return `${limit.tester ? "Your tester access" : "Your plan"} covers ${max} ${max === 1 ? "person" : "people"}. Remove one first.`;
 }
 
 /** The action that swaps the person a profile is for one of the plan's (POST /profiles/claim `swap`). */
@@ -61,19 +59,18 @@ function swapsOf(view: Pick<ProfileClaimView, "swapsPer30Days">): string {
 }
 
 /**
- * Why the profile `view` names didn't run, as its person isn't one the plan covers (a profile edited
- * into another person, or a new one, past the plan's people), and what helps: Replace this person
- * (one of the plan's person swaps in 30 days), or with none left when the next is free, or with every
+ * Why the profile `view` names didn't run, as its person isn't one the access covers (a tester's: a
+ * profile edited into another person, or a new one, past its people), and what helps: Replace this
+ * person (one of its person swaps in 30 days), or with none left when the next is free, or with every
  * person in another profile here, removing one.
  */
 export function claimRefusal(view: ProfileClaimView, format: DateFormat = {}): string {
   const max = view.max ?? 0;
-  const head = `${view.trial ? "Your free trial covers" : "Your plan covers"} ${max} ${max === 1 ? "person" : "people"}, and ${view.profile} is a different person.`;
-  const more = view.trial ? "choose a plan" : "switch to OneProfile Run for any number";
-  if (!view.replaceable) return `${head} Your other profiles here are the ${max === 1 ? "person" : "people"} it covers: remove one first, or ${more}.`;
+  const head = `${view.tester ? "Your tester access covers" : "Your plan covers"} ${max} ${max === 1 ? "person" : "people"}, and ${view.profile} is a different person.`;
+  if (!view.replaceable) return `${head} Your other profiles here are the ${max === 1 ? "person" : "people"} it covers: remove one first.`;
   if (view.swapsLeft === 0) {
     const next = view.nextSwapAt && !Number.isNaN(Date.parse(view.nextSwapAt)) ? new Date(view.nextSwapAt).toLocaleDateString(format.locale, { month: "short", day: "numeric", timeZone: format.timeZone }) : null;
-    return `${head} You've used your person swaps for the last 30 days${next ? `: the next is free on ${next}` : ""}. Change the profile back, or ${more}.`;
+    return `${head} You've used your person swaps for the last 30 days${next ? `: the next is free on ${next}` : ""}. Change the profile back first.`;
   }
   return `${head} To run them, use ${REPLACE_PERSON} on your Account: it uses ${swapsOf(view)} in 30 days.`;
 }
@@ -101,12 +98,12 @@ export interface PlanAction {
 /** Subscribe to either plan, each button saying what it costs and covers, the same facts for both (the terms' table): Run first, Pro the main one. */
 const SUBSCRIBE_ACTIONS: readonly PlanAction[] = [
   { kind: "subscribe", label: `OneProfile Run · ${RUN_CHARGE}`, plan: "run", detail: `${RUN_CHARGE}, on the card you save, for 1 computer and any number of profiles` },
-  { kind: "subscribe", label: `OneProfile Pro · ${PLAN_PRICES.pro}/mo · 2 computers · 2 profiles`, plan: "pro", detail: `${PLAN_PRICES.pro} a month for 2 computers and 2 profiles` },
+  { kind: "subscribe", label: `OneProfile Pro · ${PLAN_PRICES.pro}/mo · 2 computers · unlimited profiles`, plan: "pro", detail: `${PLAN_PRICES.pro} a month for 2 computers and any number of profiles` },
 ];
 
 /** A move to the other plan, from a paid one (a checkout of it): to Pro's 2 computers, or to Run's runs once the Pro month paid for ends. */
 export const SWITCH_ACTIONS: Readonly<Record<"pro" | "run", PlanAction>> = {
-  pro: { kind: "switch", label: "Switch to Pro", plan: "pro", detail: `${PLAN_PRICES.pro} a month for 2 computers and 2 profiles` },
+  pro: { kind: "switch", label: "Switch to Pro", plan: "pro", detail: `${PLAN_PRICES.pro} a month for 2 computers and any number of profiles` },
   run: { kind: "switch", label: "Switch to Run", plan: "run", detail: `${RUN_CHARGE}, for 1 computer and any number of profiles, from the end of the Pro month you paid for` },
 };
 
@@ -119,19 +116,22 @@ export function businessAction(priceCents: number | null): PlanAction {
   return { kind: "subscribe", label: `OneProfile Business · ${price} · unlimited computers and profiles`, plan: "business", detail: `${priceCents === null ? "The price agreed with you" : `${dollars(priceCents)} a month`} for any number of computers and profiles, several in use at once` };
 }
 
-/** A plan button's terms in lines, broken after each comma ("$19.95 per profile per run," over "charged when the run starts"): never mid-phrase at the sidebar's width. */
+/** A plan button's terms in lines, broken after each comma ("$50 per profile per run," over "charged when the run starts"): never mid-phrase at the sidebar's width. */
 export function termLines(terms: string): string[] {
   return terms.split(/(?<=,) /);
 }
 
-/** What `cents` comes to, in dollars: "$19.98", "$1,250.00". */
-const dollars = (cents: number) => `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** What `cents` comes to, in dollars: "$19.98", "$1,250.00"; with `whole`, whole dollars without cents, as the plans' prices are written: "$100". */
+const dollars = (cents: number, whole = false) => {
+  const digits = whole && cents % 100 === 0 ? 0 : 2;
+  return `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+};
 
-/** A Run account's runs this month and what they were charged: "2 runs this month · $39.90 charged"; null where the backend didn't say. */
+/** A Run account's runs this month and what they were charged: "2 runs this month · $100 charged"; null where the backend didn't say. */
 export function runsSoFar(usage: PlanView["usage"]): string | null {
   if (!usage) return null;
   if (!usage.runs) return "No runs yet this month";
-  return `${usage.runs} run${usage.runs === 1 ? "" : "s"} this month · ${dollars(usage.runs * usage.centsPerRun)} charged`;
+  return `${usage.runs} run${usage.runs === 1 ? "" : "s"} this month · ${dollars(usage.runs * usage.centsPerRun, true)} charged`;
 }
 
 /**
@@ -139,7 +139,7 @@ export function runsSoFar(usage: PlanView["usage"]): string | null {
  * with a title, what it means and what to do, a time counted down to, and the buttons that help
  * (a plan to subscribe to, Resubscribe, Fix payment); or, for a paid plan in good standing (with
  * Manage, and a switch to the other plan), the owner's account or a tester's, a line ("Pro plan ·
- * renews Nov 13", "Run plan · $19.95 a run", "Pro plan · Run from Nov 13", "Owner · unrestricted,
+ * renews Nov 13", "Run plan · $50 a run", "Pro plan · Run from Nov 13", "Owner · unrestricted,
  * never billed", "Pro tester · through Nov 30"). An explanation only: the backend decides what the
  * account may do, at every request.
  */
@@ -190,7 +190,7 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
         pill: "Trial",
         title: trialLeft(left, total),
         text: left
-          ? "Sign-ups and simple sign-ups, for one profile. Prequalifications and quotes need a plan: subscribe any time."
+          ? "Sign-ups and simple sign-ups, for any number of profiles. Prequalifications and quotes need a plan: subscribe any time."
           : "Its last sign-ups are finishing. Choose a plan to keep using OneProfile.",
         ...subscribe,
       };

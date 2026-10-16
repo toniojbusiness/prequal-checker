@@ -231,7 +231,7 @@ export function initMoveFile(api: Api, h: H, panel: HTMLElement, opts: Options):
         ? `This computer will have ${plural(total, "saved profile")}.`
         : over
           ? `${profileLimitNote(view.limit)} This would make ${total} saved here: leave ${total - max} out, or replace one of the same name.`
-          : `Your plan covers ${max} ${max === 1 ? "person" : "people"}; this computer will have ${plural(total, "saved profile")}.`;
+          : `${view.limit.tester ? "Your tester access" : "Your plan"} covers ${max} ${max === 1 ? "person" : "people"}; this computer will have ${plural(total, "saved profile")}.`;
       const count = adding + replacing;
       go.textContent = count ? `Import ${plural(count, "profile")}` : "Import";
       go.disabled = !count || over;

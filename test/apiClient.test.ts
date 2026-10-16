@@ -297,8 +297,8 @@ test("signed in, the subscription is GET /me's account: its state, plan, access,
   assert.equal(seen[0]?.url, "/me");
   assert.equal(seen[0]?.headers.authorization, "Bearer token");
   const run = { status: "ACTIVE", plan: "run", currentPeriodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null };
-  answers = [json(200, { userId: "u", account: { state: "ACTIVE", plan: "run", access: { allowed: true, reason: "subscription_active" }, trial: null, subscription: run, usage: { runs: 3, centsPerRun: 1995 } } })];
-  assert.deepEqual(await subscription.current(), { state: "ACTIVE", plan: "run", maxProfiles: null, usage: { runs: 3, centsPerRun: 1995 }, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "subscription_active", trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null });
+  answers = [json(200, { userId: "u", account: { state: "ACTIVE", plan: "run", access: { allowed: true, reason: "subscription_active" }, trial: null, subscription: run, usage: { runs: 3, centsPerRun: 5000 } } })];
+  assert.deepEqual(await subscription.current(), { state: "ACTIVE", plan: "run", maxProfiles: null, usage: { runs: 3, centsPerRun: 5000 }, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "subscription_active", trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null });
   // Pro switching to Run: Run follows the Pro month paid for.
   const switching = { status: "CANCELLED", plan: "pro", currentPeriodEnd: "2026-11-13T00:00:00Z", cancelAtPeriodEnd: true, graceEndsAt: null, followedBy: "run" };
   answers = [json(200, { userId: "u", account: { state: "CANCELLED", plan: "pro", access: { allowed: true, reason: "cancelled_until_period_end" }, trial: null, subscription: switching } })];
@@ -306,7 +306,7 @@ test("signed in, the subscription is GET /me's account: its state, plan, access,
   const pastDue = { status: "PAST_DUE", plan: "pro", currentPeriodEnd: "2026-10-14T00:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: "2026-10-16T09:00:00Z" };
   answers = [json(200, { userId: "u", account: { state: "PAST_DUE", plan: "pro", access: { allowed: true, reason: "past_due_grace" }, trial: null, subscription: pastDue } })];
   assert.deepEqual(await subscription.current(), { state: "PAST_DUE", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "past_due_grace", trialSignupsLeft: null, trialSignups: null, periodEnd: "2026-10-14T00:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: "2026-10-16T09:00:00Z", followedBy: null });
-  answers = [json(200, { userId: "u", account: { state: "EXPIRED", plan: "starter", access: { allowed: "yes", reason: 7 }, trial: { signupsLeft: -5, signups: "30" }, subscription: { cancelAtPeriodEnd: "yes", graceEndsAt: 5, followedBy: "starter" }, usage: { runs: -1, centsPerRun: "1995" } } })];
+  answers = [json(200, { userId: "u", account: { state: "EXPIRED", plan: "starter", access: { allowed: "yes", reason: 7 }, trial: { signupsLeft: -5, signups: "30" }, subscription: { cancelAtPeriodEnd: "yes", graceEndsAt: 5, followedBy: "starter" }, usage: { runs: -1, centsPerRun: "5000" } } })];
   assert.deepEqual(await subscription.current(), { state: "EXPIRED", plan: null, maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }, "nothing it doesn't understand");
   // The owner's account and a tester's, as GET /me says them.
   answers = [json(200, { userId: "u", account: { state: "OWNER", plan: null, access: { allowed: true, reason: "owner" }, trial: null, subscription: null, role: "owner", tester: null }, entitlements: { maxDevices: null, maxProfiles: null, swapsPer30Days: null } })];
@@ -548,7 +548,7 @@ test("a run is said as it starts: its id, a YOLO start or a site alone, and its 
   try {
     let billed = 0;
     const runs = new RunService(dir, client({ token: async () => "token" }), { signedIn: () => true, plan: () => "run", billed: () => void billed++, wait: async () => undefined });
-    const charged = { run: { id: RUN, charged: true, reason: "new_run", amountCents: 1995 }, usage: { runs: 0, centsPerRun: 1995 } };
+    const charged = { run: { id: RUN, charged: true, reason: "new_run", amountCents: 5000 }, usage: { runs: 0, centsPerRun: 5000 } };
     answers = [json(200, charged)];
     const started = await runs.start({ runId: RUN, profileId: "profile-1", kind: "yolo", fingerprint: FP });
     assert.deepEqual(started.answer, charged);
@@ -558,7 +558,7 @@ test("a run is said as it starts: its id, a YOLO start or a site alone, and its 
     answers = [json(200, { run: { id: RUN, begun: true } })];
     await started.begin();
     assert.deepEqual([seen[1]?.method, seen[1]?.url, billed], ["POST", `/runs/${RUN}/begin`, 2]);
-    answers = [json(200, { run: { id: RUN, charged: false, reason: "retry" }, usage: { runs: 1, centsPerRun: 1995 } })];
+    answers = [json(200, { run: { id: RUN, charged: false, reason: "retry" }, usage: { runs: 1, centsPerRun: 5000 } })];
     const retry = await runs.start({ runId: RUN, profileId: "profile-1", kind: "site", siteId: "a", fingerprint: FP });
     assert.deepEqual(JSON.parse(seen[2]?.body ?? "{}"), { runId: RUN, kind: "site", profile: runs.profileCode("profile-1"), site: runs.siteCode("profile-1", "a"), fingerprint: FP });
     assert.equal(billed, 2, "a retry is charged nothing");
@@ -604,8 +604,6 @@ test("a sign-up on the free trial takes one of its sign-ups first, by the site's
     answers = [json(403, { error: "trial_signups_used", trial: { signups: 30, signupsUsed: 30, signupsLeft: 0 } })];
     assert.equal(await runs.trialSignup("profile-1", "c", FP), "You've used your free trial's 30 sign-ups. Choose a plan to keep signing up.");
     assert.deepEqual([seen.length, told], [1, 2]);
-    answers = [json(403, { error: "trial_one_profile" })];
-    assert.match((await runs.trialSignup("profile-2", "c", FP)) ?? "", /^Your free trial is for one profile/);
     seen = [];
     answers = [json(503, {}), json(503, {}), json(503, {})];
     assert.match((await runs.trialSignup("profile-1", "c", FP)) ?? "", /couldn't count this sign-up/);
@@ -632,7 +630,7 @@ test("on OneProfile Run, a run the backend couldn't charge doesn't start, saying
   try {
     let plan: PlanView["plan"] = "run";
     const runs = new RunService(dir, client({ token: async () => "token" }), { signedIn: () => true, plan: () => plan, wait: async () => undefined });
-    answers = [json(503, { error: "unavailable" }), json(502, {}), json(200, { run: { id: RUN, charged: true, reason: "new_run", amountCents: 1995 }, usage: { runs: 0, centsPerRun: 1995 } })];
+    answers = [json(503, { error: "unavailable" }), json(502, {}), json(200, { run: { id: RUN, charged: true, reason: "new_run", amountCents: 5000 }, usage: { runs: 0, centsPerRun: 5000 } })];
     assert.equal((await runs.start({ runId: RUN, profileId: "p", kind: "yolo", fingerprint: FP })).answer?.run.charged, true, "answered at the third try");
     assert.deepEqual(new Set(seen.map((request) => request.body)).size, 1, "the same run each time");
     seen = [];
@@ -696,7 +694,7 @@ test("a card refused, or none saved: the run doesn't start, and the Account card
     answers = [json(409, { error: "run_refunded", reason: "start_failed" })];
     await assert.rejects(runs.start({ runId: RUN, profileId: "p", kind: "yolo", fingerprint: FP }), /refunded or never taken\. Start it again\./);
     // Card updated, the next run charged: the problem is gone.
-    answers = [json(200, { run: { id: OTHER_RUN, charged: true, reason: "new_run", amountCents: 1995 }, usage: { runs: 0, centsPerRun: 1995 } })];
+    answers = [json(200, { run: { id: OTHER_RUN, charged: true, reason: "new_run", amountCents: 5000 }, usage: { runs: 0, centsPerRun: 5000 } })];
     await runs.start({ runId: OTHER_RUN, profileId: "p", kind: "yolo", fingerprint: FP });
     assert.equal(runs.payment(), null);
     assert.deepEqual(told.map((view) => (view as { kind?: string } | null)?.kind ?? null), ["declined", "no-card", null]);
@@ -720,7 +718,7 @@ test("a card whose bank asks to confirm the payment: Stripe's page for it, and t
     // Asked again, then confirmed, the same profile's YOLO started again: the run whose payment was confirmed.
     answers = [json(402, { error: "payment_needs_authentication", url: "https://checkout.stripe.com/c/pay/cs_run_2" })];
     await assert.rejects(runs.start({ runId: RUN, profileId: "p", kind: "yolo", fingerprint: FP }));
-    answers = [json(200, { run: { id: RUN, charged: true, reason: "new_run", amountCents: 1995 }, usage: { runs: 0, centsPerRun: 1995 } })];
+    answers = [json(200, { run: { id: RUN, charged: true, reason: "new_run", amountCents: 5000 }, usage: { runs: 0, centsPerRun: 5000 } })];
     await runs.start({ runId: OTHER_RUN, profileId: "p", kind: "yolo", fingerprint: FP });
     assert.equal(JSON.parse(seen.at(-1)?.body ?? "{}").runId, RUN);
     assert.deepEqual([runs.payment(), runs.confirmationUrl()], [null, null]);
@@ -739,7 +737,7 @@ test("a charged run's first site waits on the backend: refunded meanwhile, or no
   try {
     const runs = new RunService(dir, client({ token: async () => "token" }), { signedIn: () => true, plan: () => "run", wait: async () => undefined });
     const start = async () => {
-      answers = [json(200, { run: { id: RUN, charged: true, reason: "new_run", amountCents: 1995 }, usage: { runs: 0, centsPerRun: 1995 } })];
+      answers = [json(200, { run: { id: RUN, charged: true, reason: "new_run", amountCents: 5000 }, usage: { runs: 0, centsPerRun: 5000 } })];
       return runs.start({ runId: RUN, profileId: "p", kind: "yolo", fingerprint: FP });
     };
     let started = await start();

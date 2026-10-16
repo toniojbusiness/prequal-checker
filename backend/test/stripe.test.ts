@@ -111,7 +111,7 @@ function fakeStripe() {
     return new Stripe.errors.StripeCardError({ type: "card_error", ...error, payment_intent: { ...intent } as unknown as Stripe.PaymentIntent });
   };
   const client = {
-    prices: { list: (params: unknown) => (asked.push(["prices.list", params]), list([{ id: "price_pro_1", lookup_key: "oneprofile-pro-monthly", recurring: { usage_type: "licensed" } }])) },
+    prices: { list: (params: unknown) => (asked.push(["prices.list", params]), list([{ id: "price_pro_1", lookup_key: "oneprofile-pro-monthly-199", recurring: { usage_type: "licensed" } }])) },
     checkout: {
       sessions: {
         list: (params: unknown) => (asked.push(["checkout.sessions.list", params]), list([{ id: "cs_open_1" }, { id: "cs_open_2" }])),
@@ -184,7 +184,7 @@ test("Pro's checkout closes the customer's open ones first, then subscribes it t
   assert.deepEqual(await stripe.createCheckout({ userId: "user-123", customerId: "cus_1", plan: "pro", successUrl: "https://d/billing/success.html", cancelUrl: "https://d/billing/cancel.html" }), { url: "https://checkout.stripe.com/c/pay/cs_test_new" });
   assert.deepEqual(asked.map(([call]) => call), ["checkout.sessions.list", "checkout.sessions.expire", "checkout.sessions.expire", "prices.list", "checkout.sessions.create"]);
   assert.deepEqual(asked[0]?.[1], { customer: "cus_1", status: "open", limit: 20 });
-  assert.deepEqual(asked[3]?.[1], { lookup_keys: ["oneprofile-pro-monthly"], active: true, limit: 1 });
+  assert.deepEqual(asked[3]?.[1], { lookup_keys: ["oneprofile-pro-monthly-199"], active: true, limit: 1 });
   const created = asked.at(-1)?.[1] as Record<string, unknown>;
   assert.deepEqual(
     { ...created, integration_identifier: undefined },
@@ -223,7 +223,7 @@ test("Run's checkout saves a card for its runs (setup mode): no price, nothing c
       allowed_payment_method_types: ["card"],
       wallet_options: { link: { display: "never" } },
       setup_intent_data: { metadata: { userId: "user-123", plan: "run" }, description: "OneProfile Run: the card each run is charged on as it starts" },
-      custom_text: { submit: { message: "Nothing is charged now. OneProfile Run charges this card $19.95 per profile each time you start a run, before the run starts." } },
+      custom_text: { submit: { message: "Nothing is charged now. OneProfile Run charges this card $50 per profile each time you start a run, before the run starts." } },
     },
   );
 });
@@ -261,18 +261,18 @@ test("a card saved for Run is read from its setup session and made the customer'
 
 test("a run's payment is made on the customer's card, by an idempotency key of the run, then confirmed off-session", async () => {
   const { asked, stripe } = fakeStripe();
-  assert.deepEqual(await stripe.prepareRunPayment({ userId: "user-123", customerId: "cus_1", runId: "run-1", amountCents: 1995 }), { paymentIntentId: "pi_new" });
+  assert.deepEqual(await stripe.prepareRunPayment({ userId: "user-123", customerId: "cus_1", runId: "run-1", amountCents: 5000 }), { paymentIntentId: "pi_new" });
   assert.deepEqual(asked.at(-1), [
     "paymentIntents.create",
     [
-      { amount: 1995, currency: "usd", customer: "cus_1", payment_method: "pm_default", allowed_payment_method_types: ["card"], description: "OneProfile Run: one run", metadata: { userId: "user-123", runId: "run-1" }, receipt_email: "sam@example.com" },
+      { amount: 5000, currency: "usd", customer: "cus_1", payment_method: "pm_default", allowed_payment_method_types: ["card"], description: "OneProfile Run: one run", metadata: { userId: "user-123", runId: "run-1" }, receipt_email: "sam@example.com" },
       { idempotencyKey: "oneprofile-run-user-123-run-1" },
     ],
   ]);
   // A default that isn't a card: the newest card. None at all: no card.
-  await stripe.prepareRunPayment({ userId: "user-123", customerId: "cus_link", runId: "run-2", amountCents: 1995 });
+  await stripe.prepareRunPayment({ userId: "user-123", customerId: "cus_link", runId: "run-2", amountCents: 5000 });
   assert.equal((asked.at(-1)?.[1] as [{ payment_method: string }])[0].payment_method, "pm_newest_card");
-  assert.equal(await stripe.prepareRunPayment({ userId: "user-123", customerId: "cus_none", runId: "run-3", amountCents: 1995 }), "no_card");
+  assert.equal(await stripe.prepareRunPayment({ userId: "user-123", customerId: "cus_none", runId: "run-3", amountCents: 5000 }), "no_card");
 
   assert.deepEqual(await stripe.confirmRunPayment("pi_new"), { status: "succeeded" });
   assert.deepEqual(asked.at(-1), ["paymentIntents.confirm", ["pi_new", { off_session: true }, { idempotencyKey: "pi_new-confirm" }]]);
@@ -302,7 +302,7 @@ test("a payment's state, for the backend: a bank's reason told only where it hel
 
 test("a run's bank confirmation is a Checkout page for the run alone, one a run, its card saved for the runs after; a refund is one a payment", async () => {
   const { asked, stripe } = fakeStripe();
-  const page = await stripe.createRunConfirmation({ userId: "user-123", customerId: "cus_1", runId: "run-1", amountCents: 1995, expiresAt: "2026-10-14T13:00:00Z", successUrl: "https://d/s", cancelUrl: "https://d/c" });
+  const page = await stripe.createRunConfirmation({ userId: "user-123", customerId: "cus_1", runId: "run-1", amountCents: 5000, expiresAt: "2026-10-14T13:00:00Z", successUrl: "https://d/s", cancelUrl: "https://d/c" });
   assert.deepEqual(page, { sessionId: "cs_new", url: "https://checkout.stripe.com/c/pay/cs_test_new", status: "open", paymentIntentId: null, paymentMethodId: null });
   const [params, options] = asked.at(-1)?.[1] as [Record<string, unknown>, unknown];
   assert.deepEqual(
@@ -311,7 +311,7 @@ test("a run's bank confirmation is a Checkout page for the run alone, one a run,
       mode: "payment",
       customer: "cus_1",
       client_reference_id: "user-123",
-      line_items: [{ price_data: { currency: "usd", product: "oneprofile-run", unit_amount: 1995 }, quantity: 1 }],
+      line_items: [{ price_data: { currency: "usd", product: "oneprofile-run", unit_amount: 5000 }, quantity: 1 }],
       allowed_payment_method_types: ["card"],
       wallet_options: { link: { display: "never" } },
       payment_intent_data: { setup_future_usage: "off_session", description: "OneProfile Run: one run", metadata: { userId: "user-123", runId: "run-1", purpose: "run" } },

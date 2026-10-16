@@ -60,8 +60,8 @@ test("the first GET /me after the terms are accepted starts a Pro trial of 30 si
     tester: null,
     business: null,
   });
-  // Pro's computers, for one profile.
-  assert.deepEqual(first.entitlements, { maxDevices: 2, maxProfiles: 1, swapsPer30Days: 2 });
+  // Pro's computers, for any number of profiles.
+  assert.deepEqual(first.entitlements, { maxDevices: 2, maxProfiles: null, swapsPer30Days: 2 });
   const computer = computerKeyOf(THIS_COMPUTER, "backend-secret-of-the-tests-0123456789");
   assert.deepEqual(item("USER#user-123", "TRIAL"), { plan: "pro", startedAt: "2026-10-14T12:00:00Z", signups: 30, signupsUsed: 0, computer, installationId: INSTALLATION });
   assert.deepEqual(item(`TRIALCOMPUTER#${computer}`, "CLAIM"), { userId: "user-123", claimedAt: "2026-10-14T12:00:00Z" });
@@ -106,7 +106,7 @@ test("GET /me's profiles: the people claimed, the plan's, the salt, and the pers
   put("USER#user-123", "ACCOUNT", { activeProfiles: 2, recentPersonSwaps: ["2026-09-01T00:00:00Z", "2026-10-01T00:00:00Z"] });
   const { salt, ...profiles } = body(await ask(accounts)).profiles;
   assert.match(salt, /^[A-Za-z0-9_-]{22}$/);
-  assert.deepEqual(profiles, { used: 2, max: 2, swapsPer30Days: 2, swapsLeft: 1, nextSwapAt: null }, "September's is older than 30 days");
+  assert.deepEqual(profiles, { used: 2, max: null, swapsPer30Days: 2, swapsLeft: 1, nextSwapAt: null }, "September's is older than 30 days");
   put("USER#user-123", "ACCOUNT", { recentPersonSwaps: ["2026-10-01T00:00:00Z", "2026-10-10T00:00:00Z"] });
   assert.deepEqual(body(await ask(accounts)).profiles.nextSwapAt, "2026-10-31T00:00:00Z");
 });
@@ -152,6 +152,12 @@ test("a tester's account is TESTER on Pro while its grant runs, starts no trial,
   assert.deepEqual([running.account.state, running.account.plan, running.account.access, running.account.role], ["TESTER", "pro", { allowed: true, reason: "tester" }, "tester"]);
   assert.deepEqual(running.account.tester, { state: "ACTIVE", grantedAt: "2026-10-14T10:00:00Z", endsAt: "2026-10-20T00:00:00Z", cancelledAt: null });
   assert.deepEqual(running.entitlements, { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2 });
+  // A tester's own, not Pro's: Pro's item changed leaves them; the account's own overrides count.
+  put("PLAN#pro", "ENTITLEMENTS", { maxDevices: 5, maxProfiles: null, swapsPer30Days: 9 });
+  assert.deepEqual(body(await ask(accounts)).entitlements, { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2 });
+  put("USER#user-123", "ENTITLEMENTS", { maxProfiles: 4, reason: "a family" });
+  assert.deepEqual(body(await ask(accounts)).entitlements, { maxDevices: 2, maxProfiles: 4, swapsPer30Days: 2 });
+  put("USER#user-123", "ENTITLEMENTS", { maxProfiles: undefined, reason: undefined });
   const ended = body(await ask(accounts, { more: { now: at("2026-10-20T00:00:00Z") } }));
   assert.deepEqual([ended.account.state, ended.account.access, ended.account.role, ended.account.tester.state], ["EXPIRED", { allowed: false, reason: "tester_ended" }, null, "ENDED"]);
   put("USER#user-123", "TESTER", { cancelledAt: "2026-10-15T00:00:00Z", endsAt: undefined });
@@ -226,11 +232,11 @@ test("the entitlements are the plan's item over the code's defaults, with the ac
   put("PLAN#pro", "ENTITLEMENTS", { maxDevices: 3, trialHours: 48, swapsPer30Days: "lots" });
   put("USER#user-123", "ENTITLEMENTS", { maxProfiles: 5, grantedBy: "support", reason: "a third person" });
   assert.deepEqual(body(await ask(accounts)).entitlements, { maxDevices: 3, maxProfiles: 5, swapsPer30Days: 2 });
-  // On the trial, still one profile, whatever the overrides say.
+  // On the trial, its plan's, the overrides over them.
   const trial = memoryAccounts();
   await accept(trial.accounts);
   trial.put("USER#user-123", "ENTITLEMENTS", { maxProfiles: 5, maxDevices: 4 });
-  assert.deepEqual(body(await ask(trial.accounts)).entitlements, { maxDevices: 4, maxProfiles: 1, swapsPer30Days: 2 });
+  assert.deepEqual(body(await ask(trial.accounts)).entitlements, { maxDevices: 4, maxProfiles: 5, swapsPer30Days: 2 });
   assert.equal(item("USER#user-123", "TRIAL"), undefined, "the subscribed account has no trial");
 });
 
@@ -238,7 +244,7 @@ test("a plan asked for the first time is seeded into the table from the code's d
   const { accounts, item } = memoryAccounts();
   await accept(accounts);
   await ask(accounts);
-  assert.deepEqual(item("PLAN#pro", "ENTITLEMENTS"), { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2 });
+  assert.deepEqual(item("PLAN#pro", "ENTITLEMENTS"), { maxDevices: 2, maxProfiles: null, swapsPer30Days: 2 });
   assert.equal(item("PLAN#run", "ENTITLEMENTS"), undefined, "only the plans asked for");
 });
 

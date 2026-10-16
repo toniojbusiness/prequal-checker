@@ -34,11 +34,12 @@ const body = (response: { body?: string }) => JSON.parse(response.body ?? "");
 const quiet = logger({ info: () => undefined, warn: () => undefined, error: () => undefined });
 const claimKey = (fingerprint: string) => `PROFILE#${profileKeyOf(fingerprint, SECRET)}`;
 
-/** An account on `plan` whose installation is an active device; its claims at `clock.now`. */
-async function account(plan: "run" | "pro" | "trial", userId = "user-123") {
+/** An account on `plan` (or a tester's, the one with a limit on people: 2) whose installation is an active device; its claims at `clock.now`. */
+async function account(plan: "run" | "pro" | "trial" | "tester", userId = "user-123") {
   const memory = memoryAccounts();
   await memory.accounts.acceptTerms(userId, { version: CURRENT_TERMS, at: "2026-10-14T00:00:00Z", installationId: null, network: null });
-  if (plan === "trial") memory.put(`USER#${userId}`, "TRIAL", { plan: "pro", startedAt: "2026-10-14T00:00:00Z", signups: 30, signupsUsed: 0 });
+  if (plan === "tester") memory.put(`USER#${userId}`, "TESTER", { grantedBy: "owner-id", grantedAt: "2026-10-01T00:00:00Z" });
+  else if (plan === "trial") memory.put(`USER#${userId}`, "TRIAL", { plan: "pro", startedAt: "2026-10-14T00:00:00Z", signups: 30, signupsUsed: 0 });
   else memory.put(`USER#${userId}`, "SUBSCRIPTION", { status: "ACTIVE", plan });
   memory.put(`USER#${userId}`, `DEVICE#${INSTALLATION}`, { status: "ACTIVE", cognitoDeviceKey: KEY });
   // It holds the account's session, which a claim needs.
@@ -59,8 +60,8 @@ async function account(plan: "run" | "pro" | "trial", userId = "user-123") {
   };
 }
 
-test("Pro claims 2 people and refuses a third, saying a swap could replace one; the same one again uses nothing", async () => {
-  const t = await account("pro");
+test("a tester claims 2 people and refuses a third, saying a swap could replace one; the same one again uses nothing", async () => {
+  const t = await account("tester");
   const first = await t.claim(SAM, P1);
   assert.deepEqual([first.statusCode, body(first)], [200, { profile: { new: true, change: "new" }, profiles: { used: 1, max: 2, swapsLeft: 2, swapsPer30Days: 2 } }]);
   assert.deepEqual(body(await t.claim(JR, P2)), { profile: { new: true, change: "new" }, profiles: { used: 2, max: 2, swapsLeft: 2, swapsPer30Days: 2 } });
@@ -71,13 +72,15 @@ test("Pro claims 2 people and refuses a third, saying a swap could replace one; 
   assert.equal(t.used(), 2);
 });
 
-test("Run claims any number of people, each of whose runs is charged", async () => {
-  const t = await account("run");
-  for (const [n, fingerprint] of [SAM, JR, ROBIN, INES].entries()) assert.deepEqual(body(await t.claim(fingerprint, P1)), { profile: { new: true, change: "new" }, profiles: { used: n + 1, max: null, swapsLeft: 2, swapsPer30Days: 2 } });
+test("Run, Pro and the trial claim any number of people", async () => {
+  for (const plan of ["run", "pro", "trial"] as const) {
+    const t = await account(plan);
+    for (const [n, fingerprint] of [SAM, JR, ROBIN, INES].entries()) assert.deepEqual(body(await t.claim(fingerprint, P1)), { profile: { new: true, change: "new" }, profiles: { used: n + 1, max: null, swapsLeft: 2, swapsPer30Days: 2 } }, plan);
+  }
 });
 
 test("what is kept is the backend's HMAC of the fingerprint and anchor, the profile that claimed it and a person id of its own, never a fingerprint", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   await t.claim(SAM, P1, { anchor: SAM_ANCHOR });
   const item = t.item("USER#user-123", claimKey(SAM));
   assert.deepEqual({ ...item, person: undefined }, { claimedAt: "2026-10-14T12:00:00Z", installationId: INSTALLATION, profile: P1, person: undefined, anchor: anchorKeyOf(SAM_ANCHOR, SECRET) });
@@ -89,7 +92,7 @@ test("what is kept is the backend's HMAC of the fingerprint and anchor, the prof
 });
 
 test("a body that isn't one is refused: the fingerprint, the profile's code, the parts, the anchor, the swap and what to keep", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   for (const bad of [undefined, "short", 42, `${"a".repeat(42)}=`]) assert.equal((await t.claim(bad)).statusCode, 400, String(bad));
   for (const profile of [undefined, "short", 42]) assert.equal((await t.claimWith({ fingerprint: SAM, profile })).statusCode, 400, String(profile));
   for (const bad of [
@@ -113,7 +116,7 @@ test("a body that isn't one is refused: the fingerprint, the profile's code, the
 });
 
 test("a profile edited into another person is a new person: claimed within the plan's, refused past them", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   await t.claim(SAM, P1, { anchor: SAM_ANCHOR });
   // Profile 1 edited into Robin, under the limit: a second person.
   assert.deepEqual(body(await t.claim(ROBIN, P1, { anchor: ROBIN_ANCHOR })), { profile: { new: true, change: "new" }, profiles: { used: 2, max: 2, swapsLeft: 2, swapsPer30Days: 2 } });
@@ -125,7 +128,7 @@ test("a profile edited into another person is a new person: claimed within the p
 });
 
 test("a swap replaces the profile's own person with the one it was edited into, 2 in 30 days", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   await t.claim(SAM, P1);
   await t.claim(JR, P2);
   const jr = t.item("USER#user-123", claimKey(JR));
@@ -155,7 +158,7 @@ test("a swap replaces the profile's own person with the one it was edited into, 
 });
 
 test("a new profile's swap gives up a person no other profile of the app's is: one of a profile deleted, or another computer's", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   await t.claim(SAM, P1);
   await t.claim(JR, P2);
   // Profile 2 deleted; a new profile 3 for Robin keeps profile 1's Sam, so Jr is given up.
@@ -166,7 +169,7 @@ test("a new profile's swap gives up a person no other profile of the app's is: o
 });
 
 test("a swap that would give up a person another profile of the app's is refused, saying so, and uses none", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   await t.claim(SAM, P1);
   await t.claim(JR, P2);
   const refused = await t.claim(ROBIN, P3, { swap: true, keep: [P1, P2] });
@@ -176,7 +179,7 @@ test("a swap that would give up a person another profile of the app's is refused
 });
 
 test("a swap gives up the profile's own person first, even where another is older", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   await t.claim(JR, P3);
   t.at(1);
   await t.claim(SAM, P1);
@@ -187,17 +190,8 @@ test("a swap gives up the profile's own person first, even where another is olde
   assert.ok(t.item("USER#user-123", claimKey(JR)));
 });
 
-test("the trial's one person: a profile edited into another is refused, and a swap replaces it", async () => {
-  const t = await account("trial");
-  assert.deepEqual(body(await t.claim(SAM, P1)).profiles, { used: 1, max: 1, swapsLeft: 2, swapsPer30Days: 2 });
-  const refused = await t.claim(ROBIN, P1);
-  assert.deepEqual([refused.statusCode, body(refused).max, body(refused).replaceable], [409, 1, true]);
-  assert.equal(body(await t.claim(ROBIN, P1, { swap: true })).profile.change, "swapped");
-  assert.equal(t.claims(), 1);
-});
-
 test("a correction (the name changed, the date of birth and SSN the same) is the same person, 2 in 30 days", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   await t.claim(SAM, P1, { anchor: SAM_ANCHOR });
   await t.claim(JR, P2);
   const person = t.item("USER#user-123", claimKey(SAM))?.person;
@@ -218,7 +212,7 @@ test("a correction (the name changed, the date of birth and SSN the same) is the
 });
 
 test("a correction is only of the same profile's person, of a whole identity, with the same anchor", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   await t.claim(SAM, P1, { anchor: SAM_ANCHOR });
   await t.claim(JR, P2);
   // Another profile with Sam's date of birth and SSN: another person, past the plan's.
@@ -231,7 +225,7 @@ test("a correction is only of the same profile's person, of a whole identity, wi
 });
 
 test("an anchor sent for a person claimed before one was kept is kept from then on", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   t.put("USER#user-123", claimKey(SAM), { claimedAt: "2026-10-13T00:00:00Z" });
   t.put("USER#user-123", "ACCOUNT", { activeProfiles: 1 });
   assert.equal(body(await t.claim(SAM, P1, { anchor: SAM_ANCHOR })).profile.change, "same");
@@ -242,7 +236,7 @@ test("an anchor sent for a person claimed before one was kept is kept from then 
 });
 
 test("a profile without its SSN or date of birth is claimed by its partial fingerprint, and counts against the plan's", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   assert.deepEqual(body(await t.claim(SAM_PARTIAL, P1, { partial: true })), { profile: { new: true, change: "new" }, profiles: { used: 1, max: 2, swapsLeft: 2, swapsPer30Days: 2 } });
   assert.deepEqual([t.item("USER#user-123", claimKey(SAM_PARTIAL))?.partial, t.item("USER#user-123", claimKey(SAM_PARTIAL))?.parts], [true, []]);
   await t.claim(JR, P2);
@@ -251,7 +245,7 @@ test("a profile without its SSN or date of birth is claimed by its partial finge
 });
 
 test("adding the date of birth, then the SSN, completes the profile's partial claim: still one person, at the plan's limit", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   await t.claim(SAM_PARTIAL, P1, { partial: true });
   await t.claim(JR, P2);
   const person = t.item("USER#user-123", claimKey(SAM_PARTIAL))?.person;
@@ -268,7 +262,7 @@ test("adding the date of birth, then the SSN, completes the profile's partial cl
 });
 
 test("replaces completes only a partial claim of the same profile, with fewer parts: never another profile's, a whole one, or another account's", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   await t.claim(SAM_PARTIAL, P1, { partial: true });
   await t.claim(JR, P2);
   // Another profile naming profile 1's partial claim: a new person, past the plan's.
@@ -286,7 +280,7 @@ test("replaces completes only a partial claim of the same profile, with fewer pa
 });
 
 test("chained partial claims don't swap people: a partial claim is completed only by more of its date of birth and SSN, so at most twice", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   await t.claim(SAM_PARTIAL, P1, { partial: true });
   await t.claim(JR, P2);
   // Robin's partial fingerprint (nothing more of the date of birth or SSN) naming Sam's: refused, not moved.
@@ -301,7 +295,7 @@ test("chained partial claims don't swap people: a partial claim is completed onl
 });
 
 test("a partial claim of a person also claimed in full is kept: replaces never gives a person back", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   await t.claim(SAM, P1);
   // Another computer's copy of the profile, still without its SSN.
   await t.claim(SAM_PARTIAL, P2, { partial: true });
@@ -310,7 +304,7 @@ test("a partial claim of a person also claimed in full is kept: replaces never g
 });
 
 test("the same person claimed from another profile is that profile's from then on: a swap of the first doesn't give it up", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   await t.claim(SAM, P1);
   await t.claim(JR, P3);
   // Profile 2, a copy of profile 1: Sam, profile 2's now.
@@ -323,7 +317,7 @@ test("the same person claimed from another profile is that profile's from then o
 });
 
 test("a claim from before profiles were kept is the same person claimed again, and a swap may give it up", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   t.put("USER#user-123", claimKey(SAM), { claimedAt: "2026-10-13T00:00:00Z" });
   t.put("USER#user-123", claimKey(JR), { claimedAt: "2026-10-13T00:00:01Z" });
   t.put("USER#user-123", "ACCOUNT", { activeProfiles: 2 });
@@ -333,7 +327,7 @@ test("a claim from before profiles were kept is the same person claimed again, a
 });
 
 test("two swaps at once use two: the one that loses the race decides again, and is refused once none is left", async () => {
-  const t = await account("pro");
+  const t = await account("tester");
   t.put("USER#user-123", "ACCOUNT", { recentPersonSwaps: ["2026-10-14T11:00:00Z"] });
   await t.claim(SAM, P1);
   await t.claim(JR, P2);

@@ -31,8 +31,8 @@ export const USAGE = `Usage: npm run admin -- --env <dev|staging|prod> <command>
   grant <user> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N] --reason "<why>"
                                        Overrides the plan's limits for this account
   grant <user> --clear                 Removes the account's overrides
-  plan <pro|run|business> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N]
-                                       Shows, or changes, what a plan allows every account on it
+  plan <pro|run|business> [--max-devices N|none] [--max-profiles N|none] [--swaps-per-30-days N|none]
+                                       Shows, or changes, what a plan allows every account on it (none: no limit)
   subscription <user> --status <ACTIVE|PAST_DUE|CANCELLED|EXPIRED> --plan <pro|run|business>
       [--period-end <time>] [--past-due-since <time>] [--cancel-at-period-end]
                                        For tests (dev and staging only): sets the account's subscription
@@ -132,13 +132,15 @@ export async function adminCommand(argv: string[], deps: AdminDeps): Promise<str
   if (extra.length) throw new UsageError(`Unexpected ${extra.join(" ")}`);
   const flags = values as Record<string, string | boolean | undefined>;
   const text = (name: string) => (typeof flags[name] === "string" ? (flags[name] as string) : undefined);
-  const limits = (): Partial<Entitlements> => {
+  // A plan's limit may be none (null, no limit); an account's override only a number, as a null one is no override.
+  const limits = (none = false): Partial<Entitlements> => {
     const set: Partial<Entitlements> = {};
     for (const name of ENTITLEMENT_NAMES) {
       const given = text(ENTITLEMENT_FLAGS[name]);
       if (given === undefined) continue;
-      if (!/^\d+$/.test(given)) throw new UsageError(`--${ENTITLEMENT_FLAGS[name]} takes a whole number, not "${given}"`);
-      set[name] = Number(given);
+      if (none && given === "none") set[name] = null;
+      else if (!/^\d+$/.test(given)) throw new UsageError(`--${ENTITLEMENT_FLAGS[name]} takes a whole number${none ? ", or none" : ""}, not "${given}"`);
+      else set[name] = Number(given);
     }
     return set;
   };
@@ -213,7 +215,7 @@ export async function adminCommand(argv: string[], deps: AdminDeps): Promise<str
     }
     case "plan": {
       if (!isPlan(target)) throw new UsageError(`plan takes ${PLANS.join(" or ")}, not "${String(target)}"`);
-      const set = limits();
+      const set = limits(true);
       if (Object.keys(set).length) {
         changing();
         // The values given; the others as they are, or the code's defaults for an item not seeded yet.
@@ -224,7 +226,7 @@ export async function adminCommand(argv: string[], deps: AdminDeps): Promise<str
             Key: planKey(target),
             UpdateExpression: `SET ${[...Object.keys(set).map((name) => `#${name} = :${name}`), ...names.map((name) => `#${name} = if_not_exists(#${name}, :${name})`), "updatedBy = :by", "updatedAt = :at"].join(", ")}`,
             ExpressionAttributeNames: Object.fromEntries(ENTITLEMENT_NAMES.map((name) => [`#${name}`, name])),
-            ExpressionAttributeValues: { ...Object.fromEntries(ENTITLEMENT_NAMES.map((name) => [`:${name}`, set[name] ?? PLAN_DEFAULTS[target][name]])), ":by": await deps.operator(), ":at": timestamp(now) },
+            ExpressionAttributeValues: { ...Object.fromEntries(ENTITLEMENT_NAMES.map((name) => [`:${name}`, name in set ? set[name] : PLAN_DEFAULTS[target][name]])), ":by": await deps.operator(), ":at": timestamp(now) },
           }),
         );
       }
@@ -335,7 +337,7 @@ const label = (user: { userId: string; email: string | null }) => (user.email ? 
 async function audit(deps: AdminDeps, entry: AuditEntry & { action: AuditAction }): Promise<void> {
   await deps.table.send(new PutCommand({ TableName: deps.tableName, Item: { ...auditKey(entry, randomUUID()), ...entry }, ConditionExpression: "attribute_not_exists(PK)" }));
 }
-const describe = (set: Partial<Entitlements>) => Object.entries(set).map(([name, value]) => `${name} ${value}`).join(", ");
+const describe = (set: Partial<Entitlements>) => Object.entries(set).map(([name, value]) => `${name} ${value ?? "none"}`).join(", ");
 
 /** The account's items, its state and access now, its role, and what it may use. */
 async function show(deps: AdminDeps, user: { userId: string; email: string | null }): Promise<string> {

@@ -135,13 +135,15 @@ test("with a plan on, POST /billing/checkout sells none alongside it: its own pl
   assert.equal(body(await checkout("pro")).opens, "portal");
 
   // On Run (no subscription in Stripe: the table's word): Run again is the portal, for its card; Pro
-  // a checkout, which once paid takes Run's place; but not with more people than Pro's 2.
+  // a checkout, which once paid takes Run's place, with any number of people; but not with more computers than Pro's 2.
   stripe.subscriptions.delete("sub_1");
   memory.put("USER#user-123", "SUBSCRIPTION", { provider: "stripe", plan: "run", status: "ACTIVE", cancelAtPeriodEnd: false, lastEventAt: "2026-10-14T12:00:00Z", providerSubscriptionId: undefined, followedBy: undefined, currentPeriodEnd: undefined });
   assert.equal(body(await checkout("run")).opens, "portal");
   assert.equal(body(await checkout("pro")).opens, "checkout");
-  memory.put("USER#user-123", "ACCOUNT", { activeProfiles: 3 });
-  assert.deepEqual(body(await checkout("pro")), { error: "plan_too_small", plan: "pro", maxDevices: 2, maxProfiles: 2, devices: 1, profiles: 3 });
+  memory.put("USER#user-123", "ACCOUNT", { activeProfiles: 30 });
+  assert.equal(body(await checkout("pro")).opens, "checkout");
+  memory.put("USER#user-123", "ACCOUNT", { activeDevices: 3 });
+  assert.deepEqual(body(await checkout("pro")), { error: "plan_too_small", plan: "pro", maxDevices: 2, maxProfiles: null, devices: 3, profiles: 30 });
 });
 
 test("POST /billing/portal opens the customer's portal, even before the terms are accepted again; without a customer, 409", async () => {
@@ -273,7 +275,7 @@ test("Run: the card saved through Checkout is the customer's default, and the ac
   ]);
   assert.deepEqual(memory.item("USER#user-123", "SUBSCRIPTION"), { provider: "stripe", plan: "run", status: "ACTIVE", cancelAtPeriodEnd: false, lastEventAt: "2026-10-14T12:05:00Z" });
   const account = (await me()).account;
-  assert.deepEqual([account.state, account.plan, account.subscription, account.usage], ["ACTIVE", "run", { status: "ACTIVE", plan: "run", currentPeriodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }, { runs: 0, centsPerRun: 1995 }]);
+  assert.deepEqual([account.state, account.plan, account.subscription, account.usage], ["ACTIVE", "run", { status: "ACTIVE", plan: "run", currentPeriodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }, { runs: 0, centsPerRun: 5000 }]);
   assert.equal((await me()).entitlements.maxDevices, 1);
   assert.deepEqual(stripe.kept(), [], "nothing charged");
   // A session not complete, or no card saved: nothing written. A run's own payment page: not the webhook's.
@@ -300,16 +302,16 @@ test("Pro to Run: the card is saved at the switch, Pro runs to the end of the mo
   await webhook(stripe.deliver({ type: "customer.subscription.updated", subscriptionId: "sub_1", created: "2026-10-14T12:10:01Z" }));
   let account = (await me()).account;
   assert.deepEqual([account.state, account.plan, account.subscription], ["CANCELLED", "pro", { status: "CANCELLED", plan: "pro", currentPeriodEnd: "2026-11-14T12:00:00Z", cancelAtPeriodEnd: true, graceEndsAt: null, followedBy: "run" }]);
-  assert.deepEqual([(await me()).entitlements.maxDevices, (await me()).entitlements.maxProfiles], [2, 2], "Pro's, for the month paid for");
+  assert.deepEqual([(await me()).entitlements.maxDevices, (await me()).entitlements.maxProfiles], [2, null], "Pro's, for the month paid for");
   // Its end passed, before Stripe's event about it came: Run already, by the server's clock.
   at("2026-11-14T12:00:01Z");
   account = (await me()).account;
-  assert.deepEqual([account.state, account.plan, account.access, account.usage], ["ACTIVE", "run", { allowed: true, reason: "subscription_active" }, { runs: 0, centsPerRun: 1995 }]);
+  assert.deepEqual([account.state, account.plan, account.access, account.usage], ["ACTIVE", "run", { allowed: true, reason: "subscription_active" }, { runs: 0, centsPerRun: 5000 }]);
   // Stripe ended it: Run's item written.
   stripe.subscriptions.set("sub_1", subscription({ status: "canceled", endedAt: "2026-11-14T12:00:00Z", cancelsAt: "2026-11-14T12:00:00Z", runFrom: "2026-11-14T12:00:00Z" }));
   await webhook(stripe.deliver({ type: "customer.subscription.deleted", subscriptionId: "sub_1", created: "2026-11-14T12:00:02Z" }));
   assert.deepEqual(memory.item("USER#user-123", "SUBSCRIPTION"), { provider: "stripe", plan: "run", status: "ACTIVE", cancelAtPeriodEnd: false, lastEventAt: "2026-11-14T12:00:02Z" });
-  assert.equal((await me()).entitlements.maxProfiles, null);
+  assert.deepEqual([(await me()).entitlements.maxDevices, (await me()).entitlements.maxProfiles], [1, null], "Run's");
   // A later event of the old Pro's (its last invoice): Run stands.
   await webhook(stripe.deliver({ type: "invoice.paid", subscriptionId: "sub_1", created: "2026-11-14T12:00:03Z" }));
   assert.equal((await me()).account.plan, "run");

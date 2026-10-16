@@ -43,8 +43,8 @@ won't open either.
    - A profile with the same name as one already on this computer can be kept beside it (the
      imported one gets a number, "Sam 2") or **replace** it: its details and site outcomes become
      the file's, and its Gmail connection on this computer stays.
-   - Your plan's profile limit is said under the list (OneProfile Pro allows 2; OneProfile Run
-     any number). Choices past it can't be imported: leave some out, or replace a profile.
+   - A tester's profile limit is said under the list (2 people; every plan, and the free trial,
+     allows any number). Choices past it can't be imported: leave some out, or replace a profile.
 5. Click **Import**. The profiles are there at once, encrypted with this computer's key.
 6. Connect Gmail for each profile (the **Gmail codes** card), as on the first computer.
 

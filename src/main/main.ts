@@ -720,7 +720,7 @@ async function claimFor(profile: Profile, swap = false): Promise<{ fingerprint: 
     swapsLeft: result.swapsLeft,
     swapsPer30Days: result.swapsPer30Days,
     nextSwapAt: result.nextSwapAt,
-    trial: service.subscription.last().state === "TRIAL",
+    tester: service.subscription.last().role === "tester",
   };
   toSidebar("profiles:claim", view);
   return { fingerprint: result.fingerprint, view };
@@ -2727,7 +2727,7 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   // and turned off, each with its buttons to Stripe's pages (either plan, a switch to the other,
   // Fix payment, Resubscribe, Manage, Update card, Confirm payment).
   const hour = 3_600_000;
-  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", maxProfiles: 1, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
   const paid = { trialSignupsLeft: null, trialSignups: null } as const;
   plan({});
   await both("account-status-trial");
@@ -2737,7 +2737,7 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-status-trial-used-up");
   plan({ ...paid, state: "ACTIVE", plan: "pro", reason: "subscription_active", periodEnd: new Date(Date.now() + 20 * 24 * hour).toISOString() });
   await both("account-status-active");
-  const run = { ...paid, state: "ACTIVE", plan: "run", reason: "subscription_active", usage: { runs: 2, centsPerRun: 1995 } } as const;
+  const run = { ...paid, state: "ACTIVE", plan: "run", reason: "subscription_active", usage: { runs: 2, centsPerRun: 5000 } } as const;
   plan(run);
   await both("account-status-active-run");
   // A run Run couldn't charge: the card refused, or its bank asking to confirm the payment.
@@ -2792,10 +2792,15 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-devices-manage");
   await click("Done");
   await snapshotSession(both);
-  ui.send("profiles:claim", { profile: "Sam Sample", included: true, used: 1, max: 2 } satisfies ProfileClaimView);
+  ui.send("profiles:claim", { profile: "Sam Sample", included: true, used: 1, max: null } satisfies ProfileClaimView);
   await both("account-claim");
-  ui.send("profiles:claim", { profile: "Sam Jr", profileId: "jr", included: false, used: 1, max: 1, replaceable: true, swapsLeft: 2, swapsPer30Days: 2, nextSwapAt: null, trial: true } satisfies ProfileClaimView);
+  // Refused past a tester's 2 people, the one limit on people.
+  plan({ state: "TESTER", plan: "pro", role: "tester", reason: "tester", maxProfiles: 2, testerEndsAt: new Date(2026, 11, 1).toISOString(), trialSignupsLeft: null, trialSignups: null });
+  await settle();
+  ui.send("profiles:claim", { profile: "Sam Jr", profileId: "jr", included: false, used: 2, max: 2, replaceable: true, swapsLeft: 2, swapsPer30Days: 2, nextSwapAt: null, tester: true } satisfies ProfileClaimView);
   await both("account-claim-refused");
+  plan({});
+  await settle();
   await snapshotOwner(both, { plan, devices, mac, pc });
 }
 
@@ -2843,7 +2848,7 @@ async function snapshotGateScreens(both: (name: string) => Promise<void>, show: 
   gate({ state: "terms" });
   await both("gate-terms");
   show({ email: "sam@example.com", terms: "accepted" });
-  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", maxProfiles: 1, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
   gate({ state: "welcome" });
   plan({});
   await both("gate-welcome-trial");

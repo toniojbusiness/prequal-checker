@@ -23,10 +23,12 @@ const sub = (more: Partial<ProviderSubscription> = {}): ProviderSubscription => 
 /** What the account may do with `item` as its subscription, at `at`. */
 const access = (item: SubscriptionItem | null, at = NOW) => accountStatus({ account: { termsVersion: "2026-10" }, trial: null, subscription: item }, at).access;
 
-test("Pro's price has a lookup key, which names its plan; Run has none, each run charged its amount: Pro $59.95 a month, Run $19.95 a run", () => {
-  assert.deepEqual(PRICE_LOOKUP_KEYS, { pro: "oneprofile-pro-monthly" });
-  assert.deepEqual(PLAN_PRICES_CENTS, { pro: 5995, run: 1995 });
-  assert.equal(planOfLookupKey("oneprofile-pro-monthly"), "pro");
+test("Pro's price has a lookup key, which names its plan, as its $59.95 one's before still does; Run has none, each run charged its amount: Pro $199 a month, Run $50 a run", () => {
+  assert.deepEqual(PRICE_LOOKUP_KEYS, { pro: "oneprofile-pro-monthly-199" });
+  assert.deepEqual(PLAN_PRICES_CENTS, { pro: 19900, run: 5000 });
+  assert.equal(planOfLookupKey("oneprofile-pro-monthly-199"), "pro");
+  assert.equal(planOfLookupKey("oneprofile-pro-monthly"), "pro", "the subscriptions on $59.95 stay Pro's");
+  assert.equal(planOfLookupKey(""), null);
   assert.equal(planOfLookupKey("oneprofile-run-per-run"), null, "Run's metered price is no plan's now");
   assert.equal(planOfLookupKey("oneprofile-starter-monthly"), null, "nor Starter's");
   assert.equal(planOfLookupKey("something-else"), null);
