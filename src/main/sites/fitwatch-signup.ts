@@ -19,8 +19,8 @@ export default {
   allowedDomains: ["fitwatch.com"],
   category: "fitness",
   async fill(ctx) {
-    const form = 'form[action$="/register"]';
-    await ctx.cdp.waitFor(`${form} input[name="confirm_password"]`, 30_000);
+    const form = "form#register";
+    await ctx.cdp.waitFor(`${form} input[name="email"]`, 30_000);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^register$/i, signUp: true, form, questions: QUESTIONS, maxSteps: 2 });
   },
