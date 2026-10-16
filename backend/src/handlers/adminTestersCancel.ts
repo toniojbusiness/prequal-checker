@@ -1,11 +1,9 @@
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
+import { USER_ID } from "../lib/caller.ts";
 import { settled } from "../lib/deviceRoutes.ts";
 import { json, route, timestamp } from "../lib/http.ts";
 import { noTester, ownerRoute, testerDeps, type TesterRouteOptions, testerView } from "../lib/testers.ts";
-
-/** A Cognito user id: a UUID. */
-const USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
  * DELETE /admin/testers/{userId} (docs/api-contract.md), the owner's alone: cancels a tester's

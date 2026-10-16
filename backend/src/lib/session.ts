@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { AccountRecord, LeaseItem } from "./accounts.ts";
+import type { AccountStatus } from "./accountState.ts";
 import type { Caller } from "./caller.ts";
 import { deviceOf } from "./devices.ts";
 import { json, timestamp, type Response } from "./http.ts";
+import { BUSINESS_PLAN } from "./plans.ts";
 
 /**
  * The account's one session at a time (docs/aws-architecture.md, "Licensing and sharing", measure
@@ -12,6 +14,9 @@ import { json, timestamp, type Response } from "./http.ts";
  * account's computers may take it over when its user asks; the one that held it is told so at its
  * next request. Pure: the same items and time always give the same answer; the handlers write what
  * these decide.
+ *
+ * OneProfile Business is the exception (severalSessions): each of its computers holds a session of
+ * its own, all at once, so none is ever in use elsewhere, and none is written.
  */
 
 /** How long a lease lasts unless renewed. */
@@ -20,6 +25,21 @@ export const LEASE_SECONDS = 300;
 export const RENEW_EVERY_SECONDS = 120;
 /** How long a run-out lease is kept before the table's time to live tidies it away. */
 const KEPT_SECONDS = 86_400;
+
+/**
+ * Whether the account's computers each hold a session of their own, all at once: OneProfile
+ * Business's, while it may use the app. The one lease doesn't apply to it: every route that needs
+ * the session takes any of its active devices, and POST /sessions/lease grants each its own.
+ */
+export function severalSessions(status: Pick<AccountStatus, "plan" | "access">): boolean {
+  return status.plan === BUSINESS_PLAN && status.access.allowed;
+}
+
+/** A session of `installationId`'s own (severalSessions), from `now` for LEASE_SECONDS: the holding it renews (`sessionId`), or a new one. Never written. */
+export function ownLease(installationId: string, sessionId: string | undefined, now: Date): LeaseItem {
+  const until = new Date(now.getTime() + LEASE_SECONDS * 1000);
+  return { installationId, sessionId: sessionId ?? randomUUID(), acquiredAt: timestamp(now), renewedAt: timestamp(now), leaseUntil: timestamp(until), expiresAt: Math.floor(until.getTime() / 1000) + KEPT_SECONDS };
+}
 
 /** Where the session stands for the asking installation: held by it, by another (until its lease runs out), or by none. */
 export type SessionState = "HELD" | "HELD_ELSEWHERE" | "NONE";
@@ -91,9 +111,10 @@ export function takenOver(record: Pick<AccountRecord, "devices">, lease: LeaseIt
   return json(409, { error: "session_taken_over", takenBy: { ...computer, at: lease.takenOverAt ?? lease.acquiredAt }, message: "Another computer took over the account's session" });
 }
 
-/** GET /me's `session`, for the asking installation (null without one). */
-export function sessionView(record: Pick<AccountRecord, "lease" | "devices">, caller: Pick<Caller, "installationId">, now: Date) {
+/** GET /me's `session`, for the asking installation (null without one): held, for an active device of an account whose computers each hold their own (`own`, severalSessions). */
+export function sessionView(record: Pick<AccountRecord, "lease" | "devices">, caller: Pick<Caller, "installationId">, now: Date, own = false) {
   if (!caller.installationId) return null;
+  if (own) return { state: "HELD" as const };
   const state = sessionState(record, caller, now);
   const lease = record.lease as LeaseItem;
   if (state === "HELD") return { state, leaseUntil: lease.leaseUntil };

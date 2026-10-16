@@ -605,7 +605,7 @@ export interface ProfilesView {
 
 /**
  * How many people's profiles the account's plan covers (GET /me, the last answer within the
- * offline day): `max` null for any number (OneProfile Run, the owner's) or where it isn't known;
+ * offline day): `max` null for any number (OneProfile Run and Business, the owner's) or where it isn't known;
  * `trial` and `run` for what the note at the limit says (src/shared/plan.ts profileLimitNote). The
  * backend still refuses a profile past it (POST /profiles/claim): this keeps one from being made.
  */
@@ -813,7 +813,7 @@ export type AuthStep =
  */
 export interface PlanView {
   state: "TRIAL" | "ACTIVE" | "PAST_DUE" | "CANCELLED" | "EXPIRED" | "DISABLED" | "OWNER" | "TESTER" | "unknown";
-  plan: "pro" | "run" | null;
+  plan: "pro" | "run" | "business" | null;
   /** How many people's profiles the plan covers (GET /me's `profiles.max`, else `entitlements.maxProfiles`): null for any number, or where the answer doesn't say. */
   maxProfiles: number | null;
   /** On OneProfile Run, the runs charged this month that started, and what each costs, in US cents: the card's count. Null on any other plan. */
@@ -822,6 +822,10 @@ export interface PlanView {
   role: "owner" | "tester" | null;
   /** A tester's grant's end, running or over; null with none (until cancelled) or no grant. */
   testerEndsAt: string | null;
+  /** The monthly price agreed for OneProfile Business, in US cents, where the owner invited the account; null otherwise. */
+  businessPriceCents: number | null;
+  /** When the account's Business access ends, where the owner ended it (at once, or at the paid period's end); null while they haven't, or with no invitation. */
+  businessEndsAt: string | null;
   /** Whether the backend lets the account use the app. */
   allowed: boolean;
   /** Why (docs/api-contract.md, GET /me's `account.access.reason`). */
@@ -842,8 +846,8 @@ export interface PlanView {
 
 /**
  * What a Subscribe, Switch, Resubscribe, Fix payment, Manage, Update card or Confirm payment button
- * asks for (src/main/api/upgradeService.ts): a plan bought (Stripe Checkout: Pro's subscription, or
- * Run's card saved), a move to the other plan (a checkout of it), a cancelled subscription kept,
+ * asks for (src/main/api/upgradeService.ts): a plan bought (Stripe Checkout: Pro's or Business's
+ * subscription, or Run's card saved), a move to the other plan (a checkout of it), a cancelled subscription kept,
  * the card changed, or the subscription managed (Stripe's customer portal); or a run's payment its
  * card's bank asked the customer to confirm (Stripe's page for that run).
  */
@@ -981,6 +985,42 @@ export interface TesterRow {
   grantedAt: string;
   endsAt: string | null;
   cancelledAt: string | null;
+}
+
+/**
+ * The owner's OneProfile Business accounts (src/main/api/businessService.ts), for the Admin view's
+ * Business panel: offered only when the backend says the account is the owner's, and every action
+ * decided by it.
+ */
+export interface BusinessPanelView {
+  /** "unknown": not asked yet, or not the owner's; "ready": listed; "offline": the backend didn't answer (`problem` says so). */
+  state: "unknown" | "ready" | "offline";
+  accounts: BusinessRow[];
+  problem: string | null;
+  /** What the owner should know that their request didn't answer: an account invited, a price changed, access ended. */
+  notice: string | null;
+  /** The temporary password of the account just invited, shown this once, as a tester's: kept in memory alone, never written or logged. */
+  issued: { email: string; password: string } | null;
+}
+
+/** One of the owner's Business accounts, as the panel lists it. */
+export interface BusinessRow {
+  userId: string;
+  /** "" for an account no longer in the user pool. */
+  email: string;
+  state: "INVITED" | "ACTIVE" | "PAST_DUE" | "CANCELLED";
+  /** Whether they signed in, or their temporary password is still unused. */
+  signedIn: boolean;
+  /** The monthly price, in US cents. */
+  priceCents: number;
+  /** The owner's note on who it is; "" for none. */
+  note: string;
+  invitedAt: string;
+  /** Its subscription's paid period's end, while one is on: when it renews, or (cancelled) ends. */
+  periodEnd: string | null;
+  /** When the owner ended its access, and when that access ends; null while they haven't. */
+  endedAt: string | null;
+  endsAt: string | null;
 }
 
 /** The documents the sign-up's checkbox agrees to, opened in the browser (config/terms.json). */
@@ -1129,7 +1169,7 @@ export interface Api {
   /** Whether the Subscribe, Upgrade, Fix payment and Manage buttons can do anything. */
   getUpgrade(): Promise<UpgradeView>;
   /** What such a button asks for, for `plan` where it buys one: Stripe's page, opened in the browser. */
-  startUpgrade(action: UpgradeAction, plan?: "pro" | "run"): Promise<UpgradeView>;
+  startUpgrade(action: UpgradeAction, plan?: "pro" | "run" | "business"): Promise<UpgradeView>;
   /** Makes an account, `agreed` being the terms checkbox (it must be ticked), and signs in to it: the backend checks the email, and emails nothing. */
   signUp(email: string, password: string, agreed: boolean): Promise<AuthView>;
   /** Emails the password reset's code again. */
@@ -1196,4 +1236,18 @@ export interface Api {
   cancelTester(userId: string): Promise<TestersView>;
   /** Told of the testers as they change outside a request (signed out, they are forgotten). */
   onTesters(callback: (view: TestersView) => void): void;
+  /** The owner's OneProfile Business accounts, asked of the backend now: refused there for any account but the owner's. */
+  getBusiness(): Promise<BusinessPanelView>;
+  /** Invites an account to OneProfile Business by email at `priceCents` a month, with the owner's note: a new account's temporary password is the view's `issued`, once. */
+  inviteBusiness(email: string, priceCents: number, note: string): Promise<BusinessPanelView>;
+  /** Changes a Business account's monthly price, from its next billing period. */
+  changeBusinessPrice(userId: string, priceCents: number): Promise<BusinessPanelView>;
+  /** Ends a Business account's access: at its paid period's end, or now. */
+  endBusiness(userId: string, when: "period_end" | "now"): Promise<BusinessPanelView>;
+  /** Closes the temporary password shown: it is forgotten. */
+  dismissBusinessPassword(): Promise<BusinessPanelView>;
+  /** Copies the temporary password shown to the clipboard (the main process holds it): false when none is shown. */
+  copyBusinessPassword(): Promise<boolean>;
+  /** Told of the Business accounts as they change outside a request (signed out, they are forgotten). */
+  onBusiness(callback: (view: BusinessPanelView) => void): void;
 }

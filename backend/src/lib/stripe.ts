@@ -1,6 +1,7 @@
 import Stripe from "stripe";
-import { LIVE_STATUSES, type PaymentProvider, PLAN_PRICES_CENTS, planOfLookupKey, PRICE_LOOKUP_KEYS, type PricedPlan, type ProviderSubscription, providerTime, RUN_FROM_METADATA, RUN_PRODUCT, type RunConfirmation, type RunPayment, SignatureInvalid, type WebhookEvent } from "./payments.ts";
-import { isPlan, RUN_PLAN } from "./plans.ts";
+import { timestamp } from "./http.ts";
+import { BUSINESS_PRODUCT, businessLookupKey, LIVE_STATUSES, type PaymentProvider, PLAN_PRICES_CENTS, planOfLookupKey, PRICE_LOOKUP_KEYS, type PricedPlan, type ProviderSubscription, providerTime, RUN_FROM_METADATA, RUN_PRODUCT, type RunConfirmation, type RunPayment, SignatureInvalid, type WebhookEvent } from "./payments.ts";
+import { BUSINESS_PLAN, isPlan, RUN_PLAN } from "./plans.ts";
 import { cachedSecret } from "./secrets.ts";
 
 /**
@@ -46,6 +47,7 @@ export function providerSubscriptionOf(subscription: Stripe.Subscription): Provi
     userId: subscription.metadata?.userId || null,
     itemId: item?.id ?? null,
     runFrom: subscription.metadata?.[RUN_FROM_METADATA] || null,
+    priceAccount: plan === BUSINESS_PLAN ? price?.metadata?.userId || null : null,
   };
 }
 
@@ -140,7 +142,7 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
       const { data } = await (await stripe()).subscriptions.list({ customer: customerId, status: "all", limit: 20 });
       return data.filter((subscription) => LIVE_STATUSES.has(subscription.status)).map(providerSubscriptionOf);
     },
-    async createCheckout({ userId, customerId, plan, successUrl, cancelUrl }) {
+    async createCheckout({ userId, customerId, plan, priceId, successUrl, cancelUrl }) {
       const client = await stripe();
       const metadata = { userId, plan };
       await closeOpen(client, customerId);
@@ -163,11 +165,47 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
           : await client.checkout.sessions.create({
               ...common,
               mode: "subscription",
-              line_items: [{ price: (await priceOf(plan)).id, quantity: 1 }],
+              // Business: the account's own price, as its invitation says; Pro: its price, by its lookup key.
+              line_items: [{ price: plan === BUSINESS_PLAN ? businessPrice(priceId) : (await priceOf(plan as PricedPlan)).id, quantity: 1 }],
               subscription_data: { metadata },
             });
       if (!session.url) throw new Error("Stripe made a Checkout session with no URL");
       return { url: session.url };
+    },
+    async createBusinessPrice({ userId, amountCents }) {
+      const price = await (await stripe()).prices.create({
+        product: BUSINESS_PRODUCT,
+        currency: "usd",
+        unit_amount: amountCents,
+        recurring: { interval: "month", interval_count: 1 },
+        lookup_key: businessLookupKey(userId),
+        transfer_lookup_key: true,
+        // Whose it is: the webhook writes a Business subscription only for the account its price was made for.
+        metadata: { plan: BUSINESS_PLAN, userId },
+        nickname: "OneProfile Business, monthly",
+      });
+      return price.id;
+    },
+    async archivePrice(priceId) {
+      await (await stripe()).prices.update(priceId, { active: false });
+    },
+    async changeSubscriptionPrice(id, priceId) {
+      const client = await stripe();
+      const item = (await client.subscriptions.retrieve(id)).items.data[0];
+      if (!item) throw new Error(`Subscription ${id} has no item to change the price of`);
+      await client.subscriptions.update(id, { items: [{ id: item.id, price: priceId }], proration_behavior: "none" });
+    },
+    async endSubscription(id, when) {
+      const client = await stripe();
+      const ended = (subscription: Stripe.Subscription) => ({ endsAt: providerTime(subscription.ended_at ?? subscription.canceled_at) ?? timestamp(new Date()) });
+      const current = await client.subscriptions.retrieve(id);
+      // Over already (its webhook's event on its way): when it ended.
+      if (current.status === "canceled" || current.status === "incomplete_expired") return ended(current);
+      if (when === "now") return ended(await client.subscriptions.cancel(id, { prorate: false, invoice_now: false }));
+      const updated = await client.subscriptions.update(id, { cancel_at_period_end: true, proration_behavior: "none" });
+      const end = providerTime(updated.cancel_at) ?? providerTime(updated.items.data[0]?.current_period_end);
+      if (!end) throw new Error(`Subscription ${id} has no period end to end at`);
+      return { endsAt: end };
     },
     async createPortal({ customerId, returnUrl }) {
       const client = await stripe();
@@ -335,6 +373,12 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
 }
 
 const missing = (err: unknown) => err instanceof Stripe.errors.StripeInvalidRequestError && err.code === "resource_missing";
+
+/** A Business checkout's price: the invitation's, which it can't be made without. */
+function businessPrice(priceId: string | undefined): string {
+  if (!priceId) throw new Error("A Business checkout needs the account's own price");
+  return priceId;
+}
 
 /** `cents` in dollars: "$19.95". */
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;

@@ -246,7 +246,12 @@ on it as it starts, one PaymentIntent a run, refunding a run that never started 
 /runs/{runId}/refund`, and the hourly sweep, `runsSweep`). Starter's product (`oneprofile-starter`)
 and its price, and Run's old metered price (`oneprofile-run-per-run`) and its Billing Meter
 (`oneprofile_run`), are archived by the setup, never deleted, as their subscriptions and invoices
-refer to them.
+refer to them. **OneProfile Business**, product `oneprofile-business`, has no price of its own
+from the setup: each account the owner invites from the app's Admin view (`POST /admin/business`)
+is given a monthly price of its own on it, at the amount agreed (lookup key
+`oneprofile-business-<userId>`, its metadata naming the account), a new one each time its price
+changes, the old archived. The setup makes and keeps the product, and leaves those prices as they
+are. The Business functions read the environment's key as the billing functions do.
 
 **Setting an environment up** (dev is set up), with the operator's own credentials, from `backend/`:
 
@@ -264,7 +269,7 @@ refer to them.
    ```
 
 2. Deploy the environment (section 5), so its routes and outputs exist.
-3. Run the setup, a dry run first. It makes the products and Pro's price (by lookup key), archives
+3. Run the setup, a dry run first. It makes the products (Pro's, Run's and Business's) and Pro's price (by lookup key), archives
    Starter's and Run's old metered price, turns Run's old meter off, and in dev and staging
    cancels any subscription still on that price (nothing invoiced; in prod one stops the setup, to
    be moved by hand), makes the customer portal's settings (`manage`: the card, the invoices,
@@ -560,8 +565,8 @@ npm run admin -- --env prod min-version --clear --yes             # every versio
 | `enable <user>` | Turns it back on |
 | `grant <user> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N] --reason "<why>"` | Overrides those of the plan's limits for this account (its `ENTITLEMENTS` item) |
 | `grant <user> --clear` | Removes the account's overrides |
-| `plan <pro\|run> [the same limits]` | Shows what a plan allows, or changes it for every account on it (its `PLAN#` item) |
-| `subscription <user> --status <ACTIVE\|PAST_DUE\|CANCELLED\|EXPIRED> --plan <pro\|run> [--period-end <time>] [--past-due-since <time>] [--cancel-at-period-end]` | For tests, in dev and staging only: sets the account's subscription (`provider: admin`). A past due one is past due from now unless told; a cancelled one needs `--period-end` |
+| `plan <pro\|run\|business> [the same limits]` | Shows what a plan allows, or changes it for every account on it (its `PLAN#` item) |
+| `subscription <user> --status <ACTIVE\|PAST_DUE\|CANCELLED\|EXPIRED> --plan <pro\|run\|business> [--period-end <time>] [--past-due-since <time>] [--cancel-at-period-end]` | For tests, in dev and staging only: sets the account's subscription (`provider: admin`). A past due one is past due from now unless told; a cancelled one needs `--period-end` |
 | `subscription <user> --delete` | For tests: removes it |
 | `owner <user> [--invite]` | Makes the account the owner's (the user pool's `owners` group): unrestricted, never billed, and the one that may invite testers in the app (aws-architecture.md, "The owner and testers, as built"). With `--invite`, an email that has no account gets one, its email verified, with a temporary password the command prints once (nothing is emailed or kept: copy it, and sign in with it in the app, which asks for a new one within 3 days); without it, a mistyped address is refused rather than made an owner. Its sign-ins have the role at their next token, within the hour |
 | `owner <user> --remove` | Takes the owner's role back, within the hour |
@@ -574,7 +579,10 @@ npm run admin -- --env prod min-version --clear --yes             # every versio
 The owner's role is given only here, never by the app or a route; the owner's own account is made
 in each environment with `owner --invite` (prod's at launch), and its testers from the Testers
 panel of the app's Admin view, which shows each new tester's temporary password once for the owner
-to hand on (OneProfile emails no invite).
+to hand on (OneProfile emails no invite). OneProfile Business accounts are invited from its
+Business panel the same way, each at its own monthly price (aws-architecture.md, "OneProfile
+Business, as built"); `show` says an account's invitation (`items.business`), and `audit` lists
+each invite, price change and end (`business.invite`, `business.price`, `business.end`).
 
 **The owner's role and deploys.** The role is membership of the user pool's `owners` group, and a
 group deleted is its members gone: dev's deploy of 2026-10-14 19:28 UTC, from a branch that

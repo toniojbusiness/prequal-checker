@@ -1,6 +1,6 @@
 import type { PlanView, ProfileLimit, UpgradeAction } from "./types";
 
-const NAMES = { pro: "Pro", run: "Run" } as const;
+const NAMES = { pro: "Pro", run: "Run", business: "Business" } as const;
 
 /**
  * The plans' prices, as the terms of service give them (legal/terms-of-service.md, section 4): for
@@ -61,7 +61,7 @@ export const SUPPORT = "message us on Reddit: u/tonioreign";
 export interface PlanAction {
   kind: UpgradeAction;
   label: string;
-  plan?: "pro" | "run";
+  plan?: "pro" | "run" | "business";
   detail?: string;
 }
 
@@ -77,13 +77,22 @@ export const SWITCH_ACTIONS: Readonly<Record<"pro" | "run", PlanAction>> = {
   run: { kind: "switch", label: "Switch to Run", plan: "run", detail: `${RUN_CHARGE}, for 1 computer and any number of profiles, from the end of the Pro month you paid for` },
 };
 
+/**
+ * OneProfile Business's checkout, at the monthly price the owner agreed for the account (null where
+ * the backend didn't say): the one plan an invited account is offered.
+ */
+export function businessAction(priceCents: number | null): PlanAction {
+  const price = priceCents === null ? "your agreed price" : `${dollars(priceCents)}/mo`;
+  return { kind: "subscribe", label: `OneProfile Business · ${price} · unlimited computers and profiles`, plan: "business", detail: `${priceCents === null ? "The price agreed with you" : `${dollars(priceCents)} a month`} for any number of computers and profiles, several in use at once` };
+}
+
 /** A plan button's terms in lines, broken after each comma ("$19.95 per profile per run," over "charged when the run starts"): never mid-phrase at the sidebar's width. */
 export function termLines(terms: string): string[] {
   return terms.split(/(?<=,) /);
 }
 
-/** What `cents` comes to, in dollars: "$19.98". */
-const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+/** What `cents` comes to, in dollars: "$19.98", "$1,250.00". */
+const dollars = (cents: number) => `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** A Run account's runs this month and what they were charged: "2 runs this month · $39.90 charged"; null where the backend didn't say. */
 export function runsSoFar(usage: PlanView["usage"]): string | null {
@@ -102,7 +111,7 @@ export function runsSoFar(usage: PlanView["usage"]): string | null {
  * account may do, at every request.
  */
 export interface PlanStatus {
-  kind: "trial" | "active" | "switching" | "past-due" | "paused" | "cancelled" | "trial-ended" | "trial-used" | "unidentified" | "no-plan" | "subscription-ended" | "disabled" | "owner" | "tester" | "tester-ended";
+  kind: "trial" | "active" | "switching" | "past-due" | "paused" | "cancelled" | "ending" | "trial-ended" | "trial-used" | "unidentified" | "no-plan" | "subscription-ended" | "business-invited" | "business-ended" | "disabled" | "owner" | "tester" | "tester-ended";
   /** Its colour: info (the trial, a cancelled plan still on), ok (paid), warn (act soon: the trial's last sign-ups, a failed payment), danger (not usable). */
   tone: "info" | "ok" | "warn" | "danger";
   /** The card's pill. */
@@ -192,6 +201,11 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
       const ends = day(view.periodEnd);
       if (!view.allowed) return ended(base, name, ends);
       // Switching to Run: Pro's month paid for runs on, then Run, its card saved already.
+      // Business access the owner ended at the period's end: it stays on until then, and can't be renewed.
+      if (view.plan === "business" && view.businessEndsAt) {
+        const until = day(view.businessEndsAt);
+        return { ...base, kind: "ending", tone: "info", pill: "Ending", title: "OneProfile Business is ending", text: `It stays on ${until ? `until ${until}` : "until the end of the month you paid for"}, and you won't be charged again.` };
+      }
       if (view.followedBy === "run") {
         return {
           ...base,
@@ -229,6 +243,22 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
       }
       if (view.reason === "tester_ended") {
         return { ...expired, kind: "tester-ended", title: "Your tester access has ended", text: "Thanks for testing OneProfile. To keep using it, subscribe." };
+      }
+      // Invited to Business, and not subscribed to it (yet, or any more): Business is all it is offered.
+      if (view.reason === "business_invited") {
+        const price = view.businessPriceCents === null ? "the price agreed with you" : `${dollars(view.businessPriceCents)} a month`;
+        return {
+          ...base,
+          kind: "business-invited",
+          tone: "info",
+          pill: "Invited",
+          title: "OneProfile Business",
+          text: `You're invited to OneProfile Business: any number of computers and profiles, several in use at once, for ${price}.`,
+          actions: [businessAction(view.businessPriceCents)],
+        };
+      }
+      if (view.reason === "business_ended") {
+        return { ...expired, kind: "business-ended", title: "Your Business access has ended", text: "To keep using OneProfile, subscribe." };
       }
       return { ...expired, kind: "no-plan", title: "No plan yet", text: "Subscribe to use OneProfile." };
     }

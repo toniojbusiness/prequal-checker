@@ -26,7 +26,7 @@ export interface AdminView {
 
 /**
  * The owner's Admin view, in the stage in the overview's place: a nav with one item per area
- * (Testers first, more to come) and the chosen area's panel beside it. The sidebar's Admin button
+ * (Testers, then Business) and the chosen area's panel beside it. The sidebar's Admin button
  * opens and closes it, and shows only while the backend says the account is the owner's, as the
  * panels' requests are the owner's alone; the backend refuses them for any other account, whatever
  * the view asks. Opening it hides a site's page that stays in the panel (Show page brings it back);
@@ -78,7 +78,7 @@ export function initAdmin(h: H, root: HTMLElement, button: HTMLButtonElement, pa
     const why = options.why();
     // Closing never waits; opening does while a run holds the site panel.
     button.disabled = !open && !!why;
-    button.title = !open && why ? why : open ? "Back to the overview" : "Owner's tools: testers";
+    button.title = !open && why ? why : open ? "Back to the overview" : "Owner's tools: testers and Business accounts";
     button.setAttribute("aria-pressed", String(open));
     for (const { panel, item, count } of items) {
       const chosen = panel.id === current;

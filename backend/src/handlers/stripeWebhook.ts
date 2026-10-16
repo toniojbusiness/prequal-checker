@@ -1,9 +1,10 @@
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
-import { type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
+import { type Accounts, accountsFromEnvironment, type BusinessItem } from "../lib/accounts.ts";
 import { type BillingOptions, billingDeps } from "../lib/billing.ts";
 import { settled } from "../lib/deviceRoutes.ts";
 import { json, route, timestamp } from "../lib/http.ts";
 import type { Log } from "../lib/log.ts";
+import { BUSINESS_PLAN } from "../lib/plans.ts";
 import { KNOWN_STATUSES, type PaymentProvider, type ProviderSubscription, runItem, SignatureInvalid, subscriptionItemFor, WEBHOOK_EVENTS, type WebhookEvent } from "../lib/payments.ts";
 import type { HandledEvent, Subscriptions } from "../lib/subscriptions.ts";
 
@@ -27,6 +28,11 @@ import type { HandledEvent, Subscriptions } from "../lib/subscriptions.ts";
  * and followed by Run then (moveToRunAtPeriodEnd), which that subscription's own events write
  * (subscriptionItemFor). A Pro renewed after such a move has the move taken off. A run's own
  * on-session payment (payment mode) is POST /runs's to read, so its events change nothing here.
+ *
+ * A Business subscription is written only for an account the owner invited to Business, whose own
+ * price it is on (its metadata names the account, business.ts): any other is recorded, its event
+ * logged as an error, and written nowhere, whoever made it. One the owner ended at its period's end
+ * that the customer renews in the portal is set to end then again (keepEnding).
  *
  * A never-billed account (accountState.ts: the owner's, which can't check out, or a running
  * tester's, say a customer the owner made one) has its subscription written as Stripe says too: its
@@ -73,6 +79,12 @@ export function webhookHandler(accounts: () => Accounts, options: BillingOptions
       deps.log.warn("webhook event for no account's subscription", { ...about, subscription: !!subscription });
       return ok();
     }
+    const invite = subscription.plan === BUSINESS_PLAN ? await accounts().business(userId) : null;
+    if (subscription.plan === BUSINESS_PLAN && (subscription.priceAccount !== userId || !invite)) {
+      await subscriptions.record(handled, null);
+      deps.log.error("business subscription not invited", { ...about, priceForAccount: subscription.priceAccount === userId });
+      return ok();
+    }
 
     const outcome = await settled(async () => {
       const previous = await subscriptions.subscription(userId);
@@ -89,6 +101,7 @@ export function webhookHandler(accounts: () => Accounts, options: BillingOptions
     });
     deps.log.info("webhook event handled", { ...about, outcome: outcome.outcome, status: outcome.status, stripeStatus: subscription.status, plan: outcome.plan ?? subscription.plan });
     await dropStaleMove(deps.provider(), subscription, deps.log, about);
+    if (invite) await keepEnding(deps.provider(), subscription, invite, deps.log, about);
     return ok();
   }, deps.log, null);
 }
@@ -131,6 +144,17 @@ async function dropStaleMove(provider: PaymentProvider, subscription: ProviderSu
   if (!subscription.runFrom || subscription.cancelsAt || (subscription.status !== "active" && subscription.status !== "trialing")) return;
   await provider.dropRunMove(subscription.id);
   log.info("move to run dropped", about);
+}
+
+/**
+ * A Business subscription renewed in the customer portal after the owner ended its access at its
+ * period's end (BusinessItem.endedAt): set to end then again, as its access does, so it bills no
+ * month it gives nothing for.
+ */
+async function keepEnding(provider: PaymentProvider, subscription: ProviderSubscription, invite: Pick<BusinessItem, "endedAt">, log: Log, about: Record<string, string>): Promise<void> {
+  if (!invite.endedAt || subscription.cancelsAt || (subscription.status !== "active" && subscription.status !== "trialing" && subscription.status !== "past_due")) return;
+  await provider.endSubscription(subscription.id, "period_end");
+  log.info("business renewal ended again", about);
 }
 
 /** The account the customer's is: the one linked to it (GSI1), or else, linking it now, the one the checkout said (`claimed`). Null for none. */

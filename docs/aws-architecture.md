@@ -255,7 +255,8 @@ question is about one account, and a single query on the account's partition ans
 | Plan entitlements | `PLAN#<plan>` | `ENTITLEMENTS` | | | `maxDevices`, `maxProfiles`, `swapsPer30Days` (Pro: 2, 2, 2; Run: 1, null for any number, 2), seeded from `backend/src/lib/plans.ts` the first time a plan is asked for; `updatedBy`, `updatedAt` once changed. A `PLAN#starter` item from before stays, read by nothing, as does a `trialHours` from the 24-hour trial |
 | Account entitlements | `USER#<sub>` | `ENTITLEMENTS` | | | Overrides of the plan's: any of the above, `grantedBy`, `grantedAt`, `reason` |
 | Tester grant | `USER#<sub>` | `TESTER` | `TESTERS` | `USER#<sub>` | The owner's grant of free Pro-level access: `grantedBy` (the owner's user id), `grantedAt`, `endsAt` (none: until cancelled), `cancelledAt`, `cancelledBy`. Read with the rest of the account at every request |
-| Audit record | `AUDIT` | `<time>#<uuid>` | | | Who changed an account's role, and when: `at`, `actor` (the owner's user id, or the operator's AWS identity for the admin script's), `action` (`tester.invite`, `tester.grant`, `tester.cancel`, `owner.add`, `owner.remove`), `target` (the account's user id), `endsAt`, `invited`. Kept, never changed |
+| Business invitation | `USER#<sub>` | `BUSINESS` | `BUSINESS` | `USER#<sub>` | The owner's invitation to OneProfile Business: `invitedBy` (the owner's user id), `invitedAt`, `priceCents` (the monthly price agreed), `priceId` (Stripe's price of it, the account's own), `note` (the owner's, never shown to the account), `priceChangedAt`, and once the owner ended it `endedAt`, `endsAt` (then, or the paid period's end) and `endedBy`. Read with the rest of the account at every request |
+| Audit record | `AUDIT` | `<time>#<uuid>` | | | Who changed an account's role, and when: `at`, `actor` (the owner's user id, or the operator's AWS identity for the admin script's), `action` (`tester.invite`, `tester.grant`, `tester.cancel`, `owner.add`, `owner.remove`, `business.invite`, `business.price`, `business.end`), `target` (the account's user id), `endsAt`, `invited`, `priceCents` (a Business price), `ending` (`now` or `period_end`). Kept, never changed |
 | Device | `USER#<sub>` | `DEVICE#<installationId>` | `INSTALLATION#<installationId>` | `USER#<sub>` | `status` (`ACTIVE`, `REMOVED`; `PENDING` only for one left from before codes were dropped, which became `ACTIVE` at its next registration), `platform`, `appVersion`, `label`, `registeredAt`, `verifiedAt` (when it became `ACTIVE` for its current sign-in), `lastSeenAt`, `removedAt`, `cognitoDeviceKey`: the Cognito device (the access token's `device_key`) of the sign-in that last registered it, the only one that may use it |
 | Device swaps | (no item of their own) | | | | The account's `recentSwaps` holds the limit; each removed `DEVICE#` item, `REMOVED` with its `removedAt`, is the history |
 | Session lease | `USER#<sub>` | `LEASE` | | | `installationId` (the one holding it), `sessionId` (the holding: the same while that installation keeps it), `acquiredAt`, `renewedAt` (when it was last seen), `leaseUntil` (5 minutes on from each renewal), `expiresAt` (a day after `leaseUntil`: its time to live), and once taken over, `takenOverFrom` (the installation it was taken from, told so at its next request) and `takenOverAt` |
@@ -270,7 +271,7 @@ question is about one account, and a single query on the account's partition ans
 `<sub>` is the Cognito user id; `<plan>` is `pro` or `run`. The `VERIFY#` and `TAKEOVER#`
 codes of before codes were dropped (and the account's `recentCodes`) are read by nothing; each
 code's `expiresAt`, 10 minutes after it was sent, has the table's time to live tidy it away. GSI1 holds only the items that
-set `GSI1PK` (devices, accounts with a customer, tester grants): a sparse index.
+set `GSI1PK` (devices, accounts with a customer, tester grants, Business invitations): a sparse index.
 
 Access patterns:
 
@@ -335,6 +336,12 @@ Access patterns:
 12. **The owner's testers**: `Query` on `GSI1` with `GSI1PK = TESTERS`, each grant's account its own
     key's. A grant and its `AUDIT` record are one `TransactWriteItems`; cancelling is an update on
     condition that the grant exists and isn't cancelled, with its record, in another.
+12b. **The owner's Business accounts**: `Query` on `GSI1` with `GSI1PK = BUSINESS`, each
+    invitation's account its own key's, and each account's partition for its subscription. An
+    invitation and its `AUDIT` record are one `TransactWriteItems`, on condition that there is none
+    whose access still runs (`endsAt` past); a price change is an update on condition that the
+    price is still the one read and the invitation isn't ended, an end one on condition that it
+    ends no sooner already, each with its record.
 13. **The records of role changes**, newest first: `Query` on `PK = AUDIT`, `ScanIndexForward`
     false (the admin script's `audit`).
 14. **Whether a run is a retry**: `Query` on `PK = RUNS#<sub>` with `SK BETWEEN COVER#<a day ago>
@@ -376,9 +383,11 @@ scheduled job to end trials or subscriptions.
 | `OWNER` | The owner's account: its token's `owners` group ("The owner and testers, as built") | yes, with no plan or limits |
 | `TESTER` | A tester's, while the owner's grant runs | yes, as Pro |
 
-`DISABLED` wins over everything, then the owner's account, then a running tester grant, then the
-subscription, then the trial; an account whose tester grant is over, with nothing else, is
-`EXPIRED` (`tester_ended`). `reviewRequired` (from
+`DISABLED` wins over everything, then the owner's account, then a running tester grant, then
+OneProfile Business (a Business subscription whose invitation no longer runs is `EXPIRED`,
+`business_ended`; a running invitation with no Business subscription on is `EXPIRED`,
+`business_invited`, over any trial or other plan), then the subscription, then the trial; an
+account whose tester grant is over, with nothing else, is `EXPIRED` (`tester_ended`). `reviewRequired` (from
 unusual use, below) isn't a state: the account keeps its state, and the next device to use it
 is checked again first (how is planned with the checks).
 
@@ -698,13 +707,13 @@ held back by the backend, never by the app alone. Each measure, how it is built,
 
 | Measure | How | Cost |
 | --- | --- | --- |
-| 1. **A device limit a plan** (Run 1, Pro 2), an entitlement an account can have changed | The `DEVICE#` items and the `activeDevices` counter, in one transaction with the limit as its condition (access pattern 3); the limit from the plan's entitlements or the account's override. Each device is bound to the Cognito device of the sign-in that registered it, so an installation id copied to another computer is that computer's own sign-in, which must register it again (with the account's password) and then replaces the first: one of the plan's devices is one computer | none beyond requests |
+| 1. **A device limit a plan** (Run 1, Pro 2, Business none), an entitlement an account can have changed | The `DEVICE#` items and the `activeDevices` counter, in one transaction with the limit as its condition (access pattern 3); the limit from the plan's entitlements or the account's override. Each device is bound to the Cognito device of the sign-in that registered it, so an installation id copied to another computer is that computer's own sign-in, which must register it again (with the account's password) and then replaces the first: one of the plan's devices is one computer | none beyond requests |
 | 2. **Few device swaps** (say 2 removals in 30 days) | The account's `recentSwaps`, checked and appended in the removal's transaction (access pattern 4); support can grant more with an override | none |
-| 3. **One session at a time** | A lease (`LEASE`) the app takes at start and renews every 2 minutes while it runs, for 5 minutes at a time (access pattern 8), and gives up as it quits; held by another installation, the app shows "in use on another computer", which may take it over at once (being signed in on one of the account's devices is what allows it), the lease recording whom it was taken from and when; the one it was taken from is told at its next request and its runs end after their step. A closed or crashed app's lease runs out by itself. Every protected call checks it (`checkedAccount`), but the device and lease routes and `GET /me`. The lease is the installation's: the app, a spool runner and command-line runs share it | about $1.70 a month at 100 customers (a renewal every 2 minutes, 8 hours a day, logs included; Cost, below) |
+| 3. **One session at a time** (but on OneProfile Business, whose computers each hold their own at once) | A lease (`LEASE`) the app takes at start and renews every 2 minutes while it runs, for 5 minutes at a time (access pattern 8), and gives up as it quits; held by another installation, the app shows "in use on another computer", which may take it over at once (being signed in on one of the account's devices is what allows it), the lease recording whom it was taken from and when; the one it was taken from is told at its next request and its runs end after their step. A closed or crashed app's lease runs out by itself. Every protected call checks it (`checkedAccount`), but the device and lease routes and `GET /me`. The lease is the installation's: the app, a spool runner and command-line runs share it | about $1.70 a month at 100 customers (a renewal every 2 minutes, 8 hours a day, logs included; Cost, below) |
 | 4. **A new device needs the account's password** | The captain's decision (2026-10-14): no code is emailed for a new device, nor to take the session over. Signing in on the computer is the proof; the plan's devices (1), its swaps (2) and the one session at a time (3) still bound how far one account goes. A new installation's device is `ACTIVE` at its first registration, within the plan's limit. Until then, a code was emailed for each (SES, its HMAC kept, 10 minutes, 5 tries, rate-limited), which needed a sending identity, SES's production access and a domain before launch | none |
 | 5. **Removing a device revokes its sign-in at once** | The device becomes `REMOVED`, and every protected call and lease renewal checks the device, so it is refused at its next request. Cognito's `AdminForgetDevice` also forgets the device its refresh token is bound to (device tracking, Phase 3), which stops it refreshing (confirmed on dev). For a compromised account, `AdminUserGlobalSignOut` ends every sign-in | none |
 | 6. **Unusual use** | Each lease taken and device registered writes a `SIGNAL#` (the installation, a hash of the source network, the country); rules over the last day (distinct devices, networks, countries) set `reviewRequired` (the next device is checked again, how to be decided with the checks) or `DISABLED` for review, with an alarm to the captain. The country comes from CloudFront's viewer headers, so CloudFront goes in front of the API (also the way to AWS WAF if ever needed). Cognito's threat protection (the Plus plan's adaptive authentication: risky sign-ins asked for more, or blocked) adds sign-in risk on top | CloudFront within its free tier; Plus is $0.02 a monthly user with no free tier, about $2 a month at 100 (optional) |
-| 7. **A profile limit a plan** (Pro 2 people; Run any number, each profile's runs charged) | The app derives a fingerprint of the profile's identity (normalized name, date of birth and SSN) with scrypt and a random salt of the account's, so the same person in two accounts can't be linked, and sends only that; the backend keys it again with a secret of its own (HMAC with the fingerprint secret, made in Phase 4) before storing it as `PROFILE#<key>`, so even the table and the salt together don't let anyone recover or test an identity. Counted against the plan as devices are (access pattern 9). A changed app can send a made-up fingerprint: this holds back sharing by ordinary customers, not a determined one. The date of birth and SSN are optional: a profile without them, or one of them, is claimed by a fingerprint of its name and address with what it has, marked partial, and as it gets them that claim is moved to the fuller key (`replaces`), so the person is still counted once | none beyond the secret already there |
+| 7. **A profile limit a plan** (Pro 2 people; Run any number, each profile's runs charged; Business any number) | The app derives a fingerprint of the profile's identity (normalized name, date of birth and SSN) with scrypt and a random salt of the account's, so the same person in two accounts can't be linked, and sends only that; the backend keys it again with a secret of its own (HMAC with the fingerprint secret, made in Phase 4) before storing it as `PROFILE#<key>`, so even the table and the salt together don't let anyone recover or test an identity. Counted against the plan as devices are (access pattern 9). A changed app can send a made-up fingerprint: this holds back sharing by ordinary customers, not a determined one. The date of birth and SSN are optional: a profile without them, or one of them, is claimed by a fingerprint of its name and address with what it has, marked partial, and as it gets them that claim is moved to the fuller key (`replaces`), so the person is still counted once | none beyond the secret already there |
 
 OneProfile Run is charged by the run, and runs are counted the same way: by the backend, never by
 the app's word. The app says each run as it starts (`POST /runs`: its id, a YOLO start or a site
@@ -978,6 +987,54 @@ owner's dev testers. Built as agreed, with the decisions called out.
   back (deployment.md, section 14).
 
 Cost: three functions within Lambda's free tier and a few table items; nothing bills by the hour.
+
+### OneProfile Business, as built
+
+The captain's ask: a plan with unlimited computers and profiles, several computers in use at once,
+that only the owner can invite accounts to, as testers are; paid, at a monthly price the owner sets
+for each account as they invite it (one Stripe price an invitation).
+
+- **The plan** is `business` (`backend/src/lib/plans.ts`): no limit on computers, people or
+  removals (each null, as the owner's), changeable per plan or account as any plan's
+  (`PLAN#business`, the admin script's `plan` and `grant`). Nothing else differs: the terms, an
+  active device and the account checks apply as to anyone.
+- **Several at once.** While a Business account may use the app, each of its active devices holds a
+  session of its own (`severalSessions` in `backend/src/lib/session.ts`): `checkedAccount` asks no
+  lease of it, `POST /sessions/lease` answers each its own (never written, so none is ever in use
+  elsewhere), and `GET /me` says `HELD` on each. The app needs no change: its renewals always
+  succeed. Every other account keeps the one lease, and a Business account whose access ends is
+  back to it (it may use nothing then anyway).
+- **Invited by the owner alone** (`/admin/business`, `infra/lib/business.ts`): the Admin view's
+  Business panel, beside Testers, takes an email, a monthly price in US dollars ($1 or more) and an
+  optional note. The backend makes the account as a tester's invite does (Cognito, no email, a
+  temporary password shown once with **Copy**), makes it a Stripe price of its own on the Business
+  product (`oneprofile-business`, monthly, lookup key `oneprofile-business-<userId>`, metadata
+  naming the account), and writes the `BUSINESS` item with its `AUDIT` record. An account with Pro
+  on (paid ahead) can't be invited until it ends; one on Run can, as Business's checkout takes Run's
+  place once paid, as Pro's does; a running tester's is refused until its grant is ended.
+- **Only the invited reach it, checked twice.** `POST /billing/checkout` with `business` needs an
+  open invitation (`403 business_not_invited`) and uses its price, never one the app names; an
+  invited account's Pro and Run checkouts are refused (`409 business_invited`), and it starts no
+  trial. The webhook writes a Business subscription only for the account its price was made for
+  (the price's metadata) with an invitation: anything else is logged as an error and written
+  nowhere. And the state gives a Business subscription access only while its invitation runs.
+- **What the invited account sees**: `GET /me` says `EXPIRED`, `business_invited`, with the price
+  (`account.business`), and the app's plan screen and Account card offer one button, "OneProfile
+  Business · $499.00/mo · unlimited computers and profiles", Stripe Checkout of its price. Once paid,
+  past-due grace, cancelling in the portal at the period's end and renewing work as Pro's
+  (`subscriptionItemFor`, unchanged); a subscription that ended leaves the invitation open, so the
+  account may subscribe again.
+- **The owner's actions**: the list shows each account's price, note and state (invited, active,
+  past due, cancelled). **Change price** applies from the next billing period: a new price of the
+  account's own, the subscription moved to it with nothing prorated, the old one archived. **End
+  access**, asked under its row, at the period's end (the subscription set to end then; a renewal in
+  the portal is set to end again by the webhook) or now (cancelled at once, nothing prorated or
+  refunded: a refund the terms owe is the owner's to give in Stripe's Dashboard). Either way the
+  price is archived, and once access is over the account may take Pro or Run like anyone, with no
+  trial.
+
+Cost: four functions within Lambda's free tier, a few table items, and a Stripe price an
+invitation; nothing bills by the hour. A Business computer's renewals cost what a lease's do.
 
 ### Phase 5, as built (step 9 of the captain's list): one session at a time
 

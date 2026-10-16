@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, GateView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfileView, RunPaymentView, RunStatus, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, BusinessPanelView, GateView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfileView, RunPaymentView, RunStatus, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -136,6 +136,15 @@ const api: Api = {
   copyTesterPassword: () => ipcRenderer.invoke("testers:copy-password"),
   onTesters: (callback) => {
     ipcRenderer.on("testers:status", (_event, view: TestersView) => callback(view));
+  },
+  getBusiness: () => ipcRenderer.invoke("business:get"),
+  inviteBusiness: (email, priceCents, note) => ipcRenderer.invoke("business:invite", email, priceCents, note),
+  changeBusinessPrice: (userId, priceCents) => ipcRenderer.invoke("business:price", userId, priceCents),
+  endBusiness: (userId, when) => ipcRenderer.invoke("business:end", userId, when),
+  dismissBusinessPassword: () => ipcRenderer.invoke("business:dismiss-password"),
+  copyBusinessPassword: () => ipcRenderer.invoke("business:copy-password"),
+  onBusiness: (callback) => {
+    ipcRenderer.on("business:status", (_event, view: BusinessPanelView) => callback(view));
   },
   onWarning: (callback) => {
     ipcRenderer.on("app:warning", (_event, message: string) => callback(message));

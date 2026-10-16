@@ -1,5 +1,5 @@
 import type Stripe from "stripe";
-import { PLAN_PRICES_CENTS, PRICE_LOOKUP_KEYS, PRICED_PLANS, RUN_PRODUCT, WEBHOOK_EVENTS } from "../src/lib/payments.ts";
+import { BUSINESS_PRODUCT, PLAN_PRICES_CENTS, PRICE_LOOKUP_KEYS, PRICED_PLANS, RUN_PRODUCT, WEBHOOK_EVENTS } from "../src/lib/payments.ts";
 import { PLANS, type PlanId } from "../src/lib/plans.ts";
 import { PORTAL_METADATA_KEY, PORTAL_SETTINGS, STRIPE_API_VERSION } from "../src/lib/stripe.ts";
 
@@ -7,7 +7,9 @@ import { PORTAL_METADATA_KEY, PORTAL_SETTINGS, STRIPE_API_VERSION } from "../src
  * Sets up an environment's Stripe account (docs/deployment.md, section 9), from an operator's
  * computer with their own AWS credentials, the account's secret key read from Secrets Manager:
  * the plans' products (Pro's with its monthly price, found by lookup key, never by id; Run's with
- * none, as each run is charged its amount as it starts, POST /runs); what plans no longer use
+ * none, as each run is charged its amount as it starts, POST /runs; Business's with none of its
+ * own, as each account the owner invites is given a price of its own, POST /admin/business, which
+ * this leaves as they are); what plans no longer use
  * archived, never deleted, as it has history (Starter's product and prices, Run's metered price,
  * and the meter of runs it billed by, turned off), and in dev and staging the subscriptions still
  * on Run's metered price cancelled; the customer portal's settings; and the webhook endpoint for
@@ -22,6 +24,7 @@ export const PRODUCTS: Readonly<Record<PlanId, { id: string; name: string; descr
   pro: { id: "oneprofile-pro", name: "OneProfile Pro", description: "2 computers and 2 people, billed monthly" },
   // Its unit, as the page where a customer confirms a run's payment names it: "1 run".
   run: { id: RUN_PRODUCT, name: "OneProfile Run", description: `1 computer and any number of profiles, ${dollars(PLAN_PRICES_CENTS.run)} per profile per run, charged when the run starts`, unitLabel: "run" },
+  business: { id: BUSINESS_PRODUCT, name: "OneProfile Business", description: "Any number of computers and profiles, several at once, by invitation: billed monthly at the price agreed for the account" },
 };
 
 /** The products of plans there are no more, archived with their prices: kept, as subscriptions and invoices refer to them. */

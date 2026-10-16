@@ -2,9 +2,10 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
 import { accountStatus } from "../lib/accountState.ts";
 import { type BillingOptions, billingDeps, billingPages, billingRefusal, fitsPlan } from "../lib/billing.ts";
+import { businessOpen } from "../lib/business.ts";
 import { signedIn } from "../lib/caller.ts";
 import { json, jsonBody, route } from "../lib/http.ts";
-import { isPlan, PLANS, RUN_PLAN } from "../lib/plans.ts";
+import { BUSINESS_PLAN, isPlan, PLANS, RUN_PLAN } from "../lib/plans.ts";
 
 /**
  * POST /billing/checkout {plan} (docs/api-contract.md): where the app's Subscribe and Switch
@@ -12,7 +13,13 @@ import { isPlan, PLANS, RUN_PLAN } from "../lib/plans.ts";
  * (made the first time, with its verified email for receipts, and linked to the account), the
  * account's user id as its client_reference_id, so the webhook knows whose it is: for Pro,
  * subscribing to its monthly price; for Run, saving the card each run is charged on as it starts
- * (setup mode: nothing charged now, nothing recurring).
+ * (setup mode: nothing charged now, nothing recurring); for Business, subscribing to the account's
+ * own monthly price, its invitation's.
+ *
+ * OneProfile Business is the owner's invitation's alone (business.ts): an account with none open
+ * (never invited, or its access ended by the owner) can't check it out (403 business_not_invited),
+ * whatever the app asks, and one invited is offered Business alone (409 business_invited for Pro or
+ * Run), its checkout at the price agreed for it.
  *
  * Never a second plan alongside one on: on `plan` already (Stripe's Pro subscription, or the
  * table's Run), moving to Run already, or with Pro's payment to fix first, the customer portal. A
@@ -35,6 +42,12 @@ export function checkoutHandler(accounts: () => Accounts, options: BillingOption
       if (refusal) return refusal;
       const plan = jsonBody(event)?.plan;
       if (!isPlan(plan)) return json(400, { error: "bad_request", message: `The body is {"plan": "${PLANS.join('" | "')}"}` });
+      const invite = businessOpen(record.business, now) ? record.business : null;
+      if (plan === BUSINESS_PLAN && !invite) {
+        deps.log.warn("business checkout refused", { reason: "business_not_invited" });
+        return json(403, { error: "business_not_invited", message: "OneProfile Business is by the owner's invitation alone" });
+      }
+      if (plan !== BUSINESS_PLAN && invite) return json(409, { error: "business_invited", message: "This account is invited to OneProfile Business: its checkout is Business's" });
 
       const provider = deps.provider();
       const pages = billingPages();
@@ -60,14 +73,15 @@ export function checkoutHandler(accounts: () => Accounts, options: BillingOption
       const movingToRun = status.subscription?.followedBy === RUN_PLAN;
       if (plan === RUN_PLAN ? onRun || movingToRun : !!live) return portal("subscription_exists");
       if (live && live.status !== "active" && live.status !== "trialing") return portal("subscription_exists");
-      if (live || onRun) {
+      // Business takes any number of computers and people: from Run, its checkout once paid takes Run's place, as Pro's does.
+      if ((live || onRun) && plan !== BUSINESS_PLAN) {
         const fit = await fitsPlan(table, record, plan);
         if (!fit.fits) {
           deps.log.info("plan switch refused", { reason: "plan_too_small", plan });
           return json(409, { error: "plan_too_small", plan, maxDevices: fit.maxDevices, maxProfiles: fit.maxProfiles, devices: fit.devices, profiles: fit.profiles });
         }
       }
-      const { url } = await provider.createCheckout({ userId: caller.userId, customerId, plan, successUrl: pages.success, cancelUrl: pages.cancel });
+      const { url } = await provider.createCheckout({ userId: caller.userId, customerId, plan, ...(invite ? { priceId: invite.priceId } : {}), successUrl: pages.success, cancelUrl: pages.cancel });
       deps.log.info("checkout opened", { plan, switching: !!live || onRun });
       return json(200, { url, opens: "checkout" });
     }),

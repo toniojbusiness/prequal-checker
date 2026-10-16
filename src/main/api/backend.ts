@@ -4,6 +4,7 @@ import type { Vault } from "../profiles";
 import { AccessGate } from "./accessGate";
 import { ApiClient } from "./apiClient";
 import { AuthService } from "./authService";
+import { BusinessService } from "./businessService";
 import { type BackendConfig, builtBackend } from "./config";
 import type { Me } from "./contract";
 import { DeviceService } from "./deviceService";
@@ -43,7 +44,7 @@ export interface BackendOptions {
 /**
  * The app's backend (docs/aws-architecture.md) and every part of the app that talks to it, a
  * service a file: signing in, the subscription, this installation and the account's devices, the
- * session, the site catalog, profiles, OneProfile Run's runs, the owner's testers, the status line,
+ * session, the site catalog, profiles, OneProfile Run's runs, the owner's testers and Business accounts, the status line,
  * and the gate the app opens through (accessGate.ts): an account signed in, that the backend let in
  * within the last day. Nothing here runs until asked.
  *
@@ -71,6 +72,7 @@ export class Backend {
   readonly profiles: ProfileService;
   readonly runs: RunService;
   readonly testers: TesterService;
+  readonly business: BusinessService;
   readonly status: StatusService;
   readonly upgrade: UpgradeService;
   /** Whether the backend still serves this version of the app. */
@@ -106,12 +108,14 @@ export class Backend {
     this.gate = new AccessGate({ auth: this.auth, subscription: this.subscription, config: this.config, file: path.join(options.userData, "access-check.bin"), vault: options.vault, ...(options.busy ? { busy: options.busy } : {}) });
     this.device = new DeviceService(options.userData, this.api, { signedIn: () => this.auth.signedIn(), appVersion: options.appVersion, ...(options.computerName ? { label: options.computerName } : {}) });
     this.testers = new TesterService(this.api, () => this.auth.signedIn());
+    this.business = new BusinessService(this.api, () => this.auth.signedIn());
     this.session = new SessionService(this.api, { signedIn: () => this.auth.signedIn() });
-    // Signed out, however (here, elsewhere, or removed), the devices, testers and session known are another account's.
+    // Signed out, however (here, elsewhere, or removed), the devices, testers, Business accounts and session known are another account's.
     this.auth.onChange((view) => {
       if (view.email) return;
       this.device.reset();
       this.testers.reset();
+      this.business.reset();
       this.session.reset();
       this.runs.reset();
     });

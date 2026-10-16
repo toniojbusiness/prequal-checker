@@ -31,9 +31,9 @@ export const USAGE = `Usage: npm run admin -- --env <dev|staging|prod> <command>
   grant <user> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N] --reason "<why>"
                                        Overrides the plan's limits for this account
   grant <user> --clear                 Removes the account's overrides
-  plan <pro|run> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N]
+  plan <pro|run|business> [--max-devices N] [--max-profiles N] [--swaps-per-30-days N]
                                        Shows, or changes, what a plan allows every account on it
-  subscription <user> --status <ACTIVE|PAST_DUE|CANCELLED|EXPIRED> --plan <pro|run>
+  subscription <user> --status <ACTIVE|PAST_DUE|CANCELLED|EXPIRED> --plan <pro|run|business>
       [--period-end <time>] [--past-due-since <time>] [--cancel-at-period-end]
                                        For tests (dev and staging only): sets the account's subscription
   subscription <user> --delete         For tests: removes it
@@ -362,6 +362,7 @@ async function show(deps: AdminDeps, user: { userId: string; email: string | nul
         trial: strip(record.trial),
         subscription: strip(record.subscription),
         tester: strip(record.tester),
+        business: strip(record.business),
         entitlements: strip(record.entitlements),
         devices: record.devices.map((device) => strip(device)),
         profiles: record.profiles.map((profile) => strip(profile)),

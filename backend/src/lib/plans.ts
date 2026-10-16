@@ -5,17 +5,17 @@
  * item falls back to. An account's own ENTITLEMENTS item overrides any of them.
  */
 
-export const PLANS = ["pro", "run"] as const;
+export const PLANS = ["pro", "run", "business"] as const;
 export type PlanId = (typeof PLANS)[number];
 
-/** What a plan allows. */
+/** What a plan allows: each null for no limit at all (OneProfile Business's, and Run's people). */
 export interface Entitlements {
   /** Computers (installations) signed in to the account at once. */
-  maxDevices: number;
+  maxDevices: number | null;
   /** People's profiles the account may use; null for any number (OneProfile Run's: each profile's runs are charged). */
   maxProfiles: number | null;
   /** Device removals in any 30 days. */
-  swapsPer30Days: number;
+  swapsPer30Days: number | null;
 }
 
 export const ENTITLEMENT_NAMES = ["maxDevices", "maxProfiles", "swapsPer30Days"] as const satisfies readonly (keyof Entitlements)[];
@@ -23,16 +23,26 @@ export const ENTITLEMENT_NAMES = ["maxDevices", "maxProfiles", "swapsPer30Days"]
 /**
  * The captain's plans: OneProfile Pro, monthly, 2 computers and 2 people; OneProfile Run, charged
  * by the run as each starts (runs.ts), 1 computer and any number of people, as each profile's runs
- * are its own; 2 swaps a month each. A `trialHours` left on a PLAN# or ENTITLEMENTS item from the
- * 24-hour trial is never read: the trial is TRIAL_SIGNUPS sign-ups now.
+ * are its own; 2 swaps a month each. OneProfile Business, by the owner's invitation alone at a price
+ * agreed per account (business.ts): no limit on computers, people or swaps, and its computers may
+ * each hold a session at once (BUSINESS_PLAN). A `trialHours` left on a PLAN# or ENTITLEMENTS item
+ * from the 24-hour trial is never read: the trial is TRIAL_SIGNUPS sign-ups now.
  */
 export const PLAN_DEFAULTS: Readonly<Record<PlanId, Readonly<Entitlements>>> = {
   pro: { maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2 },
   run: { maxDevices: 1, maxProfiles: null, swapsPer30Days: 2 },
+  business: { maxDevices: null, maxProfiles: null, swapsPer30Days: null },
 };
 
 /** The plan charged by the run: each run it starts is charged on the account's saved card before it starts (runs.ts). */
 export const RUN_PLAN = "run" satisfies PlanId;
+
+/**
+ * OneProfile Business: only an account the owner invited may have it (business.ts), and the one
+ * plan whose computers each hold a session of their own, all at once: the one-session lease
+ * (session.ts) doesn't apply to it.
+ */
+export const BUSINESS_PLAN = "business" satisfies PlanId;
 
 /**
  * The free trial (docs/aws-architecture.md, "The free trial"): once an account and once a computer,
@@ -61,7 +71,7 @@ export const TESTER_PLAN: PlanId = "pro";
  * What an account may use: its plan's entitlements, each a whole number, or null for no limit at
  * all, as the owner's account has (roles.ts). Every check skips a limit that is null.
  */
-export type Limits = { [Name in keyof Entitlements]: number | null };
+export type Limits = Entitlements;
 
 /** The owner's: nothing limited. */
 export const NO_LIMITS: Readonly<Limits> = { maxDevices: null, maxProfiles: null, swapsPer30Days: null };

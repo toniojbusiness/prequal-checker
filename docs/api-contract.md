@@ -9,7 +9,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | Route | Auth | Phase | Construct | App service |
 | --- | --- | --- | --- | --- |
 | `GET /health` | open | 1, built | `api.ts` | `statusService.ts` |
-| `GET /me` | token | 1, built (`userId`; `terms` in 3; `account` and `entitlements` in 4; `device` and `profiles` in 5; `account.role` and `account.tester` with the owner and testers; `session` in 9; `account.usage` with OneProfile Run) | `account.ts` | `subscriptionService.ts`, `authService.ts`, `profileService.ts` |
+| `GET /me` | token | 1, built (`userId`; `terms` in 3; `account` and `entitlements` in 4; `device` and `profiles` in 5; `account.role` and `account.tester` with the owner and testers; `session` in 9; `account.usage` with OneProfile Run; `account.business` with OneProfile Business) | `account.ts` | `subscriptionService.ts`, `authService.ts`, `profileService.ts` |
 | `POST /terms` | token | 3, built | `account.ts` | `authService.ts` |
 | `POST /devices/register` | token, installation | 5, built | `devices.ts` | `deviceService.ts` |
 | `GET /devices` | token | 5, built | `devices.ts` | `deviceService.ts` |
@@ -21,6 +21,10 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `POST /admin/testers` | token, active device, session, owner | built | `admin.ts` | `testerService.ts` |
 | `GET /admin/testers` | token, active device, session, owner | built | `admin.ts` | `testerService.ts` |
 | `DELETE /admin/testers/{userId}` | token, active device, session, owner | built | `admin.ts` | `testerService.ts` |
+| `POST /admin/business` | token, active device, session, owner | built with OneProfile Business | `business.ts` | `businessService.ts` |
+| `GET /admin/business` | token, active device, session, owner | built with OneProfile Business | `business.ts` | `businessService.ts` |
+| `POST /admin/business/{userId}/price` | token, active device, session, owner | built with OneProfile Business | `business.ts` | `businessService.ts` |
+| `POST /admin/business/{userId}/end` | token, active device, session, owner | built with OneProfile Business | `business.ts` | `businessService.ts` |
 | `POST /billing/checkout` | token, the terms, not disabled, not never billed | 8, built | `payments.ts` | `upgradeService.ts` |
 | `POST /billing/portal` | token | 8, built | `payments.ts` | `upgradeService.ts` |
 | `POST /runs` | token, active device, session | built with OneProfile Run; charged as each run starts | `payments.ts` | `runService.ts` |
@@ -57,7 +61,9 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
     route that needs an active device needs it too, but the lease's own: refused `403
     session_required` (the app takes the session and asks again) or, where another computer took
     it over from this one, `409 session_taken_over`. The lease is the installation's, so the app, a
-    spool runner and command-line runs on the computer share it.
+    spool runner and command-line runs on the computer share it. On OneProfile Business, while it
+    has access, each active device holds a session of its own, all at once: none is ever refused
+    for the session (`severalSessions`, `backend/src/lib/session.ts`).
   - *owner*: the access token's `cognito:groups` claim names `owners`, the user pool's group of the
     owner's account (aws-architecture.md, "The owner and testers"). Cognito signs it into the token
     and the authorizer checks the token, so the app can't claim it; only the administrator's script,
@@ -114,6 +120,8 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 400 | `tester_end_past` | `POST /admin/testers` with an `endsAt` that isn't ahead |
 | 400 | `tester_email_invalid` | `POST /admin/testers` with an email the user pool won't take |
 | 400 | `tester_is_owner` | `POST /admin/testers` with the owner's own email |
+| 400 | `business_email_invalid` | `POST /admin/business` with an email the user pool won't take |
+| 400 | `business_is_owner` | `POST /admin/business` with the owner's own email |
 | 401 | `access_token_required` | An ID token, or a token without a subject, in place of an access token |
 | 401 | `signed_out` | The token is from a sign-in the account's password reset ended (issued before its `signedOutAt`): the app signs out, saying the password was reset |
 | 403 | `terms_required` | The current terms aren't accepted; `current` |
@@ -123,8 +131,10 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 403 | `session_required` | The route needs the session, and this installation doesn't hold it: take it (`POST /sessions/lease`) and ask again |
 | 403 | `owner_required` | An owner route (`/admin/…`), from any account but the owner's |
 | 403 | `billing_exempt` | `POST /billing/checkout` for an account that is never billed: the owner's, or a tester's while its grant runs (`neverBilled`, `backend/src/lib/accountState.ts`) |
+| 403 | `business_not_invited` | `POST /billing/checkout` of `business` for an account with no open invitation to it: never invited, or its access ended by the owner |
 | 404 | `device_not_found` | No such device on the account |
 | 404 | `tester_not_found` | No tester of that user id |
+| 404 | `business_not_found` | No Business invitation of that user id |
 | 409 | `device_limit_reached` | The plan's devices are all in use; `maxDevices` |
 | 409 | `swap_limit_reached` | No device removals left this month; `nextSwapAt` |
 | 409 | `session_in_use` | Another installation holds the session; `heldBy` (its `label`, `platform`, `since`, `lastSeenAt`) |
@@ -133,6 +143,12 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 403 | `trial_signups_used` | `POST /trial/signups` for a new site once the trial's sign-ups are all taken; `trial` (its counts) |
 | 403 | `trial_one_profile` | `POST /trial/signups` for another profile than the one the trial is for; `trial` |
 | 409 | `no_billing_account` | `POST /billing/portal` for an account that never subscribed: it has no Stripe customer |
+| 409 | `business_invited` | `POST /billing/checkout` of `pro` or `run` for an account invited to OneProfile Business: its checkout is Business's |
+| 409 | `business_is_tester` | `POST /admin/business` for a tester's account while its grant runs: end that first |
+| 409 | `business_exists` | `POST /admin/business` for an account invited already, its access still running: change its price instead |
+| 409 | `business_has_subscription` | `POST /admin/business` for an account with a subscription on (Pro's, paid ahead): invite it once it ends. Run can be invited |
+| 409 | `business_ended` | `POST /admin/business/{userId}/price` for an invitation the owner ended |
+| 409 | `business_changed` | `POST /admin/business/{userId}/price` when the invitation changed meanwhile (another change at once): look again |
 | 409 | `plan_too_small` | `POST /billing/checkout` moving to a plan that allows fewer computers or people than the account has (Pro to Run with 2 computers, Run to Pro with 3 or more people); `plan`, `maxDevices`, `maxProfiles` (null: any number), and the account's `devices` and `profiles` |
 | 402 | `payment_declined` | `POST /runs`: the run's charge was refused by the card's bank, so it doesn't start; `code` (Stripe's decline code) and `declineMessage`, the reason a customer may be told |
 | 402 | `payment_method_missing` | `POST /runs`: the account has no card saved for OneProfile Run |
@@ -194,10 +210,11 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
 - `account.state`: one of `TRIAL`, `ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`, `DISABLED`, `OWNER`
   (the owner's account), `TESTER` (a tester's, while its grant runs). A new account with neither a
   trial nor a subscription is `EXPIRED`.
-- `account.plan`: `pro` (OneProfile Pro) or `run` (OneProfile Run): Pro for a tester, else the
-  subscription's, or else the trial's (always Pro); null with neither, and for the owner's, which
-  has no plan. A subscription of a plan there is no more (Starter's) answers null, and its
-  entitlements nothing.
+- `account.plan`: `pro` (OneProfile Pro), `run` (OneProfile Run) or `business` (OneProfile
+  Business): Pro for a tester; Business for an account the owner invited to it, while the
+  invitation runs, or whose subscription is Business's; else the subscription's, or else the
+  trial's (always Pro); null with neither, and for the owner's, which has no plan. A subscription of
+  a plan there is no more (Starter's) answers null, and its entitlements nothing.
 - `account.access`: whether the account may use the app, and why; the same decision every later
   route makes (the account checks, above). `reason` is one of:
 
@@ -218,6 +235,8 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
   | false | `no_trial_or_subscription` | Neither (a later route, which starts no trial) |
   | false | `payment_past_due` | Unpaid for 3 days or more |
   | false | `subscription_ended` | Cancelled and its period over, or ended |
+  | false | `business_invited` | Invited to OneProfile Business, and no Business subscription on (none yet, or one ended): its checkout, at the price agreed for it, is all it is offered. Over any trial or other plan it had |
+  | false | `business_ended` | A Business subscription whose invitation no longer runs: the owner ended its access (at once, or at its period's end, now past) |
 
 - `account.trial`, when there is one: its plan (`pro`), its start (the server's time), and its
   sign-ups (`POST /trial/signups`): how many it has (`signups`, 30), has taken (`signupsUsed`) and
@@ -243,22 +262,29 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
 - `account.tester`, for an account the owner made a tester: `state` (`ACTIVE`, `ENDED` past its
   `endsAt`, `CANCELLED`), `grantedAt`, `endsAt` (null: until cancelled), `cancelledAt`. Null
   otherwise.
+- `account.business`, for an account the owner invited to OneProfile Business: `state` (as the
+  owner's list has it, `GET /admin/business`), `priceCents` (its monthly price, from the next
+  billing period where the owner just changed it), `invitedAt`, and `endsAt`, where the owner ended
+  its access (at once, or at its paid period's end; null while they haven't). The owner's note is
+  never answered here. Null otherwise.
 - `device`, with `X-Installation-Id`: how the installation stands for this sign-in ("active device"
   above), one of `UNREGISTERED` (not registered by this sign-in: not a device of the account, one
   removed and signed in anew, or one another sign-in holds; each may register), `ACTIVE`, `REMOVED`
   (this sign-in's device was removed: the app signs out); and `swapsLeft`, the plan's removals left in 30 days
   (null for the owner's: no limit).
-- `profiles`, once the current terms are accepted: the people claimed (`used`), the plan's (`max`, 1 on the trial, null for the owner's and on Run),
+- `profiles`, once the current terms are accepted: the people claimed (`used`), the plan's (`max`, 1 on the trial, null for the owner's and on Run and Business),
   and the account's random `salt` for profile fingerprints (`POST /profiles/claim`), made the first
   time it is asked for and the same from then on.
 - `session`, with `X-Installation-Id`: the account's session as this installation stands with it.
   `state` is one of `HELD` (by this installation, until `leaseUntil`), `HELD_ELSEWHERE` (by
   another, `heldBy` as `session_in_use` has it, and `takenOver: true` where it took it over from
-  this one), `NONE` (no lease running).
+  this one), `NONE` (no lease running). On OneProfile Business, `HELD` (with no `leaseUntil`) on
+  every active device: each holds its own.
 
 **The trial starts here.** The account's first `GET /me` with the current terms accepted, no trial
 or subscription yet, not disabled, and neither the owner's nor ever a tester's (whose grant is its
-access, and once ended, over), starts a trial of Pro's computers for 30 sign-ups (sign-up and
+access, and once ended, over) nor ever invited to OneProfile Business (whose checkout is all it is
+offered), starts a trial of Pro's computers for 30 sign-ups (sign-up and
 simple sign-up sites, for one profile; prequalifications and quotes need a plan), each taken as it
 starts (`POST /trial/signups`): once an account, and once a computer, whichever account it is
 signed in to.
@@ -283,6 +309,16 @@ and a tester's, until the end of Nov 30 in the owner's time zone:
 ```json
 "account": { "state": "TESTER", "plan": "pro", "access": { "allowed": true, "reason": "tester" }, "role": "tester", "tester": { "state": "ACTIVE", "grantedAt": "2026-10-14T17:00:00Z", "endsAt": "2026-12-01T05:00:00Z", "cancelledAt": null }, … }
 ```
+
+and an account the owner invited to OneProfile Business at $499 a month, before it subscribes:
+
+```json
+"account": { "state": "EXPIRED", "plan": "business", "access": { "allowed": false, "reason": "business_invited" }, "trial": null, "subscription": null, "role": null, "business": { "state": "INVITED", "priceCents": 49900, "invitedAt": "2026-10-15T18:00:00Z", "endsAt": null }, … },
+"entitlements": { "maxDevices": null, "maxProfiles": null, "swapsPer30Days": null }
+```
+
+and once it has: `"state": "ACTIVE"`, `"access": { "allowed": true, "reason": "subscription_active" }`,
+its `subscription` `plan` `business`, and `session` `{ "state": "HELD" }` on each of its computers.
 
 Errors: `401`.
 
@@ -416,6 +452,12 @@ when. The app there ends its runs after the step they are on, and shows why:
 409 { "error": "session_taken_over", "takenBy": { "label": "SAMS-WORK-PC", "platform": "win32", "at": "2026-10-14T12:01:00Z" } }
 ```
 
+**OneProfile Business** (the captain's decision: several computers at once): while the account has
+access, each of its active devices holds a session of its own. Every ask, with or without
+`sessionId` or `takeOver`, answers `200` with this installation's own (`sessionId` the one sent,
+or a new one), renewed as any lease is, and nothing is written: no other computer's can be in its
+way, so `session_in_use`, `session_lost` and `session_taken_over` never come.
+
 Errors: `409 session_in_use` (`heldBy`), `410 session_lost` (`heldBy`), `409 session_taken_over`
 (`takenBy`), `400 bad_request`, `403 device_removed`, `403 device_unregistered`, the account
 checks.
@@ -482,7 +524,7 @@ whatever its copy.
 ### `POST /profiles/claim`
 
 Token, active device, session, the account checks. Claims a person against the plan's limit (Pro 2;
-none on Run, whose each profile's runs are charged, nor for the owner's account: both answer `max: null`). `fingerprint` is derived on the computer (`src/main/api/profileService.ts`): scrypt (N
+none on Run, whose each profile's runs are charged, on Business, nor for the owner's account: each answers `max: null`). `fingerprint` is derived on the computer (`src/main/api/profileService.ts`): scrypt (N
 2^15, r 8, p 1, 32 bytes) of the profile's normalized identity (first and last name, letters only
 in lower case without accents; date of birth; SSN's digits) with `GET /me`'s `profiles.salt`,
 base64url (43 characters). The backend keys it again with the fingerprint secret (HMAC-SHA256)
@@ -560,13 +602,113 @@ nothing.
 
 Errors: `404 tester_not_found`, `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
 
+### `POST /admin/business`
+
+Token, active device, the account checks, session, owner. Invites the account of `email` to
+OneProfile Business (aws-architecture.md, "OneProfile Business, as built"): any number of
+computers, people and swaps, several computers in use at once, at `priceCents` US cents a month
+(a whole number, 100 or more: $1, up to Stripe's $999,999.99), with the owner's own `note` (up
+to 200 characters; never shown to the account). An email with no account gets one as a tester's
+invite does: Cognito's `AdminCreateUser`, its email verified, nothing emailed, and its temporary
+password answered once (`invited: true`, `temporaryPassword`) for the owner to hand on, kept
+nowhere else. An account already there is invited as it is (`invited: false`). Stripe is then
+given a monthly price of the account's own, on Business's product (`oneprofile-business`), its
+lookup key `oneprofile-business-<userId>`, its metadata naming the account; the invitation (a
+`BUSINESS` item with the price and its id) and its record (an `AUDIT` item: who, when, the price,
+never the password) are written together. The account starts no trial, and from its next request
+is offered Business alone (`GET /me`'s `business_invited`) until it subscribes. An ended
+invitation is replaced, its price archived.
+
+```json
+{ "email": "ops@acme-lending.example", "priceCents": 49900, "note": "Acme Lending, 12 seats" }
+200 { "business": { "userId": "b000…", "email": "ops@acme-lending.example", "signedIn": false, "state": "INVITED", "priceCents": 49900, "note": "Acme Lending, 12 seats", "invitedAt": "2026-10-15T18:00:00Z", "periodEnd": null, "endedAt": null, "endsAt": null }, "invited": true, "temporaryPassword": "R4v#tQ9m-Lp2Xw7=nKs" }
+```
+
+Errors: `400 bad_request`, `400 business_email_invalid`, `400 business_is_owner`, `409
+business_is_tester` (a running tester's: end that first), `409 business_exists` (invited already,
+its access still running), `409 business_has_subscription` (Pro's subscription on, paid ahead: invite
+it once it ends; an account on Run may be invited, as Business's checkout takes Run's place), `403
+owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
+
+### `GET /admin/business`
+
+Token, active device, the account checks, session, owner. Every account the owner invited to
+Business, newest invitation first, each with its email from the user pool and whether it has signed
+in, its price and note, and how it stands (`state`):
+
+| `state` | When |
+| --- | --- |
+| `INVITED` | The invitation runs, and no Business subscription is on: not paid yet, or cancelled and its period over |
+| `ACTIVE` | Its Business subscription is paid |
+| `PAST_DUE` | A renewal's payment failed: the 3 days' grace as Pro's, then no access until paid |
+| `CANCELLED` | The owner ended its access (`endedAt`, until `endsAt`), or the account cancelled its subscription in Stripe's portal, its paid period running on to `periodEnd` |
+
+`periodEnd` is the Business subscription's paid period's end while one is on (its renewal, or a
+cancelled one's end), as the table has it. Listed from an index, which can lag a write by a moment:
+the app keeps the row a change answered over the listed one.
+
+```json
+200 { "business": [{ "userId": "b000…", "email": "it@brightpath.example", "signedIn": true, "state": "ACTIVE", "priceCents": 125000, "note": "BrightPath Credit", "invitedAt": "…", "periodEnd": "2026-11-15T18:04:00Z", "endedAt": null, "endsAt": null }] }
+```
+
+Errors: `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
+
+### `POST /admin/business/{userId}/price`
+
+Token, active device, the account checks, session, owner. Changes a Business account's monthly price
+from its next billing period: Stripe is given a new price of the account's own (the lookup key
+moved to it), the invitation and its record are written together, and a Business subscription on is
+moved to the new price with nothing prorated (the period paid for stays as it was), the old price
+archived. Before the account subscribes, its checkout is of the new price. The same price again
+changes nothing, but puts a subscription on it, should moving it have failed the first time.
+
+```json
+{ "priceCents": 59900 }
+200 { "business": { "userId": "b000…", "state": "ACTIVE", "priceCents": 59900, "periodEnd": "2026-11-15T18:04:00Z", … } }
+```
+
+Errors: `404 business_not_found`, `409 business_ended` (the owner ended its access: invite it again
+for a new price), `409 business_changed` (another change at once), `400 bad_request`, `403
+owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
+
+### `POST /admin/business/{userId}/end`
+
+Token, active device, the account checks, session, owner. Ends a Business account's access, `when`
+`period_end` or `now`:
+
+- `period_end`: its Business subscription is set to end when its paid period does, nothing prorated,
+  and its access runs until then (`endsAt`); renewing it in Stripe's portal meanwhile is undone by
+  the webhook, which sets it to end then again.
+- `now`: its subscription is cancelled at once, nothing prorated or refunded (a refund the terms
+  owe, for an end that isn't for a breach, is the owner's to give in Stripe's Dashboard), and its
+  access ends at its next request (`403 account_expired`, `business_ended`).
+- An invitation with no Business subscription on ends now, whichever is asked.
+
+The end and its record are written together, and the account's price is archived, so no checkout
+of it can be made. Once its access is over the account may subscribe to Pro or Run like anyone,
+though it gets no trial. Ending one ended answers as it is, and so does ending at the period's end
+one ending then already; one ending at the period's end may still be ended now.
+
+```json
+{ "when": "period_end" }
+200 { "business": { "userId": "b000…", "state": "CANCELLED", "periodEnd": "2026-11-15T18:04:00Z", "endedAt": "2026-10-20T09:00:00Z", "endsAt": "2026-11-15T18:04:00Z", … } }
+```
+
+Errors: `404 business_not_found`, `400 bad_request`, `403 owner_required`, the device and account
+checks, `403 session_required`, `409 session_taken_over`.
+
 ### `POST /billing/checkout`
 
 Token; the current terms accepted (`403 terms_required`), not turned off (`403
 account_disabled`), and not an account that is never billed, the owner's or a running tester's
 (`403 billing_exempt`). Not the other account checks: an account whose trial or subscription is over
 may choose a plan, from any of its computers. Where the app's Subscribe and Switch buttons lead,
-opened in the browser. `plan` is `pro` or `run`.
+opened in the browser. `plan` is `pro`, `run` or `business`.
+
+OneProfile Business is by the owner's invitation alone: `business` for an account with no open
+invitation (never invited, or its access ended by the owner) is `403 business_not_invited`,
+whatever the app sends, and an account with one is offered Business alone (`pro` or `run`: `409
+business_invited`).
 
 ```json
 { "plan": "run" }
@@ -581,6 +723,8 @@ opened in the browser. `plan` is `pro` or `run`.
   `pro`: subscribing to Pro's price, found by its lookup key `oneprofile-pro-monthly` ($59.95 a
   month, paid ahead). For `run`: saving a card (setup mode, cards only, Link hidden), nothing
   charged and no subscription; the page says each run is charged $19.95 per profile as it starts.
+  For `business`: subscribing to the account's own monthly price, its invitation's (`priceId`),
+  paid ahead as Pro's; once paid, it takes the place of Run, should the account be on it.
 - On `plan` already (Stripe's word for Pro: a subscription of the customer's on; the table's for
   Run), moving to Run already (a Pro subscription `followedBy` Run), or with Pro not paid up (past
   due or unpaid: its payment to fix first): the customer portal's home page.
@@ -593,8 +737,9 @@ opened in the browser. `plan` is `pro` or `run`.
 - Checkout comes back to `<downloadsUrl>/billing/success.html` or `cancel.html`: pages saying to
   return to the app. Nothing here changes what the account may do: only the webhook does.
 
-Errors: `400 bad_request` (a plan that isn't `pro` or `run`), `409 plan_too_small`, `403
-terms_required`, `403 account_disabled`, `403 billing_exempt`, `403 device_removed`.
+Errors: `400 bad_request` (a plan that isn't `pro`, `run` or `business`), `409 plan_too_small`, `403
+terms_required`, `403 account_disabled`, `403 billing_exempt`, `403 business_not_invited`, `409
+business_invited`, `403 device_removed`.
 
 ### `POST /billing/portal`
 
@@ -766,7 +911,10 @@ marked to be followed by Run (`oneprofile_run_from`), and its own `customer.subs
 writes it so; should Stripe fail to set it, the answer is `500` and Stripe's retry sets it. A Pro
 renewed after such a move (in the portal) has the mark taken off, so a later cancelling ends it
 with no Run after. A run's own payment page (payment mode, `POST /runs`) is `POST /runs`'s to
-read: its events change nothing here. A tester's subscription (one it had as a customer) is written
+read: its events change nothing here. A Business subscription is written only for an account the
+owner invited to Business, on a price made for that account (its metadata's `userId`); any other is
+recorded, logged as an error, and written nowhere. One the owner ended at its period's end that the
+account renews in the portal is set to end then again. A tester's subscription (one it had as a customer) is written
 as Stripe says too: its `TESTER` state wins over it while the grant runs, so no payment counts
 against it, and after the grant the subscription stands as it truly is.
 

@@ -30,7 +30,7 @@ test("GET /me says who the caller of an access token is, and that a new account 
   assert.deepEqual(body(response), {
     userId: "user-123",
     terms: { current: CURRENT_TERMS, accepted: null },
-    account: { state: "EXPIRED", plan: null, access: { allowed: false, reason: "terms_required" }, trial: null, subscription: null, usage: null, role: null, tester: null },
+    account: { state: "EXPIRED", plan: null, access: { allowed: false, reason: "terms_required" }, trial: null, subscription: null, usage: null, role: null, tester: null, business: null },
     entitlements: null,
   });
   assert.deepEqual(keys(), [], "nothing is written before the terms are accepted");
@@ -58,6 +58,7 @@ test("the first GET /me after the terms are accepted starts a Pro trial of 30 si
     usage: null,
     role: null,
     tester: null,
+    business: null,
   });
   // Pro's computers, for one profile.
   assert.deepEqual(first.entitlements, { maxDevices: 2, maxProfiles: 1, swapsPer30Days: 2 });
@@ -82,7 +83,7 @@ test("a second account from the same computer gets no trial; from a computer tha
   await accept(accounts, "second");
   assert.equal(body(await ask(accounts, { sub: "first" })).account.state, "TRIAL");
   const second = body(await ask(accounts, { sub: "second" }));
-  assert.deepEqual(second.account, { state: "EXPIRED", plan: null, access: { allowed: false, reason: "trial_used_on_this_computer" }, trial: null, subscription: null, usage: null, role: null, tester: null });
+  assert.deepEqual(second.account, { state: "EXPIRED", plan: null, access: { allowed: false, reason: "trial_used_on_this_computer" }, trial: null, subscription: null, usage: null, role: null, tester: null, business: null });
   assert.equal(second.entitlements, null);
   assert.equal(item("USER#second", "TRIAL"), undefined);
   // The refusal isn't kept: signed in on a computer that never had a trial, the account gets its own.
@@ -177,6 +178,7 @@ test("no trial starts for an account that is disabled or already has a subscript
     usage: null,
     role: null,
     tester: null,
+    business: null,
   });
   assert.deepEqual(subscribed.entitlements, { maxDevices: 1, maxProfiles: null, swapsPer30Days: 2 });
   assert.equal(item("USER#subscribed", "TRIAL"), undefined);

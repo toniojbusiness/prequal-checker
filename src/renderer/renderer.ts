@@ -8,6 +8,7 @@ import { initGmail } from "./gmail";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
 import { initTesters } from "./testers";
+import { initBusiness } from "./business";
 import { initSession } from "./session";
 import { initUpdateRequired } from "./updateRequired";
 import { initUpdates } from "./updates";
@@ -2199,7 +2200,8 @@ async function openApp(): Promise<void> {
     if (panel.open) api.setPanelTop($("panel-head").offsetHeight);
   }).observe($("panel-head"));
   const testers = initTesters(api, h, $("testers-card"), cleanIpcError, () => adminView?.render());
-  adminView = initAdmin(h, $("admin"), $("admin-open") as HTMLButtonElement, [testers.panel], {
+  const business = initBusiness(api, h, $("business-card"), cleanIpcError, () => adminView?.render());
+  adminView = initAdmin(h, $("admin"), $("admin-open") as HTMLButtonElement, [testers.panel, business.panel], {
     // A run's page holds the panel until the run ends; any other the panel hides, as Close does.
     why: () => {
       const live = panel.siteId ? states.get(panel.siteId) : undefined;
@@ -2212,6 +2214,7 @@ async function openApp(): Promise<void> {
   });
   initAccount(api, h, $("account-card"), cleanIpcError, (plan) => {
     testers.show(plan);
+    business.show(plan);
     adminView?.show(plan);
   });
   initSession(api, h, $("session-screen"), cleanIpcError);

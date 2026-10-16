@@ -5,7 +5,7 @@ import { type Caller, signedIn, signedOutRefusal } from "./caller.ts";
 import { deviceRefusal, removed, standingOf } from "./devices.ts";
 import { json, type Response } from "./http.ts";
 import { entitlementsOf, type Limits, NO_LIMITS, type PlanId, TRIAL_PROFILES } from "./plans.ts";
-import { sessionRefusal } from "./session.ts";
+import { severalSessions, sessionRefusal } from "./session.ts";
 import { CURRENT_TERMS } from "./terms.ts";
 
 /** Whether the account may use the app, and why: GET /me's `account.access`, and what every route that does something checks. */
@@ -78,7 +78,8 @@ export interface CheckOptions {
  * the server's time, with the account's items read for it in one query: first that this sign-in's
  * device wasn't removed (403 device_removed), then the account's (accountRefusal), then that the
  * installation is an ACTIVE device of the account (deviceRefusal), unless the route takes any, and
- * then that it holds the account's session (sessionRefusal), unless the route doesn't need it.
+ * then that it holds the account's session (sessionRefusal), unless the route doesn't need it or
+ * the account's computers each hold their own (OneProfile Business, severalSessions).
  * Every route but /health, /me, /terms, the billing routes (billingRefusal), DELETE /sessions/lease
  * and the payment webhook is one, so none can be used before
  * the terms are accepted, by an account that is disabled or expired, from a computer that isn't
@@ -101,10 +102,10 @@ export function checkedAccount<E extends APIGatewayProxyEventV2WithJWTAuthorizer
     if (signedOut) return signedOut;
     if (standingOf(record, caller) === "REMOVED") return removed();
     const subject = { ...record, owner: caller.owner };
-    const needsSession = options.session ?? options.device !== "any";
+    const status = accountStatus(subject, at);
+    const needsSession = (options.session ?? options.device !== "any") && !severalSessions(status);
     const refusal = accountRefusal(subject, at) ?? (options.device === "any" ? null : deviceRefusal(record, caller)) ?? (needsSession ? sessionRefusal(record, caller, at) : null);
     if (refusal) return refusal;
-    const status = accountStatus(subject, at);
     let limits: Promise<Limits> | undefined;
     return work({ event, caller, account: record.account as AccountItem, record, status, limits: () => (limits ??= limitsOf(status, (plan) => table.plan(plan), record.entitlements)) });
   });

@@ -197,7 +197,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   const shortDate = (iso: string | null) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : null);
   /** When a computer was last signed in or started, by the day: "last used today", "last used Oct 12". */
   const lastUsed = (iso: string | null) => (!shortDate(iso) ? "in use" : new Date(iso!).toDateString() === new Date().toDateString() ? "last used today" : `last used ${shortDate(iso)}`);
-  const planName = () => (plan?.role === "owner" ? "account" : plan?.plan === "pro" ? "Pro plan" : plan?.plan === "run" ? "Run plan" : "plan");
+  const planName = () => (plan?.role === "owner" ? "account" : plan?.plan === "pro" ? "Pro plan" : plan?.plan === "run" ? "Run plan" : plan?.plan === "business" ? "Business plan" : "plan");
   const computers = (n: number) => `${n} computer${n === 1 ? "" : "s"}`;
 
   /** The line under the plan's: this computer among the account's, and Manage, which opens them. */

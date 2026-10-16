@@ -8,7 +8,7 @@
 export const ACCOUNT_STATES = ["TRIAL", "ACTIVE", "PAST_DUE", "CANCELLED", "EXPIRED", "DISABLED", "OWNER", "TESTER"] as const;
 export type AccountState = (typeof ACCOUNT_STATES)[number];
 
-export const PLANS = ["pro", "run"] as const;
+export const PLANS = ["pro", "run", "business"] as const;
 export type Plan = (typeof PLANS)[number];
 
 /**
@@ -31,7 +31,9 @@ export type AccessReason =
   | "computer_unidentified"
   | "no_trial_or_subscription"
   | "payment_past_due"
-  | "subscription_ended";
+  | "subscription_ended"
+  | "business_invited"
+  | "business_ended";
 
 /** What a plan allows; null for no limit at all, as the owner's account has. */
 export interface Entitlements {
@@ -72,6 +74,16 @@ export type ErrorCode =
   | "tester_end_past"
   | "tester_email_invalid"
   | "tester_is_owner"
+  | "business_not_found"
+  | "business_email_invalid"
+  | "business_is_owner"
+  | "business_is_tester"
+  | "business_exists"
+  | "business_has_subscription"
+  | "business_ended"
+  | "business_changed"
+  | "business_not_invited"
+  | "business_invited"
   | "signature_invalid"
   | "catalog_unavailable"
   | "billing_exempt"
@@ -118,7 +130,10 @@ export interface Device {
 /** How the owner's grant of tester access stands: running, past its end, or cancelled. */
 export type TesterState = "ACTIVE" | "ENDED" | "CANCELLED";
 
-/** GET /me: `userId` (Phase 1), `terms` (3), `account` and `entitlements` (4), `device` and `profiles` (5), `account.role` and `account.tester` (7b), `session` (step 9), `account.usage` (OneProfile Run). */
+/** How a OneProfile Business account stands: invited (no Business subscription on), active, past due, or cancelled (its access ended by the owner, or its subscription cancelled). */
+export type BusinessState = "INVITED" | "ACTIVE" | "PAST_DUE" | "CANCELLED";
+
+/** GET /me: `userId` (Phase 1), `terms` (3), `account` and `entitlements` (4), `device` and `profiles` (5), `account.role` and `account.tester` (7b), `session` (step 9), `account.usage` (OneProfile Run), `account.business` (OneProfile Business). */
 export interface Me {
   userId: string;
   account?: {
@@ -135,6 +150,8 @@ export interface Me {
     role?: "owner" | "tester" | null;
     /** The owner's grant of tester access, running or over; null for an account never made one. */
     tester?: { state: TesterState; grantedAt: string; endsAt: string | null; cancelledAt: string | null } | null;
+    /** The owner's invitation to OneProfile Business, running or over: its monthly price, in US cents; null for an account never invited. */
+    business?: { state: BusinessState; priceCents: number; invitedAt: string; endsAt: string | null } | null;
   };
   terms?: { current: string; accepted: string | null };
   /** What the account's plan allows it; null with no plan. */
@@ -363,4 +380,49 @@ export interface TesterList {
 /** DELETE /admin/testers/{userId}. */
 export interface TesterCancelled {
   tester: Tester;
+}
+
+/** A OneProfile Business account, as the owner's routes answer it (GET, POST /admin/business, and its price and end). */
+export interface BusinessAccount {
+  userId: string;
+  /** From the user pool; null for an account no longer in it. */
+  email: string | null;
+  /** Whether it has signed in (chosen its own password), or its temporary password is still unused. */
+  signedIn: boolean;
+  state: BusinessState;
+  /** Its monthly price, in US cents: from the next billing period, where it was just changed. */
+  priceCents: number;
+  /** The owner's own note on who it is. */
+  note: string | null;
+  invitedAt: string;
+  /** Its subscription's paid period's end, while one is on: when it renews, or (cancelled) ends. */
+  periodEnd: string | null;
+  /** When the owner ended its access, and when that access ends (then, or at the period's end); null while they haven't. */
+  endedAt: string | null;
+  endsAt: string | null;
+}
+
+/** POST /admin/business: the owner's alone. */
+export interface InviteBusiness {
+  email: string;
+  /** The monthly price, in US cents: 100 or more. */
+  priceCents: number;
+  note?: string;
+}
+
+/** POST /admin/business's answer: `invited` when the account was made now, with `temporaryPassword`, answered this once. */
+export interface BusinessInvited {
+  business: BusinessAccount;
+  invited: boolean;
+  temporaryPassword?: string;
+}
+
+/** GET /admin/business. */
+export interface BusinessList {
+  business: BusinessAccount[];
+}
+
+/** POST /admin/business/{userId}/price, and POST /admin/business/{userId}/end's answer. */
+export interface BusinessChanged {
+  business: BusinessAccount;
 }

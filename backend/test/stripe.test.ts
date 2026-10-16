@@ -45,6 +45,7 @@ test("a subscription is read with its period from its item, its plan from its pr
     userId: "user-123",
     itemId: "si_1",
     runFrom: null,
+    priceAccount: null,
   });
   assert.equal(providerSubscriptionOf(stripeSubscription({ metadata: { userId: "user-123", plan: "pro", oneprofile_run_from: "2026-11-14T12:00:00Z" } })).runFrom, "2026-11-14T12:00:00Z", "where a move to Run was asked for");
   assert.equal(providerSubscriptionOf(stripeSubscription({ cancel_at_period_end: true })).cancelsAt, "2026-11-14T12:00:00Z");

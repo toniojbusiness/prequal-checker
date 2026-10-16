@@ -1,7 +1,8 @@
 import type { AccountRecord, SubscriptionItem, TrialItem } from "./accounts.ts";
+import { businessRuns, businessState, type BusinessState, businessSubscription } from "./business.ts";
 import { timestamp } from "./http.ts";
-import { runItem } from "./payments.ts";
-import { isPlan, type PlanId, RUN_PLAN, TESTER_PLAN, TRIAL_FINISH_MINUTES, TRIAL_SIGNUPS } from "./plans.ts";
+import { runItem, stillOn } from "./payments.ts";
+import { BUSINESS_PLAN, isPlan, type PlanId, RUN_PLAN, TESTER_PLAN, TRIAL_FINISH_MINUTES, TRIAL_SIGNUPS } from "./plans.ts";
 import { grantState, type GrantState } from "./roles.ts";
 
 /**
@@ -26,8 +27,24 @@ export const PAST_DUE_GRACE_HOURS = 72;
 
 /** Why an account may use the app: the owner's (roles.ts); a tester's; a trial with sign-ups left (or its last one's TRIAL_FINISH_MINUTES); paid; within a failed payment's grace; cancelled, its period running. */
 export const ALLOWED = ["owner", "tester", "trial", "subscription_active", "past_due_grace", "cancelled_until_period_end"] as const;
-/** Why it may not: turned off; its trial's sign-ups used, or none to be had on this computer, or the app didn't say which computer it is; its tester grant over; neither a trial nor a subscription; unpaid past the grace; its subscription over. */
-export const REFUSED = ["account_disabled", "trial_ended", "trial_used_on_this_computer", "computer_unidentified", "tester_ended", "no_trial_or_subscription", "payment_past_due", "subscription_ended"] as const;
+/**
+ * Why it may not: turned off; its trial's sign-ups used, or none to be had on this computer, or the
+ * app didn't say which computer it is; its tester grant over; neither a trial nor a subscription;
+ * unpaid past the grace; its subscription over; invited to OneProfile Business, which it hasn't
+ * subscribed to (or whose subscription ended); its Business access ended by the owner.
+ */
+export const REFUSED = [
+  "account_disabled",
+  "trial_ended",
+  "trial_used_on_this_computer",
+  "computer_unidentified",
+  "tester_ended",
+  "no_trial_or_subscription",
+  "payment_past_due",
+  "subscription_ended",
+  "business_invited",
+  "business_ended",
+] as const;
 export type AccessReason = (typeof ALLOWED)[number] | (typeof REFUSED)[number];
 
 /** Why GET /me could start no trial for an account that has none: this computer had one, or the app didn't send which computer it is. */
@@ -48,15 +65,20 @@ export interface AccountStatus {
   subscription: { status: string; plan: PlanId | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null; followedBy: PlanId | null } | null;
   /** The owner's grant of tester access, running or not, and how it stands; null for an account never made a tester. */
   tester: { state: GrantState; grantedAt: string; endsAt: string | null; cancelledAt: string | null } | null;
+  /** The owner's invitation to OneProfile Business, running or not, and how it stands (business.ts); null for an account never invited. Its note is the owner's alone. */
+  business: { state: BusinessState; priceCents: number; invitedAt: string; endsAt: string | null } | null;
 }
 
 /** What the state is worked out from: the account's items, and whether it is the owner's (its token's group, never the app's word). */
-export type StatusInput = Pick<AccountRecord, "account" | "trial" | "subscription"> & Partial<Pick<AccountRecord, "tester">> & { owner?: boolean; trialRefused?: TrialRefused };
+export type StatusInput = Pick<AccountRecord, "account" | "trial" | "subscription"> & Partial<Pick<AccountRecord, "tester" | "business">> & { owner?: boolean; trialRefused?: TrialRefused };
 
 /**
  * The state of the account whose items are `record`, at `now`. DISABLED wins over everything; then
  * the owner's account is OWNER, whatever else it has; then a running tester grant is TESTER (Pro);
- * then a subscription decides (ACTIVE; PAST_DUE, with access for PAST_DUE_GRACE_HOURS from its
+ * then OneProfile Business (business.ts): a Business subscription gives nothing once its invitation
+ * no longer runs (EXPIRED, `business_ended`), and a running invitation without one on is EXPIRED,
+ * `business_invited`, whatever trial or other plan the account had, as it is Business's to check
+ * out; then a subscription decides (ACTIVE; PAST_DUE, with access for PAST_DUE_GRACE_HOURS from its
  * `pastDueSince`, then without; CANCELLED, with access until `currentPeriodEnd`, then EXPIRED, or
  * where the account moved to Run (`followedBy`), Run's ACTIVE from then on, though the webhook may
  * not have written it yet); then the trial (TRIAL while it has sign-ups left, and for
@@ -72,6 +94,9 @@ export function accountStatus(record: StatusInput, now: Date): AccountStatus {
   const subscription = followed(record.subscription, now);
   const tester = record.tester ?? null;
   const grant = tester ? grantState(tester, now) : null;
+  const invite = record.business ?? null;
+  const invited = businessRuns(invite, now);
+  const business = businessSubscription(subscription);
   const graceEnds = subscription?.status === "PAST_DUE" ? Date.parse(subscription.pastDueSince ?? "") + PAST_DUE_GRACE_HOURS * 3_600_000 : Number.NaN;
 
   let state: AccountState;
@@ -79,6 +104,8 @@ export function accountStatus(record: StatusInput, now: Date): AccountStatus {
   if (account?.disabledAt) [state, reason] = ["DISABLED", "account_disabled"];
   else if (record.owner === true) [state, reason] = ["OWNER", "owner"];
   else if (grant === "ACTIVE") [state, reason] = ["TESTER", "tester"];
+  else if (business && !invited) [state, reason] = ["EXPIRED", "business_ended"];
+  else if (invited && !(business && stillOn(business, now))) [state, reason] = ["EXPIRED", "business_invited"];
   else if (subscription) {
     if (subscription.status === "ACTIVE") [state, reason] = ["ACTIVE", "subscription_active"];
     else if (subscription.status === "PAST_DUE") [state, reason] = ["PAST_DUE", ahead(graceEnds) ? "past_due_grace" : "payment_past_due"];
@@ -93,7 +120,7 @@ export function accountStatus(record: StatusInput, now: Date): AccountStatus {
   const role: Role = record.owner === true ? "owner" : grant === "ACTIVE" ? "tester" : null;
   return {
     state,
-    plan: role === "owner" ? null : role === "tester" ? TESTER_PLAN : subscription ? planOf(subscription.plan) : trial ? planOf(trial.plan) : null,
+    plan: role === "owner" ? null : role === "tester" ? TESTER_PLAN : business || invited ? BUSINESS_PLAN : subscription ? planOf(subscription.plan) : trial ? planOf(trial.plan) : null,
     role,
     access: { allowed: (ALLOWED as readonly string[]).includes(reason), reason },
     trial: trial ? { plan: planOf(trial.plan), startedAt: trial.startedAt, ...trialSignups(trial) } : null,
@@ -108,6 +135,7 @@ export function accountStatus(record: StatusInput, now: Date): AccountStatus {
         }
       : null,
     tester: tester && grant ? { state: grant, grantedAt: tester.grantedAt, endsAt: tester.endsAt ?? null, cancelledAt: tester.cancelledAt ?? null } : null,
+    business: invite ? { state: businessState(invite, subscription, now), priceCents: invite.priceCents, invitedAt: invite.invitedAt, endsAt: invite.endsAt ?? null } : null,
   };
 }
 
