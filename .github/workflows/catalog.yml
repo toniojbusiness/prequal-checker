@@ -1,0 +1,29 @@
+# Publishes the site catalog (docs/deployment.md, section 16) to dev, then staging, then prod, on
+# each push to master that changes src/main/sites/: a merged site reaches every environment's apps
+# without a deploy. Each environment's job takes its catalog publisher role alone, which may upload
+# a catalog and sign one and nothing else (infra/lib/github.ts), trusted as this repository's jobs
+# in that GitHub environment, run from master. Each starts only once the one before it published
+# and read its catalog back, and leaves a catalog whose script is the one published as it is.
+name: Publish the site catalog
+on:
+  push:
+    branches: [master]
+    paths: ["src/main/sites/**"]
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  dev:
+    uses: ./.github/workflows/publish-catalog.yml
+    with:
+      environment: dev
+  staging:
+    needs: dev
+    uses: ./.github/workflows/publish-catalog.yml
+    with:
+      environment: staging
+  prod:
+    needs: staging
+    uses: ./.github/workflows/publish-catalog.yml
+    with:
+      environment: prod
