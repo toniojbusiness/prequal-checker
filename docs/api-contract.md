@@ -17,7 +17,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `POST /sessions/lease` | token, active device | 5, built (step 9) | `devices.ts` | `sessionService.ts` |
 | `DELETE /sessions/lease` | token, installation | 5, built (step 9) | `devices.ts` | `sessionService.ts` |
 | `GET /sites` | token, active device, session | 6, built with 5 | `sites.ts` | `sitesService.ts` |
-| `POST /profiles/claim` | token, active device, session | 6, built with 5 | `sites.ts` | `profileService.ts` |
+| `POST /profiles/claim` | token, active device, session | 6, built with 5; enforced at runs, with swaps and corrections | `sites.ts` | `profileService.ts` |
 | `POST /admin/testers` | token, active device, session, owner | built | `admin.ts` | `testerService.ts` |
 | `GET /admin/testers` | token, active device, session, owner | built | `admin.ts` | `testerService.ts` |
 | `DELETE /admin/testers/{userId}` | token, active device, session, owner | built | `admin.ts` | `testerService.ts` |
@@ -109,6 +109,10 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
   `addressApproval`, and the errors `device_pending`, `code_invalid`, `code_expired`,
   `code_attempts_exceeded`, `code_rate_limited`, `code_not_sent` and `email_unverified`. An app
   from before still works: its registration and takeover are answered 200 at once.
+  The second, also before launch (2026-10-16): `POST /profiles/claim` needs `profile`, and `POST
+  /runs` and `POST /trial/signups` need `fingerprint`, so a run is of a claimed person (aws-architecture.md,
+  "Editing a profile into another person"); an app from before is refused them (`400 bad_request`)
+  and updates.
 
 ## Error codes
 
@@ -139,7 +143,9 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `swap_limit_reached` | No device removals left this month; `nextSwapAt` |
 | 409 | `session_in_use` | Another installation holds the session; `heldBy` (its `label`, `platform`, `since`, `lastSeenAt`) |
 | 409 | `session_taken_over` | Another installation took the session over from this one; `takenBy` (its `label`, `platform`, and `at`, when) |
-| 409 | `profile_limit_reached` | The plan's people are all claimed; `max` |
+| 409 | `profile_limit_reached` | The plan's people are all claimed; `max`, `swapsLeft`, `swapsPer30Days`, `nextSwapAt`, `replaceable` (whether a swap could give one up for this person) |
+| 409 | `profile_swap_limit_reached` | `POST /profiles/claim` with `swap`, and no person swaps left in 30 days; `nextSwapAt` |
+| 409 | `profile_not_claimed` | `POST /runs` or `POST /trial/signups` for a person (`fingerprint`) the account didn't claim: a profile edited into another person past the plan's. The app claims it first (`POST /profiles/claim`) |
 | 403 | `trial_signups_used` | `POST /trial/signups` for a new site once the trial's sign-ups are all taken; `trial` (its counts) |
 | 403 | `trial_one_profile` | `POST /trial/signups` for another profile than the one the trial is for; `trial` |
 | 409 | `no_billing_account` | `POST /billing/portal` for an account that never subscribed: it has no Stripe customer |
@@ -199,7 +205,7 @@ account's items and its own clock (aws-architecture.md, "Account states"):
   "entitlements": { "maxDevices": 2, "maxProfiles": 1, "swapsPer30Days": 2 },
   "device": { "status": "ACTIVE", "swapsLeft": 2 },
   "session": { "state": "HELD", "leaseUntil": "2026-10-14T12:05:00Z" },
-  "profiles": { "used": 1, "max": 1, "salt": "q5Yc…" }
+  "profiles": { "used": 1, "max": 1, "salt": "q5Yc…", "swapsPer30Days": 2, "swapsLeft": 2, "nextSwapAt": null }
 }
 ```
 
@@ -273,8 +279,9 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
   (this sign-in's device was removed: the app signs out); and `swapsLeft`, the plan's removals left in 30 days
   (null for the owner's: no limit).
 - `profiles`, once the current terms are accepted: the people claimed (`used`), the plan's (`max`, 1 on the trial, null for the owner's and on Run and Business),
-  and the account's random `salt` for profile fingerprints (`POST /profiles/claim`), made the first
-  time it is asked for and the same from then on.
+  the account's random `salt` for profile fingerprints (`POST /profiles/claim`), made the first
+  time it is asked for and the same from then on, and its person swaps of 30 days: `swapsPer30Days`,
+  `swapsLeft` (null for the owner's: no limit) and, with none left, `nextSwapAt`.
 - `session`, with `X-Installation-Id`: the account's session as this installation stands with it.
   `state` is one of `HELD` (by this installation, until `leaseUntil`), `HELD_ELSEWHERE` (by
   another, `heldBy` as `session_in_use` has it, and `takenOver: true` where it took it over from
@@ -529,26 +536,56 @@ none on Run, whose each profile's runs are charged, on Business, nor for the own
 in lower case without accents; date of birth; SSN's digits) with `GET /me`'s `profiles.salt`,
 base64url (43 characters). The backend keys it again with the fingerprint secret (HMAC-SHA256)
 before storing it as `PROFILE#<key>`, so the same person on another account (another salt) is an
-unrelated key. Claiming one already claimed answers `new: false` and uses nothing. The app claims
-a profile as a run from the sidebar starts, and shows the answer; enforcing it in runs comes later.
+unrelated key. `profile` is the app's code of the profile (`POST /runs`'s `profile`): the claim is
+that profile's person from then on. Claiming one already claimed answers `new: false`
+(`change: "same"`) and uses nothing. The app claims the profile's person before every run, and a
+run (`POST /runs`) or trial sign-up (`POST /trial/signups`) of a person the account didn't claim is
+refused, `409 profile_not_claimed`: so a profile edited into another person is a new person, one of
+the plan's people, and past them refused.
 
-The date of birth and SSN are optional. A profile without them, or one of them, is claimed with
-`partial: true` by a fingerprint of its partial identity instead: first and last name as above,
-street and ZIP (letters and digits only, in lower case), and whichever of the date of birth and
-SSN it has (`partialIdentity`). The claim is kept marked partial. `replaces` (up to 3) are the same
-profile's partial fingerprints with less of them, sent as it gets more; where one of them is
-claimed as partial, that claim is moved to the new key (`new: false`, nothing used, even at the
-plan's limit), and any other of them claimed as partial is given back. A claim that isn't partial
-is never moved.
+- **A swap** (`swap: true`, the app's **Replace this person**): at the plan's limit, a person
+  claimed before is given up for this one (`new: true`, `change: "swapped"`, the count as it was):
+  the oldest the same profile claimed (the person it was before it was edited), else the oldest no
+  profile of `keep` claimed last (`keep`: the codes of the app's other profiles on this computer,
+  up to 50, whose people a swap never gives up; a profile deleted, another computer's, or a claim
+  from before profiles were kept, may be). One of the plan's `swapsPer30Days` (2) in any 30 days,
+  counted apart from device removals; with none left, `409 profile_swap_limit_reached`
+  (`nextSwapAt`); with no person to give up, `409 profile_limit_reached` with `replaceable: false`.
+  A swap asked where none is needed (the person claimed already, or the plan's people not all
+  claimed) uses none.
+- **A correction**: `anchor` is the fingerprint of the profile's date of birth and SSN alone
+  (`oneprofile-person-anchor-v1|<date of birth>|<SSN>`, the same scrypt and salt), sent with a whole
+  identity. A claim of the same profile with another `fingerprint` and the same anchor is the same
+  person with its name corrected: its claim is moved to the new key (`new: false`,
+  `change: "corrected"`, nothing used, even at the plan's limit), within the plan's
+  `swapsPer30Days` corrections in any 30 days; past them it is a new person.
+- **A partial identity.** The date of birth and SSN are optional. A profile without them, or one of
+  them, is claimed with `partial: true` by a fingerprint of its partial identity instead: first and
+  last name as above, street and ZIP (letters and digits only, in lower case), and whichever of the
+  date of birth and SSN it has (`partialIdentity`), named in `parts` (`dateOfBirth`, `ssn`; none for
+  neither). The claim is kept marked partial. `replaces` (up to 3) are the same profile's partial
+  fingerprints with less of them, sent as it gets more; where one of them is a partial claim the
+  same profile made with strictly fewer `parts` than this one (a whole identity has both), that
+  claim is moved to the new key (`new: false`, `change: "completed"`, nothing used, even at the
+  plan's limit). A whole claim, another profile's or another account's is never moved, nor one
+  with as many parts, so a partial claim is completed at most twice; and nothing named is given
+  back.
 
 ```json
-{ "fingerprint": "Jq3v…" }
-200 { "profile": { "new": true }, "profiles": { "used": 1, "max": 2 } }
-{ "fingerprint": "8kLz…", "replaces": ["Pq0a…", "Wm4c…", "Hd7e…"] }
-200 { "profile": { "new": false }, "profiles": { "used": 1, "max": 2 } }
+{ "fingerprint": "Jq3v…", "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "anchor": "Hk2x…", "keep": ["Zt8w0b5a4f7e3c1d4e2f9a"] }
+200 { "profile": { "new": true, "change": "new" }, "profiles": { "used": 1, "max": 2, "swapsLeft": 2, "swapsPer30Days": 2 } }
+{ "fingerprint": "8kLz…", "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "replaces": ["Pq0a…", "Wm4c…", "Hd7e…"], "anchor": "Hk2x…" }
+200 { "profile": { "new": false, "change": "completed" }, "profiles": { "used": 1, "max": 2, "swapsLeft": 2, "swapsPer30Days": 2 } }
+{ "fingerprint": "Rb9q…", "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "anchor": "Mn4c…", "keep": ["Zt8w0b5a4f7e3c1d4e2f9a"] }
+409 { "error": "profile_limit_reached", "max": 2, "swapsLeft": 2, "swapsPer30Days": 2, "nextSwapAt": null, "replaceable": true }
+{ "fingerprint": "Rb9q…", "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "anchor": "Mn4c…", "keep": ["Zt8w0b5a4f7e3c1d4e2f9a"], "swap": true }
+200 { "profile": { "new": true, "change": "swapped" }, "profiles": { "used": 2, "max": 2, "swapsLeft": 1, "swapsPer30Days": 2 } }
 ```
 
-Errors: `409 profile_limit_reached` (`max`), `400 bad_request`, the session, device and account checks.
+Errors: `409 profile_limit_reached` (`max`, `swapsLeft`, `swapsPer30Days`, `nextSwapAt`,
+`replaceable`), `409 profile_swap_limit_reached` (`max`, `swapsPer30Days`, `nextSwapAt`), `400
+bad_request` (a fingerprint, profile code, `parts`, `anchor` with a partial one, `swap` or `keep`
+that isn't one), the session, device and account checks.
 
 ### `POST /admin/testers`
 
@@ -763,17 +800,21 @@ Errors: `409 no_billing_account`, `403 device_removed`.
 Token, active device, session, the account checks. A sign-up (or simple sign-up) site is starting
 on the free trial, and takes one of its 30 sign-ups first: the app asks before every real run of a
 sign-up site (a single run, each of a YOLO run's sites, a spool job, a command-line run), and runs it
-only once answered. The codes are `POST /runs`'s: of the profile, and of the profile and the site.
+only once answered. The codes are `POST /runs`'s: of the profile, and of the profile and the site;
+and `fingerprint`, the person's, as `POST /runs` has it: one the account didn't claim is `409
+profile_not_claimed`, on any plan.
 
 ```json
-{ "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "site": "Jq3v9a8b7c6d5e4f3a2b0c" }
+{ "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "site": "Jq3v9a8b7c6d5e4f3a2b0c", "fingerprint": "Jq3v…" }
 200 { "signup": { "taken": true, "reason": "new_site" }, "trial": { "signups": 30, "signupsUsed": 4, "signupsLeft": 26 } }
 200 { "signup": { "taken": false, "reason": "taken_before" }, "trial": { "signups": 30, "signupsUsed": 4, "signupsLeft": 26 } }
 200 { "signup": { "taken": false, "reason": "not_trial" }, "trial": null }
 ```
 
-- One a site and profile: a site taken before (a retry, a run again, the app asking twice) takes
-  none, `taken_before`, even once the 30 are used.
+- One a site, profile and person: a site taken before (a retry, a run again, the app asking twice)
+  takes none, `taken_before`, even once the 30 are used; the profile edited into another person
+  (swapped in, as the trial covers 1) takes one of its own at each site. The 30 are the account's,
+  counted on its `TRIAL`, never reset; and the trial is once a computer.
 - The trial is for one profile: the first a sign-up was taken for. Another's: `403
   trial_one_profile`, nothing taken.
 - With the 30 taken, a new site is refused (`403 trial_signups_used`). The account is let in an
@@ -784,8 +825,9 @@ only once answered. The codes are `POST /runs`'s: of the profile, and of the pro
   condition), never past 30.
 - An account not on the trial (a plan, a tester's, the owner's): `not_trial`, nothing written.
 
-Errors: `400 bad_request`, `403 trial_signups_used`, `403 trial_one_profile`, the session, device
-and account checks (a trial over: `403 account_expired`, `trial_ended`).
+Errors: `400 bad_request`, `403 trial_signups_used`, `403 trial_one_profile`, `409
+profile_not_claimed`, the session, device and account checks (a trial over: `403 account_expired`,
+`trial_ended`).
 
 ### `POST /runs`
 
@@ -798,8 +840,8 @@ of a charged pass's start, every YOLO start and every site run alone of the same
 of it; within 24 hours of a charged site run alone, running that site again is.
 
 ```json
-{ "runId": "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", "kind": "yolo", "profile": "q5Yc0b5a4f7e3c1d4e2f9a" }
-{ "runId": "…", "kind": "site", "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "site": "Jq3v9a8b7c6d5e4f3a2b0c" }
+{ "runId": "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", "kind": "yolo", "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "fingerprint": "Jq3v…" }
+{ "runId": "…", "kind": "site", "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "site": "Jq3v9a8b7c6d5e4f3a2b0c", "fingerprint": "Jq3v…" }
 200 { "run": { "id": "0b5a4f7e-…", "charged": true, "reason": "new_run", "amountCents": 1995 }, "usage": { "runs": 3, "centsPerRun": 1995 } }
 200 { "run": { "id": "…", "charged": false, "reason": "retry" }, "usage": { "runs": 3, "centsPerRun": 1995 } }
 200 { "run": { "id": "…", "charged": false, "reason": "not_charged" }, "usage": null }
@@ -815,9 +857,14 @@ of it; within 24 hours of a charged site run alone, running that site again is.
   of the profile and the site, with a key the app makes and keeps on the computer
   (`src/main/api/runService.ts`), which never leaves it. The backend can tell profiles and sites
   apart, but never which they are.
+- `fingerprint`: the person the profile is, as `POST /profiles/claim` claimed it. A person the
+  account didn't claim is `409 profile_not_claimed` on any plan (Pro, a trial, a tester's, the
+  owner's, Run), and the run doesn't start: a profile edited into another person past the plan's
+  people runs only once that person is claimed (or swapped in).
 - On OneProfile Run (a card saved through Stripe): a start a charged run of the last 24 hours
-  covers (a pass of the same profile; for a site alone, also that site's own charged run alone) is
-  a `retry`, charged nothing. Any other is a `new_run`, charged $19.95 for its one profile on the
+  covers (a pass of the same profile as the same person; for a site alone, also that site's own
+  charged run alone) is a `retry`, charged nothing. The person is their claim's (corrected or
+  completed, still the same): a profile edited into another person is a new run, charged. Any other is a `new_run`, charged $19.95 for its one profile on the
   customer's default card (or its newest card) off-session: one PaymentIntent a run (made, its id
   recorded, then confirmed, by idempotency keys of the run's id), with the customer's email for the
   receipt. Only once it succeeded is the run answered `200` and what it covers kept for 24 hours;
@@ -833,8 +880,8 @@ of it; within 24 hours of a charged site run alone, running that site again is.
   nothing asked of Stripe.
 
 Errors: `400 bad_request`, `402 payment_declined`, `402 payment_method_missing`, `402
-payment_needs_authentication`, `409 run_refunded`, `409 run_ended`, the session, device and account
-checks.
+payment_needs_authentication`, `409 profile_not_claimed`, `409 run_refunded`, `409 run_ended`, the
+session, device and account checks.
 
 ### `POST /runs/{runId}/begin`
 

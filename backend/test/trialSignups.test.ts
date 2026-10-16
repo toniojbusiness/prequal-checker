@@ -4,6 +4,7 @@ import { meHandler } from "../src/handlers/me.ts";
 import { trialSignupsHandler } from "../src/handlers/trialSignups.ts";
 import { logger } from "../src/lib/log.ts";
 import { TRIAL_FINISH_MINUTES, TRIAL_SIGNUPS } from "../src/lib/plans.ts";
+import { profileKeyOf } from "../src/lib/profiles.ts";
 import { CURRENT_TERMS } from "../src/lib/terms.ts";
 import { memoryAccounts } from "./accounts.ts";
 import { signedIn } from "./events.ts";
@@ -19,6 +20,13 @@ const SAM = code("sam");
 const JO = code("jo");
 const site = (n: number) => code(`site${n}-`);
 const body = (response: { body?: string }) => JSON.parse(response.body ?? "");
+const SECRET = "backend-secret-of-the-tests-0123456789";
+/** The fingerprint of the person a profile is, unless edited, and the person's id: as the app claims it before each sign-up. */
+const fingerprintOf = (profile: string) => profile.padEnd(43, "f");
+const SAM_PERSON = "person-sam";
+/** Another person's fingerprint: Sam's profile edited into Robin, swapped in. */
+const ROBIN = "R".repeat(43);
+const signupOf = (n: number, person = SAM_PERSON) => `TRIALSIGNUP#${site(n)}#${person}`;
 const quiet = logger({ info: () => undefined, warn: () => undefined, error: () => undefined });
 
 /** A new account on the trial GET /me starts, its installation an active device holding the session, and POST /trial/signups and GET /me for it. */
@@ -33,10 +41,19 @@ async function trialAccount(more: { owner?: boolean; subscription?: string } = {
   const claims = { sub: userId, token_use: "access", device_key: KEY, ...(more.owner ? { "cognito:groups": "[owners]" } : {}) };
   const headers = { "x-installation-id": INSTALLATION, "x-machine-key": MACHINE_KEY };
   const me = async () => body(await meHandler(() => memory.accounts, { now: () => now, computerKey: async () => "computer", log: quiet })(signedIn("GET /me", claims, { headers })));
-  const handler = trialSignupsHandler(() => memory.accounts, { now: () => now, log: quiet });
-  const take = async (asked: unknown) => handler(signedIn("POST /trial/signups", claims, { headers, body: JSON.stringify(asked) }));
+  const handler = trialSignupsHandler(() => memory.accounts, { now: () => now, secret: async () => SECRET, log: quiet });
+  /** The person `fingerprint` claimed as `person` (POST /profiles/claim), as the app claims a profile before its sign-ups. */
+  const claim = (fingerprint: string, person: string) => memory.put(`USER#${userId}`, `PROFILE#${profileKeyOf(fingerprint, SECRET)}`, { claimedAt: "2026-10-14T00:00:00Z", person });
+  claim(fingerprintOf(SAM), SAM_PERSON);
+  claim(fingerprintOf(JO), "person-jo");
+  /** POST /trial/signups for `asked`, its profile's person's fingerprint sent unless it names one. */
+  const take = async (asked: unknown) => {
+    const said = asked as { profile?: unknown; fingerprint?: unknown };
+    const fingerprint = said.fingerprint ?? (typeof said.profile === "string" && said.profile.length === 22 ? fingerprintOf(said.profile) : undefined);
+    return handler(signedIn("POST /trial/signups", claims, { headers, body: JSON.stringify({ ...said, ...(fingerprint ? { fingerprint } : {}) }) }));
+  };
   await me();
-  return { ...memory, me, take, at: (iso: string) => (now = new Date(iso)) };
+  return { ...memory, me, take, claim, at: (iso: string) => (now = new Date(iso)) };
 }
 
 test("each sign-up of a new site takes one of the trial's 30; the same site and profile again takes none", async () => {
@@ -48,7 +65,7 @@ test("each sign-up of a new site takes one of the trial's 30; the same site and 
   assert.deepEqual(body(await t.take({ profile: SAM, site: site(2) })).trial, { signups: 30, signupsUsed: 2, signupsLeft: 28 });
   assert.deepEqual((await t.me()).account.trial, { plan: "pro", startedAt: "2026-10-14T12:00:00Z", signups: 30, signupsUsed: 2, signupsLeft: 28 });
   assert.equal(t.item("USER#user-123", "TRIAL")?.profile, SAM, "the trial is for the profile of its first sign-up");
-  assert.deepEqual(t.item("RUNS#user-123", `TRIALSIGNUP#${site(1)}`), { profile: SAM, takenAt: "2026-10-14T12:00:00Z" });
+  assert.deepEqual(t.item("RUNS#user-123", signupOf(1)), { profile: SAM, person: SAM_PERSON, takenAt: "2026-10-14T12:00:00Z" });
 });
 
 test("the trial is for one profile: another profile's sign-up is refused, and takes nothing", async () => {
@@ -56,7 +73,7 @@ test("the trial is for one profile: another profile's sign-up is refused, and ta
   await t.take({ profile: SAM, site: site(1) });
   const other = await t.take({ profile: JO, site: site(2) });
   assert.deepEqual([other.statusCode, body(other)], [403, { error: "trial_one_profile", trial: { signups: 30, signupsUsed: 1, signupsLeft: 29 } }]);
-  assert.equal(t.item("RUNS#user-123", `TRIALSIGNUP#${site(2)}`), undefined);
+  assert.equal(t.item("RUNS#user-123", signupOf(2, "person-jo")), undefined);
   assert.equal((await t.me()).entitlements.maxProfiles, 1);
 });
 
@@ -84,7 +101,7 @@ test("sign-ups taken at the same moment are counted one by one: never past 30", 
     if (name !== "takeTrialSignup" || raced) return;
     raced = true;
     t.put("USER#user-123", "TRIAL", { signupsUsed: 29 });
-    t.put("RUNS#user-123", `TRIALSIGNUP#${site(29)}`, { profile: SAM, takenAt: "2026-10-14T12:00:00Z" });
+    t.put("RUNS#user-123", signupOf(29), { profile: SAM, person: SAM_PERSON, takenAt: "2026-10-14T12:00:00Z" });
   };
   assert.deepEqual(body(await t.take({ profile: SAM, site: site(30) })).trial, { signups: 30, signupsUsed: 30, signupsLeft: 0 });
   assert.equal(t.item("USER#user-123", "TRIAL")?.usedUpAt, "2026-10-14T12:00:00Z", "the one that took the last says so");
@@ -99,9 +116,34 @@ test("an account not on the trial takes nothing: a plan's, the owner's", async (
   }
 });
 
-test("the body is checked: a profile's code and a site's", async () => {
+test("a sign-up is for the person the account claimed: another, whose claim was refused, is refused on any plan, and takes nothing", async () => {
+  for (const more of [{}, { subscription: "pro" }]) {
+    const t = await trialAccount(more);
+    const refused = await t.take({ profile: SAM, site: site(1), fingerprint: ROBIN });
+    assert.deepEqual([refused.statusCode, body(refused).error], [409, "profile_not_claimed"], JSON.stringify(more));
+    assert.ok(!t.keys().some((key) => key.includes("TRIALSIGNUP")));
+  }
+});
+
+test("a profile edited into another person (swapped in) takes a sign-up of its own at each site: the 30 are counted by the account, never reset by editing", async () => {
   const t = await trialAccount();
-  for (const asked of [{}, { profile: SAM }, { site: site(1) }, { profile: "short", site: site(1) }, { profile: SAM, site: 42 }, { profile: SAM, site: `${site(1)}x` }]) {
+  await t.take({ profile: SAM, site: site(1) });
+  await t.take({ profile: SAM, site: site(2) });
+  // Sam's profile edited into Robin, who replaced Sam (POST /profiles/claim, a swap).
+  t.claim(ROBIN, "person-robin");
+  const again = await t.take({ profile: SAM, site: site(1), fingerprint: ROBIN });
+  assert.deepEqual(body(again), { signup: { taken: true, reason: "new_site" }, trial: { signups: 30, signupsUsed: 3, signupsLeft: 27 } });
+  assert.deepEqual(body(await t.take({ profile: SAM, site: site(1), fingerprint: ROBIN })).signup, { taken: false, reason: "taken_before" });
+  for (let n = 3; n <= TRIAL_SIGNUPS - 1; n++) await t.take({ profile: SAM, site: site(n), fingerprint: ROBIN });
+  assert.equal(t.item("USER#user-123", "TRIAL")?.signupsUsed, TRIAL_SIGNUPS);
+  // Sam's sites don't run again for Robin, nor Robin's for another: none left is none left.
+  assert.equal((await t.take({ profile: SAM, site: site(2), fingerprint: ROBIN })).statusCode, 403);
+  assert.deepEqual(body(await t.take({ profile: SAM, site: site(2) })).signup, { taken: false, reason: "taken_before" }, "Sam's own site is Sam's");
+});
+
+test("the body is checked: a profile's code, a site's and the person's fingerprint", async () => {
+  const t = await trialAccount();
+  for (const asked of [{}, { profile: SAM }, { site: site(1) }, { profile: "short", site: site(1) }, { profile: SAM, site: 42 }, { profile: SAM, site: `${site(1)}x` }, { profile: SAM, site: site(1), fingerprint: "short" }]) {
     const response = await t.take(asked);
     assert.deepEqual([response.statusCode, body(response).error], [400, "bad_request"], JSON.stringify(asked));
   }

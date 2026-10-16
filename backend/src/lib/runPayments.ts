@@ -150,7 +150,7 @@ export async function startRun(deps: RunDeps, request: { userId: string; custome
       const now = deps.now();
       const startedAt = timestamp(now);
       const of = retryOf(asked, await runs.covering(userId, timestamp(new Date(now.getTime() - RETRY_HOURS * 3_600_000))), now);
-      const base = { runId, kind: asked.kind, startedAt, expiresAt: expiresAfter(startedAt, RUN_RECORD_DAYS) };
+      const base = { runId, kind: asked.kind, person: asked.person, startedAt, expiresAt: expiresAfter(startedAt, RUN_RECORD_DAYS) };
       run = of ? { ...base, state: "retry", retryOf: of } : { ...base, state: "charging", amountCents };
       if ((await runs.start(userId, run, !of)) === "conflict") continue;
       log.info("run started", { kind: asked.kind, reason: of ? "retry" : "new_run" });

@@ -63,7 +63,7 @@ async function setUp() {
     return {
       lease: (request: Record<string, unknown> = {}) => lease(signedIn("POST /sessions/lease", claims, { headers, body: JSON.stringify(request) })),
       release: () => release(signedIn("DELETE /sessions/lease", claims, { headers })),
-      claim: () => claim(signedIn("POST /profiles/claim", claims, { headers, body: JSON.stringify({ fingerprint: FINGERPRINT }) })),
+      claim: () => claim(signedIn("POST /profiles/claim", claims, { headers, body: JSON.stringify({ fingerprint: FINGERPRINT, profile: "p".repeat(22) }) })),
       register: () => register(signedIn("POST /devices/register", claims, { headers, body: JSON.stringify({ platform: "darwin", appVersion: "1.4.0" }) })),
       list: () => list(signedIn("GET /devices", claims, { headers })),
       remove: (target: string) => remove({ ...signedIn("DELETE /devices/{installationId}", claims, { headers }), pathParameters: { installationId: target } }),

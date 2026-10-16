@@ -149,6 +149,7 @@ const api: Api = {
   },
   onDevices: on("devices"),
   onProfileClaim: on("profileClaim"),
+  replacePerson: async () => ({ profile: "Sam Sample", included: true, used: 2, max: 2, change: "swapped" as const, swapsLeft: 1, swapsPer30Days: 2 }),
   getRunPayment: async () => null,
   onRunPayment: on("runPayment"),
   getTesters: async () => ({ state: "unknown", testers: [], problem: null, notice: null, issued: null }),

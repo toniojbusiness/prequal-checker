@@ -186,7 +186,7 @@ test("an answer saying this computer was removed signs it out here, whichever se
   const auth = new SignedIn();
   Object.defineProperty(backend, "auth", { value: auth });
   answers = [json(403, { error: "device_removed" })];
-  await assert.rejects(backend.profiles.claim("f".repeat(43)));
+  await assert.rejects(backend.profiles.claim({ fingerprint: "f".repeat(43), profile: "p".repeat(22) }));
   assert.equal(auth.removed, 1);
   answers = [json(200, { userId: "u", device: { status: "REMOVED", swapsLeft: 1 } })];
   await backend.api?.get("/me");
@@ -194,7 +194,7 @@ test("an answer saying this computer was removed signs it out here, whichever se
   answers = [json(200, { userId: "u", device: { status: "ACTIVE", swapsLeft: 1 } })];
   await backend.api?.get("/me");
   answers = [json(403, { error: "device_unregistered" })];
-  await assert.rejects(backend.profiles.claim("f".repeat(43)));
+  await assert.rejects(backend.profiles.claim({ fingerprint: "f".repeat(43), profile: "p".repeat(22) }));
   assert.equal(auth.removed, 2);
   await backend.device.current();
   // The account's password reset on another computer: every sign-in of it is over, this one too.
@@ -222,21 +222,21 @@ test("a request refused for the account asks the backend again what it is, for t
         ? json(403, { error: "review_required" })(req, res, "")
         : json(403, { error: refusal })(req, res, "");
   answers = [(req, res) => route(req, res, "account_expired")];
-  await assert.rejects(backend.profiles.claim("f".repeat(43)));
+  await assert.rejects(backend.profiles.claim({ fingerprint: "f".repeat(43), profile: "p".repeat(22) }));
   await backend.subscription.refresh();
   assert.deepEqual(told, ["EXPIRED trial_ended"]);
   assert.deepEqual(seen.map((r) => `${r.method} ${r.url}`), ["POST /profiles/claim", "GET /me"]);
 
   seen = [];
   answers = [(req, res) => route(req, res, "terms_required")];
-  await assert.rejects(backend.profiles.claim("f".repeat(43)));
+  await assert.rejects(backend.profiles.claim({ fingerprint: "f".repeat(43), profile: "p".repeat(22) }));
   await backend.subscription.refresh();
   assert.equal(termsAsked, 1, "the terms are asked for again");
 
   // Unusual use: this computer is registered again, which the backend answers with the review.
   seen = [];
   answers = [(req, res) => route(req, res, "review_required")];
-  await assert.rejects(backend.profiles.claim("f".repeat(43)));
+  await assert.rejects(backend.profiles.claim({ fingerprint: "f".repeat(43), profile: "p".repeat(22) }));
   assert.equal((await backend.device.current()).state, "unavailable");
   assert.deepEqual(seen.map((r) => `${r.method} ${r.url}`), ["POST /profiles/claim", "POST /devices/register"], "the registration's own refusal asks nothing more");
 });

@@ -944,16 +944,29 @@ export interface SessionHolder {
 
 /**
  * Whether the profile a run was started for is one of the plan's people (src/main/api/profileService.ts),
- * as the backend counted it: a display only, which the app doesn't act on yet.
+ * as the backend counted it: a run of one that isn't doesn't start, and the Account card offers to
+ * replace a person with it (Replace this person), one of the plan's person swaps.
  */
 export interface ProfileClaimView {
   /** The profile's name in the app. */
   profile: string;
+  /** Its id: what Replace this person is for. */
+  profileId?: string;
   /** Whether it is on the plan: claimed now or before. False: the plan's people are all others. */
   included: boolean;
   /** The plan's people claimed, and how many it allows (null: no limit, the owner's). */
   used: number;
   max: number | null;
+  /** How the claim went: "swapped" where Replace this person took a person's place. */
+  change?: "new" | "same" | "completed" | "corrected" | "swapped" | null;
+  /** For one not included: whether a swap could take it on (a person no other profile here is to give up). */
+  replaceable?: boolean;
+  /** The person swaps left in 30 days (null: no limit), of how many, and when the next frees up with none left. */
+  swapsLeft?: number | null;
+  swapsPer30Days?: number | null;
+  nextSwapAt?: string | null;
+  /** On the free trial, whose one person it isn't. */
+  trial?: boolean;
 }
 
 /**
@@ -1220,6 +1233,8 @@ export interface Api {
   onDevices(callback: (view: DevicesView) => void): void;
   /** Told whether the profile a run was started for is on the plan. */
   onProfileClaim(callback: (view: ProfileClaimView) => void): void;
+  /** Replace this person: the profile `profileId`'s person takes the place of one of the plan's (a person swap). The claim after, or a refusal thrown in words. */
+  replacePerson(profileId: string): Promise<ProfileClaimView>;
   /** Why the last OneProfile Run run couldn't be paid for (null once one starts), asked now. */
   getRunPayment(): Promise<RunPaymentView | null>;
   /** Told of each such problem, and of its end. */

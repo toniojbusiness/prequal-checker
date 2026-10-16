@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Registration, type Sender, tableAccounts } from "../src/lib/accounts.ts";
 import { computerKeyOf, fingerprintSecret } from "../src/lib/computers.ts";
+import { reservedIn } from "./reservedWords.ts";
 
 // The access layer's calls on DynamoDB (docs/aws-architecture.md, "DynamoDB design"), as the
 // document client is sent them, and the backend's key of a computer.
@@ -109,13 +110,14 @@ test("a trial that can't start says why: the account had one, the computer had o
   await assert.rejects(outcome(new Error("no network")), /no network/);
 });
 
-test("a trial's sign-up is one transaction: the site's put if new, and the TRIAL's count raised from the one read, its profile kept", async () => {
+test("a trial's sign-up is one transaction: the site's put if new for the person, and the TRIAL's count raised from the one read, its profile kept", async () => {
   const P = "p".repeat(22);
   const S = "s".repeat(22);
+  const H = "h".repeat(22);
   const { sent, accounts } = table();
-  assert.equal(await accounts.takeTrialSignup("u", { profile: P, site: S, at: "2026-10-14T12:00:00Z", seen: 0, last: false }), "taken");
+  assert.equal(await accounts.takeTrialSignup("u", { profile: P, site: S, person: H, at: "2026-10-14T12:00:00Z", seen: 0, last: false }), "taken");
   const [signup, count] = (sent[0] as TransactWriteCommand).input.TransactItems ?? [];
-  assert.deepEqual(signup?.Put, { TableName: "prequal-checker-test", Item: { PK: "RUNS#u", SK: `TRIALSIGNUP#${S}`, profile: P, takenAt: "2026-10-14T12:00:00Z" }, ConditionExpression: "attribute_not_exists(PK)" });
+  assert.deepEqual(signup?.Put, { TableName: "prequal-checker-test", Item: { PK: "RUNS#u", SK: `TRIALSIGNUP#${S}#${H}`, profile: P, person: H, takenAt: "2026-10-14T12:00:00Z" }, ConditionExpression: "attribute_not_exists(PK)" });
   assert.deepEqual(count?.Update, {
     TableName: "prequal-checker-test",
     Key: { PK: "USER#u", SK: "TRIAL" },
@@ -126,7 +128,7 @@ test("a trial's sign-up is one transaction: the site's put if new, and the TRIAL
   });
   // The last: when it was used up is kept, and the count read must still be there.
   const last = table();
-  await last.accounts.takeTrialSignup("u", { profile: P, site: S, at: "2026-10-14T13:00:00Z", seen: 29, last: true });
+  await last.accounts.takeTrialSignup("u", { profile: P, site: S, person: H, at: "2026-10-14T13:00:00Z", seen: 29, last: true });
   const update = ((last.sent[0] as TransactWriteCommand).input.TransactItems ?? [])[1]?.Update;
   assert.equal(update?.UpdateExpression, "SET signupsUsed = :next, #profile = if_not_exists(#profile, :profile), usedUpAt = :at");
   assert.match(update?.ConditionExpression ?? "", / AND signupsUsed = :seen AND /);
@@ -135,17 +137,17 @@ test("a trial's sign-up is one transaction: the site's put if new, and the TRIAL
   const outcome = (err: unknown) =>
     table(() => {
       throw err;
-    }).accounts.takeTrialSignup("u", { profile: P, site: S, at: "2026-10-14T12:00:00Z", seen: 3, last: false });
+    }).accounts.takeTrialSignup("u", { profile: P, site: S, person: H, at: "2026-10-14T12:00:00Z", seen: 3, last: false });
   assert.equal(await outcome(cancelled("ConditionalCheckFailed", "None")), "exists");
   assert.equal(await outcome(cancelled("ConditionalCheckFailed", "ConditionalCheckFailed")), "exists");
   assert.equal(await outcome(cancelled("None", "ConditionalCheckFailed")), "conflict");
   assert.equal(await outcome(cancelled("TransactionConflict", "None")), "conflict");
   await assert.rejects(outcome(new Error("no network")), /no network/);
-  // Whether a site was taken: its item, read consistently.
-  const read = table(() => ({ Item: { PK: "RUNS#u", SK: `TRIALSIGNUP#${S}` } }));
-  assert.equal(await read.accounts.trialSignupTaken("u", S), true);
-  assert.deepEqual((read.sent[0] as GetCommand).input, { TableName: "prequal-checker-test", Key: { PK: "RUNS#u", SK: `TRIALSIGNUP#${S}` }, ConsistentRead: true });
-  assert.equal(await table(() => ({})).accounts.trialSignupTaken("u", S), false);
+  // Whether a site was taken for the person: its item, read consistently.
+  const read = table(() => ({ Item: { PK: "RUNS#u", SK: `TRIALSIGNUP#${S}#${H}` } }));
+  assert.equal(await read.accounts.trialSignupTaken("u", S, H), true);
+  assert.deepEqual((read.sent[0] as GetCommand).input, { TableName: "prequal-checker-test", Key: { PK: "RUNS#u", SK: `TRIALSIGNUP#${S}#${H}` }, ConsistentRead: true });
+  assert.equal(await table(() => ({})).accounts.trialSignupTaken("u", S, H), false);
 });
 
 test("the backend's key of a computer is an HMAC of the app's machine key with the backend's secret: fixed, and nothing like either", () => {
@@ -259,38 +261,64 @@ test("a removal is one transaction: the device REMOVED as read, the account's co
 
 test("a profile claim is one transaction: the claim put if new, and the account's people raised below the plan's; its outcome from which failed", async () => {
   const { sent, accounts } = table();
-  assert.equal(await accounts.claimProfile("u", { key: "k", at: "t", installationId: null, maxProfiles: 1 }), "claimed");
+  assert.equal(await accounts.claimProfile("u", { key: "k", claimedAt: "t", profile: "p", person: "h", anchor: "n" }, 1), "claimed");
   const [claim, account] = (sent[0] as TransactWriteCommand).input.TransactItems ?? [];
-  assert.deepEqual(claim?.Put, { TableName: "prequal-checker-test", Item: { PK: "USER#u", SK: "PROFILE#k", claimedAt: "t" }, ConditionExpression: "attribute_not_exists(PK)" });
+  assert.deepEqual(claim?.Put, { TableName: "prequal-checker-test", Item: { PK: "USER#u", SK: "PROFILE#k", claimedAt: "t", profile: "p", person: "h", anchor: "n" }, ConditionExpression: "attribute_not_exists(PK)" });
   assert.equal(account?.Update?.ConditionExpression, "attribute_exists(PK) AND (attribute_not_exists(activeProfiles) OR activeProfiles < :max)");
   const outcome = (err: unknown) =>
     table(() => {
       throw err;
-    }).accounts.claimProfile("u", { key: "k", at: "t", installationId: null, maxProfiles: 1 });
+    }).accounts.claimProfile("u", { key: "k", claimedAt: "t" }, 1);
   assert.equal(await outcome(cancelled("ConditionalCheckFailed", "None")), "exists");
   assert.equal(await outcome(cancelled("None", "ConditionalCheckFailed")), "limit");
   assert.equal(await outcome(cancelled("TransactionConflict", "None")), "exists");
 });
 
-test("a partial claim is put marked partial; a re-key moves it in one transaction, only from a partial claim; a dropped one gives its person back", async () => {
+test("a partial claim is put marked partial with its parts; a move is one transaction from the claim as read, counting a correction or a swap on the account's version", async () => {
   const { sent, accounts } = table();
-  await accounts.claimProfile("u", { key: "p", at: "t", installationId: null, maxProfiles: 2, partial: true });
-  assert.deepEqual(((sent[0] as TransactWriteCommand).input.TransactItems ?? [])[0]?.Put?.Item, { PK: "USER#u", SK: "PROFILE#p", claimedAt: "t", partial: true });
-  assert.equal(await accounts.rekeyProfile("u", { from: "p", to: "k", at: "t2", installationId: null, partial: false }), "rekeyed");
-  const [gone, put] = (sent[1] as TransactWriteCommand).input.TransactItems ?? [];
-  assert.deepEqual(gone?.Delete, { TableName: "prequal-checker-test", Key: { PK: "USER#u", SK: "PROFILE#p" }, ConditionExpression: "partial = :true", ExpressionAttributeValues: { ":true": true } });
-  assert.deepEqual(put?.Put, { TableName: "prequal-checker-test", Item: { PK: "USER#u", SK: "PROFILE#k", claimedAt: "t2" }, ConditionExpression: "attribute_not_exists(PK)" });
-  assert.equal(((sent[1] as TransactWriteCommand).input.TransactItems ?? []).length, 2, "the people count isn't touched");
-  const rekey = (err: unknown) =>
-    table(() => {
-      throw err;
-    }).accounts.rekeyProfile("u", { from: "p", to: "k", at: "t", installationId: null, partial: false });
-  assert.equal(await rekey(cancelled("ConditionalCheckFailed", "None")), "missing");
-  assert.equal(await rekey(cancelled("None", "ConditionalCheckFailed")), "exists");
-  assert.equal(await accounts.dropProfile("u", "p"), "written");
-  const [dropped, count] = (sent[2] as TransactWriteCommand).input.TransactItems ?? [];
-  assert.equal(dropped?.Delete?.ConditionExpression, "partial = :true");
-  assert.deepEqual([count?.Update?.UpdateExpression, count?.Update?.ConditionExpression], ["SET activeProfiles = activeProfiles - :one", "attribute_exists(PK) AND activeProfiles >= :one"]);
+  await accounts.claimProfile("u", { key: "p", claimedAt: "t", partial: true, parts: ["ssn"], profile: "c", person: "h" }, 2);
+  assert.deepEqual(((sent[0] as TransactWriteCommand).input.TransactItems ?? [])[0]?.Put?.Item, { PK: "USER#u", SK: "PROFILE#p", claimedAt: "t", partial: true, parts: ["ssn"], profile: "c", person: "h" });
+  // Completed: from the partial claim of the same profile, the people count untouched.
+  assert.equal(await accounts.moveProfile("u", { from: { key: "p", partial: true, profile: "c" }, to: { key: "k", claimedAt: "t2", profile: "c", person: "h" } }), "written");
+  const [gone, put, ...rest] = (sent[1] as TransactWriteCommand).input.TransactItems ?? [];
+  assert.deepEqual(gone?.Delete, {
+    TableName: "prequal-checker-test",
+    Key: { PK: "USER#u", SK: "PROFILE#p" },
+    ConditionExpression: "attribute_exists(PK) AND #partial = :true AND #profile = :from",
+    ExpressionAttributeNames: { "#partial": "partial", "#profile": "profile" },
+    ExpressionAttributeValues: { ":true": true, ":from": "c" },
+  });
+  assert.deepEqual(put?.Put, { TableName: "prequal-checker-test", Item: { PK: "USER#u", SK: "PROFILE#k", claimedAt: "t2", profile: "c", person: "h" }, ConditionExpression: "attribute_not_exists(PK)" });
+  assert.deepEqual(rest, [], "nothing counted");
+  // A swap, of a whole claim from before profiles were kept: counted in the account's person swaps.
+  await accounts.moveProfile("u", { from: { key: "old" }, to: { key: "new", claimedAt: "t3", profile: "c", person: "h2" }, counted: { version: 4, field: "recentPersonSwaps", times: ["t3"] } });
+  const [released, , account] = (sent[2] as TransactWriteCommand).input.TransactItems ?? [];
+  assert.deepEqual([released?.Delete?.ConditionExpression, released?.Delete?.ExpressionAttributeValues], ["attribute_exists(PK) AND attribute_not_exists(#partial) AND attribute_not_exists(#profile)", undefined]);
+  assert.deepEqual(account?.Update, {
+    TableName: "prequal-checker-test",
+    Key: { PK: "USER#u", SK: "ACCOUNT" },
+    UpdateExpression: "SET #counted = :times, #version = :next",
+    ConditionExpression: "attribute_exists(PK) AND #version = :version",
+    ExpressionAttributeNames: { "#version": "version", "#counted": "recentPersonSwaps" },
+    ExpressionAttributeValues: { ":version": 4, ":times": ["t3"], ":next": 5 },
+  });
+  // Any condition failed, or another write on the same items: decide again.
+  for (const reasons of [["ConditionalCheckFailed", "None"], ["None", "ConditionalCheckFailed"], ["None", "None", "ConditionalCheckFailed"], ["TransactionConflict", "None"]]) {
+    const raced = table(() => {
+      throw cancelled(...reasons);
+    });
+    assert.equal(await raced.accounts.moveProfile("u", { from: { key: "p" }, to: { key: "k", claimedAt: "t" } }), "conflict", reasons.join());
+  }
+  // Rebound to the profile that claimed it last, its anchor kept where it had none.
+  await accounts.rebindProfile("u", "k", { profile: "c2", anchor: "n" });
+  assert.deepEqual((sent[3] as UpdateCommand).input, {
+    TableName: "prequal-checker-test",
+    Key: { PK: "USER#u", SK: "PROFILE#k" },
+    UpdateExpression: "SET #profile = :profile, #anchor = if_not_exists(#anchor, :anchor)",
+    ConditionExpression: "attribute_exists(PK)",
+    ExpressionAttributeNames: { "#profile": "profile", "#anchor": "anchor" },
+    ExpressionAttributeValues: { ":profile": "c2", ":anchor": "n" },
+  });
 });
 
 test("the owner's computers and people are counted with no limit in the condition", async () => {
@@ -300,7 +328,7 @@ test("the owner's computers and people are counted with no limit in the conditio
   assert.equal(account?.ConditionExpression, "attribute_exists(PK) AND #version = :version");
   assert.equal(account?.UpdateExpression, "SET activeDevices = if_not_exists(activeDevices, :zero) + :one, #version = :next");
   assert.equal(account?.ExpressionAttributeValues?.[":max"], undefined);
-  await accounts.claimProfile("u", { key: "k", at: "t", installationId: null, maxProfiles: null });
+  await accounts.claimProfile("u", { key: "k", claimedAt: "t" }, null);
   const people = ((sent[1] as TransactWriteCommand).input.TransactItems ?? [])[1]?.Update;
   assert.deepEqual([people?.ConditionExpression, people?.ExpressionAttributeValues], ["attribute_exists(PK)", { ":zero": 0, ":one": 1 }]);
 });
@@ -399,7 +427,7 @@ test("an account's lease is sorted into its record; a takeover code left from be
   assert.deepEqual([record.devices, record.profiles], [[], []]);
 });
 
-test("every write names in its expressions each name and value it is sent, as DynamoDB refuses one unused", async () => {
+test("every write names in its expressions each name and value it is sent, as DynamoDB refuses one unused, and names no reserved word bare", async () => {
   const { sent, accounts } = table(() => ({ Attributes: { profileSalt: "s" } }));
   const details = { platform: "darwin", appVersion: "1.4.0", label: "Mac" };
   await accounts.registerDevice("u", { version: 0, device: DEVICE, was: null, maxDevices: 1 });
@@ -407,10 +435,19 @@ test("every write names in its expressions each name and value it is sent, as Dy
   for (const cognitoDeviceKey of ["us-east-1_a", null]) for (const status of ["PENDING", "ACTIVE"] as const) await accounts.rebindDevice("u", { installationId: DEVICE.installationId, from: { status, cognitoDeviceKey }, cognitoDeviceKey: "us-east-1_b", at: "t", details });
   await accounts.touchDevice("u", DEVICE.installationId, { cognitoDeviceKey: "us-east-1_b", at: "t", details });
   for (const from of ["PENDING", "ACTIVE"] as const) await accounts.removeDevice("u", { version: 0, installationId: DEVICE.installationId, from, at: "t", recentSwaps: [] });
-  await accounts.claimProfile("u", { key: "k", at: "t", installationId: DEVICE.installationId, maxProfiles: 1 });
+  await accounts.claimProfile("u", { key: "k", claimedAt: "t", installationId: DEVICE.installationId, partial: true, parts: [], profile: "c", person: "h" }, 1);
+  for (const from of [{ key: "p", partial: true as const, profile: "c" }, { key: "p", profile: "c" }, { key: "p" }]) {
+    await accounts.moveProfile("u", { from, to: { key: "k", claimedAt: "t" } });
+    await accounts.moveProfile("u", { from, to: { key: "k", claimedAt: "t" }, counted: { version: 0, field: "recentCorrections", times: ["t"] } });
+  }
+  for (const anchor of ["n", undefined]) await accounts.rebindProfile("u", "k", { profile: "c", ...(anchor ? { anchor } : {}) });
+  for (const last of [true, false]) for (const seen of [0, 3]) await accounts.takeTrialSignup("u", { profile: "p", site: "s", person: "h", at: "t", seen, last });
+  await accounts.startTrial("u", TRIAL);
+  await accounts.acceptTerms("u", { version: "2026-10", at: "t", installationId: null, network: null });
+  await accounts.signOutBefore("u", "t");
   // The owner's: no limit to name.
   await accounts.registerDevice("u", { version: 1, device: DEVICE, was: null, maxDevices: null });
-  await accounts.claimProfile("u", { key: "k", at: "t", installationId: null, maxProfiles: null });
+  await accounts.claimProfile("u", { key: "k", claimedAt: "t" }, null);
   await accounts.profileSalt("u", "s");
   await accounts.grantTester("u", { grantedBy: "o", grantedAt: "t" }, { at: "t", actor: "o", action: "tester.invite", target: "u" });
   await accounts.cancelTester("u", { at: "t", by: "o" }, { at: "t", actor: "o", action: "tester.cancel", target: "u" });
@@ -426,5 +463,16 @@ test("every write names in its expressions each name and value it is sent, as Dy
   for (const write of writes) {
     const text = `${write.UpdateExpression ?? ""} ${write.ConditionExpression ?? ""}`;
     for (const name of [...Object.keys(write.ExpressionAttributeNames ?? {}), ...Object.keys(write.ExpressionAttributeValues ?? {})]) assert.match(text, new RegExp(`${name}(?![A-Za-z0-9_])`), `${name} in ${text}`);
+    assert.deepEqual(reservedIn(text), [], text);
   }
+  // The reads' too.
+  await accounts.record("u");
+  await accounts.testers();
+  for (const command of sent) {
+    const input = command.input as { KeyConditionExpression?: string; FilterExpression?: string; ProjectionExpression?: string };
+    const text = `${input.KeyConditionExpression ?? ""} ${input.FilterExpression ?? ""} ${input.ProjectionExpression ?? ""}`;
+    assert.deepEqual(reservedIn(text), [], text);
+  }
+  // As the check that would have caught it: `partial` and `status` named bare.
+  assert.deepEqual(reservedIn("partial = :true AND attribute_exists(PK) AND #status = :s"), ["partial"]);
 });

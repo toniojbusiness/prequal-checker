@@ -160,7 +160,8 @@ export interface Me {
   device?: { status: DeviceStatus | "UNREGISTERED"; swapsLeft: number | null };
   /** The installation named by X-Installation-Id and the account's session: held here, by another computer (taken over from this one, `takenOver`), or by none. */
   session?: { state: "HELD" | "HELD_ELSEWHERE" | "NONE"; leaseUntil?: string; heldBy?: SessionHolder; takenOver?: boolean };
-  profiles?: { used: number; max: number | null; salt: string };
+  /** The people claimed, the plan's, the salt fingerprints are derived with, and the person swaps (POST /profiles/claim `swap`) of 30 days: how many, how many left (null: no limit) and when the next frees up with none left. */
+  profiles?: { used: number; max: number | null; salt: string; swapsPer30Days?: number | null; swapsLeft?: number | null; nextSwapAt?: string | null };
 }
 
 /** POST /terms. */
@@ -294,6 +295,8 @@ export interface RunStart {
   profile: string;
   /** For a site run alone. */
   site?: string;
+  /** The fingerprint of the person the profile is (profileService.ts), as claimed: one the account hasn't claimed is refused, 409 profile_not_claimed. */
+  fingerprint: string;
 }
 
 /**
@@ -317,10 +320,11 @@ export interface TrialSignups {
   signupsLeft: number;
 }
 
-/** POST /trial/signups {profile, site}: a sign-up starting on the free trial, the codes as POST /runs's. */
+/** POST /trial/signups {profile, site, fingerprint}: a sign-up starting on the free trial, the codes and the person's fingerprint as POST /runs's. */
 export interface TrialSignupStart {
   profile: string;
   site: string;
+  fingerprint: string;
 }
 
 /** POST /trial/signups's answer: whether a sign-up was taken now, and why; the trial's counts, null for an account not on it. */
@@ -336,10 +340,36 @@ export interface RunFailed {
   detail?: string;
 }
 
-/** POST /profiles/claim: `max` null for no limit (the owner's account, and Run's). */
+/**
+ * POST /profiles/claim: the person the profile `profile` (its code, as POST /runs's) is, by their
+ * fingerprint (profileService.ts); `partial` with the `parts` of the date of birth and SSN it has;
+ * `replaces`, its partial fingerprints with less; `anchor`, the fingerprint of the date of birth and
+ * SSN, for a whole identity; `swap` to replace a person claimed before; `keep`, the codes of this
+ * computer's other profiles, whose people a swap never gives up.
+ */
+export interface ProfileClaim {
+  fingerprint: string;
+  profile: string;
+  partial?: true;
+  parts?: Array<"dateOfBirth" | "ssn">;
+  replaces?: string[];
+  anchor?: string;
+  swap?: true;
+  keep?: string[];
+}
+
+/** How a claim went: a new person, the same, a partial claim completed, a name corrected, or a person swapped in. */
+export type ClaimChange = "new" | "same" | "completed" | "corrected" | "swapped";
+
+/**
+ * POST /profiles/claim's answer: `max` null for no limit (the owner's account, and Run's); the
+ * person swaps left of the plan's in 30 days (null: no limit). Past the plan's people it is 409
+ * profile_limit_reached (`max`, `swapsLeft`, `swapsPer30Days`, `nextSwapAt`, and `replaceable`:
+ * whether a swap could give one up); a swap with none left, 409 profile_swap_limit_reached.
+ */
 export interface ProfileClaimed {
-  profile: { new: boolean };
-  profiles: { used: number; max: number | null };
+  profile: { new: boolean; change?: ClaimChange };
+  profiles: { used: number; max: number | null; swapsLeft?: number | null; swapsPer30Days?: number | null };
 }
 
 /** A tester, as the owner's routes answer it (GET, POST, DELETE /admin/testers). */

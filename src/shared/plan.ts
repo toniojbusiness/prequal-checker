@@ -1,4 +1,4 @@
-import type { PlanView, ProfileLimit, UpgradeAction } from "./types";
+import type { PlanView, ProfileClaimView, ProfileLimit, UpgradeAction } from "./types";
 
 const NAMES = { pro: "Pro", run: "Run", business: "Business" } as const;
 
@@ -49,6 +49,39 @@ export function profileLimitNote(limit: ProfileLimit): string {
   const people = `${max} ${max === 1 ? "person" : "people"}`;
   if (limit.trial) return `The free trial covers ${people}.`;
   return `Your plan covers ${people}. ${limit.run ? "Remove one first." : "Remove one, or switch to OneProfile Run for any number."}`;
+}
+
+/** The action that swaps the person a profile is for one of the plan's (POST /profiles/claim `swap`). */
+export const REPLACE_PERSON = "Replace this person";
+
+/** The person swaps a plan allows, in words: "1 of your 2 person swaps", "a person swap" with no number known. */
+function swapsOf(view: Pick<ProfileClaimView, "swapsPer30Days">): string {
+  const n = view.swapsPer30Days;
+  return typeof n === "number" ? `1 of your ${n} person swap${n === 1 ? "" : "s"}` : "a person swap";
+}
+
+/**
+ * Why the profile `view` names didn't run, as its person isn't one the plan covers (a profile edited
+ * into another person, or a new one, past the plan's people), and what helps: Replace this person
+ * (one of the plan's person swaps in 30 days), or with none left when the next is free, or with every
+ * person in another profile here, removing one.
+ */
+export function claimRefusal(view: ProfileClaimView, format: DateFormat = {}): string {
+  const max = view.max ?? 0;
+  const head = `${view.trial ? "Your free trial covers" : "Your plan covers"} ${max} ${max === 1 ? "person" : "people"}, and ${view.profile} is a different person.`;
+  const more = view.trial ? "choose a plan" : "switch to OneProfile Run for any number";
+  if (!view.replaceable) return `${head} Your other profiles here are the ${max === 1 ? "person" : "people"} it covers: remove one first, or ${more}.`;
+  if (view.swapsLeft === 0) {
+    const next = view.nextSwapAt && !Number.isNaN(Date.parse(view.nextSwapAt)) ? new Date(view.nextSwapAt).toLocaleDateString(format.locale, { month: "short", day: "numeric", timeZone: format.timeZone }) : null;
+    return `${head} You've used your person swaps for the last 30 days${next ? `: the next is free on ${next}` : ""}. Change the profile back, or ${more}.`;
+  }
+  return `${head} To run them, use ${REPLACE_PERSON} on your Account: it uses ${swapsOf(view)} in 30 days.`;
+}
+
+/** What Replace this person asks before it swaps: which person it replaces, and that it uses a swap. */
+export function replaceQuestion(view: ProfileClaimView): string {
+  const left = typeof view.swapsLeft === "number" && typeof view.swapsPer30Days === "number" ? ` You have ${view.swapsLeft} of ${view.swapsPer30Days} left.` : "";
+  return `Replace a person with ${view.profile}? ${view.profile} takes the place of the person this profile was before, or of one no other profile here is, who then can't run. It uses ${swapsOf(view)} in 30 days, and can't be undone.${left}`;
 }
 
 /** Where the terms say to reach us (legal/terms-of-service.md, section 3). */

@@ -99,6 +99,18 @@ test("deleting the app's data doesn't give a computer a second trial: the machin
   assert.equal(body(fresh).account.access.reason, "trial_used_on_this_computer");
 });
 
+test("GET /me's profiles: the people claimed, the plan's, the salt, and the person swaps left in 30 days, with when the next frees up", async () => {
+  const { accounts, put } = memoryAccounts();
+  await accept(accounts);
+  put("USER#user-123", "SUBSCRIPTION", { status: "ACTIVE", plan: "pro", currentPeriodEnd: "2026-11-14T00:00:00Z" });
+  put("USER#user-123", "ACCOUNT", { activeProfiles: 2, recentPersonSwaps: ["2026-09-01T00:00:00Z", "2026-10-01T00:00:00Z"] });
+  const { salt, ...profiles } = body(await ask(accounts)).profiles;
+  assert.match(salt, /^[A-Za-z0-9_-]{22}$/);
+  assert.deepEqual(profiles, { used: 2, max: 2, swapsPer30Days: 2, swapsLeft: 1, nextSwapAt: null }, "September's is older than 30 days");
+  put("USER#user-123", "ACCOUNT", { recentPersonSwaps: ["2026-10-01T00:00:00Z", "2026-10-10T00:00:00Z"] });
+  assert.deepEqual(body(await ask(accounts)).profiles.nextSwapAt, "2026-10-31T00:00:00Z");
+});
+
 test("without a machine key, or with one that isn't one, no trial starts, and nothing is written", async () => {
   for (const key of [null, "", "not-a-key", `${THIS_COMPUTER}x`, "../../etc/passwd/../../etc/passwd/../../etc/pa"]) {
     const { accounts, keys } = memoryAccounts();
@@ -118,7 +130,7 @@ test("the owner's account (its token's owners group) is OWNER, with no limits, n
     const owner = body(await me(accounts)(signedIn("GET /me", { ...claims, "cognito:groups": groups }, { headers: { "x-installation-id": INSTALLATION, "x-machine-key": THIS_COMPUTER } })));
     assert.deepEqual([owner.account.state, owner.account.plan, owner.account.access, owner.account.role, owner.account.tester], ["OWNER", null, { allowed: true, reason: "owner" }, "owner", null], String(groups));
     assert.deepEqual(owner.entitlements, { maxDevices: null, maxProfiles: null, swapsPer30Days: null });
-    assert.deepEqual([owner.device.swapsLeft, owner.profiles.max], [null, null]);
+    assert.deepEqual([owner.device.swapsLeft, owner.profiles.max, owner.profiles.swapsLeft], [null, null, null]);
   }
   assert.equal(item("USER#user-123", "TRIAL"), undefined);
   // Nothing the app sends makes it the owner's: not a header, nor a group of another name, nor the claim on an ID token.

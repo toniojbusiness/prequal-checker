@@ -65,7 +65,12 @@ export function removed(): Response {
 
 /** The account's removals of the last SWAP_DAYS days, oldest first: anything older, or not a time, falls away. */
 export function recentSwaps(account: Pick<AccountItem, "recentSwaps"> | null, now: Date): string[] {
-  return within(account?.recentSwaps, now, SWAP_DAYS * DAY_MS);
+  return recentOf(account?.recentSwaps, now);
+}
+
+/** The times of `times` (an account's list of them: its removals, person swaps or corrections) in the last SWAP_DAYS days, oldest first. */
+export function recentOf(times: unknown, now: Date): string[] {
+  return within(times, now, SWAP_DAYS * DAY_MS);
 }
 
 function within(times: unknown, now: Date, spanMs: number): string[] {
@@ -77,8 +82,13 @@ function within(times: unknown, now: Date, spanMs: number): string[] {
 
 /** The removals left now, of the plan's `allowed` in SWAP_DAYS days, and when the next one frees up when none is left; with no limit (null, the owner's), null and null. */
 export function swapsLeft(account: Pick<AccountItem, "recentSwaps"> | null, allowed: number | null, now: Date): { left: number | null; nextSwapAt: string | null } {
+  return leftOf(account?.recentSwaps, allowed, now);
+}
+
+/** Of `allowed` in SWAP_DAYS days, those `times` leave now, and when the next frees up when none is left; with no limit (null), null and null. */
+export function leftOf(times: unknown, allowed: number | null, now: Date): { left: number | null; nextSwapAt: string | null } {
   if (allowed === null) return { left: null, nextSwapAt: null };
-  const used = recentSwaps(account, now);
+  const used = recentOf(times, now);
   const left = Math.max(0, allowed - used.length);
   // The oldest removal that keeps the count at the limit leaves the window first.
   const freeing = used[used.length - allowed];

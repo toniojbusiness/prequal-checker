@@ -69,8 +69,9 @@ export class Payments extends Construct {
     stripeKey.grantRead(portal.role);
     api.route("POST", "/billing/portal", portal.function, { throttle });
 
-    // Reads the account's partition, a run's record, its runs' covers of the last day (its own
-    // partition) and the month's count; puts a run's record with its OPENRUNS item (a transaction),
+    // Reads the account's partition (the run's person's claim among it, keyed with the fingerprint
+    // secret), a run's record, its runs' covers of the last day (its own partition) and the month's
+    // count; puts a run's record with its OPENRUNS item (a transaction),
     // then moves it on as Stripe answers: its payment's id, then charged with its cover put, waiting
     // on the customer's bank, or refused with its OPENRUNS item deleted (transactions of an update,
     // a put or a delete). Stripe's page for a bank's confirmation comes back to the downloads pages.
@@ -78,11 +79,12 @@ export class Payments extends Construct {
       ...props,
       handler: "runsStart",
       description: "POST /runs: a run starting; on OneProfile Run, charged once on the saved card before it starts, unless a retry",
-      environment,
+      environment: { ...environment, FINGERPRINT_SECRET_ARN: data.fingerprintSecret.secretArn },
       timeout,
     });
     data.grant(runs.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
     stripeKey.grantRead(runs.role);
+    data.fingerprintSecret.grantRead(runs.role);
     api.route("POST", "/runs", runs.function);
 
     // Reads the account's partition, a run's record (and a retry's run) and the month's count;

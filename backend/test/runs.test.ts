@@ -8,11 +8,13 @@ import { refundHandler } from "../src/handlers/runsRefund.ts";
 import { runsHandler } from "../src/handlers/runsStart.ts";
 import { sweepHandler } from "../src/handlers/runsSweep.ts";
 import { logger } from "../src/lib/log.ts";
+import { profileKeyOf } from "../src/lib/profiles.ts";
 import { type CoverItem, monthEnd, RETRY_HOURS, retryOf, type RunAsked, runsIn, type Sender, tableRuns, usageAfter } from "../src/lib/runs.ts";
 import { CURRENT_TERMS } from "../src/lib/terms.ts";
 import { memoryAccounts } from "./accounts.ts";
 import { type FakeCard, fakeProvider, memoryRuns } from "./billingFakes.ts";
 import { signedIn } from "./events.ts";
+import { reservedIn } from "./reservedWords.ts";
 
 // OneProfile Run's runs, each charged as it starts, before the app starts it (docs/aws-architecture.md, "OneProfile Run, charged as each run starts").
 
@@ -27,9 +29,15 @@ const RUN_5 = "55555555-5555-4555-8555-555555555555";
 const SAM = "profileSam000000000000";
 const JO = "profileJo0000000000000";
 const site = (n: number) => `site${String(n).padStart(18, "0")}`;
-/** A YOLO start of `profile`'s (a section, its Continue, a pass over Needs you), and a site run alone. */
-const YOLO: RunAsked = { kind: "yolo", profile: SAM };
-const alone = (n: number, profile = SAM): RunAsked => ({ kind: "site", profile, site: site(n) });
+/** A run's body as the app says it, but its person's fingerprint: a YOLO start of `profile`'s (a section, its Continue, a pass over Needs you), and a site run alone. */
+type Said = Omit<RunAsked, "person"> & { fingerprint?: string };
+const YOLO: Said = { kind: "yolo", profile: SAM };
+const alone = (n: number, profile = SAM): Said => ({ kind: "site", profile, site: site(n) });
+const SECRET = "backend-secret-of-the-tests-0123456789";
+/** The fingerprint of the person a profile is, unless edited (fingerprint), as the app claims it before each run. */
+const personOf = (profile: string) => profile.padEnd(43, "f");
+/** Another person's: the profile edited into them. */
+const ROBIN = "R".repeat(43);
 const body = (response: { body?: string }) => JSON.parse(response.body ?? "");
 const quiet = logger({ info: () => undefined, warn: () => undefined, error: () => undefined });
 const PAGES = { success: "https://downloads.example.com/billing/success.html", cancel: "https://downloads.example.com/billing/cancel.html" };
@@ -57,10 +65,21 @@ async function account(plan: "run" | "pro" | null = "run", more: { provider?: st
   const { runs, before } = memoryRuns(memory);
   let now = new Date("2026-10-14T12:00:00Z");
   const claims = { sub: userId, token_use: "access", device_key: KEY, ...(more.owner ? { "cognito:groups": "[owners]" } : {}) };
-  const options = { now: () => now, provider: stripe.provider, runs, pages: PAGES, log: quiet };
+  const options = { now: () => now, provider: stripe.provider, runs, pages: PAGES, secret: async () => SECRET, log: quiet };
   const headers = { "x-installation-id": INSTALLATION };
   const startHandler = runsHandler(() => memory.accounts, options);
-  const start = async (runId: unknown, asked: unknown) => startHandler(signedIn("POST /runs", claims, { headers, body: JSON.stringify({ runId, ...(asked as object) }) }));
+  /** The person `fingerprint` claimed (POST /profiles/claim) as the person `person`, as the app claims a profile before it runs. */
+  const claim = (fingerprint: string, person = `person-${fingerprint.slice(0, 8)}`) => {
+    const sk = `PROFILE#${profileKeyOf(fingerprint, SECRET)}`;
+    if (!memory.item(`USER#${userId}`, sk)) memory.put(`USER#${userId}`, sk, { claimedAt: "2026-10-14T00:00:00Z", person });
+  };
+  /** POST /runs: the run `asked`, for its profile's person (claimed, unless `fingerprint` names another), as the app says it. */
+  const start = async (runId: unknown, asked: unknown) => {
+    const said = asked as Partial<Said> | undefined;
+    const fingerprint = said?.fingerprint ?? (typeof said?.profile === "string" && said.profile.length === 22 ? personOf(said.profile) : undefined);
+    if (!said?.fingerprint && fingerprint) claim(fingerprint);
+    return startHandler(signedIn("POST /runs", claims, { headers, body: JSON.stringify({ runId, ...(said as object), ...(fingerprint ? { fingerprint } : {}) }) }));
+  };
   const begin = async (runId: string) => beginHandler(() => memory.accounts, options)({ ...signedIn("POST /runs/{runId}/begin", claims, { headers }), pathParameters: { runId } });
   const refund = async (runId: string, said: unknown = { reason: "start_failed", detail: "The site panel couldn't open" }) =>
     refundHandler(() => memory.accounts, options)({ ...signedIn("POST /runs/{runId}/refund", claims, { headers, body: JSON.stringify(said) }), pathParameters: { runId } });
@@ -70,7 +89,7 @@ async function account(plan: "run" | "pro" | null = "run", more: { provider?: st
   const open = () => memory.keys().filter((key) => key.startsWith("OPENRUNS|"));
   /** The Stripe calls of `call` made. */
   const made = (call: string) => stripe.calls.filter((c) => c.call === call).length;
-  return { ...memory, stripe, before, start, begin, refund, sweep, me, run, open, made, at: (iso: string) => (now = new Date(iso)) };
+  return { ...memory, stripe, before, start, claim, begin, refund, sweep, me, run, open, made, at: (iso: string) => (now = new Date(iso)) };
 }
 
 test("a new run is charged before it may start, once: its id said again, or twice at once, is the same charge", async () => {
@@ -78,8 +97,8 @@ test("a new run is charged before it may start, once: its id said again, or twic
   const first = await t.start(RUN_1, YOLO);
   assert.deepEqual([first.statusCode, body(first)], [200, CHARGED(RUN_1)]);
   assert.deepEqual(t.stripe.calls.filter((c) => c.call === "prepareRunPayment"), [{ call: "prepareRunPayment", userId: "user-123", customerId: "cus_1", runId: RUN_1, amountCents: 1995 }]);
-  assert.deepEqual(t.run(RUN_1), { runId: RUN_1, kind: "yolo", startedAt: "2026-10-14T12:00:00Z", state: "paid", amountCents: 1995, paymentIntentId: "pi_2", paidAt: "2026-10-14T12:00:00Z", expiresAt: 1_791_979_200 + 400 * 86_400 });
-  assert.deepEqual(t.item("RUNS#user-123", `COVER#2026-10-14T12:00:00Z#${RUN_1}`), { runId: RUN_1, startedAt: "2026-10-14T12:00:00Z", kind: "yolo", profile: SAM, expiresAt: 1_791_979_200 + 48 * 3600 });
+  assert.deepEqual(t.run(RUN_1), { runId: RUN_1, kind: "yolo", person: `person-${personOf(SAM).slice(0, 8)}`, startedAt: "2026-10-14T12:00:00Z", state: "paid", amountCents: 1995, paymentIntentId: "pi_2", paidAt: "2026-10-14T12:00:00Z", expiresAt: 1_791_979_200 + 400 * 86_400 });
+  assert.deepEqual(t.item("RUNS#user-123", `COVER#2026-10-14T12:00:00Z#${RUN_1}`), { runId: RUN_1, startedAt: "2026-10-14T12:00:00Z", kind: "yolo", profile: SAM, person: `person-${personOf(SAM).slice(0, 8)}`, expiresAt: 1_791_979_200 + 48 * 3600 });
   assert.deepEqual(t.open(), [`OPENRUNS|2026-10-14T12:00:00Z#user-123#${RUN_1}`], "its money at stake until its first site starts");
   // The app trying again after a timeout: the same answer, nothing asked of Stripe again.
   t.at("2026-10-14T12:00:30Z");
@@ -157,10 +176,41 @@ test("within 24 hours of a charged pass, every start of the same profile is part
   assert.equal(t.stripe.kept().length, 3, "two passes of Sam's and Jo's");
 });
 
+test("a run is for a person the account claimed: one not claimed is refused on any plan, nothing charged or written", async () => {
+  for (const [plan, more] of [["run", {}], ["pro", {}], [null, {}], ["run", { owner: true }]] as const) {
+    const t = await account(plan, more);
+    // The profile edited into Robin, whose claim was refused (or never asked).
+    for (const asked of [{ ...YOLO, fingerprint: ROBIN }, { ...alone(1), fingerprint: ROBIN }]) {
+      const refused = await t.start(RUN_1, asked);
+      assert.deepEqual([refused.statusCode, body(refused).error], [409, "profile_not_claimed"], JSON.stringify([plan, more, asked.kind]));
+    }
+    assert.deepEqual([t.stripe.calls, t.keys().filter((key) => key.startsWith("RUNS#") || key.startsWith("OPENRUNS"))], [[], []]);
+  }
+});
+
+test("a profile edited into another person between runs is a new run, charged again; its name corrected (the same person) is still part of the pass", async () => {
+  const t = await account();
+  assert.equal(body(await t.start(RUN_1, YOLO)).run.reason, "new_run");
+  await t.begin(RUN_1);
+  // Sam's profile edited into Robin, claimed (any number on Run): its next YOLO start and site alone are Robin's runs, charged.
+  t.claim(ROBIN, "person-robin");
+  t.at("2026-10-14T13:00:00Z");
+  assert.deepEqual(body(await t.start(RUN_2, { ...YOLO, fingerprint: ROBIN })).run, CHARGED(RUN_2).run);
+  assert.equal(t.run(RUN_2)?.person, "person-robin");
+  await t.begin(RUN_2);
+  assert.equal(body(await t.start(RUN_3, { ...alone(1), fingerprint: ROBIN })).run.reason, "retry", "Robin's own pass covers Robin's sites");
+  // Back to Sam: Sam's pass still covers Sam.
+  assert.equal(body(await t.start(RUN_4, YOLO)).run.reason, "retry");
+  // Sam's name corrected: the claim moved, the person kept (POST /profiles/claim, a correction), so it is still Sam's pass.
+  t.claim("T".repeat(43), `person-${personOf(SAM).slice(0, 8)}`);
+  assert.equal(body(await t.start(RUN_5, { ...YOLO, fingerprint: "T".repeat(43) })).run.reason, "retry");
+  assert.equal(t.stripe.kept().length, 2, "Sam's pass and Robin's");
+});
+
 test("a site run alone is one run, and running that site again within 24 hours is part of it; another site, or a YOLO start, is a run of its own", async () => {
   const t = await account();
   assert.deepEqual(body(await t.start(RUN_1, alone(1))).run, { id: RUN_1, charged: true, reason: "new_run", amountCents: 1995 });
-  assert.deepEqual(t.item("RUNS#user-123", `COVER#2026-10-14T12:00:00Z#${RUN_1}`), { runId: RUN_1, startedAt: "2026-10-14T12:00:00Z", kind: "site", profile: SAM, site: site(1), expiresAt: 1_791_979_200 + 48 * 3600 });
+  assert.deepEqual(t.item("RUNS#user-123", `COVER#2026-10-14T12:00:00Z#${RUN_1}`), { runId: RUN_1, startedAt: "2026-10-14T12:00:00Z", kind: "site", profile: SAM, person: `person-${personOf(SAM).slice(0, 8)}`, site: site(1), expiresAt: 1_791_979_200 + 48 * 3600 });
   t.at("2026-10-14T18:00:00Z");
   assert.equal(body(await t.start(RUN_2, alone(1))).run.reason, "retry");
   assert.equal(body(await t.start(RUN_3, alone(2))).run.reason, "new_run");
@@ -319,9 +369,11 @@ test("Pro, a trial, a tester's, the owner's and a test subscription's runs are c
   }
 });
 
-test("a run's body is checked: a UUID, a kind, the profile's code, and a site's for a site run alone", async () => {
+test("a run's body is checked: a UUID, a kind, the profile's code, a site's for a site run alone, and its person's fingerprint", async () => {
   const t = await account();
   for (const [runId, asked] of [
+    [RUN_1, { ...YOLO, fingerprint: "short" }],
+    [RUN_1, { ...YOLO, fingerprint: 42 }],
     [undefined, YOLO],
     ["not-a-uuid", YOLO],
     [RUN_1, { kind: "section", profile: SAM }],
@@ -340,14 +392,19 @@ test("a run's body is checked: a UUID, a kind, the profile's code, and a site's 
 
 test("the rules: a pass covers its profile's every start for 24 hours, a site run alone that site's; the month's count", () => {
   const now = new Date("2026-10-15T12:00:00Z");
+  const as = (asked: Said, person = "sam"): RunAsked => ({ ...asked, person });
   const cover = (runId: string, startedAt: string, asked: RunAsked): CoverItem => ({ runId, startedAt, ...asked, expiresAt: 0 });
-  const covers = [cover("pass", "2026-10-14T12:00:01Z", YOLO), cover("one", "2026-10-15T11:00:00Z", alone(3, JO))];
-  assert.equal(retryOf(YOLO, covers, now), "pass");
-  assert.equal(retryOf(alone(5), covers, now), "pass");
-  assert.equal(retryOf({ kind: "yolo", profile: JO }, covers, now), null, "a site alone covers no YOLO start");
-  assert.equal(retryOf(alone(3, JO), covers, now), "one");
-  assert.equal(retryOf(alone(4, JO), covers, now), null);
-  assert.equal(retryOf(YOLO, covers, new Date(Date.parse("2026-10-14T12:00:01Z") + RETRY_HOURS * 3_600_000)), null, "at 24 hours, over");
+  const covers = [cover("pass", "2026-10-14T12:00:01Z", as(YOLO)), cover("one", "2026-10-15T11:00:00Z", as(alone(3, JO), "jo"))];
+  assert.equal(retryOf(as(YOLO), covers, now), "pass");
+  assert.equal(retryOf(as(alone(5)), covers, now), "pass");
+  assert.equal(retryOf(as({ kind: "yolo", profile: JO }, "jo"), covers, now), null, "a site alone covers no YOLO start");
+  assert.equal(retryOf(as(alone(3, JO), "jo"), covers, now), "one");
+  assert.equal(retryOf(as(alone(4, JO), "jo"), covers, now), null);
+  assert.equal(retryOf(as(YOLO, "robin"), covers, now), null, "the profile edited into another person: a new run");
+  assert.equal(retryOf(as(alone(3, JO), "robin"), covers, now), null);
+  const { person: _person, ...before } = covers[0]!;
+  assert.equal(retryOf(as(YOLO), [before as CoverItem], now), null, "a cover from before people were kept covers nothing more");
+  assert.equal(retryOf(as(YOLO), covers, new Date(Date.parse("2026-10-14T12:00:01Z") + RETRY_HOURS * 3_600_000)), null, "at 24 hours, over");
   assert.deepEqual([monthEnd(new Date("2026-10-31T23:59:59Z")), monthEnd(new Date("2026-12-01T00:00:00Z"))], ["2026-11-01T00:00:00Z", "2027-01-01T00:00:00Z"]);
   assert.deepEqual(usageAfter({ periodEnd: "p1", runs: 4 }, "p1", "t"), { periodEnd: "p1", runs: 5, lastRunAt: "t" });
   assert.deepEqual(usageAfter({ periodEnd: "p0", runs: 4 }, "p1", "t"), { periodEnd: "p1", runs: 1, lastRunAt: "t" });
@@ -388,7 +445,7 @@ test("in DynamoDB: a run's items are in a partition of their own, its money at s
   assert.equal(await runs.start("u", run, true), "conflict");
 
   answer = () => ({});
-  const cover: CoverItem = { runId: RUN_1, startedAt: "2026-10-14T12:00:00Z", kind: "yolo", profile: SAM, expiresAt: 2 };
+  const cover: CoverItem = { runId: RUN_1, startedAt: "2026-10-14T12:00:00Z", kind: "yolo", profile: SAM, person: "sam", expiresAt: 2 };
   assert.equal(await runs.move("u", run, { from: ["charging", "confirming"], set: { state: "paid", paidAt: "2026-10-14T12:00:01Z", paymentIntentId: "pi_1" }, cover: { put: cover } }), "written");
   assert.deepEqual((sent.at(-1) as TransactWriteCommand).input.TransactItems, [
     {
@@ -430,4 +487,12 @@ test("in DynamoDB: a run's items are in a partition of their own, its money at s
   answer = () => ({});
   await runs.forget({ userId: "u", runId: RUN_1, startedAt: "2026-10-14T12:00:00Z" });
   assert.deepEqual(sent.at(-1)?.input, { TableName: T, Key: { PK: "OPENRUNS", SK: `2026-10-14T12:00:00Z#u#${RUN_1}` } });
+  // No expression names a word DynamoDB reserves bare (`state`, `runs` and `end` are: aliased).
+  for (const command of sent) {
+    const input = command.input as Record<string, unknown> & { TransactItems?: Array<Record<string, Record<string, unknown> | undefined>> };
+    for (const part of input.TransactItems ? input.TransactItems.flatMap((item) => Object.values(item)) : [input]) {
+      const text = ["UpdateExpression", "ConditionExpression", "KeyConditionExpression", "FilterExpression"].map((name) => String(part?.[name] ?? "")).join(" ");
+      assert.deepEqual(reservedIn(text), [], text);
+    }
+  }
 });

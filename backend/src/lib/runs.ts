@@ -15,10 +15,13 @@ import { RUN_PLAN } from "./plans.ts";
  * run alone, running that site again is. Neither is charged again.
  *
  * The app says each run as it starts (POST /runs): its id, which it makes, whether it is a YOLO
- * start or a site alone, and codes of the profile and the site, which it makes on the computer with
- * a key that never leaves it, so the backend can tell profiles and sites apart, but never which
- * they are. The backend alone decides what is charged, charges it (one PaymentIntent a run id), and
- * only then answers that the run may start. The app says again as the run's first site starts
+ * start or a site alone, codes of the profile and the site, which it makes on the computer with a
+ * key that never leaves it, so the backend can tell profiles and sites apart, but never which they
+ * are, and the fingerprint of the person the profile is now (POST /profiles/claim), which must be
+ * one of the account's claimed people. A run covers its person: a profile edited into another
+ * person between runs is a new run, charged again. The backend alone decides what is charged,
+ * charges it (one PaymentIntent a run id), and only then answers that the run may start. The app
+ * says again as the run's first site starts
  * (POST /runs/{runId}/begin): from then on nothing is refunded. A charged run whose first site
  * never starts is refunded: at once where the app says it failed to start (POST /runs/{runId}/refund),
  * and otherwise once its RETRY_HOURS are over (the hourly sweep, runsSweep.ts), as a run started
@@ -74,10 +77,11 @@ export type RefundReason = (typeof REFUND_REASONS)[number];
 /** How long the app's words on a failed start may be. */
 export const REFUND_DETAIL_LENGTH = 200;
 
-/** A run as the app says it: which kind, whose (the profile's code), and for a site run alone, which site (its code). */
+/** A run as the app says it: which kind, whose (the profile's code, and the person it is now: their claim's person, profiles.ts personOf), and for a site run alone, which site (its code). */
 export interface RunAsked {
   kind: RunKind;
   profile: string;
+  person: string;
   site?: string;
 }
 
@@ -85,6 +89,8 @@ export interface RunAsked {
 export interface RunItem {
   runId: string;
   kind: RunKind;
+  /** The person it was started for (profiles.ts personOf). */
+  person?: string;
   /** The server's time of its first request, ISO 8601: when its RETRY_HOURS start. */
   startedAt: string;
   state: RunState;
@@ -112,7 +118,7 @@ export interface RunItem {
   expiresAt: number;
 }
 
-/** A COVER#<startedAt>#<runId> item: what a charged run covers for RETRY_HOURS (RunAsked: a pass, its profile; a site alone, that site), so running it again within them charges nothing. */
+/** A COVER#<startedAt>#<runId> item: what a charged run covers for RETRY_HOURS (RunAsked: a pass, its profile as the same person; a site alone, that site), so running it again within them charges nothing. A cover from before people were kept (no `person`) covers nothing more. */
 export interface CoverItem extends RunAsked {
   runId: string;
   startedAt: string;
@@ -177,11 +183,12 @@ export const expiresAfter = (iso: string, days: number) => Math.floor(Date.parse
 
 /**
  * The charged run (of `covers`, those started within RETRY_HOURS of `now`) that `run` is part of:
- * for any run, a pass of the same profile; for a site run alone, also that site's own run alone.
- * Null where none is: a new run.
+ * for any run, a pass of the same profile and the same person; for a site run alone, also that
+ * site's own run alone, for the same person. Null where none is: a new run, as is one whose
+ * profile was edited into another person since.
  */
 export function retryOf(run: RunAsked, covers: readonly CoverItem[], now: Date): string | null {
-  const fresh = covers.filter((cover) => cover.profile === run.profile && now.getTime() - Date.parse(cover.startedAt) < RETRY_HOURS * 3_600_000);
+  const fresh = covers.filter((cover) => cover.profile === run.profile && cover.person === run.person && now.getTime() - Date.parse(cover.startedAt) < RETRY_HOURS * 3_600_000);
   const pass = fresh.find((cover) => cover.kind === "yolo");
   if (pass) return pass.runId;
   if (run.kind !== "site") return null;

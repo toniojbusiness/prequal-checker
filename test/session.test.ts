@@ -199,7 +199,7 @@ test("a route that needs the session has it taken, and is asked once more: a pro
   let claims = 0;
   routes["POST /profiles/claim"] = () => (++claims === 1 ? { status: 403, body: { error: "session_required" } } : { status: 200, body: { profile: { new: true }, profiles: { used: 1, max: 2 } } });
   routes["POST /sessions/lease"] = () => leased();
-  const answer = await backend.profiles.claim("f".repeat(43));
+  const answer = await backend.profiles.claim({ fingerprint: "f".repeat(43), profile: "p".repeat(22) });
   assert.deepEqual(answer, { profile: { new: true }, profiles: { used: 1, max: 2 } });
   assert.deepEqual(seen.map((r) => r.route), ["POST /profiles/claim", "POST /sessions/lease", "POST /profiles/claim"]);
   assert.equal(backend.session.current().state, "held");
@@ -207,11 +207,11 @@ test("a route that needs the session has it taken, and is asked once more: a pro
   claims = 0;
   routes["POST /sessions/lease"] = () => ({ status: 409, body: { error: "session_in_use", heldBy: HELD_BY } });
   backend.session.reset();
-  await assert.rejects(backend.profiles.claim("f".repeat(43)), /session_required/);
+  await assert.rejects(backend.profiles.claim({ fingerprint: "f".repeat(43), profile: "p".repeat(22) }), /session_required/);
   assert.equal(backend.session.current().state, "elsewhere");
   // And an answer of session_taken_over from a route is the session's to hear.
   routes["POST /profiles/claim"] = () => ({ status: 409, body: { error: "session_taken_over", takenBy: { label: "Den iMac", at: "2026-10-14T12:02:00Z" } } });
-  await assert.rejects(backend.profiles.claim("f".repeat(43)));
+  await assert.rejects(backend.profiles.claim({ fingerprint: "f".repeat(43), profile: "p".repeat(22) }));
   assert.deepEqual([backend.session.current().state, backend.session.current().heldBy?.label], ["taken-over", "Den iMac"]);
 });
 

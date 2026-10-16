@@ -8,11 +8,15 @@ import { type PaymentProvider, PLAN_PRICES_CENTS } from "../lib/payments.ts";
 import { RUN_PLAN } from "../lib/plans.ts";
 import { startRun } from "../lib/runPayments.ts";
 import { CODE, monthEnd, RUN_ID, RUN_KINDS, type RunAsked, runCustomer, type RunKind, type Runs, runsFromEnvironment, runsIn } from "../lib/runs.ts";
+import { fingerprintSecret } from "../lib/computers.ts";
+import { claimOf, FINGERPRINT, notClaimed, personOf, profileKeyOf } from "../lib/profiles.ts";
 import { stripeFromEnvironment } from "../lib/stripe.ts";
 
-/** What the run routes are given: the clock, the payment provider, the table's runs and the pages Stripe's come back to. Tests give their own. */
+/** What the run routes are given: the clock, the payment provider, the table's runs, the pages Stripe's come back to and the fingerprint secret. Tests give their own. */
 export interface RunsOptions {
   now?: () => Date;
+  /** The fingerprint secret (computers.ts), which a run's person is keyed with. */
+  secret?: () => Promise<string>;
   provider?: PaymentProvider;
   runs?: Runs;
   pages?: { success: string; cancel: string };
@@ -20,12 +24,15 @@ export interface RunsOptions {
 }
 
 /**
- * POST /runs {runId, kind, profile, site} (docs/api-contract.md), behind the account checks, from
- * the device that holds the session: the app says a run is starting (runs.ts), and on a OneProfile
- * Run account the backend charges it before the app may start it: $19.95 for the run's one profile,
- * on the account's saved card, off-session (runPayments.ts, startRun). A run that a charged run of
- * the last RETRY_HOURS covers (a pass of the same profile, as the app's codes say; or for a site run
- * alone, that site's own) is a retry, and charged nothing. The same run id said again (the app
+ * POST /runs {runId, kind, profile, site, fingerprint} (docs/api-contract.md), behind the account
+ * checks, from the device that holds the session: the app says a run is starting (runs.ts), for
+ * the person whose fingerprint it sends, which must be one of the account's claimed people (409
+ * profile_not_claimed otherwise, on any plan: a profile edited into a person past the plan's can't
+ * run). On a OneProfile Run account the backend charges it before the app may start it: $19.95 for
+ * the run's one profile, on the account's saved card, off-session (runPayments.ts, startRun). A run
+ * that a charged run of the last RETRY_HOURS covers (a pass of the same profile as the same person,
+ * as the app's codes and the person's claim say; or for a site run alone, that site's own) is a
+ * retry, and charged nothing. The same run id said again (the app
  * trying again after a timeout, or after its bank's confirmation) is the same run, charged once.
  *
  * 200 says the run may start (`charged`, or a `retry`; `not_charged` for any other account, whose
@@ -47,11 +54,17 @@ export function runsHandler(accounts: () => Accounts, options: RunsOptions = {})
         const kind = body?.kind;
         const profile = body?.profile;
         const site = body?.site;
+        const fingerprint = body?.fingerprint;
         const isCode = (value: unknown): value is string => typeof value === "string" && CODE.test(value);
-        if (typeof runId !== "string" || !RUN_ID.test(runId) || !RUN_KINDS.includes(kind as RunKind) || !isCode(profile) || (kind === "site" ? !isCode(site) : site !== undefined)) {
-          return json(400, { error: "bad_request", message: 'The body is {"runId": "<a UUID>", "kind": "yolo" | "site", "profile": "<the profile\'s code>", "site": "<the site\'s code, for a site run alone>"}: codes of 22 base64url characters' });
+        if (typeof runId !== "string" || !RUN_ID.test(runId) || !RUN_KINDS.includes(kind as RunKind) || !isCode(profile) || (kind === "site" ? !isCode(site) : site !== undefined) || typeof fingerprint !== "string" || !FINGERPRINT.test(fingerprint)) {
+          return json(400, { error: "bad_request", message: 'The body is {"runId": "<a UUID>", "kind": "yolo" | "site", "profile": "<the profile\'s code>", "site": "<the site\'s code, for a site run alone>", "fingerprint": "<the person\'s, as claimed>"}: codes of 22 base64url characters' });
         }
-        const asked: RunAsked = { kind: kind as RunKind, profile, ...(kind === "site" ? { site: site as string } : {}) };
+        const claim = claimOf(record, profileKeyOf(fingerprint, await (options.secret ?? fingerprintSecret)()));
+        if (!claim) {
+          log.info("run refused", { reason: "profile_not_claimed" });
+          return notClaimed();
+        }
+        const asked: RunAsked = { kind: kind as RunKind, profile, person: personOf(claim), ...(kind === "site" ? { site: site as string } : {}) };
         const customerId = runCustomer(record, status);
         if (!customerId) return answer(runId, false, "not_charged", null);
         const runs = options.runs ?? runsFromEnvironment();
