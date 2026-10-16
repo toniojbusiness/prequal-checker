@@ -121,6 +121,10 @@ const api: Api = {
     return true;
   },
   downloadUpdate: () => updateActions.push("download"),
+  getUpdateRequired: async () => ({ required: false }),
+  onUpdateRequired: on("updateRequired"),
+  updateNow: async () => void updateActions.push("update now"),
+  openInstaller: () => updateActions.push("installer"),
   // No backend, so no account: the Account card stays hidden.
   getAuth: async () => noAccount,
   getPlan: async () => ({ state: "unknown", plan: null, maxProfiles: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }),

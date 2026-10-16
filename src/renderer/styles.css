@@ -1326,6 +1326,46 @@ fieldset.field legend {
 }
 
 /*
+ * Update required (updateRequired.ts): a modal dialog over the whole window, the sign-in and in-use
+ * screens too, the app hidden behind the page's own background; the in-use screen's card. The site
+ * panel, a native view, is hidden while it shows (main.ts).
+ */
+.update-screen {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: var(--space-6);
+  border: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.update-screen[open] {
+  display: grid;
+  place-items: center;
+}
+
+.update-screen::backdrop {
+  background: var(--bg);
+}
+
+.update-dialog .account-actions .primary {
+  flex: 1;
+}
+
+.update-step:empty,
+.update-step[hidden] {
+  display: none;
+}
+
+.update-installer {
+  justify-self: start;
+  font-size: var(--text-sm);
+}
+
+/*
  * The sign-in screen (gate.ts): the whole window until an account may use the app, the sidebar and
  * stage hidden behind it. OneProfile's mark, name and line, then one panel (a dialog's radius and
  * shadow, as the in-use screen's) with the form or step, and the terms' line under it.

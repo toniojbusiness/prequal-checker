@@ -744,6 +744,25 @@ export type UpdateView =
   | { state: "available"; version: string; url: string };
 
 /**
+ * Whether the backend still serves this version of the app (src/main/api/updateGate.ts): while it
+ * doesn't, the Update required screen covers the window, and nothing else can be reached.
+ */
+export type UpdateRequiredView =
+  | { required: false }
+  | {
+      required: true;
+      /** This app's version, and the oldest the backend serves (null where its refusal didn't say). */
+      version: string;
+      minimumVersion: string | null;
+      /** Whether Update now installs the update in place and restarts (an installed Windows app), or opens its download. */
+      installs: boolean;
+      /** Where Update now is, where it installs (src/main/updates.ts' InstallStep). */
+      step: "idle" | "downloading" | "waiting" | "restarting" | "failed";
+      /** The environment's installer for this computer, the screen's fallback link; null where the build has no downloads. */
+      download: string | null;
+    };
+
+/**
  * The OneProfile account, for the sidebar's Account card (src/main/api/authService.ts): who is signed
  * in and where a sign-up, sign-in or password reset is. Never a token, a password or a code.
  */
@@ -1094,6 +1113,13 @@ export interface Api {
   installUpdate(): Promise<boolean>;
   /** Opens the available update's download in the browser. */
   downloadUpdate(): void;
+  /** Whether this version may still be used, and Update required's state. */
+  getUpdateRequired(): Promise<UpdateRequiredView>;
+  onUpdateRequired(callback: (view: UpdateRequiredView) => void): void;
+  /** Update required's Update now: downloads and installs the update with a restart, or opens its download where the app can't install it. */
+  updateNow(): Promise<void>;
+  /** Update required's fallback: opens the environment's installer in the browser. */
+  openInstaller(): void;
   /** The OneProfile account; signed in, whether the terms are accepted is asked of the backend once. */
   getAuth(): Promise<AuthView>;
   /** The signed-in account's plan and state, asked of the backend now ("unknown" signed out or offline). */

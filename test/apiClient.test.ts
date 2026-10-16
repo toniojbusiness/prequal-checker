@@ -87,6 +87,19 @@ test("a GET answers the backend's JSON, asking for JSON, with no Authorization w
   assert.equal(seen[0]?.headers.authorization, undefined);
 });
 
+test("every request says the app's version (X-App-Version), signed in or not, and a 426 update_required is an http error with the minimum it names", async () => {
+  answers = [json(200, { status: "ok" }), json(426, { error: "update_required", minimumVersion: "1.3.0", message: "Update" })];
+  const api = client({ appVersion: "1.2.2" });
+  await api.get("/health");
+  assert.equal(seen[0]?.headers["x-app-version"], "1.2.2");
+  const err = await failure(api.post("/runs", {}));
+  assert.equal(err.status, 426);
+  assert.equal(err.code, "update_required");
+  assert.deepEqual(err.details, { minimumVersion: "1.3.0" });
+  assert.equal(seen[1]?.headers["x-app-version"], "1.2.2");
+  assert.equal(seen.length, 2, "never tried again");
+});
+
 test("the access token goes as a Bearer Authorization, and never into an error", async () => {
   answers = [json(200, { userId: "u" }), json(403, { error: "forbidden" })];
   const api = client({ token: async () => "access-token-123" });

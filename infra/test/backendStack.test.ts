@@ -163,7 +163,8 @@ for (const name of ENVIRONMENTS) {
       assert.deepEqual(logs.map((st) => st.actions), [["logs:CreateLogStream", "logs:PutLogEvents"]]);
       assert.notEqual(logs[0]?.resource, "*");
     }
-    const calls = (fn: string) => allowed[`prequal-checker-${name}-${fn}`]?.filter((st) => !st.actions.every((action) => action.startsWith("logs:")));
+    // Not the minimum app version's read, which every function of the app's routes has (below).
+    const calls = (fn: string) => allowed[`prequal-checker-${name}-${fn}`]?.filter((st) => !st.actions.every((action) => action.startsWith("logs:")) && JSON.stringify(st.actions) !== '["ssm:GetParameter"]');
     const table = { "Fn::GetAtt": ["Table", "Arn"] };
     const pool = { "Fn::GetAtt": ["UserPool", "Arn"] };
     assert.deepEqual(calls("health"), []);
@@ -255,6 +256,20 @@ for (const name of ENVIRONMENTS) {
     }
     // Only the tester invite may make an account.
     assert.deepEqual(Object.entries(permissions(template)).filter(([, statements]) => statements.some((st) => st.actions.includes("cognito-idp:AdminCreateUser"))).map(([fn]) => fn), [`prequal-checker-${name}-adminTestersCreate`]);
+  });
+
+  test(`${name}: each function of a route the app calls is told the minimum app version's parameter and may read it alone; Stripe's webhook, the triggers and the sweep aren't, and no deploy makes it`, () => {
+    const allowed = permissions(template);
+    const variables = (fn: string) => Object.values(template.findResources("AWS::Lambda::Function")).find((f) => f.Properties.FunctionName === `prequal-checker-${name}-${fn}`)?.Properties.Environment.Variables;
+    const parameter = { "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, ":ssm:", { Ref: "AWS::Region" }, ":", { Ref: "AWS::AccountId" }, `:parameter/prequal-checker/${name}/min-app-version`]] };
+    const app = FUNCTIONS.filter((fn) => !["preSignUp", "postConfirmation", "runsSweep", "stripeWebhook"].includes(fn));
+    for (const fn of FUNCTIONS) {
+      const ssm = allowed[`prequal-checker-${name}-${fn}`]!.filter((st) => st.actions.some((action) => action.startsWith("ssm:")));
+      assert.deepEqual(ssm, app.includes(fn) ? [{ actions: ["ssm:GetParameter"], resource: parameter }] : [], fn);
+      assert.equal(variables(fn).MIN_APP_VERSION_PARAMETER, app.includes(fn) ? `/prequal-checker/${name}/min-app-version` : undefined, fn);
+    }
+    // The administrator's script sets it (npm run admin -- min-version): a deploy never resets it.
+    template.resourceCountIs("AWS::SSM::Parameter", 0);
   });
 
   test(`${name}: the functions that use the table are told its name, and GET /me where the terms' documents are`, () => {

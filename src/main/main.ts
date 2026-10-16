@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AuthView, type BackendStatus, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AuthView, type BackendStatus, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -320,8 +320,48 @@ function backend(): Backend {
       busy: () => !!activeRun || !!sideRuns.size || yoloGoing(),
     });
     if (!commandLine) backendApi.session.onChange(followSession);
+    backendApi.updates.onChange(followUpdateRequired);
   }
   return backendApi;
+}
+
+/**
+ * The environment's installer for this computer (scripts/release.mjs' latest names), the Update
+ * required screen's fallback; null where the build has no downloads.
+ */
+function installerUrl(): string | null {
+  const built = builtBackend();
+  if (built.state !== "configured" || !built.downloadsUrl) return null;
+  return `${built.downloadsUrl}/releases/${process.platform === "darwin" ? `${PRODUCT_NAME}-latest-mac-universal.dmg` : `${PRODUCT_NAME}-latest-win-x64.exe`}`;
+}
+
+/** The Update required screen's view: the update gate's word, and where Update now is. */
+function updateRequiredView(): UpdateRequiredView {
+  const required = backendApi?.updates.current();
+  if (!required) return { required: false };
+  return { required: true, version: app.getVersion(), minimumVersion: required.minimumVersion, installs: updates?.installs() ?? false, step: updates?.installs() ? updates.step() : "idle", download: installerUrl() };
+}
+
+/**
+ * The app's side of the update gate (src/main/api/updateGate.ts), at each change: the sidebar told,
+ * so the Update required screen covers the window and nothing else can be reached; the panel hidden
+ * under it; and once required, the YOLO run and the health check start nothing more (each ends
+ * before its next site), and a run waiting on the user ends where it is. A site running goes on to
+ * its end: the backend refuses whatever it would ask of it.
+ */
+function followUpdateRequired(): void {
+  const view = updateRequiredView();
+  toSidebar("update:required", view);
+  if (view.required === updateCovered) return;
+  updateCovered = view.required;
+  showPanel();
+  if (!view.required) return;
+  const message = "Stopped: this version of OneProfile is out of date. Update it to keep using OneProfile.";
+  console.log(`UPDATE REQUIRED ${view.minimumVersion ?? "a newer version"}, at ${view.version}`);
+  if (yoloGoing() || health) warnUser(message);
+  stopYolo();
+  stopHealth();
+  for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) if (run.resume) run.controller.abort(new SessionEnded(message));
 }
 
 /** Each site's last outcome, for the profile in use; test runs keep theirs apart. */
@@ -461,6 +501,8 @@ let notice: Notification | null = null;
 let panel: PanelStatus = { siteId: null, open: false };
 /** Whether the "In use on another computer" screen covers the window: the panel, a native view over the page, is hidden under it. */
 let covered = false;
+/** Whether the Update required screen covers it (followUpdateRequired): the panel is hidden under it too. */
+let updateCovered = false;
 /** Where the panel starts down the stage, below the sidebar page's header strip over it (panel:top). */
 let panelTop = 56;
 
@@ -550,7 +592,7 @@ function layout(): void {
 }
 
 /** What the sign-in screen and the steps after it are told while the app is shut (appOpen): never an account's data. */
-const SHUT_CHANNELS = new Set(["gate:status", "auth:status", "plan:status", "session:status", "devices:status", "update:changed"]);
+const SHUT_CHANNELS = new Set(["gate:status", "auth:status", "plan:status", "session:status", "devices:status", "update:changed", "update:required"]);
 
 /**
  * Tells the sidebar, while it is there: a run still settling as the app quits (SIGTERM, see
@@ -562,11 +604,16 @@ function toSidebar(channel: string, ...args: unknown[]): void {
   if (sidebar && !sidebar.isDestroyed() && !sidebar.webContents.isDestroyed()) sidebar.webContents.send(channel, ...args);
 }
 
-/** Shows or hides the panel, holding this site's page, and tells the sidebar. Under the in-use screen it stays hidden. */
+/** Shows or hides the panel, holding this site's page, and tells the sidebar. Under the in-use or Update required screen it stays hidden. */
 function setPanel(next: PanelStatus): void {
   panel = next;
-  if (site.webContents && !site.webContents.isDestroyed()) site.setVisible(next.open && !covered);
+  showPanel();
   toSidebar("panel:status", panel);
+}
+
+/** The panel shown where it is open and no screen covers the window. */
+function showPanel(): void {
+  if (site?.webContents && !site.webContents.isDestroyed()) site.setVisible(panel.open && !covered && !updateCovered);
 }
 
 function sendStatus(siteId: string, state: RunState, message: string, run = activeRun): void {
@@ -758,8 +805,9 @@ async function oneStart(start: () => Promise<void>): Promise<void> {
   }
 }
 
-/** Throws why no run may start: a site is running, or a health check is. */
+/** Throws why no run may start: an update is required, a site is running, or a health check is. */
 function canRun(): void {
+  if (backendApi?.updates.current()) throw new Error("This version of OneProfile is out of date. Update it to keep using OneProfile.");
   if (activeRun || sideRuns.size || yoloGoing()) throw new Error("A site is already running");
   if (health) throw new Error("A health check is running. Wait for it to end, or stop it.");
 }
@@ -801,7 +849,7 @@ function followSession(view: SessionView): void {
   const cover = elsewhere && view.screen;
   if (cover !== covered) {
     covered = cover;
-    if (site?.webContents && !site.webContents.isDestroyed()) site.setVisible(panel.open && !covered);
+    showPanel();
   }
   const was = sessionEnded;
   sessionEnded = elsewhere
@@ -2113,6 +2161,24 @@ function registerIpc(): void {
     fromSidebar(event);
     const view = updates?.current();
     if (view?.state === "available") void shell.openExternal(view.url);
+  });
+  ipcMain.handle("update:required", (event): UpdateRequiredView => {
+    fromSidebar(event);
+    return updateRequiredView();
+  });
+  // Update now: installed in place where this app can install its updates; its download opened where it can't.
+  ipcMain.handle("update:now", async (event) => {
+    fromSidebar(event);
+    if (!backendApi?.updates.current()) return;
+    if (updates?.installs()) return updates.installNow();
+    const view = updates?.current();
+    const url = view?.state === "available" ? view.url : installerUrl();
+    if (url) await shell.openExternal(url);
+  });
+  ipcMain.on("update:installer", (event) => {
+    fromSidebar(event);
+    const url = installerUrl();
+    if (url) void shell.openExternal(url);
   });
   ipcMain.handle("theme:get", (event) => {
     fromSidebar(event);
@@ -3599,6 +3665,8 @@ app.whenReady().then(async () => {
     backend().subscription.onAnswer(sendProfileLimit);
     followGate(backend().gate.view());
     void backend().gate.check();
+    // Whether the backend still serves this version, before any sign-in: GET /health's minimum.
+    void backend().status.check();
   }
   registerIpc();
   loadTheme();
@@ -3738,7 +3806,17 @@ function startUpdates(): void {
   updater.forceDevUpdateConfig = !app.isPackaged;
   // The installer is the whole app, never a web installer fetching it.
   updater.disableWebInstaller = true;
-  updates = new Updates({ mode: mode.mode, feedUrl: mode.feedUrl, updater, busy: runGoingOn, changed: (view) => toSidebar("update:changed", view), log: logUpdate });
+  updates = new Updates({
+    mode: mode.mode,
+    feedUrl: mode.feedUrl,
+    updater,
+    busy: runGoingOn,
+    changed: (view) => {
+      toSidebar("update:changed", view);
+      if (backendApi?.updates.current()) toSidebar("update:required", updateRequiredView());
+    },
+    log: logUpdate,
+  });
   updates.start();
   logUpdate(`Updates on (${mode.mode}), from ${mode.feedUrl}, at version ${app.getVersion()}`);
 }

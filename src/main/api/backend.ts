@@ -15,6 +15,7 @@ import { SitesService } from "./sitesService";
 import { StatusService } from "./statusService";
 import { SubscriptionService } from "./subscriptionService";
 import { TesterService } from "./testerService";
+import { UpdateGate } from "./updateGate";
 import { UpgradeService } from "./upgradeService";
 
 export interface BackendOptions {
@@ -22,7 +23,7 @@ export interface BackendOptions {
   userData: string;
   /** What encrypts the sign-in: the OS key (safeStorage), as the profiles' files are. */
   vault: Vault;
-  /** The app's version, in the requests' User-Agent. */
+  /** The app's version, in the requests' User-Agent and X-App-Version. */
   appVersion: string;
   /** The backend to use: the one the build was made for, by default. */
   config?: BackendConfig;
@@ -52,7 +53,9 @@ export interface BackendOptions {
  * again what the account is, so the Account card says it: the card only explains the backend's
  * answers, and never decides or unlocks anything itself. One that says another computer took
  * the account's session over (409 session_taken_over) tells the session; a route that needs the
- * session (403 session_required) has it taken, and is asked again.
+ * session (403 session_required) has it taken, and is asked again. One that says this version is
+ * older than the environment serves (426 update_required), as GET /health's minimum may too, tells
+ * the update gate (updateGate.ts).
  */
 export class Backend {
   readonly config: BackendConfig;
@@ -70,10 +73,13 @@ export class Backend {
   readonly testers: TesterService;
   readonly status: StatusService;
   readonly upgrade: UpgradeService;
+  /** Whether the backend still serves this version of the app. */
+  readonly updates: UpdateGate;
 
   constructor(options: BackendOptions) {
     this.config = options.config ?? builtBackend();
     const userAgent = `OneProfile/${options.appVersion} (${process.platform}; ${process.arch})`;
+    this.updates = new UpdateGate({ appVersion: options.appVersion, recheck: () => this.status.check() });
     this.auth = new AuthService({ config: this.config, file: path.join(options.userData, "auth.json"), vault: options.vault, api: () => this.api, userAgent, beforeSignOut: () => this.session.end() });
     this.api =
       this.config.state === "configured"
@@ -83,9 +89,11 @@ export class Backend {
             installationId: () => this.device.installationId(),
             machineKey: options.machineKey ?? machineKeyReader(),
             userAgent,
+            appVersion: options.appVersion,
             observe: (answer) => {
               const { path, code, body } = answer;
-              if (code === "device_removed" || (path === "/me" && (body as Me | undefined)?.device?.status === "REMOVED")) this.auth.removedHere();
+              if (code === "update_required") this.updates.refused(answer.details?.minimumVersion);
+              else if (code === "device_removed" || (path === "/me" && (body as Me | undefined)?.device?.status === "REMOVED")) this.auth.removedHere();
               else if (code === "signed_out") this.auth.signedOutByReset();
               else if (code) this.refused(path, code);
               this.session.observe(answer);
@@ -123,7 +131,7 @@ export class Backend {
     });
     this.profiles = new ProfileService(this.api, () => this.auth.signedIn());
     this.runs = new RunService(options.userData, this.api, { signedIn: () => this.auth.signedIn(), plan: () => this.subscription.last().plan, billed: () => void this.subscription.refresh() });
-    this.status = new StatusService(this.config, this.api);
+    this.status = new StatusService(this.config, this.api, (minimum) => this.updates.told(minimum));
     this.upgrade = new UpgradeService({
       api: this.api,
       signedIn: () => this.auth.signedIn(),

@@ -68,6 +68,11 @@ export interface ApiClientOptions {
   retryDelayMs?: number;
   /** Sent as the User-Agent, for the API's access log: the app and its version. */
   userAgent?: string;
+  /**
+   * The app's version (package.json's), sent as `X-App-Version` with every request: the backend
+   * refuses one older than the environment's minimum with 426 update_required (docs/api-contract.md).
+   */
+  appVersion?: string;
   /** Told of each answer, as it comes, before the request resolves. */
   observe?: (answer: Answer) => void;
   /**
@@ -163,6 +168,7 @@ export class ApiClient {
     };
     const headers: Record<string, string> = { accept: "application/json" };
     if (this.options.userAgent) headers["user-agent"] = this.options.userAgent;
+    if (this.options.appVersion) headers["x-app-version"] = this.options.appVersion;
     const token = await this.options.token?.();
     if (token) {
       headers.authorization = `Bearer ${token}`;

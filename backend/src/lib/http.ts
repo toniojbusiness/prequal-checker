@@ -1,4 +1,5 @@
 import type { APIGatewayProxyStructuredResultV2 } from "aws-lambda";
+import { APP_VERSION_HEADER, type MinimumVersion, minimumAppVersion, olderThan } from "./appVersion.ts";
 import { log as defaultLog, type Log } from "./log.ts";
 
 export type Response = APIGatewayProxyStructuredResultV2 & { statusCode: number };
@@ -33,22 +34,31 @@ export function timestamp(date: Date): string {
   return date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-/** What every API Gateway HTTP API event has: enough to say which request a line is about. */
+/** What every API Gateway HTTP API event has: enough to say which request a line is about, and the app's version header. */
 interface Request {
   requestContext: { requestId: string; routeKey: string };
+  headers?: Record<string, string | undefined>;
+}
+
+/** 426 update_required: the app is older than the environment's minimum (appVersion.ts), which it is told. */
+export function updateRequired(minimum: string): Response {
+  return json(426, { error: "update_required", minimumVersion: minimum, message: `This version of OneProfile is out of date: update to ${minimum} or later to keep using it` });
 }
 
 /**
  * A route's handler: `work`, with one log line per request (its route, status and time, never its
  * body or headers), and a 500 that says nothing of the cause for an error `work` throws, which is
- * logged instead.
+ * logged instead. Before `work`, an app older than the environment's minimum (`minimum`,
+ * appVersion.ts) is refused 426 update_required; null for a route the app doesn't call (Stripe's
+ * webhook) or that must always answer (GET /health).
  */
-export function route<E extends Request>(work: (event: E) => Response | Promise<Response>, log: Log = defaultLog) {
+export function route<E extends Request>(work: (event: E) => Response | Promise<Response>, log: Log = defaultLog, minimum: MinimumVersion | null = minimumAppVersion) {
   return async (event: E): Promise<Response> => {
     const started = Date.now();
     const { requestId, routeKey } = event.requestContext;
     try {
-      const response = await work(event);
+      const oldest = minimum ? await minimum() : null;
+      const response = oldest && olderThan(event.headers?.[APP_VERSION_HEADER], oldest) ? updateRequired(oldest) : await work(event);
       log.info("request", { route: routeKey, status: response.statusCode, ms: Date.now() - started, apiRequestId: requestId });
       return response;
     } catch (err) {

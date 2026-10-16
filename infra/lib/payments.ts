@@ -147,7 +147,7 @@ export class Payments extends Construct {
     data.grantIndexQuery(webhook.role);
     stripeKey.grantRead(webhook.role);
     this.webhookSecret.grantRead(webhook.role);
-    api.route("POST", "/webhooks/stripe", webhook.function, { open: true });
+    api.route("POST", "/webhooks/stripe", webhook.function, { open: true, fromApp: false });
   }
 }
 

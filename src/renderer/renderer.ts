@@ -9,6 +9,7 @@ import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
 import { initTesters } from "./testers";
 import { initSession } from "./session";
+import { initUpdateRequired } from "./updateRequired";
 import { initUpdates } from "./updates";
 import { tally as joinTally } from "./text";
 import { initVirtualList } from "./virtualList";
@@ -2223,6 +2224,7 @@ async function openApp(): Promise<void> {
     changed: () => renderSites(),
   });
   initUpdates(api, $("update"), { cleanError: cleanIpcError, log: addLog });
+  initUpdateRequired(api, h, $("update-screen") as HTMLDialogElement, cleanIpcError);
   // A save that failed or a record that couldn't be read, before the sidebar loaded and as it goes.
   api.onWarning((message) => addLog(message, true));
   for (const message of await orElse(api.warnings(), [], "The app's warnings")) addLog(message, true);

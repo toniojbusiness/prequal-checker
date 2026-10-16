@@ -11,7 +11,9 @@ import { adminCommand, type AdminDeps, timeOf, UsageError } from "../scripts/adm
 const NOW = new Date("2026-10-14T12:00:00.000Z");
 const USER = { userId: "8f1c2d3e-0000-4000-8000-000000000001", email: "sam@example.com" };
 
-function deps(env: AdminDeps["env"] = "dev", items: Record<string, Record<string, unknown>> = {}, groups: string[] = []) {
+function deps(env: AdminDeps["env"] = "dev", items: Record<string, Record<string, unknown>> = {}, groups: string[] = [], feeds: { feed: string; version: string }[] = [{ feed: "latest.yml", version: "1.3.0" }, { feed: "latest-mac.yml", version: "1.3.0" }]) {
+  /** The environment's minimum app version, as its SSM parameter holds it. */
+  const minimum: { version: string | null } = { version: null };
   const sent: Array<{ name: string; input: Record<string, unknown> }> = [];
   /** What the user pool was asked to change: a group joined or left, an account made. */
   const pool: string[] = [];
@@ -57,9 +59,15 @@ function deps(env: AdminDeps["env"] = "dev", items: Record<string, Record<string
     },
     operator: async () => "arn:aws:sts::000000000000:assumed-role/Admin/operator",
     now: () => NOW,
+    minimumVersion: {
+      get: async () => (minimum.version ? { version: minimum.version, setAt: "2026-10-14T11:00:00.000Z" } : null),
+      set: async (version) => void (minimum.version = version),
+      clear: async () => void (minimum.version = null),
+    },
+    publishedVersions: async () => feeds,
   };
   const writes = () => sent.filter((call) => !["QueryCommand", "GetCommand"].includes(call.name));
-  return { deps: value, sent, writes, pool, passwords };
+  return { deps: value, sent, writes, pool, passwords, minimum };
 }
 
 const run = (argv: string, context = deps()) => adminCommand(argv.match(/"[^"]*"|\S+/g)!.map((arg) => arg.replace(/^"|"$/g, "")), context.deps);
@@ -243,6 +251,40 @@ test("show says a tester's grant, and its state", async () => {
   assert.deepEqual(shown.items.tester, { grantedBy: "owner-id", grantedAt: "2026-10-14T00:00:00Z", endsAt: "2026-11-01T00:00:00Z" });
   const ended = JSON.parse(await run(`--env dev show ${USER.email}`, deps("dev", { ACCOUNT: { termsVersion: "2026-10" }, TESTER: { grantedBy: "owner-id", grantedAt: "2026-10-01T00:00:00Z", endsAt: "2026-10-14T00:00:00Z" } })));
   assert.deepEqual([ended.state, ended.access, ended.role], ["EXPIRED", { allowed: false, reason: "tester_ended" }, null]);
+});
+
+test("min-version sets, shows and clears the oldest app version the environment serves", async () => {
+  const context = deps();
+  assert.match(await run("--env dev min-version", context), /dev has no minimum app version/);
+  assert.match(await run("--env dev min-version 1.3.0", context), /Set dev's minimum app version to 1\.3\.0: older apps are refused \(426 update_required\) within 1 minute/);
+  assert.equal(context.minimum.version, "1.3.0");
+  assert.match(await run("--env dev min-version", context), /dev's minimum app version: 1\.3\.0 \(set 2026-10-14T11:00:00\.000Z\)/);
+  assert.match(await run("--env dev min-version --clear", context), /Cleared dev's minimum app version/);
+  assert.equal(context.minimum.version, null);
+  // Nothing of an account's is written.
+  assert.deepEqual(context.writes(), []);
+});
+
+test("min-version refuses a version no update feed offers yet, or no version, unless --force", async () => {
+  const behind = deps("dev", {}, [], [{ feed: "latest.yml", version: "1.3.0" }, { feed: "latest-mac.yml", version: "1.2.2" }]);
+  await assert.rejects(run("--env dev min-version 1.3.0", behind), /latest-mac\.yml offers 1\.2\.2.*nothing to update to\. Publish 1\.3\.0 first/);
+  assert.equal(behind.minimum.version, null);
+  await assert.rejects(run("--env dev min-version 1.2", behind), /takes a version such as 1\.3\.0, not "1\.2"/);
+  await assert.rejects(run("--env dev min-version v1.3.0", behind), UsageError);
+  const none = deps("dev", {}, [], []);
+  await assert.rejects(run("--env dev min-version 1.0.0", none), /no update feed is published/);
+  await run("--env dev min-version 9.0.0 --force", none);
+  assert.equal(none.minimum.version, "9.0.0");
+});
+
+test("min-version in prod needs --yes to change, and shows without it", async () => {
+  const context = deps("prod");
+  await assert.rejects(run("--env prod min-version 1.3.0", context), /add --yes/);
+  await assert.rejects(run("--env prod min-version --clear", context), /add --yes/);
+  assert.equal(context.minimum.version, null);
+  assert.match(await run("--env prod min-version", context), /prod has no minimum/);
+  await run("--env prod min-version 1.3.0 --yes", context);
+  assert.equal(context.minimum.version, "1.3.0");
 });
 
 test("a time is ISO 8601 in UTC, now, or a span from now", () => {

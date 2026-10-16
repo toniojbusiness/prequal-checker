@@ -1,11 +1,12 @@
-import { Duration, Lazy, RemovalPolicy } from "aws-cdk-lib";
+import { Duration, Lazy, RemovalPolicy, Stack } from "aws-cdk-lib";
 import { AccessLogFormat } from "aws-cdk-lib/aws-apigateway";
 import { type CfnStage, HttpApi, HttpMethod, HttpNoneAuthorizer, HttpStage, LogGroupLogDestination } from "aws-cdk-lib/aws-apigatewayv2";
 import { HttpUserPoolAuthorizer } from "aws-cdk-lib/aws-apigatewayv2-authorizers";
 import { HttpLambdaIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations";
 import { Alarm, ComparisonOperator, TreatMissingData } from "aws-cdk-lib/aws-cloudwatch";
 import { SnsAction } from "aws-cdk-lib/aws-cloudwatch-actions";
-import type { IFunction } from "aws-cdk-lib/aws-lambda";
+import { PolicyStatement } from "aws-cdk-lib/aws-iam";
+import type { Function as LambdaFunction } from "aws-cdk-lib/aws-lambda";
 import { LogGroup } from "aws-cdk-lib/aws-logs";
 import { Topic } from "aws-cdk-lib/aws-sns";
 import { EmailSubscription } from "aws-cdk-lib/aws-sns-subscriptions";
@@ -16,7 +17,9 @@ import { BackendFunction, type FeatureProps } from "./feature.ts";
 /**
  * The HTTP API, docs/api-contract.md's routes, and GET /health. Every route takes a Cognito access
  * token unless it is added open, as /health is. No CORS: the desktop app calls it from its main
- * process, never from a web page.
+ * process, never from a web page. Every route the app calls refuses an app older than the
+ * environment's minimum version (backend/src/lib/appVersion.ts), which its function reads from an
+ * SSM parameter the administrator's script sets: none until one is set.
  */
 export class Api extends Construct {
   readonly httpApi: HttpApi;
@@ -24,12 +27,17 @@ export class Api extends Construct {
   readonly alarms: Topic;
   /** The stage, which holds each throttled route's own limits (route's `throttle`). */
   private readonly stage: CfnStage;
+  /** The SSM parameter of the oldest app version the environment serves: only the admin script writes it, and no deploy makes it. */
+  readonly minimumAppVersion: { name: string; arn: string };
   /** The routes throttled below the stage's default, by route key: API Gateway's RouteSettings. */
   private readonly throttled: Record<string, { ThrottlingRateLimit: number; ThrottlingBurstLimit: number }> = {};
 
   constructor(scope: Construct, id: string, props: FeatureProps & { auth: Auth }) {
     super(scope, id);
     const { config, prefix, auth } = props;
+    // backend/src/lib/appVersion.ts' minimumParameterName.
+    const name = `/prequal-checker/${config.name}/min-app-version`;
+    this.minimumAppVersion = { name, arn: Stack.of(this).formatArn({ service: "ssm", resource: "parameter", resourceName: name.slice(1) }) };
     const authorizer = new HttpUserPoolAuthorizer("CognitoJwt", auth.userPool, { userPoolClients: [auth.appClient], identitySource: ["$request.header.Authorization"] });
     this.httpApi = new HttpApi(this, "HttpApi", { apiName: prefix, description: `Prequal Checker API (${config.name})`, createDefaultStage: false, defaultAuthorizer: authorizer });
     const accessLogs = new LogGroup(this, "AccessLogs", { logGroupName: `/aws/apigateway/${prefix}`, retention: config.logRetention, removalPolicy: RemovalPolicy.DESTROY });
@@ -86,9 +94,15 @@ export class Api extends Construct {
   /**
    * Routes `method path` (as docs/api-contract.md names it) to `fn`: behind the Cognito authorizer,
    * unless `open`; with limits of its own below the stage's (`throttle`), for a route each of whose
-   * requests costs more than its own (calls a provider that limits the account's calls).
+   * requests costs more than its own (calls a provider that limits the account's calls). `fn` reads
+   * the minimum app version, which it refuses an older app below, unless the app never calls the
+   * route (`fromApp` false: Stripe's webhook).
    */
-  route(method: keyof typeof HttpMethod, path: string, fn: IFunction, options: { open?: boolean; throttle?: { rateLimit: number; burstLimit: number } } = {}): void {
+  route(method: keyof typeof HttpMethod, path: string, fn: LambdaFunction, options: { open?: boolean; throttle?: { rateLimit: number; burstLimit: number }; fromApp?: boolean } = {}): void {
+    if (options.fromApp !== false) {
+      fn.addEnvironment("MIN_APP_VERSION_PARAMETER", this.minimumAppVersion.name);
+      fn.addToRolePolicy(new PolicyStatement({ actions: ["ssm:GetParameter"], resources: [this.minimumAppVersion.arn] }));
+    }
     const name = `${method}${path.replace(/[^A-Za-z0-9]/g, "")}`;
     const routes = this.httpApi.addRoutes({ path, methods: [HttpMethod[method]], integration: new HttpLambdaIntegration(name, fn), ...(options.open ? { authorizer: new HttpNoneAuthorizer() } : {}) });
     if (!options.throttle) return;

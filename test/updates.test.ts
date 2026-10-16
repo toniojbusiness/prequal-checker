@@ -120,6 +120,44 @@ test("offline, or a download that fails its checksum: nothing shows, and the nex
   assert.equal(updater.checks, 3);
 });
 
+test("Update now (Update required's): downloads the update, waits for the run going on, then restarts into it; with none to have, it says it failed", async () => {
+  const { updater, views, subject, setBusy } = updates("install");
+  assert.equal(subject.installs(), true);
+  assert.equal(subject.step(), "idle");
+  setBusy(true);
+  subject.installNow();
+  assert.equal(updater.checks, 1);
+  assert.equal(subject.step(), "downloading");
+  updater.emit("update-available", { version: "1.3.0", files: [] });
+  updater.emit("update-downloaded", { version: "1.3.0", files: [] });
+  assert.equal(subject.step(), "waiting", "not while a run goes on");
+  assert.deepEqual(updater.installs, []);
+  setBusy(false);
+  subject.installNow();
+  assert.deepEqual(updater.installs, [[true, true]]);
+  assert.equal(subject.step(), "restarting");
+  assert.ok(views.length > 0);
+
+  const none = updates("install");
+  none.subject.installNow();
+  none.updater.emit("update-not-available");
+  assert.equal(none.subject.step(), "failed");
+  none.subject.installNow();
+  assert.equal(none.subject.step(), "downloading", "tried again");
+  none.updater.emit("update-available", { version: "1.3.0", files: [] });
+  none.updater.emit("error", new Error("sha512 checksum mismatch"));
+  assert.equal(none.subject.step(), "failed");
+  assert.deepEqual(none.updater.installs, []);
+});
+
+test("Update now does nothing where the app can't install its updates: a Mac's opens the download instead (main.ts)", () => {
+  const { updater, subject } = updates("notify");
+  assert.equal(subject.installs(), false);
+  subject.installNow();
+  assert.equal(updater.checks, 0);
+  assert.equal(subject.step(), "idle");
+});
+
 test("it checks soon after the start and then now and then, on timers that never keep the app open", async () => {
   const updater = new FakeUpdater();
   const subject = new Updates({ mode: "install", feedUrl: FEED, updater, busy: () => false, changed: () => {}, log: () => {}, firstCheckMs: 5, everyMs: 20 });

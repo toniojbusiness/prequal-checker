@@ -36,6 +36,7 @@ import type { HandledEvent, Subscriptions } from "../lib/subscriptions.ts";
 export function webhookHandler(accounts: () => Accounts, options: BillingOptions = {}) {
   const deps = billingDeps(options);
   const ok = () => json(200, { received: true });
+  // Stripe calls it, not the app: no app version to refuse (route's `minimum` null).
   return route<APIGatewayProxyEventV2>(async (event) => {
     const body = Buffer.from(event.body ?? "", event.isBase64Encoded ? "base64" : "utf8");
     let received: WebhookEvent;
@@ -89,7 +90,7 @@ export function webhookHandler(accounts: () => Accounts, options: BillingOptions
     deps.log.info("webhook event handled", { ...about, outcome: outcome.outcome, status: outcome.status, stripeStatus: subscription.status, plan: outcome.plan ?? subscription.plan });
     await dropStaleMove(deps.provider(), subscription, deps.log, about);
     return ok();
-  }, deps.log);
+  }, deps.log, null);
 }
 
 /**

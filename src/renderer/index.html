@@ -246,6 +246,9 @@
     <!-- Over the whole window while another computer has the account's session (session.ts); the site panel is hidden under it. -->
     <div class="session-screen" id="session-screen" hidden></div>
 
+    <!-- Over everything, the sign-in and in-use screens too, while the backend no longer serves this version (updateRequired.ts): a modal dialog, the site panel hidden under it. -->
+    <dialog class="update-screen" id="update-screen" aria-label="Update required"></dialog>
+
     <script src="renderer.js"></script>
   </body>
 </html>

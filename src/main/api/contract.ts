@@ -85,6 +85,7 @@ export type ErrorCode =
   | "run_not_found"
   | "run_not_paid"
   | "run_begun"
+  | "update_required"
   | "internal_error";
 
 /** GET /health. */
@@ -92,6 +93,8 @@ export interface Health {
   status: "ok";
   environment: string;
   version: string;
+  /** The oldest app version the environment serves; null for none. Absent from a backend from before it. */
+  minimumAppVersion?: string | null;
 }
 
 /** A device's status: PENDING only for one left from before codes were dropped, which its next registration makes ACTIVE. */
