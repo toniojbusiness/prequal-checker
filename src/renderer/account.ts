@@ -27,7 +27,7 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
 /** A status's colour, as the card's pill shows it. */
 const PILL: Record<PlanStatus["tone"], string> = { info: "running", ok: "submitted", warn: "needs-user", danger: "failed" };
 
-export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string, onPlan: (plan: PlanView | null) => void = () => undefined): { refresh(): Promise<void> } {
+export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string, onPlan: (plan: PlanView | null) => void = () => undefined, extra: () => HTMLElement | null = () => null): { refresh(): Promise<void>; render(): void } {
   const pill = card.querySelector<HTMLElement>("#account-state")!;
   const body = card.querySelector<HTMLElement>("#account-body")!;
   const signOut = card.querySelector<HTMLButtonElement>("#account-sign-out")!;
@@ -428,6 +428,8 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         ...(elsewhere ? [elsewhere] : []),
         ...(claimed ? [claimed] : []),
         statusLine(),
+        // The sidebar's own line under it, once the terms are accepted: the first-run guide's way back.
+        ...(view.terms === "accepted" ? [extra()].filter((el): el is HTMLElement => !!el) : []),
         ...(view.terms === "accepted" && devices?.notice ? [h("p", { className: "account-notice", role: "status", textContent: devices.notice })] : []),
         ...(view.terms === "accepted" && sessionNotice ? [h("p", { className: "account-notice", role: "status", textContent: sessionNotice })] : []),
         ...notice,
@@ -533,5 +535,10 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     }
   };
   void refresh();
-  return { refresh };
+  return {
+    refresh,
+    render: () => {
+      if (view?.email) render();
+    },
+  };
 }

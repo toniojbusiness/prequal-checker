@@ -66,6 +66,9 @@ const api: Api = {
   runSite: async (id) => {
     ran.push(id);
   },
+  testSite: async (id) => {
+    ran.push(`test:${id}`);
+  },
   currentRun: async () => null,
   resume: none,
   skip: none,

@@ -2,14 +2,16 @@
 // made-up sites (fixtureSites) and two profiles, its api answered by test/siteListApi.ts. Its
 // categories and menus, search, folding, the keyboard, a run waiting on the user, each profile's
 // marks, how few rows it makes, and how fast it filters; the Simple sign-ups tab and Overview
-// card; a search that matches nothing; the owner's Admin view; and the update banner over it all.
+// card; a search that matches nothing; the owner's Admin view; the update banner over it all; done
+// sites left out until Show finished, the category and New chips, the first-run guide's test run,
+// and a YOLO run's progress header.
 import { app, BrowserWindow } from "electron";
 import { build } from "esbuild";
 import assert from "node:assert/strict";
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { CATEGORIES } from "../src/shared/categories";
+import { CATEGORIES, CATEGORY_ORDER } from "../src/shared/categories";
 import { needsYou } from "../src/shared/types";
 import { fixtureSites } from "../src/main/fixtureSites";
 import { keepInBackground } from "../src/main/background";
@@ -22,6 +24,11 @@ const COUNT = 1500;
 const { sites, records, other } = fixtureSites(COUNT);
 const signups = sites.filter((s) => s.kind === "signup");
 const root = path.resolve(__dirname, "..");
+/** Where the list stands each site, as the sidebar's standingOf does: done (an account, or done and not left out). */
+const isDone = (id: string) => !!records[id]?.account || (!!records[id]?.done && records[id]?.skipped === undefined);
+// Its own local storage, which keeps the sites seen and the first-run guide: never another run's.
+const userData = mkdtempSync(path.join(tmpdir(), "prequal-site-list-data-"));
+app.setPath("userData", userData);
 
 app.whenReady().then(async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "prequal-site-list-"));
@@ -56,8 +63,10 @@ app.whenReady().then(async () => {
       assert.equal(await chip("all"), signups.length);
       assert.ok(items.length < 60, `${items.length} rows made for ${signups.length} sites`);
       assert.equal(items[0]!.key, "group:retail-apparel");
-      const apparel = signups.filter((s) => s.category === "retail-apparel").length;
-      assert.match(items[0]!.text, new RegExp(`^${CATEGORIES["retail-apparel"].name}${apparel}`));
+      // Done sites are left out until Show finished: the heading counts those listed, and says how many done it hides.
+      const apparel = signups.filter((s) => s.category === "retail-apparel");
+      const done = apparel.filter((s) => isDone(s.id)).length;
+      assert.equal(items[0]!.text, `${CATEGORIES["retail-apparel"].name}${apparel.length - done}${done} done, hidden`);
     });
 
     await check("the category menu counts each category, and choosing one lists only it, without headings", async () => {
@@ -135,7 +144,7 @@ app.whenReady().then(async () => {
       assert.ok(first?.startsWith("site:"), String(first));
       await press("End");
       await js(frame);
-      const last = signups.filter((s) => s.category === "services").at(-1)!;
+      const last = signups.filter((s) => s.category === "services" && !isDone(s.id)).at(-1)!;
       assert.equal(await focused(), `site:${last.id}`);
       assert.ok((await rendered()).length < 60);
       await press("Home");
@@ -283,8 +292,127 @@ app.whenReady().then(async () => {
       assert.equal((await banner()).hidden, false);
       await emit({ state: "none" });
     });
+
+    await check("done sites are left out of All until Show finished; a search and the Done chip list them anyway", async () => {
+      // One category, so no headings: the rows made are the first of those listed.
+      const ofCategory = signups.filter((s) => s.category === "dental");
+      const done = ofCategory.filter((s) => isDone(s.id));
+      assert.ok(done.length > 0, "the fixture has done dental sites");
+      await choose("site-category", "dental");
+      const listed = async () => (await rendered()).map((i) => i.key.slice("site:".length));
+      // The rows made (those in view), each one listed, and done ones among them only where shown.
+      const starts = async (expected: string[], withDone: boolean) => {
+        const got = await listed();
+        assert.ok(got.length > 3, `${got.length} rows made`);
+        assert.ok(got.every((id) => expected.includes(id)), "only the sites listed");
+        assert.equal(got.some((id) => isDone(id)), withDone);
+      };
+      await starts(ofCategory.filter((s) => !isDone(s.id)).map((s) => s.id), false);
+      assert.equal(await chip("all"), ofCategory.length, "All still counts them");
+      assert.equal(await js(`document.getElementById("show-finished-label").textContent`), `Show finished (${done.length})`);
+      await js(`document.getElementById("show-finished").click(); ${frame}`);
+      await starts(ofCategory.map((s) => s.id), true);
+      await js(`document.getElementById("show-finished").click(); document.querySelector('#chips [data-chip="done"]').click(); ${frame}`);
+      await starts(done.map((s) => s.id), true);
+      assert.equal(await js(`document.getElementById("show-finished-row").hidden`), true, "no toggle where a chip already says");
+      await js(`document.querySelector('#chips [data-chip="all"]').click(); ${frame}`);
+      await type(done[0]!.name);
+      assert.ok((await listed()).includes(done[0]!.id), "a search finds a done site");
+      await type("");
+      await choose("site-category", "all");
+    });
+
+    await check("a category group's chip shows only its sites, and picked again shows all", async () => {
+      const health = signups.filter((s) => CATEGORIES[s.category].group === "Health");
+      const groups = await js<string[]>(`[...document.querySelectorAll("#category-chips .quick-chip")].map((b) => b.dataset.quick)`);
+      assert.deepEqual(groups, [...new Set(signups.map((s) => CATEGORIES[s.category].group))].sort((a, b) => groups.indexOf(`group:${a}`) - groups.indexOf(`group:${b}`)).map((g) => `group:${g}`));
+      assert.equal(groups[0], "group:Retail");
+      await js(`document.querySelector('#category-chips [data-quick="group:Health"]').click(); ${frame}`);
+      assert.equal(await chip("all"), health.length);
+      assert.equal(await js(`document.getElementById("site-category").value`), "group:Health");
+      assert.equal(await js(`document.querySelector('#category-chips [data-quick="group:Health"]').getAttribute("aria-pressed")`), "true");
+      await js(`document.querySelector('#category-chips [data-quick="group:Health"]').click(); ${frame}`);
+      assert.equal(await chip("all"), signups.length);
+      // Pets is one category: its chip picks it, and the menu shows it.
+      await js(`document.querySelector('#category-chips [data-quick="group:Pets"]').click(); ${frame}`);
+      assert.equal(await js(`document.getElementById("site-category").value`), "pets");
+      await js(`document.querySelector('#category-chips [data-quick="group:Pets"]').click(); ${frame}`);
+    });
+
+    await check("sites added since the last visit are badged New, with a chip listing only them", async () => {
+      assert.equal(await js(`document.querySelector('#category-chips [data-quick="new"]')`), null, "nothing is new at the first visit");
+      const fresh = signups.filter((s) => !isDone(s.id)).slice(3, 5);
+      await js(`(() => { const seen = JSON.parse(localStorage.getItem("oneprofile.seenSites")); localStorage.setItem("oneprofile.seenSites", JSON.stringify(seen.filter((id) => !${JSON.stringify(fresh.map((s) => s.id))}.includes(id)))); window.testHooks.emit("sites", { source: "bundled", state: "ready", message: null }); })()`);
+      for (let waited = 0; !(await js<boolean>(`!!document.querySelector('#category-chips [data-quick="new"]')`)); waited += 50) {
+        if (waited > 5000) throw new Error("No New chip");
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await js(`document.querySelector('#category-chips [data-quick="new"]').click(); ${frame}`);
+      assert.equal(await chip("all"), fresh.length);
+      await js(`document.querySelector('#category-chips [data-quick="new"]').click(); ${frame}`);
+      for (const site of fresh) {
+        await type(site.name);
+        assert.equal(await js(`!document.querySelector("#site-${site.id} .new-badge").hidden`), true);
+      }
+      await type(signups.find((s) => !fresh.includes(s))!.name);
+      assert.equal(await js(`document.querySelector("#sites .site .new-badge").hidden`), true);
+      await type("");
+      assert.equal(await chip("all"), signups.length);
+      // Seen now: the next visit badges none of them.
+      assert.equal(await js(`JSON.parse(localStorage.getItem("oneprofile.seenSites")).length`), sites.length);
+    });
+
+    await check("the first-run guide's test run: the sidebar asks for one, it records nothing, and the step says how it went", async () => {
+      await js(`document.getElementById("tab-prequal").click(); ${frame}`);
+      const guide = () => js<{ count: string; texts: string[] } | null>(`(() => { const g = document.querySelector(".ov-guide"); return g && { count: g.querySelector(".ov-total").textContent, texts: [...g.querySelectorAll(".fr-text")].map((p) => p.textContent) }; })()`);
+      assert.equal((await guide())?.count, "1 of 3 done", "the profile is saved");
+      const offered = await js<string>(`document.querySelector('[data-focus="guide:test"]').textContent`);
+      await js(`document.querySelector('[data-focus="guide:test"]').click()`);
+      const id = (await js<string[]>(`window.testHooks.ran()`)).at(-1)!;
+      assert.match(id, /^test:/);
+      const site = sites.find((s) => `test:${s.id}` === id)!;
+      assert.ok(site.simple, "a simple sign-up is offered first");
+      assert.equal(offered, `Test run · ${site.name.split(", ")[0]}`);
+      const status = (state: string, message: string) => js(`window.testHooks.emit("status", ${JSON.stringify({ siteId: site.id, state, message, test: true })}); ${frame}`);
+      await status("running", "Page 1: 6 fields filled");
+      assert.match((await guide())!.texts[2]!, new RegExp(`^Testing ${site.name}`));
+      await status("ready-to-submit", "Sign-up form filled; this test run stopped on the create button.");
+      assert.deepEqual(await guide(), { count: "2 of 3 done", texts: [(await guide())!.texts[0]!, (await guide())!.texts[1]!, `${site.name}: Sign-up form filled; this test run stopped on the create button.`] });
+      await js(`document.getElementById("tab-signup").click(); ${frame}`);
+      await type(site.name);
+      assert.notEqual(await js(`document.querySelector("#site-${site.id} .pill").textContent`), "Ready to submit", "the row stands as its last real run left it");
+      await type("");
+      await js(`document.querySelector('[data-focus="guide:hide"]').click(); ${frame}`);
+      assert.equal(await guide(), null);
+      assert.equal(await js(`JSON.parse(localStorage.getItem("oneprofile.firstRun")).dismissed`), true);
+    });
+
+    await check("a YOLO run going on shows its progress, the same in every tab: done of all, its pace, time left and each running site's step", async () => {
+      const now = Date.now();
+      const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+      const list = signups.slice(0, 30);
+      const run = {
+        kind: "signup", test: false, startedAt: at(12), stopping: false, parallel: 2,
+        sites: list.map((s, i) => ({
+          id: s.id, name: s.name, reason: "",
+          state: i < 8 ? (i === 3 ? "needs-user" : i === 5 ? "failed" : "done") : i < 10 ? "running" : "queued",
+          ...(i < 10 ? { startedAt: at(11 - i) } : {}),
+          ...(i < 8 ? { endedAt: at(10.5 - i) } : {}),
+        })),
+      };
+      await js(`document.getElementById("tab-signup").click(); window.testHooks.emit("yolo", ${JSON.stringify(run)}); window.testHooks.emit("status", ${JSON.stringify({ siteId: list[8]!.id, state: "running", message: "Page 2: 7 fields filled" })}); ${frame}`);
+      const header = () => js<{ hidden: boolean; text: string; steps: string[] }>(`(() => { const p = document.getElementById("yolo-progress"); return { hidden: p.hidden, text: p.querySelector(".yp-head").textContent + " | " + p.querySelector(".yp-counts").textContent, steps: [...p.querySelectorAll(".yp-site")].map((s) => s.textContent) }; })()`);
+      const seen = await header();
+      // 7 ended in the last 10 minutes: 0.7 a minute, 22 left.
+      assert.deepEqual(seen, { hidden: false, text: "8 of 30 sitesabout 31 min left | 1 site every 1.4 min · 1 needs you · 1 failed", steps: [`${list[8]!.name}Page 2: 7 fields filled`, `${list[9]!.name}Starting`] });
+      await js(`document.getElementById("tab-prequal").click(); ${frame}`);
+      assert.deepEqual(await header(), seen, "another tab shows the same run");
+      await js(`window.testHooks.emit("yolo", ${JSON.stringify({ ...run, endedAt: at(0) })}); window.testHooks.emit("status", ${JSON.stringify({ siteId: list[8]!.id, state: "cancelled", message: "Stopped" })}); ${frame}`);
+      assert.equal((await header()).hidden, true, "an ended run has no progress header");
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    rmSync(userData, { recursive: true, force: true });
   }
   finish();
 });

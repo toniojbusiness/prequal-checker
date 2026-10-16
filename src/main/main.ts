@@ -617,8 +617,8 @@ function showPanel(): void {
   if (site?.webContents && !site.webContents.isDestroyed()) site.setVisible(panel.open && !covered && !updateCovered);
 }
 
-function sendStatus(siteId: string, state: RunState, message: string, run = activeRun): void {
-  const status: RunStatus = { siteId, state, message };
+function sendStatus(siteId: string, state: RunState, message: string, run = activeRun, test = false): void {
+  const status: RunStatus = { siteId, state, message, ...(test ? { test } : {}) };
   // Kept for a sidebar that loads again mid-run (run:current).
   if (run) run.status = status;
   toSidebar("run:status", status);
@@ -930,10 +930,19 @@ async function sessionForRun(): Promise<void> {
   throw new Error(`OneProfile is in use on ${computerOf(view)}. To run sites here, choose Use it here instead.`);
 }
 
-/** Validates up front so the caller sees setup errors; progress then streams as status events. */
-async function startRun(siteId: string): Promise<void> {
+/**
+ * Validates up front so the caller sees setup errors; progress then streams as status events.
+ * A `test` run (Api.testSite) creates and submits nothing, so it takes none of the free trial's
+ * sign-ups and isn't charged; it still waits for this computer to have the account's session.
+ */
+async function startRun(siteId: string, test = false): Promise<void> {
   canRun();
   const adapter = findAdapter(siteId);
+  if (test) {
+    await sessionForRun();
+    void runSite(adapter, await profileForRun(), "single", undefined, panelLane(), undefined, true);
+    return;
+  }
   trialAllows(adapter.kind);
   await sessionForRun();
   const { profile, fingerprint } = await claimedForRun();
@@ -1073,11 +1082,11 @@ function notifyNeedsYou(adapter: Adapter, reason: string): void {
  * them to look at it, before the next site replaces it. The run goes on in the site panel, or in
  * a YOLO run of several sites at once, in its `lane`. Returns how the run leaves the site.
  */
-async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warning?: string, lane: Lane = panelLane(), stop?: AbortSignal): Promise<Settled> {
+async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warning?: string, lane: Lane = panelLane(), stop?: AbortSignal, test = false): Promise<Settled> {
   const siteId = adapter.id;
   // Not run on the free trial (its sign-ups used, or not a sign-up): said, and nothing recorded;
-  // a YOLO run stops there, the site left for Continue.
-  const refused = await trialRefusal(adapter, profile);
+  // a YOLO run stops there, the site left for Continue. A test run creates nothing, so takes none.
+  const refused = test ? null : await trialRefusal(adapter, profile);
   if (refused) {
     if (mode === "single") sendStatus(siteId, "failed", refused, null);
     if (realCli) cliLog(`RUN ${siteId} not run: ${refused}`);
@@ -1085,16 +1094,21 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
     return { state: "queued", reason: refused, stop: true };
   }
   try {
-    return await runSiteNow(adapter, profile, mode, warning, lane, stop);
+    return await runSiteNow(adapter, profile, mode, warning, lane, stop, test);
   } finally {
     afterTrialRun();
   }
 }
 
-/** runSite's run of the site, once the free trial (where the account is on it) let it. */
-async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, warning: string | undefined, lane: Lane, stop: AbortSignal | undefined): Promise<Settled> {
+/**
+ * runSite's run of the site, once the free trial (where the account is on it) let it. A `test`
+ * run from the sidebar (Api.testSite) is run as the command line's test runs are, in this app's
+ * own storage: it stops before the final button, reads no Gmail and records no outcome.
+ */
+async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, warning: string | undefined, lane: Lane, stop: AbortSignal | undefined, test = false): Promise<Settled> {
   const siteId = adapter.id;
   const park = mode === "park";
+  const testing = trial || test;
   const startedAt = new Date().toISOString();
   const run: NonNullable<typeof activeRun> = { controller: new AbortController(), resume: null, status: null };
   const { signal } = run.controller;
@@ -1124,7 +1138,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
   };
   const status = (state: RunState, message: string) => {
     result = { state, message };
-    sendStatus(siteId, state, message, run);
+    sendStatus(siteId, state, message, run, test);
     if (trial) cliLog(`TEST ${siteId} ${state}: ${redactReason(profile, message)}`);
     if (realCli) cliLog(`RUN ${siteId} ${state}: ${redactReason(profile, message)}`);
   };
@@ -1133,11 +1147,11 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     cdp,
     profile,
     // A test run stops on a sign-up's create button, or a quote's, rather than clicking it.
-    allowSubmit: (adapter.kind === "signup" || adapter.kind === "quote") && !trial,
-    testRun: trial,
+    allowSubmit: (adapter.kind === "signup" || adapter.kind === "quote") && !testing,
+    testRun: testing,
     // Only a YOLO run submits a prequalification, and only where its final page says it is a soft
     // pull; a single run, a pass over Needs you and any test leave it to the user.
-    prequalSubmit: adapter.kind !== "signup" && adapter.kind !== "quote" && park && !trial
+    prequalSubmit: adapter.kind !== "signup" && adapter.kind !== "quote" && park && !testing
       ? { phrases: adapter.softPullPhrases, report: (report) => (prequal = report) }
       : undefined,
     saveAnswer: async (question, answer) => {
@@ -1167,7 +1181,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
       throw signal.reason;
     },
     // Never in a test run or test YOLO run: a code typed there would create the account.
-    email: adapter.emailed && !trial ? watchedReader(gmailReader(adapter, { signal, startedAt: Date.now(), log: (message) => status("running", message) }), codeAsked) : undefined,
+    email: adapter.emailed && !testing ? watchedReader(gmailReader(adapter, { signal, startedAt: Date.now(), log: (message) => status("running", message) }), codeAsked) : undefined,
     handOff: async (reason) => {
       // A run stopped meanwhile would never resume.
       signal.throwIfAborted();
@@ -1255,7 +1269,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     status(OUTCOME_STATE[outcome], message);
     result.outcome = outcome;
     if (prequal) result.prequal = prequal;
-    if (outcome === "submitted" && (adapter.kind === "signup" || adapter.kind === "quote") && adapter.emailed && !trial) {
+    if (outcome === "submitted" && (adapter.kind === "signup" || adapter.kind === "quote") && adapter.emailed && !testing) {
       // A link not opened, or a code Gmail couldn't read, leaves the account for the user to finish.
       if ("link" in adapter.emailed) result.emailed = linked === LINK_OPENED || linked === PASSWORD_SET ? "link opened" : "link unread";
       else if (!(await gmailStatus().catch(() => null))?.connected) result.emailed = "code unread";
@@ -1298,6 +1312,16 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
   }
   if (password) result.password = password;
   if (code) recordCode(adapter, profile, code);
+  if (test) {
+    // Its page is cleared, so nothing a test stopped short of can be sent from it; the run's last
+    // status says how it went. The site's outcomes stay as its last real run left them.
+    if (lane.panel && !contents.isDestroyed()) {
+      currentAdapter = null;
+      void contents.loadURL("about:blank").catch(() => undefined);
+      setPanel({ siteId: null, open: false });
+    }
+    return { state: result.state === "failed" ? "failed" : "done", reason: redactReason(profile, result.message) };
+  }
   const settled = recordOutcome(adapter, profile, result, mode, startedAt);
   return { ...settled, ...(wall && result.state !== "cancelled" ? { wall } : {}) };
 }
@@ -2079,6 +2103,10 @@ function registerIpc(): void {
     fromApp(event);
     await oneStart(() => startRun(siteId));
   });
+  ipcMain.handle("sites:test", async (event, siteId: string) => {
+    fromApp(event);
+    await oneStart(() => startRun(siteId, true));
+  });
   // A sidebar loaded again mid-run (a reload) shows the run's banner and Stop again from this.
   ipcMain.handle("run:current", (event): RunStatus | null => {
     fromApp(event);
@@ -2565,6 +2593,7 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
   while (!(await js(`!!document.querySelector("#sites .site")`))) await new Promise((resolve) => setTimeout(resolve, 100));
   await snapshotAccount(both);
+  await snapshotGuide(both);
   const menuItem = (text: string) => js(`[...document.querySelectorAll("#profile-menu .menu-item")].find((b) => b.textContent.includes(${JSON.stringify(text)})).click()`);
   await js(`document.getElementById("profile-switch").click()`);
   await both("profile-menu");
@@ -2664,7 +2693,91 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await js(`(() => { const f = document.getElementById("site-filter"); f.value = "zzzz"; f.dispatchEvent(new Event("input")); })()`);
   await both("sites-no-match");
   await js(`document.querySelector("#sites-empty .link").click()`);
+  await snapshotListFilters(both);
+  await snapshotYoloProgress(both);
   await snapshotGmailGuide(both);
+}
+
+/**
+ * The overview's first-run guide (docs/ui-review.md, decision 24): its steps with the profile
+ * saved and Gmail connected (as the snapshot's Gmail shots left it), a test run going on and
+ * ended, its statuses pushed as the main process would (nothing runs), and once hidden, the
+ * Account card's way back.
+ */
+async function snapshotGuide(both: (name: string) => Promise<void>): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = (code: string) => inSnapshotPage(code);
+  ui.send("plan:status", { state: "ACTIVE", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "subscription_active", trialSignupsLeft: null, trialSignups: null, periodEnd: new Date(Date.now() + 30 * 86_400_000).toISOString(), cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null } satisfies PlanView);
+  await js(`document.querySelector(".overview").scrollTop = 0; document.querySelector(".sidebar").scrollTop = 0`);
+  await both("guide");
+  const site = adapters.find((a) => isSimpleSignup(a))!;
+  sendStatus(site.id, "running", "Page 1: 6 fields filled", null, true);
+  await both("guide-testing");
+  sendStatus(site.id, "ready-to-submit", "Sign-up form filled; this test run stopped on the create button. A real run creates the account.", null, true);
+  await both("guide-done");
+  await js(`document.querySelector('[data-focus="guide:hide"]').click()`);
+  await both("guide-hidden-account");
+}
+
+/**
+ * The site list's quick filters (decision 25): sites new since the last visit (two of the
+ * sign-ups taken out of what this computer has seen) with their badges and the New chip, a
+ * category group's chip, and done sites left out of All until Show finished.
+ */
+async function snapshotListFilters(both: (name: string) => Promise<void>): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = <T = unknown>(code: string) => inSnapshotPage<T>(code);
+  await js(`document.getElementById("tab-signup").click(); document.getElementById("sites-card").scrollIntoView({ block: "start" })`);
+  const ids = await js<string[]>(`[...document.querySelectorAll("#sites .site")].slice(0, 4).map((li) => li.dataset.id)`);
+  await js(`(() => { const seen = JSON.parse(localStorage.getItem("oneprofile.seenSites")); localStorage.setItem("oneprofile.seenSites", JSON.stringify(seen.filter((id) => !${JSON.stringify(ids.slice(1, 3))}.includes(id)))); })()`);
+  ui.send("sites:changed", sitesView());
+  while (!(await js(`!!document.querySelector("#sites .new-badge:not([hidden])")`))) await new Promise((resolve) => setTimeout(resolve, 100));
+  await both("sites-new");
+  await js(`document.querySelector('#category-chips [data-quick="new"]').click()`);
+  await both("sites-new-only");
+  await js(`document.querySelector('#category-chips [data-quick="new"]').click(); document.querySelector('#category-chips [data-quick="group:Health"]').click()`);
+  await both("sites-category-chip");
+  await js(`document.querySelector('#category-chips [data-quick="group:Health"]').click()`);
+  const at = new Date().toISOString();
+  for (const id of [ids[0]!, ids[3]!]) ui.send("ledger:update", id, { state: "submitted", done: true, reason: "Sample account created", at, account: "created" } satisfies SiteRecord);
+  await both("sites-finished-hidden");
+  await js(`document.getElementById("show-finished").click()`);
+  await both("sites-finished-shown");
+  await js(`document.getElementById("show-finished").click(); document.getElementById("tab-prequal").click()`);
+}
+
+/**
+ * A sign-up YOLO run part way, two sites at once (decision 26): its progress header, sites done
+ * of all, the pace and time left, how many need the user or failed, and each running site's
+ * latest step, one of them waiting on the user. Pushed as the main process would; nothing runs.
+ */
+async function snapshotYoloProgress(both: (name: string) => Promise<void>): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = (code: string) => inSnapshotPage(code);
+  const now = Date.now();
+  const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  const signups = adapters.filter((a) => a.kind === "signup").slice(10, 70);
+  const ended: YoloState[] = [...Array<YoloState>(17).fill("done"), "needs-user", "needs-user", "needs-user", "failed", "failed"];
+  const sites: YoloSite[] = signups.map((a, i) => {
+    const state: YoloState = i < ended.length ? ended[i]! : i < ended.length + 2 ? "running" : "queued";
+    const started = 15 - i * 0.6;
+    return {
+      id: a.id, name: a.name, state, reason: state === "done" ? "Sign-up sent." : state === "needs-user" ? "Check the box that says you're not a robot." : state === "failed" ? "Sample failed reason" : "",
+      ...(state === "queued" ? {} : { startedAt: at(started) }),
+      ...(state === "queued" || state === "running" ? {} : { endedAt: at(started - 0.5) }),
+    };
+  });
+  const run: YoloRun = { kind: "signup", test: false, startedAt: at(15), stopping: false, parallel: 2, sites };
+  const [first, second] = sites.filter((s) => s.state === "running");
+  ui.send("yolo:status", run);
+  sendStatus(first!.id, "running", "Page 2: 7 fields filled");
+  sendStatus(second!.id, "needs-user", "Check the box that says you're not a robot, then click Continue in the sidebar.");
+  await js(`document.getElementById("tab-signup").click(); document.getElementById("yolo-card").scrollIntoView({ block: "start" })`);
+  await both("yolo-progress");
+  ui.send("yolo:status", { ...run, endedAt: at(0), sites: sites.map((s) => (s.state === "running" ? { ...s, state: "stopped" as const, endedAt: at(0) } : s)) });
+  sendStatus(first!.id, "cancelled", "Stopped");
+  sendStatus(second!.id, "cancelled", "Stopped");
+  await js(`document.getElementById("tab-prequal").click()`);
 }
 
 /**
