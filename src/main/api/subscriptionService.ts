@@ -16,6 +16,8 @@ export class SubscriptionService {
   private readonly listeners = new Set<(view: PlanView) => void>();
   private readonly answers = new Set<(view: PlanView, userId: string) => void>();
   private refreshing: Promise<void> | null = null;
+  /** How many times the listeners were told: a refresh whose answer was told already doesn't tell it again. */
+  private told = 0;
   /** What GET /me said last; "unknown" until it answered, and again once signed out. */
   private said: PlanView = UNKNOWN_PLAN;
 
@@ -28,8 +30,13 @@ export class SubscriptionService {
   async current(request: RequestOptions = {}): Promise<PlanView> {
     if (!this.api || !this.auth.signedIn()) return (this.said = UNKNOWN_PLAN);
     const me = await this.api.get<Me | undefined>("/me", request);
+    const before = this.said;
     this.said = viewOf(me);
     for (const listener of this.answers) listener(this.said, typeof me?.userId === "string" ? me.userId : "");
+    // An answer that changed the account (another computer's trial sign-ups, a plan the owner
+    // ended), whoever asked (the access gate, every half hour), is told as a refresh's is, so the
+    // Account card doesn't keep the one before.
+    if (JSON.stringify(before) !== JSON.stringify(this.said)) this.tell(this.said);
     return this.said;
   }
 
@@ -43,7 +50,7 @@ export class SubscriptionService {
     return this.auth.signedIn() ? this.said : UNKNOWN_PLAN;
   }
 
-  /** Tells `listener` of the account as a refresh found it. */
+  /** Tells `listener` of the account as a refresh found it, and of any answer that changed it. */
   onChange(listener: (view: PlanView) => void): void {
     this.listeners.add(listener);
   }
@@ -54,15 +61,21 @@ export class SubscriptionService {
    * time; offline, nothing is told, and the card keeps what it showed.
    */
   refresh(): Promise<void> {
+    const told = this.told;
     this.refreshing ??= this.current({ timeoutMs: 5000, retries: 1 })
       .then(
         (view) => {
-          for (const listener of this.listeners) listener(view);
+          if (this.told === told) this.tell(view);
         },
         () => undefined,
       )
       .finally(() => (this.refreshing = null));
     return this.refreshing;
+  }
+
+  private tell(view: PlanView): void {
+    this.told++;
+    for (const listener of this.listeners) listener(view);
   }
 }
 

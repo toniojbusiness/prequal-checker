@@ -1398,6 +1398,40 @@ site loaded:
   charged.
 - No function logged an error but the first setup checkout's, before the fix.
 
+**dev, the final pass before launch**, on 2026-10-16 (UTC), against dev as GitHub Actions deployed
+it from master (#67), nothing deployed by hand. Dev's Stripe sandbox had no OneProfile Business
+product yet, so the first Business invite answered `500` (`No such product: 'oneprofile-business'`)
+after making the account: `npm run stripe -- --env dev setup` (dry run first) made the product and
+updated the portal settings, and `npm run admin -- temporary-password` gave that account the
+password its failed invite never showed. Staging's sandbox, set up before Business, needs the same
+before it is used there. Then, end to end in test mode, through isolated copies of the app (each its
+own computer, every site's host unresolvable or pointed at a local fixture, so no site was reached),
+with five throwaway accounts deleted after with every item they made, their Stripe customers, the
+Business price (archived) and their mailboxes:
+
+- **Sign-up and the trial**: an account made in the app, 30 of 30 sign-ups; 30 taken (by the app's
+  own services, no site loaded), the 31st refused (`trial_signups_used`), "Its last sign-ups are
+  finishing", then, its last one's hour moved back (the clock simulated), "Your free trial is over".
+  The Account card kept the count of its first answer while another computer took sign-ups: it now
+  shows any `GET /me` answer that changed it, the access gate's every half hour among them.
+- **Pro** checkout paid with 4242, `Pro plan · renews Nov 15`. **Run**: the card saved in setup
+  mode, a run from the app charged $19.95 (one PaymentIntent, its receipt to the account's email),
+  "1 run this month · $19.95 charged".
+- **Business**: invited from the owner's Admin view at $249.00 a month with a note, the plan screen
+  offering OneProfile Business alone, its checkout paid; two computers signed in and ran a site at
+  once, neither asked to give the session up, both still in use after a renewal. **Tester**: invited
+  with a last day, "Pro tester · through Oct 20".
+- **Profile limits** (Pro, 2 people): at 2 saved profiles New blank profile and New copy disabled,
+  with the note; a profile edited into a third person refused its run before any site loaded ("isn't
+  covered", Replace this person); replaced, "swapped in, 1 swap left".
+- **Move to a new computer**: both profiles exported, imported on another computer (its empty profile
+  replaced), and its run claimed as the same person (2 of 2).
+- **Update required**: `min-version 1.2.3 --force` (dev's feeds offer 1.0.1) under the dev lock, the
+  owner's app showed the screen within a minute, Update now opened the Mac installer (200), and
+  `--clear` took the screen away within two minutes.
+- **Bot check**: a test YOLO of three sign-ups pointed at a local fixture, two showing Cloudflare's
+  block page: both skipped ("bot check"), 6 s before the next, the third failed as it should.
+
 Prod is not deployed yet: section 17 releases it. The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing
 of the backend is left there.)
