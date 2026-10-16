@@ -18,21 +18,38 @@ function pages(expression: string): unknown {
 const rendered = pages(`(p) => Object.fromEntries(Object.keys(p.PAGES).map((name) => [name, p.render(name)]))`) as Record<string, string>;
 
 test("a page for each place Stripe comes back to, as the billing functions name them, each saying to return to OneProfile", () => {
-  assert.deepEqual(Object.keys(rendered), ["success", "cancel", "done"]);
+  assert.deepEqual(Object.keys(rendered), ["success", "cancel", "done", "refer"]);
   const billing = readFileSync("backend/src/lib/billing.ts", "utf8");
-  for (const name of Object.keys(rendered)) assert.ok(billing.includes(`/billing/${name}.html`), `backend/src/lib/billing.ts gives Stripe billing/${name}.html`);
+  const { refer: _refer, ...returns } = rendered;
+  for (const name of Object.keys(returns)) assert.ok(billing.includes(`/billing/${name}.html`), `backend/src/lib/billing.ts gives Stripe billing/${name}.html`);
   assert.match(rendered.success ?? "", /<h1>Thank you<\/h1>/);
   assert.match(rendered.success ?? "", /Saving a card for OneProfile Run charges nothing now: each run is charged as it starts\./);
   assert.match(rendered.cancel ?? "", /You weren&#39;t charged|You weren't charged/);
   // The free trial: what a plan does to it, and that a checkout left takes none of it.
   assert.match(rendered.success ?? "", /free trial&#39;s place|free trial's place/);
   assert.match(rendered.cancel ?? "", /free trial, the sign-ups it has left are still yours/);
-  for (const html of Object.values(rendered)) assert.match(html, /return to OneProfile|Return to OneProfile/);
+  for (const html of Object.values(returns)) assert.match(html, /return to OneProfile|Return to OneProfile/);
+  // A promo code and referral credits: what each comes off.
+  assert.match(rendered.success ?? "", /referral credits come off your next charges/);
 });
 
-test("the pages load nothing: no script, link or image, their one style pinned by its hash", () => {
+test("a referral link's page says the friend's code from its address, what it gives, and links the latest installers", () => {
+  const referrals = readFileSync("backend/src/lib/referrals.ts", "utf8");
+  assert.ok(referrals.includes("/billing/refer.html?code="), "GET /me's referral link is this page");
+  const html = rendered.refer ?? "";
+  assert.match(html, /<h1>You&#39;re invited to OneProfile<\/h1>|<h1>You're invited to OneProfile<\/h1>/);
+  assert.match(html, /enter the code when you create your account/);
+  assert.match(html, /your friend gets a \$50 credit/);
+  assert.match(html, /<a href="\.\.\/releases\/OneProfile-latest-win-x64\.exe">Download for Windows<\/a>/);
+  assert.match(html, /<a href="\.\.\/releases\/OneProfile-latest-mac-universal\.dmg">Download for Mac<\/a>/);
+});
+
+test("the pages load nothing: no link or image, their one style pinned by its hash; the referral page's one script inline, pinned too", () => {
   for (const [name, html] of Object.entries(rendered)) {
-    assert.doesNotMatch(html, /<script|<link|<img|src=|https?:\/\//, name);
+    assert.doesNotMatch(html, /<link|<img|src=|https?:\/\//, name);
+    const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1];
+    if (name !== "refer") assert.equal(script, undefined, `${name} has no script`);
+    else assert.ok(html.includes(`script-src 'sha256-${createHash("sha256").update(script ?? "").digest("base64")}'`), "its script pinned by its hash");
     const style = /<style>([\s\S]*)<\/style>/.exec(html)?.[1] ?? "";
     const hash = createHash("sha256").update(style).digest("base64");
     assert.ok(html.includes(`default-src 'none'; style-src 'sha256-${hash}'`), `${name}'s Content-Security-Policy pins its style`);

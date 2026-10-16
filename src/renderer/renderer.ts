@@ -15,6 +15,7 @@ import { initRuns } from "./adminRuns";
 import { initCustomers } from "./customers";
 import { initSiteRequests } from "./siteRequests";
 import { initSuggestSite } from "./suggestSite";
+import { initPromotions } from "./promotions";
 import { initSession } from "./session";
 import { initUpdateRequired } from "./updateRequired";
 import { initUpdates } from "./updates";
@@ -2543,9 +2544,10 @@ async function openApp(): Promise<void> {
   const customers = initCustomers(api, h, $("customers-card"), (to, email) => adminView?.go(to, email));
   const testers = initTesters(api, h, $("testers-card"), cleanIpcError, () => adminView?.render());
   const business = initBusiness(api, h, $("business-card"), cleanIpcError, () => adminView?.render());
+  const promotions = initPromotions(api, h, $("promotions-card"), cleanIpcError, () => adminView?.render());
   const requests = initSiteRequests(api, h, $("requests-card"), cleanIpcError, () => adminView?.render());
   suggest = initSuggestSite(api, h, $("suggest-site"), $("suggest-open") as HTMLButtonElement, cleanIpcError, () => renderSites());
-  adminView = initAdmin(h, $("admin"), $("admin-open") as HTMLButtonElement, [overview.panel, runsPanel.panel, customers.panel, testers.panel, business.panel, requests.panel], {
+  adminView = initAdmin(h, $("admin"), $("admin-open") as HTMLButtonElement, [overview.panel, runsPanel.panel, customers.panel, testers.panel, business.panel, promotions.panel, requests.panel], {
     // A run's page holds the panel until the run ends; any other the panel hides, as Close does.
     why: () => {
       const live = panel.siteId ? states.get(panel.siteId) : undefined;
@@ -2562,6 +2564,7 @@ async function openApp(): Promise<void> {
     customers.show(plan);
     testers.show(plan);
     business.show(plan);
+    promotions.show(plan);
     requests.show(plan);
     suggest?.show(plan);
     adminView?.show(plan);

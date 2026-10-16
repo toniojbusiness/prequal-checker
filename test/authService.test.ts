@@ -53,7 +53,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 const configFor = (pool = POOL_ID): BackendConfig => ({ state: "configured", environment: "dev", apiUrl: fake.url, region: "us-east-1", userPoolId: pool, userPoolClientId: "testclient" });
 
 /** The app's AuthService and API client as backend.ts puts them together, against the stand-in; `clock` is its time, ms. */
-function service(options: { pool?: string; clock?: { now: number }; endpoint?: string } = {}) {
+function service(options: { pool?: string; clock?: { now: number }; endpoint?: string; referred?: (code: string) => Promise<unknown> } = {}) {
   let api: ApiClient | null = null;
   const auth = new AuthService({
     config: configFor(options.pool),
@@ -63,6 +63,7 @@ function service(options: { pool?: string; clock?: { now: number }; endpoint?: s
     platform: "darwin",
     cognito: new Cognito({ region: "us-east-1", clientId: "testclient", endpoint: options.endpoint ?? `${fake.url}/` }),
     ...(options.clock ? { now: () => options.clock!.now } : {}),
+    ...(options.referred ? { referred: options.referred } : {}),
   });
   api = new ApiClient({ baseUrl: fake.url, token: () => auth.accessToken(), retryDelayMs: 1 });
   return { auth, api: api as ApiClient };
@@ -105,6 +106,20 @@ test("sign up signs in at once, with no code: the account is remembered on this 
   // The checkbox's agreement, recorded with the backend once signed in.
   assert.deepEqual(fake.apiCalls, ["GET /me", `POST /terms {"version":"${TERMS_VERSION}"}`]);
   assert.equal(fake.users.get("sam@example.com")?.termsAccepted, TERMS_VERSION);
+});
+
+test("a friend's referral code typed at sign-up is checked first, and entered once the new account's terms are accepted", async () => {
+  const entered: string[] = [];
+  const { auth } = service({ referred: async (code) => entered.push(code) });
+  assert.match(await refusal(auth.signUp("sam@example.com", PASSWORD, true, "K7Q2M9X0")), /A referral code is 8 letters and numbers/);
+  assert.equal(fake.calls.length, 0, "no account made");
+  await auth.signUp("sam@example.com", PASSWORD, true, " k7q2-m9xd ");
+  assert.deepEqual(fake.apiCalls, ["GET /me", `POST /terms {"version":"${TERMS_VERSION}"}`]);
+  assert.deepEqual(entered, ["K7Q2M9XD"]);
+  // An account made with none enters none.
+  await auth.signOut();
+  await auth.signUp("jo@example.com", PASSWORD, true, "");
+  assert.deepEqual(entered, ["K7Q2M9XD"]);
 });
 
 test("the password is sent nowhere: Cognito gets the SRP proof alone", async () => {

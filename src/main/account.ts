@@ -1,9 +1,11 @@
 import { clipboard, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import { type AuthView, type BusinessPanelView, type DevicesView, type PlanView, type RunPaymentView, type SessionView, SITE_REQUEST_STATUSES, type SiteRequestStatus, type TestersView, type UpgradeAction, type UpgradeView } from "../shared/types";
+import { type AuthView, type BusinessPanelView, type DevicesView, type NewPromotion, type PlanView, type PromotionsPanelView, type RewardsView, type RunPaymentView, type SessionView, SITE_REQUEST_STATUSES, type SiteRequestStatus, type TestersView, type UpgradeAction, type UpgradeView } from "../shared/types";
 import type { AdminService, SiteRequestService } from "./api/adminService";
 import type { AuthService } from "./api/authService";
 import type { BusinessService } from "./api/businessService";
 import type { DeviceService } from "./api/deviceService";
+import type { PromotionService } from "./api/promotionService";
+import type { RewardsService } from "./api/rewardsService";
 import type { RunService } from "./api/runService";
 import type { SessionService } from "./api/sessionService";
 import { type SubscriptionService, UNKNOWN_PLAN } from "./api/subscriptionService";
@@ -60,7 +62,7 @@ export function registerAccountIpc(
       return view;
     });
   handle("auth:get", () => auth().current());
-  handle("auth:sign-up", (email, password, agreed) => auth().signUp(text(email), text(password), agreed === true));
+  handle("auth:sign-up", (email, password, agreed, referralCode) => auth().signUp(text(email), text(password), agreed === true, text(referralCode)));
   handle("auth:resend", () => auth().resendCode());
   handle("auth:sign-in", (email, password) => auth().signIn(text(email), text(password)));
   handle("auth:new-password", (password) => auth().setNewPassword(text(password)));
@@ -216,4 +218,66 @@ export function registerRunPaymentIpc(fromSidebar: (event: IpcMainInvokeEvent | 
     }
     return runs().payment();
   });
+}
+
+/**
+ * The account's referral link and credits, and its OneProfile Run promo code (rewardsService.ts),
+ * for the Account card, from the sidebar's own page only: a friend's code entered, a promo code
+ * redeemed, and the link copied by the main process, which holds it. Each change pushed (`send`)
+ * once asked.
+ */
+export function registerRewardsIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void, rewards: () => RewardsService, send: (view: RewardsView) => void): void {
+  let watching = false;
+  const handle = (channel: string, work: (...args: unknown[]) => Promise<RewardsView>) =>
+    ipcMain.handle(channel, (event, ...args: unknown[]) => {
+      fromSidebar(event);
+      if (!watching) {
+        watching = true;
+        rewards().onChange(send);
+      }
+      return work(...args);
+    });
+  handle("rewards:get", () => rewards().current());
+  handle("rewards:referral", (code) => rewards().enterReferralCode(text(code)));
+  handle("rewards:promotion", (code) => rewards().redeemPromotion(text(code)));
+  ipcMain.handle("rewards:copy-link", (event): boolean => {
+    fromSidebar(event);
+    const link = rewards().link();
+    if (link) clipboard.writeText(link);
+    return !!link;
+  });
+}
+
+/**
+ * The owner's promo codes (promotionService.ts), for the Admin view's Promotions panel, from the
+ * sidebar's own page only, which offers it only when the backend says the account is the owner's:
+ * the backend refuses every one of these for any other, whatever the sidebar asks.
+ */
+export function registerPromotionsIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void, promotions: () => PromotionService, send: (view: PromotionsPanelView) => void): void {
+  let watching = false;
+  const handle = (channel: string, work: (...args: unknown[]) => Promise<PromotionsPanelView>) =>
+    ipcMain.handle(channel, (event, ...args: unknown[]) => {
+      fromSidebar(event);
+      if (!watching) {
+        watching = true;
+        promotions().onChange(send);
+      }
+      return work(...args);
+    });
+  const whole = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
+  handle("promotions:get", () => promotions().current());
+  handle("promotions:create", (asked) => {
+    const request = (asked ?? {}) as Record<string, unknown>;
+    const promotion: NewPromotion = {
+      code: text(request.code),
+      percentOff: whole(request.percentOff),
+      amountOffCents: whole(request.amountOffCents),
+      duration: request.duration === "repeating" ? "repeating" : "once",
+      months: whole(request.months),
+      lastDay: text(request.lastDay) || null,
+      maxRedemptions: whole(request.maxRedemptions),
+    };
+    return promotions().create(promotion);
+  });
+  handle("promotions:end", (id) => promotions().end(text(id)));
 }

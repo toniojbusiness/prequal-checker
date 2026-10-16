@@ -15,6 +15,7 @@ export const UNKNOWN_PLAN: PlanView = { state: "unknown", plan: null, maxProfile
 export class SubscriptionService {
   private readonly listeners = new Set<(view: PlanView) => void>();
   private readonly answers = new Set<(view: PlanView, userId: string) => void>();
+  private readonly mes = new Set<(me: Me | undefined) => void>();
   private refreshing: Promise<void> | null = null;
   /** How many times the listeners were told: a refresh whose answer was told already doesn't tell it again. */
   private told = 0;
@@ -33,6 +34,7 @@ export class SubscriptionService {
     const before = this.said;
     this.said = viewOf(me);
     for (const listener of this.answers) listener(this.said, typeof me?.userId === "string" ? me.userId : "");
+    for (const listener of this.mes) listener(me);
     // An answer that changed the account (another computer's trial sign-ups, a plan the owner
     // ended), whoever asked (the access gate, every half hour), is told as a refresh's is, so the
     // Account card doesn't keep the one before.
@@ -43,6 +45,11 @@ export class SubscriptionService {
   /** Tells `listener` of every answer GET /me gave, whoever asked: the access gate keeps the last (accessGate.ts). */
   onAnswer(listener: (view: PlanView, userId: string) => void): void {
     this.answers.add(listener);
+  }
+
+  /** Tells `listener` of every GET /me answer as it came, whoever asked: what else it says of the account (its referral, its promo code: rewardsService.ts). */
+  onMe(listener: (me: Me | undefined) => void): void {
+    this.mes.add(listener);
   }
 
   /** The account as GET /me said it last, without asking: "unknown" before an answer, and signed out. */
@@ -89,12 +96,13 @@ function viewOf(me: Me | undefined): PlanView {
   const businessEnd: unknown = account.business?.endsAt;
   const runs: unknown = account.usage?.runs;
   const cents: unknown = account.usage?.centsPerRun;
+  const charged: unknown = account.usage?.chargedCents;
   const maxProfiles: unknown = me?.profiles?.max !== undefined ? me.profiles.max : me?.entitlements?.maxProfiles;
   return {
     state: account.state as PlanView["state"],
     plan: (PLANS as readonly unknown[]).includes(account.plan) ? (account.plan as PlanView["plan"]) : null,
     maxProfiles: count(maxProfiles) ? maxProfiles : null,
-    usage: count(runs) && count(cents) ? { runs, centsPerRun: cents } : null,
+    usage: count(runs) && count(cents) ? { runs, centsPerRun: cents, ...(count(charged) ? { chargedCents: charged } : {}) } : null,
     role: account.role === "owner" || account.role === "tester" ? account.role : null,
     testerEndsAt: typeof testerEnd === "string" && !Number.isNaN(Date.parse(testerEnd)) ? testerEnd : null,
     businessPriceCents: count(businessPrice) && businessPrice > 0 ? businessPrice : null,

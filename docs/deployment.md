@@ -257,10 +257,11 @@ are. The Business functions read the environment's key as the billing functions 
 **Setting an environment up** (dev is set up), with the operator's own credentials, from `backend/`:
 
 1. Put the account's secret key in Secrets Manager, without it passing through the shell's history.
-   A restricted key (`rk_`) with write access to Customers, Payment Methods, PaymentIntents,
-   SetupIntents, Refunds, Checkout Sessions, Customer portal, Prices, Products, Subscriptions,
-   Webhook Endpoints and Billing Meters (to turn the old one off) does as well as the secret key
-   (`sk_`):
+   A restricted key (`rk_`) with write access to Customers (and their balance transactions, for
+   referral credits), Payment Methods, PaymentIntents, SetupIntents, Refunds, Checkout Sessions,
+   Customer portal, Prices, Products, Subscriptions, Coupons, Promotion Codes, Webhook Endpoints
+   and Billing Meters (to turn the old one off), and read access to Invoices, does as well as the
+   secret key (`sk_`):
 
    ```sh
    umask 077; read -rs KEY; printf %s "$KEY" > ~/stripe-key.txt; unset KEY
@@ -276,7 +277,9 @@ are. The Business functions read the environment's key as the billing functions 
    be moved by hand), makes the customer portal's settings (`manage`: the card, the invoices,
    cancelling Pro at the period's end; no move between the plans, so the app's Switch opens a
    checkout) and turns off the two of the plans before, and makes the webhook endpoint for the
-   environment's API, whose signing secret it puts in the stack's `PaymentWebhookSecret`. Run
+   environment's API, its events `WEBHOOK_EVENTS` (with `invoice.created`, which puts referral
+   credits on a renewal's draft: an environment set up before promo codes and referrals gets it
+   at its next run), whose signing secret it puts in the stack's `PaymentWebhookSecret`. Run
    again, it changes only what differs; it is how Pro's price change is made too (a new price
    takes the lookup key, the old is archived; or, as $199 was, a new lookup key in
    `PRICE_LOOKUP_KEYS` and the one before in `RETIRED_PRICE_LOOKUP_KEYS`, whose prices are archived
@@ -289,8 +292,9 @@ are. The Business functions read the environment's key as the billing functions 
    npm run stripe -- --env <env> setup            # prod: add --yes
    ```
 
-4. Publish the pages Checkout and the portal come back to, from the checkout's root:
-   `PQ_ENV=<env> npm run billing-pages` (`-- --dry-run` renders them into `release/billing/`).
+4. Publish the pages Checkout and the portal come back to, and the page referral links open
+   (`billing/refer.html`), from the checkout's root: `PQ_ENV=<env> npm run billing-pages`
+   (`-- --dry-run` renders them into `release/billing/`).
 5. In the Stripe Dashboard: **Settings > Business > Public details** (the name and support
    details customers see), **Settings > Branding**, and **Settings > Billing > Subscriptions and
    emails**: send receipts and failed-payment emails, and for failed payments, retries (Smart
@@ -334,6 +338,15 @@ says why with **Update card**; with a card that asks for 3-D Secure on every pay
 payment** opens Stripe's page for the run, and the run started again goes on that payment. A
 charged run whose first site never started is refunded by `runsSweep` a day after it started
 (**Payments** shows the refund).
+
+**Promo codes and referrals**: the owner makes a code in the Admin view's **Promotions** panel
+(Stripe's Dashboard lists its coupon and promotion code); Pro's Checkout then
+has **Add promotion code**, and a Run account's **Have a promo code?** on its Account card takes
+it off its next run ("$40 charged" for 20% off). An account's referral link is on its Account
+card (**Copy link**); a new account that enters its code at sign-up and pays credits the friend
+$50 (`runsBegin`'s or the webhook's log: `referral credited`), which their next run takes off, or
+their next renewal's invoice (the webhook's `credits put on an invoice`; Stripe's customer
+**Balance** shows it).
 
 ## 10. Email: forgotten passwords only
 

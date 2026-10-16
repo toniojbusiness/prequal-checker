@@ -1,5 +1,5 @@
-import { claimRefusal, countdown, type PlanAction, type PlanStatus, planStatus, REPLACE_PERSON, replaceQuestion, SWITCH_ACTIONS, termLines } from "../shared/plan";
-import type { Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, RunPaymentView, SessionView, UpgradeView } from "../shared/types";
+import { claimRefusal, countdown, dollars, type PlanAction, type PlanStatus, planStatus, REFERRAL_CREDIT, REPLACE_PERSON, replaceQuestion, SWITCH_ACTIONS, termLines } from "../shared/plan";
+import type { Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, RewardsView, RunPaymentView, SessionView, UpgradeView } from "../shared/types";
 import { computerName } from "./session";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -23,6 +23,11 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
  * account's session and its screen is closed, a line says which, with the link that opens the
  * screen again (session.ts). `onPlan` is told each plan the card learns, null signed out: the
  * owner's Admin view (admin.ts) is offered from it.
+ *
+ * Under it, the account's referral link with Copy link and what its referrals earned (a friend
+ * who joins with it and pays gets the account a $50 credit), and before a plan is chosen, Have a
+ * referral code?; on OneProfile Run, the promo code its runs are charged with, or Have a promo
+ * code? (rewardsService.ts). Each asks under its line, and says what the backend answered.
  */
 /** A status's colour, as the card's pill shows it. */
 const PILL: Record<PlanStatus["tone"], string> = { info: "running", ok: "submitted", warn: "needs-user", danger: "failed" };
@@ -60,6 +65,12 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   /** The account's session as this computer stands with it, and the notice it last showed, said once. */
   let session: SessionView | null = null;
   let sessionNotice: string | null = null;
+  /** The referral link and credits, and Run's promo code; which code is being entered under its line, what typed, and what it answered. */
+  let rewards: RewardsView | null = null;
+  let entering: "referral" | "promotion" | null = null;
+  let typed = "";
+  let rewardsNotice: string | null = null;
+  let copied = false;
 
   const button = (className: string, text: string, onClick: () => void) => {
     const b = h("button", { className, type: "button", textContent: text });
@@ -345,6 +356,120 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     return panel("warn", REPLACE_PERSON, null, panelText(replaceQuestion(shown)), problem, h("div", { className: "account-actions" }, back, go));
   }
 
+  /**
+   * The referral link to give a friend, with Copy link (its address the tooltip), and what its
+   * referrals earned; while the account may still, Have a referral code?. None for the owner's.
+   */
+  function referralParts(): HTMLElement[] {
+    const referral = rewards?.referral;
+    if (!referral) return [];
+    const parts: HTMLElement[] = [];
+    if (referral.link) {
+      const copy = button("link", copied ? "Copied" : "Copy link", () => {
+        void api.copyReferralLink().then((done) => {
+          copied = done;
+          render();
+          if (done) setTimeout(() => {
+            copied = false;
+            if (view?.email) render();
+          }, 3000);
+        });
+      });
+      copy.setAttribute("aria-label", `Copy your referral link, ${referral.link}`);
+      parts.push(h("p", { className: "account-devices account-referral" }, h("span", { textContent: "Your referral link", title: referral.link }), copy));
+    } else parts.push(h("p", { className: "account-devices account-referral" }, h("span", { textContent: `Your referral code · ${referral.code}` })));
+    const friends = (n: number) => `${n} friend${n === 1 ? "" : "s"}`;
+    const earned = referral.earnedCents
+      ? referral.creditCents
+        ? `${dollars(referral.creditCents, true)} credit left · ${friends(referral.referrals)} referred`
+        : `${dollars(referral.earnedCents, true)} in credits used · ${friends(referral.referrals)} referred`
+      : `Get ${REFERRAL_CREDIT} off when a friend joins with it and pays.`;
+    const line = h("p", { className: "account-line", textContent: earned });
+    if (referral.creditCents) line.title = "Taken off your next runs before they're charged, or your next invoice";
+    parts.push(line);
+    if (rewards?.canEnterCode) parts.push(entering === "referral" ? codeForm("referral") : h("p", { className: "account-line" }, button("link", "Have a referral code?", () => ask("referral"))));
+    return parts;
+  }
+
+  /** On OneProfile Run: the promo code its runs are charged with, and what it takes off; or, with none, Have a promo code?. */
+  function promotionParts(): HTMLElement[] {
+    if (rewards?.promotion) return [h("p", { className: "account-line account-promotion", textContent: `Promo ${rewards.promotion.code}: ${rewards.promotion.words}` })];
+    if (!rewards?.canRedeem || plan?.plan !== "run") return [];
+    return [entering === "promotion" ? codeForm("promotion") : h("p", { className: "account-line" }, button("link", "Have a promo code?", () => ask("promotion")))];
+  }
+
+  /** Opens the code `kind` under its line, its field ready to type in. */
+  function ask(kind: "referral" | "promotion"): void {
+    entering = kind;
+    typed = "";
+    render();
+    body.querySelector<HTMLInputElement>(".account-code input")?.focus();
+  }
+
+  /** A friend's referral code or a promo code, asked under its line: Apply sends it, Cancel closes it; what was wrong is said in it. */
+  function codeForm(kind: "referral" | "promotion"): HTMLElement {
+    const label = kind === "referral" ? "Friend's referral code" : "Promo code";
+    const input = h("input", { name: `${kind}-code`, value: typed, autocomplete: "off", spellcheck: false, maxLength: kind === "referral" ? 12 : 20, placeholder: kind === "referral" ? "K7Q2M9XD" : "SPRING20", ariaLabel: label });
+    input.addEventListener("input", () => (typed = input.value));
+    const problem = h("div", { className: "form-error", role: "alert", hidden: true });
+    const back = button("secondary", "Cancel", () => {
+      entering = null;
+      render();
+    });
+    const go = h("button", { className: "primary", type: "submit", textContent: "Apply" });
+    const el = h("form", { className: "account-code", noValidate: true, ariaLabel: label }, h("label", { className: "field" }, h("span", { textContent: label }), input), problem, h("div", { className: "account-actions" }, back, go));
+    el.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!input.value.trim()) {
+        input.focus();
+        return;
+      }
+      go.disabled = true;
+      back.disabled = true;
+      go.textContent = "Applying…";
+      (kind === "referral" ? api.enterReferralCode(input.value) : api.redeemPromotion(input.value)).then(
+        (next) => {
+          const took = kind === "referral" ? !next.canEnterCode && !!next.referredBy : !!next.promotion;
+          if (took) {
+            entering = null;
+            showRewards(next);
+            return;
+          }
+          rewards = next;
+          go.disabled = false;
+          back.disabled = false;
+          go.textContent = "Apply";
+          problem.hidden = false;
+          problem.textContent = next.notice ?? "That code couldn't be applied.";
+        },
+        (err) => {
+          go.disabled = false;
+          back.disabled = false;
+          go.textContent = "Apply";
+          problem.hidden = false;
+          problem.textContent = cleanError(err);
+        },
+      );
+    });
+    return el;
+  }
+
+  /** The rewards as the main process says them; a code applied is said for a while, then the card goes back to how it stands. */
+  function showRewards(next: RewardsView): void {
+    const said = next.notice;
+    rewards = next;
+    if (said && said !== rewardsNotice && !entering) {
+      rewardsNotice = said;
+      setTimeout(() => {
+        if (rewardsNotice !== said) return;
+        rewardsNotice = null;
+        if (view?.email) render();
+      }, 10_000);
+    }
+    if (next.state === "unknown") entering = null;
+    if (view?.email) render();
+  }
+
   /** The backend's line under a signed-in account: whether it answers, and for a test build, which it is. */
   function statusLine(): HTMLElement {
     const line = h("p", { className: "account-line" });
@@ -419,14 +544,18 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       const claimed = claimLine();
       const paid = view.terms === "accepted" ? paymentPanel() : null;
       const elsewhere = view.terms === "accepted" ? sessionLine() : null;
+      const accepted = view.terms === "accepted";
       body.replaceChildren(
         h("p", { className: "account-email", textContent: view.email ?? "", title: view.email ?? "" }),
         ...(screen ? [statusElement(screen)] : []),
+        ...(accepted && screen?.line ? promotionParts() : []),
         ...(paid ? [paid] : []),
         ...(upgradeSaid ? [h("p", { className: "account-line", role: "status", textContent: upgradeSaid })] : []),
         ...(view.terms === "accepted" ? deviceParts() : []),
         ...(elsewhere ? [elsewhere] : []),
         ...(claimed ? [claimed] : []),
+        ...(accepted ? referralParts() : []),
+        ...(accepted && rewardsNotice ? [h("p", { className: "account-notice", role: "status", textContent: rewardsNotice })] : []),
         statusLine(),
         // The sidebar's own line under it, once the terms are accepted: the first-run guide's way back.
         ...(view.terms === "accepted" ? [extra()].filter((el): el is HTMLElement => !!el) : []),
@@ -455,6 +584,9 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     managing = false;
     confirming = null;
     claim = null;
+    rewards = null;
+    entering = null;
+    rewardsNotice = null;
     body.replaceChildren(...notice);
   }
 
@@ -514,6 +646,9 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   };
   api.onRunPayment(showPayment);
   void api.getRunPayment().then(showPayment, () => undefined);
+  // The referral link and Run's promo code, as each GET /me answers them; asked once, as the plan was before the card showed.
+  api.onRewards(showRewards);
+  void api.getRewards().then(showRewards, () => undefined);
   // The time left (the payment's grace) counted down; once it, or a cancelled plan, is up, or every 15
   // minutes, the backend is asked again what the account is now.
   setInterval(() => {

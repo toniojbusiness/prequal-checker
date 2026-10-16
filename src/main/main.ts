@@ -9,10 +9,10 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
-import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
+import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
 import { LOCKED, UNREACHABLE } from "./api/accessGate";
 import { type AdminService, type SiteRequestService, UNKNOWN as ADMIN_UNKNOWN } from "./api/adminService";
 import { TRIAL_USED_UP } from "./api/runService";
@@ -2356,6 +2356,8 @@ function registerIpc(): void {
   );
   registerBusinessIpc(fromSidebar, () => backend().business, (view) => toSidebar("business:status", view));
   registerAdminIpc(fromSidebar, () => snapshotAdmin ?? backend().admin, () => snapshotSuggest ?? backend().siteRequests);
+  registerPromotionsIpc(fromSidebar, () => backend().promotions, (view) => toSidebar("promotions:status", view));
+  registerRewardsIpc(fromSidebar, () => backend().rewards, (view) => toSidebar("rewards:status", view));
   registerSessionIpc(fromSidebar, () => backend().session);
   registerRunPaymentIpc(fromSidebar, () => backend().runs, (view) => toSidebar("runs:payment", view));
   // The gate, which the sign-in screen and the steps after it show: never an account's data.
@@ -3194,7 +3196,13 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
   const paid = { trialSignupsLeft: null, trialSignups: null } as const;
   plan({});
+  // A new account may still enter a friend's referral code, until it chooses a plan.
+  ui.send("rewards:status", { state: "ready", referral: { code: "K7Q2M9XD", link: "https://d1example.cloudfront.net/billing/refer.html?code=K7Q2M9XD", referrals: 0, earnedCents: 0, creditCents: 0 }, referredBy: null, canEnterCode: true, promotion: null, canRedeem: false, notice: null } satisfies RewardsView);
   await both("account-status-trial");
+  await click("Have a referral code?");
+  await js(`document.querySelector("#account-card [name=referral-code]").value = "K7Q2M9XD"`);
+  await both("account-referral-entering");
+  await click("Cancel");
   plan({ trialSignupsLeft: 2 });
   await both("account-status-trial-few-left");
   plan({ trialSignupsLeft: 0 });
@@ -3204,6 +3212,18 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   const run = { ...paid, state: "ACTIVE", plan: "run", reason: "subscription_active", usage: { runs: 2, centsPerRun: 5000 } } as const;
   plan(run);
   await both("account-status-active-run");
+  // The referral link and its credits, and Run's promo code: entered under its line, then applied.
+  const rewards = (view: Partial<RewardsView>) => ui.send("rewards:status", { state: "ready", referral: { code: "K7Q2M9XD", link: "https://d1example.cloudfront.net/billing/refer.html?code=K7Q2M9XD", referrals: 0, earnedCents: 0, creditCents: 0 }, referredBy: null, canEnterCode: false, promotion: null, canRedeem: true, notice: null, ...view } satisfies RewardsView);
+  rewards({});
+  await both("account-run-referral");
+  await click("Have a promo code?");
+  await js(`document.querySelector("#account-card [name=promotion-code]").value = "spring20"`);
+  await both("account-run-promo-entering");
+  await click("Cancel");
+  rewards({ promotion: { code: "SPRING20", words: "20% off your next run" }, canRedeem: false, notice: "SPRING20 applied: 20% off your next run.", referral: { code: "K7Q2M9XD", link: "https://d1example.cloudfront.net/billing/refer.html?code=K7Q2M9XD", referrals: 2, earnedCents: 10000, creditCents: 5000 } });
+  plan({ ...run, usage: { runs: 3, centsPerRun: 5000, chargedCents: 9050 } });
+  await both("account-run-promo-credits");
+  rewards({ canRedeem: false });
   // A run Run couldn't charge: the card refused, or its bank asking to confirm the payment.
   const payment = (view: RunPaymentView | null) => ui.send("runs:payment", view);
   payment({ kind: "declined", title: "Card declined", text: "Your card has insufficient funds, so nothing was charged. Update your card, then start the run again.", action: "update-card" });
@@ -3345,6 +3365,8 @@ async function snapshotOwner(
   const testers = (view: Partial<TestersView>) => ui.send("testers:status", { state: "ready", testers: [], problem: null, notice: null, issued: null, ...view } satisfies TestersView);
   const inTesters = (code: string) => js(`(() => { const card = document.getElementById("testers-card"); ${code} })()`);
   plan({ state: "OWNER", plan: null, role: "owner", reason: "owner", trialSignupsLeft: null, trialSignups: null });
+  // The owner's account refers no one: GET /me says no referral for it.
+  ui.send("rewards:status", { state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null } satisfies RewardsView);
   await settle();
   const third = { ...pc, installationId: "2d7c6a9f-5e3f-4a4b-9cad-9e8f7a6b5c4d", label: "Test Mac mini", platform: "darwin", status: "ACTIVE", lastSeenAt: new Date(Date.now() - 6 * day).toISOString() } as const;
   devices({ state: "active", devices: [{ ...mac, current: true }, { ...pc, status: "ACTIVE" }, third], limits: { maxDevices: null, used: 3, swapsPer30Days: null, swapsLeft: null, nextSwapAt: null } });
@@ -3419,6 +3441,36 @@ async function snapshotOwner(
   sidebar.setBounds(bounds);
   business({ state: "offline", accounts: [], problem: "Can't reach OneProfile's server. Check your internet connection and try again." });
   await both("admin-business-offline");
+
+  // The Promotions panel: making a code, the codes in each state, an end asked under its row.
+  const promotions = (view: Partial<PromotionsPanelView>) => ui.send("promotions:status", { state: "ready", promotions: [], problem: null, notice: null, ...view } satisfies PromotionsPanelView);
+  const inPromotions = (code: string) => js(`(() => { const card = document.getElementById("promotions-card"); ${code} })()`);
+  await js(`document.querySelector('.admin-nav-item[data-panel="promotions"]').click()`);
+  await settle();
+  promotions({ state: "unknown" });
+  await both("admin-promotions-loading");
+  promotions({});
+  await both("admin-promotions-empty");
+  const codes: PromotionsPanelView["promotions"] = [
+    { id: "promo_1", code: "FIRSTMONTH20", percentOff: 20, amountOffCents: null, duration: "once", months: null, expiresAt: null, maxRedemptions: null, redemptions: 14, state: "ACTIVE", createdAt: new Date().toISOString() },
+    { id: "promo_2", code: "SPRING10", percentOff: null, amountOffCents: 1000, duration: "repeating", months: 3, expiresAt: new Date(Date.now() + 40 * day).toISOString(), maxRedemptions: 100, redemptions: 37, state: "ACTIVE", createdAt: new Date(Date.now() - 2 * day).toISOString() },
+    { id: "promo_3", code: "LAUNCH50", percentOff: 50, amountOffCents: null, duration: "once", months: null, expiresAt: null, maxRedemptions: 25, redemptions: 25, state: "USED_UP", createdAt: new Date(Date.now() - 20 * day).toISOString() },
+    { id: "promo_4", code: "BETA", percentOff: 100, amountOffCents: null, duration: "once", months: null, expiresAt: new Date(Date.now() - 5 * day).toISOString(), maxRedemptions: null, redemptions: 3, state: "EXPIRED", createdAt: new Date(Date.now() - 60 * day).toISOString() },
+  ];
+  promotions({ promotions: codes, notice: "FIRSTMONTH20 made. Customers enter it at Pro's or Business's checkout, or under OneProfile Run on their Account card." });
+  await both("admin-promotions-made");
+  promotions({ promotions: codes });
+  await inPromotions(`card.querySelector("[name=promotion-duration]").value = "repeating"; card.querySelector("[name=promotion-duration]").dispatchEvent(new Event("change"));`);
+  await both("admin-promotions-list");
+  await inPromotions(`[...card.querySelectorAll(".promotion-row .link")][1].click();`);
+  await both("admin-promotions-end-confirm");
+  await inPromotions(`[...card.querySelectorAll("button")].find((b) => b.textContent === "Keep").click(); card.querySelector("[name=promotion-code]").value = "no spaces"; card.querySelector("form.promotion-form button[type=submit]").click();`);
+  await both("admin-promotions-make-error");
+  sidebar.setBounds({ ...bounds, width: sidebar.getMinimumSize()[0]! });
+  await both("admin-promotions-narrow");
+  sidebar.setBounds(bounds);
+  promotions({ state: "offline", promotions: [], problem: "Can't reach OneProfile's server. Check your internet connection and try again." });
+  await both("admin-promotions-offline");
   await js(`document.getElementById("admin-close").click()`);
   await both("admin-closed");
   // A tester's own account: Pro through its last day, then over.

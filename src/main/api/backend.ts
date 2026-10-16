@@ -11,6 +11,8 @@ import type { Me } from "./contract";
 import { DeviceService } from "./deviceService";
 import { machineKeyReader } from "./machineKey";
 import { ProfileService } from "./profileService";
+import { PromotionService } from "./promotionService";
+import { RewardsService } from "./rewardsService";
 import { RunService } from "./runService";
 import { SessionService } from "./sessionService";
 import { SitesService } from "./sitesService";
@@ -45,7 +47,7 @@ export interface BackendOptions {
 /**
  * The app's backend (docs/aws-architecture.md) and every part of the app that talks to it, a
  * service a file: signing in, the subscription, this installation and the account's devices, the
- * session, the site catalog, profiles, OneProfile Run's runs, the owner's testers and Business accounts, the status line,
+ * session, the site catalog, profiles, OneProfile Run's runs, referrals and promo codes, the owner's testers, Business accounts and promo codes, the status line,
  * and the gate the app opens through (accessGate.ts): an account signed in, that the backend let in
  * within the last day. Nothing here runs until asked.
  *
@@ -78,6 +80,8 @@ export class Backend {
   readonly admin: AdminService;
   /** Suggesting a site, for any signed-in account. */
   readonly siteRequests: SiteRequestService;
+  readonly rewards: RewardsService;
+  readonly promotions: PromotionService;
   readonly status: StatusService;
   readonly upgrade: UpgradeService;
   /** Whether the backend still serves this version of the app. */
@@ -87,7 +91,15 @@ export class Backend {
     this.config = options.config ?? builtBackend();
     const userAgent = `OneProfile/${options.appVersion} (${process.platform}; ${process.arch})`;
     this.updates = new UpdateGate({ appVersion: options.appVersion, recheck: () => this.status.check() });
-    this.auth = new AuthService({ config: this.config, file: path.join(options.userData, "auth.json"), vault: options.vault, api: () => this.api, userAgent, beforeSignOut: () => this.session.end() });
+    this.auth = new AuthService({
+      config: this.config,
+      file: path.join(options.userData, "auth.json"),
+      vault: options.vault,
+      api: () => this.api,
+      userAgent,
+      beforeSignOut: () => this.session.end(),
+      referred: (code) => this.rewards.enterReferralCode(code),
+    });
     this.api =
       this.config.state === "configured"
         ? new ApiClient({
@@ -116,13 +128,17 @@ export class Backend {
     this.business = new BusinessService(this.api, () => this.auth.signedIn());
     this.admin = new AdminService(this.api, () => this.auth.signedIn());
     this.siteRequests = new SiteRequestService(this.api);
+    this.rewards = new RewardsService(this.api, this.subscription, () => this.auth.signedIn());
+    this.promotions = new PromotionService(this.api, () => this.auth.signedIn());
     this.session = new SessionService(this.api, { signedIn: () => this.auth.signedIn() });
-    // Signed out, however (here, elsewhere, or removed), the devices, testers, Business accounts and session known are another account's.
+    // Signed out, however (here, elsewhere, or removed), the devices, testers, Business accounts, rewards, promo codes and session known are another account's.
     this.auth.onChange((view) => {
       if (view.email) return;
       this.device.reset();
       this.testers.reset();
       this.business.reset();
+      this.rewards.reset();
+      this.promotions.reset();
       this.session.reset();
       this.runs.reset();
     });
