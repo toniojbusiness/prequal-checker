@@ -15,9 +15,10 @@ import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, u
 import { registerAccountIpc, registerBusinessIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
 import { LOCKED, UNREACHABLE } from "./api/accessGate";
 import { TRIAL_USED_UP } from "./api/runService";
-import { atProfileLimit, NO_PROFILE_LIMIT, profileLimitNote, TRIAL_SIGNUPS_ONLY } from "../shared/plan";
+import { atProfileLimit, claimRefusal, NO_PROFILE_LIMIT, profileLimitNote, TRIAL_SIGNUPS_ONLY } from "../shared/plan";
 import { REMOVED_NOTICE } from "./api/authService";
 import { Backend } from "./api/backend";
+import type { ClaimResult } from "./api/profileService";
 import { type StartedRun, UNCHARGED } from "./api/runService";
 import { builtBackend } from "./api/config";
 import { BUILD, HEALTH_EMAIL } from "./buildMode";
@@ -683,30 +684,65 @@ const YOLO_MESSAGE: Record<Exclude<FillOutcome, "final-step" | "review-before-su
   "existing-account": "This email already has an account here, so there is nothing to create.",
 };
 
-/** The saved profile, checked for a run, with --test-email's address in a test run that has one. */
 /**
- * The profile a run from the sidebar is for, claimed against the plan's people (profileService.ts)
- * as it starts, the backend's answer shown on the Account card: in the background, as nothing waits
- * on it yet (enforcing it in runs comes later), so signed out, offline or refused, the run goes on
- * as ever. Never in command-line, --isolated or spool runs, which don't call the backend.
+ * The person the profile in use (`profile`, its saved values) is, claimed against the plan's people
+ * as a run of it starts (profileService.ts), and the backend's answer, which the Account card shows:
+ * the fingerprint the run then sends (POST /runs, POST /trial/signups), which the backend refuses
+ * for a person the account didn't claim. With `swap` (Replace this person), one of the plan's people
+ * is given up for it, a person swap. The fingerprint is null, with no answer, where nothing could be
+ * asked (signed out, no backend, a profile with no name); where the backend wasn't reached, or
+ * refused for the account or this computer, it is the one known, and the run is said as it would be
+ * then (POST /runs says why). Every run that calls the backend asks it: the sidebar's, a spool
+ * job's and a command-line one's, test runs too, as each fills in the person's details.
  */
-async function claimedForRun(): Promise<Profile> {
-  const profile = await profileForRun();
-  const claim = backend();
-  if (claim.api && claim.auth.signedIn()) {
-    const name = profilesView().profiles.find((entry) => entry.id === profileId())?.name ?? "This profile";
-    void claim.profiles.claimProfile(profile).then(
-      (result) => result && toSidebar("profiles:claim", { profile: name, ...result } satisfies ProfileClaimView),
-      // Not on the card: a computer not added to the account yet, or offline, says so there already.
-      () => undefined,
-    );
+async function claimFor(profile: Profile, swap = false): Promise<{ fingerprint: string | null; view: ProfileClaimView | null }> {
+  const service = backend();
+  if (!service.api || !service.auth.signedIn()) return { fingerprint: null, view: null };
+  const id = profileId();
+  const profiles = profilesView();
+  const keep = profiles.saved.filter((other) => other !== id).map((other) => service.runs.profileCode(other));
+  let result: ClaimResult | null;
+  try {
+    result = await service.profiles.claimProfile(profile, { profile: service.runs.profileCode(id), keep, swap });
+  } catch (err) {
+    if (swap) throw err;
+    return { fingerprint: await service.profiles.fingerprint(profile).catch(() => null), view: null };
   }
-  return profile;
+  if (!result) return { fingerprint: null, view: null };
+  const view: ProfileClaimView = {
+    profile: profiles.profiles.find((entry) => entry.id === id)?.name ?? "This profile",
+    profileId: id,
+    included: result.included,
+    used: result.used,
+    max: result.max,
+    change: result.change,
+    replaceable: result.replaceable,
+    swapsLeft: result.swapsLeft,
+    swapsPer30Days: result.swapsPer30Days,
+    nextSwapAt: result.nextSwapAt,
+    trial: service.subscription.last().state === "TRIAL",
+  };
+  toSidebar("profiles:claim", view);
+  return { fingerprint: result.fingerprint, view };
+}
+
+/** claimFor's fingerprint, for a run of `profile`: refused past the plan's people, it throws why (claimRefusal), and the run doesn't start. */
+async function claimed(profile: Profile): Promise<string | null> {
+  const { fingerprint, view } = await claimFor(profile);
+  if (view && !view.included) throw new Error(claimRefusal(view));
+  return fingerprint;
+}
+
+/** The saved profile, checked for a run (profileForRun), and its person claimed (claimed). */
+async function claimedForRun(): Promise<{ profile: Profile; fingerprint: string | null }> {
+  const profile = await profileForRun();
+  return { profile, fingerprint: await claimed(profile) };
 }
 
 /**
- * Says the run starting for the profile in use to the backend (api/runService.ts), which charges it
- * on OneProfile Run before it may start: a YOLO start (no `siteId`: a section's, its Continue, a
+ * Says the run starting for the profile in use, as the person `fingerprint` claimed (claimed), to
+ * the backend (api/runService.ts), which refuses it for a person not claimed and charges it on
+ * OneProfile Run before it may start: a YOLO start (no `siteId`: a section's, its Continue, a
  * pass over Needs you), or the site `siteId` run alone. Throws why it can't start where it waits
  * on the answer (a Run account's: its card refused, say). Each start is said with a new id (but a
  * run whose payment the customer was asked to confirm, started again); the backend finds it part
@@ -715,9 +751,9 @@ async function claimedForRun(): Promise<Profile> {
  * (StartedRun.failed, which refunds a charged run). Not in test runs, which submit nothing; signed
  * out, or with no backend, nothing is said.
  */
-async function chargedForRun(siteId?: string): Promise<StartedRun> {
+async function chargedForRun(fingerprint: string | null, siteId?: string): Promise<StartedRun> {
   if (trial || !backendApi?.api || !backendApi.auth.signedIn()) return UNCHARGED;
-  const run = { runId: randomUUID(), profileId: profileId() };
+  const run = { runId: randomUUID(), profileId: profileId(), fingerprint };
   return backendApi.runs.start(siteId === undefined ? { ...run, kind: "yolo" } : { ...run, kind: "site", siteId });
 }
 
@@ -753,18 +789,19 @@ function trialAllows(kind: SiteInfo["kind"] | undefined): void {
 
 /**
  * Why `adapter` can't run now on the free trial, or null where it may: a sign-up takes one of the
- * trial's sign-ups first (POST /trial/signups, one a site and profile, so a site run again takes
- * none), and a prequalification or quote needs a plan. Asked before every real run of a site, a
+ * trial's sign-ups first (POST /trial/signups, one a site, profile and person, so a site run again
+ * takes none, but the profile edited into another person takes its own), for the person `profile`
+ * is (its fingerprint, as claimed), and a prequalification or quote needs a plan. Asked before every real run of a site, a
  * YOLO run's, a spool job's and a command-line one's: where the backend hasn't said what the
  * account is yet, a sign-up asks it (an account not on the trial takes nothing). Not in test runs,
  * which create nothing; signed out, or with no backend, nothing is asked.
  */
-async function trialRefusal(adapter: Adapter): Promise<string | null> {
+async function trialRefusal(adapter: Adapter, profile: Profile): Promise<string | null> {
   if (trial || !backendApi?.api || !backendApi.auth.signedIn()) return null;
   const state = backendApi.subscription.last().state;
   if (state === "TRIAL" && adapter.kind !== "signup") return TRIAL_SIGNUPS_ONLY;
   if (adapter.kind !== "signup" || (state !== "TRIAL" && state !== "unknown")) return null;
-  return backendApi.runs.trialSignup(profileId(), adapter.id);
+  return backendApi.runs.trialSignup(profileId(), adapter.id, await backendApi.profiles.fingerprint(profile).catch(() => null));
 }
 
 /**
@@ -899,8 +936,8 @@ async function startRun(siteId: string): Promise<void> {
   const adapter = findAdapter(siteId);
   trialAllows(adapter.kind);
   await sessionForRun();
-  const profile = await claimedForRun();
-  const charge = await chargedForRun(adapter.id);
+  const { profile, fingerprint } = await claimedForRun();
+  const charge = await chargedForRun(fingerprint, adapter.id);
   // Run as asked, but said: its code may not come.
   const quota = quotaFor(adapter, profile.email);
   // Its one site starts now: the backend told first, which a refunded run can't pass.
@@ -1040,7 +1077,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
   const siteId = adapter.id;
   // Not run on the free trial (its sign-ups used, or not a sign-up): said, and nothing recorded;
   // a YOLO run stops there, the site left for Continue.
-  const refused = await trialRefusal(adapter);
+  const refused = await trialRefusal(adapter, profile);
   if (refused) {
     if (mode === "single") sendStatus(siteId, "failed", refused, null);
     if (realCli) cliLog(`RUN ${siteId} not run: ${refused}`);
@@ -1555,11 +1592,11 @@ async function startYolo(section: SiteSection, count: number, includeDone: boole
   canRun();
   trialAllows(section === "simple" ? "signup" : section);
   await sessionForRun();
-  await claimedForRun();
+  const { fingerprint } = await claimedForRun();
   const queue = await yoloQueue(section, includeDone);
   if (queue.length !== count) throw new Error("The list of sites changed. Click YOLO again.");
   if (!queue.length) throw new Error("There are no sites to run");
-  const charge = await chargedForRun();
+  const charge = await chargedForRun(fingerprint);
   const run: YoloRun = {
     kind: section,
     test: trial,
@@ -1587,9 +1624,9 @@ async function resumeYolo(section: SiteSection, count: number, parallel = 1): Pr
   if (run.test !== trial) throw new Error(run.test ? "That was a test YOLO run: continue it in test mode." : "That YOLO run wasn't a test: continue it outside test mode.");
   if (left.length !== count) throw new Error("That YOLO run changed. Click Continue again.");
   await sessionForRun();
-  await claimedForRun();
-  // Within a day of its pass, part of it; after, a pass of its own.
-  const charge = await chargedForRun();
+  const { fingerprint } = await claimedForRun();
+  // Within a day of its pass, part of it (while the profile is the same person); after, a pass of its own.
+  const charge = await chargedForRun(fingerprint);
   for (const entry of left) {
     Object.assign(entry, { state: "queued", reason: "" });
     delete entry.startedAt;
@@ -1634,11 +1671,11 @@ async function startPass(section: SiteSection, need: Need | null, count: number)
   canRun();
   trialAllows(section === "simple" ? "signup" : section);
   await sessionForRun();
-  const profile = await claimedForRun();
+  const { profile, fingerprint } = await claimedForRun();
   const queue = passQueue(section, need, ledger.records(profile.email));
   if (queue.length !== count) throw new Error("The Needs you list changed. Click Go through again.");
   if (!queue.length) throw new Error("No sites need you");
-  const charge = await chargedForRun();
+  const charge = await chargedForRun(fingerprint);
   const run: YoloRun = {
     kind: section,
     test: trial,
@@ -1884,6 +1921,21 @@ function registerProfileIpc(): void {
   ipcMain.handle("profiles:limit", (event): ProfileLimit => {
     fromApp(event);
     return profileLimit();
+  });
+  // Replace this person (the Account card): the profile in use's person takes one of the plan's
+  // people's place, a person swap, as POST /profiles/claim decides. Not while a run is going, nor
+  // for a profile not in use: its card was another profile's.
+  ipcMain.handle("profiles:replace-person", async (event, id: unknown): Promise<ProfileClaimView> => {
+    fromApp(event);
+    if (typeof id !== "string") throw new Error("Bad profile request");
+    canChangeProfile();
+    if (id !== profileId()) throw new Error("Choose that profile first: Replace this person is for the profile in use.");
+    const profile = await profileForRun();
+    await sessionForRun();
+    const { view } = await claimFor(profile, true);
+    if (!view) throw new Error("Sign in to OneProfile to replace a person.");
+    if (!view.included) throw new Error(claimRefusal(view));
+    return view;
   });
   ipcMain.handle("profiles:add", (event, name: unknown, copy: unknown): ProfilesView => {
     fromApp(event);
@@ -2738,7 +2790,7 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await snapshotSession(both);
   ui.send("profiles:claim", { profile: "Sam Sample", included: true, used: 1, max: 2 } satisfies ProfileClaimView);
   await both("account-claim");
-  ui.send("profiles:claim", { profile: "Sam Jr", included: false, used: 1, max: 1 } satisfies ProfileClaimView);
+  ui.send("profiles:claim", { profile: "Sam Jr", profileId: "jr", included: false, used: 1, max: 1, replaceable: true, swapsLeft: 2, swapsPer30Days: 2, nextSwapAt: null, trial: true } satisfies ProfileClaimView);
   await both("account-claim-refused");
   await snapshotOwner(both, { plan, devices, mac, pc });
 }
@@ -3585,8 +3637,9 @@ async function runSpool(dir: string): Promise<void> {
       return spoolJob.run({ say, evidence, screenshot: files.screenshot }, () => withProfile(entry.job.profile, async () => {
         const adapter = spoolAdapter(entry.job);
         const profile = await profileForRun();
-        // A job is a site run alone: on OneProfile Run, charged unless a pass of the last day, or its own run, covers it.
-        const charge = await chargedForRun(adapter.id);
+        // A job is a site run alone, of its profile's person (claimed, or refused past the plan's
+        // people): on OneProfile Run, charged unless a pass of the last day, or its own run, covers it.
+        const charge = await chargedForRun(await claimed(profile), adapter.id);
         // The lane tells the request filter which site it is open on, as a --yolo queue's lanes
         // do: a --first-party-only test runner's loads then keep to that site's own domains.
         let lane: Lane & { close(): void };

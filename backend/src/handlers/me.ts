@@ -8,8 +8,8 @@ import { standingOf, swapsLeft } from "../lib/devices.ts";
 import { json, route, timestamp } from "../lib/http.ts";
 import { log as defaultLog, type Log } from "../lib/log.ts";
 import { PLAN_PRICES_CENTS } from "../lib/payments.ts";
-import { type PlanId, RUN_PLAN, TRIAL_PLAN, TRIAL_SIGNUPS } from "../lib/plans.ts";
-import { newProfileSalt } from "../lib/profiles.ts";
+import { type Limits, type PlanId, RUN_PLAN, TRIAL_PLAN, TRIAL_SIGNUPS } from "../lib/plans.ts";
+import { newProfileSalt, personSwapsLeft } from "../lib/profiles.ts";
 import { monthEnd, runCustomer, runsIn } from "../lib/runs.ts";
 import { severalSessions, sessionView } from "../lib/session.ts";
 import { CURRENT_TERMS, termsOf } from "../lib/terms.ts";
@@ -76,11 +76,18 @@ export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
         entitlements,
         ...(standing ? { device: { status: standing, swapsLeft: swapsLeft(record.account, entitlements ? entitlements.swapsPer30Days : 0, at).left } } : {}),
         ...(session ? { session } : {}),
-        ...(salt ? { profiles: { used: Number(record.account?.activeProfiles ?? 0), max: entitlements ? entitlements.maxProfiles : 0, salt } } : {}),
+        ...(salt ? { profiles: { used: Number(record.account?.activeProfiles ?? 0), max: entitlements ? entitlements.maxProfiles : 0, salt, ...personSwaps(record, entitlements, at) } } : {}),
       });
     }),
     log,
   );
+}
+
+/** The person swaps (POST /profiles/claim `swap`) the account has left in 30 days, of how many, and when the next frees up with none left: null with no limit (the owner's). */
+function personSwaps(record: AccountRecord, entitlements: Limits | null, at: Date) {
+  const allowed = entitlements ? entitlements.swapsPer30Days : 0;
+  const { left, nextSwapAt } = personSwapsLeft(record.account, allowed, at);
+  return { swapsPer30Days: allowed, swapsLeft: left, nextSwapAt };
 }
 
 /**

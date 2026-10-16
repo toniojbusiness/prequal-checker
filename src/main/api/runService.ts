@@ -39,8 +39,12 @@ export interface RunServiceOptions {
   wait?: (ms: number) => Promise<void>;
 }
 
-/** A run as the app starts it: a YOLO start for the profile `profileId`, or the site `siteId` run alone. */
-export type RunAsk = { runId: string; profileId: string; kind: "yolo" } | { runId: string; profileId: string; kind: "site"; siteId: string };
+/**
+ * A run as the app starts it: a YOLO start for the profile `profileId`, or the site `siteId` run
+ * alone; with the fingerprint of the person the profile is, as claimed (ProfileService.claimProfile),
+ * or null where it couldn't be (the backend not reached).
+ */
+export type RunAsk = ({ runId: string; profileId: string; kind: "yolo" } | { runId: string; profileId: string; kind: "site"; siteId: string }) & { fingerprint: string | null };
 
 /**
  * A run the backend let start: its answer (null where none was asked: signed out, or no backend
@@ -63,10 +67,12 @@ export const UNCHARGED: StartedRun = { answer: null, begin: async () => undefine
  * the account's saved card as it starts. Each YOLO start from the sidebar (a section's YOLO, its
  * Continue, a pass over Needs you) and each site run alone is said to the backend before it
  * starts (POST /runs), which alone decides whether it is charged: within 24 hours of a charged
- * pass, the same profile's YOLO starts and sites are part of it. The app says only which run it
- * is, by an id it makes, whether it is a YOLO start or a site alone, and codes of the profile and
- * the site: HMACs with a key made here, kept in userData/run-key.json, that never leaves this
- * computer, so the backend can tell profiles and sites apart, but never which they are.
+ * pass, the same profile's YOLO starts and sites are part of it, while it is the same person. The
+ * app says only which run it is, by an id it makes, whether it is a YOLO start or a site alone,
+ * codes of the profile and the site: HMACs with a key made here, kept in userData/run-key.json,
+ * that never leaves this computer, so the backend can tell profiles and sites apart, but never
+ * which they are; and the fingerprint of the person the profile is (profileService.ts), which the
+ * backend refuses on any plan unless the account claimed it (409 profile_not_claimed).
  *
  * A run the backend charged, or a retry of one, waits on the backend again as its first site
  * starts (POST /runs/{runId}/begin): from then on it isn't refunded. One that fails to start
@@ -137,10 +143,15 @@ export class RunService {
   async start(run: RunAsk): Promise<StartedRun> {
     const { api } = this;
     if (!api || !this.options.signedIn()) return UNCHARGED;
+    // The person couldn't be claimed (the backend not reached): as if the run couldn't be said.
+    if (!run.fingerprint) {
+      if (this.options.plan() === "run") throw new Error(`This run didn't start: ${problemOf(new ApiError("network", "unreached"))}`);
+      return UNCHARGED;
+    }
     // The run whose payment the customer was asked to confirm, started again: its own id, so the payment confirmed is its charge.
     const confirming = this.confirming;
     const runId = confirming && sameRun(confirming, run) ? confirming.runId : run.runId;
-    const body: RunStart = { runId, kind: run.kind, profile: this.profileCode(run.profileId), ...(run.kind === "site" ? { site: this.siteCode(run.profileId, run.siteId) } : {}) };
+    const body: RunStart = { runId, kind: run.kind, profile: this.profileCode(run.profileId), ...(run.kind === "site" ? { site: this.siteCode(run.profileId, run.siteId) } : {}), fingerprint: run.fingerprint };
     let answer: RunStarted;
     try {
       answer = await this.say<RunStarted>(api, "/runs", body);
@@ -156,6 +167,8 @@ export class RunService {
         this.confirming = null;
         throw new Error("This run didn't start: it ended before its first site, and its payment was refunded or never taken. Start it again.");
       }
+      // Any plan's: the profile is a person the account hasn't claimed (edited into one past the plan's).
+      if (failure instanceof ApiError && failure.code === "profile_not_claimed") throw new Error(`This run didn't start: ${NOT_CLAIMED}`);
       if (this.options.plan() === "run") throw new Error(`This run didn't start: ${problemOf(failure)}`);
       return UNCHARGED;
     }
@@ -189,14 +202,16 @@ export class RunService {
 
   /**
    * Takes one of the free trial's sign-ups for the site `siteId`, of the profile `profileId`,
-   * before it runs (POST /trial/signups): one a site and profile, so a site run again takes none.
-   * Null where it may run (a sign-up taken, or taken before), or why it can't, in words: the
-   * trial's sign-ups used, another profile's, or the backend not reached to count it.
+   * before it runs (POST /trial/signups), for the person `fingerprint` is: one a site, profile and
+   * person, so a site run again takes none. Null where it may run (a sign-up taken, or taken
+   * before), or why it can't, in words: the trial's sign-ups used, another profile's, a person not
+   * claimed, or the backend not reached to count it.
    */
-  async trialSignup(profileId: string, siteId: string): Promise<string | null> {
+  async trialSignup(profileId: string, siteId: string, fingerprint: string | null): Promise<string | null> {
     const { api } = this;
     if (!api || !this.options.signedIn()) return null;
-    const body: TrialSignupStart = { profile: this.profileCode(profileId), site: this.siteCode(profileId, siteId) };
+    if (!fingerprint) return trialProblemOf(new ApiError("network", "unreached"));
+    const body: TrialSignupStart = { profile: this.profileCode(profileId), site: this.siteCode(profileId, siteId), fingerprint };
     try {
       const answer = await this.say<TrialSignupTaken>(api, "/trial/signups", body);
       if (answer?.signup?.taken) this.options.billed?.();
@@ -242,10 +257,13 @@ export class RunService {
   }
 }
 
-/** Whether two runs are the same run started again: the same profile, kind and site. */
+/** Whether two runs are the same run started again: the same profile, as the same person, kind and site. */
 function sameRun(a: RunAsk, b: RunAsk): boolean {
-  return a.profileId === b.profileId && a.kind === b.kind && (a.kind !== "site" || (b.kind === "site" && a.siteId === b.siteId));
+  return a.profileId === b.profileId && a.fingerprint === b.fingerprint && a.kind === b.kind && (a.kind !== "site" || (b.kind === "site" && a.siteId === b.siteId));
 }
+
+/** Why a run or a sign-up can't start for a profile whose person the account didn't claim: edited into another person past the plan's. */
+export const NOT_CLAIMED = "this profile is now a person your plan doesn't cover. Replace a person from your Account, or change the profile back.";
 
 /** Whether `err` may pass by itself (no answer, too many requests at once, or the backend's own failure), so saying it again may get one. */
 function passing(err: unknown): boolean {
@@ -285,6 +303,7 @@ function problemOf(err: unknown): string {
 function trialProblemOf(err: unknown): string {
   if (err instanceof ApiError && err.code === "trial_signups_used") return TRIAL_USED_UP;
   if (err instanceof ApiError && err.code === "trial_one_profile") return "Your free trial is for one profile, and it's another of yours. Choose a plan to sign this profile up too.";
+  if (err instanceof ApiError && err.code === "profile_not_claimed") return `This sign-up didn't start: ${NOT_CLAIMED}`;
   if (err instanceof ApiError && err.code === "account_expired") return "Your free trial is over. Choose a plan to keep using OneProfile.";
   if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) return "OneProfile's server couldn't be reached to count this sign-up, and your free trial counts each one. Check your internet connection and try again.";
   if (err instanceof ApiError && err.code === "account_disabled") return "This account is turned off.";

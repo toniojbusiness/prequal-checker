@@ -1,7 +1,7 @@
 import { scrypt } from "node:crypto";
 import { ApiError, type ApiClient } from "./apiClient";
 import { backendNeeded } from "./backendNeeded";
-import type { Me, ProfileClaimed } from "./contract";
+import type { ClaimChange, Me, ProfileClaim, ProfileClaimed } from "./contract";
 
 /**
  * The plan's limit on people (docs/aws-architecture.md, "Licensing and sharing", measure 7): a
@@ -11,8 +11,13 @@ import type { Me, ProfileClaimed } from "./contract";
  * two unrelated fingerprints, and the backend keys it again with a secret of its own before it
  * keeps anything. The date of birth and SSN are optional: a profile without them, or one of them,
  * is claimed by its name and address with what it has (partialIdentity), and as it gets them its
- * claim is moved, not made again (claimIdentity's `replaces`). A changed app could send a made-up one: this holds back sharing an account by
- * ordinary customers, not a determined one.
+ * claim is moved, not made again (claimIdentity's `replaces`). A whole identity also sends the
+ * fingerprint of its date of birth and SSN alone (anchorIdentity), so a name corrected is still the
+ * same person. Each claim names the profile it is for (its code, as runs have it), and every run
+ * and trial sign-up sends the fingerprint claimed: the backend refuses one for a person it didn't
+ * claim, so a profile edited into another person runs only once that person is claimed, within the
+ * plan's people or by a swap. A changed app could send a made-up one: this holds back sharing an
+ * account by ordinary customers, not a determined one.
  */
 
 /** What a fingerprint is made of: the profile's identity. */
@@ -82,22 +87,36 @@ function parts(identity: Identity): { birth: string; ssn: string } {
 }
 
 /**
- * What a profile is claimed by: its whole identity (normalizedIdentity), or else its partial one
- * with what it has of the date of birth and SSN (`partial`); and `replaces`, the partial identities
- * of the same profile with less of them, any of which it may have been claimed by before it had
- * more, so the backend moves that claim rather than count the person twice. Null without a name,
- * or, short of the whole identity, an address.
+ * What stays of a whole identity while its name is corrected: its date of birth and SSN. The backend
+ * takes a claim of the same profile with the same anchor as the same person (POST /profiles/claim),
+ * within the plan's corrections a month. Null without both.
  */
-export function claimIdentity(identity: Identity): { identity: string; partial: boolean; replaces: string[] } | null {
+export function anchorIdentity(identity: Identity): string | null {
+  const { birth, ssn } = parts(identity);
+  return birth && ssn ? `oneprofile-person-anchor-v1|${birth}|${ssn}` : null;
+}
+
+/** What of the date of birth and SSN a partial identity holds, as POST /profiles/claim's `parts` name them. */
+export type Part = "dateOfBirth" | "ssn";
+
+/**
+ * What a profile is claimed by: its whole identity (normalizedIdentity) with its anchor, or else its
+ * partial one with what it has of the date of birth and SSN (`partial`, those it has its `parts`);
+ * and `replaces`, the partial identities of the same profile with less of them, any of which it may
+ * have been claimed by before it had more, so the backend moves that claim rather than count the
+ * person twice. Null without a name, or, short of the whole identity, an address.
+ */
+export function claimIdentity(identity: Identity): { identity: string; partial: boolean; parts: Part[]; replaces: string[]; anchor: string | null } | null {
   const { birth, ssn } = parts(identity);
   const whole = normalizedIdentity(identity);
   const has = { dateOfBirth: !!birth, ssn: !!ssn };
   const fewer = [{ dateOfBirth: false, ssn: false }, { dateOfBirth: true, ssn: false }, { dateOfBirth: false, ssn: true }]
     .filter((w) => (!w.dateOfBirth || has.dateOfBirth) && (!w.ssn || has.ssn) && (whole !== null || w.dateOfBirth !== has.dateOfBirth || w.ssn !== has.ssn));
   const replaces = fewer.map((w) => partialIdentity(identity, w)).filter((i): i is string => i !== null);
-  if (whole) return { identity: whole, partial: false, replaces };
+  if (whole) return { identity: whole, partial: false, parts: [], replaces, anchor: anchorIdentity(identity) };
   const own = partialIdentity(identity, has);
-  return own ? { identity: own, partial: true, replaces } : null;
+  const held: Part[] = [...(has.dateOfBirth ? (["dateOfBirth"] as const) : []), ...(has.ssn ? (["ssn"] as const) : [])];
+  return own ? { identity: own, partial: true, parts: held, replaces, anchor: null } : null;
 }
 
 /** The fingerprint of `identity` (normalizedIdentity's) with the account's `salt`: 32 bytes of scrypt, base64url. */
@@ -105,46 +124,131 @@ export function profileFingerprint(identity: string, salt: string): Promise<stri
   return new Promise((resolve, reject) => scrypt(identity, `oneprofile-profile-salt|${salt}`, 32, SCRYPT, (err, key) => (err ? reject(err) : resolve(key.toString("base64url")))));
 }
 
-/** Whether a profile is on the plan: claimed now or before, or refused as the plan's people are all others; with the plan's count (null: no limit, the owner's). */
+/** The most fingerprints kept derived, for the profiles a computer runs: each is a tenth of a second of scrypt. */
+const KEPT_FINGERPRINTS = 32;
+
+/**
+ * Whether a profile is on the plan: claimed now or before, or refused as the plan's people are all
+ * others; with the plan's count (null: no limit, the owner's), how the claim went, the person
+ * swaps left (null: no limit) of how many, when the next frees up with none left, whether a swap
+ * could take this person on (`replaceable`), and the fingerprint claimed, which its runs send.
+ */
 export interface ClaimResult {
   included: boolean;
   used: number;
   max: number | null;
+  change: ClaimChange | null;
+  swapsLeft: number | null;
+  swapsPer30Days: number | null;
+  nextSwapAt: string | null;
+  replaceable: boolean;
+  fingerprint: string;
+}
+
+/** Whom a claim is for: the profile's code (RunService.profileCode), this computer's other profiles' (whose people a swap keeps), and whether it asks for a swap. */
+export interface ClaimFor {
+  profile: string;
+  keep: readonly string[];
+  swap?: boolean;
 }
 
 export class ProfileService {
+  /** The account's salt, by its user id: the same from its first GET /me on. */
+  private salt: { account: string; salt: string } | null = null;
+  /** The fingerprints derived, by salt and identity, most recent last. */
+  private readonly derived = new Map<string, Promise<string>>();
+
   constructor(
     private readonly api: ApiClient | null,
     private readonly signedIn: () => boolean = () => true,
+    /** The account signed in, its user id: the salt is kept for it alone. */
+    private readonly account: () => string | null = () => null,
   ) {}
 
-  /**
-   * Claims the profile whose fingerprint (base64url) is `fingerprint`, a partial one with `partial`,
-   * moving a partial claim by one of `replaces` to it: 409 profile_limit_reached past the plan's.
-   */
-  async claim(fingerprint: string, partial = false, replaces: readonly string[] = []): Promise<ProfileClaimed> {
-    return backendNeeded(this.api).post("/profiles/claim", { fingerprint, ...(partial ? { partial: true } : {}), ...(replaces.length ? { replaces } : {}) });
+  /** POST /profiles/claim, as `claim` says it: 409 profile_limit_reached past the plan's. */
+  async claim(claim: ProfileClaim): Promise<ProfileClaimed> {
+    return backendNeeded(this.api).post("/profiles/claim", claim);
   }
 
   /**
-   * Claims the person `identity` is against the plan's, with the account's salt: null where it
-   * can't be asked (signed out, no backend, a profile without a name, or an address short of its whole identity, an account with no salt
-   * yet). A request that fails rejects.
+   * Claims the person `identity` is against the plan's, for the profile `whose` says, with the
+   * account's salt: null where it can't be asked (signed out, no backend, a profile without a
+   * name, or an address short of its whole identity, an account with no salt yet). A request that
+   * fails rejects, but a refusal at the plan's people (or its swaps) answers `included: false`.
    */
-  async claimProfile(identity: Identity): Promise<ClaimResult | null> {
+  async claimProfile(identity: Identity, whose: ClaimFor): Promise<ClaimResult | null> {
     const claimed = claimIdentity(identity);
     if (!this.api || !this.signedIn() || !claimed) return null;
-    const salt = (await this.api.get<Me>("/me", { timeoutMs: 5000, retries: 1 }))?.profiles?.salt;
-    if (typeof salt !== "string" || !salt) return null;
-    const fingerprint = await profileFingerprint(claimed.identity, salt);
-    const replaces = await Promise.all(claimed.replaces.map((replaced) => profileFingerprint(replaced, salt)));
+    const salt = await this.saltOf();
+    if (!salt) return null;
+    const [fingerprint, replaces, anchor] = await Promise.all([
+      this.derive(claimed.identity, salt),
+      Promise.all(claimed.replaces.map((replaced) => this.derive(replaced, salt))),
+      claimed.anchor ? this.derive(claimed.anchor, salt) : Promise.resolve(null),
+    ]);
+    const keep = whose.keep.filter((code) => code !== whose.profile);
+    const body: ProfileClaim = {
+      fingerprint,
+      profile: whose.profile,
+      ...(claimed.partial ? { partial: true as const, ...(claimed.parts.length ? { parts: claimed.parts } : {}) } : {}),
+      ...(replaces.length ? { replaces } : {}),
+      ...(anchor ? { anchor } : {}),
+      ...(whose.swap ? { swap: true as const } : {}),
+      ...(keep.length ? { keep } : {}),
+    };
     try {
-      const answer = await this.claim(fingerprint, claimed.partial, replaces);
-      return { included: true, used: answer.profiles.used, max: answer.profiles.max };
+      const answer = await this.claim(body);
+      const swapsLeft = answer.profiles.swapsLeft ?? null;
+      return { included: true, used: answer.profiles.used, max: answer.profiles.max, change: answer.profile.change ?? null, swapsLeft, swapsPer30Days: answer.profiles.swapsPer30Days ?? null, nextSwapAt: null, replaceable: false, fingerprint };
     } catch (err) {
-      if (!(err instanceof ApiError && err.code === "profile_limit_reached")) throw err;
+      if (!(err instanceof ApiError && (err.code === "profile_limit_reached" || err.code === "profile_swap_limit_reached"))) throw err;
       const max = Number(err.details.max);
-      return { included: false, used: max, max };
+      const swaps = (value: unknown) => (typeof value === "number" ? value : null);
+      return {
+        included: false,
+        used: max,
+        max,
+        change: null,
+        swapsLeft: err.code === "profile_swap_limit_reached" ? 0 : swaps(err.details.swapsLeft),
+        swapsPer30Days: swaps(err.details.swapsPer30Days),
+        nextSwapAt: typeof err.details.nextSwapAt === "string" ? err.details.nextSwapAt : null,
+        replaceable: err.code === "profile_limit_reached" && err.details.replaceable === true,
+        fingerprint,
+      };
     }
+  }
+
+  /** The fingerprint `identity` is claimed by (claimIdentity's), which a run or a trial's sign-up sends: null where it can't be derived (signed out, no salt, no name). */
+  async fingerprint(identity: Identity): Promise<string | null> {
+    const claimed = claimIdentity(identity);
+    if (!this.api || !this.signedIn() || !claimed) return null;
+    const salt = await this.saltOf().catch(() => null);
+    return salt ? this.derive(claimed.identity, salt) : null;
+  }
+
+  /** The account's salt (GET /me's `profiles.salt`), asked once an account. */
+  private async saltOf(): Promise<string | null> {
+    const account = this.account();
+    if (account && this.salt?.account === account) return this.salt.salt;
+    const salt = (await this.api!.get<Me>("/me", { timeoutMs: 5000, retries: 1 }))?.profiles?.salt;
+    if (typeof salt !== "string" || !salt) return null;
+    if (account) this.salt = { account, salt };
+    return salt;
+  }
+
+  /** The fingerprint of `identity` with `salt`, derived once while it is among the last KEPT_FINGERPRINTS. */
+  private derive(identity: string, salt: string): Promise<string> {
+    const key = `${salt}|${identity}`;
+    const known = this.derived.get(key);
+    if (known) {
+      this.derived.delete(key);
+      this.derived.set(key, known);
+      return known;
+    }
+    const made = profileFingerprint(identity, salt);
+    made.catch(() => this.derived.delete(key));
+    this.derived.set(key, made);
+    while (this.derived.size > KEPT_FINGERPRINTS) this.derived.delete(this.derived.keys().next().value!);
+    return made;
   }
 }

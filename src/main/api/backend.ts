@@ -133,7 +133,7 @@ export class Backend {
       ...(options.log ? { log: options.log } : {}),
       ...(options.fetch ? { fetch: options.fetch } : {}),
     });
-    this.profiles = new ProfileService(this.api, () => this.auth.signedIn());
+    this.profiles = new ProfileService(this.api, () => this.auth.signedIn(), () => this.auth.userId());
     this.runs = new RunService(options.userData, this.api, { signedIn: () => this.auth.signedIn(), plan: () => this.subscription.last().plan, billed: () => void this.subscription.refresh() });
     this.status = new StatusService(this.config, this.api, (minimum) => this.updates.told(minimum));
     this.upgrade = new UpgradeService({

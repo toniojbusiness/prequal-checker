@@ -29,15 +29,17 @@ export class Account extends Construct {
     data.fingerprintSecret.grantRead(me.role);
     api.route("GET", "/me", me.function);
 
-    // Queries the account's partition; reads whether a site's trial sign-up was taken (the
-    // account's runs partition), and takes one: a transaction of a put and an update.
+    // Queries the account's partition; keys the sign-up's person with the fingerprint secret, to
+    // find their claim; reads whether a site's trial sign-up was taken for them (the account's runs
+    // partition), and takes one: a transaction of a put and an update.
     const trialSignups = new BackendFunction(this, "TrialSignups", {
       ...props,
       handler: "trialSignups",
       description: "POST /trial/signups: a sign-up starting on the free trial takes one of its 30",
-      environment,
+      environment: { ...environment, FINGERPRINT_SECRET_ARN: data.fingerprintSecret.secretArn },
     });
     data.grant(trialSignups.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem");
+    data.fingerprintSecret.grantRead(trialSignups.role);
     api.route("POST", "/trial/signups", trialSignups.function);
 
     // Reads the account to answer a repeat acceptance as the first; writes the record and the account in one transaction.

@@ -1,4 +1,4 @@
-import { countdown, type PlanAction, type PlanStatus, planStatus, SWITCH_ACTIONS, termLines } from "../shared/plan";
+import { claimRefusal, countdown, type PlanAction, type PlanStatus, planStatus, REPLACE_PERSON, replaceQuestion, SWITCH_ACTIONS, termLines } from "../shared/plan";
 import type { Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, RunPaymentView, SessionView, UpgradeView } from "../shared/types";
 import { computerName } from "./session";
 
@@ -52,8 +52,9 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   /** The account's computers opened (Manage), and the one whose removal is being confirmed. */
   let managing = false;
   let confirming: string | null = null;
-  /** Whether the profile the last run was for is on the plan, as the backend said. */
+  /** Whether the profile the last run was for is on the plan, as the backend said; and whether Replace this person is being asked about. */
   let claim: ProfileClaimView | null = null;
+  let replacing = false;
   /** Why the last OneProfile Run run couldn't be paid for, so it didn't start: null once one starts. */
   let payment: RunPaymentView | null = null;
   /** The account's session as this computer stands with it, and the notice it last showed, said once. */
@@ -301,19 +302,47 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     return panel(payment.kind === "authentication" ? "warn" : "danger", payment.title, null, panelText(payment.text), h("div", { className: "account-actions" }, upgradeButton(action, "primary")));
   }
 
-  /** Whether the profile the last run was for is on the plan: a line, in the warning colour where it isn't. */
+  /**
+   * Whether the profile the last run was for is on the plan: a line where it is (saying a person
+   * swapped in); where it isn't, a panel saying why its runs don't start, with Replace this person
+   * where a swap can take it on, which asks first, saying it uses one of the plan's person swaps.
+   */
   function claimLine(): HTMLElement | null {
     if (!claim) return null;
     // Profiles, as the plans' buttons count them.
     const profiles = (n: number) => `${n} profile${n === 1 ? "" : "s"}`;
-    const text = claim.included
-      ? claim.max === null
-        ? `${claim.profile}: ${profiles(claim.used)} on your account`
-        : `${claim.profile}: ${claim.used} of ${profiles(claim.max)} on your plan`
-      : claim.max === 1
-        ? `${claim.profile} isn't covered: your plan's 1 profile is another one`
-        : `${claim.profile} isn't covered: your plan's ${claim.max} profiles are others`;
-    return h("p", { className: `account-plan${claim.included ? "" : " refused"}`, textContent: text });
+    if (claim.included) {
+      const swapped = claim.change === "swapped" ? ` · swapped in${typeof claim.swapsLeft === "number" ? `, ${claim.swapsLeft} swap${claim.swapsLeft === 1 ? "" : "s"} left` : ""}` : "";
+      const text = claim.max === null ? `${claim.profile}: ${profiles(claim.used)} on your account` : `${claim.profile}: ${claim.used} of ${profiles(claim.max)} on your plan${swapped}`;
+      return h("p", { className: "account-plan", textContent: text });
+    }
+    const shown = claim;
+    const canSwap = !!shown.profileId && shown.replaceable === true && shown.swapsLeft !== 0;
+    const problem = h("div", { className: "form-error", role: "alert", hidden: true });
+    if (!replacing) {
+      const actions = canSwap ? [h("div", { className: "account-actions" }, button("primary", REPLACE_PERSON, () => { replacing = true; render(); }))] : [];
+      return panel("warn", `${shown.profile} isn't covered`, null, panelText(claimRefusal(shown)), ...actions);
+    }
+    const back = button("secondary", "Cancel", () => { replacing = false; render(); });
+    const go = h("button", { className: "primary", type: "button", textContent: "Replace" });
+    go.addEventListener("click", () => {
+      go.disabled = true;
+      back.disabled = true;
+      api.replacePerson(shown.profileId!).then(
+        (next) => {
+          replacing = false;
+          claim = next;
+          render();
+        },
+        (err) => {
+          go.disabled = false;
+          back.disabled = false;
+          problem.hidden = false;
+          problem.textContent = cleanError(err);
+        },
+      );
+    });
+    return panel("warn", REPLACE_PERSON, null, panelText(replaceQuestion(shown)), problem, h("div", { className: "account-actions" }, back, go));
   }
 
   /** The backend's line under a signed-in account: whether it answers, and for a test build, which it is. */
@@ -470,6 +499,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   api.onSession(showSession);
   void api.getSession().then(showSession, () => undefined);
   api.onProfileClaim((next) => {
+    if (next.profileId !== claim?.profileId || next.included) replacing = false;
     claim = next;
     if (view?.email) render();
   });

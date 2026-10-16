@@ -45,17 +45,17 @@ export function memoryAccounts() {
       items.set(key(`TRIALCOMPUTER#${computer}`, "CLAIM"), { userId, claimedAt: startedAt });
       return "started";
     },
-    async takeTrialSignup(userId, { profile, site, at, seen, last }) {
+    async takeTrialSignup(userId, { profile, site, person, at, seen, last }) {
       writing("takeTrialSignup");
-      if (items.has(key(`RUNS#${userId}`, `TRIALSIGNUP#${site}`))) return "exists";
+      if (items.has(key(`RUNS#${userId}`, `TRIALSIGNUP#${site}#${person}`))) return "exists";
       const trial = items.get(key(user(userId), "TRIAL"));
       if (!trial || (trial.signupsUsed ?? 0) !== seen || (trial.profile !== undefined && trial.profile !== profile)) return "conflict";
-      items.set(key(`RUNS#${userId}`, `TRIALSIGNUP#${site}`), { profile, takenAt: at });
+      items.set(key(`RUNS#${userId}`, `TRIALSIGNUP#${site}#${person}`), { profile, person, takenAt: at });
       items.set(key(user(userId), "TRIAL"), { ...trial, signupsUsed: seen + 1, profile: trial.profile ?? profile, ...(last ? { usedUpAt: at } : {}) });
       return "taken";
     },
-    async trialSignupTaken(userId, site) {
-      return items.has(key(`RUNS#${userId}`, `TRIALSIGNUP#${site}`));
+    async trialSignupTaken(userId, site, person) {
+      return items.has(key(`RUNS#${userId}`, `TRIALSIGNUP#${site}#${person}`));
     },
     async acceptTerms(userId, { version, at, installationId, network }) {
       const found = account(userId);
@@ -97,29 +97,31 @@ export function memoryAccounts() {
       put(user(userId), "ACCOUNT", { activeDevices: Number(found?.activeDevices) - 1, recentSwaps, version: version + 1 });
       return "written";
     },
-    async claimProfile(userId, { key: claimed, at, installationId, maxProfiles, partial }) {
+    async claimProfile(userId, { key: claimed, ...claim }, maxProfiles) {
       writing("claimProfile");
       if (items.has(key(user(userId), `PROFILE#${claimed}`))) return "exists";
       const found = account(userId);
       if (!found || (maxProfiles !== null && Number(found.activeProfiles ?? 0) >= maxProfiles)) return "limit";
-      items.set(key(user(userId), `PROFILE#${claimed}`), { claimedAt: at, ...(installationId ? { installationId } : {}), ...(partial ? { partial: true } : {}) });
+      items.set(key(user(userId), `PROFILE#${claimed}`), structuredClone(claim));
       put(user(userId), "ACCOUNT", { activeProfiles: Number(found.activeProfiles ?? 0) + 1 });
       return "claimed";
     },
-    async rekeyProfile(userId, { from, to, at, installationId, partial }) {
-      writing("rekeyProfile");
-      if (items.get(key(user(userId), `PROFILE#${from}`))?.partial !== true) return "missing";
-      if (items.has(key(user(userId), `PROFILE#${to}`))) return "exists";
-      items.delete(key(user(userId), `PROFILE#${from}`));
-      items.set(key(user(userId), `PROFILE#${to}`), { claimedAt: at, ...(installationId ? { installationId } : {}), ...(partial ? { partial: true } : {}) });
-      return "rekeyed";
+    async moveProfile(userId, { from, to: { key: moved, ...claim }, counted }) {
+      writing("moveProfile");
+      const was = items.get(key(user(userId), `PROFILE#${from.key}`));
+      if (!was || (was.partial === true) !== !!from.partial || (was.profile ?? null) !== (from.profile ?? null)) return "conflict";
+      if (items.has(key(user(userId), `PROFILE#${moved}`))) return "conflict";
+      if (counted && !pinned(userId, counted.version)) return "conflict";
+      items.delete(key(user(userId), `PROFILE#${from.key}`));
+      items.set(key(user(userId), `PROFILE#${moved}`), structuredClone(claim));
+      if (counted) put(user(userId), "ACCOUNT", { [counted.field]: counted.times, version: counted.version + 1 });
+      return "written";
     },
-    async dropProfile(userId, claimed) {
-      writing("dropProfile");
-      const found = account(userId);
-      if (items.get(key(user(userId), `PROFILE#${claimed}`))?.partial !== true || !found || Number(found.activeProfiles ?? 0) < 1) return "conflict";
-      items.delete(key(user(userId), `PROFILE#${claimed}`));
-      put(user(userId), "ACCOUNT", { activeProfiles: Number(found.activeProfiles) - 1 });
+    async rebindProfile(userId, claimed, { profile, anchor }) {
+      writing("rebindProfile");
+      const was = items.get(key(user(userId), `PROFILE#${claimed}`));
+      if (!was) return "conflict";
+      put(user(userId), `PROFILE#${claimed}`, { profile, ...(anchor && !was.anchor ? { anchor } : {}) });
       return "written";
     },
     async profileSalt(userId, salt) {

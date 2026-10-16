@@ -23,6 +23,10 @@ export interface AccountItem {
   activeProfiles?: number;
   /** When each device removal of the last 30 days was made, ISO 8601: the swaps used. */
   recentSwaps?: string[];
+  /** When each person swap of the last 30 days was made (POST /profiles/claim `swap`), ISO 8601. */
+  recentPersonSwaps?: string[];
+  /** When each correction of a person of the last 30 days was made (POST /profiles/claim, a name changed with the same `anchor`), ISO 8601. */
+  recentCorrections?: string[];
   /** The random salt the app derives its profile fingerprints with (POST /profiles/claim), base64url. */
   profileSalt?: string;
   /** The payment provider's customer for the account (Stripe's cus_...), made at its first checkout; GSI1 finds the account by it. */
@@ -82,8 +86,16 @@ export interface ProfileClaimItem {
   key: string;
   claimedAt: string;
   installationId?: string;
-  /** Claimed by a fingerprint of the profile's name and address without its SSN or date of birth, or one of them: re-keyed once it has more (rekeyProfile). */
+  /** Claimed by a fingerprint of the profile's name and address without its SSN or date of birth, or one of them: moved once it has more (moveProfile). */
   partial?: true;
+  /** For a partial claim, which of the date of birth and SSN its fingerprint holds (profiles.ts PARTS). */
+  parts?: string[];
+  /** The app's code of the profile that claimed it last (POST /runs's `profile`): none on a claim from before they were kept. */
+  profile?: string;
+  /** The person's id, kept by every move of the claim (profiles.ts personOf): none on a claim from before, whose person is its key. */
+  person?: string;
+  /** The backend's HMAC of the app's fingerprint of the person's date of birth and SSN, for a whole identity's claim: the same person with a corrected name has the same. */
+  anchor?: string;
 }
 
 /**
@@ -297,8 +309,19 @@ export interface Takeover {
 
 /** How a profile claim went: claimed now, claimed before (nothing used), or the plan's people all claimed. */
 export type ClaimOutcome = "claimed" | "exists" | "limit";
-/** How a re-key went: done, the partial claim gone (or not partial), or the new key claimed meanwhile. */
-export type RekeyOutcome = "rekeyed" | "missing" | "exists";
+
+/**
+ * A claim moved to another key, as one transaction (access pattern 9): PROFILE#<from> deleted, on
+ * condition it is still as read (partial or not, and the profile that claimed it), and `to` put, if
+ * there is none, keeping the plan's people count as it is. A correction or a swap is also counted
+ * in the account's list of them (`counted`: the last 30 days' times, with this one), on condition
+ * that the account's version is still the one decided on.
+ */
+export interface ProfileMove {
+  from: Pick<ProfileClaimItem, "key" | "partial" | "profile">;
+  to: ProfileClaimItem;
+  counted?: { version: number; field: "recentCorrections" | "recentPersonSwaps"; times: string[] };
+}
 
 /** A terms acceptance, as POST /terms records it. */
 export interface Acceptance {
@@ -331,6 +354,8 @@ export type TrialOutcome = "started" | "exists" | "computer_used";
 export interface TrialSignup {
   profile: string;
   site: string;
+  /** The person it is for (profiles.ts personOf): a site is taken once a person, so another person run in the profile takes its own. */
+  person: string;
   at: string;
   seen: number;
   last: boolean;
@@ -377,14 +402,14 @@ export interface Accounts {
    */
   startTrial(userId: string, trial: TrialStart): Promise<TrialOutcome>;
   /**
-   * Takes one of the trial's sign-ups for a site and profile (access pattern 2b): the site's
-   * TRIALSIGNUP#<site> item put in the account's RUNS# partition, if there is none, and the TRIAL's
-   * count raised from `seen` (its profile set, the first time; when it was used up, for the last);
-   * both or neither.
+   * Takes one of the trial's sign-ups for a site, profile and person (access pattern 2b): the
+   * TRIALSIGNUP#<site>#<person> item put in the account's RUNS# partition, if there is none, and the
+   * TRIAL's count raised from `seen` (its profile set, the first time; when it was used up, for the
+   * last); both or neither.
    */
   takeTrialSignup(userId: string, signup: TrialSignup): Promise<TrialSignupOutcome>;
-  /** Whether the trial took a sign-up for the site `site` (its code), read consistently. */
-  trialSignupTaken(userId: string, site: string): Promise<boolean>;
+  /** Whether the trial took a sign-up for the site `site` (its code) and the person `person`, read consistently. */
+  trialSignupTaken(userId: string, site: string, person: string): Promise<boolean>;
   /**
    * Records `acceptance`: its TERMS#<version> item, kept as the record, and the account's
    * termsVersion and termsAcceptedAt, making the ACCOUNT item the first time. A version already
@@ -404,15 +429,11 @@ export interface Accounts {
    * Claims a person (access pattern 9): the PROFILE#<key> item put, if there is none, and one more
    * of the plan's people taken, on condition that fewer than `maxProfiles` are; both or neither.
    */
-  claimProfile(userId: string, claim: { key: string; at: string; installationId: string | null; maxProfiles: number | null; partial?: boolean }): Promise<ClaimOutcome>;
-  /**
-   * Moves a partial claim (ProfileClaimItem.partial) to the key of the same person's fuller
-   * fingerprint: PROFILE#<from> deleted, on condition it is partial, and PROFILE#<to> put, if there
-   * is none, both or neither; the plan's people count stays as it is.
-   */
-  rekeyProfile(userId: string, rekey: { from: string; to: string; at: string; installationId: string | null; partial: boolean }): Promise<RekeyOutcome>;
-  /** Deletes a partial claim of a person already claimed by a fuller key, and gives back its one of the plan's people; both or neither. */
-  dropProfile(userId: string, key: string): Promise<Written>;
+  claimProfile(userId: string, claim: ProfileClaimItem, maxProfiles: number | null): Promise<ClaimOutcome>;
+  /** Moves a claim to another key (ProfileMove): a partial one completed, a person corrected, or one swapped for another. */
+  moveProfile(userId: string, move: ProfileMove): Promise<Written>;
+  /** The claim `key` made the person of the profile `profile`, with its `anchor` where it had none: "conflict" where the claim is gone. */
+  rebindProfile(userId: string, key: string, set: { profile: string; anchor?: string }): Promise<Written>;
   /** The account's profile salt: `salt` kept the first time, the one kept after. Null for an account with no ACCOUNT item. */
   profileSalt(userId: string, salt: string): Promise<string | null>;
   /** Ends every sign-in of the account from before `at` (a password reset): its signedOutAt, where it has an ACCOUNT item ("conflict" where it hasn't). */
@@ -465,8 +486,8 @@ export const accountKey = (userId: string) => ({ PK: userKey(userId), SK: "ACCOU
 export const planKey = (plan: PlanId) => ({ PK: `PLAN#${plan}`, SK: "ENTITLEMENTS" });
 /** A computer's trial claim: keyed by the backend's own HMAC of the app's machine key (computers.ts), never the machine's id. */
 export const trialComputerKey = (computer: string) => ({ PK: `TRIALCOMPUTER#${computer}`, SK: "CLAIM" });
-/** A trial's sign-up of a site: in the account's runs partition (runs.ts), which the account's query never reads. */
-export const trialSignupKey = (userId: string, site: string) => ({ PK: `RUNS#${userId}`, SK: `TRIALSIGNUP#${site}` });
+/** A trial's sign-up of a site for a person: in the account's runs partition (runs.ts), which the account's query never reads. */
+export const trialSignupKey = (userId: string, site: string, person: string) => ({ PK: `RUNS#${userId}`, SK: `TRIALSIGNUP#${site}#${person}` });
 export const deviceKey = (userId: string, installationId: string) => ({ PK: userKey(userId), SK: `DEVICE#${installationId}` });
 export const profileKey = (userId: string, key: string) => ({ PK: userKey(userId), SK: `PROFILE#${key}` });
 export const leaseKey = (userId: string) => ({ PK: userKey(userId), SK: "LEASE" });
@@ -596,14 +617,14 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         throw err;
       }
     },
-    async takeTrialSignup(userId, { profile, site, at, seen, last }) {
+    async takeTrialSignup(userId, { profile, site, person, at, seen, last }) {
       // The count as read: none on a TRIAL from the 24-hour trial, which has no count.
       const counted = seen === 0 ? "(attribute_not_exists(signupsUsed) OR signupsUsed = :seen)" : "signupsUsed = :seen";
       try {
         await client.send(
           new TransactWriteCommand({
             TransactItems: [
-              { Put: { TableName: tableName, Item: { ...trialSignupKey(userId, site), profile, takenAt: at }, ConditionExpression: "attribute_not_exists(PK)" } },
+              { Put: { TableName: tableName, Item: { ...trialSignupKey(userId, site, person), profile, person, takenAt: at }, ConditionExpression: "attribute_not_exists(PK)" } },
               {
                 Update: {
                   TableName: tableName,
@@ -626,8 +647,8 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         throw err;
       }
     },
-    async trialSignupTaken(userId, site) {
-      const { Item } = (await client.send(new GetCommand({ TableName: tableName, Key: trialSignupKey(userId, site), ConsistentRead: true }))) as { Item?: Record<string, unknown> };
+    async trialSignupTaken(userId, site, person) {
+      const { Item } = (await client.send(new GetCommand({ TableName: tableName, Key: trialSignupKey(userId, site, person), ConsistentRead: true }))) as { Item?: Record<string, unknown> };
       return !!Item;
     },
     async acceptTerms(userId, { version, at, installationId, network }) {
@@ -767,12 +788,12 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         ),
       );
     },
-    async claimProfile(userId, { key, at, installationId, maxProfiles, partial }) {
+    async claimProfile(userId, claim, maxProfiles) {
       try {
         await client.send(
           new TransactWriteCommand({
             TransactItems: [
-              { Put: { TableName: tableName, Item: { ...profileKey(userId, key), claimedAt: at, ...(installationId ? { installationId } : {}), ...(partial ? { partial: true } : {}) }, ConditionExpression: "attribute_not_exists(PK)" } },
+              { Put: { TableName: tableName, Item: claimItem(userId, claim), ConditionExpression: "attribute_not_exists(PK)" } },
               {
                 Update: {
                   TableName: tableName,
@@ -794,47 +815,62 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         throw err;
       }
     },
-    async rekeyProfile(userId, { from, to, at, installationId, partial }) {
-      try {
-        await client.send(
+    async moveProfile(userId, { from, to, counted }) {
+      // As read: partial or not, and claimed last by the same profile (or by none, from before profiles were kept).
+      // `partial` and `profile` are names DynamoDB reserves: always aliased.
+      const asRead = [
+        "attribute_exists(PK)",
+        from.partial ? "#partial = :true" : "attribute_not_exists(#partial)",
+        from.profile ? "#profile = :from" : "attribute_not_exists(#profile)",
+      ];
+      const pinned = counted ? versionIs(counted.version) : null;
+      return written(
+        client.send(
           new TransactWriteCommand({
             TransactItems: [
-              { Delete: { TableName: tableName, Key: profileKey(userId, from), ConditionExpression: "partial = :true", ExpressionAttributeValues: { ":true": true } } },
-              { Put: { TableName: tableName, Item: { ...profileKey(userId, to), claimedAt: at, ...(installationId ? { installationId } : {}), ...(partial ? { partial: true } : {}) }, ConditionExpression: "attribute_not_exists(PK)" } },
-            ],
-          }),
-        );
-        return "rekeyed";
-      } catch (err) {
-        if (conditionFailed(err, 0)) return "missing";
-        if (conditionFailed(err, 1)) return "exists";
-        if (err instanceof TransactionCanceledException && err.CancellationReasons?.some((reason) => reason.Code === "TransactionConflict")) return "exists";
-        throw err;
-      }
-    },
-    async dropProfile(userId, key) {
-      try {
-        await client.send(
-          new TransactWriteCommand({
-            TransactItems: [
-              { Delete: { TableName: tableName, Key: profileKey(userId, key), ConditionExpression: "partial = :true", ExpressionAttributeValues: { ":true": true } } },
               {
-                Update: {
+                Delete: {
                   TableName: tableName,
-                  Key: accountKey(userId),
-                  UpdateExpression: "SET activeProfiles = activeProfiles - :one",
-                  ConditionExpression: "attribute_exists(PK) AND activeProfiles >= :one",
-                  ExpressionAttributeValues: { ":one": 1 },
+                  Key: profileKey(userId, from.key),
+                  ConditionExpression: asRead.join(" AND "),
+                  ExpressionAttributeNames: { "#partial": "partial", "#profile": "profile" },
+                  ...(from.partial || from.profile ? { ExpressionAttributeValues: { ...(from.partial ? { ":true": true } : {}), ...(from.profile ? { ":from": from.profile } : {}) } } : {}),
                 },
               },
+              { Put: { TableName: tableName, Item: claimItem(userId, to), ConditionExpression: "attribute_not_exists(PK)" } },
+              ...(counted && pinned
+                ? [
+                    {
+                      Update: {
+                        TableName: tableName,
+                        Key: accountKey(userId),
+                        UpdateExpression: "SET #counted = :times, #version = :next",
+                        // The times left were counted from the list as of this version: none since.
+                        ConditionExpression: `attribute_exists(PK) AND ${pinned.condition}`,
+                        ExpressionAttributeNames: { ...pinned.names, "#counted": counted.field },
+                        ExpressionAttributeValues: { ...pinned.values, ":times": counted.times, ":next": counted.version + 1 },
+                      },
+                    },
+                  ]
+                : []),
             ],
           }),
-        );
-        return "written";
-      } catch (err) {
-        if (conditionFailed(err) || (err instanceof TransactionCanceledException && err.CancellationReasons?.some((reason) => reason.Code === "TransactionConflict"))) return "conflict";
-        throw err;
-      }
+        ),
+      );
+    },
+    async rebindProfile(userId, key, { profile, anchor }) {
+      return written(
+        client.send(
+          new UpdateCommand({
+            TableName: tableName,
+            Key: profileKey(userId, key),
+            UpdateExpression: `SET #profile = :profile${anchor ? ", #anchor = if_not_exists(#anchor, :anchor)" : ""}`,
+            ConditionExpression: "attribute_exists(PK)",
+            ExpressionAttributeNames: { "#profile": "profile", ...(anchor ? { "#anchor": "anchor" } : {}) },
+            ExpressionAttributeValues: { ":profile": profile, ...(anchor ? { ":anchor": anchor } : {}) },
+          }),
+        ),
+      );
     },
     async profileSalt(userId, salt) {
       try {
@@ -1018,6 +1054,11 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
       start = page.LastEvaluatedKey;
     } while (start);
     return found;
+  }
+
+  /** A claim's PROFILE# item: its key the sort key's, never an attribute of its own. */
+  function claimItem(userId: string, { key, ...claim }: ProfileClaimItem) {
+    return { ...profileKey(userId, key), ...claim };
   }
 
   /** The Put of `audit`'s AUDIT item, made once: its key's id keeps it apart from any other. */

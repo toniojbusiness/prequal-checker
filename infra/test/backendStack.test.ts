@@ -179,12 +179,12 @@ for (const name of ENVIRONMENTS) {
       { actions: ["cognito-idp:AdminUserGlobalSignOut"], resource: pool },
     ]);
     // The table's items alone: not its index, and no scan or batch. The fingerprint secret is read
-    // by the functions that key what the app fingerprints (computers, profiles), and no other.
+    // by the functions that key what the app fingerprints (computers, profiles, a run's or a sign-up's person), and no other.
     const fingerprint = { actions: ["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"], resource: { Ref: "FingerprintSecret" } };
     assert.deepEqual(calls("me"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, fingerprint]);
     assert.deepEqual(calls("terms"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"], resource: table }]);
-    // A trial's sign-up: the account's query, whether the site's was taken, and the transaction that takes one.
-    assert.deepEqual(calls("trialSignups"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }]);
+    // A trial's sign-up: the account's query, its person's claim keyed, whether the site's was taken for them, and the transaction that takes one.
+    assert.deepEqual(calls("trialSignups"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, fingerprint]);
     // A registration's puts and updates, and forgetting the Cognito device of a sign-in a new one replaces.
     assert.deepEqual(calls("devicesRegister"), [
       { actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table },
@@ -198,7 +198,8 @@ for (const name of ENVIRONMENTS) {
     // The session: a conditional put, taking, renewing or taking it over, no plan read; the release a delete alone.
     assert.deepEqual(calls("sessionsLease"), [{ actions: ["dynamodb:PutItem", "dynamodb:Query"], resource: table }]);
     assert.deepEqual(calls("sessionsRelease"), [{ actions: ["dynamodb:DeleteItem", "dynamodb:Query"], resource: table }]);
-    assert.deepEqual(calls("profilesClaim"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, fingerprint]);
+    // A claim moved (completed, corrected or swapped) deletes the one it was.
+    assert.deepEqual(calls("profilesClaim"), [{ actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, fingerprint]);
     // GET /sites reads the account's partition and the catalog's objects, and lists the bucket (so
     // a catalog not published yet is a 404, not a refusal): it can't write a catalog, nor sign one.
     const catalog = { "Fn::GetAtt": ["CatalogBucket", "Arn"] };
@@ -239,7 +240,8 @@ for (const name of ENVIRONMENTS) {
     };
     assert.deepEqual(calls("billingCheckout"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, stripeKey, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
     assert.deepEqual(calls("billingPortal"), [{ actions: ["dynamodb:Query"], resource: table }, stripeKey]);
-    assert.deepEqual(calls("runsStart"), [{ actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, stripeKey]);
+    // A run's person is keyed with the fingerprint secret, to find their claim.
+    assert.deepEqual(calls("runsStart"), [{ actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, stripeKey, fingerprint]);
     assert.deepEqual(calls("runsBegin"), [{ actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }], "nothing of Stripe's");
     for (const fn of ["runsRefund", "runsSweep"]) assert.deepEqual(calls(fn), [{ actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, stripeKey], fn);
     assert.deepEqual(calls("stripeWebhook"), [
@@ -295,8 +297,9 @@ for (const name of ENVIRONMENTS) {
     assert.equal(variables("health").TABLE_NAME, undefined);
     assert.equal(variables("preSignUp").TABLE_NAME, undefined);
     // The functions that key what the app fingerprints are told the secret's ARN, never its value.
-    for (const fn of ["me", "profilesClaim"]) assert.deepEqual(variables(fn).FINGERPRINT_SECRET_ARN, { Ref: "FingerprintSecret" }, fn);
-    for (const fn of FUNCTIONS.filter((fn) => fn !== "me" && fn !== "profilesClaim")) assert.equal(variables(fn).FINGERPRINT_SECRET_ARN, undefined, fn);
+    const keying = ["me", "profilesClaim", "runsStart", "trialSignups"];
+    for (const fn of keying) assert.deepEqual(variables(fn).FINGERPRINT_SECRET_ARN, { Ref: "FingerprintSecret" }, fn);
+    for (const fn of FUNCTIONS.filter((fn) => !keying.includes(fn))) assert.equal(variables(fn).FINGERPRINT_SECRET_ARN, undefined, fn);
     // The user pool, to the device and owner routes that ask it.
     for (const fn of ["devicesRegister", "devicesRemove", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "adminBusinessCreate", "adminBusinessList", "adminBusinessPrice", "adminBusinessEnd", "billingCheckout"]) assert.deepEqual(variables(fn).USER_POOL_ID, { Ref: "UserPool" }, fn);
     for (const fn of ["me", "terms", "trialSignups", "devicesList", "sessionsLease", "sessionsRelease", "profilesClaim", "billingPortal", "runsStart", "runsBegin", "runsRefund", "runsSweep", "stripeWebhook"]) assert.equal(variables(fn).USER_POOL_ID, undefined, fn);

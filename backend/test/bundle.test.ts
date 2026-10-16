@@ -6,6 +6,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import Stripe from "stripe";
+import { profileKeyOf } from "../src/lib/profiles.ts";
 import { event, signedIn } from "./events.ts";
 
 // The handlers as Lambda runs them: build.mjs's bundles, the AWS SDK in them, against a stand-in
@@ -181,7 +182,7 @@ test("the bundled GET /devices and POST /profiles/claim answer through the SDKs 
     const listed = await (await bundled("devicesList"))(fromDevice("GET /devices"));
     assert.equal(listed.statusCode, 200, listed.body);
     assert.deepEqual(JSON.parse(listed.body ?? "").devices.map((device: { current: boolean }) => device.current), [true]);
-    const claimed = await (await bundled("profilesClaim"))(fromDevice("POST /profiles/claim", { body: JSON.stringify({ fingerprint: "S".repeat(43) }) }));
+    const claimed = await (await bundled("profilesClaim"))(fromDevice("POST /profiles/claim", { body: JSON.stringify({ fingerprint: "S".repeat(43), profile: "p".repeat(22) }) }));
     assert.equal(claimed.statusCode, 200, claimed.body);
     assert.equal(sent.at(-1)?.target, "DynamoDB_20120810.TransactWriteItems");
     assert.ok(!JSON.stringify(sent).includes("S".repeat(43)), "the fingerprint itself is never written");
@@ -197,13 +198,15 @@ test("the bundled POST /trial/signups takes a trial's sign-up in one transaction
     { PK: { S: "USER#user-123" }, SK: { S: "TRIAL" }, plan: { S: "pro" }, startedAt: { S: "2026-10-14T00:00:00Z" }, signups: { N: "30" }, signupsUsed: { N: "2" } },
     { PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${INSTALLATION}` }, status: { S: "ACTIVE" }, cognitoDeviceKey: { S: DEVICE_KEY } },
     { PK: { S: "USER#user-123" }, SK: { S: "LEASE" }, installationId: { S: INSTALLATION }, sessionId: { S: "5f0c2a8e-1b3d-4c5e-8f7a-9b0c1d2e3f4a" }, leaseUntil: { S: "2100-01-01T00:00:00Z" } },
+    // The person the profile is, claimed: keyed with the stand-in's fingerprint secret.
+    { PK: { S: "USER#user-123" }, SK: { S: `PROFILE#${profileKeyOf("S".repeat(43), "f".repeat(64))}` }, claimedAt: { S: "2026-10-14T00:00:00Z" }, person: { S: "h".repeat(22) } },
   ];
   sent.length = 0;
   try {
-    const response = await (await bundled("trialSignups"))(fromDevice("POST /trial/signups", { body: JSON.stringify({ profile: "p".repeat(22), site: "s".repeat(22) }) }));
+    const response = await (await bundled("trialSignups"))(fromDevice("POST /trial/signups", { body: JSON.stringify({ profile: "p".repeat(22), site: "s".repeat(22), fingerprint: "S".repeat(43) }) }));
     assert.equal(response.statusCode, 200, response.body);
     assert.deepEqual(JSON.parse(response.body ?? ""), { signup: { taken: true, reason: "new_site" }, trial: { signups: 30, signupsUsed: 3, signupsLeft: 27 } });
-    assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.Query", "DynamoDB_20120810.TransactWriteItems"]);
+    assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.Query", "secretsmanager.GetSecretValue", "DynamoDB_20120810.TransactWriteItems"]);
   } finally {
     accepted = "2025-01";
     more = [];

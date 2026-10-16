@@ -108,7 +108,7 @@ async function setUp() {
       me: async () => body(await call(handlers.me, "GET /me")),
       lease: (payload: unknown = {}) => call(handlers.lease, "POST /sessions/lease", payload),
       register: () => call(handlers.register, "POST /devices/register", { platform: "win32", appVersion: "1.2.2", label: "Desk" }),
-      claim: (fingerprint: string) => call(handlers.claim, "POST /profiles/claim", { fingerprint }),
+      claim: (fingerprint: string) => call(handlers.claim, "POST /profiles/claim", { fingerprint, profile: "p".repeat(22) }),
     };
   };
   const owner = as(OWNER, { owner: true });
@@ -264,7 +264,8 @@ test("paid, Business has any number of computers and people, and each of its com
   for (let i = 0; i < 4; i++) {
     const claimed = await at(i % 2 ? B : A, i % 2 ? KEY_B : KEY_A).claim(String.fromCharCode(97 + i).repeat(43));
     assert.equal(claimed.statusCode, 200, claimed.body);
-    assert.equal(body(claimed).profiles.max, null);
+    // Any number of people, so no swap is ever needed: none limited.
+    assert.deepEqual([body(claimed).profiles.max, body(claimed).profiles.swapsLeft, body(claimed).profile.change], [null, null, "new"]);
   }
   assert.equal(t.item(`USER#${userId}`, "ACCOUNT")?.activeProfiles, 4);
 });

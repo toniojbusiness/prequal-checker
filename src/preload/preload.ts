@@ -125,6 +125,7 @@ const api: Api = {
   onProfileClaim: (callback) => {
     ipcRenderer.on("profiles:claim", (_event, view: ProfileClaimView) => callback(view));
   },
+  replacePerson: (profileId) => ipcRenderer.invoke("profiles:replace-person", profileId),
   getRunPayment: () => ipcRenderer.invoke("runs:payment"),
   onRunPayment: (callback) => {
     ipcRenderer.on("runs:payment", (_event, view: RunPaymentView | null) => callback(view));

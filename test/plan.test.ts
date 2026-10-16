@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { machineIdOf, machineKeyOf, machineKeyReader, type MachineIdSources } from "../src/main/api/machineKey";
-import { atProfileLimit, countdown, lastDay, PLAN_PRICES, planStatus, profileLimitNote, profileLimitOf, RUN_EXPLAINED, runsSoFar, termLines, TRIAL_SIGNUPS, trialLeft } from "../src/shared/plan";
+import { atProfileLimit, claimRefusal, countdown, lastDay, PLAN_PRICES, planStatus, profileLimitNote, profileLimitOf, replaceQuestion, RUN_EXPLAINED, runsSoFar, termLines, TRIAL_SIGNUPS, trialLeft } from "../src/shared/plan";
 import type { PlanView } from "../src/shared/types";
 
 const MAC_ID = "564D8B3C-1A2B-4C3D-9E8F-0123456789AB";
@@ -248,4 +248,17 @@ test("the owner's account and a running tester's are a line; a tester's ended of
   assert.equal(lastDay("2026-12-01T00:00:00Z", NOW, { locale: "en-US", timeZone: "UTC" }), "Nov 30");
   assert.equal(lastDay("2026-12-01T05:00:00Z", NOW, { locale: "en-US", timeZone: "America/New_York" }), "Nov 30");
   assert.equal(lastDay("soon", NOW), "its end");
+});
+
+test("a profile whose person the plan doesn't cover: why its run didn't start, and Replace this person, which says it uses a person swap", () => {
+  const refused = { profile: "Sam Jr", profileId: "jr", included: false, used: 2, max: 2, replaceable: true, swapsLeft: 2, swapsPer30Days: 2, nextSwapAt: null };
+  assert.equal(claimRefusal(refused), "Your plan covers 2 people, and Sam Jr is a different person. To run them, use Replace this person on your Account: it uses 1 of your 2 person swaps in 30 days.");
+  assert.equal(claimRefusal({ ...refused, max: 1, trial: true }), "Your free trial covers 1 person, and Sam Jr is a different person. To run them, use Replace this person on your Account: it uses 1 of your 2 person swaps in 30 days.");
+  assert.equal(
+    claimRefusal({ ...refused, swapsLeft: 0, nextSwapAt: "2026-11-13T12:00:00Z" }, { locale: "en-US", timeZone: "UTC" }),
+    "Your plan covers 2 people, and Sam Jr is a different person. You've used your person swaps for the last 30 days: the next is free on Nov 13. Change the profile back, or switch to OneProfile Run for any number.",
+  );
+  assert.equal(claimRefusal({ ...refused, replaceable: false }), "Your plan covers 2 people, and Sam Jr is a different person. Your other profiles here are the people it covers: remove one first, or switch to OneProfile Run for any number.");
+  assert.equal(claimRefusal({ ...refused, max: 1, trial: true, replaceable: false }), "Your free trial covers 1 person, and Sam Jr is a different person. Your other profiles here are the person it covers: remove one first, or choose a plan.");
+  assert.match(replaceQuestion(refused), /^Replace a person with Sam Jr\? .* It uses 1 of your 2 person swaps in 30 days, and can't be undone\. You have 2 of 2 left\.$/);
 });

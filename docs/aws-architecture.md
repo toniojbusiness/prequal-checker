@@ -246,10 +246,10 @@ question is about one account, and a single query on the account's partition ans
 
 | Entity | PK | SK | GSI1PK | GSI1SK | Attributes |
 | --- | --- | --- | --- | --- | --- |
-| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` (the `ACTIVE` devices, and `PENDING` ones left from before codes were dropped) and `activeProfiles` (counters), `recentSwaps` (the last 30 days' removals of active devices, their times), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `signedOutAt` (the last password reset: older access tokens are refused), `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `version`. The plan isn't kept here: it is the subscription's, or the trial's |
+| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` (the `ACTIVE` devices, and `PENDING` ones left from before codes were dropped) and `activeProfiles` (counters), `recentSwaps` (the last 30 days' removals of active devices, their times), `recentPersonSwaps` and `recentCorrections` (the last 30 days' person swaps and name corrections, `POST /profiles/claim`), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `signedOutAt` (the last password reset: older access tokens are refused), `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `version`. The plan isn't kept here: it is the subscription's, or the trial's |
 | Terms acceptance | `USER#<sub>` | `TERMS#<version>` | | | `acceptedAt`, `installationId`, `network`: one an accepted version, kept as the record |
 | Trial | `USER#<sub>` | `TRIAL` | | | `plan` (`pro`), `startedAt` (the server's time), `signups` (30), `signupsUsed`, `usedUpAt` (when its last was taken), `profile` (the code of the one profile it is for, set by its first sign-up), `installationId` it started on, `computer`: the key of the computer's `TRIALCOMPUTER#` claim. One from the 24-hour trial before (`endsAt`, no `signups`) is a trial of 30, none taken: its `endsAt` is read by nothing |
-| Trial sign-up | `RUNS#<sub>` | `TRIALSIGNUP#<site>` | | | A sign-up the trial took (`POST /trial/signups`): `profile`, `takenAt`. `<site>` is the app's code of the profile and the site (opaque, as a run's), so running it again takes none. In the runs partition, which the account's query never reads |
+| Trial sign-up | `RUNS#<sub>` | `TRIALSIGNUP#<site>#<person>` | | | A sign-up the trial took (`POST /trial/signups`): `profile`, `person`, `takenAt`. `<site>` is the app's code of the profile and the site (opaque, as a run's), and `<person>` the person's id (their claim's), so running it again takes none, but the profile edited into another person takes one of its own. A `TRIALSIGNUP#<site>` from before people were kept is read by nothing. In the runs partition, which the account's query never reads |
 | Trial computer | `TRIALCOMPUTER#<key>` | `CLAIM` | | | `userId` (the account whose trial it was), `claimedAt`. `<key>` is the backend's HMAC-SHA256 of the app's machine key with the fingerprint secret, base64url: never the machine id, nor the app's key of it. Kept after an account goes (the privacy policy's trial records) |
 | Subscription | `USER#<sub>` | `SUBSCRIPTION` | | | `provider` (stripe; `admin` for a test's), `providerSubscriptionId`, `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`), `plan`, `currentPeriodEnd`, `cancelAtPeriodEnd`, `pastDueSince` (the first failed payment, which the grace runs from), `followedBy` (`run`, for a Pro the account moved to Run from: Run's from its end), `lastEventAt`. OneProfile Run's is a card saved and no subscription: `ACTIVE`, `plan` `run`, no `providerSubscriptionId` |
 | Plan entitlements | `PLAN#<plan>` | `ENTITLEMENTS` | | | `maxDevices`, `maxProfiles`, `swapsPer30Days` (Pro: 2, 2, 2; Run: 1, null for any number, 2), seeded from `backend/src/lib/plans.ts` the first time a plan is asked for; `updatedBy`, `updatedAt` once changed. A `PLAN#starter` item from before stays, read by nothing, as does a `trialHours` from the 24-hour trial |
@@ -260,12 +260,12 @@ question is about one account, and a single query on the account's partition ans
 | Device | `USER#<sub>` | `DEVICE#<installationId>` | `INSTALLATION#<installationId>` | `USER#<sub>` | `status` (`ACTIVE`, `REMOVED`; `PENDING` only for one left from before codes were dropped, which became `ACTIVE` at its next registration), `platform`, `appVersion`, `label`, `registeredAt`, `verifiedAt` (when it became `ACTIVE` for its current sign-in), `lastSeenAt`, `removedAt`, `cognitoDeviceKey`: the Cognito device (the access token's `device_key`) of the sign-in that last registered it, the only one that may use it |
 | Device swaps | (no item of their own) | | | | The account's `recentSwaps` holds the limit; each removed `DEVICE#` item, `REMOVED` with its `removedAt`, is the history |
 | Session lease | `USER#<sub>` | `LEASE` | | | `installationId` (the one holding it), `sessionId` (the holding: the same while that installation keeps it), `acquiredAt`, `renewedAt` (when it was last seen), `leaseUntil` (5 minutes on from each renewal), `expiresAt` (a day after `leaseUntil`: its time to live), and once taken over, `takenOverFrom` (the installation it was taken from, told so at its next request) and `takenOverAt` |
-| Profile claim | `USER#<sub>` | `PROFILE#<key>` | | | `claimedAt`, `installationId`, `partial` (claimed without the date of birth or SSN, or one of them); `<key>` is the app's fingerprint keyed again with the backend's secret ("Licensing and sharing") |
+| Profile claim | `USER#<sub>` | `PROFILE#<key>` | | | A person of the plan's: `claimedAt`, `installationId`, `partial` (claimed without the date of birth or SSN, or one of them) with its `parts` (which of them it has), `profile` (the app's code of the profile that claimed it last, as `POST /runs` has it), `person` (the person's id, kept through every move of the claim; on a claim from before, its key), `anchor` (for a whole identity, the backend's HMAC of the app's fingerprint of the date of birth and SSN alone); `<key>` is the app's fingerprint keyed again with the backend's secret ("Licensing and sharing") |
 | Use signal | `USER#<sub>` | `SIGNAL#<time>` | | | `installationId`, `network` (a hash of the source address's /24 or /48), `country`, `expiresAt` (30 days) |
 | Webhook event | `WEBHOOK#stripe#<eventId>` | `EVENT` | | | `created` (Stripe's time of it), `receivedAt`, `expiresAt` (30 days) |
 | Run usage | `USER#<sub>` | `USAGE` | | | OneProfile Run's runs of the calendar month (UTC) that were charged and began: `periodEnd` (the first moment of the next month), `runs`, `lastRunAt`. Read with the account (access pattern 1), for `GET /me`'s count |
 | Run | `RUNS#<sub>` | `RUN#<runId>` | | | A run a Run account started (`POST /runs`): `kind` (`yolo` or `site`), `startedAt` (the server's time of its first request: its 24 hours start then), `state` (`charging`, `confirming` (its bank asked the customer to confirm), `paid`, `begun`, `declined`, `refunding`, `refunded`, `abandoned`, or `retry`), `retryOf` (the charged run a retry is part of), `amountCents`, `paymentIntentId`, `confirmation` (Stripe's page for the bank's confirmation: `sessionId`, `url`, `expiresAt`), `paidAt`, `begunAt`, `declined` (`code`, `message`), `refundedAt`, `refundReason` (`start_failed`, `never_began`, `charge_unfinished`), `refundDetail` (the app's words), `refundId`, `abandonedAt`, `expiresAt` (400 days). A partition of its own, so the account's query never reads the runs |
-| Run's cover | `RUNS#<sub>` | `COVER#<startedAt>#<runId>` | | | What a charged run covers for 24 hours, as the app's codes (opaque: HMACs with a key that never leaves the computer): `kind`, `profile`, and for a site run alone `site`; a pass covers every start of its profile, a site alone that site. Deleted when the run is refunded. `expiresAt` (48 hours) |
+| Run's cover | `RUNS#<sub>` | `COVER#<startedAt>#<runId>` | | | What a charged run covers for 24 hours, as the app's codes (opaque: HMACs with a key that never leaves the computer): `kind`, `profile`, `person` (its person's id), and for a site run alone `site`; a pass covers every start of its profile while it is the same person, a site alone that site. Deleted when the run is refunded. `expiresAt` (48 hours) |
 | Open run | `OPENRUNS` | `<startedAt>#<sub>#<runId>` | | | A run whose money is at stake (its charge not settled, or charged and not begun): `userId`, `runId`, `startedAt`; deleted when it begins, is refused, refunded or given up. The hourly sweep reads those a day old. `expiresAt` (30 days, a backstop) |
 
 `<sub>` is the Cognito user id; `<plan>` is `pro` or `run`. The `VERIFY#` and `TAKEOVER#`
@@ -325,10 +325,14 @@ Access patterns:
    up is a `DeleteItem` on condition that this installation holds it.
 9. **Claiming a profile within the plan's limit**: as a device, a transaction putting `PROFILE#`
    (`attribute_not_exists`) and adding 1 to `activeProfiles` below the limit; which of the two
-   failed says whether it was claimed before or the plan's are all claimed. A partial claim moved to a
-   fuller key (POST /profiles/claim `replaces`) is one transaction deleting it (on condition it is
-   `partial`) and putting the new key, `activeProfiles` as it was; one of a person already claimed
-   by a fuller key is deleted with 1 taken from `activeProfiles`.
+   failed says whether it was claimed before or the plan's are all claimed. A claim moved to another
+   key, `activeProfiles` as it was, is one transaction deleting it (on condition it is still as
+   read: partial or not, and claimed last by the same profile, `#partial` and `#profile` aliased as
+   DynamoDB reserves both) and putting the new key (`attribute_not_exists`): a partial claim
+   completed (`replaces`), a person's name corrected, or a person swapped; a correction or a swap
+   also sets the account's `recentCorrections` or `recentPersonSwaps` on condition of its `version`,
+   so two at once can't both pass the 30 days' limit. The same person claimed from another profile
+   is an `UpdateItem` of its `profile`.
 11. **Accepting the terms**: a transaction putting `TERMS#<version>` and setting the account's
     `termsVersion` and `termsAcceptedAt`.
 10. **Recent use, for unusual-use checks**: `Query` on `PK = USER#<sub>` with
@@ -713,7 +717,7 @@ held back by the backend, never by the app alone. Each measure, how it is built,
 | 4. **A new device needs the account's password** | The captain's decision (2026-10-14): no code is emailed for a new device, nor to take the session over. Signing in on the computer is the proof; the plan's devices (1), its swaps (2) and the one session at a time (3) still bound how far one account goes. A new installation's device is `ACTIVE` at its first registration, within the plan's limit. Until then, a code was emailed for each (SES, its HMAC kept, 10 minutes, 5 tries, rate-limited), which needed a sending identity, SES's production access and a domain before launch | none |
 | 5. **Removing a device revokes its sign-in at once** | The device becomes `REMOVED`, and every protected call and lease renewal checks the device, so it is refused at its next request. Cognito's `AdminForgetDevice` also forgets the device its refresh token is bound to (device tracking, Phase 3), which stops it refreshing (confirmed on dev). For a compromised account, `AdminUserGlobalSignOut` ends every sign-in | none |
 | 6. **Unusual use** | Each lease taken and device registered writes a `SIGNAL#` (the installation, a hash of the source network, the country); rules over the last day (distinct devices, networks, countries) set `reviewRequired` (the next device is checked again, how to be decided with the checks) or `DISABLED` for review, with an alarm to the captain. The country comes from CloudFront's viewer headers, so CloudFront goes in front of the API (also the way to AWS WAF if ever needed). Cognito's threat protection (the Plus plan's adaptive authentication: risky sign-ins asked for more, or blocked) adds sign-in risk on top | CloudFront within its free tier; Plus is $0.02 a monthly user with no free tier, about $2 a month at 100 (optional) |
-| 7. **A profile limit a plan** (Pro 2 people; Run any number, each profile's runs charged; Business any number) | The app derives a fingerprint of the profile's identity (normalized name, date of birth and SSN) with scrypt and a random salt of the account's, so the same person in two accounts can't be linked, and sends only that; the backend keys it again with a secret of its own (HMAC with the fingerprint secret, made in Phase 4) before storing it as `PROFILE#<key>`, so even the table and the salt together don't let anyone recover or test an identity. Counted against the plan as devices are (access pattern 9). A changed app can send a made-up fingerprint: this holds back sharing by ordinary customers, not a determined one. The date of birth and SSN are optional: a profile without them, or one of them, is claimed by a fingerprint of its name and address with what it has, marked partial, and as it gets them that claim is moved to the fuller key (`replaces`), so the person is still counted once | none beyond the secret already there |
+| 7. **A profile limit a plan** (Pro 2 people; Run any number, each profile's runs charged; Business any number) | The app derives a fingerprint of the profile's identity (normalized name, date of birth and SSN) with scrypt and a random salt of the account's, so the same person in two accounts can't be linked, and sends only that; the backend keys it again with a secret of its own (HMAC with the fingerprint secret, made in Phase 4) before storing it as `PROFILE#<key>`, so even the table and the salt together don't let anyone recover or test an identity. Counted against the plan as devices are (access pattern 9). **Enforced by the backend at every run**: `POST /runs` and `POST /trial/signups` carry the fingerprint of the person the profile is, and are refused (`409 profile_not_claimed`, on any plan) for a person the account didn't claim, so a profile edited into another person runs only once that person is claimed: within the plan's people, or by an explicit swap (**Replace this person**: a person claimed before given up for it, 2 in 30 days, `recentPersonSwaps`, like device removals). A name corrected while the date of birth and SSN stay the same (the claim's `anchor`) is the same person, 2 corrections in 30 days. A run's cover, and a trial's sign-ups, are the person's (the claim's `person` id), so editing between runs never avoids a charge or reuses a sign-up. A changed app can send a made-up fingerprint (or one person's for another): this holds back sharing by ordinary customers, not a determined one. The date of birth and SSN are optional: a profile without them, or one of them, is claimed by a fingerprint of its name and address with what it has, marked partial with its `parts`, and as it gets them that claim is moved to the fuller key (`replaces`), so the person is still counted once: only a partial claim the same profile made, by one with strictly more of the date of birth and SSN, so at most twice, never a whole claim, another profile's or another account's | none beyond the secret already there |
 
 OneProfile Run is charged by the run, and runs are counted the same way: by the backend, never by
 the app's word. The app says each run as it starts (`POST /runs`: its id, a YOLO start or a site
@@ -851,8 +855,9 @@ App (`src/main/api/`, `src/renderer/account.ts`):
   so it's signed out here" (`Backend`'s observer of every answer, `AuthService.removedHere`).
 - `ProfileService` derives a profile's fingerprint (scrypt, N 2^15, of its normalized first and last
   name, date of birth and SSN, with the account's salt) and claims it as a run from the sidebar
-  starts, in the background; the card shows whether the profile is on the plan ("Sam Sample: 1 of 2
-  people on your plan"). Runs aren't refused yet (steps 5 and 6).
+  starts; the card shows whether the profile is on the plan ("Sam Sample: 1 of 2
+  people on your plan"). Since "Editing a profile into another person" (below), every run waits on
+  the claim, and the backend refuses a run of a person not claimed.
 - Command-line, `--isolated` and spool runs call none of it: they share the app's installation id
   and sign-in as before and run unchanged.
 
@@ -1529,3 +1534,57 @@ Run charged as each run starts").
 
 Cost: three more functions within Lambda's free tier, an EventBridge rule (free for schedules), an
 alarm ($0.10 a month), and Stripe's fees on each run's payment (a refund doesn't return Stripe's fee).
+
+### Editing a profile into another person
+
+The captain's question: "What about if a user is exposing this system by just editing thier
+profile information and rerunning again". Reproduced on dev first (2026-10-16, throwaway accounts
+through the app's own services): the app claimed a profile's person in the background and every
+run went on whatever the answer, so a Pro account with its 2 people claimed ran a profile edited
+into a third and a fourth person (`POST /runs` answered `not_charged`, its begin `begun`); on Run a
+profile edited into another person within the day was a `retry`, charged nothing; on the trial a
+site signed up for one person ran again free for another (`taken_before`); and every move of a
+partial claim (`replaces`) answered `500`, as its condition named `partial` bare (a word DynamoDB
+reserves), so no profile without its SSN could get one. Now, all in the backend:
+
+- **A run is of a claimed person.** `POST /runs` and `POST /trial/signups` carry the fingerprint
+  of the person the profile is; one the account didn't claim is `409 profile_not_claimed`, on every
+  plan. The app claims the profile's person before every run (the sidebar's, a spool job's, a
+  command-line one's) and waits on the answer: refused, the run doesn't start, and the Account card
+  says why.
+- **Another person is a new person**: one of the plan's people, or past them refused
+  (`profile_limit_reached`, with whether a swap could take them on). **Replace this person** (the
+  card's, saying it uses one of the plan's person swaps, and asking first) gives up a person for
+  them: the profile's own person before it was edited, or else one no other profile on this
+  computer is (`keep`: the app's other profiles' codes). Within the plan's `swapsPer30Days` (2) in
+  any 30 days, counted apart from device removals (`recentPersonSwaps`); the person given up runs no
+  more until swapped back.
+- **A small correction is the same person.** A whole identity's claim keeps an `anchor` (the
+  backend's HMAC of the app's fingerprint of the date of birth and SSN alone): the same profile with
+  its name changed and the same anchor is the same person, its claim moved, 2 such corrections in 30
+  days (`recentCorrections`); a third is a new person. An address isn't part of a whole identity's
+  fingerprint, so changing it was always the same person. A profile without its date of birth and
+  SSN has no anchor: changing its name or address is another person (Replace this person, or the
+  plan's people).
+- **`replaces` is checked**: it completes only a partial claim the same account made for the same
+  profile, by one with strictly more of the date of birth and SSN (`parts`), so a partial claim is
+  completed at most twice; never a whole claim, another profile's or another account's. Chained
+  partial claims swap nobody. A partial claim of a person also claimed in full is no longer given
+  back by it, as that was a free swap: the person stays counted twice until a swap.
+- **Run charges each person.** A run's cover is its person's (the claim's `person` id, kept
+  through every move): a profile edited into another person between runs is a new run, charged
+  $19.95; the same person (a name corrected) is still part of its pass.
+- **The trial's 30 sign-ups** are the account's, counted on the `TRIAL` (never reset), and its
+  computer's (`TRIALCOMPUTER#`); a sign-up is one a site, profile and person, so another person in
+  the profile takes a sign-up of its own at each site.
+- A test (`table.test.ts`, `runs.test.ts`) now checks every expression of the access layer for a
+  reserved word named bare, from DynamoDB's list (`backend/test/reservedWords.ts`), which the
+  in-memory table of the handlers' tests couldn't notice; and the claim function may delete
+  (`dynamodb:DeleteItem`), which a move needs and it lacked. The runs and trial sign-up functions
+  read the fingerprint secret, to key the person.
+
+What it can't stop: a changed app can send one person's fingerprint while running another, as it
+could send a made-up one before; the app's offline day (`GET /sites`'s `offlineUntil`) runs a Pro
+account's sites with no backend reached, as before; and `--test-mode` on a customer build (which
+stops before each submit) says no run, so Run doesn't charge it, though it still needs the person
+claimed. These hold back ordinary customers, as the measures above do.

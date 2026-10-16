@@ -100,14 +100,16 @@ export class Sites extends Construct {
     api.route("GET", "/sites", sites.function);
 
     // Reads the account's partition and its plan (seeding it the first time); claims a person (a
-    // transaction of a put and an update), keyed with the fingerprint secret.
+    // transaction of a put and an update), keyed with the fingerprint secret; moves a claim (a
+    // partial one completed, a person corrected or swapped: a transaction of a delete, a put and,
+    // counting a correction or a swap, an update), and binds one to its profile (an update).
     const claim = new BackendFunction(this, "Claim", {
       ...props,
       handler: "profilesClaim",
       description: "POST /profiles/claim: claims a person against the plan's",
       environment: { TABLE_NAME: data.table.tableName, FINGERPRINT_SECRET_ARN: data.fingerprintSecret.secretArn },
     });
-    data.grant(claim.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem");
+    data.grant(claim.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
     data.fingerprintSecret.grantRead(claim.role);
     api.route("POST", "/profiles/claim", claim.function);
 

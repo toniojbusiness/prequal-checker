@@ -62,7 +62,7 @@ async function setUp(plan: "run" | "pro" = "run") {
       register: (more: Record<string, unknown> = {}) => register(signedIn("POST /devices/register", claims, { headers, body: JSON.stringify({ ...DETAILS, ...more }) })),
       list: () => list(signedIn("GET /devices", claims, { headers })),
       remove: (target: string) => remove({ ...signedIn("DELETE /devices/{installationId}", claims, { headers }), pathParameters: { installationId: target } }),
-      claim: (fingerprint: string) => claim(signedIn("POST /profiles/claim", claims, { headers, body: JSON.stringify({ fingerprint }) })),
+      claim: (fingerprint: string) => claim(signedIn("POST /profiles/claim", claims, { headers, body: JSON.stringify({ fingerprint, profile: "p".repeat(22) }) })),
       lease: () => lease(signedIn("POST /sessions/lease", claims, { headers, body: "{}" })),
       me: () => me(signedIn("GET /me", claims, { headers })),
     };
@@ -350,7 +350,7 @@ test("the owner's account has no computer, removal or people limits, but each co
   for (const [i, fingerprint] of ["P".repeat(43), "Q".repeat(43), "R".repeat(43)].entries()) {
     const claimed = await devices[0]!.claim(fingerprint);
     assert.equal(claimed.statusCode, 200, claimed.body);
-    assert.deepEqual(body(claimed).profiles, { used: i + 1, max: null });
+    assert.deepEqual(body(claimed).profiles, { used: i + 1, max: null, swapsLeft: null, swapsPer30Days: null });
   }
   // A token alone is still not enough: a computer of the owner's not registered may do nothing.
   const unregistered = t.as("4f9e8c1b-7a5b-4c6d-9ecf-ba0b9c8d7e6f", "us-east-1_eeeeeeee-0000-4000-8000-000000000005", true);
