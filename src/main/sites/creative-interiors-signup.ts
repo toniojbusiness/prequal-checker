@@ -1,9 +1,15 @@
-import { leave, type SiteQuestion } from "../adapters/questions";
+import { check, leave, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
-/** Its hidden `hp_` box, a trap for bots: left empty. */
-const QUESTIONS: SiteQuestion[] = [{ id: "honeypot", ask: [/^hp_/i], controls: ["text"], answer: () => leave() }];
+/**
+ * Its hidden `hp_` box, a trap for bots, left empty, and its required consent ("I consent to use my
+ * personal information for account management, ..."), ticked.
+ */
+const QUESTIONS: SiteQuestion[] = [
+  { id: "honeypot", ask: [/^hp_/i], controls: ["text"], answer: () => leave() },
+  { id: "termsAgreement", ask: [/\bi consent to use my personal information\b/i], controls: ["checkbox"], answer: () => check() },
+];
 
 /**
  * Creative Interiors and Design (a furniture and interior design store, Vancouver, Washington;
