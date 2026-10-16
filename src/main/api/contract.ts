@@ -103,6 +103,7 @@ export type ErrorCode =
   | "referral_code_unknown"
   | "referral_own_code"
   | "referral_same_computer"
+  | "referral_mutual"
   | "promotion_not_for_plan"
   | "promotion_active"
   | "promotion_not_found"

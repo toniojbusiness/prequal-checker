@@ -28,7 +28,8 @@ export interface ReferralClaimOptions {
  * Like the billing routes, it needs no registered device or session, as it comes right after a
  * sign-up, but the computer's machine key (400 computer_unidentified without it): a code of a
  * friend's account that was used on this computer is refused (409 referral_same_computer), as is
- * the account's own (409 referral_own_code) and one that is no account's (404
+ * the account's own (409 referral_own_code), that of an account that entered this one's (409
+ * referral_mutual: one referral between two accounts), and one that is no account's (404
  * referral_code_unknown). The terms first (403 terms_required), and not turned off (403
  * account_disabled).
  */
@@ -63,6 +64,8 @@ export function claimHandler(accounts: () => Accounts, options: ReferralClaimOpt
       const referrer = await table.record(referrerId);
       const mine = computersOf(record).add(computer);
       if (overlaps(mine, computersOf(referrer))) return refuse(409, "referral_same_computer", "That referral code's account was used on this computer");
+      // Two accounts referring each other: one referral between them, the first.
+      if (referrer.referred?.referrerId === caller.userId) return refuse(409, "referral_mutual", "That referral code's account entered this account's code");
       const referred = { referrerId, code, referredAt: timestamp(at), state: "PENDING" as const };
       if ((await rewards.claimReferral(caller.userId, referred)) === "conflict") return refuse(409, "referral_exists", "This account entered a referral code already");
       log.info("referral entered");

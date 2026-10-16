@@ -181,6 +181,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `referral_exists` | `POST /referrals/claim` for an account that entered a referral code already |
 | 409 | `referral_too_late` | `POST /referrals/claim` for an account that chose a plan (a `SUBSCRIPTION` item) |
 | 409 | `referral_own_code` | `POST /referrals/claim` with the account's own code |
+| 409 | `referral_mutual` | `POST /referrals/claim` with the code of an account that entered this account's code |
 | 409 | `referral_same_computer` | `POST /referrals/claim` with the code of an account used on a computer this one was, or this one is on |
 | 404 | `promotion_not_found` | `POST /promotions/redeem` with a code that is none of the owner's; `POST /admin/promotions/{promotionId}/end` for one that isn't |
 | 409 | `promotion_not_for_plan` | `POST /promotions/redeem` for an account not on OneProfile Run: Pro's and Business's codes are entered at checkout |
@@ -1151,7 +1152,8 @@ Once an account (`409 referral_exists`), and before it chooses a plan: an accoun
 referral_too_late`. The code, as typed in any case with spaces or dashes, must be another account's
 (`404 referral_code_unknown`; `409 referral_own_code`), and that account must never have been used
 on this computer, nor this account on any of that one's (its computers, `GET /me`'s, and its trial's:
-`409 referral_same_computer`). Then a `REFERRED` item, `PENDING`, is put.
+`409 referral_same_computer`), nor have entered this account's code (`409 referral_mutual`: one
+referral between two accounts). Then a `REFERRED` item, `PENDING`, is put.
 
 ```json
 { "code": "K7Q2M9XD" }
@@ -1170,7 +1172,8 @@ not answering), the hourly sweep finishes it.
 
 Errors: `400 bad_request`, `400 computer_unidentified`, `403 terms_required`, `403
 account_disabled`, `403 billing_exempt`, `403 device_removed`, `404 referral_code_unknown`, `409
-referral_exists`, `409 referral_too_late`, `409 referral_own_code`, `409 referral_same_computer`.
+referral_exists`, `409 referral_too_late`, `409 referral_own_code`, `409 referral_same_computer`, `409
+referral_mutual`.
 
 ### `POST /promotions/redeem`
 

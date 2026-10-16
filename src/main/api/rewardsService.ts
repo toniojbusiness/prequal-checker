@@ -137,6 +137,7 @@ function referralProblem(err: unknown, code: string): string {
     if (err.code === "referral_own_code") return "That's your own referral code: give it to a friend instead.";
     if (err.code === "referral_same_computer") return "That code's account was used on this computer, so it can't refer this one.";
     if (err.code === "referral_exists") return "You entered a referral code already.";
+    if (err.code === "referral_mutual") return "That code's account was referred by yours, so it can't refer yours too.";
     if (err.code === "referral_too_late") return "A referral code is entered before choosing a plan, so this one can't be.";
     if (err.code === "billing_exempt") return "This account isn't billed, so it can't be referred.";
     if (err.code === "computer_unidentified") return "This computer couldn't be identified, so the referral code wasn't entered.";

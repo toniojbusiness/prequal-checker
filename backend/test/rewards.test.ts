@@ -320,6 +320,10 @@ test("each account has a referral code and link; a new account enters a friend's
   assert.deepEqual(body(await jo.claim(FIRST)).error, "referral_exists");
   // An account on a plan already can't; nor the owner's.
   assert.deepEqual(body(await t.as(SAM).claim(own)).error, "referral_too_late");
+  // Sam can't enter Jo's code back: one referral between two accounts.
+  await t.memory.accounts.record(SAM);
+  t.memory.remove(`USER#${SAM}`, "SUBSCRIPTION");
+  assert.deepEqual(body(await t.as(SAM, { machineKey: JOS_PC.replace("z", "y") }).claim(own)).error, "referral_mutual");
   await t.account(OWNER, { plan: null });
   assert.deepEqual(body(await t.as(OWNER, { owner: true }).claim(FIRST)).error, "billing_exempt");
   assert.equal((await t.as(OWNER, { owner: true }).me()).account.referral, null);
