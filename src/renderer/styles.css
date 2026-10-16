@@ -3306,6 +3306,22 @@ kbd {
   justify-self: end;
 }
 
+/* Where the stage is narrow (the narrowest window), two fields a row, Make code under them. */
+@media (max-width: 1180px) {
+  .promotion-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .promotion-form .promotion-last-day,
+  .promotion-form .promotion-most {
+    grid-column: auto;
+  }
+
+  .promotion-form .invite-submit {
+    grid-column: 1 / -1;
+  }
+}
+
 /* The amount and its unit, one field: the number, then "% off" or "$ off". */
 .promotion-discount {
   display: grid;

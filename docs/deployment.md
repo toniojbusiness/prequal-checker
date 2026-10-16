@@ -1534,6 +1534,25 @@ Business price (archived) and their mailboxes:
   card $50 per profile each time you start a run, before the run starts.", no Sandbox badge), Pro's
   expired as Run's opened. Nothing was paid: Run's session was expired, the live customer deleted,
   and the account with its 5 items.
+- **Promo codes and referrals** (dev, 2026-10-16, deployed from the branch under the dev lock, the
+  diff only additions: the five Rewards functions and their routes, the functions' code, the begin's
+  and the webhook's grants; master's Deploy dev workflow redeployed master over it twice meanwhile,
+  so it was deployed again after each): the Stripe setup added `invoice.created` to the webhook
+  endpoint's events, and `npm run billing-pages` published `billing/refer.html`. Four throwaway
+  accounts through the app's services: a throwaway owner made `E2E-FIRST20` (20% off, once) and
+  `E2E-TEN3` ($10 off, 3 months, 5 at most) in the Promotions routes, which a customer's account was
+  refused (`owner_required`). One account's `GET /me` gave its referral code and link; another, on
+  its own computer, entered that code (`PENDING`); a third, on the first one's computer, was
+  refused (`referral_same_computer`). The first, on Run (4242), redeemed `E2E-FIRST20`: its run was
+  charged $40 (one PaymentIntent of 4000). The referred one saved a card for Run (5555) and its first
+  run was charged $50 and begun: the referral `CREDITED`, the friend's credits 5000; the friend's next
+  run was charged $0.50 (a PaymentIntent of 50), 4950 of credit taken, and the month's line said
+  $90.50 charged. Pro's Checkout offered **Add promotion code**: `E2E-FIRST20` made it "$159.20, 20%
+  off for a month", and the invoice paid was 15920. That account's credits (put at 5000) went on a
+  drafted subscription invoice of $25 through `invoice.created`: a balance transaction of -2500, the
+  invoice finalized with nothing due, 2500 left. `E2E-TEN3` ended was refused (`promotion_ended`).
+  No function logged an error; the sweep settled nothing. The accounts, their items, Stripe
+  customers, the codes' coupons and the webhook records were deleted after.
 
 The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing
