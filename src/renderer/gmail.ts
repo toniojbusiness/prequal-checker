@@ -10,7 +10,7 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
  * step at a time (gmailGuide.ts), ending in the same form and Connect. Once connected it folds to
  * one row, its account and Manage, which opens the rest.
  */
-export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string): { refresh(): Promise<void> } {
+export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string): { refresh(): Promise<void>; openGuide(): void } {
   const pill = card.querySelector<HTMLElement>("#gmail-state")!;
   const body = card.querySelector<HTMLElement>("#gmail-body")!;
   const account = card.querySelector<HTMLElement>("#gmail-account")!;
@@ -275,6 +275,11 @@ export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: u
       guide = null;
       error = "";
       await refresh();
+    },
+    // The first-run guide's step: the setup guide from its start, in view.
+    openGuide() {
+      openGuide();
+      card.scrollIntoView({ block: "start", behavior: "smooth" });
     },
   };
 }

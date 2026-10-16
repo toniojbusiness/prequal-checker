@@ -86,10 +86,17 @@
             <button class="secondary yolo" id="yolo" type="button">YOLO</button>
           </div>
           <div class="chips" id="chips" role="group" aria-label="Show sites"></div>
+          <!-- Quick filters: the sites new since the last visit, and each group of categories (renderQuickChips). -->
+          <div class="quick-chips" id="category-chips" role="group" aria-label="Quick filters" hidden></div>
           <div class="facets">
             <select class="facet" id="site-category" aria-label="Category"></select>
             <select class="facet" id="site-accounts" aria-label="Profiles" hidden></select>
           </div>
+          <!-- Done sites are left out of All until this is ticked (hidingFinished). -->
+          <label class="include-done show-finished" id="show-finished-row" hidden>
+            <input type="checkbox" id="show-finished" />
+            <span id="show-finished-label">Show finished</span>
+          </label>
           <p class="site-legend" id="site-legend" hidden></p>
         </div>
         <p class="sites-note" id="sites-note" hidden>Add your profile to run sites.</p>
@@ -143,6 +150,8 @@
           <button class="link danger" id="yolo-stop" type="button" hidden>Stop after this site</button>
           <button class="link" id="yolo-resume" type="button" hidden>Continue</button>
         </div>
+        <!-- While the run goes on: how far it is, its pace and time left, and what each running site is doing (renderYoloProgress). -->
+        <div class="yolo-progress" id="yolo-progress" hidden></div>
         <p class="yolo-summary" id="yolo-summary"></p>
         <div class="banner yolo-wait" id="yolo-wait" hidden>
           <p><strong id="yolo-wait-time"></strong> <span id="yolo-wait-reason"></span></p>

@@ -1,5 +1,5 @@
 import { type Category, CATEGORIES, CATEGORY_ORDER } from "../shared/categories";
-import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfileLimit, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SiteSection, inSection, sectionKind, SITE_SECTIONS, type SitesView, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type GmailStatus, type Need, type ProfileInput, type ProfileLimit, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SiteSection, inSection, sectionKind, SITE_SECTIONS, type SitesView, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { atProfileLimit, NO_PROFILE_LIMIT, profileLimitNote } from "../shared/plan";
 import { initAccount } from "./account";
 import { type AdminView, initAdmin } from "./admin";
@@ -14,6 +14,9 @@ import { initUpdateRequired } from "./updateRequired";
 import { initUpdates } from "./updates";
 import { tally as joinTally } from "./text";
 import { initVirtualList } from "./virtualList";
+import { currentStep, FIRST_RUN_STEPS, type FirstRunState, type FirstRunStep, readFirstRun, stepsDone, testCandidates, testEnd, writeFirstRun } from "./firstRun";
+import { newSince, readSeen, writeSeen } from "./seenSites";
+import { leftText, rateText, yoloProgress } from "./yoloProgress";
 
 declare global {
   interface Window {
@@ -840,10 +843,27 @@ const folded: Record<SiteSection, Set<Category>> = { prequal: new Set(), signup:
 /** Each site's searchable text: its name, domain and category, lower case. */
 const searchText = new Map<string, string>();
 
-/** searchText for the sites there are now. */
+/** searchText for the sites there are now, and which of them are new since the last visit. */
 function indexSites(): void {
   searchText.clear();
   for (const site of sites) searchText.set(site.id, `${site.name} ${site.domain} ${CATEGORIES[site.category].name} ${CATEGORIES[site.category].group}`.toLowerCase());
+  noteNewSites();
+}
+
+/** The sites added since the app's last visit on this computer (seenSites.ts), badged New for this one. */
+const newSites = new Set<string>();
+/** The New chip: only the new sites. */
+let newOnly = false;
+/** Sites done are left out of the list until Show finished, except where a chip, search or New asks for them. */
+let showFinished = false;
+
+function noteNewSites(): void {
+  const before = readSeen(localStorage);
+  const { fresh, seen } = newSince(before, sites.map((s) => s.id));
+  for (const id of fresh) newSites.add(id);
+  if (seen && seen !== before) writeSeen(localStorage, seen);
+  for (const id of newSites) if (!searchText.has(id)) newSites.delete(id);
+  if (!newSites.size) newOnly = false;
 }
 
 function filterText(): string {
@@ -868,9 +888,88 @@ function passing(except?: "chip" | "category" | "accounts"): SiteInfo[] {
   const text = filterText();
   return sites.filter((s) =>
     inSection(s, section) && (!text || searchText.get(s.id)!.includes(text))
+    && (!newOnly || newSites.has(s.id))
     && (except === "chip" || chip === "all" || standingOf(s.id) === chip)
     && (except === "category" || inCategory(s.category, categoryFilter))
     && (except === "accounts" || inAccounts(s, accountFilter)));
+}
+
+/**
+ * Whether the list leaves its done sites out: by default, while it shows All. The Done chip, a
+ * search and New show them, as the user is then looking for them.
+ */
+function hidingFinished(): boolean {
+  return !showFinished && chip === "all" && !filterText() && !newOnly;
+}
+
+/** The Show finished toggle, while the list could leave some out: with how many it does. */
+function renderFinishedToggle(listed: SiteInfo[]): void {
+  const done = listed.filter((s) => standingOf(s.id) === "done").length;
+  const row = $("show-finished-row");
+  row.hidden = !done || chip !== "all" || !!filterText() || newOnly;
+  ($("show-finished") as HTMLInputElement).checked = showFinished;
+  $("show-finished-label").textContent = `Show finished (${done})`;
+  row.title = showFinished ? "Lists the done sites too" : `${done} done ${done === 1 ? "site is" : "sites are"} left out of the list: tick to list them`;
+}
+
+/**
+ * The quick filters over the category menu: New (while some sites are), then each group of
+ * categories the section has, with how many of its sites the other filters let through. One
+ * picked again goes back to all.
+ */
+function renderQuickChips(list: SiteInfo[]): void {
+  const row = $("category-chips");
+  const all = sites.filter((s) => inSection(s, section));
+  const groups = [...new Set(CATEGORY_ORDER.filter((c) => all.some((s) => s.category === c)).map((c) => CATEGORIES[c].group))];
+  const fresh = all.filter((s) => newSites.has(s.id)).length;
+  row.hidden = groups.length < 2 && !fresh;
+  if (row.hidden) return;
+  const filterOf = (group: string): CategoryFilter => {
+    const members = CATEGORY_ORDER.filter((c) => CATEGORIES[c].group === group && all.some((s) => s.category === c));
+    return members.length === 1 ? members[0]! : `group:${group}`;
+  };
+  const chips: Array<{ key: string; label: string; count: number; pressed: boolean; title: string; onClick: () => void }> = [];
+  if (fresh) {
+    chips.push({ key: "new", label: "New", count: list.filter((s) => newSites.has(s.id)).length, pressed: newOnly, title: `The ${fresh} ${fresh === 1 ? "site" : "sites"} added since you last opened OneProfile`, onClick: () => {
+      newOnly = !newOnly;
+      renderSites();
+    } });
+  }
+  if (groups.length > 1) {
+    for (const group of groups) {
+      const filter = filterOf(group);
+      const pressed = categoryFilter === filter || (categoryFilter !== "all" && !categoryFilter.startsWith("group:") && CATEGORIES[categoryFilter as Category].group === group);
+      chips.push({ key: `group:${group}`, label: group, count: list.filter((s) => CATEGORIES[s.category].group === group).length, pressed, title: pressed ? "Show every category again" : `Show only the ${group.toLowerCase()} sites`, onClick: () => {
+        categoryFilter = pressed ? "all" : filter;
+        renderSites();
+      } });
+    }
+  }
+  const signature = JSON.stringify(chips.map(({ onClick: _, ...chip }) => chip));
+  if (row.dataset.signature === signature) return;
+  row.dataset.signature = signature;
+  const focused = (document.activeElement as HTMLElement | null)?.dataset.quick;
+  row.replaceChildren(...chips.map((chip) => {
+    const button = h("button", { className: `quick-chip${chip.key === "new" ? " new" : ""}`, type: "button", title: chip.title }, h("span", { textContent: chip.label }), h("span", { className: "quick-count", textContent: String(chip.count) }));
+    button.dataset.quick = chip.key;
+    button.setAttribute("aria-pressed", String(chip.pressed));
+    button.addEventListener("click", chip.onClick);
+    return button;
+  }));
+  if (focused) row.querySelector<HTMLElement>(`[data-quick="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  // The chip picked stays in view, the row scrolled to it.
+  const picked = row.querySelector<HTMLElement>('[aria-pressed="true"]:not([data-quick="new"])');
+  if (picked && (picked.offsetLeft < row.scrollLeft || picked.offsetLeft + picked.offsetWidth > row.scrollLeft + row.clientWidth)) {
+    row.scrollLeft = picked.offsetLeft - (row.clientWidth - picked.offsetWidth) / 2;
+  }
+  fadeQuickChips();
+}
+
+/** The quick filters' row fades at an end with more chips past it, so a cut chip reads as more to scroll to. */
+function fadeQuickChips(): void {
+  const row = $("category-chips");
+  row.classList.toggle("more-before", row.scrollLeft > 1);
+  row.classList.toggle("more-after", row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
 }
 
 function renderChips(list: SiteInfo[]): void {
@@ -959,9 +1058,9 @@ const EMPTY_CHIP: Record<Chip, string> = {
   skipped: "No sites here are skipped.",
 };
 
-/** Whether any of the list's filters leaves sites out: the search, a chip, the category or the profiles menu. */
+/** Whether any of the list's filters leaves sites out: the search, a chip, the category or the profiles menu, or New. */
 function filtered(): boolean {
-  return !!filterText() || chip !== "all" || categoryFilter !== "all" || accountFilter !== "all";
+  return !!filterText() || chip !== "all" || categoryFilter !== "all" || accountFilter !== "all" || newOnly;
 }
 
 /** Every filter back to all, the search emptied: the section's whole list. */
@@ -970,6 +1069,7 @@ function clearFilters(): void {
   chip = "all";
   categoryFilter = "all";
   accountFilter = "all";
+  newOnly = false;
   renderSites();
   $("site-filter").focus();
 }
@@ -978,26 +1078,34 @@ function clearFilters(): void {
  * In the list's place while it has no rows: why (no sites yet, or their catalog not loaded; or
  * nothing the filters let through, naming a search), and Show all sites where filters left them out.
  */
-function renderEmpty(shownCount: number): void {
+function renderEmpty(shownCount: number, finished: number): void {
   const empty = $("sites-empty");
   empty.hidden = !!shownCount;
   if (shownCount) return;
   const text = filterText();
+  // Every site the filters let through is done, and left out: Show finished lists them.
+  const allDone = !!finished;
   const why = !sites.length ? (sitesSource.message ?? "No sites yet.")
-    : text ? `No sites match “${($("site-filter") as HTMLInputElement).value.trim()}”${chip !== "all" || categoryFilter !== "all" || accountFilter !== "all" ? " with these filters" : ""}.`
+    : allDone ? `${finished === 1 ? "The one site here is" : `All ${finished} sites here are`} done.`
+    : text ? `No sites match “${($("site-filter") as HTMLInputElement).value.trim()}”${chip !== "all" || categoryFilter !== "all" || accountFilter !== "all" || newOnly ? " with these filters" : ""}.`
     : chip === "all" || !passing("chip").length ? "No sites match these filters." : EMPTY_CHIP[chip];
-  const signature = JSON.stringify([why, sites.length && filtered()]);
+  const signature = JSON.stringify([why, sites.length && filtered(), allDone]);
   if (empty.dataset.signature === signature) return;
   empty.dataset.signature = signature;
-  const clear = h("button", { className: "link", type: "button", textContent: "Show all sites" });
-  clear.addEventListener("click", clearFilters);
-  empty.replaceChildren(h("p", { textContent: why }), ...(sites.length && filtered() ? [clear] : []));
+  const action = allDone
+    ? h("button", { className: "link", type: "button", textContent: "Show finished" })
+    : h("button", { className: "link", type: "button", textContent: "Show all sites" });
+  action.addEventListener("click", allDone ? () => {
+    showFinished = true;
+    renderSites();
+  } : clearFilters);
+  empty.replaceChildren(h("p", { textContent: why }), ...(sites.length && (allDone || filtered()) ? [action] : []));
 }
 
 // The list itself: a row per site, under a heading per category, made only while in view
 
 /** A heading over a category's sites, which folds them, or a site's row. */
-type ListItem = { type: "group"; category: Category; count: number; done: number; open: boolean } | { type: "site"; site: SiteInfo };
+type ListItem = { type: "group"; category: Category; count: number; done: number; hidden: boolean; open: boolean } | { type: "site"; site: SiteInfo };
 
 /** Heights in the list, in CSS pixels, as styles.css lays them out. */
 const ROW_HEIGHT = 52;
@@ -1011,6 +1119,8 @@ let rowWhy = "";
 /** A site's row in the list, made once and updated each time it is in view. */
 interface SiteRow {
   li: HTMLLIElement;
+  /** New since the last visit (seenSites.ts). */
+  fresh: HTMLElement;
   sub: HTMLElement;
   marks: HTMLElement;
   pill: HTMLElement;
@@ -1042,10 +1152,11 @@ function rowOf(site: SiteInfo): SiteRow {
     void runOne(site.id);
   });
   const { el: actions, skip } = handOffControls();
+  const fresh = h("span", { className: "new-badge", textContent: "New", title: "Added since you last opened OneProfile" });
   const li = h(
     "li",
     { className: "site", id: `site-${site.id}`, tabIndex: -1 },
-    h("div", { className: "site-main" }, h("span", { className: "site-name", textContent: lead, title: site.name }), sub),
+    h("div", { className: "site-main" }, h("span", { className: "site-line" }, h("span", { className: "site-name", textContent: lead, title: site.name }), fresh), sub),
     // With more than one profile, their marks take the last run's date's place under the pill (its tooltip keeps the date).
     h("div", { className: "site-state" }, pill, marks, when),
     run,
@@ -1053,7 +1164,7 @@ function rowOf(site: SiteInfo): SiteRow {
   );
   li.dataset.id = site.id;
   li.setAttribute("aria-label", site.name);
-  const row = { li, sub, marks, pill, when, run, actions, skip };
+  const row = { li, fresh, sub, marks, pill, when, run, actions, skip };
   rows.set(site.id, row);
   return row;
 }
@@ -1063,6 +1174,8 @@ function updateRow(row: SiteRow, site: SiteInfo, why: string): void {
   // The run waits on the user: its row carries Reload, Skip and Continue.
   const waiting = state === "needs-user";
   row.li.classList.toggle("waiting", waiting);
+  row.fresh.hidden = !newSites.has(site.id);
+  row.li.setAttribute("aria-label", newSites.has(site.id) ? `${site.name}, new` : site.name);
   row.pill.className = `pill ${className}`;
   row.pill.textContent = label;
   row.pill.title = title;
@@ -1116,9 +1229,10 @@ function groupRow(item: Extract<ListItem, { type: "group" }>): HTMLLIElement {
   }
   const name = CATEGORIES[item.category].name;
   li.querySelector(".group-name")!.replaceChildren(name, h("span", { className: "tab-count", textContent: String(item.count) }));
-  li.querySelector(".group-done")!.textContent = item.done ? `${item.done} done` : "";
+  // Its done sites are counted whether listed or left out (Show finished), saying which.
+  li.querySelector(".group-done")!.textContent = item.done ? `${item.done} done${item.hidden ? ", hidden" : ""}` : "";
   li.setAttribute("aria-expanded", String(item.open));
-  li.setAttribute("aria-label", `${name}, ${item.count} site${item.count === 1 ? "" : "s"}, ${item.done} done`);
+  li.setAttribute("aria-label", `${name}, ${item.count} site${item.count === 1 ? "" : "s"}${item.hidden && item.done ? " listed" : ""}, ${item.done} done${item.hidden && item.done ? " and hidden" : ""}`);
   li.title = item.open ? `Fold the ${name.toLowerCase()} sites` : `Show the ${name.toLowerCase()} sites`;
   return li;
 }
@@ -1134,7 +1248,7 @@ function toggleGroup(category: Category, open?: boolean): void {
  * The list's items: the sites, under a heading per category where they are of more than one
  * (a search opens folded ones, so nothing it finds is hidden), each category alphabetical.
  */
-function listItems(shown: SiteInfo[]): ListItem[] {
+function listItems(shown: SiteInfo[], listed: SiteInfo[] = shown): ListItem[] {
   const byCategory = new Map<Category, SiteInfo[]>();
   for (const site of shown) byCategory.set(site.category, [...(byCategory.get(site.category) ?? []), site]);
   if (byCategory.size < 2) return shown.map((site) => ({ type: "site", site }));
@@ -1142,8 +1256,9 @@ function listItems(shown: SiteInfo[]): ListItem[] {
   return CATEGORY_ORDER.filter((c) => byCategory.has(c)).flatMap((category): ListItem[] => {
     const list = byCategory.get(category)!;
     const open = searching || !folded[section].has(category);
-    const done = list.filter((s) => standingOf(s.id) === "done").length;
-    return [{ type: "group", category, count: list.length, done, open }, ...(open ? list.map((site): ListItem => ({ type: "site", site })) : [])];
+    // Counted among all the filters let through: the done ones too, where they're left out.
+    const done = listed.filter((s) => s.category === category && standingOf(s.id) === "done").length;
+    return [{ type: "group", category, count: list.length, done, hidden: shown !== listed, open }, ...(open ? list.map((site): ListItem => ({ type: "site", site })) : [])];
   });
 }
 
@@ -1209,14 +1324,18 @@ function renderSites(): void {
   // Without a profile, the list says why every button is greyed out.
   $("sites-note").hidden = !!profile;
   $("sites-note").textContent = whyNotRun(false);
-  renderCategoryMenu(passing("category"));
+  const byCategory = passing("category");
+  renderCategoryMenu(byCategory);
+  renderQuickChips(byCategory);
   renderAccountsMenu(passing("accounts"));
   renderChips(passing("chip"));
-  const shown = passing();
-  renderEmpty(shown.length);
+  const listed = passing();
+  const shown = hidingFinished() ? listed.filter((s) => standingOf(s.id) !== "done") : listed;
+  renderFinishedToggle(listed);
+  renderEmpty(shown.length, shown.length ? 0 : listed.length);
   $("sites-scroll").hidden = !shown.length;
   rowWhy = why;
-  siteList.setItems(listItems(shown));
+  siteList.setItems(listItems(shown, listed));
 
   keepFocus(() => {
     renderNeeds();
@@ -1584,11 +1703,48 @@ function deferredOf(entry: YoloSite): YoloSite["deferred"] {
   return entry.state === "queued" && entry.deferred && Date.parse(entry.deferred.until) > Date.now() ? entry.deferred : undefined;
 }
 
+/**
+ * The progress header of the YOLO run going on (null for none): sites done of all, the pace and
+ * the time left at it (yoloProgress.ts), how many need the user or failed, and what each running
+ * site is doing, by its latest status. Worked out from the run, so it is the same in every tab.
+ */
+function renderYoloProgress(run: YoloRun | null): void {
+  const el = $("yolo-progress");
+  el.hidden = !run?.sites.length;
+  if (!run || el.hidden) return;
+  const p = yoloProgress(run, Date.now());
+  const pace = p.perMinute ? rateText(p.perMinute) : p.ended ? "Working out the pace…" : "Starting…";
+  const left = p.leftMs !== null ? leftText(p.leftMs) : "";
+  const counts = [
+    ...(p.needs ? [h("span", { className: "yp-needs", textContent: `${p.needs} ${p.needs === 1 ? "needs" : "need"} you` })] : []),
+    ...(p.failed ? [h("span", { className: "yp-failed", textContent: `${p.failed} failed` })] : []),
+  ];
+  const now = p.running.map((entry) => {
+    const live = states.get(entry.id);
+    const said = messages.get(entry.id);
+    const step = live === "needs-user" ? `Needs you: ${said ?? ""}` : said ?? "Starting";
+    return h("li", { className: "yp-site" },
+      h("span", { className: "site-name", textContent: entry.name, title: entry.name }),
+      h("span", { className: live === "needs-user" ? "yp-step asks" : "yp-step", textContent: step, title: step }));
+  });
+  const signature = JSON.stringify([p.ended, p.total, pace, left, p.needs, p.failed, now.map((li) => li.textContent)]);
+  if (el.dataset.signature === signature) return;
+  el.dataset.signature = signature;
+  el.replaceChildren(
+    h("p", { className: "yp-head" },
+      h("span", { className: "yp-count" }, h("strong", { textContent: String(p.ended) }), ` of ${p.total} sites`),
+      h("span", { className: "yp-left", textContent: left })),
+    meter(p.ended, p.total),
+    h("p", { className: "yp-counts" }, ...[h("span", { className: "yp-pace", textContent: pace }), ...counts].flatMap((c, i) => [...(i ? [" · "] : []), c])),
+    ...(now.length ? [h("ul", { className: "yp-now", ariaLabel: "Running now" }, ...now)] : []),
+  );
+}
+
 /** The YOLO run going on, or else the current section's last one, or else its pass over Needs you. */
 function renderYolo(): void {
   const run = goingYolo() ?? yoloRuns[section] ?? (pass?.kind === section ? pass : undefined);
   $("yolo-card").hidden = !run;
-  if (!run) return;
+  if (!run) return renderYoloProgress(null);
   const going = !run.endedAt && !run.interrupted;
   const count = (state: YoloState) => run.sites.filter((s) => s.state === state).length;
   $("yolo-title").textContent = `${run.attended ? "Needs you pass" : "YOLO"} · ${KIND_TITLES[run.kind]}${run.test ? " · test" : ""}`;
@@ -1612,8 +1768,11 @@ function renderYolo(): void {
   // Queued sites waiting for their platform's codes are counted as such, not as queued.
   const deferred = run.sites.filter((s) => deferredOf(s)).length;
   const counted = (state: YoloState) => count(state) - (state === "queued" ? deferred : 0);
+  renderYoloProgress(going ? run : null);
+  // While it goes on, the progress over it counts the running, done, needing and failed sites, and those left.
+  const inProgress: readonly YoloState[] = going ? ["running", "done", "needs-user", "failed", "queued"] : [];
   const tally = (["running", "done", "needs-user", "failed", "skipped", "stopped", "queued"] as const)
-    .filter((state) => counted(state))
+    .filter((state) => counted(state) && !inProgress.includes(state))
     .map((state) => `${counted(state)} ${state === "needs-user" && counted(state) > 1 ? "need you" : YOLO_LABELS[state].toLowerCase()}`);
   if (deferred) tally.push(`${deferred} waiting for codes`);
   if (run.skipped) tally.push(`${run.skipped} skipped as done`);
@@ -1680,7 +1839,7 @@ function renderPanel(): void {
   pill.textContent = label;
   const yolo = goingYolo();
   const at = yolo ? yolo.sites.findIndex((s) => s.id === site.id) : -1;
-  const place = yolo && at !== -1 ? `${yolo.attended ? "Needs you pass" : "YOLO"} · ${at + 1} of ${yolo.sites.length}` : "";
+  const place = yolo && at !== -1 ? `${yolo.attended ? "Needs you pass" : "YOLO"} · ${at + 1} of ${yolo.sites.length}` : testing === site.id ? "Test run: stops before the final button" : "";
   $("panel-meta").textContent = [site.domain, place].filter(Boolean).join(" · ");
   for (const id of ["panel-reload", "panel-skip", "panel-continue"]) $(id).hidden = !waiting;
   $("panel-skip").title = skipTitle();
@@ -1878,14 +2037,150 @@ function overviewCategories(): HTMLElement | null {
   );
 }
 
+// The first-run guide: three short steps on the overview until hidden, its state on this computer (firstRun.ts)
+
+let firstRun: FirstRunState = readFirstRun(localStorage);
+/** The site whose test run (Api.testSite) goes on, or null. */
+let testing: string | null = null;
+/** Which of the suggested sites the guide offers for its test run (Another site moves on), and the sites a test didn't get through. */
+let testPick = 0;
+const testFailed = new Set<string>();
+let testList: { key: string; list: SiteInfo[] } | null = null;
+/** The Gmail card's guide and the Account card, once made (openApp): the steps open the one, the other brings the guide back. */
+let gmailCard: { openGuide(): void } | null = null;
+let accountCard: { render(): void } | null = null;
+
+function saveFirstRun(change: Partial<FirstRunState>): void {
+  firstRun = { ...firstRun, ...change };
+  writeFirstRun(localStorage, firstRun);
+}
+
+/** Hides the guide, or brings it back (the Account card's Setup guide): the overview shows it, its heading taking the focus. */
+function setGuideHidden(hidden: boolean): void {
+  saveFirstRun({ dismissed: hidden });
+  accountCard?.render();
+  if (!hidden && panel.open) api.closePanel();
+  renderSites();
+  if (!hidden) {
+    const title = document.getElementById("guide-title");
+    title?.scrollIntoView({ block: "nearest" });
+    title?.focus({ preventScroll: true });
+  }
+}
+
+/** The Account card's way back to the guide, while it is hidden. */
+function guideLink(): HTMLElement | null {
+  if (!firstRun.dismissed) return null;
+  const show = h("button", { className: "link", type: "button", textContent: "Setup guide", title: "Shows the three first steps on the overview again" });
+  show.addEventListener("click", () => setGuideHidden(false));
+  return h("p", { className: "account-line account-guide" }, show);
+}
+
+/** The site the guide offers to test now: a simple sign-up not run yet, where there is one. */
+function testSuggestion(): SiteInfo | undefined {
+  const key = `${sites.length}:${sites[0]?.id}:${[...testFailed].join(",")}`;
+  if (testList?.key !== key) testList = { key, list: testCandidates(sites, (id) => standingOf(id) === "not-run", testFailed).slice(0, 25) };
+  return testList.list.length ? testList.list[testPick % testList.list.length] : undefined;
+}
+
+async function startTest(site: SiteInfo): Promise<void> {
+  try {
+    await api.testSite(site.id);
+  } catch (err) {
+    addLog(cleanIpcError(err), true);
+  }
+}
+
+/**
+ * The first-run guide, at the top of the overview until hidden: add a profile, connect Gmail
+ * for codes, try a site as a test run. Each says done once it is, the next one's button the
+ * primary one; with all done, Done hides it. The Account card brings it back.
+ */
+function overviewGuide(why: string): HTMLElement | null {
+  if (firstRun.dismissed) return null;
+  const done = stepsDone(firstRun, profileList.saved.length > 0 || !!profile);
+  const next = currentStep(done);
+  const count = FIRST_RUN_STEPS.filter((step) => done[step]).length;
+  const button = (className: string, text: string, focus: string, onClick: () => void, title = "", disabled = false) => {
+    const b = h("button", { className, type: "button", textContent: text, title, disabled });
+    b.dataset.focus = `guide:${focus}`;
+    b.addEventListener("click", onClick);
+    return b;
+  };
+  const kind = (step: FirstRunStep) => (step === next ? "primary" : "secondary");
+  const where = MAC ? "Mac" : "computer";
+  const tested = firstRun.tested;
+  const site = testing ? sites.find((s) => s.id === testing) : testSuggestion();
+  const steps: Array<{ step: FirstRunStep; title: string; text: string; actions: HTMLElement[] }> = [
+    {
+      step: "profile",
+      title: "Add your profile",
+      text: done.profile ? `Saved${profile ? `: ${profile.firstName} ${profile.lastName}` : ""}. Every site is filled from it.`
+        : profileError || `Every site is filled from it, and it stays encrypted on this ${where}.`,
+      actions: done.profile ? [] : [button(kind("profile"), profileError ? "Edit your profile" : "Add your profile", "profile", () => {
+        openForm();
+        document.querySelector<HTMLElement>("#profile-form input")?.focus();
+      })],
+    },
+    {
+      step: "gmail",
+      title: "Connect Gmail for codes",
+      text: done.gmail ? "Connected. Sign-ups that email a code get it read from your inbox and typed in."
+        : "Many sign-ups email a code to finish. Connected, OneProfile reads it from your inbox and types it in. About 10 minutes, once.",
+      actions: done.gmail ? [] : [button(kind("gmail"), "Set up Gmail", "gmail", () => gmailCard?.openGuide())],
+    },
+    {
+      step: "test",
+      title: "Try a test run",
+      text: done.test && tested ? `${tested.name}: ${tested.message}`
+        : testing && site ? `Testing ${site.name}: watch the page fill in. If it asks for you, do what it says and click Continue.`
+        : [
+            ...(tested && !tested.passed ? [`The test of ${tested.name} didn't get through: ${tested.message}`] : []),
+            site ? `OneProfile fills ${site.name} from your profile and stops before its final button, so nothing is sent or created.` : "No sites to test yet.",
+          ].join(" "),
+      actions: done.test || testing || !site ? [] : [
+        button(kind("test"), `Test run · ${nameParts(site.name)[0]}`, "test", () => void startTest(site), why || `Runs ${site.name} as a test, stopping before its final button`, !!why),
+        button("link", "Another site", "test-other", () => {
+          testPick++;
+          renderSites();
+        }, "Offers another site to test"),
+      ],
+    },
+  ];
+  const all = count === FIRST_RUN_STEPS.length;
+  const hide = button("link", all ? "Done" : "Hide", "hide", () => setGuideHidden(true), "Hides this guide: the Account card's Setup guide brings it back");
+  const section = h(
+    "section",
+    { className: "ov-section ov-guide" },
+    h("header", { className: "ov-head" },
+      h("h2", { id: "guide-title", tabIndex: -1, textContent: all ? "You're set up" : "Get started" }),
+      h("span", { className: "ov-total", textContent: `${count} of ${FIRST_RUN_STEPS.length} done` }),
+      hide),
+    h("p", { className: "ov-note", textContent: all ? "Run any site from the list, or a whole section with YOLO." : "Three short steps, then run any site from the list." }),
+    h("ol", { className: "fr-steps" }, ...steps.map(({ step, title, text, actions }, i) => h(
+      "li",
+      { className: `fr-step${done[step] ? " done" : ""}${step === next ? " current" : ""}` },
+      h("span", { className: "fr-mark", ariaHidden: "true", textContent: done[step] ? "✓" : String(i + 1) }),
+      h("div", { className: "fr-body" },
+        h("h3", { className: "fr-title", textContent: title, ariaLabel: done[step] ? `${title}: done` : title }),
+        h("p", { className: "fr-text", textContent: text }),
+        ...(actions.length ? [h("div", { className: "fr-actions" }, ...actions)] : [])),
+    ))),
+  );
+  section.setAttribute("aria-labelledby", "guide-title");
+  return section;
+}
+
 /** The overview, in the panel's place while it is closed: where every section stands, and what to do next. */
 function renderOverview(): void {
   const overview = $("overview");
   if (overview.hidden) return;
   const why = whyNotRun(isBusy());
   const last = sites.find((s) => s.id === panel.siteId);
-  const intro: HTMLElement[] = [];
-  if (!profile) {
+  const guide = overviewGuide(why);
+  const intro: HTMLElement[] = guide ? [guide] : [];
+  // The guide's first step says the same while it shows.
+  if (!profile && !guide) {
     const add = h("button", { className: "primary", type: "button", textContent: profileError ? "Edit your profile" : "Add your profile" });
     add.dataset.focus = "overview:profile";
     add.addEventListener("click", () => {
@@ -1893,14 +2188,15 @@ function renderOverview(): void {
       document.querySelector<HTMLElement>("#profile-form input")?.focus();
     });
     intro.push(h("div", { className: profileError ? "ov-callout ov-callout-error" : "ov-callout" }, h("p", { textContent: profileError || `Add your profile first. Every site is filled from it, and it stays encrypted on this ${MAC ? "Mac" : "computer"}.` }), add));
-  } else if (last) {
+  }
+  if (profile && last) {
     const show = h("button", { className: "secondary", type: "button", textContent: "Show page" });
     show.dataset.focus = "overview:show";
     show.addEventListener("click", () => api.openPanel());
     intro.push(h("div", { className: "ov-callout" }, h("p", {}, `${last.name}'s page is still open behind this overview.`), show));
   }
-  // The weekly health check, while one is due.
-  const remind = profile ? healthCard?.reminder() : null;
+  // The weekly health check, while one is due: not before the guide's steps, for a new user.
+  const remind = profile && !guide ? healthCard?.reminder() : null;
   if (remind) {
     const check = h("button", { className: "secondary", type: "button", textContent: "Run health check", disabled: !!why, title: why || "Runs every site once in test mode, to find the ones to fix" });
     check.dataset.focus = "overview:health";
@@ -2069,13 +2365,25 @@ function renderLogMore(): void {
 
 function onStatus(status: RunStatus): void {
   states.set(status.siteId, status.state);
+  // A test run records nothing: once it ends, its row is as its last real run left it, and the guide says how it went.
+  const tested = status.test ? testEnd(status.state) : null;
+  if (status.test) {
+    const ended = status.state !== "running" && status.state !== "needs-user";
+    testing = ended ? null : status.siteId;
+    if (ended) states.delete(status.siteId);
+    if (tested) {
+      const name = sites.find((s) => s.id === status.siteId)?.name ?? status.siteId;
+      saveFirstRun({ tested: { site: status.siteId, name, message: status.message, passed: tested === "passed" } });
+      if (tested === "failed") testFailed.add(status.siteId);
+    }
+  }
   // A run can save answers to the profile; show them once it's done.
   if (status.state !== "running" && status.state !== "needs-user" && ($("profile-form") as HTMLFormElement).hidden) {
     void readProfile().then(renderSummary);
   }
   messages.set(status.siteId, status.message);
   const site = sites.find((s) => s.id === status.siteId);
-  addLog(`${site?.name ?? status.siteId}: ${status.message}`, status.state === "failed");
+  addLog(`${site?.name ?? status.siteId}${status.test ? " (test)" : ""}: ${status.message}`, status.state === "failed");
   const waiting = status.state === "needs-user";
   // The site's tab shows its row, waiting there with the same controls.
   if (waiting && site && !inSection(site, section)) {
@@ -2142,7 +2450,11 @@ async function openApp(): Promise<void> {
   $("pass-cancel").addEventListener("click", closePass);
   $("pass-go").addEventListener("click", () => void startPass());
   $("yolo-wait-end").addEventListener("click", () => api.endYoloWait());
-  setInterval(renderWait, 1000);
+  // The waits' countdown, and the time left at the run's pace, as the clock moves.
+  setInterval(() => {
+    renderWait();
+    renderYoloProgress(goingYolo() ?? null);
+  }, 1000);
   $("stop").addEventListener("click", () => api.cancel());
   $("yolo").addEventListener("click", () => void confirmYolo());
   $("yolo-cancel").addEventListener("click", closeConfirm);
@@ -2165,6 +2477,18 @@ async function openApp(): Promise<void> {
     }),
   );
   $("site-filter").addEventListener("input", renderSites);
+  $("show-finished").addEventListener("change", (event) => {
+    showFinished = (event.target as HTMLInputElement).checked;
+    renderSites();
+  });
+  $("category-chips").addEventListener("scroll", fadeQuickChips, { passive: true });
+  // One row of quick filters, scrolled sideways by a mouse's wheel too.
+  $("category-chips").addEventListener("wheel", (event) => {
+    const row = event.currentTarget as HTMLElement;
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || row.scrollWidth <= row.clientWidth) return;
+    event.preventDefault();
+    row.scrollLeft += event.deltaY;
+  }, { passive: false });
   $("site-category").addEventListener("change", (event) => {
     categoryFilter = (event.target as HTMLSelectElement).value as CategoryFilter;
     renderSites();
@@ -2212,13 +2536,22 @@ async function openApp(): Promise<void> {
     },
     changed: () => renderSites(),
   });
-  initAccount(api, h, $("account-card"), cleanIpcError, (plan) => {
+  accountCard = initAccount(api, h, $("account-card"), cleanIpcError, (plan) => {
     testers.show(plan);
     business.show(plan);
     adminView?.show(plan);
-  });
+  }, guideLink);
   initSession(api, h, $("session-screen"), cleanIpcError);
   const gmail = initGmail(api, h, $("gmail-card"), cleanIpcError);
+  gmailCard = gmail;
+  // Connected once is the guide's step done, though Google ends the connection after 7 days.
+  const noteGmail = (status: GmailStatus) => {
+    if (!status.connected || firstRun.gmailConnected) return;
+    saveFirstRun({ gmailConnected: true });
+    renderSites();
+  };
+  api.onGmail(noteGmail);
+  void api.getGmail().then(noteGmail, () => undefined);
   healthCard = initHealth(api, h, $("health-card"), {
     cleanError: cleanIpcError,
     why: () => (!profile ? "Add your profile to run sites." : siteBusy() ? "A site is running. Wait for it to end, or stop it." : ""),

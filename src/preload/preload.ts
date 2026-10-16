@@ -28,6 +28,7 @@ const api: Api = {
     ipcRenderer.on("sites:changed", (_event, view: SitesView) => callback(view));
   },
   runSite: (siteId) => ipcRenderer.invoke("sites:run", siteId),
+  testSite: (siteId) => ipcRenderer.invoke("sites:test", siteId),
   currentRun: () => ipcRenderer.invoke("run:current"),
   resume: () => ipcRenderer.send("run:resume"),
   skip: () => ipcRenderer.send("run:skip"),

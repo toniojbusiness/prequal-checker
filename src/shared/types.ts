@@ -346,6 +346,8 @@ export interface RunStatus {
   siteId: string;
   state: RunState;
   message: string;
+  /** A test run's (Api.testSite): it stops before the site's final button, and records nothing. */
+  test?: boolean;
 }
 
 /**
@@ -1084,6 +1086,13 @@ export interface Api {
   /** The site list changed (a customer build's catalog loaded, replaced or gone): ask for it again. */
   onSites(callback: (view: SitesView) => void): void;
   runSite(siteId: string): Promise<void>;
+  /**
+   * Runs one site as a test run, in the panel: filled from the profile up to its final button and
+   * never past it, with no Gmail, no charge, none of the free trial's sign-ups and nothing recorded
+   * in the site's outcomes. Once it ends, its page is cleared from the panel, so nothing can be
+   * sent from it.
+   */
+  testSite(siteId: string): Promise<void>;
   /** The run going on's latest status, or null for none. */
   currentRun(): Promise<RunStatus | null>;
   /** Continues a run waiting on the user. */
