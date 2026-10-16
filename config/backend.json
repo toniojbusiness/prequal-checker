@@ -16,5 +16,12 @@
     "downloadsUrl": "https://dzbvmexl5638v.cloudfront.net",
     "catalogPublicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEsYBBsg4UBoJAqbdz9VJnXHfQ7lhsDWGq6ZDgp/wUZ68GLxTFTm7IxEYPx7FY6VvAzZiuys8oIz82zZ+ekm0TMw=="
   },
-  "prod": null
+  "prod": {
+    "apiUrl": "https://yn94312i6j.execute-api.us-east-1.amazonaws.com",
+    "region": "us-east-1",
+    "userPoolId": "us-east-1_Xuvabdfe5",
+    "userPoolClientId": "7gdn5g39mdr4bii7ht512e2f5d",
+    "downloadsUrl": "https://d1szvn61jilevt.cloudfront.net",
+    "catalogPublicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE9hJzAmZktC46ThxsTInSb9PnOLIpAD0qnpscOZiXni8SvH/0jxNSG+ySOodc2w/Q5+oEKIRdtNOMK7wfLrz1PQ=="
+  }
 }
