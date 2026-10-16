@@ -8,8 +8,9 @@
   </head>
   <body>
     <!--
-      The sidebar, in the order it is used: the account and the profile, then the sites to run and
-      what their runs need, then setting up Gmail and the weekly health check, then Activity.
+      The sidebar, in the order it is used: the account and the profile, then the sites to run,
+      what their runs need and the scheduled run, then setting up Gmail and the weekly health
+      check, then Activity.
     -->
     <aside class="sidebar" hidden>
       <header class="brand">
@@ -166,6 +167,19 @@
           <summary id="yolo-details-summary">All sites</summary>
           <div id="yolo-sites" class="yolo-sites"></div>
         </details>
+      </section>
+
+      <!-- A YOLO run at a time of day while the app is open: its next start, its last result, and its form (schedule.ts). -->
+      <section class="card" id="schedule-card">
+        <div class="card-head">
+          <h2>Scheduled</h2>
+          <span class="pill schedule-state" id="schedule-state" hidden></span>
+          <button class="link danger" id="schedule-stop" type="button" hidden>Stop</button>
+          <button class="link" id="schedule-edit" type="button">Schedule</button>
+        </div>
+        <p class="schedule-next" id="schedule-next"></p>
+        <div class="schedule-last" id="schedule-last" hidden></div>
+        <form class="schedule-form" id="schedule-form" hidden novalidate></form>
       </section>
 
       <section class="card" id="gmail-card">

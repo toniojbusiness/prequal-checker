@@ -445,6 +445,8 @@ export interface YoloSite {
    * (src/main/codeQuota.ts). Until when, ISO, and why.
    */
   deferred?: { until: string; reason: string };
+  /** Run again, once, by its scheduled run after it failed. */
+  retried?: boolean;
 }
 
 /**
@@ -467,6 +469,8 @@ export interface YoloRun {
   interrupted?: boolean;
   /** ISO time it was last continued after a stop or the app closing. */
   resumedAt?: string;
+  /** ISO time its scheduled run ran its failed sites again. */
+  retriedAt?: string;
   /** How many of the section's sites it left out as done or with an account. */
   skipped?: number;
   /** How many of its sites it takes at once, when more than one: the first in the site panel, the others beside it, unseen. */
@@ -482,6 +486,77 @@ export interface YoloRun {
    */
   waiting?: { until: string; reason: string; limit?: boolean };
   sites: YoloSite[];
+}
+
+/** How often a scheduled YOLO run starts: once, at the next time of day it names, or every day at it. */
+export type ScheduleRepeat = "once" | "daily";
+
+/**
+ * A scheduled YOLO run (src/main/schedule.ts): at its time of day, while the app is open, a YOLO run
+ * of each of its sections for each of its profiles, one after another, as one started by hand;
+ * then, once, its sites that failed again. It holds no profile values.
+ */
+export interface Schedule {
+  /** In the sidebar's order (SITE_SECTIONS). */
+  sections: SiteSection[];
+  /** Profile ids, in the profile menu's order. */
+  profiles: string[];
+  /** The time of day, "HH:MM" on a 24-hour clock, in the computer's time zone. */
+  time: string;
+  repeat: ScheduleRepeat;
+  /** How many sites each run takes at once, as the YOLO confirmation's Sites at once. */
+  parallel: number;
+  /** When it was saved, ISO: it starts at the first of its times after. */
+  savedAt: string;
+}
+
+/** One YOLO run of a scheduled run: a section, for a profile. */
+export interface ScheduledPass {
+  /** The profile's id, and its name as it was then. */
+  profile: string;
+  name: string;
+  section: SiteSection;
+  state: "queued" | "running" | "ended";
+  /** Why it didn't run, or ran no site: "Every site is done.", the free trial's words. */
+  note?: string;
+  /** How its run left its sites, once it ran: after its failed sites were run again, as they were then. */
+  done?: number;
+  needsYou?: number;
+  failed?: number;
+  skipped?: number;
+  /** How many of its failed sites were run again. */
+  retried?: number;
+}
+
+/** A scheduled run: going on, or the last one, ended, missed or not started. */
+export interface ScheduledRun {
+  /** The time it was due, ISO. */
+  dueAt: string;
+  /** Unset while it goes on. */
+  endedAt?: string;
+  /** Stop was clicked: the run going on ends after its site, and no more start. */
+  stopping?: boolean;
+  /** It didn't start (the app wasn't open then, or a site was running), or it ended before its last pass: why. */
+  note?: string;
+  /** It didn't start: the app wasn't open at its time, or the computer was asleep. */
+  missed?: boolean;
+  /** Its failed sites run again at this time, ISO, while it waits for it. */
+  retryAt?: string;
+  /** The app closed before it ended. */
+  interrupted?: boolean;
+  passes: ScheduledPass[];
+}
+
+/** The scheduled run as the sidebar shows it. */
+export interface ScheduleView {
+  schedule: Schedule | null;
+  /** When it next starts, ISO, or null for none (a once run that has run). */
+  next: string | null;
+  /** The one going on, or the last. */
+  last: ScheduledRun | null;
+  /** Whether the app opens when the user logs in to the computer, where it can (`loginItems`). */
+  openAtLogin: boolean;
+  loginItems: boolean;
 }
 
 /** The sites a YOLO run that has ended didn't get to, which Continue runs: queued, or stopped part way. */
@@ -1230,6 +1305,21 @@ export interface Api {
   /** Ends the health check going on: no more sites start, and those running stop. */
   stopHealth(): void;
   onHealth(callback: (view: HealthView) => void): void;
+  /** The scheduled run, its next start and the last one. */
+  getSchedule(): Promise<ScheduleView>;
+  /** Saves the scheduled run in place of any, from its next time on. */
+  saveSchedule(schedule: Omit<Schedule, "savedAt">): Promise<ScheduleView>;
+  /** Removes the scheduled run; one going on goes on. */
+  removeSchedule(): Promise<ScheduleView>;
+  /** Opens the app when the user logs in to the computer, or no longer. */
+  setOpenAtLogin(open: boolean): Promise<ScheduleView>;
+  /** Ends the scheduled run going on: its YOLO run after its sites running, and its wait to run failed sites again. */
+  stopScheduled(): void;
+  onSchedule(callback: (view: ScheduleView) => void): void;
+  /** The main process changed the profile in use itself, for a scheduled run: everything shown of the last one is dropped. */
+  onProfilesSwitched(callback: (view: ProfilesView) => void): void;
+  /** Whether the profile editor is open: a scheduled run waits for it to close before changing profiles. */
+  setEditing(editing: boolean): void;
   getTheme(): Promise<Theme>;
   /** Applies the theme at once and remembers it across restarts. */
   setTheme(theme: Theme): Promise<void>;

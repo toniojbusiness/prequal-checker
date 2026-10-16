@@ -7,6 +7,7 @@ import { initGate } from "./gate";
 import { initGmail } from "./gmail";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
+import { initSchedule } from "./schedule";
 import { initTesters } from "./testers";
 import { initBusiness } from "./business";
 import { initOverview } from "./adminOverview";
@@ -555,6 +556,7 @@ function openForm(scrollTo?: "site-questions"): void {
   const title = existing ? "Edit profile" : "Add profile";
   $("profile-title").textContent = profileList.profiles.length > 1 && editing ? `${title} · ${editing.name}` : title;
   switcher?.setEditing(true);
+  api.setEditing(true);
   $("profile-summary").hidden = true;
   $("profile-edit").hidden = true;
   $("profile-questions").hidden = true;
@@ -639,6 +641,7 @@ function closeForm(): void {
   ($("profile-form") as HTMLFormElement).hidden = true;
   $("profile-title").textContent = "Profile";
   switcher?.setEditing(false);
+  api.setEditing(false);
   $("profile-summary").hidden = false;
   $("profile-edit").hidden = false;
   renderSummary();
@@ -1773,7 +1776,7 @@ function renderYolo(): void {
   resume.disabled = !!why;
   resume.title = why || `Runs the ${left} sites this YOLO run didn't get to`;
   resume.textContent = `Continue the ${left} left`;
-  const began = run.resumedAt ? `Continued ${timeOf(run.resumedAt)}` : `Started ${timeOf(run.startedAt)}`;
+  const began = run.retriedAt ? `Failed sites retried ${timeOf(run.retriedAt)}` : run.resumedAt ? `Continued ${timeOf(run.resumedAt)}` : `Started ${timeOf(run.startedAt)}`;
   const ended = going ? began
     : run.interrupted ? `${began}; the app closed before it ended`
     : `${count("queued") ? "Stopped" : "Finished"} ${timeOf(run.endedAt!)}`;
@@ -1793,7 +1796,7 @@ function renderYolo(): void {
   $("yolo-summary").textContent = !going && run.stoppedFor ? `${summary}. ${run.stoppedFor}` : summary;
 
   const row = (entry: YoloSite) => {
-    const time = [entry.startedAt && timeOf(entry.startedAt), durationOf(entry)].filter(Boolean).join(" · ");
+    const time = [entry.startedAt && timeOf(entry.startedAt), durationOf(entry), entry.retried && "retried"].filter(Boolean).join(" · ");
     // A pass's site waiting on the user right now.
     const waiting = entry.state === "running" && states.get(entry.id) === "needs-user";
     const deferred = deferredOf(entry);
@@ -2621,30 +2624,51 @@ async function openApp(): Promise<void> {
     switcher?.render();
     renderFormLimit?.();
   });
+  const changed = async (view: ProfilesView) => {
+    profileList = view;
+    await loadProgress();
+    renderSites();
+  };
+  const switched = async () => {
+    // Nothing of the last profile stays: its runs' states and lines, its outcomes, YOLO runs and Gmail.
+    closeConfirm();
+    closePass();
+    states.clear();
+    messages.clear();
+    clearLog();
+    let ledger: Record<string, SiteRecord>;
+    let runs: YoloRun[];
+    [, ledger, runs, panel] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, "The sites' outcomes"), orElse(api.lastYoloRuns(), [], "The last YOLO runs"), api.panel(), gmail.refresh()]);
+    records = new Map(Object.entries(ledger));
+    showRuns(runs);
+    renderSummary();
+    renderSites();
+  };
   switcher = initProfiles(api, h, $("profile-card"), profiles, {
     cleanError: cleanIpcError,
     limit: () => profileLimit,
-    changed: async (view) => {
-      profileList = view;
-      await loadProgress();
-      renderSites();
-    },
+    changed,
     why: () => (isBusy() ? "A site is running. Wait for it to end, or stop it, to change profiles." : ""),
-    switched: async () => {
-      // Nothing of the last profile stays: its runs' states and lines, its outcomes, YOLO runs and Gmail.
-      closeConfirm();
-      closePass();
-      states.clear();
-      messages.clear();
-      clearLog();
-      let ledger: Record<string, SiteRecord>;
-      let runs: YoloRun[];
-      [, ledger, runs, panel] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, "The sites' outcomes"), orElse(api.lastYoloRuns(), [], "The last YOLO runs"), api.panel(), gmail.refresh()]);
-      records = new Map(Object.entries(ledger));
-      showRuns(runs);
-      renderSummary();
-      renderSites();
-    },
+    switched,
+    log: addLog,
+  });
+  // A scheduled run changed the profile in use, between its YOLO runs, the editor closed.
+  api.onProfilesSwitched((view) => {
+    switcher?.update(view);
+    void (async () => {
+      await switched();
+      await changed(view);
+      const name = view.profiles.find((p) => p.id === view.active)?.name;
+      if (name) addLog(`The scheduled run switched to the profile ${name}.`);
+    })();
+  });
+  initSchedule(api, h, $("schedule-card"), {
+    cleanError: cleanIpcError,
+    profiles: () => profileList,
+    sections: () => SITE_SECTIONS.filter((s) => !$(`tab-${s}`).hidden),
+    section: () => section,
+    title: (s) => KIND_TITLES[s],
+    timeOf,
     log: addLog,
   });
   renderSummary();
