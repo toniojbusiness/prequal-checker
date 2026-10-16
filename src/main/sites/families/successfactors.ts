@@ -7,7 +7,15 @@ import type { SignupAdapter } from "../../adapters/types";
 const QUESTIONS: SiteQuestion[] = [
   { id: "phoneCountryCode", ask: [/\bcountry code\b/i, /\bitu\b/i], controls: ["select"], answer: () => choice(/united states|^\+?1\b|\(\+1\)/i) },
   { id: "country", ask: [/\bcountry\/region of residence\b/i], controls: ["select"], answer: () => choice(/^united states$/i) },
+  // Who may find the profile in a search: the narrowest, only recruiters of jobs applied to.
+  { id: "profileVisibility", ask: [/\bmake my profile visible\b/i], controls: ["radio"], answer: () => choice(/^only recruiters\b/i) },
 ];
+
+/** A tenant's own password rule, where it is stricter than the family's (CenterPoint Energy's). */
+export interface SuccessFactorsTenant {
+  passwordRule?: RegExp;
+  passwordTakes?: string;
+}
 
 const COUNTRY = "select#fbclc_country";
 const PRIVACY_ACCEPTED = "#fbclc_dpcsId";
@@ -17,12 +25,12 @@ const PRIVACY_ACCEPTED = "#fbclc_dpcsId";
  * each with its own candidate account. "Create an Account" (`#careerform`) asks the email twice,
  * the password twice (upper and lower case and a number, 8 or more, is safe), the first and last
  * name, the country of residence (the United States), on some tenants a phone with its country
- * code or a search-visibility choice, and job-notification boxes (marketing ones unticked). Its
+ * code or who may find the profile (only recruiters of jobs applied to), and job-notification boxes (marketing ones unticked). Its
  * "Terms of Use" needs the Data Privacy Statement accepted: choosing the country clears that, so
  * the country is chosen first, then the statement opened and its "Accept" clicked. "Create
  * Account" creates the account.
  */
-export function successFactorsSignup(id: string, name: string, startUrl: string): SignupAdapter {
+export function successFactorsSignup(id: string, name: string, startUrl: string, tenant: SuccessFactorsTenant = {}): SignupAdapter {
   return {
     kind: "signup",
     id,
@@ -42,8 +50,8 @@ export function successFactorsSignup(id: string, name: string, startUrl: string)
       }
       const fill = withPasswordRule(
         ctx,
-        /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/,
-        "SuccessFactors career sites take passwords of 8 or more characters with upper and lower case letters and a number",
+        tenant.passwordRule ?? /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/,
+        tenant.passwordTakes ?? "SuccessFactors career sites take passwords of 8 or more characters with upper and lower case letters and a number",
       );
       // One form, so there is never a button to advance with.
       return fillSteps(fill, { next: /(?!)/, submit: /^create account$/i, signUp: true, form: "form#careerform", questions: QUESTIONS, maxSteps: 2 });
