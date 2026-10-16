@@ -455,3 +455,87 @@ export interface BusinessList {
 export interface BusinessChanged {
   business: BusinessAccount;
 }
+
+/** An account's state as the owner's Admin panels say it: its own, NEW before it accepted the terms, INVITED to a Business it hasn't subscribed to. */
+export type CustomerState = "NEW" | "TRIAL" | "ACTIVE" | "PAST_DUE" | "CANCELLED" | "INVITED" | "EXPIRED" | "DISABLED" | "TESTER" | "OWNER";
+
+/** What an account is on, as the owner's Admin panels say it. */
+export type CustomerPlan = "trial" | "pro" | "run" | "business" | "tester" | "owner" | "none";
+
+/** GET /admin/overview: the owner's alone. */
+export interface AdminOverview {
+  accounts: { total: number; byState: Partial<Record<CustomerState, number>>; byPlan: Partial<Record<CustomerPlan, number>> };
+  /** New accounts a day, the last 30 days (UTC), oldest first. */
+  newAccounts: { day: string; count: number }[];
+  revenue: {
+    monthlyCents: number;
+    pro: { subscriptions: number; monthlyCents: number };
+    business: { subscriptions: number; monthlyCents: number };
+    run: { month: string; charges: number; chargedCents: number };
+    /** Whether the subscriptions' amounts are Stripe's, or the backend's own prices (Stripe unreachable). */
+    amountsFrom: "stripe" | "backend";
+  };
+}
+
+/** GET /admin/runs: the owner's alone. */
+export interface AdminRuns {
+  days: { day: string; runStarted: number; runRetries: number; runCharged: number; trialSignups: number }[];
+  totals: { runStarted: number; runRetries: number; runCharged: number; chargedCents: number; refunded: number; declined: number; trialSignups: number };
+}
+
+/** An account, as GET /admin/customers lists it. */
+export interface Customer {
+  userId: string;
+  email: string | null;
+  createdAt: string | null;
+  signedIn: boolean;
+  state: CustomerState;
+  plan: CustomerPlan;
+  computers: number;
+  lastSeenAt: string | null;
+}
+
+/** GET /admin/customers. */
+export interface CustomerList {
+  customers: Customer[];
+}
+
+/** Where a site customers asked for stands, as the owner sets it. */
+export type SiteRequestStatus = "new" | "planned" | "added" | "declined";
+
+/** A site customers asked for, by its domain, as GET /admin/site-requests lists it. */
+export interface SiteRequestDomain {
+  domain: string;
+  name: string;
+  status: SiteRequestStatus;
+  /** How many accounts asked for it. */
+  count: number;
+  firstAt: string;
+  lastAt: string;
+  statusChangedAt: string | null;
+  requests?: { userId: string; email: string | null; name: string; url: string; note: string | null; at: string }[];
+}
+
+/** GET /admin/site-requests. */
+export interface SiteRequestList {
+  domains: SiteRequestDomain[];
+}
+
+/** POST /admin/site-requests/{domain}'s answer. */
+export interface SiteRequestChanged {
+  domain: SiteRequestDomain;
+}
+
+/** POST /site-requests: any account that may use the app. */
+export interface SuggestSite {
+  name: string;
+  url: string;
+  note?: string;
+}
+
+/** POST /site-requests's answer: the request kept, whether the account asked for the domain before, and how many it may still make today. */
+export interface SiteSuggested {
+  request: { name: string; url: string; domain: string; note: string | null; at: string };
+  again: boolean;
+  left: number;
+}

@@ -313,6 +313,13 @@ export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err
         if (owner) load();
         form.querySelector<HTMLInputElement>("[name=tester-email]")?.focus();
       },
+      prefill(address) {
+        // The invite made again with the address, its last day next to choose.
+        email = address;
+        form.replaceChildren();
+        render();
+        form.querySelector<HTMLInputElement>("[name=tester-until]")?.focus();
+      },
     },
   };
 }

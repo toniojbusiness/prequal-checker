@@ -148,6 +148,12 @@ const api: Api = {
   onBusiness: (callback) => {
     ipcRenderer.on("business:status", (_event, view: BusinessPanelView) => callback(view));
   },
+  getAdminOverview: () => ipcRenderer.invoke("admin:overview"),
+  getAdminRuns: () => ipcRenderer.invoke("admin:runs"),
+  getCustomers: () => ipcRenderer.invoke("admin:customers"),
+  getSiteRequests: () => ipcRenderer.invoke("admin:site-requests"),
+  setSiteRequestStatus: (domain, status) => ipcRenderer.invoke("admin:site-request-status", domain, status),
+  suggestSite: (name, url, note) => ipcRenderer.invoke("sites:suggest", name, url, note),
   onWarning: (callback) => {
     ipcRenderer.on("app:warning", (_event, message: string) => callback(message));
   },

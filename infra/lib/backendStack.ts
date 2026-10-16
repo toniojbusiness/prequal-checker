@@ -6,6 +6,7 @@ import { Api } from "./api.ts";
 import { Auth } from "./auth.ts";
 import type { BackendCode } from "./backendCode.ts";
 import { Business } from "./business.ts";
+import { Dashboard } from "./dashboard.ts";
 import { Data } from "./data.ts";
 import { Devices } from "./devices.ts";
 import { Distribution } from "./distribution.ts";
@@ -13,6 +14,7 @@ import type { EnvironmentConfig } from "./environments.ts";
 import type { FeatureProps } from "./feature.ts";
 import { Deployer, Releaser } from "./github.ts";
 import { Payments } from "./payments.ts";
+import { SiteRequests } from "./siteRequests.ts";
 import { Sites } from "./sites.ts";
 
 /**
@@ -53,6 +55,8 @@ export class BackendStack extends Stack {
     const sites = new Sites(this, "Sites", features);
     new Admin(this, "Admin", { ...features, auth });
     new Business(this, "Business", { ...features, auth });
+    new Dashboard(this, "Dashboard", { ...features, auth });
+    new SiteRequests(this, "SiteRequests", { ...features, auth });
     const payments = new Payments(this, "Payments", { ...features, auth, downloadsUrl: distribution.url });
     const deployer = config.github ? new Deployer(this, "Deployer", { ...feature, github: config.github, downloads: distribution.bucket, catalogKey: sites.key }) : null;
     const releaser = config.github ? new Releaser(this, "Releaser", { ...feature, github: config.github, downloads: distribution.bucket }) : null;

@@ -178,6 +178,16 @@ const api: Api = {
     throw new Error("This build of the app has no account service.");
   },
   onBusiness: on("business"),
+  getAdminOverview: async () => ({ state: "unknown", data: null, problem: null }),
+  getAdminRuns: async () => ({ state: "unknown", data: null, problem: null }),
+  getCustomers: async () => ({ state: "unknown", data: null, problem: null }),
+  getSiteRequests: async () => ({ state: "unknown", data: null, problem: null }),
+  setSiteRequestStatus: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  suggestSite: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
   getSession: async () => ({ state: "unknown", heldBy: null, screen: false, problem: null, notice: null }),
   takeOverSession: async () => {
     throw new Error("This build of the app has no account service.");

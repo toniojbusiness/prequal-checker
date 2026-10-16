@@ -25,6 +25,12 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `GET /admin/business` | token, active device, session, owner | built with OneProfile Business | `business.ts` | `businessService.ts` |
 | `POST /admin/business/{userId}/price` | token, active device, session, owner | built with OneProfile Business | `business.ts` | `businessService.ts` |
 | `POST /admin/business/{userId}/end` | token, active device, session, owner | built with OneProfile Business | `business.ts` | `businessService.ts` |
+| `GET /admin/overview` | token, active device, session, owner | built with the Admin dashboard | `dashboard.ts` | `adminService.ts` |
+| `GET /admin/runs` | token, active device, session, owner | built with the Admin dashboard | `dashboard.ts` | `adminService.ts` |
+| `GET /admin/customers` | token, active device, session, owner | built with the Admin dashboard | `dashboard.ts` | `adminService.ts` |
+| `POST /site-requests` | token, active device, session | built with site requests | `siteRequests.ts` | `adminService.ts` |
+| `GET /admin/site-requests` | token, active device, session, owner | built with site requests | `siteRequests.ts` | `adminService.ts` |
+| `POST /admin/site-requests/{domain}` | token, active device, session, owner | built with site requests | `siteRequests.ts` | `adminService.ts` |
 | `POST /billing/checkout` | token, the terms, not disabled, not never billed | 8, built | `payments.ts` | `upgradeService.ts` |
 | `POST /billing/portal` | token | 8, built | `payments.ts` | `upgradeService.ts` |
 | `POST /runs` | token, active device, session | built with OneProfile Run; charged as each run starts | `payments.ts` | `runService.ts` |
@@ -139,6 +145,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 404 | `device_not_found` | No such device on the account |
 | 404 | `tester_not_found` | No tester of that user id |
 | 404 | `business_not_found` | No Business invitation of that user id |
+| 404 | `site_request_not_found` | `POST /admin/site-requests/{domain}` for a domain no account asked for |
 | 409 | `device_limit_reached` | The plan's devices are all in use; `maxDevices` |
 | 409 | `swap_limit_reached` | No device removals left this month; `nextSwapAt` |
 | 409 | `session_in_use` | Another installation holds the session; `heldBy` (its `label`, `platform`, `since`, `lastSeenAt`) |
@@ -163,6 +170,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `run_ended` | `POST /runs` for a run given up with no money taken (its charge never finished, or its payment page closed unpaid) |
 | 409 | `run_not_paid` | `POST /runs/{runId}/begin` for a run not charged: declined, or its charge not finished |
 | 409 | `run_begun` | `POST /runs/{runId}/refund` for a run whose first site started: it isn't refunded |
+| 429 | `site_requests_limit` | `POST /site-requests` past the account's 5 a day (24 hours on from each); `perDay`, `nextRequestAt` (when it may ask again) |
 | 410 | `session_lost` | The lease renewed had run out and another installation took the session; `heldBy` |
 | 426 | `update_required` | The app is older than the environment's minimum app version, or sent no `X-App-Version`; `minimumVersion`. Every route but `GET /health` and the webhook |
 | 500 | `internal_error` | Anything else; the details are in the function's log, never in the answer |
@@ -733,6 +741,115 @@ one ending then already; one ending at the period's end may still be ended now.
 
 Errors: `404 business_not_found`, `400 bad_request`, `403 owner_required`, the device and account
 checks, `403 session_required`, `409 session_taken_over`.
+
+### `GET /admin/overview`
+
+Token, active device, the account checks, session, owner. The owner's figures (aws-architecture.md,
+"The Admin dashboard, as built"), from one read of the whole table and the user pool's listing:
+
+- `accounts`: every account in the user pool (and any the table has that the pool no longer does),
+  `total`, and how many there are `byState` and `byPlan`, as `GET /admin/customers` says each.
+- `newAccounts`: how many signed up each day of the last 30 (UTC, today's included), oldest first,
+  by the user pool's creation time.
+- `revenue`: `monthlyCents`, what the Pro and Business subscriptions paid now (`ACTIVE`, not past
+  due or cancelled) bill a month, and each plan's `subscriptions` and `monthlyCents`; each
+  subscription at the amount Stripe bills it (its prices' monthly amounts: a yearly one's twelfth),
+  `amountsFrom: "stripe"`; Stripe unreachable, at Pro's price now and each Business account's agreed
+  price, `amountsFrom: "backend"`. `run`: OneProfile Run's runs charged this calendar month (UTC,
+  `month`) whose charge stands (`paid` or `begun`: not refunded or declined, and no retry), their
+  `charges` and `chargedCents`, from the backend's run records.
+
+```json
+200 { "accounts": { "total": 64, "byState": { "NEW": 4, "TRIAL": 17, "ACTIVE": 26, … }, "byPlan": { "trial": 17, "pro": 18, "run": 8, … } }, "newAccounts": [{ "day": "2026-09-16", "count": 0 }, …], "revenue": { "monthlyCents": 493200, "pro": { "subscriptions": 16, "monthlyCents": 318400 }, "business": { "subscriptions": 2, "monthlyCents": 174800 }, "run": { "month": "2026-10", "charges": 23, "chargedCents": 115000 }, "amountsFrom": "stripe" } }
+```
+
+Errors: `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
+
+### `GET /admin/runs`
+
+Token, active device, the account checks, session, owner. What the backend records of runs, each
+of the last 30 days (UTC, oldest first), from one read of the whole table: OneProfile Run's runs
+started (`runStarted`, by each one's `startedAt`; its free retries apart, `runRetries`) and charged
+(`runCharged`, whose charge stands, by when it was paid), and the trial's sign-ups taken
+(`trialSignups`, by `takenAt`); and over the 30 days the same, with what the charges came to
+(`chargedCents`) and how many of the runs started were `refunded` or `declined`. No other plan's
+runs are recorded (`POST /runs` writes nothing for them), and no site's outcome: which sites fail or
+show bot checks stays on the customer's computer.
+
+```json
+200 { "days": [{ "day": "2026-09-16", "runStarted": 0, "runRetries": 0, "runCharged": 0, "trialSignups": 2 }, …], "totals": { "runStarted": 42, "runRetries": 5, "runCharged": 39, "chargedCents": 195000, "refunded": 2, "declined": 1, "trialSignups": 104 } }
+```
+
+Errors: `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
+
+### `GET /admin/customers`
+
+Token, active device, the account checks, session, owner. Every account in the user pool, newest
+first, with its `email` and `createdAt` (the user pool's; the table keeps no email), `signedIn`
+(false while a temporary password the owner handed on is unused), and from the table its `state`,
+`plan`, `computers` (its `ACTIVE` devices) and `lastSeenAt` (when any of its computers was last
+seen). An account the table has and the user pool doesn't is listed with no email.
+
+| `state` | When |
+| --- | --- |
+| `NEW` | Signed up, the terms never accepted: nothing started |
+| `TRIAL`, `ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`, `DISABLED`, `TESTER`, `OWNER` | As `GET /me`'s `account.state` |
+| `INVITED` | Invited to OneProfile Business and not subscribed (to its own requests, `EXPIRED`, `business_invited`) |
+
+`plan` is `trial`, `pro`, `run` or `business` (a paid, past due or cancelled one's, a running
+trial's, an invited Business account's), `tester`, `owner`, or `none` (expired, disabled, or
+nothing started).
+
+```json
+200 { "customers": [{ "userId": "c000…", "email": "jordan@example.com", "createdAt": "2026-10-15T09:12:00Z", "signedIn": true, "state": "TRIAL", "plan": "trial", "computers": 1, "lastSeenAt": "2026-10-15T09:30:00Z" }] }
+```
+
+Errors: `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
+
+### `POST /site-requests`
+
+Token, active device, the account checks, session. The account suggests a site to add: its `name`
+(1 to 80 characters), its `url` (http or https, up to 300, with a site's host: no IP address or
+bare name; typed without `https://` it is taken as https) and an optional `note` (up to 300).
+Control characters and runs of spaces become one space. The request is kept with the account and
+its time, counted under its domain (the URL's host in lower case, without `www.`) once an account:
+asking for a domain again changes the account's request of it (`again: true`). An account may make
+5 a day, 24 hours on from each, again or not (`429 site_requests_limit`). Nothing of a profile is
+sent or kept.
+
+```json
+{ "name": "Acme Outdoor", "url": "acme-outdoor.com/signup", "note": "Their store card has 10% off" }
+201 { "request": { "name": "Acme Outdoor", "url": "https://acme-outdoor.com/signup", "domain": "acme-outdoor.com", "note": "Their store card has 10% off", "at": "2026-10-15T18:00:00Z" }, "again": false, "left": 4 }
+```
+
+Errors: `400 bad_request`, `429 site_requests_limit`, the device and account checks, `403 session_required`, `409 session_taken_over`.
+
+### `GET /admin/site-requests`
+
+Token, active device, the account checks, session, owner. Every domain customers asked for, those
+asked for by the most accounts first, then the most recently asked: its `name` (the first
+request's), `status` (`new` until the owner sets it), `count` (the accounts that asked), `firstAt`,
+`lastAt` and `statusChangedAt`; and its `requests`, newest first, each with the account's `email`
+from the user pool (null for one no longer in it).
+
+```json
+200 { "domains": [{ "domain": "acme-outdoor.com", "name": "Acme Outdoor", "status": "new", "count": 3, "firstAt": "…", "lastAt": "…", "statusChangedAt": null, "requests": [{ "userId": "c000…", "email": "jordan@example.com", "name": "Acme Outdoor", "url": "https://acme-outdoor.com/signup", "note": "…", "at": "…" }] }] }
+```
+
+Errors: `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
+
+### `POST /admin/site-requests/{domain}`
+
+Token, active device, the account checks, session, owner. Sets a domain's `status`: `new`,
+`planned`, `added` or `declined`, the owner's own record of what they decided (the accounts that
+asked aren't told). Another request of it keeps the status.
+
+```json
+{ "status": "planned" }
+200 { "domain": { "domain": "acme-outdoor.com", "name": "Acme Outdoor", "status": "planned", "count": 3, "firstAt": "…", "lastAt": "…", "statusChangedAt": "2026-10-15T18:05:00Z" } }
+```
+
+Errors: `404 site_request_not_found`, `400 bad_request`, `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
 
 ### `POST /billing/checkout`
 

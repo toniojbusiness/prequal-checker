@@ -27,6 +27,8 @@ export interface AccountItem {
   recentPersonSwaps?: string[];
   /** When each correction of a person of the last 30 days was made (POST /profiles/claim, a name changed with the same `anchor`), ISO 8601. */
   recentCorrections?: string[];
+  /** When each site request of the last day was made (POST /site-requests), ISO 8601: the day's used. */
+  recentSiteRequests?: string[];
   /** The random salt the app derives its profile fingerprints with (POST /profiles/claim), base64url. */
   profileSalt?: string;
   /** The payment provider's customer for the account (Stripe's cus_...), made at its first checkout; GSI1 finds the account by it. */
