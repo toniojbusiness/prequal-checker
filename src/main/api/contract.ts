@@ -68,7 +68,6 @@ export type ErrorCode =
   | "session_taken_over"
   | "profile_limit_reached"
   | "trial_signups_used"
-  | "trial_one_profile"
   | "owner_required"
   | "tester_not_found"
   | "tester_end_past"

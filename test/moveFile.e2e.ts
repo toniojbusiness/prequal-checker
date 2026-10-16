@@ -62,7 +62,7 @@ const NEW_ITEMS = `() => {
   return state;
 }`;
 const newItems = (page: Page) => page.js<string>(`(${NEW_ITEMS})()`);
-const TESTER_NOTE = "Your plan covers 2 people. Remove one, or switch to OneProfile Run for any number.";
+const TESTER_NOTE = "Your tester access covers 2 people. Remove one first.";
 
 const MOVE_SHOWING = `!document.getElementById("profile-move").hidden`;
 const moveText = (page: Page) => page.js<string>(`document.getElementById("profile-move").innerText`);
@@ -277,7 +277,7 @@ void app.whenReady().then(async () => {
       assert.match(preview, /Sam\s+Details · 1 Site questions answer/);
       assert.match(preview, /Alex\s+Details · 1 Site questions answer/);
       assert.match(preview, /empty profile "Profile 1" goes/);
-      assert.match(preview, /Your plan covers 2 people; this computer will have 2 saved profiles\./);
+      assert.match(preview, /Your tester access covers 2 people; this computer will have 2 saved profiles\./);
       await page.shot("5-import-preview");
       await click(page, "Import 2 profiles");
       await page.until(activity(`Imported from "OneProfile profiles.oneprofile": added "Sam" and "Alex"`), "the import's line in Activity");
@@ -301,12 +301,12 @@ void app.whenReady().then(async () => {
       const preview = await moveText(page);
       assert.match(preview, /This computer has a profile named Sam\./);
       assert.match(preview, /This computer has a profile named Alex\./);
-      assert.match(preview, /Your plan covers 2 people\. Remove one, or switch to OneProfile Run for any number\. This would make 4 saved here: leave 2 out, or replace one of the same name\./);
+      assert.match(preview, /Your tester access covers 2 people\. Remove one first\. This would make 4 saved here: leave 2 out, or replace one of the same name\./);
       assert.ok(await page.js<boolean>(`[...document.querySelectorAll("#profile-move button")].find((b) => b.textContent.startsWith("Import")).disabled`), "Import waits for choices that fit");
       await page.shot("7-import-limit");
       await page.js(`[...document.querySelectorAll("#profile-move .choice-option")].find((l) => l.textContent === "Replace Sam").querySelector("input").click()`);
       await page.js(`document.querySelector("#profile-move input[name=moveProfile1]").click()`);
-      assert.match(await moveText(page), /Your plan covers 2 people; this computer will have 2 saved profiles\./);
+      assert.match(await moveText(page), /Your tester access covers 2 people; this computer will have 2 saved profiles\./);
       await page.shot("8-import-replace");
       const result = await page.js<MoveImported>(`new Promise((resolve) => { const done = setInterval(() => { if (document.getElementById("profile-move").hidden) { clearInterval(done); window.api.getProfiles().then(resolve); } }, 100); [...document.querySelectorAll("#profile-move button")].find((b) => b.textContent === "Import 1 profile").click(); })`);
       assert.deepEqual(result.profiles.map((p) => p.name), ["Sam", "Alex"], "replaced in place: no profile added");

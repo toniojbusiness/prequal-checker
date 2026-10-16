@@ -239,10 +239,11 @@ under `prequal-checker/<env>/stripe-secret-key` (the stack's `StripeSecretKeyNam
 only the billing functions and the webhook read, as they run; the webhook endpoint's signing
 secret lives in the stack's `PaymentWebhookSecret`, which the webhook alone reads.
 
-The plans in Stripe: **OneProfile Pro**, product `oneprofile-pro`, $59.95 a month (price lookup key
-`oneprofile-pro-monthly`, paid ahead), and **OneProfile Run**, product `oneprofile-run`, with no
-price: choosing Run saves a card (Checkout in setup mode), and `POST /runs` charges each run $19.95
-on it as it starts, one PaymentIntent a run, refunding a run that never started (`POST
+The plans in Stripe: **OneProfile Pro**, product `oneprofile-pro`, $199 a month (price lookup key
+`oneprofile-pro-monthly-199`, paid ahead; its $59.95 price before, `oneprofile-pro-monthly`, is
+archived by the setup, and the subscriptions on it stay there), and **OneProfile Run**, product
+`oneprofile-run`, with no price: choosing Run saves a card (Checkout in setup mode), and `POST
+/runs` charges each run $50 on it as it starts, one PaymentIntent a run, refunding a run that never started (`POST
 /runs/{runId}/refund`, and the hourly sweep, `runsSweep`). Starter's product (`oneprofile-starter`)
 and its price, and Run's old metered price (`oneprofile-run-per-run`) and its Billing Meter
 (`oneprofile_run`), are archived by the setup, never deleted, as their subscriptions and invoices
@@ -277,7 +278,9 @@ are. The Business functions read the environment's key as the billing functions 
    checkout) and turns off the two of the plans before, and makes the webhook endpoint for the
    environment's API, whose signing secret it puts in the stack's `PaymentWebhookSecret`. Run
    again, it changes only what differs; it is how Pro's price change is made too (a new price
-   takes the lookup key, the old is archived; email customers 30 days before, as the terms say).
+   takes the lookup key, the old is archived; or, as $199 was, a new lookup key in
+   `PRICE_LOOKUP_KEYS` and the one before in `RETIRED_PRICE_LOOKUP_KEYS`, whose prices are archived
+   and whose subscriptions stay on them; email customers 30 days before, as the terms say).
    Run's price is `PLAN_PRICES_CENTS` in `backend/src/lib/payments.ts`, a deploy.
 
    ```sh
@@ -324,8 +327,8 @@ Stripe's test clocks for renewals: subscribe from the app's account card, and `G
 without Stripe's signature with `400 signature_invalid`. Stripe's Dashboard (**Developers >
 Webhooks**) shows each delivery and its answer, and can send one again. On Run, start a YOLO run:
 `POST /runs`' log (`/aws/lambda/prequal-checker-<env>-runsStart`) says `run charged`, Stripe's
-**Payments** shows a $19.95 payment, the run's first site starts (`runsBegin`'s log: `run
-begun`), and the Account card says "1 run this month · $19.95 charged" (YOLO in another section
+**Payments** shows a $50 payment, the run's first site starts (`runsBegin`'s log: `run
+begun`), and the Account card says "1 run this month · $50 charged" (YOLO in another section
 that day charges nothing: one pass). With a declined card the run doesn't start, and the card
 says why with **Update card**; with a card that asks for 3-D Secure on every payment, **Confirm
 payment** opens Stripe's page for the run, and the run started again goes on that payment. A
@@ -1486,6 +1489,18 @@ Business price (archived) and their mailboxes:
   says `minimumAppVersion` 1.2.3; a throwaway account signed in through the app's services as 1.2.2
   was refused `426 update_required` (minimum 1.2.3) in prod and staging, and as 1.2.3 served. Both
   accounts were deleted after.
+- **Pro at $199 and Run at $50, any number of profiles but a tester's** (dev, 2026-10-16, deployed
+  from the branch under the dev lock, the diff only the functions' code): the Stripe setup's dry run
+  said, then made, the price `oneprofile-pro-monthly-199` ($199 a month) and archived the $59.95 one
+  (`oneprofile-pro-monthly`), the products' descriptions updated; `plan pro --max-profiles none`
+  set `PLAN#pro`'s 2 people to none (`plan run` and `plan business` were none already). Two
+  throwaway accounts through the app's services: one's trial said `maxProfiles` null, then Pro's
+  Checkout said "$199.00 per month" and "2 computers and any number of profiles, billed monthly",
+  paid with 4242: `GET /me` `ACTIVE` Pro, its subscription on `oneprofile-pro-monthly-199`, an
+  invoice of 19900 cents paid. The other saved a card for Run (the page: "charges this card $50 per
+  profile each time you start a run"), claimed a made-up person and started a YOLO run: `new_run`,
+  `amountCents` 5000, one PaymentIntent of 5000 succeeded, and `usage` 1 run at 5000. Both
+  accounts, their items, Stripe customers and webhook records were deleted after.
 - **Step 16, live mode**: waits on the captain's live secret key.
 
 The bootstrap is done for 976033325938 in us-east-1. (A

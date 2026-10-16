@@ -22,8 +22,8 @@ export interface TrialSignupsOptions {
  * person whose fingerprint the app sends, which must be the account's claimed person (409
  * profile_not_claimed otherwise, on any plan). One a site, profile and person: the same again (a
  * retry, or the app asking twice) takes none, but the profile edited into another person takes a
- * sign-up of its own at each site, so editing never runs a site again free. The trial is for one
- * profile, the first a sign-up was taken for (403 trial_one_profile for another); with its
+ * sign-up of its own at each site, so editing never runs a site again free. The trial is for any
+ * number of profiles (a `profile` a TRIAL item kept from when it was for one is never read); with its
  * sign-ups all taken, a new site is refused (403 trial_signups_used), and once
  * TRIAL_FINISH_MINUTES are over the account is expired (`trial_ended`). An account that isn't on
  * the trial (a plan, a tester's, the owner's) takes nothing: `taken: false, reason: "not_trial"`.
@@ -58,7 +58,6 @@ export function trialSignupsHandler(accounts: () => Accounts, options: TrialSign
         // Once, and again only where another sign-up was taken at the same moment.
         for (let round = 0; round < 4; round++) {
           const counts = trialSignups(trial);
-          if (trial.profile && trial.profile !== profile) return json(403, { error: "trial_one_profile", trial: counts });
           if (!counts.signupsLeft) {
             if (await table.trialSignupTaken(userId, site, person)) return answer(false, "taken_before", counts);
             return json(403, { error: "trial_signups_used", trial: counts });

@@ -302,7 +302,6 @@ function problemOf(err: unknown): string {
 /** Why a trial's sign-up can't run, in words. */
 function trialProblemOf(err: unknown): string {
   if (err instanceof ApiError && err.code === "trial_signups_used") return TRIAL_USED_UP;
-  if (err instanceof ApiError && err.code === "trial_one_profile") return "Your free trial is for one profile, and it's another of yours. Choose a plan to sign this profile up too.";
   if (err instanceof ApiError && err.code === "profile_not_claimed") return `This sign-up didn't start: ${NOT_CLAIMED}`;
   if (err instanceof ApiError && err.code === "account_expired") return "Your free trial is over. Choose a plan to keep using OneProfile.";
   if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) return "OneProfile's server couldn't be reached to count this sign-up, and your free trial counts each one. Check your internet connection and try again.";

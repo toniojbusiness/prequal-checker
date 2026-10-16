@@ -47,7 +47,7 @@ const api: Api = {
   addProfile: async () => profiles,
   renameProfile: async () => profiles,
   deleteProfile: async () => profiles,
-  profileLimit: async () => ({ max: null, trial: false, run: false }),
+  profileLimit: async () => ({ max: null, tester: false }),
   onProfileLimit: on("profileLimit"),
   exportProfiles: async () => null,
   chooseMoveFile: async () => null,

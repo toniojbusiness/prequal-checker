@@ -28,7 +28,7 @@ function deps(env: AdminDeps["env"] = "dev", items: Record<string, Record<string
         sent.push({ name: command.constructor.name, input });
         if (command.constructor.name === "QueryCommand" && input.ExpressionAttributeValues && (input.ExpressionAttributeValues as Record<string, unknown>)[":audit"]) return { Items: [{ PK: "AUDIT", SK: "2026-10-14T11:00:00Z#a", at: "2026-10-14T11:00:00Z", actor: "owner-id", action: "tester.cancel", target: "t-1" }] };
         if (command.constructor.name === "QueryCommand") return { Items: Object.entries(items).map(([SK, item]) => ({ PK: `USER#${USER.userId}`, SK, ...item })) };
-        if (command.constructor.name === "GetCommand") return { Item: { PK: "PLAN#pro", SK: "ENTITLEMENTS", maxDevices: 2, maxProfiles: 2, swapsPer30Days: 2, trialHours: 24 } };
+        if (command.constructor.name === "GetCommand") return { Item: { PK: "PLAN#pro", SK: "ENTITLEMENTS", maxDevices: 2, maxProfiles: null, swapsPer30Days: 2, trialHours: 24 } };
         return {};
       },
     } as AdminDeps["table"],
@@ -75,7 +75,7 @@ const run = (argv: string, context = deps()) => adminCommand(argv.match(/"[^"]*"
 test("show prints the account's state, access, plan and entitlements, and its items", async () => {
   const context = deps("dev", { ACCOUNT: { termsVersion: "2026-10" }, TRIAL: { plan: "pro", startedAt: "2026-10-14T00:00:00Z", signups: 30, signupsUsed: 4 } });
   const shown = JSON.parse(await run(`--env dev show ${USER.email}`, context));
-  assert.deepEqual({ ...shown, items: undefined }, { environment: "dev", userId: USER.userId, email: USER.email, state: "TRIAL", access: { allowed: true, reason: "trial" }, role: null, groups: [], plan: "pro", entitlements: { maxDevices: 2, maxProfiles: 1, swapsPer30Days: 2 }, items: undefined });
+  assert.deepEqual({ ...shown, items: undefined }, { environment: "dev", userId: USER.userId, email: USER.email, state: "TRIAL", access: { allowed: true, reason: "trial" }, role: null, groups: [], plan: "pro", entitlements: { maxDevices: 2, maxProfiles: null, swapsPer30Days: 2 }, items: undefined });
   assert.deepEqual(shown.items.trial, { plan: "pro", startedAt: "2026-10-14T00:00:00Z", signups: 30, signupsUsed: 4 });
   assert.deepEqual(context.writes(), []);
 });
@@ -127,13 +127,20 @@ test("grant overrides the named limits on the account, with why and by whom; --c
 
 test("plan shows what a plan allows, and changes the limits named, leaving the others or seeding them from the defaults", async () => {
   const context = deps();
-  assert.match(await run("--env dev plan pro", context), /^pro: \{"maxDevices":2,"maxProfiles":2,"swapsPer30Days":2\}$/);
+  assert.match(await run("--env dev plan pro", context), /^pro: \{"maxDevices":2,"maxProfiles":null,"swapsPer30Days":2\}$/);
   assert.deepEqual(context.writes(), []);
   await run("--env dev plan run --max-devices 2", context);
   const change = context.writes()[0]?.input as UpdateCommand["input"];
   assert.deepEqual(change.Key, { PK: "PLAN#run", SK: "ENTITLEMENTS" });
   assert.match(change.UpdateExpression ?? "", /^SET #maxDevices = :maxDevices, #maxProfiles = if_not_exists\(#maxProfiles, :maxProfiles\)/);
   assert.equal((change.ExpressionAttributeValues as Record<string, unknown>)[":maxProfiles"], null, "Run's default: any number");
+  // none: no limit, as a PLAN#pro item seeded with Pro's 2 people before is set to.
+  await run("--env dev plan pro --max-profiles none", context);
+  const none = context.writes()[1]?.input as UpdateCommand["input"];
+  assert.deepEqual([none.Key, (none.ExpressionAttributeValues as Record<string, unknown>)[":maxProfiles"], (none.ExpressionAttributeValues as Record<string, unknown>)[":maxDevices"]], [{ PK: "PLAN#pro", SK: "ENTITLEMENTS" }, null, 2]);
+  assert.match(none.UpdateExpression ?? "", /^SET #maxProfiles = :maxProfiles, #maxDevices = if_not_exists/);
+  await assert.rejects(run("--env dev plan pro --max-profiles lots"), /takes a whole number, or none/);
+  await assert.rejects(run(`--env dev grant ${USER.email} --max-profiles none --reason "x"`), /takes a whole number, not "none"/);
   await assert.rejects(run("--env dev plan gold"), /pro or run/);
 });
 

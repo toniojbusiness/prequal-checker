@@ -110,7 +110,7 @@ test("a trial that can't start says why: the account had one, the computer had o
   await assert.rejects(outcome(new Error("no network")), /no network/);
 });
 
-test("a trial's sign-up is one transaction: the site's put if new for the person, and the TRIAL's count raised from the one read, its profile kept", async () => {
+test("a trial's sign-up is one transaction: the site's put if new for the person, and the TRIAL's count raised from the one read, for any profile", async () => {
   const P = "p".repeat(22);
   const S = "s".repeat(22);
   const H = "h".repeat(22);
@@ -121,19 +121,18 @@ test("a trial's sign-up is one transaction: the site's put if new for the person
   assert.deepEqual(count?.Update, {
     TableName: "prequal-checker-test",
     Key: { PK: "USER#u", SK: "TRIAL" },
-    UpdateExpression: "SET signupsUsed = :next, #profile = if_not_exists(#profile, :profile)",
-    ConditionExpression: "attribute_exists(PK) AND (attribute_not_exists(signupsUsed) OR signupsUsed = :seen) AND (attribute_not_exists(#profile) OR #profile = :profile)",
-    ExpressionAttributeNames: { "#profile": "profile" },
-    ExpressionAttributeValues: { ":seen": 0, ":next": 1, ":profile": P },
+    UpdateExpression: "SET signupsUsed = :next",
+    ConditionExpression: "attribute_exists(PK) AND (attribute_not_exists(signupsUsed) OR signupsUsed = :seen)",
+    ExpressionAttributeValues: { ":seen": 0, ":next": 1 },
   });
   // The last: when it was used up is kept, and the count read must still be there.
   const last = table();
   await last.accounts.takeTrialSignup("u", { profile: P, site: S, person: H, at: "2026-10-14T13:00:00Z", seen: 29, last: true });
   const update = ((last.sent[0] as TransactWriteCommand).input.TransactItems ?? [])[1]?.Update;
-  assert.equal(update?.UpdateExpression, "SET signupsUsed = :next, #profile = if_not_exists(#profile, :profile), usedUpAt = :at");
-  assert.match(update?.ConditionExpression ?? "", / AND signupsUsed = :seen AND /);
-  assert.deepEqual(update?.ExpressionAttributeValues, { ":seen": 29, ":next": 30, ":profile": P, ":at": "2026-10-14T13:00:00Z" });
-  // A site taken before is "exists"; a TRIAL changed since (another sign-up, another profile, none) is "conflict".
+  assert.equal(update?.UpdateExpression, "SET signupsUsed = :next, usedUpAt = :at");
+  assert.match(update?.ConditionExpression ?? "", / AND signupsUsed = :seen$/);
+  assert.deepEqual(update?.ExpressionAttributeValues, { ":seen": 29, ":next": 30, ":at": "2026-10-14T13:00:00Z" });
+  // A site taken before is "exists"; a TRIAL changed since (another sign-up, none) is "conflict".
   const outcome = (err: unknown) =>
     table(() => {
       throw err;

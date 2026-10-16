@@ -220,11 +220,11 @@ app.whenReady().then(async () => {
         const items = [...menu.querySelectorAll(".menu-item")].filter((b) => /^New (blank profile|copy of)/.test(b.textContent));
         return { disabled: items.map((b) => b.disabled), note: menu.querySelector(".menu-note")?.textContent ?? null };
       })()`);
-      // Two profiles here: the trial's one person and Pro's two are taken; three, or Run's any number, aren't.
-      assert.deepEqual(await seen({ max: 1, trial: true, run: false }), { disabled: [true, true], note: "The free trial covers 1 person." });
-      assert.deepEqual(await seen({ max: 2, trial: false, run: false }), { disabled: [true, true], note: "Your plan covers 2 people. Remove one, or switch to OneProfile Run for any number." });
-      assert.deepEqual(await seen({ max: 3, trial: false, run: false }), { disabled: [false, false], note: null });
-      assert.deepEqual(await seen({ max: null, trial: false, run: true }), { disabled: [false, false], note: null });
+      // Two profiles here: a tester's two people are taken (or one an override set on a plan); three, or every plan's any number, aren't.
+      assert.deepEqual(await seen({ max: 2, tester: true }), { disabled: [true, true], note: "Your tester access covers 2 people. Remove one first." });
+      assert.deepEqual(await seen({ max: 1, tester: false }), { disabled: [true, true], note: "Your plan covers 1 person. Remove one first." });
+      assert.deepEqual(await seen({ max: 3, tester: true }), { disabled: [false, false], note: null });
+      assert.deepEqual(await seen({ max: null, tester: false }), { disabled: [false, false], note: null });
       await js(`document.getElementById("profile-switch").click(); ${frame}`);
     });
 

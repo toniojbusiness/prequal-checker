@@ -380,8 +380,8 @@ function businessPrice(priceId: string | undefined): string {
   return priceId;
 }
 
-/** `cents` in dollars: "$19.95". */
-const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+/** `cents` in dollars, whole dollars without cents: "$50", "$19.95". */
+const dollars = (cents: number) => `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
 
 /** A run's on-session payment page, as the backend reads it: paid, still open, or closed unpaid. */
 function confirmationOf(session: Stripe.Checkout.Session): RunConfirmation {

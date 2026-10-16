@@ -1109,7 +1109,7 @@ fieldset.field legend {
   align-items: stretch;
 }
 
-/* Each plan's button: its name over its price and what it covers ("$59.95/mo · 2 computers · 2 profiles"). */
+/* Each plan's button: its name over its price and what it covers ("$199/mo · 2 computers · unlimited profiles"). */
 .status .account-actions.plans button {
   display: grid;
   gap: 1px;

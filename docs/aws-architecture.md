@@ -248,11 +248,11 @@ question is about one account, and a single query on the account's partition ans
 | --- | --- | --- | --- | --- | --- |
 | User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` (the `ACTIVE` devices, and `PENDING` ones left from before codes were dropped) and `activeProfiles` (counters), `recentSwaps` (the last 30 days' removals of active devices, their times), `recentPersonSwaps` and `recentCorrections` (the last 30 days' person swaps and name corrections, `POST /profiles/claim`), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `signedOutAt` (the last password reset: older access tokens are refused), `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `version`. The plan isn't kept here: it is the subscription's, or the trial's |
 | Terms acceptance | `USER#<sub>` | `TERMS#<version>` | | | `acceptedAt`, `installationId`, `network`: one an accepted version, kept as the record |
-| Trial | `USER#<sub>` | `TRIAL` | | | `plan` (`pro`), `startedAt` (the server's time), `signups` (30), `signupsUsed`, `usedUpAt` (when its last was taken), `profile` (the code of the one profile it is for, set by its first sign-up), `installationId` it started on, `computer`: the key of the computer's `TRIALCOMPUTER#` claim. One from the 24-hour trial before (`endsAt`, no `signups`) is a trial of 30, none taken: its `endsAt` is read by nothing |
+| Trial | `USER#<sub>` | `TRIAL` | | | `plan` (`pro`), `startedAt` (the server's time), `signups` (30), `signupsUsed`, `usedUpAt` (when its last was taken), `installationId` it started on, `computer`: the key of the computer's `TRIALCOMPUTER#` claim. One from the 24-hour trial before (`endsAt`, no `signups`) is a trial of 30, none taken: its `endsAt` is read by nothing, as is a `profile` from when the trial was for one profile |
 | Trial sign-up | `RUNS#<sub>` | `TRIALSIGNUP#<site>#<person>` | | | A sign-up the trial took (`POST /trial/signups`): `profile`, `person`, `takenAt`. `<site>` is the app's code of the profile and the site (opaque, as a run's), and `<person>` the person's id (their claim's), so running it again takes none, but the profile edited into another person takes one of its own. A `TRIALSIGNUP#<site>` from before people were kept is read by nothing. In the runs partition, which the account's query never reads |
 | Trial computer | `TRIALCOMPUTER#<key>` | `CLAIM` | | | `userId` (the account whose trial it was), `claimedAt`. `<key>` is the backend's HMAC-SHA256 of the app's machine key with the fingerprint secret, base64url: never the machine id, nor the app's key of it. Kept after an account goes (the privacy policy's trial records) |
 | Subscription | `USER#<sub>` | `SUBSCRIPTION` | | | `provider` (stripe; `admin` for a test's), `providerSubscriptionId`, `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`), `plan`, `currentPeriodEnd`, `cancelAtPeriodEnd`, `pastDueSince` (the first failed payment, which the grace runs from), `followedBy` (`run`, for a Pro the account moved to Run from: Run's from its end), `lastEventAt`. OneProfile Run's is a card saved and no subscription: `ACTIVE`, `plan` `run`, no `providerSubscriptionId` |
-| Plan entitlements | `PLAN#<plan>` | `ENTITLEMENTS` | | | `maxDevices`, `maxProfiles`, `swapsPer30Days` (Pro: 2, 2, 2; Run: 1, null for any number, 2), seeded from `backend/src/lib/plans.ts` the first time a plan is asked for; `updatedBy`, `updatedAt` once changed. A `PLAN#starter` item from before stays, read by nothing, as does a `trialHours` from the 24-hour trial |
+| Plan entitlements | `PLAN#<plan>` | `ENTITLEMENTS` | | | `maxDevices`, `maxProfiles`, `swapsPer30Days` (Pro: 2, null for any number, 2; Run: 1, null, 2; null set by the admin script's `none`), seeded from `backend/src/lib/plans.ts` the first time a plan is asked for; `updatedBy`, `updatedAt` once changed. A `PLAN#starter` item from before stays, read by nothing, as does a `trialHours` from the 24-hour trial; a `PLAN#pro` seeded before with 2 people is set to none (`plan pro --max-profiles none`) |
 | Account entitlements | `USER#<sub>` | `ENTITLEMENTS` | | | Overrides of the plan's: any of the above, `grantedBy`, `grantedAt`, `reason` |
 | Tester grant | `USER#<sub>` | `TESTER` | `TESTERS` | `USER#<sub>` | The owner's grant of free Pro-level access: `grantedBy` (the owner's user id), `grantedAt`, `endsAt` (none: until cancelled), `cancelledAt`, `cancelledBy`. Read with the rest of the account at every request |
 | Business invitation | `USER#<sub>` | `BUSINESS` | `BUSINESS` | `USER#<sub>` | The owner's invitation to OneProfile Business: `invitedBy` (the owner's user id), `invitedAt`, `priceCents` (the monthly price agreed), `priceId` (Stripe's price of it, the account's own), `note` (the owner's, never shown to the account), `priceChangedAt`, and once the owner ended it `endedAt`, `endsAt` (then, or the paid period's end) and `endedBy`. Read with the rest of the account at every request |
@@ -378,7 +378,7 @@ scheduled job to end trials or subscriptions.
 
 | State | When | May use the app |
 | --- | --- | --- |
-| `TRIAL` | A trial with sign-ups left (or whose last was taken within the hour), and no paid subscription | yes: sign-ups and simple sign-ups, one profile |
+| `TRIAL` | A trial with sign-ups left (or whose last was taken within the hour), and no paid subscription | yes: sign-ups and simple sign-ups, any number of profiles |
 | `ACTIVE` | The provider says the subscription is paid | yes |
 | `PAST_DUE` | A renewal payment failed and the provider is retrying | yes, for 3 days from the first failed payment (`pastDueSince`), then no |
 | `CANCELLED` | Cancelled, with the paid period not over | yes, until `currentPeriodEnd` |
@@ -717,7 +717,7 @@ held back by the backend, never by the app alone. Each measure, how it is built,
 | 4. **A new device needs the account's password** | The captain's decision (2026-10-14): no code is emailed for a new device, nor to take the session over. Signing in on the computer is the proof; the plan's devices (1), its swaps (2) and the one session at a time (3) still bound how far one account goes. A new installation's device is `ACTIVE` at its first registration, within the plan's limit. Until then, a code was emailed for each (SES, its HMAC kept, 10 minutes, 5 tries, rate-limited), which needed a sending identity, SES's production access and a domain before launch | none |
 | 5. **Removing a device revokes its sign-in at once** | The device becomes `REMOVED`, and every protected call and lease renewal checks the device, so it is refused at its next request. Cognito's `AdminForgetDevice` also forgets the device its refresh token is bound to (device tracking, Phase 3), which stops it refreshing (confirmed on dev). For a compromised account, `AdminUserGlobalSignOut` ends every sign-in | none |
 | 6. **Unusual use** | Each lease taken and device registered writes a `SIGNAL#` (the installation, a hash of the source network, the country); rules over the last day (distinct devices, networks, countries) set `reviewRequired` (the next device is checked again, how to be decided with the checks) or `DISABLED` for review, with an alarm to the captain. The country comes from CloudFront's viewer headers, so CloudFront goes in front of the API (also the way to AWS WAF if ever needed). Cognito's threat protection (the Plus plan's adaptive authentication: risky sign-ins asked for more, or blocked) adds sign-in risk on top | CloudFront within its free tier; Plus is $0.02 a monthly user with no free tier, about $2 a month at 100 (optional) |
-| 7. **A profile limit a plan** (Pro 2 people; Run any number, each profile's runs charged; Business any number) | The app derives a fingerprint of the profile's identity (normalized name, date of birth and SSN) with scrypt and a random salt of the account's, so the same person in two accounts can't be linked, and sends only that; the backend keys it again with a secret of its own (HMAC with the fingerprint secret, made in Phase 4) before storing it as `PROFILE#<key>`, so even the table and the salt together don't let anyone recover or test an identity. Counted against the plan as devices are (access pattern 9). **Enforced by the backend at every run**: `POST /runs` and `POST /trial/signups` carry the fingerprint of the person the profile is, and are refused (`409 profile_not_claimed`, on any plan) for a person the account didn't claim, so a profile edited into another person runs only once that person is claimed: within the plan's people, or by an explicit swap (**Replace this person**: a person claimed before given up for it, 2 in 30 days, `recentPersonSwaps`, like device removals). A name corrected while the date of birth and SSN stay the same (the claim's `anchor`) is the same person, 2 corrections in 30 days. A run's cover, and a trial's sign-ups, are the person's (the claim's `person` id), so editing between runs never avoids a charge or reuses a sign-up. A changed app can send a made-up fingerprint (or one person's for another): this holds back sharing by ordinary customers, not a determined one. The date of birth and SSN are optional: a profile without them, or one of them, is claimed by a fingerprint of its name and address with what it has, marked partial with its `parts`, and as it gets them that claim is moved to the fuller key (`replaces`), so the person is still counted once: only a partial claim the same profile made, by one with strictly more of the date of birth and SSN, so at most twice, never a whole claim, another profile's or another account's | none beyond the secret already there |
+| 7. **A profile limit** (a tester's 2 people; every plan, and the trial, any number, Run's each profile's runs charged) | The app derives a fingerprint of the profile's identity (normalized name, date of birth and SSN) with scrypt and a random salt of the account's, so the same person in two accounts can't be linked, and sends only that; the backend keys it again with a secret of its own (HMAC with the fingerprint secret, made in Phase 4) before storing it as `PROFILE#<key>`, so even the table and the salt together don't let anyone recover or test an identity. Counted against the plan as devices are (access pattern 9). **Enforced by the backend at every run**: `POST /runs` and `POST /trial/signups` carry the fingerprint of the person the profile is, and are refused (`409 profile_not_claimed`, on any plan) for a person the account didn't claim, so a profile edited into another person runs only once that person is claimed: within the plan's people, or by an explicit swap (**Replace this person**: a person claimed before given up for it, 2 in 30 days, `recentPersonSwaps`, like device removals). A name corrected while the date of birth and SSN stay the same (the claim's `anchor`) is the same person, 2 corrections in 30 days. A run's cover, and a trial's sign-ups, are the person's (the claim's `person` id), so editing between runs never avoids a charge or reuses a sign-up. A changed app can send a made-up fingerprint (or one person's for another): this holds back sharing by ordinary customers, not a determined one. The date of birth and SSN are optional: a profile without them, or one of them, is claimed by a fingerprint of its name and address with what it has, marked partial with its `parts`, and as it gets them that claim is moved to the fuller key (`replaces`), so the person is still counted once: only a partial claim the same profile made, by one with strictly more of the date of birth and SSN, so at most twice, never a whole claim, another profile's or another account's | none beyond the secret already there |
 
 OneProfile Run is charged by the run, and runs are counted the same way: by the backend, never by
 the app's word. The app says each run as it starts (`POST /runs`: its id, a YOLO start or a site
@@ -875,7 +875,7 @@ screenshot in the Light and Dark themes by `--snapshot` (`account-status-*`, `ac
 
 | Answer | The card |
 | --- | --- |
-| `TRIAL` | A panel: "Free trial: 27 of 30 sign-ups left" (`signupsLeft` of `signups`, never a countdown), what it covers (sign-ups and simple sign-ups, one profile; prequalifications and quotes need a plan), and either plan's button; in the warning colour from 3 left, and with none left, its last sign-ups finishing |
+| `TRIAL` | A panel: "Free trial: 27 of 30 sign-ups left" (`signupsLeft` of `signups`, never a countdown), what it covers (sign-ups and simple sign-ups, any number of profiles; prequalifications and quotes need a plan), and either plan's button; in the warning colour from 3 left, and with none left, its last sign-ups finishing |
 | `ACTIVE` | A line: "Pro plan · renews Nov 13" (`currentPeriodEnd`) |
 | `PAST_DUE`, `past_due_grace` | "Payment didn't go through": what happened, the grace counted down to `graceEndsAt`, and Fix payment |
 | `PAST_DUE`, `payment_past_due` | "Pro is paused", and Fix payment |
@@ -976,7 +976,7 @@ owner's dev testers. Built as agreed, with the decisions called out.
   user pool's 3 days. An account already there is made a tester as it is, an invited one never
   signed in too: no function may set a password, so a new temporary one for it is the operator's
   (the admin script's `temporary-password`). The `TESTER` item, in the tester's own partition and
-  so read at every request, gives Pro's entitlements until its `endsAt` (none: until cancelled) or
+  so read at every request, gives a tester's own entitlements (`TESTER_ENTITLEMENTS`: Pro's 2 computers and 2 swaps, and 2 people, the one limit on people left) until its `endsAt` (none: until cancelled) or
   its cancelling, after which the account is `EXPIRED` (`tester_ended`) at its next request. No
   trial starts for a tester, then or after. Testers accept the terms like anyone.
 - **Every change is checked and recorded.** The owner's routes refuse any other account
@@ -1589,3 +1589,34 @@ could send a made-up one before; the app's offline day (`GET /sites`'s `offlineU
 account's sites with no backend reached, as before; and `--test-mode` on a customer build (which
 stops before each submit) says no run, so Run doesn't charge it, though it still needs the person
 claimed. These hold back ordinary customers, as the measures above do.
+
+### Pro at $199 and Run at $50, any number of profiles but a tester's
+
+The captain's change: "Monthly price is now updated to $199 and per run is updated to $50", and
+"unlimited profiles is fine for all but testers".
+
+| | OneProfile Pro | OneProfile Run |
+| --- | --- | --- |
+| Price | $199 a month, paid ahead | $50 per profile per run, charged when the run starts |
+| In Stripe | product `oneprofile-pro`, price `oneprofile-pro-monthly-199` | product `oneprofile-run`, no price: one PaymentIntent of $50 a run |
+| Computers | 2 | 1 |
+| People's profiles | any number | any number |
+
+- **Prices** (`backend/src/lib/payments.ts`, `src/shared/plan.ts`, the terms' section 4): Pro's
+  price is a new one under a lookup key of its own, `oneprofile-pro-monthly-199`; the setup script
+  makes it and archives the $59.95 price under `oneprofile-pro-monthly` (never deleted), whose
+  subscriptions stay on it and are still Pro's (`RETIRED_PRICE_LOOKUP_KEYS`). A run's charge is
+  `PLAN_PRICES_CENTS.run`, 5000, for runs started from then on; a run charged before keeps its
+  amount, which a refund returns.
+- **Profiles** (`backend/src/lib/plans.ts`): `maxProfiles` is null on Pro, Run and Business, and
+  the trial takes its plan's (no more `TRIAL_PROFILES`, nor `trial_one_profile`: each profile's
+  sign-up at a site takes one of the 30). Testers keep 2 people, with entitlements of their own
+  (`TESTER_ENTITLEMENTS`, the account's overrides over them) rather than Pro's. Computer limits
+  stay. The `PLAN#pro` items seeded with 2 people before are set to none with the admin script
+  (`plan pro --max-profiles none`), as a PLAN# item counts over the code's defaults.
+- **The app**: Pro's button "OneProfile Pro · $199/mo · 2 computers · unlimited profiles", Run's
+  "OneProfile Run · $50 per profile per run, charged when the run starts"; Run's line "Run plan ·
+  $50 a run", "2 runs this month · $100 charged". Add profile's note at the limit is a tester's
+  alone: "Your tester access covers 2 people. Remove one first.", as is a refused claim's.
+- **Terms**: section 4's prices and profiles, section 5's trial and section 6's run charge and plan
+  moves. Prod's Stripe is still in test mode with no customer billed, so the version stays 2026-10.

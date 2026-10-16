@@ -604,15 +604,14 @@ export interface ProfilesView {
 }
 
 /**
- * How many people's profiles the account's plan covers (GET /me, the last answer within the
- * offline day): `max` null for any number (OneProfile Run and Business, the owner's) or where it isn't known;
- * `trial` and `run` for what the note at the limit says (src/shared/plan.ts profileLimitNote). The
+ * How many people's profiles the account covers (GET /me, the last answer within the offline day):
+ * `max` null for any number (every plan's, the trial's and the owner's) or where it isn't known, a
+ * tester's 2; `tester` for what the note at the limit says (src/shared/plan.ts profileLimitNote). The
  * backend still refuses a profile past it (POST /profiles/claim): this keeps one from being made.
  */
 export interface ProfileLimit {
   max: number | null;
-  trial: boolean;
-  run: boolean;
+  tester: boolean;
 }
 
 /**
@@ -965,8 +964,8 @@ export interface ProfileClaimView {
   swapsLeft?: number | null;
   swapsPer30Days?: number | null;
   nextSwapAt?: string | null;
-  /** On the free trial, whose one person it isn't. */
-  trial?: boolean;
+  /** A tester's account, whose people (2) it isn't one of. */
+  tester?: boolean;
 }
 
 /**

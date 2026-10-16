@@ -1,5 +1,5 @@
 import type Stripe from "stripe";
-import { BUSINESS_PRODUCT, PLAN_PRICES_CENTS, PRICE_LOOKUP_KEYS, PRICED_PLANS, RUN_PRODUCT, WEBHOOK_EVENTS } from "../src/lib/payments.ts";
+import { BUSINESS_PRODUCT, PLAN_PRICES_CENTS, PRICE_LOOKUP_KEYS, PRICED_PLANS, RETIRED_PRICE_LOOKUP_KEYS, RUN_PRODUCT, WEBHOOK_EVENTS } from "../src/lib/payments.ts";
 import { PLANS, type PlanId } from "../src/lib/plans.ts";
 import { PORTAL_METADATA_KEY, PORTAL_SETTINGS, STRIPE_API_VERSION } from "../src/lib/stripe.ts";
 
@@ -15,13 +15,14 @@ import { PORTAL_METADATA_KEY, PORTAL_SETTINGS, STRIPE_API_VERSION } from "../src
  * on Run's metered price cancelled; the customer portal's settings; and the webhook endpoint for
  * the environment's API, whose signing secret goes in the stack's PaymentWebhookSecret. Run again,
  * it changes only what differs: a new price for a plan whose price changed (its lookup key moved
- * to it, the old one archived), the portal's settings, the endpoint's events; and it makes the
+ * to it, the old one archived; or under a new lookup key, the prices of the keys before archived),
+ * the portal's settings, the endpoint's events; and it makes the
  * endpoint anew, with a new secret, only where asked or where the stack's secret isn't one of Stripe's.
  */
 
 /** Each plan's product, by an id of ours. */
 export const PRODUCTS: Readonly<Record<PlanId, { id: string; name: string; description: string; unitLabel?: string }>> = {
-  pro: { id: "oneprofile-pro", name: "OneProfile Pro", description: "2 computers and 2 people, billed monthly" },
+  pro: { id: "oneprofile-pro", name: "OneProfile Pro", description: "2 computers and any number of profiles, billed monthly" },
   // Its unit, as the page where a customer confirms a run's payment names it: "1 run".
   run: { id: RUN_PRODUCT, name: "OneProfile Run", description: `1 computer and any number of profiles, ${dollars(PLAN_PRICES_CENTS.run)} per profile per run, charged when the run starts`, unitLabel: "run" },
   business: { id: BUSINESS_PRODUCT, name: "OneProfile Business", description: "Any number of computers and profiles, several at once, by invitation: billed monthly at the price agreed for the account" },
@@ -116,6 +117,14 @@ export async function setUpStripe(deps: SetupDeps, options: SetupOptions = {}): 
     if (current?.active) await act(`archive price ${current.id}`, () => stripe.prices.update(current.id, { active: false }));
   }
 
+  // The plans' prices before, under lookup keys of their own: archived, never deleted, and the subscriptions on them left as they are.
+  for (const plan of PRICED_PLANS) {
+    const retired = RETIRED_PRICE_LOOKUP_KEYS[plan];
+    for (const price of retired.length ? (await stripe.prices.list({ lookup_keys: [...retired], active: true, limit: 100 })).data : []) {
+      await act(`archive price ${price.id} (${price.lookup_key}, ${dollars(price.unit_amount ?? 0)} a month)`, () => stripe.prices.update(price.id, { active: false }));
+    }
+  }
+
   // Run's product keeps no price: its metered one archived, and in dev and staging the subscriptions still on it cancelled.
   // A dry run on an account that has none yet: Stripe refuses a missing product's prices, so it has none.
   const runPrices = (await retrieved(RUN_PRODUCT)) ? (await stripe.prices.list({ product: RUN_PRODUCT, limit: 100 })).data : [];
@@ -197,7 +206,7 @@ export async function setUpStripe(deps: SetupDeps, options: SetupOptions = {}): 
   return { webhookEndpoint: made?.id ?? null };
 }
 
-/** `cents` in dollars: "$19.95". */
+/** `cents` in dollars, whole dollars without cents: "$199", "$19.95". */
 function dollars(cents: number): string {
-  return `$${(cents / 100).toFixed(2)}`;
+  return `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
 }

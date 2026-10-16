@@ -105,25 +105,25 @@ test("the plan's limit on profiles is the last answer's, kept with the day for a
   shared.userId = "user-a";
   shared.answer = { ...TRIAL, state: "TESTER", role: "tester", reason: "tester", maxProfiles: 2 };
   const app = open();
-  assert.deepEqual(app.gate.profileLimit(), { max: null, trial: false, run: false }, "nothing known yet");
+  assert.deepEqual(app.gate.profileLimit(), { max: null, tester: false }, "nothing known yet");
   await app.gate.check();
-  assert.deepEqual(app.gate.profileLimit(), { max: 2, trial: false, run: false });
+  assert.deepEqual(app.gate.profileLimit(), { max: 2, tester: true });
   // A restart offline, within the day: the limit kept with the answer.
   shared.answer = "offline";
   const restarted = open();
-  assert.deepEqual(restarted.gate.profileLimit(), { max: 2, trial: false, run: false });
+  assert.deepEqual(restarted.gate.profileLimit(), { max: 2, tester: true });
   shared.clock.now += OFFLINE_GRACE_MS + 1000;
-  assert.deepEqual(restarted.gate.profileLimit(), { max: null, trial: false, run: false }, "past the day, the gate is shut: nothing kept counts");
-  // The trial's one person, and Run's any number.
-  shared.answer = { ...TRIAL, maxProfiles: 1 };
+  assert.deepEqual(restarted.gate.profileLimit(), { max: null, tester: false }, "past the day, the gate is shut: nothing kept counts");
+  // The trial's any number, and Run's.
+  shared.answer = { ...TRIAL, maxProfiles: null };
   await app.gate.check();
-  assert.deepEqual(app.gate.profileLimit(), { max: 1, trial: true, run: false });
+  assert.deepEqual(app.gate.profileLimit(), { max: null, tester: false });
   shared.answer = { ...TRIAL, state: "ACTIVE", plan: "run", reason: "subscription_active", maxProfiles: null };
   await app.gate.check();
-  assert.deepEqual(app.gate.profileLimit(), { max: null, trial: false, run: true });
+  assert.deepEqual(app.gate.profileLimit(), { max: null, tester: false });
   shared.userId = null;
   app.signedInOrOut();
-  assert.deepEqual(app.gate.profileLimit(), { max: null, trial: false, run: false });
+  assert.deepEqual(app.gate.profileLimit(), { max: null, tester: false });
 });
 
 test("an answer that doesn't let the account in shuts it at once, and forgets the day kept", async () => {

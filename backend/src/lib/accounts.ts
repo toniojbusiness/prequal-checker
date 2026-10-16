@@ -404,8 +404,8 @@ export interface Accounts {
   /**
    * Takes one of the trial's sign-ups for a site, profile and person (access pattern 2b): the
    * TRIALSIGNUP#<site>#<person> item put in the account's RUNS# partition, if there is none, and the
-   * TRIAL's count raised from `seen` (its profile set, the first time; when it was used up, for the
-   * last); both or neither.
+   * TRIAL's count raised from `seen` (when it was used up, for the last), for any of the account's
+   * profiles; both or neither.
    */
   takeTrialSignup(userId: string, signup: TrialSignup): Promise<TrialSignupOutcome>;
   /** Whether the trial took a sign-up for the site `site` (its code) and the person `person`, read consistently. */
@@ -629,10 +629,9 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
                 Update: {
                   TableName: tableName,
                   Key: { PK: userKey(userId), SK: "TRIAL" },
-                  UpdateExpression: `SET signupsUsed = :next, #profile = if_not_exists(#profile, :profile)${last ? ", usedUpAt = :at" : ""}`,
-                  ConditionExpression: `attribute_exists(PK) AND ${counted} AND (attribute_not_exists(#profile) OR #profile = :profile)`,
-                  ExpressionAttributeNames: { "#profile": "profile" },
-                  ExpressionAttributeValues: { ":seen": seen, ":next": seen + 1, ":profile": profile, ...(last ? { ":at": at } : {}) },
+                  UpdateExpression: `SET signupsUsed = :next${last ? ", usedUpAt = :at" : ""}`,
+                  ConditionExpression: `attribute_exists(PK) AND ${counted}`,
+                  ExpressionAttributeValues: { ":seen": seen, ":next": seen + 1, ...(last ? { ":at": at } : {}) },
                 },
               },
             ],

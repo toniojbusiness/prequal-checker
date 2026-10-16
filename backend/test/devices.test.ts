@@ -303,7 +303,7 @@ test("GET /me says how the installation stands and the swaps left, and makes the
   const first = body(await t.as(A, KEY_A).me());
   assert.deepEqual(first.device, { status: "UNREGISTERED", swapsLeft: 2 });
   assert.match(first.profiles.salt, /^[A-Za-z0-9_-]{22}$/);
-  assert.deepEqual([first.profiles.used, first.profiles.max], [0, 2]);
+  assert.deepEqual([first.profiles.used, first.profiles.max], [0, null]);
   await t.activate(A, KEY_A);
   const second = body(await t.as(A, KEY_A).me());
   assert.deepEqual(second.device, { status: "ACTIVE", swapsLeft: 2 });

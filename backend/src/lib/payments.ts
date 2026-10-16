@@ -18,14 +18,20 @@ export const PRICED_PLANS = ["pro"] as const;
 export type PricedPlan = (typeof PRICED_PLANS)[number];
 
 /** Each priced plan's price, found in the provider by this lookup key (backend/scripts/stripe.ts makes it), never by an id written in code. */
-export const PRICE_LOOKUP_KEYS: Readonly<Record<PricedPlan, string>> = { pro: "oneprofile-pro-monthly" };
+export const PRICE_LOOKUP_KEYS: Readonly<Record<PricedPlan, string>> = { pro: "oneprofile-pro-monthly-199" };
+
+/**
+ * The lookup keys of each priced plan's prices before: archived by the setup script, so no checkout
+ * is made of them, while the subscriptions on them stay as they are, still the plan's ($59.95 Pro's).
+ */
+export const RETIRED_PRICE_LOOKUP_KEYS: Readonly<Record<PricedPlan, readonly string[]>> = { pro: ["oneprofile-pro-monthly"] };
 
 /**
  * What each plan with one price for all costs, in US cents: Pro a month, Run a run of one profile.
  * The terms of service's prices (legal/terms-of-service.md, section 4), which the setup script makes
  * the provider's. Business's is agreed per account, a price of its own (businessLookupKey).
  */
-export const PLAN_PRICES_CENTS: Readonly<Record<"pro" | "run", number>> = { pro: 5995, run: 1995 };
+export const PLAN_PRICES_CENTS: Readonly<Record<"pro" | "run", number>> = { pro: 19900, run: 5000 };
 
 /** Run's product in the provider, which an on-session payment of a run names (backend/scripts/stripeSetup.ts makes it). */
 export const RUN_PRODUCT = "oneprofile-run";
@@ -41,9 +47,9 @@ export function businessLookupKey(userId: string): string {
 /** The subscription metadata that moves the account to Run once the subscription ends: the time it ends, as it was when the move was asked for (ISO 8601). */
 export const RUN_FROM_METADATA = "oneprofile_run_from";
 
-/** The plan a price's lookup key is for, or null for a price that isn't a priced plan's. */
+/** The plan a price's lookup key is for (its price now, or one before), or null for a price that isn't a priced plan's. */
 export function planOfLookupKey(key: string | null | undefined): PricedPlan | null {
-  return PRICED_PLANS.find((plan) => PRICE_LOOKUP_KEYS[plan] === key) ?? null;
+  return PRICED_PLANS.find((plan) => PRICE_LOOKUP_KEYS[plan] === key || RETIRED_PRICE_LOOKUP_KEYS[plan].includes(key ?? "")) ?? null;
 }
 
 /** A subscription as the provider says it is now: what the webhook writes from, read again from its API for every event. */

@@ -161,17 +161,17 @@ wrong, even a misaligned button, is worth a note with a screenshot.
         its own (none of the owner's). Its card says the same. Run a prequalification: it is
         refused, saying the trial covers sign-ups and simple sign-ups. Run one sign-up site (the
         create button clicked): the card says 29 of 30; run the same site again: still 29.
-14. [ ] **OneProfile Pro · $59.95/mo · 2 computers · 2 profiles**: Stripe Checkout opens in the browser,
-        saying test mode, with the account's email filled in and $59.95 a month. Pay with the
+14. [ ] **OneProfile Pro · $199/mo · 2 computers · unlimited profiles**: Stripe Checkout opens in the browser,
+        saying test mode, with the account's email filled in and $199 a month. Pay with the
         test card `4242 4242 4242 4242`, any future date, any CVC and ZIP. The page you come back
         to says to return to the app; within seconds the card says Pro, renewing in a month.
 15. [ ] **Switch to Run** opens Stripe Checkout for OneProfile Run, saving a card (nothing charged
-        now, the page says each run is charged $19.95 per profile as it starts): save the test card,
+        now, the page says each run is charged $50 per profile as it starts): save the test card,
         and within seconds the card says "Pro plan · Run from <the Pro month's end>", Pro staying
         on until then. **Manage** opens Stripe's portal, where Pro can be renewed instead. (On an
-        account with no Pro, the card says "Run plan · $19.95 a run" at once.) On Run, a YOLO run
-        outside test mode is charged $19.95 before it starts, and the card says "1 run this month ·
-        $19.95 charged" once its first site starts; YOLO in the other sections that day is charged
+        account with no Pro, the card says "Run plan · $50 a run" at once.) On Run, a YOLO run
+        outside test mode is charged $50 before it starts, and the card says "1 run this month ·
+        $50 charged" once its first site starts; YOLO in the other sections that day is charged
         nothing. With the declining test card `4000 0000 0000 0002` saved, the run doesn't start
         and the card says "Card declined" with **Update card**.
 

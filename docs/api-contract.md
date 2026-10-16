@@ -143,11 +143,10 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `swap_limit_reached` | No device removals left this month; `nextSwapAt` |
 | 409 | `session_in_use` | Another installation holds the session; `heldBy` (its `label`, `platform`, `since`, `lastSeenAt`) |
 | 409 | `session_taken_over` | Another installation took the session over from this one; `takenBy` (its `label`, `platform`, and `at`, when) |
-| 409 | `profile_limit_reached` | The plan's people are all claimed; `max`, `swapsLeft`, `swapsPer30Days`, `nextSwapAt`, `replaceable` (whether a swap could give one up for this person) |
+| 409 | `profile_limit_reached` | The people a tester's access covers (2; no plan has a limit, unless an override set one) are all claimed; `max`, `swapsLeft`, `swapsPer30Days`, `nextSwapAt`, `replaceable` (whether a swap could give one up for this person) |
 | 409 | `profile_swap_limit_reached` | `POST /profiles/claim` with `swap`, and no person swaps left in 30 days; `nextSwapAt` |
 | 409 | `profile_not_claimed` | `POST /runs` or `POST /trial/signups` for a person (`fingerprint`) the account didn't claim: a profile edited into another person past the plan's. The app claims it first (`POST /profiles/claim`) |
 | 403 | `trial_signups_used` | `POST /trial/signups` for a new site once the trial's sign-ups are all taken; `trial` (its counts) |
-| 403 | `trial_one_profile` | `POST /trial/signups` for another profile than the one the trial is for; `trial` |
 | 409 | `no_billing_account` | `POST /billing/portal` for an account that never subscribed: it has no Stripe customer |
 | 409 | `business_invited` | `POST /billing/checkout` of `pro` or `run` for an account invited to OneProfile Business: its checkout is Business's |
 | 409 | `business_is_tester` | `POST /admin/business` for a tester's account while its grant runs: end that first |
@@ -155,7 +154,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `business_has_subscription` | `POST /admin/business` for an account with a subscription on (Pro's, paid ahead): invite it once it ends. Run can be invited |
 | 409 | `business_ended` | `POST /admin/business/{userId}/price` for an invitation the owner ended |
 | 409 | `business_changed` | `POST /admin/business/{userId}/price` when the invitation changed meanwhile (another change at once): look again |
-| 409 | `plan_too_small` | `POST /billing/checkout` moving to a plan that allows fewer computers or people than the account has (Pro to Run with 2 computers, Run to Pro with 3 or more people); `plan`, `maxDevices`, `maxProfiles` (null: any number), and the account's `devices` and `profiles` |
+| 409 | `plan_too_small` | `POST /billing/checkout` moving to a plan that allows fewer computers or people than the account has (Pro to Run with 2 computers, or to Pro with 3; no plan limits people); `plan`, `maxDevices`, `maxProfiles` (null: any number), and the account's `devices` and `profiles` |
 | 402 | `payment_declined` | `POST /runs`: the run's charge was refused by the card's bank, so it doesn't start; `code` (Stripe's decline code) and `declineMessage`, the reason a customer may be told |
 | 402 | `payment_method_missing` | `POST /runs`: the account has no card saved for OneProfile Run |
 | 402 | `payment_needs_authentication` | `POST /runs`: the card's bank asks the customer to confirm the payment, which an off-session charge can't; `url` (Stripe's page for this run's payment) and `expiresAt`. Paid there, the same run id said again starts it |
@@ -202,7 +201,7 @@ account's items and its own clock (aws-architecture.md, "Account states"):
     "role": null,
     "tester": null
   },
-  "entitlements": { "maxDevices": 2, "maxProfiles": 1, "swapsPer30Days": 2 },
+  "entitlements": { "maxDevices": 2, "maxProfiles": null, "swapsPer30Days": 2 },
   "device": { "status": "ACTIVE", "swapsLeft": 2 },
   "session": { "state": "HELD", "leaseUntil": "2026-10-14T12:05:00Z" },
   "profiles": { "used": 1, "max": 1, "salt": "q5Yc…", "swapsPer30Days": 2, "swapsLeft": 2, "nextSwapAt": null }
@@ -258,12 +257,13 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
   `plan` `run`, until the account moves to Pro. Null with neither.
 - `account.usage`, on OneProfile Run (its card saved through Stripe): `runs`, the runs charged this
   calendar month (UTC) whose first site started (`POST /runs`, `POST /runs/{runId}/begin`; a new
-  month counts from 0), and `centsPerRun` (1995), for the Account card ("2 runs this month · $39.90
+  month counts from 0), and `centsPerRun` (5000), for the Account card ("2 runs this month · $100
   charged"). Stripe's payments are what is charged. Null on any other plan, for the owner's and a
   tester's, and for a test subscription the admin script set.
 - `entitlements`: what the plan allows the account (the plan's limits with the account's own
-  overrides, if support granted any); null with no plan. On the trial, Pro's with one profile
-  (`maxProfiles: 1`, whatever the overrides). For the owner's account each is null: no limit at all.
+  overrides, if support granted any); null with no plan. `maxProfiles` is null (any number) on
+  every plan and the trial; a tester's are its own, 2 computers, 2 people and 2 swaps (the
+  overrides over them). For the owner's account each is null: no limit at all.
 - `account.role`: `owner`, `tester` (its grant running) or null; disabled, it is still said.
 - `account.tester`, for an account the owner made a tester: `state` (`ACTIVE`, `ENDED` past its
   `endsAt`, `CANCELLED`), `grantedAt`, `endsAt` (null: until cancelled), `cancelledAt`. Null
@@ -292,7 +292,7 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
 or subscription yet, not disabled, and neither the owner's nor ever a tester's (whose grant is its
 access, and once ended, over) nor ever invited to OneProfile Business (whose checkout is all it is
 offered), starts a trial of Pro's computers for 30 sign-ups (sign-up and
-simple sign-up sites, for one profile; prequalifications and quotes need a plan), each taken as it
+simple sign-up sites, for any number of profiles; prequalifications and quotes need a plan), each taken as it
 starts (`POST /trial/signups`): once an account, and once a computer, whichever account it is
 signed in to.
 Without an `X-Machine-Key` no trial starts (`computer_unidentified`); from a computer that had one,
@@ -590,7 +590,7 @@ that isn't one), the session, device and account checks.
 ### `POST /admin/testers`
 
 Token, active device, the account checks, session, owner. Makes the account of `email` a tester: free
-Pro-level access (Pro's entitlements), never billed, until `endsAt` (an ISO 8601 time ahead, in
+Pro-level access (Pro's computers and swaps, and 2 people: a tester's own entitlements), never billed, until `endsAt` (an ISO 8601 time ahead, in
 UTC), or with none until cancelled. An email with no account gets one (Cognito's `AdminCreateUser`,
 its email verified) with a temporary password the backend makes (20 random characters of the
 policy's kinds), and nothing is emailed (`MessageAction: SUPPRESS`): the answer carries it, once,
@@ -757,9 +757,10 @@ business_invited`).
   its verified email (for receipts) and its user id, and linked to the account
   (`providerCustomerId`, found by GSI1); the account's user id as its `client_reference_id`. Any
   of the customer's checkouts still open are closed first, so only one can be completed. For
-  `pro`: subscribing to Pro's price, found by its lookup key `oneprofile-pro-monthly` ($59.95 a
-  month, paid ahead). For `run`: saving a card (setup mode, cards only, Link hidden), nothing
-  charged and no subscription; the page says each run is charged $19.95 per profile as it starts.
+  `pro`: subscribing to Pro's price, found by its lookup key `oneprofile-pro-monthly-199` ($199 a
+  month, paid ahead; the subscriptions on its $59.95 price before, `oneprofile-pro-monthly`,
+  archived, stay on it, still Pro's). For `run`: saving a card (setup mode, cards only, Link hidden), nothing
+  charged and no subscription; the page says each run is charged $50 per profile as it starts.
   For `business`: subscribing to the account's own monthly price, its invitation's (`priceId`),
   paid ahead as Pro's; once paid, it takes the place of Run, should the account be on it.
 - On `plan` already (Stripe's word for Pro: a subscription of the customer's on; the table's for
@@ -770,7 +771,7 @@ business_invited`).
   follows it then. Run to Pro is Pro's checkout; once Pro is paid for, it takes Run's place
   (Run has nothing to end). A move to a plan whose computers or people the account has more of is
   refused first, `409 plan_too_small`: Pro to Run with 2 computers (one is to be removed first),
-  Run to Pro with more than Pro's 2 people (who can't be removed: the account stays on Run).
+  or to Pro with 3. No plan limits people.
 - Checkout comes back to `<downloadsUrl>/billing/success.html` or `cancel.html`: pages saying to
   return to the app. Nothing here changes what the account may do: only the webhook does.
 
@@ -813,10 +814,9 @@ profile_not_claimed`, on any plan.
 
 - One a site, profile and person: a site taken before (a retry, a run again, the app asking twice)
   takes none, `taken_before`, even once the 30 are used; the profile edited into another person
-  (swapped in, as the trial covers 1) takes one of its own at each site. The 30 are the account's,
+  takes one of its own at each site. The 30 are the account's,
   counted on its `TRIAL`, never reset; and the trial is once a computer.
-- The trial is for one profile: the first a sign-up was taken for. Another's: `403
-  trial_one_profile`, nothing taken.
+- The trial is for any number of profiles: each profile's sign-up at a site takes one of the 30.
 - With the 30 taken, a new site is refused (`403 trial_signups_used`). The account is let in an
   hour more (`TRIAL_FINISH_MINUTES`) so the sign-ups running then (a YOLO run's other sites, the
   last one's emailed code) finish; then it is `EXPIRED` (`trial_ended`). The app shows the plan
@@ -825,7 +825,7 @@ profile_not_claimed`, on any plan.
   condition), never past 30.
 - An account not on the trial (a plan, a tester's, the owner's): `not_trial`, nothing written.
 
-Errors: `400 bad_request`, `403 trial_signups_used`, `403 trial_one_profile`, `409
+Errors: `400 bad_request`, `403 trial_signups_used`, `409
 profile_not_claimed`, the session, device and account checks (a trial over: `403 account_expired`,
 `trial_ended`).
 
@@ -842,8 +842,8 @@ of it; within 24 hours of a charged site run alone, running that site again is.
 ```json
 { "runId": "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b", "kind": "yolo", "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "fingerprint": "Jq3v…" }
 { "runId": "…", "kind": "site", "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "site": "Jq3v9a8b7c6d5e4f3a2b0c", "fingerprint": "Jq3v…" }
-200 { "run": { "id": "0b5a4f7e-…", "charged": true, "reason": "new_run", "amountCents": 1995 }, "usage": { "runs": 3, "centsPerRun": 1995 } }
-200 { "run": { "id": "…", "charged": false, "reason": "retry" }, "usage": { "runs": 3, "centsPerRun": 1995 } }
+200 { "run": { "id": "0b5a4f7e-…", "charged": true, "reason": "new_run", "amountCents": 5000 }, "usage": { "runs": 3, "centsPerRun": 5000 } }
+200 { "run": { "id": "…", "charged": false, "reason": "retry" }, "usage": { "runs": 3, "centsPerRun": 5000 } }
 200 { "run": { "id": "…", "charged": false, "reason": "not_charged" }, "usage": null }
 402 { "error": "payment_declined", "code": "insufficient_funds", "declineMessage": "Your card has insufficient funds." }
 402 { "error": "payment_needs_authentication", "url": "https://checkout.stripe.com/c/pay/cs_test_…", "expiresAt": "2026-10-14T13:00:00Z" }
@@ -864,7 +864,7 @@ of it; within 24 hours of a charged site run alone, running that site again is.
 - On OneProfile Run (a card saved through Stripe): a start a charged run of the last 24 hours
   covers (a pass of the same profile as the same person; for a site alone, also that site's own
   charged run alone) is a `retry`, charged nothing. The person is their claim's (corrected or
-  completed, still the same): a profile edited into another person is a new run, charged. Any other is a `new_run`, charged $19.95 for its one profile on the
+  completed, still the same): a profile edited into another person is a new run, charged. Any other is a `new_run`, charged $50 for its one profile on the
   customer's default card (or its newest card) off-session: one PaymentIntent a run (made, its id
   recorded, then confirmed, by idempotency keys of the run's id), with the customer's email for the
   receipt. Only once it succeeded is the run answered `200` and what it covers kept for 24 hours;

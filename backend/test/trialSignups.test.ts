@@ -64,17 +64,16 @@ test("each sign-up of a new site takes one of the trial's 30; the same site and 
   assert.deepEqual(body(await t.take({ profile: SAM, site: site(1) })), { signup: { taken: false, reason: "taken_before" }, trial: { signups: 30, signupsUsed: 1, signupsLeft: 29 } });
   assert.deepEqual(body(await t.take({ profile: SAM, site: site(2) })).trial, { signups: 30, signupsUsed: 2, signupsLeft: 28 });
   assert.deepEqual((await t.me()).account.trial, { plan: "pro", startedAt: "2026-10-14T12:00:00Z", signups: 30, signupsUsed: 2, signupsLeft: 28 });
-  assert.equal(t.item("USER#user-123", "TRIAL")?.profile, SAM, "the trial is for the profile of its first sign-up");
   assert.deepEqual(t.item("RUNS#user-123", signupOf(1)), { profile: SAM, person: SAM_PERSON, takenAt: "2026-10-14T12:00:00Z" });
 });
 
-test("the trial is for one profile: another profile's sign-up is refused, and takes nothing", async () => {
+test("the trial is for any number of profiles: another profile's sign-up takes one of its own, a TRIAL kept for one profile before too", async () => {
   const t = await trialAccount();
   await t.take({ profile: SAM, site: site(1) });
   const other = await t.take({ profile: JO, site: site(2) });
-  assert.deepEqual([other.statusCode, body(other)], [403, { error: "trial_one_profile", trial: { signups: 30, signupsUsed: 1, signupsLeft: 29 } }]);
-  assert.equal(t.item("RUNS#user-123", signupOf(2, "person-jo")), undefined);
-  assert.equal((await t.me()).entitlements.maxProfiles, 1);
+  assert.deepEqual([other.statusCode, body(other)], [200, { signup: { taken: true, reason: "new_site" }, trial: { signups: 30, signupsUsed: 2, signupsLeft: 28 } }]);
+  assert.deepEqual(t.item("RUNS#user-123", signupOf(2, "person-jo")), { profile: JO, person: "person-jo", takenAt: "2026-10-14T12:00:00Z" });
+  assert.equal((await t.me()).entitlements.maxProfiles, null);
 });
 
 test("the 30th sign-up is the last: a 31st site is refused, a site taken before still runs, and an hour on the account needs a plan", async () => {

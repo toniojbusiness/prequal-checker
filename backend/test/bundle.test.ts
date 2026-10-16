@@ -113,7 +113,7 @@ test("the bundled GET /me starts a trial: the secret read from Secrets Manager, 
     assert.equal(response.statusCode, 200, response.body);
     const answer = JSON.parse(response.body ?? "");
     assert.equal(answer.account.state, "TRIAL");
-    assert.deepEqual([answer.account.trial.signupsLeft, answer.entitlements], [30, { maxDevices: 2, maxProfiles: 1, swapsPer30Days: 2 }]);
+    assert.deepEqual([answer.account.trial.signupsLeft, answer.entitlements], [30, { maxDevices: 2, maxProfiles: null, swapsPer30Days: 2 }]);
     assert.deepEqual(
       sent.map((call) => call.target),
       ["DynamoDB_20120810.Query", "secretsmanager.GetSecretValue", "DynamoDB_20120810.TransactWriteItems", "DynamoDB_20120810.GetItem", "DynamoDB_20120810.PutItem", "DynamoDB_20120810.UpdateItem"],

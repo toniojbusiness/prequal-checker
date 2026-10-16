@@ -49,9 +49,9 @@ export function memoryAccounts() {
       writing("takeTrialSignup");
       if (items.has(key(`RUNS#${userId}`, `TRIALSIGNUP#${site}#${person}`))) return "exists";
       const trial = items.get(key(user(userId), "TRIAL"));
-      if (!trial || (trial.signupsUsed ?? 0) !== seen || (trial.profile !== undefined && trial.profile !== profile)) return "conflict";
+      if (!trial || (trial.signupsUsed ?? 0) !== seen) return "conflict";
       items.set(key(`RUNS#${userId}`, `TRIALSIGNUP#${site}#${person}`), { profile, person, takenAt: at });
-      items.set(key(user(userId), "TRIAL"), { ...trial, signupsUsed: seen + 1, profile: trial.profile ?? profile, ...(last ? { usedUpAt: at } : {}) });
+      items.set(key(user(userId), "TRIAL"), { ...trial, signupsUsed: seen + 1, ...(last ? { usedUpAt: at } : {}) });
       return "taken";
     },
     async trialSignupTaken(userId, site, person) {

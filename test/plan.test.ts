@@ -74,12 +74,12 @@ test("the machine key is read once a process, and again after a read that found 
 });
 
 const NOW = Date.parse("2026-10-14T12:00:00Z");
-const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pro", maxProfiles: 1, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view });
+const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view });
 const status = (view: Partial<PlanView>, now = NOW) => planStatus(plan(view), now, { locale: "en-US", timeZone: "UTC" });
 
 const SUBSCRIBE = [
-  { kind: "subscribe", label: "OneProfile Run · $19.95 per profile per run, charged when the run starts", plan: "run", detail: "$19.95 per profile per run, charged when the run starts, on the card you save, for 1 computer and any number of profiles" },
-  { kind: "subscribe", label: "OneProfile Pro · $59.95/mo · 2 computers · 2 profiles", plan: "pro", detail: "$59.95 a month for 2 computers and 2 profiles" },
+  { kind: "subscribe", label: "OneProfile Run · $50 per profile per run, charged when the run starts", plan: "run", detail: "$50 per profile per run, charged when the run starts, on the card you save, for 1 computer and any number of profiles" },
+  { kind: "subscribe", label: "OneProfile Pro · $199/mo · 2 computers · unlimited profiles", plan: "pro", detail: "$199 a month for 2 computers and any number of profiles" },
 ];
 
 test("a trial says its sign-ups left, never a countdown, what it covers, and offers either plan at its price, with what a run is", () => {
@@ -87,7 +87,7 @@ test("a trial says its sign-ups left, never a countdown, what it covers, and off
   assert.equal(trial?.kind, "trial");
   assert.equal(trial?.tone, "info");
   assert.equal(trial?.title, "Free trial: 27 of 30 sign-ups left");
-  assert.equal(trial?.text, "Sign-ups and simple sign-ups, for one profile. Prequalifications and quotes need a plan: subscribe any time.");
+  assert.equal(trial?.text, "Sign-ups and simple sign-ups, for any number of profiles. Prequalifications and quotes need a plan: subscribe any time.");
   assert.equal(trial?.until, null);
   assert.deepEqual(trial?.actions, SUBSCRIBE);
   assert.equal(trial?.note, RUN_EXPLAINED);
@@ -101,20 +101,21 @@ test("a trial says its sign-ups left, never a countdown, what it covers, and off
   assert.equal(trialLeft(1, 1), "Free trial: 1 of 1 sign-up left");
 });
 
-test("profiles wait at the plan's people, the note in the captain's words: a tester's and Pro's 2, the trial's 1; Run and the owner's never", () => {
+test("profiles wait at a tester's 2 people alone, the note saying so: Pro, Run, Business, the trial and the owner's never", () => {
   const tester = profileLimitOf(plan({ state: "TESTER", role: "tester", reason: "tester", maxProfiles: 2 }));
-  assert.deepEqual(tester, { max: 2, trial: false, run: false });
+  assert.deepEqual(tester, { max: 2, tester: true });
   assert.equal(atProfileLimit(tester, 1), false, "below it");
   assert.equal(atProfileLimit(tester, 2), true, "at it");
   assert.equal(atProfileLimit(tester, 3), true, "past it, as one made before");
-  assert.equal(profileLimitNote(tester), "Your plan covers 2 people. Remove one, or switch to OneProfile Run for any number.");
-  const trial = profileLimitOf(plan({ maxProfiles: 1 }));
-  assert.equal(atProfileLimit(trial, 1), true);
-  assert.equal(profileLimitNote(trial), "The free trial covers 1 person.");
+  assert.equal(profileLimitNote(tester), "Your tester access covers 2 people. Remove one first.");
+  const trial = profileLimitOf(plan({}));
+  const pro = profileLimitOf(plan({ state: "ACTIVE", plan: "pro", reason: "subscription_active", maxProfiles: null }));
   const run = profileLimitOf(plan({ state: "ACTIVE", plan: "run", reason: "subscription_active", maxProfiles: null }));
+  const business = profileLimitOf(plan({ state: "ACTIVE", plan: "business", reason: "subscription_active", maxProfiles: null }));
   const owner = profileLimitOf(plan({ state: "OWNER", plan: null, role: "owner", reason: "owner", maxProfiles: null }));
-  for (const limit of [run, owner]) assert.equal(atProfileLimit(limit, 500), false, "no limit");
-  assert.equal(profileLimitNote({ max: 1, trial: false, run: false }), "Your plan covers 1 person. Remove one, or switch to OneProfile Run for any number.");
+  for (const limit of [trial, pro, run, business, owner]) assert.deepEqual([limit, atProfileLimit(limit, 500)], [{ max: null, tester: false }, false], "no limit");
+  // A limit an override set, on a plan: said as the plan's.
+  assert.equal(profileLimitNote({ max: 1, tester: false }), "Your plan covers 1 person. Remove one first.");
 });
 
 test("the countdown: days and hours, hours and minutes, minutes and seconds, then ending", () => {
@@ -138,7 +139,7 @@ test("a paid plan is a line: Pro's renewal, a switch to Run, and Manage (Stripe'
     text: "renews Nov 13",
     until: null,
     actions: [
-      { kind: "switch", label: "Switch to Run", plan: "run", detail: "$19.95 per profile per run, charged when the run starts, for 1 computer and any number of profiles, from the end of the Pro month you paid for" },
+      { kind: "switch", label: "Switch to Run", plan: "run", detail: "$50 per profile per run, charged when the run starts, for 1 computer and any number of profiles, from the end of the Pro month you paid for" },
       { kind: "manage", label: "Manage" },
     ],
     line: true,
@@ -148,15 +149,15 @@ test("a paid plan is a line: Pro's renewal, a switch to Run, and Manage (Stripe'
 });
 
 test("a plan button's terms break after a comma, never mid-phrase: Run's in two lines, Pro's in one", () => {
-  assert.deepEqual(termLines("$19.95 per profile per run, charged when the run starts"), ["$19.95 per profile per run,", "charged when the run starts"]);
-  assert.deepEqual(termLines("$59.95/mo · 2 computers · 2 profiles"), ["$59.95/mo · 2 computers · 2 profiles"]);
+  assert.deepEqual(termLines("$50 per profile per run, charged when the run starts"), ["$50 per profile per run,", "charged when the run starts"]);
+  assert.deepEqual(termLines("$199/mo · 2 computers · unlimited profiles"), ["$199/mo · 2 computers · unlimited profiles"]);
 });
 
 test("a Run plan's line: what a run costs, its runs this month and what they were charged, and a switch to Pro", () => {
-  const run = status({ state: "ACTIVE", plan: "run", reason: "subscription_active", usage: { runs: 2, centsPerRun: 1995 } });
-  assert.deepEqual([run?.title, run?.text, run?.note, run?.line], ["Run plan", "$19.95 a run", "2 runs this month · $39.90 charged", true]);
-  assert.deepEqual(run?.actions, [{ kind: "switch", label: "Switch to Pro", plan: "pro", detail: "$59.95 a month for 2 computers and 2 profiles" }, { kind: "manage", label: "Manage" }]);
-  assert.deepEqual([runsSoFar({ runs: 1, centsPerRun: 1995 }), runsSoFar({ runs: 0, centsPerRun: 1995 }), runsSoFar({ runs: 12, centsPerRun: 1995 }), runsSoFar(null)], ["1 run this month · $19.95 charged", "No runs yet this month", "12 runs this month · $239.40 charged", null]);
+  const run = status({ state: "ACTIVE", plan: "run", reason: "subscription_active", usage: { runs: 2, centsPerRun: 5000 } });
+  assert.deepEqual([run?.title, run?.text, run?.note, run?.line], ["Run plan", "$50 a run", "2 runs this month · $100 charged", true]);
+  assert.deepEqual(run?.actions, [{ kind: "switch", label: "Switch to Pro", plan: "pro", detail: "$199 a month for 2 computers and any number of profiles" }, { kind: "manage", label: "Manage" }]);
+  assert.deepEqual([runsSoFar({ runs: 1, centsPerRun: 5000 }), runsSoFar({ runs: 0, centsPerRun: 5000 }), runsSoFar({ runs: 25, centsPerRun: 5000 }), runsSoFar({ runs: 2, centsPerRun: 1995 }), runsSoFar(null)], ["1 run this month · $50 charged", "No runs yet this month", "25 runs this month · $1,250 charged", "2 runs this month · $39.90 charged", null]);
   assert.equal(status({ state: "ACTIVE", plan: "run", reason: "subscription_active" })?.note, null, "nothing said where the backend doesn't");
 });
 
@@ -171,7 +172,7 @@ test("Pro switching to Run: a line saying Run follows the Pro month paid for, an
     until: null,
     actions: [{ kind: "manage", label: "Manage" }],
     line: true,
-    note: "Pro stays on until Nov 13, then OneProfile Run: $19.95 per profile per run, charged when the run starts.",
+    note: "Pro stays on until Nov 13, then OneProfile Run: $50 per profile per run, charged when the run starts.",
   });
 });
 
@@ -250,15 +251,15 @@ test("the owner's account and a running tester's are a line; a tester's ended of
   assert.equal(lastDay("soon", NOW), "its end");
 });
 
-test("a profile whose person the plan doesn't cover: why its run didn't start, and Replace this person, which says it uses a person swap", () => {
-  const refused = { profile: "Sam Jr", profileId: "jr", included: false, used: 2, max: 2, replaceable: true, swapsLeft: 2, swapsPer30Days: 2, nextSwapAt: null };
-  assert.equal(claimRefusal(refused), "Your plan covers 2 people, and Sam Jr is a different person. To run them, use Replace this person on your Account: it uses 1 of your 2 person swaps in 30 days.");
-  assert.equal(claimRefusal({ ...refused, max: 1, trial: true }), "Your free trial covers 1 person, and Sam Jr is a different person. To run them, use Replace this person on your Account: it uses 1 of your 2 person swaps in 30 days.");
+test("a profile whose person a tester's access doesn't cover: why its run didn't start, and Replace this person, which says it uses a person swap", () => {
+  const refused = { profile: "Sam Jr", profileId: "jr", included: false, used: 2, max: 2, replaceable: true, swapsLeft: 2, swapsPer30Days: 2, nextSwapAt: null, tester: true };
+  assert.equal(claimRefusal(refused), "Your tester access covers 2 people, and Sam Jr is a different person. To run them, use Replace this person on your Account: it uses 1 of your 2 person swaps in 30 days.");
+  assert.equal(claimRefusal({ ...refused, max: 1, tester: false }), "Your plan covers 1 person, and Sam Jr is a different person. To run them, use Replace this person on your Account: it uses 1 of your 2 person swaps in 30 days.", "a limit an override set");
   assert.equal(
     claimRefusal({ ...refused, swapsLeft: 0, nextSwapAt: "2026-11-13T12:00:00Z" }, { locale: "en-US", timeZone: "UTC" }),
-    "Your plan covers 2 people, and Sam Jr is a different person. You've used your person swaps for the last 30 days: the next is free on Nov 13. Change the profile back, or switch to OneProfile Run for any number.",
+    "Your tester access covers 2 people, and Sam Jr is a different person. You've used your person swaps for the last 30 days: the next is free on Nov 13. Change the profile back first.",
   );
-  assert.equal(claimRefusal({ ...refused, replaceable: false }), "Your plan covers 2 people, and Sam Jr is a different person. Your other profiles here are the people it covers: remove one first, or switch to OneProfile Run for any number.");
-  assert.equal(claimRefusal({ ...refused, max: 1, trial: true, replaceable: false }), "Your free trial covers 1 person, and Sam Jr is a different person. Your other profiles here are the person it covers: remove one first, or choose a plan.");
+  assert.equal(claimRefusal({ ...refused, replaceable: false }), "Your tester access covers 2 people, and Sam Jr is a different person. Your other profiles here are the people it covers: remove one first.");
+  assert.equal(claimRefusal({ ...refused, max: 1, replaceable: false }), "Your tester access covers 1 person, and Sam Jr is a different person. Your other profiles here are the person it covers: remove one first.");
   assert.match(replaceQuestion(refused), /^Replace a person with Sam Jr\? .* It uses 1 of your 2 person swaps in 30 days, and can't be undone\. You have 2 of 2 left\.$/);
 });
