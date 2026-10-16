@@ -1501,7 +1501,26 @@ Business price (archived) and their mailboxes:
   profile each time you start a run"), claimed a made-up person and started a YOLO run: `new_run`,
   `amountCents` 5000, one PaymentIntent of 5000 succeeded, and `usage` 1 run at 5000. Both
   accounts, their items, Stripe customers and webhook records were deleted after.
-- **Step 16, live mode**: waits on the captain's live secret key.
+- **Step 16, live mode**, on 2026-10-16 (UTC), the captain's word given ("im reayd for active live so
+  set it"), after 1.2.4 (Pro $199 a month, Run $50 a run, #73 and #74): firstmate put the captain's
+  restricted live key (`rk_live_`, the same account as the test key, `acct_1UQI2IPgiD6HVnyP`) in
+  `prequal-checker/prod/stripe-secret-key`. Each permission the setup and the functions use was
+  probed with the key first, changing nothing (a read lists one object; a write is asked of an
+  object that doesn't exist, which a key without the permission is refused before Stripe looks it
+  up): Customers, Payment Methods, PaymentIntents, SetupIntents, Refunds, Checkout Sessions, the
+  customer portal's sessions and settings, Prices, Products, Subscriptions, Webhook Endpoints and
+  Billing Meters, each read and write, all there. `npm run stripe -- --env prod setup --live
+  --dry-run` would only create; then `setup --live --yes` made live mode's products
+  (`oneprofile-pro`, `oneprofile-run`, `oneprofile-business`), the price `oneprofile-pro-monthly-199`
+  ($199 a month), the `manage` portal settings and the live webhook endpoint for prod's
+  `/webhooks/stripe` (`we_1UR2uVPgiD6HVnyPUBFei3li`, enabled, 7 events), whose signing secret it put
+  in the stack's `PaymentWebhookSecret` (changed 04:38 UTC); run again, it found all of it as it
+  should be. A throwaway account signed in through the app's services as 1.2.4 (the minimum then)
+  had `GET /me` `TRIAL`; **OneProfile Pro** opened a live Checkout (`cs_live_`, subscription mode,
+  $199) and **OneProfile Run** one in setup mode ("Nothing is charged now. OneProfile Run charges this
+  card $50 per profile each time you start a run, before the run starts.", no Sandbox badge), Pro's
+  expired as Run's opened. Nothing was paid: Run's session was expired, the live customer deleted,
+  and the account with its 5 items.
 
 The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing
