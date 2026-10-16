@@ -1770,6 +1770,75 @@ fieldset.field legend {
 }
 
 
+/* Scheduled run */
+
+.schedule-state {
+  flex: none;
+  margin-left: auto;
+}
+
+#schedule-card .card-head h2 {
+  margin-right: 8px;
+}
+
+.schedule-next,
+.schedule-last {
+  color: var(--muted);
+}
+
+.schedule-last {
+  margin-top: var(--space-1);
+}
+
+/* Each pass that didn't run, or ran no site, and why. */
+.schedule-notes {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+  padding-left: 18px;
+  font-size: var(--text-sm);
+}
+
+.schedule-notes strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* Its form, in the card: what it runs, then its time and how often side by side, then how many at once. */
+.schedule-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.schedule-form .wide,
+.schedule-form .confirm-list {
+  grid-column: 1 / -1;
+}
+
+.schedule-form .parallel {
+  margin-top: 0;
+}
+
+/* Its label as the fields' beside it. */
+.schedule-form .parallel span {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.schedule-rules {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.schedule-form .form-actions .link {
+  margin-right: auto;
+}
+
 /* Health check */
 
 /* Its confirmation: the question, then what the check does, a line each. */
