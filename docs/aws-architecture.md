@@ -145,7 +145,7 @@ pool and the table.
 | S3 bucket | generated (`CatalogBucketName` output) | The signed site catalogs (`scripts/catalog.mjs`): private, public access blocked, versioned (old versions kept 90 days), encrypted (SSE-S3), HTTPS only; retained in staging and prod. Only `GET /sites` reads it, and only the deployer and the publisher write it |
 | IAM role | `prequal-checker-<env>-catalog-publisher` (`CatalogPublisherRoleArn` output) | GitHub Actions publishing the catalog as each deploy's last step (`.github/workflows/deploy.yml`), trusted through GitHub's OpenID Connect provider as this repository's job in its GitHub environment, run from master (the token's `ref` is `refs/heads/master`, so no other branch's workflow gets it), for an hour at a time: it may read and write the bucket's `catalog/*`, list it, sign with the catalog key, and read its own stack's outputs, and nothing else |
 | IAM role | `prequal-checker-<env>-deployer` (`DeployerRoleArn` output) | GitHub Actions deploying the stack (`.github/workflows/deploy.yml`, `infra/lib/github.ts`), trusted as the publisher is, for an hour at a time: it makes, reads and runs its own stack's change sets, hands CloudFormation the CDK bootstrap's execution role, uploads to the bootstrap's bucket, reads the catalog key's public key, and uploads the terms and billing pages (the downloads bucket's `legal/*` and `billing/*`): not the releases. It assumes no other role, so it can deploy no other stack, and it signs no catalog. Its own stack's change sets run as the CDK bootstrap's execution role, which has AdministratorAccess: what a change set makes can do anything in the account, the other environments' stacks included |
-| IAM role | `prequal-checker-<env>-releaser` (`ReleaserRoleArn` output) | GitHub Actions publishing the app's releases (`.github/workflows/release.yml`), trusted as the publisher is, for an hour at a time: it reads its own stack's outputs and reads and writes the downloads bucket's `releases/*`, and nothing else, as the release job runs `npm ci` and electron-builder |
+| IAM role | `prequal-checker-<env>-releaser` (`ReleaserRoleArn` output) | GitHub Actions publishing the app's releases (`.github/workflows/release.yml`), trusted as the publisher is, for an hour at a time: it reads its own stack's outputs, lists the downloads bucket (a feed not published yet is then a 404, not a 403) and reads and writes its `releases/*`, and nothing else, as the release job runs `npm ci` and electron-builder |
 
 There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the hour.
 
@@ -1227,9 +1227,10 @@ In place, except the release workflow:
   account's administrators alone.
 - **From GitHub Actions** (`.github/workflows/release.yml`), run by hand from master with the
   environment's name typed: a Mac runner builds both platforms and publishes them with the
-  environment's releaser role, which may read the stack's outputs and read and write the bucket's
-  `releases/`, and nothing else (deployment.md, section 12), so a release never needs anyone's
-  laptop.
+  environment's releaser role, which may read the stack's outputs, list the bucket and read and
+  write its `releases/`, and nothing else (deployment.md, section 12), so a release never needs
+  anyone's laptop (but an environment's first, until its stack has the list grant: prod's, on
+  2026-10-16, went from a Mac).
 
 ### Phase 8: payments, with Stripe
 

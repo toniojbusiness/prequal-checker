@@ -662,7 +662,8 @@ with the deployer's own credentials: it makes and runs its stack's change sets, 
 CloudFormation the bootstrap's execution role, uploads to the bootstrap's bucket, reads the catalog
 key's public key, and uploads to the downloads bucket's `legal/` and `billing/`, and nothing else
 of it. It can't sign a catalog; the publisher can do nothing else. The releaser (the release
-workflow's) may read its stack's outputs and read and write the downloads bucket's `releases/`,
+workflow's) may read its stack's outputs, list the downloads bucket (so a feed not published yet,
+at an environment's first release, answers 404 rather than 403) and read and write its `releases/`,
 and nothing else: the release job runs `npm ci` and electron-builder, so it never holds the
 deployer.
 

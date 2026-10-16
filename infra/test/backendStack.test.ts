@@ -562,7 +562,7 @@ for (const name of ENVIRONMENTS) {
     }
   });
 
-  test(`${name}: GitHub Actions releases the app through OIDC, as this repository's ${name} environment, with a role that may read the stack's outputs and write releases/, and nothing else`, () => {
+  test(`${name}: GitHub Actions releases the app through OIDC, as this repository's ${name} environment, with a role that may read the stack's outputs, list the bucket and write releases/, and nothing else`, () => {
     const { trust, maxSession, statements } = roleNamed(templates[name], `prequal-checker-${name}-releaser`);
     assertTrustsGitHubEnvironment(trust, name);
     assert.equal(maxSession, 3600);
@@ -571,6 +571,8 @@ for (const name of ENVIRONMENTS) {
       [
         { actions: ["cloudformation:DescribeStacks"], resource: arnOf("cloudformation", `stack/PrequalChecker-${name}/*`), condition: undefined },
         { actions: ["s3:GetObject", "s3:PutObject"], resource: { "Fn::Join": ["", [{ "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, "/releases/*"]] }, condition: undefined },
+        // A feed not published yet answers 404 rather than 403 (an environment's first release).
+        { actions: ["s3:ListBucket"], resource: { "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, condition: undefined },
       ],
     );
   });
