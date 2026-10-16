@@ -70,6 +70,8 @@ export function fakeProvider() {
   /** The setup pages (Run's card) and run confirmation pages, by session id. */
   const setups = new Map<string, RunCardSession>();
   const confirmations = new Map<string, RunConfirmation & { runId: string; card?: string }>();
+  /** The prices made for Business accounts, by id: whose, how much, and whether still active (the account's lookup key is on its newest). */
+  const prices = new Map<string, { userId: string; amountCents: number; active: boolean }>();
   /** Makes the next calls of `call` fail, as Stripe not answering would. */
   const failing = new Set<string>();
   const fail = (call: string) => {
@@ -101,6 +103,39 @@ export function fakeProvider() {
     async createCheckout(request) {
       calls.push({ call: "createCheckout", ...request });
       return { url: `https://checkout.stripe.com/c/pay/cs_test_${request.plan}` };
+    },
+    async createBusinessPrice({ userId, amountCents }) {
+      calls.push({ call: "createBusinessPrice", userId, amountCents });
+      fail("createBusinessPrice");
+      const id = `price_business_${++made}`;
+      prices.set(id, { userId, amountCents, active: true });
+      return id;
+    },
+    async archivePrice(priceId) {
+      calls.push({ call: "archivePrice", priceId });
+      fail("archivePrice");
+      const price = prices.get(priceId);
+      if (price) price.active = false;
+    },
+    async changeSubscriptionPrice(id, priceId) {
+      calls.push({ call: "changeSubscriptionPrice", id, priceId });
+      fail("changeSubscriptionPrice");
+      const found = subscriptions.get(id);
+      if (!found) throw new Error(`No such subscription ${id}`);
+      subscriptions.set(id, { ...found, priceAccount: prices.get(priceId)?.userId ?? null });
+    },
+    async endSubscription(id, when) {
+      calls.push({ call: "endSubscription", id, when });
+      fail("endSubscription");
+      const found = subscriptions.get(id);
+      if (!found) throw new Error(`No such subscription ${id}`);
+      if (when === "now") {
+        const endedAt = "2026-10-14T12:00:00Z";
+        subscriptions.set(id, { ...found, status: "canceled", endedAt });
+        return { endsAt: endedAt };
+      }
+      subscriptions.set(id, { ...found, cancelsAt: found.currentPeriodEnd });
+      return { endsAt: found.currentPeriodEnd! };
     },
     async createPortal(request) {
       calls.push({ call: "createPortal", ...request });
@@ -207,6 +242,7 @@ export function fakeProvider() {
     refunds,
     setups,
     confirmations,
+    prices,
     failing,
     /** Saves a card on the customer as its default, behaving as `behaves`. */
     card(customerId: string, behaves: FakeCard = "pays", id = `pm_${behaves}_${++made}`) {

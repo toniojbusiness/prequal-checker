@@ -4,7 +4,7 @@ import { type AccountRecord, type Accounts, accountsFromEnvironment } from "../l
 import type { Caller } from "../lib/caller.ts";
 import { deviceDeps, type DeviceRouteOptions, settled } from "../lib/deviceRoutes.ts";
 import { json, jsonBody, type Response, route, timestamp } from "../lib/http.ts";
-import { heldLease, holder, leaseFor, leaseView, sessionState, takenOver, takenOverFrom } from "../lib/session.ts";
+import { heldLease, holder, leaseFor, leaseView, ownLease, severalSessions, sessionState, takenOver, takenOverFrom } from "../lib/session.ts";
 
 /** A session's id, as leaseFor makes them: a random UUID. */
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -20,18 +20,23 @@ const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
  * Or `takeOver`, asked for by the user on this computer: the session moves here at once, and the
  * lease records whom it was taken from and when; the computer that had it is told at its next
  * request. Being signed in on one of the account's active devices is what allows it.
+ *
+ * On OneProfile Business each computer holds a session of its own, all at once (severalSessions):
+ * every ask is answered with this installation's own, renewed as it asks again, and nothing is
+ * written, as no other computer's can be in its way.
  */
 export function leaseHandler(accounts: () => Accounts, options: DeviceRouteOptions = {}) {
   const { now, log } = deviceDeps(options);
   return route<APIGatewayProxyEventV2WithJWTAuthorizer>(
     checkedAccount(
       accounts,
-      async ({ event, caller, record }) => {
+      async ({ event, caller, record, status }) => {
         const body = jsonBody(event) ?? (event.body ? undefined : {});
         const sessionId = body?.sessionId;
         if (!body || (sessionId !== undefined && (typeof sessionId !== "string" || !SESSION_ID.test(sessionId))) || (body.takeOver !== undefined && typeof body.takeOver !== "boolean")) {
           return json(400, { error: "bad_request", message: 'The body is {"sessionId"?}, or {"takeOver": true}' });
         }
+        if (severalSessions(status)) return json(200, leaseView(ownLease(caller.installationId as string, sessionId as string | undefined, now())));
         const ask: Ask = { caller: caller as Ask["caller"], sessionId: sessionId as string | undefined, takeOver: body.takeOver === true };
         const table = accounts();
         return settled((round) => (round === 0 ? Promise.resolve(record) : table.record(caller.userId)).then((current) => leaseOnce(table, current, ask)));

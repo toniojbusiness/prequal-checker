@@ -9,10 +9,10 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AuthView, type BackendStatus, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AuthView, type BackendStatus, type BusinessPanelView, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
-import { registerAccountIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
+import { registerAccountIpc, registerBusinessIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
 import { LOCKED, UNREACHABLE } from "./api/accessGate";
 import { TRIAL_USED_UP } from "./api/runService";
 import { atProfileLimit, NO_PROFILE_LIMIT, profileLimitNote, TRIAL_SIGNUPS_ONLY } from "../shared/plan";
@@ -1974,6 +1974,7 @@ function registerIpc(): void {
       if (activeRun || sideRuns.size || yoloGoing() || health) throw new Error("A site is running. Wait for it to end, or stop it, to sign out.");
     },
   );
+  registerBusinessIpc(fromSidebar, () => backend().business, (view) => toSidebar("business:status", view));
   registerSessionIpc(fromSidebar, () => backend().session);
   registerRunPaymentIpc(fromSidebar, () => backend().runs, (view) => toSidebar("runs:payment", view));
   // The gate, which the sign-in screen and the steps after it show: never an account's data.
@@ -2670,7 +2671,7 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   // and turned off, each with its buttons to Stripe's pages (either plan, a switch to the other,
   // Fix payment, Resubscribe, Manage, Update card, Confirm payment).
   const hour = 3_600_000;
-  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", maxProfiles: 1, usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", maxProfiles: 1, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
   const paid = { trialSignupsLeft: null, trialSignups: null } as const;
   plan({});
   await both("account-status-trial");
@@ -2786,7 +2787,7 @@ async function snapshotGateScreens(both: (name: string) => Promise<void>, show: 
   gate({ state: "terms" });
   await both("gate-terms");
   show({ email: "sam@example.com", terms: "accepted" });
-  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", maxProfiles: 1, usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", maxProfiles: 1, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
   gate({ state: "welcome" });
   plan({});
   await both("gate-welcome-trial");
@@ -2795,13 +2796,16 @@ async function snapshotGateScreens(both: (name: string) => Promise<void>, show: 
   await both("gate-plan-trial-ended");
   plan({ state: "PAST_DUE", allowed: false, reason: "payment_past_due", trialSignupsLeft: null, trialSignups: null, graceEndsAt: new Date(Date.now() - hour).toISOString() });
   await both("gate-plan-paused");
+  // An account the owner invited to OneProfile Business: its checkout, at its own price, is all it is offered.
+  plan({ state: "EXPIRED", plan: "business", maxProfiles: null, allowed: false, reason: "business_invited", businessPriceCents: 49900, trialSignupsLeft: null, trialSignups: null });
+  await both("gate-plan-business-invited");
   gate({ state: "open" });
 }
 
 /**
  * The owner's account: its plan line, its computers with no limit, and the Admin view, which the
- * sidebar offers it alone, with its Testers panel in each state as the main process would push it,
- * at the narrowest window too; then a tester's own account. The snapshot is signed out, so the
+ * sidebar offers it alone, with its Testers and Business panels in each state as the main process
+ * would push them, at the narrowest window too; then a tester's own account, and a Business one's. The snapshot is signed out, so the
  * panel's own asks answer nothing, and each state is pushed after them.
  */
 async function snapshotOwner(
@@ -2853,6 +2857,40 @@ async function snapshotOwner(
   sidebar.setBounds(bounds);
   testers({ state: "offline", testers: [], problem: "Can't reach OneProfile's server. Check your internet connection and try again." });
   await both("admin-testers-offline");
+
+  // The Business panel: the invite, the accounts in each state, a price change and an end asked under their rows.
+  const business = (view: Partial<BusinessPanelView>) => ui.send("business:status", { state: "ready", accounts: [], problem: null, notice: null, issued: null, ...view } satisfies BusinessPanelView);
+  const inBusiness = (code: string) => js(`(() => { const card = document.getElementById("business-card"); ${code} })()`);
+  await js(`document.querySelector('.admin-nav-item[data-panel="business"]').click()`);
+  await settle();
+  business({ state: "unknown" });
+  await both("admin-business-loading");
+  business({});
+  await both("admin-business-empty");
+  const accounts: BusinessPanelView["accounts"] = [
+    { userId: "b0000000-0000-4000-8000-000000000001", email: "ops@acme-lending.example", state: "INVITED", signedIn: false, priceCents: 49900, note: "Acme Lending, 12 seats, agreed on the Oct 14 call", invitedAt: new Date().toISOString(), periodEnd: null, endedAt: null, endsAt: null },
+    { userId: "b0000000-0000-4000-8000-000000000002", email: "it@brightpath-credit.example", state: "ACTIVE", signedIn: true, priceCents: 125000, note: "BrightPath Credit", invitedAt: new Date(Date.now() - 10 * day).toISOString(), periodEnd: new Date(Date.now() + 20 * day).toISOString(), endedAt: null, endsAt: null },
+    { userId: "b0000000-0000-4000-8000-000000000003", email: "billing@northwind-auto-finance-partners.example.com", state: "PAST_DUE", signedIn: true, priceCents: 29900, note: "", invitedAt: new Date(Date.now() - 40 * day).toISOString(), periodEnd: new Date(Date.now() - day).toISOString(), endedAt: null, endsAt: null },
+    { userId: "b0000000-0000-4000-8000-000000000004", email: "team@harbor-loans.example", state: "CANCELLED", signedIn: true, priceCents: 79900, note: "Harbor Loans: moving to their own tool", invitedAt: new Date(Date.now() - 50 * day).toISOString(), periodEnd: new Date(Date.now() + 12 * day).toISOString(), endedAt: new Date(Date.now() - 2 * day).toISOString(), endsAt: new Date(Date.now() + 12 * day).toISOString() },
+    { userId: "b0000000-0000-4000-8000-000000000005", email: "hello@summit-cu.example", state: "CANCELLED", signedIn: true, priceCents: 19900, note: "", invitedAt: new Date(Date.now() - 90 * day).toISOString(), periodEnd: null, endedAt: new Date(Date.now() - 30 * day).toISOString(), endsAt: new Date(Date.now() - 30 * day).toISOString() },
+  ];
+  business({ accounts, notice: "Invited ops@acme-lending.example to Business.", issued: { email: "ops@acme-lending.example", password: "R4v#tQ9m-Lp2Xw7=nKs" } });
+  await both("admin-business-invited");
+  business({ accounts });
+  await both("admin-business-list");
+  await inBusiness(`[...card.querySelectorAll(".business-row .link")].filter((b) => b.textContent === "Change price")[1].click();`);
+  await both("admin-business-price");
+  await inBusiness(`[...card.querySelectorAll("button")].find((b) => b.textContent === "Keep").click(); [...card.querySelectorAll(".business-row .link")].filter((b) => b.textContent === "End access")[1].click();`);
+  await both("admin-business-end-confirm");
+  await inBusiness(`[...card.querySelectorAll("button")].find((b) => b.textContent === "Keep").click(); [...card.querySelectorAll(".business-row .link")].filter((b) => b.textContent === "End access")[0].click();`);
+  await both("admin-business-end-invited");
+  await inBusiness(`[...card.querySelectorAll("button")].find((b) => b.textContent === "Keep").click(); card.querySelector("[name=business-email]").value = "ops@new-lender.example"; card.querySelector("[name=business-price]").value = "0.50"; card.querySelector("form.business-form button[type=submit]").click();`);
+  await both("admin-business-invite-error");
+  sidebar.setBounds({ ...bounds, width: sidebar.getMinimumSize()[0]! });
+  await both("admin-business-narrow");
+  sidebar.setBounds(bounds);
+  business({ state: "offline", accounts: [], problem: "Can't reach OneProfile's server. Check your internet connection and try again." });
+  await both("admin-business-offline");
   await js(`document.getElementById("admin-close").click()`);
   await both("admin-closed");
   // A tester's own account: Pro through its last day, then over.
@@ -2866,6 +2904,24 @@ async function snapshotOwner(
   await settle();
   devices(tester);
   await both("account-tester-ended");
+  // A Business account's own: invited at its price, then on it with any number of computers, ending as the owner ended it, and ended.
+  plan({ state: "EXPIRED", plan: "business", maxProfiles: null, role: null, allowed: false, reason: "business_invited", businessPriceCents: 49900, testerEndsAt: null, trialSignupsLeft: null, trialSignups: null });
+  await settle();
+  devices({ state: "unavailable", devices: [], limits: null });
+  await both("account-business-invited");
+  const renews = new Date(Date.now() + 30 * day).toISOString();
+  plan({ state: "ACTIVE", plan: "business", maxProfiles: null, allowed: true, reason: "subscription_active", businessPriceCents: 49900, periodEnd: renews });
+  await settle();
+  devices({ state: "active", devices: [{ ...mac, current: true }, { ...pc, status: "ACTIVE" }, third], limits: { maxDevices: null, used: 3, swapsPer30Days: null, swapsLeft: null, nextSwapAt: null } });
+  ui.send("profiles:claim", { profile: "Sam Sample", included: true, used: 7, max: null } satisfies ProfileClaimView);
+  await both("account-business-active");
+  plan({ state: "CANCELLED", plan: "business", maxProfiles: null, allowed: true, reason: "cancelled_until_period_end", businessPriceCents: 49900, periodEnd: renews, cancelAtPeriodEnd: true, businessEndsAt: renews });
+  await settle();
+  await both("account-business-ending");
+  plan({ state: "EXPIRED", plan: "business", maxProfiles: null, allowed: false, reason: "business_ended", businessPriceCents: 49900, periodEnd: null, cancelAtPeriodEnd: false, businessEndsAt: new Date(Date.now() - day).toISOString() });
+  await settle();
+  devices({ state: "unavailable", devices: [], limits: null });
+  await both("account-business-ended");
 }
 
 /**

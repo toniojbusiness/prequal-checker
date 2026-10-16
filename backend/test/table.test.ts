@@ -38,6 +38,7 @@ test("an account's record is one consistent query on its partition, every page o
     trial: { PK: "USER#u", SK: "TRIAL", plan: "pro", startedAt: "a", endsAt: "b" },
     subscription: { PK: "USER#u", SK: "SUBSCRIPTION", status: "ACTIVE", plan: "pro" },
     tester: { PK: "USER#u", SK: "TESTER", grantedBy: "o", grantedAt: "c" },
+    business: null,
     entitlements: { PK: "USER#u", SK: "ENTITLEMENTS", maxDevices: 3 },
     devices: [],
     profiles: [],
@@ -54,7 +55,7 @@ test("an account's record is one consistent query on its partition, every page o
 });
 
 test("a new account's record is empty", async () => {
-  assert.deepEqual(await table(() => ({ Items: [] })).accounts.record("u"), { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], profiles: [], lease: null, usage: null });
+  assert.deepEqual(await table(() => ({ Items: [] })).accounts.record("u"), { account: null, trial: null, subscription: null, tester: null, business: null, entitlements: null, devices: [], profiles: [], lease: null, usage: null });
 });
 
 test("a plan's entitlements are its PLAN# item, read as it is", async () => {
@@ -185,7 +186,7 @@ test("an account's devices and profile claims are sorted into its record, each n
   }));
   const record = await accounts.record("u");
   assert.deepEqual(record.devices.map((device) => [device.installationId, device.status]), [[DEVICE.installationId, "ACTIVE"]]);
-  assert.deepEqual(Object.keys(record).sort(), ["account", "devices", "entitlements", "lease", "profiles", "subscription", "tester", "trial", "usage"]);
+  assert.deepEqual(Object.keys(record).sort(), ["account", "business", "devices", "entitlements", "lease", "profiles", "subscription", "tester", "trial", "usage"]);
   assert.deepEqual(record.profiles.map((profile) => profile.key), ["key1"]);
 });
 
@@ -333,8 +334,18 @@ test("the testers are listed from GSI1, every page, each the account of its own 
     { grantedBy: "o", grantedAt: "t1", userId: "a" },
     { grantedBy: "o", grantedAt: "t2", cancelledAt: "t3", userId: "b" },
   ]);
-  assert.deepEqual((sent[0] as QueryCommand).input, { TableName: "prequal-checker-test", IndexName: "GSI1", KeyConditionExpression: "GSI1PK = :testers", ExpressionAttributeValues: { ":testers": "TESTERS" } });
+  assert.deepEqual((sent[0] as QueryCommand).input, { TableName: "prequal-checker-test", IndexName: "GSI1", KeyConditionExpression: "GSI1PK = :index", ExpressionAttributeValues: { ":index": "TESTERS" } });
   assert.deepEqual((sent[1] as QueryCommand).input.ExclusiveStartKey, { PK: "USER#a", SK: "TESTER", GSI1PK: "TESTERS", GSI1SK: "USER#a" });
+});
+
+test("the Business invitations are listed from GSI1, each the account of its own key; an invitation is put only where none still runs", async () => {
+  const { sent, accounts } = table(() => ({ Items: [{ PK: "USER#a", SK: "BUSINESS", GSI1PK: "BUSINESS", GSI1SK: "USER#a", invitedBy: "o", invitedAt: "t1", priceCents: 49900, priceId: "price_1", userId: "someone-else" }, { PK: "USER#b", SK: "TESTER", GSI1PK: "BUSINESS" }] }));
+  assert.deepEqual(await accounts.businesses(), [{ invitedBy: "o", invitedAt: "t1", priceCents: 49900, priceId: "price_1", userId: "a" }]);
+  assert.deepEqual((sent[0] as QueryCommand).input, { TableName: "prequal-checker-test", IndexName: "GSI1", KeyConditionExpression: "GSI1PK = :index", ExpressionAttributeValues: { ":index": "BUSINESS" } });
+  const invite = { invitedBy: "o", invitedAt: "2026-10-14T12:00:00Z", priceCents: 49900, priceId: "price_1" };
+  assert.equal(await accounts.inviteBusiness("u", invite, { at: invite.invitedAt, actor: "o", action: "business.invite", target: "u", priceCents: 49900 }), "written");
+  const put = (sent[1] as unknown as { input: { TransactItems: Array<{ Put: { Item: Record<string, unknown>; ConditionExpression: string; ExpressionAttributeValues: Record<string, unknown> } }> } }).input.TransactItems[0]!.Put;
+  assert.deepEqual([put.Item.GSI1PK, put.Item.GSI1SK, put.Item.SK, put.ConditionExpression, put.ExpressionAttributeValues], ["BUSINESS", "USER#u", "BUSINESS", "attribute_not_exists(PK) OR endsAt <= :at", { ":at": "2026-10-14T12:00:00Z" }]);
 });
 
 test("the profile salt is set only if there is none, on an account that exists", async () => {

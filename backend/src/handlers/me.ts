@@ -11,7 +11,7 @@ import { PLAN_PRICES_CENTS } from "../lib/payments.ts";
 import { type PlanId, RUN_PLAN, TRIAL_PLAN, TRIAL_SIGNUPS } from "../lib/plans.ts";
 import { newProfileSalt } from "../lib/profiles.ts";
 import { monthEnd, runCustomer, runsIn } from "../lib/runs.ts";
-import { sessionView } from "../lib/session.ts";
+import { severalSessions, sessionView } from "../lib/session.ts";
 import { CURRENT_TERMS, termsOf } from "../lib/terms.ts";
 
 export interface MeOptions {
@@ -40,7 +40,9 @@ export interface MeOptions {
  *
  * It says whether the account is the owner's or a tester's (`account.role`, `account.tester`,
  * roles.ts), from the token's group and the account's own items, never from the app: neither starts
- * a trial, and the owner's has no limits (null).
+ * a trial, and the owner's has no limits (null). And the owner's invitation to OneProfile Business
+ * (`account.business`, business.ts), which starts no trial either: its price, and how it stands. A
+ * Business account's computers each hold a session of their own (`session` HELD on any active one).
  */
 export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
   const now = options.now ?? (() => new Date());
@@ -65,12 +67,12 @@ export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
       const standing = standingOf(record, caller);
       const accepted = record.account?.termsVersion === CURRENT_TERMS;
       const salt = accepted ? (record.account?.profileSalt ?? (await table.profileSalt(caller.userId, newProfileSalt()))) : null;
-      const session = sessionView(record, caller, at);
+      const session = sessionView(record, caller, at, severalSessions(status) && standing === "ACTIVE");
       const usage = runCustomer(record, status) ? { runs: runsIn(record.usage, monthEnd(at)), centsPerRun: PLAN_PRICES_CENTS[RUN_PLAN] } : null;
       return json(200, {
         userId: caller.userId,
         terms: termsOf(record.account?.termsVersion),
-        account: { state: status.state, plan: status.plan, access: accessOf(record, status), trial: status.trial, subscription: status.subscription, usage, role: status.role, tester: status.tester },
+        account: { state: status.state, plan: status.plan, access: accessOf(record, status), trial: status.trial, subscription: status.subscription, usage, role: status.role, tester: status.tester, business: status.business },
         entitlements,
         ...(standing ? { device: { status: standing, swapsLeft: swapsLeft(record.account, entitlements ? entitlements.swapsPer30Days : 0, at).left } } : {}),
         ...(session ? { session } : {}),
@@ -84,10 +86,11 @@ export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
 /**
  * Whether the account is to get its trial now: the current terms accepted, never a trial or a
  * subscription, not disabled, and neither the owner's nor ever a tester's (whose access isn't a
- * customer's: a grant ended is over, not a trial's start).
+ * customer's: a grant ended is over, not a trial's start), nor ever invited to OneProfile Business
+ * (whose checkout is all it is offered).
  */
 function trialDue(record: AccountRecord, caller: Caller): boolean {
-  return record.account?.termsVersion === CURRENT_TERMS && !record.account.disabledAt && !record.trial && !record.subscription && !record.tester && !caller.owner;
+  return record.account?.termsVersion === CURRENT_TERMS && !record.account.disabledAt && !record.trial && !record.subscription && !record.tester && !record.business && !caller.owner;
 }
 
 /**

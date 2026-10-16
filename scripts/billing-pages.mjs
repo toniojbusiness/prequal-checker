@@ -30,11 +30,11 @@ export const BILLING = "billing";
 
 /** Each page: its title, heading and what it says. */
 export const PAGES = {
-  // After Checkout: Pro subscribed, a card saved for OneProfile Run, or a run's payment its bank asked to confirm.
+  // After Checkout: Pro or Business subscribed, a card saved for OneProfile Run, or a run's payment its bank asked to confirm.
   success: {
     title: "Thank you",
     lines: [
-      "Stripe emails your receipt for any payment you made. Saving a card for OneProfile Run charges nothing now: each run is charged as it starts.",
+      "Stripe emails your receipt for any payment you made. OneProfile Business, by invitation, is billed monthly at the price agreed for your account. Saving a card for OneProfile Run charges nothing now: each run is charged as it starts.",
       "Your plan takes the free trial's place, so its 30-sign-up limit no longer applies.",
       "Return to OneProfile: your plan shows there within a moment, and a run whose payment you confirmed starts when you start it again. You can close this tab.",
     ],

@@ -74,7 +74,7 @@ test("the machine key is read once a process, and again after a read that found 
 });
 
 const NOW = Date.parse("2026-10-14T12:00:00Z");
-const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pro", maxProfiles: 1, usage: null, role: null, testerEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view });
+const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pro", maxProfiles: 1, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view });
 const status = (view: Partial<PlanView>, now = NOW) => planStatus(plan(view), now, { locale: "en-US", timeZone: "UTC" });
 
 const SUBSCRIBE = [

@@ -103,7 +103,8 @@ test("the plans' prices are the terms of service's", () => {
 test("a first setup makes the products, Pro's monthly USD price by lookup key (Run's none), the portal's settings, and the webhook endpoint, its secret put in the stack's", async () => {
   const stripe = account();
   const { webhookEndpoint } = await setUpStripe(stripe.deps());
-  assert.deepEqual([...stripe.products.keys()], [PRODUCTS.pro.id, PRODUCTS.run.id]);
+  assert.deepEqual([...stripe.products.keys()], [PRODUCTS.pro.id, PRODUCTS.run.id, PRODUCTS.business.id]);
+  assert.deepEqual([stripe.products.get("oneprofile-business")?.name, stripe.products.get("oneprofile-business")?.metadata], ["OneProfile Business", { plan: "business" }], "Business's product, its prices each an account's own");
   assert.deepEqual([stripe.products.get("oneprofile-pro")?.unit_label, stripe.products.get("oneprofile-run")?.unit_label], [undefined, "run"], "Run's unit, as a run's payment page names it");
   assert.equal(stripe.products.get("oneprofile-run")?.description, "1 computer and any number of profiles, $19.95 per profile per run, charged when the run starts");
   assert.deepEqual(stripe.meters, [], "no meter: each run is charged as it starts");

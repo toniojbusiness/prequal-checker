@@ -1,6 +1,7 @@
 import { clipboard, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import type { AuthView, DevicesView, PlanView, RunPaymentView, SessionView, TestersView, UpgradeAction, UpgradeView } from "../shared/types";
+import type { AuthView, BusinessPanelView, DevicesView, PlanView, RunPaymentView, SessionView, TestersView, UpgradeAction, UpgradeView } from "../shared/types";
 import type { AuthService } from "./api/authService";
+import type { BusinessService } from "./api/businessService";
 import type { DeviceService } from "./api/deviceService";
 import type { RunService } from "./api/runService";
 import type { SessionService } from "./api/sessionService";
@@ -101,7 +102,7 @@ export function registerAccountIpc(
   ipcMain.handle("upgrade:start", (event, action: unknown, plan: unknown): Promise<UpgradeView> => {
     fromSidebar(event);
     if (!UPGRADE_ACTIONS.includes(action as UpgradeAction)) return Promise.resolve(upgrade().view());
-    return upgrade().start(action as UpgradeAction, plan === "pro" || plan === "run" ? plan : undefined);
+    return upgrade().start(action as UpgradeAction, plan === "pro" || plan === "run" || plan === "business" ? plan : undefined);
   });
   let watchingTesters = false;
   const tester = (channel: string, work: (...args: unknown[]) => Promise<TestersView>) =>
@@ -128,6 +129,37 @@ export function registerAccountIpc(
     fromSidebar(event);
     const url = document === "terms" || document === "privacy" ? auth().documentUrl(document) : null;
     if (url) void shell.openExternal(url);
+  });
+}
+
+/**
+ * The owner's OneProfile Business accounts (businessService.ts), for the Admin view's Business
+ * panel, from the sidebar's own page only, which offers it only when the backend says the account is
+ * the owner's: the backend refuses every one of these for any other, whatever the sidebar asks. The
+ * temporary password shown is copied by the main process, which holds it: the renderer only asks.
+ */
+export function registerBusinessIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void, business: () => BusinessService, send: (view: BusinessPanelView) => void): void {
+  let watching = false;
+  const handle = (channel: string, work: (...args: unknown[]) => Promise<BusinessPanelView> | BusinessPanelView) =>
+    ipcMain.handle(channel, (event, ...args: unknown[]) => {
+      fromSidebar(event);
+      if (!watching) {
+        watching = true;
+        business().onChange(send);
+      }
+      return work(...args);
+    });
+  const cents = (value: unknown): number => (typeof value === "number" ? value : Number.NaN);
+  handle("business:get", () => business().current());
+  handle("business:invite", (email, priceCents, note) => business().invite(text(email), cents(priceCents), text(note)));
+  handle("business:price", (userId, priceCents) => business().changePrice(text(userId), cents(priceCents)));
+  handle("business:end", (userId, when) => business().end(text(userId), when === "now" ? "now" : "period_end"));
+  handle("business:dismiss-password", () => business().dismissPassword());
+  ipcMain.handle("business:copy-password", (event): boolean => {
+    fromSidebar(event);
+    const password = business().issuedPassword();
+    if (password) clipboard.writeText(password);
+    return !!password;
   });
 }
 

@@ -17,6 +17,7 @@ const sub = (more: Partial<ProviderSubscription> = {}): ProviderSubscription => 
   userId: "user-123",
   itemId: "si_1",
   runFrom: null,
+  priceAccount: null,
   ...more,
 });
 /** What the account may do with `item` as its subscription, at `at`. */

@@ -155,8 +155,34 @@ export interface TesterItem {
   cancelledBy?: string;
 }
 
+/**
+ * The account's BUSINESS item: the owner's invitation to OneProfile Business (business.ts), at the
+ * monthly price agreed for the account, which Stripe holds as a price of the account's own. Only
+ * an account with one may check out Business, and its Business subscription gives access only
+ * while the invitation runs: until the owner ends it (`endsAt`, at once or at the paid period's
+ * end). In GSI1 under BUSINESS, which lists them for the owner.
+ */
+export interface BusinessItem {
+  /** The owner's user id. */
+  invitedBy: string;
+  invitedAt: string;
+  /** The monthly price agreed, in US cents. */
+  priceCents: number;
+  /** Stripe's price of it (price_...), made for this account alone: a new one each time the price changes. */
+  priceId: string;
+  /** The owner's own note on the account (who it is), never shown to the customer. */
+  note?: string;
+  /** When the price last changed: from the next billing period. */
+  priceChangedAt?: string;
+  /** When the owner ended its access, and when that access ends: then, or at the paid period's end. */
+  endedAt?: string;
+  endsAt?: string;
+  /** The owner's user id. */
+  endedBy?: string;
+}
+
 /** What the record of an administrative action says was done (an AUDIT item). */
-export const AUDIT_ACTIONS = ["tester.invite", "tester.grant", "tester.cancel", "owner.add", "owner.remove"] as const;
+export const AUDIT_ACTIONS = ["tester.invite", "tester.grant", "tester.cancel", "owner.add", "owner.remove", "business.invite", "business.price", "business.end"] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 /**
@@ -175,6 +201,10 @@ export interface AuditEntry {
   endsAt?: string;
   /** Whether a temporary password was made for the account (shown once to the owner or the operator, never kept). */
   invited?: boolean;
+  /** A Business invitation's monthly price, in US cents, as invited or changed to. */
+  priceCents?: number;
+  /** When a Business invitation's access was ended: at once, or at the paid period's end. */
+  ending?: "now" | "period_end";
 }
 
 /** Everything about an account the request is authorized with, from one query on its partition. */
@@ -184,6 +214,8 @@ export interface AccountRecord {
   subscription: SubscriptionItem | null;
   /** The owner's grant of tester access, running or ended; null for an account never made a tester. */
   tester: TesterItem | null;
+  /** The owner's invitation to OneProfile Business, running or ended; null for an account never invited. */
+  business: BusinessItem | null;
   /** The account's ENTITLEMENTS item: its overrides of the plan's limits, if support granted any. */
   entitlements: Record<string, unknown> | null;
   /** Its DEVICE# items, removed ones too. */
@@ -197,10 +229,10 @@ export interface AccountRecord {
 }
 
 /** The record of an account that has no items. */
-export const EMPTY_RECORD: Readonly<AccountRecord> = { account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], profiles: [], lease: null, usage: null };
+export const EMPTY_RECORD: Readonly<AccountRecord> = { account: null, trial: null, subscription: null, tester: null, business: null, entitlements: null, devices: [], profiles: [], lease: null, usage: null };
 
 /** A new record to sort an account's items into. */
-export const emptyRecord = (): AccountRecord => ({ account: null, trial: null, subscription: null, tester: null, entitlements: null, devices: [], profiles: [], lease: null, usage: null });
+export const emptyRecord = (): AccountRecord => ({ account: null, trial: null, subscription: null, tester: null, business: null, entitlements: null, devices: [], profiles: [], lease: null, usage: null });
 
 /** How a write conditioned on what was read went: made, or not, as something changed since (read again and decide again). */
 export type Written = "written" | "conflict";
@@ -310,6 +342,24 @@ export type TrialSignupOutcome = "taken" | "exists" | "conflict";
 /** A tester as the owner's list has it: the grant, and whose account it is. */
 export type TesterGrant = TesterItem & { userId: string };
 
+/** A Business invitation as the owner's list has it: the invitation, and whose account it is. */
+export type BusinessInvite = BusinessItem & { userId: string };
+
+/** A Business price change: the new price, on condition the invitation still has the one read (`seenPriceId`) and hasn't been ended. */
+export interface BusinessPriceChange {
+  priceCents: number;
+  priceId: string;
+  at: string;
+  seenPriceId: string;
+}
+
+/** A Business invitation's end: when the owner ended it, and when its access ends (then, or the paid period's end). */
+export interface BusinessEnd {
+  at: string;
+  endsAt: string;
+  by: string;
+}
+
 /** The accounts in the table: what the routes read and write of them. */
 export interface Accounts {
   /** The account's ACCOUNT item, read consistently (a write a moment ago is seen), or null before its first write. */
@@ -377,6 +427,23 @@ export interface Accounts {
   cancelTester(userId: string, cancel: { at: string; by: string }, audit: AuditEntry): Promise<Written>;
   /** Every tester the owner made, running or ended, from GSI1 (TESTERS): eventually consistent, as an index is. */
   testers(): Promise<TesterGrant[]>;
+  /** The account's BUSINESS item, read consistently, or null for an account never invited. */
+  business(userId: string): Promise<BusinessItem | null>;
+  /**
+   * Invites the account to OneProfile Business (business.ts), and records the action: both or
+   * neither, on condition it has no invitation whose access still runs at `invite.invitedAt` (an
+   * ended one is replaced). "conflict" where it has.
+   */
+  inviteBusiness(userId: string, invite: BusinessItem, audit: AuditEntry): Promise<Written>;
+  /** Changes the invitation's price (BusinessPriceChange), and records it: "conflict" where it changed or was ended since it was read. */
+  priceBusiness(userId: string, change: BusinessPriceChange, audit: AuditEntry): Promise<Written>;
+  /**
+   * Ends the invitation's access at `end.endsAt` (BusinessEnd), and records it: "conflict" where
+   * there is none, or it ends by then already. An end at the period's end may be made sooner.
+   */
+  endBusiness(userId: string, end: BusinessEnd, audit: AuditEntry): Promise<Written>;
+  /** Every Business invitation the owner made, running or ended, from GSI1 (BUSINESS): eventually consistent, as an index is. */
+  businesses(): Promise<BusinessInvite[]>;
   /**
    * Takes or renews the session for `lease.installationId` (access pattern 8): the LEASE put on
    * condition that there is none, it is that installation's, or it ran out by `now`.
@@ -406,6 +473,9 @@ export const leaseKey = (userId: string) => ({ PK: userKey(userId), SK: "LEASE" 
 export const testerKey = (userId: string) => ({ PK: userKey(userId), SK: "TESTER" });
 /** Every tester, in GSI1: the owner's list. */
 export const TESTERS_INDEX = "TESTERS";
+export const businessKey = (userId: string) => ({ PK: userKey(userId), SK: "BUSINESS" });
+/** Every Business invitation, in GSI1: the owner's list. */
+export const BUSINESS_INDEX = "BUSINESS";
 /** The records of administrative actions: one partition, sorted by time (the id after it keeps two at one second apart). */
 export const auditKey = (entry: Pick<AuditEntry, "at">, id: string) => ({ PK: "AUDIT", SK: `${entry.at}#${id}` });
 
@@ -426,6 +496,7 @@ export function sortInto(record: AccountRecord, sk: string, item: Record<string,
   else if (sk === "TRIAL") record.trial = item as unknown as TrialItem;
   else if (sk === "SUBSCRIPTION") record.subscription = item as unknown as SubscriptionItem;
   else if (sk === "TESTER") record.tester = item as unknown as TesterItem;
+  else if (sk === "BUSINESS") record.business = item as unknown as BusinessItem;
   else if (sk === "ENTITLEMENTS") record.entitlements = item;
   // The installation and claim are their sort keys': what an item says of itself can't name another.
   else if (sk.startsWith("DEVICE#")) record.devices.push({ ...item, installationId: sk.slice("DEVICE#".length) } as DeviceItem);
@@ -828,20 +899,76 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
       );
     },
     async testers() {
-      const found: TesterGrant[] = [];
-      let start: Record<string, unknown> | undefined;
-      do {
-        const page = (await client.send(
-          new QueryCommand({ TableName: tableName, IndexName: "GSI1", KeyConditionExpression: "GSI1PK = :testers", ExpressionAttributeValues: { ":testers": TESTERS_INDEX }, ...(start ? { ExclusiveStartKey: start } : {}) }),
-        )) as { Items?: Record<string, unknown>[]; LastEvaluatedKey?: Record<string, unknown> };
-        for (const item of page.Items ?? []) {
-          const { PK, SK, GSI1PK, GSI1SK, ...grant } = item;
-          // The account is its key's: what an item says of itself can't name another.
-          if (typeof PK === "string" && PK.startsWith("USER#") && SK === "TESTER") found.push({ ...(grant as unknown as TesterItem), userId: PK.slice("USER#".length) });
-        }
-        start = page.LastEvaluatedKey;
-      } while (start);
-      return found;
+      return (await indexed(TESTERS_INDEX, "TESTER")).map(({ userId, item }) => ({ ...(item as unknown as TesterItem), userId }));
+    },
+    async business(userId) {
+      const { Item } = (await client.send(new GetCommand({ TableName: tableName, Key: businessKey(userId), ConsistentRead: true }))) as { Item?: Record<string, unknown> };
+      if (!Item) return null;
+      const { PK: _pk, SK: _sk, GSI1PK: _gpk, GSI1SK: _gsk, ...invite } = Item;
+      return invite as unknown as BusinessItem;
+    },
+    async inviteBusiness(userId, invite, audit) {
+      return written(
+        client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                // In GSI1 under BUSINESS: the owner's list. An invitation whose access ended may be replaced; one still running may not.
+                Put: {
+                  TableName: tableName,
+                  Item: { ...businessKey(userId), GSI1PK: BUSINESS_INDEX, GSI1SK: userKey(userId), ...invite },
+                  ConditionExpression: "attribute_not_exists(PK) OR endsAt <= :at",
+                  ExpressionAttributeValues: { ":at": invite.invitedAt },
+                },
+              },
+              auditPut(audit),
+            ],
+          }),
+        ),
+      );
+    },
+    async priceBusiness(userId, { priceCents, priceId, at, seenPriceId }, audit) {
+      return written(
+        client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: businessKey(userId),
+                  UpdateExpression: "SET priceCents = :cents, priceId = :price, priceChangedAt = :at",
+                  ConditionExpression: "priceId = :seen AND attribute_not_exists(endedAt)",
+                  ExpressionAttributeValues: { ":cents": priceCents, ":price": priceId, ":at": at, ":seen": seenPriceId },
+                },
+              },
+              auditPut(audit),
+            ],
+          }),
+        ),
+      );
+    },
+    async endBusiness(userId, { at, endsAt, by }, audit) {
+      return written(
+        client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: businessKey(userId),
+                  UpdateExpression: "SET endedAt = :at, endsAt = :ends, endedBy = :by",
+                  ConditionExpression: "attribute_exists(PK) AND (attribute_not_exists(endsAt) OR endsAt > :ends)",
+                  ExpressionAttributeValues: { ":at": at, ":ends": endsAt, ":by": by },
+                },
+              },
+              auditPut(audit),
+            ],
+          }),
+        ),
+      );
+    },
+    async businesses() {
+      return (await indexed(BUSINESS_INDEX, "BUSINESS")).map(({ userId, item }) => ({ ...(item as unknown as BusinessItem), userId }));
     },
     async putLease(userId, lease, now) {
       // Every process of one installation renews the same lease: each passes this condition, so
@@ -876,6 +1003,22 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
       );
     },
   };
+
+  /** The items of sort key `sk` under `index` in GSI1, each with the account whose it is: its key's, as what an item says of itself can't name another. */
+  async function indexed(index: string, sk: string): Promise<Array<{ userId: string; item: Record<string, unknown> }>> {
+    const found: Array<{ userId: string; item: Record<string, unknown> }> = [];
+    let start: Record<string, unknown> | undefined;
+    do {
+      const page = (await client.send(
+        new QueryCommand({ TableName: tableName, IndexName: "GSI1", KeyConditionExpression: "GSI1PK = :index", ExpressionAttributeValues: { ":index": index }, ...(start ? { ExclusiveStartKey: start } : {}) }),
+      )) as { Items?: Record<string, unknown>[]; LastEvaluatedKey?: Record<string, unknown> };
+      for (const { PK, SK, GSI1PK: _pk, GSI1SK: _sk, ...item } of page.Items ?? []) {
+        if (typeof PK === "string" && PK.startsWith("USER#") && SK === sk) found.push({ userId: PK.slice("USER#".length), item });
+      }
+      start = page.LastEvaluatedKey;
+    } while (start);
+    return found;
+  }
 
   /** The Put of `audit`'s AUDIT item, made once: its key's id keeps it apart from any other. */
   function auditPut(audit: AuditEntry) {

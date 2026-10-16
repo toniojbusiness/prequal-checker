@@ -13,13 +13,15 @@ const SECOND = 1000;
 const HOUR = 3_600_000;
 const GRACE = PAST_DUE_GRACE_HOURS * HOUR;
 
-type Items = Partial<Pick<AccountRecord, "account" | "trial" | "subscription" | "tester">> & { trialRefused?: TrialRefused; owner?: boolean };
+type Items = Partial<Pick<AccountRecord, "account" | "trial" | "subscription" | "tester" | "business">> & { trialRefused?: TrialRefused; owner?: boolean };
 const accepted = { termsVersion: "2026-10", createdAt: ms(-48 * HOUR) };
 /** A trial of 30 sign-ups with `used` of them taken (the last at `usedUpAt`, where all are). */
 const trial = (used = 0, extra: Record<string, unknown> = {}) => ({ plan: "pro", startedAt: ms(-HOUR), signups: 30, signupsUsed: used, ...extra });
 const FINISH = TRIAL_FINISH_MINUTES * 60_000;
 const subscription = (status: string, extra: Record<string, unknown> = {}) => ({ status, plan: "run", currentPeriodEnd: ms(20 * 24 * HOUR), ...extra });
 const tester = (endsAt?: string, extra: Record<string, unknown> = {}) => ({ grantedBy: "owner-id", grantedAt: ms(-24 * HOUR), ...(endsAt === undefined ? {} : { endsAt }), ...extra });
+/** The owner's invitation to Business, at $499 a month, ending at `endsAt` where given. */
+const invite = (endsAt?: string) => ({ invitedBy: "owner-id", invitedAt: ms(-24 * HOUR), priceCents: 49900, priceId: "price_1", ...(endsAt === undefined ? {} : { endedAt: ms(-HOUR), endsAt }) });
 const status = (items: Items, now = NOW) => accountStatus({ account: null, trial: null, subscription: null, ...items }, now);
 
 const cases: Array<[string, Items, string, string]> = [
@@ -88,6 +90,17 @@ const cases: Array<[string, Items, string, string]> = [
   ["a tester cancelled who subscribed", { account: accepted, tester: tester(undefined, { cancelledAt: ms(-HOUR) }), subscription: subscription("ACTIVE") }, "ACTIVE", "subscription_active"],
   ["a tester ended, within a trial it had", { account: accepted, tester: tester(ms(-HOUR)), trial: trial(5) }, "TRIAL", "trial"],
   ["a tester, disabled", { account: { ...accepted, disabledAt: ms(-HOUR) }, tester: tester() }, "DISABLED", "account_disabled"],
+
+  // OneProfile Business: an invitation with no Business subscription on is EXPIRED, over a trial or Run; its subscription gives access only while the invitation runs.
+  ["invited to Business, nothing else", { account: accepted, business: invite() }, "EXPIRED", "business_invited"],
+  ["invited to Business, within a trial", { account: accepted, business: invite(), trial: trial(5) }, "EXPIRED", "business_invited"],
+  ["invited to Business, on Run", { account: accepted, business: invite(), subscription: subscription("ACTIVE") }, "EXPIRED", "business_invited"],
+  ["on Business, paid", { account: accepted, business: invite(), subscription: subscription("ACTIVE", { plan: "business" }) }, "ACTIVE", "subscription_active"],
+  ["on Business, its period ended", { account: accepted, business: invite(), subscription: subscription("CANCELLED", { plan: "business", currentPeriodEnd: ms(-SECOND) }) }, "EXPIRED", "business_invited"],
+  ["on Business, ending at a millisecond from now as the owner ended it", { account: accepted, business: invite(ms(1)), subscription: subscription("CANCELLED", { plan: "business", currentPeriodEnd: ms(1) }) }, "CANCELLED", "cancelled_until_period_end"],
+  ["on Business, its access ended by the owner", { account: accepted, business: invite(ms(0)), subscription: subscription("ACTIVE", { plan: "business" }) }, "EXPIRED", "business_ended"],
+  ["on Business with no invitation", { account: accepted, subscription: subscription("ACTIVE", { plan: "business" }) }, "EXPIRED", "business_ended"],
+  ["invited to Business, a tester", { account: accepted, business: invite(), tester: tester() }, "TESTER", "tester"],
 ];
 
 for (const [name, items, state, reason] of cases) {

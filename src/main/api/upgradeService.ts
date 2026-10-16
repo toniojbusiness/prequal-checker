@@ -32,7 +32,8 @@ export interface UpgradeOptions {
 
 /**
  * Where every Subscribe, Switch, Resubscribe, Fix payment, Manage, Update card and Confirm payment
- * button leads: Stripe Checkout to subscribe to Pro or save a card for Run, or to move to the other
+ * button leads: Stripe Checkout to subscribe to Pro or Business (an account the owner invited) or
+ * save a card for Run, or to move to the other
  * plan (POST /billing/checkout, which sends an account already on the plan, moving to it, or with
  * a payment to fix, to the customer portal instead); the customer portal to change the card, renew
  * or cancel (POST /billing/portal); and for a run whose card's bank asked the customer to confirm
@@ -128,10 +129,12 @@ function problemOf(err: unknown): string {
   if (err instanceof ApiError && err.code === "account_disabled") return "This account is turned off, so it can't subscribe.";
   if (err instanceof ApiError && err.code === "no_billing_account") return "There's no subscription to manage yet: subscribe first.";
   if (err instanceof ApiError && err.code === "billing_exempt") return "This account isn't billed: there's nothing to pay.";
+  if (err instanceof ApiError && err.code === "business_not_invited") return "OneProfile Business is by invitation only.";
+  if (err instanceof ApiError && err.code === "business_invited") return "This account is invited to OneProfile Business: subscribe to Business instead.";
   if (err instanceof ApiError && err.code === "device_removed") return "This computer was removed from your account.";
   if (err instanceof ApiError && err.code === "plan_too_small") {
     const { plan, maxDevices, maxProfiles, devices, profiles } = err.details;
-    const name = plan === "pro" ? "OneProfile Pro" : "OneProfile Run";
+    const name = plan === "pro" ? "OneProfile Pro" : plan === "business" ? "OneProfile Business" : "OneProfile Run";
     // People can't be removed: an account with more than the plan's stays on Run, which takes any number.
     if (typeof maxProfiles === "number" && typeof profiles === "number" && profiles > maxProfiles) {
       return `${name} allows ${maxProfiles} people's profiles, and this account has ${profiles}, so it stays on OneProfile Run, which allows any number.`;

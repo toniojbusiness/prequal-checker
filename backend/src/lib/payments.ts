@@ -5,8 +5,9 @@ import { isPlan, type PlanId, RUN_PLAN } from "./plans.ts";
 /**
  * Payments (Phase 8, docs/aws-architecture.md): what the backend asks of its payment provider,
  * Stripe (stripe.ts), as an interface the routes and tests share. The provider holds the cards and
- * takes the money; the backend only opens its pages (Checkout to subscribe to Pro or save a card
- * for Run, the customer portal to change the card or cancel), charges a OneProfile Run account's
+ * takes the money; the backend only opens its pages (Checkout to subscribe to Pro or Business or
+ * save a card for Run, the customer portal to change the card or cancel), makes each Business
+ * account's own price as the owner invites it, changes it or ends it (business.ts), charges a OneProfile Run account's
  * saved card as each run starts and refunds a charged run that never started (runs.ts), and learns
  * what happened to a subscription from the provider's signed webhook, which alone writes an
  * account's SUBSCRIPTION item. Nothing the app says about a payment is ever believed.
@@ -19,11 +20,23 @@ export type PricedPlan = (typeof PRICED_PLANS)[number];
 /** Each priced plan's price, found in the provider by this lookup key (backend/scripts/stripe.ts makes it), never by an id written in code. */
 export const PRICE_LOOKUP_KEYS: Readonly<Record<PricedPlan, string>> = { pro: "oneprofile-pro-monthly" };
 
-/** What each plan costs, in US cents: Pro a month, Run a run of one profile. The terms of service's prices (legal/terms-of-service.md, section 4), which the setup script makes the provider's. */
-export const PLAN_PRICES_CENTS: Readonly<Record<PlanId, number>> = { pro: 5995, run: 1995 };
+/**
+ * What each plan with one price for all costs, in US cents: Pro a month, Run a run of one profile.
+ * The terms of service's prices (legal/terms-of-service.md, section 4), which the setup script makes
+ * the provider's. Business's is agreed per account, a price of its own (businessLookupKey).
+ */
+export const PLAN_PRICES_CENTS: Readonly<Record<"pro" | "run", number>> = { pro: 5995, run: 1995 };
 
 /** Run's product in the provider, which an on-session payment of a run names (backend/scripts/stripeSetup.ts makes it). */
 export const RUN_PRODUCT = "oneprofile-run";
+
+/** Business's product in the provider, which each invited account's own monthly price is of (backend/scripts/stripeSetup.ts makes it). */
+export const BUSINESS_PRODUCT = "oneprofile-business";
+
+/** The lookup key of the account's own Business price: moved to the new one each time its price changes. */
+export function businessLookupKey(userId: string): string {
+  return `oneprofile-business-${userId}`;
+}
 
 /** The subscription metadata that moves the account to Run once the subscription ends: the time it ends, as it was when the move was asked for (ISO 8601). */
 export const RUN_FROM_METADATA = "oneprofile_run_from";
@@ -53,6 +66,8 @@ export interface ProviderSubscription {
   itemId: string | null;
   /** Where a move to Run was asked for while it was on (RUN_FROM_METADATA): the time it was to end, when Run takes its place. */
   runFrom: string | null;
+  /** The account its price was made for: a Business price's (its metadata's userId), each made for one invited account; null for any other. */
+  priceAccount: string | null;
 }
 
 /** A webhook's event, its signature checked: which subscription, Checkout session and account it is about, for the handler to read them again. */
@@ -139,11 +154,25 @@ export interface PaymentProvider {
   /**
    * A Checkout page for the account `userId` (its client_reference_id) and the customer, coming
    * back to `successUrl` or `cancelUrl`: for Pro, subscribing to its price (found by its lookup
-   * key); for Run, saving a card for the runs to be charged on as they start (setup mode, no
-   * subscription). Any of the customer's checkouts still open are closed first, so only one can be
-   * completed.
+   * key); for Business, to the account's own price (`priceId`, its invitation's); for Run, saving a
+   * card for the runs to be charged on as they start (setup mode, no subscription). Any of the
+   * customer's checkouts still open are closed first, so only one can be completed.
    */
-  createCheckout(request: { userId: string; customerId: string; plan: PlanId; successUrl: string; cancelUrl: string }): Promise<{ url: string }>;
+  createCheckout(request: { userId: string; customerId: string; plan: PlanId; priceId?: string; successUrl: string; cancelUrl: string }): Promise<{ url: string }>;
+  /**
+   * A monthly price of `amountCents` on Business's product, made for the account `userId` alone (its
+   * metadata says whose), its lookup key moved to it (businessLookupKey): the price id.
+   */
+  createBusinessPrice(request: { userId: string; amountCents: number }): Promise<string>;
+  /** Archives the price `priceId`, so no checkout can be made of it: the subscriptions on it stay as they are. */
+  archivePrice(priceId: string): Promise<void>;
+  /** Moves the subscription `id` to the price `priceId` from its next billing period: nothing prorated, the period paid for as it was. */
+  changeSubscriptionPrice(id: string, priceId: string): Promise<void>;
+  /**
+   * Ends the subscription `id`: at once (cancelled now, nothing prorated or refunded), or at its
+   * paid period's end. Resolves to when it ends.
+   */
+  endSubscription(id: string, when: "now" | "period_end"): Promise<{ endsAt: string }>;
   /** A customer portal session, returning to `returnUrl`: the card, the invoices, cancelling Pro at the period's end and renewing it. */
   createPortal(request: { customerId: string; returnUrl: string }): Promise<{ url: string }>;
   /** The event `body` (the request's exact bytes) is, if `signature` is the provider's for it; SignatureInvalid otherwise. */

@@ -1,4 +1,4 @@
-import { type AccountItem, type Accounts, type AuditEntry, emptyRecord, type LeaseItem, sortInto, type TesterGrant, type TesterItem } from "../src/lib/accounts.ts";
+import { type AccountItem, type Accounts, type AuditEntry, type BusinessInvite, type BusinessItem, emptyRecord, type LeaseItem, sortInto, type TesterGrant, type TesterItem } from "../src/lib/accounts.ts";
 import { PLAN_DEFAULTS } from "../src/lib/plans.ts";
 
 /**
@@ -153,6 +153,47 @@ export function memoryAccounts() {
         if (sk === "TESTER" && item.GSI1PK === "TESTERS") {
           const { GSI1PK, GSI1SK, ...grant } = item;
           found.push({ ...(structuredClone(grant) as unknown as TesterItem), userId: String(pk).slice("USER#".length) });
+        }
+      }
+      return found;
+    },
+    async business(userId) {
+      const found = items.get(key(user(userId), "BUSINESS"));
+      if (!found) return null;
+      const { GSI1PK: _pk, GSI1SK: _sk, ...invite } = found;
+      return structuredClone(invite) as unknown as BusinessItem;
+    },
+    async inviteBusiness(userId, invite, audit) {
+      writing("inviteBusiness");
+      const found = items.get(key(user(userId), "BUSINESS"));
+      if (found && !(typeof found.endsAt === "string" && found.endsAt <= invite.invitedAt)) return "conflict";
+      items.set(key(user(userId), "BUSINESS"), { GSI1PK: "BUSINESS", GSI1SK: user(userId), ...invite });
+      audits.push({ ...audit });
+      return "written";
+    },
+    async priceBusiness(userId, { priceCents, priceId, at, seenPriceId }, audit) {
+      writing("priceBusiness");
+      const found = items.get(key(user(userId), "BUSINESS"));
+      if (!found || found.priceId !== seenPriceId || found.endedAt) return "conflict";
+      put(user(userId), "BUSINESS", { priceCents, priceId, priceChangedAt: at });
+      audits.push({ ...audit });
+      return "written";
+    },
+    async endBusiness(userId, { at, endsAt, by }, audit) {
+      writing("endBusiness");
+      const found = items.get(key(user(userId), "BUSINESS"));
+      if (!found || (typeof found.endsAt === "string" && found.endsAt <= endsAt)) return "conflict";
+      put(user(userId), "BUSINESS", { endedAt: at, endsAt, endedBy: by });
+      audits.push({ ...audit });
+      return "written";
+    },
+    async businesses() {
+      const found: BusinessInvite[] = [];
+      for (const [k, item] of items) {
+        const [pk, sk] = k.split("|");
+        if (sk === "BUSINESS" && item.GSI1PK === "BUSINESS") {
+          const { GSI1PK, GSI1SK, ...invite } = item;
+          found.push({ ...(structuredClone(invite) as unknown as BusinessItem), userId: String(pk).slice("USER#".length) });
         }
       }
       return found;

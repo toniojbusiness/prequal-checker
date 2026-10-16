@@ -37,6 +37,9 @@ export const MACHINE_KEY = /^[A-Za-z0-9_-]{43}$/;
 /** A Cognito device key: the user pool's region, an underscore and a UUID. */
 const DEVICE_KEY = /^[a-z]{2}(-[a-z]+)+-\d+_[0-9a-f-]{36}$/;
 
+/** A Cognito user id: a UUID, as the owner's routes take one in their path. */
+export const USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 /** A random (version 4) UUID, as the app's installation ids are. */
 export const INSTALLATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 

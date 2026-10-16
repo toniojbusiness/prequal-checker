@@ -127,7 +127,7 @@ const api: Api = {
   openInstaller: () => updateActions.push("installer"),
   // No backend, so no account: the Account card stays hidden.
   getAuth: async () => noAccount,
-  getPlan: async () => ({ state: "unknown", plan: null, maxProfiles: null, usage: null, role: null, testerEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }),
+  getPlan: async () => ({ state: "unknown", plan: null, maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }),
   getUpgrade: async () => ({ open: true, message: null }),
   startUpgrade: async () => ({ open: true, message: null }),
   signUp: noBackend,
@@ -161,6 +161,19 @@ const api: Api = {
     throw new Error("This build of the app has no account service.");
   },
   onTesters: on("testers"),
+  getBusiness: async () => ({ state: "unknown", accounts: [], problem: null, notice: null, issued: null }),
+  dismissBusinessPassword: async () => ({ state: "unknown", accounts: [], problem: null, notice: null, issued: null }),
+  copyBusinessPassword: async () => false,
+  inviteBusiness: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  changeBusinessPrice: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  endBusiness: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  onBusiness: on("business"),
   getSession: async () => ({ state: "unknown", heldBy: null, screen: false, problem: null, notice: null }),
   takeOverSession: async () => {
     throw new Error("This build of the app has no account service.");

@@ -5,6 +5,7 @@ import { Admin } from "./admin.ts";
 import { Api } from "./api.ts";
 import { Auth } from "./auth.ts";
 import type { BackendCode } from "./backendCode.ts";
+import { Business } from "./business.ts";
 import { Data } from "./data.ts";
 import { Devices } from "./devices.ts";
 import { Distribution } from "./distribution.ts";
@@ -51,6 +52,7 @@ export class BackendStack extends Stack {
     new Devices(this, "Devices", { ...features, auth });
     const sites = new Sites(this, "Sites", features);
     new Admin(this, "Admin", { ...features, auth });
+    new Business(this, "Business", { ...features, auth });
     const payments = new Payments(this, "Payments", { ...features, auth, downloadsUrl: distribution.url });
     const deployer = config.github ? new Deployer(this, "Deployer", { ...feature, github: config.github, downloads: distribution.bucket, catalogKey: sites.key }) : null;
     const releaser = config.github ? new Releaser(this, "Releaser", { ...feature, github: config.github, downloads: distribution.bucket }) : null;
