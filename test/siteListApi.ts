@@ -34,7 +34,7 @@ const profile = {
   ssnLast4: "0000", hasAccountPassword: true, hasAccountPasswordNoSpecial: false, hasAccountPasswordLong: false, hasAccountPasswordLongSpecial: false, hasSecurityAnswer: false, hasDriversLicenseNumber: false,
 } as unknown as ProfileView;
 
-const profiles = { active: "a", profiles: [{ id: "a", name: "Sam Sample" }, { id: "b", name: "Sam Sample Jr" }] };
+const profiles = { active: "a", profiles: [{ id: "a", name: "Sam Sample" }, { id: "b", name: "Sam Sample Jr" }], saved: ["a", "b"] };
 const none = () => {};
 const noAccount: AuthView = { available: false, email: null, step: null, terms: null, lastEmail: null, notice: null };
 const noBackend = async (): Promise<AuthView> => {

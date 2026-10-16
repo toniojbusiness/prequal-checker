@@ -130,10 +130,12 @@ void app.whenReady().then(async () => {
       await page.js(`window.api.saveProfile(${JSON.stringify(SAM)})`);
       await page.js(`window.api.saveGmailClient("123-abc.apps.googleusercontent.com", ${JSON.stringify(GMAIL_SECRET)})`);
       assert.equal(await newItems(page), "enabled", "below the limit: 1 of the plan's 2 people");
-      // Alex added as a user does, from the menu, then saved, and Sam in use again.
+      // Alex added as a user does, from the menu: blank, so not counted, and one more may still be added and saved.
       await page.js(`[...document.querySelectorAll("#profile-menu .menu-item")].find((b) => b.textContent === "New blank profile").click()`);
       await fill(page, { profileName: "Alex" }, "Add profile");
       await page.until(`document.getElementById("profile-switch-count").textContent === "2 profiles"`, "the switcher counting 2 profiles");
+      assert.equal(await newItems(page), "enabled", "a blank profile doesn't count: 1 saved of the plan's 2 people");
+      await page.js(`document.getElementById("profile-switch").click()`);
       await page.js(`window.api.saveProfile(${JSON.stringify(ALEX)})`);
       await menuItem(page, "Sam");
       await page.until(`document.getElementById("profile-switch-name").textContent === "Sam"`, "Sam in use again");
@@ -149,10 +151,30 @@ void app.whenReady().then(async () => {
         await page.js(`window.api.checkGate()`);
         await page.until(`(${NEW_ITEMS})() === "enabled"`, `New blank profile enabled on ${plan}`);
       }
+      // A blank profile made while the owner's (any number), then the tester's 2 again: it can't be saved until another is removed.
+      await page.js(`[...document.querySelectorAll("#profile-menu .menu-item")].find((b) => b.textContent === "New blank profile").click()`);
+      await fill(page, { profileName: "Pat" }, "Add profile");
+      await page.until(`document.getElementById("profile-switch-name").textContent === "Pat"`, "Pat, blank, in use");
       user.account = TESTER_ACCOUNT;
       user.maxProfiles = undefined;
       await page.js(`window.api.checkGate()`);
-      await page.until(`(${NEW_ITEMS})() !== "enabled"`, "the tester's limit again");
+      await page.until(`(${NEW_ITEMS})() === "disabled: " + ${JSON.stringify(TESTER_NOTE)}`, "the tester's limit again");
+      await page.js(`document.getElementById("profile-switch").click()`);
+      await page.js(`document.getElementById("profile-edit").click()`);
+      await page.until(`!document.getElementById("profile-form").hidden`, "the editor");
+      const editor = await page.js<{ disabled: boolean; note: string; described: string | null }>(`(() => {
+        const save = [...document.querySelectorAll("#profile-form button")].find((b) => b.textContent === "Add profile");
+        const note = document.getElementById("profile-form-limit");
+        return { disabled: save.disabled, note: note.hidden ? "" : note.textContent, described: save.getAttribute("aria-describedby") };
+      })()`);
+      assert.deepEqual(editor, { disabled: true, note: TESTER_NOTE, described: "profile-form-limit" }, "the blank profile past the limit waits, saying why");
+      await page.js(`document.getElementById("profile-form-limit").scrollIntoView({ block: "center" })`);
+      await page.shot("0-profile-limit-editor");
+      await assert.rejects(page.js(`window.api.saveProfile(${JSON.stringify({ ...ALEX, firstName: "Pat", ssn: "000001111" })})`), (err: Error) => err.message.includes(TESTER_NOTE));
+      await click(page, "Cancel");
+      await menuItem(page, "Delete Pat");
+      await click(page, "Delete Pat");
+      await page.until(`document.getElementById("profile-switch-name").textContent === "Sam"`, "Pat deleted, Sam in use");
       await quit();
       const skip = await commandLine(built, oldHome, ["--skip-site", "bank-of-america", "--reason", "Not for me"]);
       assert.equal(skip.code, 0, skip.output);
@@ -255,7 +277,7 @@ void app.whenReady().then(async () => {
       assert.match(preview, /Sam\s+Details · 1 Site questions answer/);
       assert.match(preview, /Alex\s+Details · 1 Site questions answer/);
       assert.match(preview, /empty profile "Profile 1" goes/);
-      assert.match(preview, /Your plan covers 2 people; this computer will have 2 profiles\./);
+      assert.match(preview, /Your plan covers 2 people; this computer will have 2 saved profiles\./);
       await page.shot("5-import-preview");
       await click(page, "Import 2 profiles");
       await page.until(activity(`Imported from "OneProfile profiles.oneprofile": added "Sam" and "Alex"`), "the import's line in Activity");
@@ -279,12 +301,12 @@ void app.whenReady().then(async () => {
       const preview = await moveText(page);
       assert.match(preview, /This computer has a profile named Sam\./);
       assert.match(preview, /This computer has a profile named Alex\./);
-      assert.match(preview, /Your plan covers 2 people\. Remove one, or switch to OneProfile Run for any number\. This would make 4 here: leave 2 out, or replace one of the same name\./);
+      assert.match(preview, /Your plan covers 2 people\. Remove one, or switch to OneProfile Run for any number\. This would make 4 saved here: leave 2 out, or replace one of the same name\./);
       assert.ok(await page.js<boolean>(`[...document.querySelectorAll("#profile-move button")].find((b) => b.textContent.startsWith("Import")).disabled`), "Import waits for choices that fit");
       await page.shot("7-import-limit");
       await page.js(`[...document.querySelectorAll("#profile-move .choice-option")].find((l) => l.textContent === "Replace Sam").querySelector("input").click()`);
       await page.js(`document.querySelector("#profile-move input[name=moveProfile1]").click()`);
-      assert.match(await moveText(page), /Your plan covers 2 people; this computer will have 2 profiles\./);
+      assert.match(await moveText(page), /Your plan covers 2 people; this computer will have 2 saved profiles\./);
       await page.shot("8-import-replace");
       const result = await page.js<MoveImported>(`new Promise((resolve) => { const done = setInterval(() => { if (document.getElementById("profile-move").hidden) { clearInterval(done); window.api.getProfiles().then(resolve); } }, 100); [...document.querySelectorAll("#profile-move button")].find((b) => b.textContent === "Import 1 profile").click(); })`);
       assert.deepEqual(result.profiles.map((p) => p.name), ["Sam", "Alex"], "replaced in place: no profile added");

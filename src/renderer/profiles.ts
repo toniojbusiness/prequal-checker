@@ -7,6 +7,8 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
 export interface ProfileSwitcher {
   /** Hidden while the profile editor is open, so its edits are never left behind by a switch. */
   setEditing(editing: boolean): void;
+  /** The profiles as the main process has them now: after the editor saved one's details, which then counts toward the plan's people. */
+  update(view: ProfilesView): void;
   render(): void;
 }
 
@@ -26,8 +28,9 @@ interface Options {
 /**
  * The profile card's switcher: the profile in use, and a menu that lists every saved profile to
  * switch to, then New blank profile, New copy, Rename and Delete, then Export and Import of the
- * move file (moveFile.ts). Once the profiles take all the people the plan covers, the two New
- * items are disabled under a note saying so: a profile past it couldn't run. Adding and renaming ask for a name in the card; deleting asks first,
+ * move file (moveFile.ts). Once the profiles with details saved take all the people the plan
+ * covers (a blank one doesn't count), the two New items are disabled under a note saying so: a
+ * profile past it couldn't run. Adding and renaming ask for a name in the card; deleting asks first,
  * naming the profile, and is never offered for the last one. Every change is made by the main
  * process, which also refuses to switch while a site runs.
  */
@@ -49,7 +52,7 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     profiles: () => view,
     imported: async (result) => {
       const before = active();
-      view = { active: result.active, profiles: result.profiles };
+      view = { active: result.active, profiles: result.profiles, saved: result.saved };
       // Another profile in use, or this one's values replaced: everything shown of it is loaded again.
       if (result.active !== before.id || result.replaced.includes(before.name)) await opts.switched(view);
       await opts.changed(view);
@@ -70,7 +73,7 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     try {
       const next = await run();
       const switched = next.active !== view.active;
-      view = { active: next.active, profiles: next.profiles };
+      view = { active: next.active, profiles: next.profiles, saved: next.saved };
       asking = null;
       if (switched) await opts.switched(view);
       await opts.changed(view);
@@ -133,7 +136,7 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     const sep = h("div", { className: "menu-sep" });
     sep.setAttribute("role", "separator");
     const limit = opts.limit();
-    const full = atProfileLimit(limit, view.profiles.length) ? profileLimitNote(limit) : "";
+    const full = atProfileLimit(limit, view.saved.length) ? profileLimitNote(limit) : "";
     const adds = [
       item([h("span", { className: "menu-check" }), label("New blank profile")], () => ask({ kind: "add", copy: false }), { disabled: !!why || !!full, title: why || full || "Adds an empty profile and switches to it" }),
       item([h("span", { className: "menu-check" }), label(`New copy of ${current.name}`)], () => ask({ kind: "add", copy: true }), {
@@ -314,6 +317,10 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
         asking = null;
         if (mover.open()) mover.close();
       }
+      render();
+    },
+    update(next) {
+      view = { active: next.active, profiles: next.profiles, saved: next.saved };
       render();
     },
     render,

@@ -1841,9 +1841,10 @@ function registerProfileIpc(): void {
     fromApp(event);
     if (typeof name !== "string" || typeof copy !== "boolean") throw new Error("Bad profile request");
     canChangeProfile();
-    // A profile past the plan's people couldn't run (POST /profiles/claim refuses it): not made.
+    // A profile past the plan's people couldn't run (POST /profiles/claim refuses it): not made
+    // while the profiles with details saved take them all (a blank one doesn't count).
     const limit = profileLimit();
-    if (atProfileLimit(limit, profilesView().profiles.length)) throw new Error(profileLimitNote(limit));
+    if (atProfileLimit(limit, profilesView().saved.length)) throw new Error(profileLimitNote(limit));
     // Each profile connects its own Gmail, with the same client to start with.
     addProfile(name, copy, copyGmailClient);
     profileChanged();
@@ -1949,6 +1950,10 @@ function registerIpc(): void {
   });
   ipcMain.handle("profile:save", async (event, input: ProfileInput) => {
     fromApp(event);
+    // A blank profile's first details, past the plan's people, would make one that couldn't run.
+    const { active, saved } = profilesView();
+    const limit = profileLimit();
+    if (!saved.includes(active) && atProfileLimit(limit, saved.length)) throw new Error(profileLimitNote(limit));
     return profileView(await saveProfile(input));
   });
   ipcMain.handle("profile:reveal", async (event, field: Revealable) => {

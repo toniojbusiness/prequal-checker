@@ -1,6 +1,6 @@
 import { type Category, CATEGORIES, CATEGORY_ORDER } from "../shared/categories";
 import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type Need, type ProfileInput, type ProfileLimit, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SiteSection, inSection, sectionKind, SITE_SECTIONS, type SitesView, type Theme, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
-import { NO_PROFILE_LIMIT, profileLimitNote } from "../shared/plan";
+import { atProfileLimit, NO_PROFILE_LIMIT, profileLimitNote } from "../shared/plan";
 import { initAccount } from "./account";
 import { type AdminView, initAdmin } from "./admin";
 import { initGate } from "./gate";
@@ -490,10 +490,11 @@ function openForm(scrollTo?: "site-questions"): void {
   // Add only for a profile with nothing saved yet; one saved, even one that can't be read, is edited.
   const existing = !!profile || !!profileError;
   const save = h("button", { className: "primary", type: "submit", textContent: existing ? "Save changes" : "Add profile" });
-  // A new profile past the people the plan covers couldn't run: Add profile waits, saying so.
+  // A blank profile past the people the plan covers couldn't run: Add profile waits, saying so,
+  // until another is removed. Only profiles with details saved count.
   const full = h("p", { className: "field-hint form-limit", id: "profile-form-limit", hidden: true });
   renderFormLimit = () => {
-    const over = !existing && profileLimit.max !== null && profileList.profiles.length > profileLimit.max;
+    const over = !existing && atProfileLimit(profileLimit, profileList.saved.filter((id) => id !== profileList.active).length);
     full.hidden = !over;
     full.textContent = over ? profileLimitNote(profileLimit) : "";
     save.disabled = over;
@@ -524,6 +525,11 @@ function openForm(scrollTo?: "site-questions"): void {
       profile = await api.saveProfile(input);
       profileError = "";
       closeForm();
+      // A profile saved for the first time now counts toward the plan's people.
+      if (!existing) void api.getProfiles().then((view) => {
+        profileList = view;
+        switcher?.update(view);
+      }, () => undefined);
       // A changed email has its own ledger.
       void loadLedger();
     } catch (err) {
@@ -779,7 +785,7 @@ function keepFocus(render: () => void): void {
 // Profiles' progress: which saved profile has an account on which site
 
 /** Every saved profile, as the switcher has them (init). */
-let profileList: ProfilesView = { active: "", profiles: [] };
+let profileList: ProfilesView = { active: "", profiles: [], saved: [] };
 /** How many profiles the plan covers, as the main process last knew it: Add profile waits at it. */
 let profileLimit: ProfileLimit = NO_PROFILE_LIMIT;
 /** The open editor's Add profile, made again as that changes; null while the editor is closed. */

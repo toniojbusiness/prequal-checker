@@ -599,6 +599,8 @@ export interface ProfileRef {
 export interface ProfilesView {
   active: string;
   profiles: ProfileRef[];
+  /** The profiles with details saved, by id: only they count toward the plan's people (ProfileLimit), a blank one not. */
+  saved: string[];
 }
 
 /**
@@ -633,6 +635,8 @@ export interface MovePreviewProfile {
   answers: number;
   /** This computer's profile of the same name (any case), which the import keeps beside it or replaces, as chosen. */
   sameAs: string | null;
+  /** Whether that one has details saved: replacing it takes nothing from the plan's people it didn't count for. */
+  sameAsSaved: boolean;
 }
 
 /** What an opened move file would add, for the user to choose from before anything changes. */
@@ -640,7 +644,7 @@ export interface MoveImportPreview {
   file: string;
   exportedAt: string;
   profiles: MovePreviewProfile[];
-  /** This computer's profiles of the account that the import keeps: they count toward the plan's limit. */
+  /** This computer's profiles of the account that the import keeps, with details saved: they count toward the plan's limit. */
   kept: number;
   /** Its empty profiles (never filled in, no site outcomes, no Gmail): the import takes their place. */
   empty: string[];
