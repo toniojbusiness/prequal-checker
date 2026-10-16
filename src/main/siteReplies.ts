@@ -1,5 +1,6 @@
 import type { WebContents } from "electron";
 import { NETWORK_ENABLE } from "./cdp";
+import { hostOf } from "./requestFilter";
 
 /**
  * What a site's own requests got back while a run worked on it, for telling why a create or Next
@@ -225,14 +226,20 @@ export function watchReplies(contents: WebContents): { since(at: number): Promis
   const replies: SiteReply[] = [];
   /** Bodies being read: since() waits for them, so a reply just in isn't missed. */
   const reading = new Set<Promise<void>>();
-  const sends = (p: Pending) => ["XHR", "Fetch", "Document"].includes(p.type) && !NOT_THE_SITE.test(new URL(p.url).hostname);
+  const sends = (p: Pending) => {
+    const host = hostOf(p.url);
+    return ["XHR", "Fetch", "Document"].includes(p.type) && host !== null && !NOT_THE_SITE.test(host);
+  };
   const kept = (p: Pending) => sends(p) && (p.status >= 400 || !["GET", "HEAD", "OPTIONS"].includes(p.method));
   /** Replies kept as their headers came, by request: their bodies are read once they finish loading. */
   const answered = new Map<string, SiteReply>();
   const onMessage = (_event: unknown, method: string, params: Record<string, any>) => {
     if (method === "Network.requestWillBeSent") {
-      if (!/^https?:/.test(params.request?.url ?? "")) return;
-      asked.add(new URL(params.request.url).hostname);
+      // Null for data: and the like, and for an address that doesn't parse ("https://we%20need%20this%20info/",
+      // Advance Auto Parts' analytics), which Chromium fails by itself: a throw here would stop the app.
+      const host = hostOf(params.request?.url ?? "");
+      if (host === null) return;
+      asked.add(host);
       pending.set(params.requestId, { method: params.request.method, url: params.request.url, status: 0, type: params.type ?? "" });
     } else if (method === "Network.responseReceived") {
       const p = pending.get(params.requestId);
@@ -263,7 +270,8 @@ export function watchReplies(contents: WebContents): { since(at: number): Promis
       void read.finally(() => reading.delete(read));
     } else if (method === "Network.loadingFailed") {
       const p = pending.get(params.requestId);
-      if (p && !params.canceled) failed.add(new URL(p.url).hostname);
+      const host = p ? hostOf(p.url) : null;
+      if (host !== null && !params.canceled) failed.add(host);
       pending.delete(params.requestId);
       answered.delete(params.requestId);
     }

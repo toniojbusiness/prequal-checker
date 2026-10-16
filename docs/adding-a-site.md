@@ -634,3 +634,5 @@ userData folder.
     Reach's personal-loan prequalification (it asks a self-rated credit-score band with no "not
     sure" option), student-loan refinance prequalifications (LendKey, Purefy's refinance) and
     mortgage pre-qualifications (U.S. Bank, Wells Fargo, Chase), all declined in October 2026.
+    Sites the owner removed aren't added again either: 1A Auto's sign-up (1aauto.com), removed
+    in October 2026 as unreliable (it often stopped on its username box).

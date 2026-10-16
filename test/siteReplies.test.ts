@@ -120,3 +120,17 @@ test("hosts: every host the page asked, and those whose request failed outright,
   assert.deepEqual(watch.hosts(), { asked: ["images.example-cdn.net", "tracker.example.org", "www.example.com"], failed: ["images.example-cdn.net"] });
   watch.stop();
 });
+
+test("hosts: a request to an address that doesn't parse (Advance Auto Parts' analytics) is passed over, not thrown on", () => {
+  const debug = Object.assign(new EventEmitter(), { sendCommand: async () => ({}) });
+  const watch = watchReplies({ debugger: debug } as unknown as Parameters<typeof watchReplies>[0]);
+  const bad = "https://we%20need%20this%20info/?event.customer_status=anonymous";
+  assert.doesNotThrow(() => {
+    debug.emit("message", {}, "Network.requestWillBeSent", { requestId: "1", type: "XHR", request: { method: "POST", url: bad } });
+    debug.emit("message", {}, "Network.responseReceived", { requestId: "1", type: "XHR", response: { status: 500 } });
+    debug.emit("message", {}, "Network.loadingFailed", { requestId: "1", errorText: "net::ERR_INVALID_URL" });
+  });
+  debug.emit("message", {}, "Network.requestWillBeSent", { requestId: "2", type: "Image", request: { method: "GET", url: "https://shop.example.com/a.png" } });
+  assert.deepEqual(watch.hosts(), { asked: ["shop.example.com"], failed: [] });
+  watch.stop();
+});
