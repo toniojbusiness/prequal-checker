@@ -84,7 +84,7 @@ repository and the roles CDK deploys through. It costs a few cents a month.
 
 ## 5. Deploy an environment
 
-(Dev and staging are deployed: see "Deployed so far" at the end.) Once an environment is deployed, GitHub
+(Dev, staging and prod are deployed: see "Deployed so far" at the end.) Once an environment is deployed, GitHub
 Actions deploys it (section 15): dev on each push to master, staging and prod when run by hand.
 A laptop deploys an environment's first time, and a change GitHub Actions refuses (one that
 replaces or removes its data).
@@ -1433,7 +1433,62 @@ Business price (archived) and their mailboxes:
 - **Bot check**: a test YOLO of three sign-ups pointed at a local fixture, two showing Cloudflare's
   block page: both skipped ("bot check"), 6 s before the next, the third failed as it should.
 
-Prod is not deployed yet: section 17 releases it. The bootstrap is done for 976033325938 in us-east-1. (A
+**prod, its first release (launch checklist, steps 10 to 15)**, on 2026-10-16 (UTC), from master
+`3648a170` (#67), with the `prequal-main` profile:
+
+- **Step 10**: `npm run diff -- -c env=prod` showed every resource new (215 resources and 15 outputs,
+  nothing changed or replaced), and no stack, table, user pool, secret, bucket, role, log group, key
+  alias or topic of prod's name in the account before it. A laptop's `cdk deploy` of prod is refused
+  to the agents by the captain's own Claude Code settings, so the captain ran it in a Terminal:
+  `npx cdk deploy -c env=prod --outputs-file cdk-outputs/prod.json --require-approval never`, then
+  `node scripts/appConfig.ts prod` wrote `config/backend.json`'s prod entry (#68). `GET /health`
+  answered 200 `{"status":"ok","environment":"prod",...}`, and `GET /me` and `POST /terms` without a
+  token 401. Its API is `https://yn94312i6j.execute-api.us-east-1.amazonaws.com`, its downloads
+  `https://d1szvn61jilevt.cloudfront.net`.
+- **Step 12, from the Mac** (the Deploy prod workflow is refused to the agents by the same setting):
+  `PQ_ENV=prod npm run legal` (final documents, version 2026-10), `npm run billing-pages`, and
+  `npm run catalog`: `20261016T015625Z-247255975447`, 1459 sites, in the catalog bucket (`GET /sites`
+  hands it out).
+- **Step 14**: `owner toniojbusiness@gmail.com --invite --yes` made the owner's prod account, in
+  `owners`; its temporary password went to a file on the captain's Desktop (mode 600), never printed.
+- **Step 11, Stripe in test mode**: prod uses the captain's main Stripe account. The captain put its
+  test-mode key in `prequal-checker/prod/stripe-secret-key`. The setup's dry run on the empty account
+  stopped at "No such product: 'oneprofile-run'" (it listed Run's prices before the product
+  existed): fixed. Then `npm run stripe -- --env prod setup --yes` made the products `oneprofile-pro`,
+  `oneprofile-run` and `oneprofile-business`, the price `oneprofile-pro-monthly` ($59.95 a month),
+  the `manage` portal settings and the webhook endpoint for prod's `/webhooks/stripe`, its signing
+  secret in the stack's; run again, it found all of it as it should be.
+- **Step 15**, end to end in test mode, with four throwaway accounts (`admin-create-user`, and one a
+  throwaway owner invited) deleted after with their 30 items, 4 audit records, 9 webhook records and
+  3 Stripe customers, the Business test price archived, through the app's own services (`Backend`:
+  the sign-in, the device and session, `UpgradeService`, `RunService`, `ProfileService`,
+  `BusinessService`; Stripe's Checkout driven in a browser): **OneProfile Pro** paid with 4242 turned
+  `GET /me` `ACTIVE` ($59.95 in **Payments**); **OneProfile Run** saved the card (nothing charged),
+  `ACTIVE`, 0 runs at 1995 cents, and a YOLO run of a claimed person was charged $19.95 (one
+  PaymentIntent), begun and counted 1 run, the same run id again charging nothing more; a throwaway
+  owner's **Business** invite at $1.00 a month left the account `EXPIRED`, `business_invited`, until
+  its Checkout was paid, then `ACTIVE`, holding a session of its own; ended (`now`) from the owner's
+  panel, `CANCELLED`. Unsigned and forged webhook deliveries were `400 signature_invalid`, and no
+  function logged an error. Pro's and Business's Checkout offered the account's other payment
+  methods too (Link, Cash App Pay, Klarna, bank, Amazon Pay); Run's only card and Apple Pay.
+- **Step 13, release 1.2.3** (#70: master with #64 to #69; 1.2.2 was master's version before them,
+  never published). The Release the app workflow published it to dev and staging; prod's run
+  stopped at "Couldn't read the published latest.yml ... (403)": the releaser couldn't list the
+  bucket, so the missing first feed wasn't a 404 (fixed, #71, at each environment's next deploy).
+  Prod's went out from the Mac with the same build of master: `PQ_ENV=prod npm run release --
+  --dry-run`, then `-- --skip-build`. Each environment's `latest.yml` and `latest-mac.yml` name
+  1.2.3 and its installers answer; prod's downloaded installer and disk image match their feeds'
+  SHA-512. The links to give customers:
+  `https://d1szvn61jilevt.cloudfront.net/releases/OneProfile-latest-win-x64.exe` and
+  `https://d1szvn61jilevt.cloudfront.net/releases/OneProfile-latest-mac-universal.dmg`.
+- **The minimum app version**: `min-version 1.2.3` in dev, staging and prod (`--yes`). Staging's
+  backend predated it (#65), so the Deploy staging workflow ran from master first. Each `/health`
+  says `minimumAppVersion` 1.2.3; a throwaway account signed in through the app's services as 1.2.2
+  was refused `426 update_required` (minimum 1.2.3) in prod and staging, and as 1.2.3 served. Both
+  accounts were deleted after.
+- **Step 16, live mode**: waits on the captain's live secret key.
+
+The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing
 of the backend is left there.)
 
