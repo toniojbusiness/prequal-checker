@@ -1,3 +1,4 @@
+import { clickLink } from "../../adapters/kit/links";
 import { withPasswordRule } from "../../adapters/kit/password";
 import { check, leave, type SiteQuestion } from "../../adapters/questions";
 import { clickButton, fillSteps } from "../../adapters/stepFiller";
@@ -32,10 +33,15 @@ export function workdayCareersSignup(id: string, name: string, startUrl: string)
     allowedDomains: ["myworkdayjobs.com", "myworkday.com"],
     category: "services",
     async fill(ctx) {
-      await ctx.cdp.waitUntil(`!!document.querySelector('${CREATE_LINK}, ${VERIFY_PASSWORD}')`, 45_000, "Workday's sign-in or create form");
+      // Some tenants' sign-in pages draw the create link without its automation id.
+      await ctx.cdp.waitUntil(
+        `!!document.querySelector('${CREATE_LINK}, ${VERIFY_PASSWORD}') || [...document.querySelectorAll("button, a, [role=button]")].some((e) => /^\\s*create account\\s*$/i.test(e.textContent ?? ""))`,
+        45_000,
+        "Workday's sign-in or create form",
+      );
       if (!(await ctx.cdp.exists(VERIFY_PASSWORD))) {
         if (await ctx.cdp.exists(CREATE_LINK)) await ctx.cdp.click(CREATE_LINK);
-        else await clickButton(ctx.cdp, /^create account$/i);
+        else await clickButton(ctx.cdp, /^create account$/i, 5000).catch(() => clickLink(ctx.cdp, /^create account$/i));
         await ctx.cdp.waitFor(VERIFY_PASSWORD, 20_000);
       }
       const fill = withPasswordRule(
