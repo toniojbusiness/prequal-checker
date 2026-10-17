@@ -251,8 +251,9 @@ function Start-As([string] $file, [string[]] $arguments = @(), [string] $directo
   } else {
     $session = (Get-Process -Id $PID).SessionId
     $shell = Get-Process explorer | Where-Object { $_.SessionId -eq $session } | Select-Object -First 1
-    $line = (@("`"$((Resolve-Path $file).Path)`"") + $arguments) -join ' '
-    return [Win]::StartAs($shell.Id, $line, $(if ($directory) { $directory } else { $null }))
+    $path = (Resolve-Path $file).Path
+    # A double-click's working folder is the file's own.
+    return [Win]::StartAs($shell.Id, ((@("`"$path`"") + $arguments) -join ' '), $(if ($directory) { $directory } else { Split-Path $path }))
   }
   $null = $process.Handle
   $process
