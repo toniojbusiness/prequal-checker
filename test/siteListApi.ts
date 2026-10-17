@@ -126,6 +126,9 @@ const api: Api = {
   onWarning: on("warning"),
   background: async () => null,
   backendStatus: async () => ({ environment: null, state: "unconfigured", detail: "this build names no backend" }),
+  getNotice: async () => null,
+  onNotice: on("notice"),
+  openNotice: () => undefined,
   getUpdate: async () => ({ state: "none" }),
   onUpdate: on("update"),
   installUpdate: async () => {

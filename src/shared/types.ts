@@ -819,6 +819,9 @@ export type UpdateView =
   | { state: "ready"; version: string; busy: boolean }
   | { state: "available"; version: string; url: string };
 
+/** The owner's notice across the top of the window (src/main/notice.ts): plain text and an https:// link, or none. */
+export type NoticeView = { text: string; url: string | null } | null;
+
 /**
  * Whether the backend still serves this version of the app (src/main/api/updateGate.ts): while it
  * doesn't, the Update required screen covers the window, and nothing else can be reached.
@@ -1393,6 +1396,10 @@ export interface Api {
   background(): Promise<BackgroundView | null>;
   /** Whether the app's backend answers: asked when called, never at start. */
   backendStatus(): Promise<BackendStatus>;
+  getNotice(): Promise<NoticeView>;
+  onNotice(callback: (view: NoticeView) => void): void;
+  /** Opens the notice's link in the browser. */
+  openNotice(): void;
   getUpdate(): Promise<UpdateView>;
   onUpdate(callback: (view: UpdateView) => void): void;
   /** Restarts into the downloaded update; false, and nothing happens, while a run goes on. */

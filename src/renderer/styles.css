@@ -117,9 +117,89 @@ body {
   height: 100vh;
   display: grid;
   grid-template-columns: var(--sidebar-width) 1fr;
+  grid-template-rows: auto minmax(0, 1fr);
   background: var(--bg);
   overflow: hidden;
   scrollbar-color: var(--scrollbar) transparent;
+}
+
+/*
+ * The owner's notice: a slim line across the window, the update banner's colours, its text a link
+ * where it has one. The screens laid over the window start below it (--notice-height).
+ */
+.notice {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: var(--control-height-sm) minmax(0, 1fr) var(--control-height-sm);
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--accent-soft);
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+
+/* The text centred across the window, the dismiss button at its end. */
+.notice-text,
+.notice-link {
+  grid-column: 2;
+  justify-self: center;
+  text-align: center;
+}
+
+.notice-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: inherit;
+  font-weight: 550;
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  text-underline-offset: 2px;
+}
+
+.notice-link:hover {
+  text-decoration-color: currentColor;
+}
+
+.notice-dismiss {
+  grid-column: 3;
+  display: grid;
+  place-items: center;
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font-size: var(--text-xl);
+  line-height: 1;
+  color: var(--muted);
+}
+
+.notice-dismiss:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+}
+
+.notice-link:focus-visible,
+.notice-dismiss:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-radius: var(--radius-xs);
+}
+
+.sidebar,
+.stage {
+  grid-row: 2;
+}
+
+.stage {
+  grid-column: 2;
 }
 
 h1,
@@ -1402,7 +1482,7 @@ fieldset.field legend {
  */
 .gate {
   position: fixed;
-  inset: 0;
+  inset: var(--notice-height, 0px) 0 0;
   z-index: 40;
   display: grid;
   place-items: center;

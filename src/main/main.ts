@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -60,6 +60,7 @@ import { checkSchedule, dueAt, GRACE_MS, nextDue, runScheduled, ScheduleStore, s
 import { siteFrom } from "./siteBundles";
 import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from "./spool";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
+import { Notices } from "./notice";
 import { Updates, updateMode } from "./updates";
 import { keepOnPage, onPage, rememberBounds, savedBounds } from "./window";
 import { MAX_PARALLEL, PLATFORM_SPACING_MS, runQueue, sendersOf, START_SPACING_MS, WALL_SKIP_REASON, type Settled } from "./yoloQueue";
@@ -320,6 +321,12 @@ function logUpdate(line: string): void {
   appendLog("updates.log", line);
 }
 
+/** Appends a line to logs/notice.log in userData: each notice read, and each read that failed (notice.ts). */
+function logNotice(line: string): void {
+  console.log(`NOTICE ${line}`);
+  appendLog("notice.log", line);
+}
+
 /** Appends a line to `name` in userData's logs/, cut back to its last half once past LOG_BYTES. */
 function appendLog(name: string, line: string): void {
   try {
@@ -546,7 +553,7 @@ let panel: PanelStatus = { siteId: null, open: false };
 let covered = false;
 /** Whether the Update required screen covers it (followUpdateRequired): the panel is hidden under it too. */
 let updateCovered = false;
-/** Where the panel starts down the stage, below the sidebar page's header strip over it (panel:top). */
+/** Where the panel starts down the window, below the notice and the sidebar page's header strip over it (panel:top). */
 let panelTop = 56;
 
 function createWindow(): void {
@@ -635,7 +642,7 @@ function layout(): void {
 }
 
 /** What the sign-in screen and the steps after it are told while the app is shut (appOpen): never an account's data. */
-const SHUT_CHANNELS = new Set(["gate:status", "auth:status", "plan:status", "session:status", "devices:status", "update:changed", "update:required"]);
+const SHUT_CHANNELS = new Set(["notice:changed", "gate:status", "auth:status", "plan:status", "session:status", "devices:status", "update:changed", "update:required"]);
 
 /**
  * Tells the sidebar, while it is there: a run still settling as the app quits (SIGTERM, see
@@ -2519,7 +2526,7 @@ function registerIpc(): void {
   ipcMain.on("panel:top", (event, top: unknown) => {
     fromSidebar(event);
     if (typeof top !== "number" || !Number.isFinite(top)) return;
-    panelTop = Math.round(Math.min(Math.max(top, 0), 240));
+    panelTop = Math.round(Math.min(Math.max(top, 0), 320));
     layout();
   });
   ipcMain.handle("health:get", (event) => {
@@ -2552,6 +2559,16 @@ function registerIpc(): void {
   ipcMain.handle("app:warnings", (event) => {
     fromApp(event);
     return warnings;
+  });
+  ipcMain.handle("notice:get", (event): NoticeView => {
+    fromSidebar(event);
+    return notices?.current() ?? null;
+  });
+  // The link of the notice main read, never one the page names.
+  ipcMain.on("notice:open", (event) => {
+    fromSidebar(event);
+    const url = notices?.current()?.url;
+    if (url) void shell.openExternal(url);
   });
   ipcMain.handle("update:get", (event): UpdateView => {
     fromSidebar(event);
@@ -4703,6 +4720,7 @@ app.whenReady().then(async () => {
   // A spool runner using the same browser storage keeps it as it is.
   tidyNowAndThen(runGoingOn);
   startUpdates();
+  startNotices();
   startSchedules();
   // From here on an error nothing caught is logged and shown, and the app goes on: a dialog
   // would sit over a run in progress, and quitting would cut it short.
@@ -4756,6 +4774,17 @@ function startUpdates(): void {
   });
   updates.start();
   logUpdate(`Updates on (${mode.mode}), from ${mode.feedUrl}, at version ${app.getVersion()}`);
+}
+
+/** The owner's notice (notice.ts): null while this launch shows none. */
+let notices: Notices | null = null;
+
+/** Reads the notice from here on, in the app itself: never in a command-line, --isolated or spool run. */
+function startNotices(): void {
+  const built = builtBackend();
+  if (commandLine || background || built.state !== "configured" || !built.downloadsUrl) return;
+  notices = new Notices({ downloadsUrl: built.downloadsUrl, changed: (view) => toSidebar("notice:changed", view), log: logNotice });
+  notices.start();
 }
 
 /** An error nothing caught, once the app has started: logged with its stack, and told to the user in a line. */
