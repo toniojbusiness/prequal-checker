@@ -1,7 +1,7 @@
 # Deploying the backend
 
 How to set up a computer to deploy the backend, deploy each environment, check it, roll it back,
-publish a release of the app (section 12) and the terms of service and privacy policy (section 13),
+publish a release of the app (section 12), the terms of service and privacy policy and the notice (section 13),
 administer accounts (section 14), deploy from GitHub Actions (section 15), publish the site
 catalog (section 16), and release staging and prod (section 17, the launch checklist). What is
 deployed, and why, is in [aws-architecture.md](aws-architecture.md).
@@ -228,6 +228,7 @@ anew.
 | root | `npm run catalog` | Builds the site catalog, signs it with `PQ_ENV`'s key and publishes it, unless it is the one published (section 16) |
 | root | `npm run legal` | Renders the terms of service and privacy policy and publishes them for `PQ_ENV` (section 13) |
 | root | `npm run billing-pages` | Renders the pages Stripe's Checkout and portal come back to and publishes them for `PQ_ENV` (section 9) |
+| root | `npm run notice -- <env> ...` | Shows, publishes or clears the notice across the top of the app (section 13, "The notice") |
 
 A synth needs no AWS credentials: `npm run synth` with no profile synthesizes dev as an
 environment-agnostic template.
@@ -556,6 +557,28 @@ before a new price: email customers before step 3.
 
 A correction that changes no one's rights (a typo) can be published under the same version, and
 is out within 5 minutes.
+
+### The notice
+
+From 1.2.8 the app shows the owner's notice: a slim line across the top of its window, over the
+sign-in screen as over the app, with the text, as plain text, and a link opened in the browser when
+it is clicked. Each person can dismiss it; a changed text or link shows again. It is one file,
+`<DownloadsUrl>/notice.json`, which every copy of the app built for the environment reads with no
+credentials at its start and every hour (src/main/notice.ts), so changing or removing it is an
+upload: no release and no deploy.
+
+```sh
+export AWS_PROFILE=prequal-main
+npm run notice -- prod                     # shows the one published
+npm run notice -- prod "Questions or problems? Message me on Telegram: @toniojx (my Reddit, u/tonioreign, was banned)." --url https://t.me/toniojx
+npm run notice -- prod --clear             # removes it
+```
+
+(`--dry-run` prints what it would upload.) The text is one line of at most 300 characters; the
+link is https:// only. The file is cached a minute, so a change reaches an open app within an hour
+and a minute, and one started after it at once. A missing, empty or malformed file shows no notice,
+and an app that can't read it (offline) keeps the one it had; each read is logged in `logs/notice.log`
+in userData. Apps before 1.2.8 never show it.
 
 ## 14. Administering accounts
 

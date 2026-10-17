@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, BusinessPanelView, PromotionsPanelView, RewardsView, GateView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfilesView, ProfileView, RunPaymentView, RunStatus, ScheduleView, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, NoticeView, BusinessPanelView, PromotionsPanelView, RewardsView, GateView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfilesView, ProfileView, RunPaymentView, RunStatus, ScheduleView, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -182,6 +182,11 @@ const api: Api = {
   onWarning: (callback) => {
     ipcRenderer.on("app:warning", (_event, message: string) => callback(message));
   },
+  getNotice: () => ipcRenderer.invoke("notice:get"),
+  onNotice: (callback) => {
+    ipcRenderer.on("notice:changed", (_event, view: NoticeView) => callback(view));
+  },
+  openNotice: () => ipcRenderer.send("notice:open"),
   getUpdate: () => ipcRenderer.invoke("update:get"),
   onUpdate: (callback) => {
     ipcRenderer.on("update:changed", (_event, view: UpdateView) => callback(view));

@@ -18,6 +18,7 @@ import { initSuggestSite } from "./suggestSite";
 import { initPromotions } from "./promotions";
 import { initSession } from "./session";
 import { initUpdateRequired } from "./updateRequired";
+import { initNotice } from "./notice";
 import { initUpdates } from "./updates";
 import { tally as joinTally } from "./text";
 import { initVirtualList } from "./virtualList";
@@ -1823,6 +1824,11 @@ function renderYolo(): void {
 
 let panel: PanelStatus = { siteId: null, open: false };
 
+/** Tells main where the panel starts down the window: below the notice and the strip over it. */
+function sendPanelTop(): void {
+  if (panel.open) api.setPanelTop($("panel-head").getBoundingClientRect().bottom);
+}
+
 /** Shows a section's list, and with `show` only its sites that stand there. */
 function showSites(next: SiteSection, show: Chip = chip): void {
   if (next !== section) {
@@ -2536,9 +2542,7 @@ async function openApp(): Promise<void> {
     renderSites();
   });
   // The panel starts below the strip over it, however tall a hand-off's message makes it.
-  new ResizeObserver(() => {
-    if (panel.open) api.setPanelTop($("panel-head").offsetHeight);
-  }).observe($("panel-head"));
+  new ResizeObserver(sendPanelTop).observe($("panel-head"));
   const overview = initOverview(api, h, $("overview-card"));
   const runsPanel = initRuns(api, h, $("runs-card"));
   const customers = initCustomers(api, h, $("customers-card"), (to, email) => adminView?.go(to, email));
@@ -2680,6 +2684,7 @@ async function openApp(): Promise<void> {
   else renderSites();
 }
 
-// The sign-in screen first: the app behind it loads once an account may use it.
+// The sign-in screen first: the app behind it loads once an account may use it. The notice over both.
 markOverlayScrollbars();
+initNotice(api, $("notice"), localStorage, sendPanelTop);
 initGate(api, h, $("gate"), cleanIpcError, () => void openApp());

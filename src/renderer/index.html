@@ -7,6 +7,13 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
+    <!-- The owner's notice, across the top over every screen but the dialogs: text from the environment's downloads, and its link (notice.ts). -->
+    <div class="notice" id="notice" role="note" aria-label="Notice" hidden>
+      <span class="notice-text"></span>
+      <button class="notice-link" type="button" hidden></button>
+      <button class="notice-dismiss" type="button" aria-label="Dismiss" title="Dismiss">×</button>
+    </div>
+
     <!--
       The sidebar, in the order it is used: the account and the profile, then the sites to run,
       what their runs need and the scheduled run, then setting up Gmail and the weekly health
