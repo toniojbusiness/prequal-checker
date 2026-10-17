@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
-import { AccessGate, OFFLINE_GRACE_MS, UNREACHABLE } from "../src/main/api/accessGate";
+import { AccessGate, OFFLINE_GRACE_MS, UNREACHABLE, UNREACHABLE_UNCHECKED } from "../src/main/api/accessGate";
 import type { BackendConfig } from "../src/main/api/config";
 import { UNKNOWN_PLAN } from "../src/main/api/subscriptionService";
 import type { AuthView, GateView, PlanView } from "../src/shared/types";
@@ -153,7 +153,7 @@ test("another account's answer never opens it, kept or answered", async () => {
   assert.equal(app.gate.view().state, "checking");
   assert.equal(open().gate.view().state, "checking", "the day kept was user-a's");
   await tick();
-  assert.deepEqual(app.gate.view(), { state: "checking", offline: false, problem: UNREACHABLE });
+  assert.deepEqual(app.gate.view(), { state: "checking", offline: false, problem: UNREACHABLE_UNCHECKED }, "user-b was never checked here");
   shared.userId = null;
   app.signedInOrOut();
   assert.equal(app.gate.view().state, "signed-out");
@@ -230,7 +230,7 @@ test("an ask that ends with no answer for the account says so, with Try again, r
   shared.userId = "user-a";
   shared.answeredFor = "user-b";
   const app = open();
-  assert.deepEqual(await app.gate.check(), { state: "checking", offline: false, problem: UNREACHABLE });
+  assert.deepEqual(await app.gate.check(), { state: "checking", offline: false, problem: UNREACHABLE_UNCHECKED }, "never checked, so never \"last checked over a day ago\"");
   await tick();
   assert.equal(shared.asked, 1, "not asked again by itself: the screen's Try again asks");
   shared.answeredFor = undefined;
@@ -238,6 +238,13 @@ test("an ask that ends with no answer for the account says so, with Try again, r
   // GET /me answering nothing of the account is the same.
   shared.userId = "user-c";
   shared.answer = UNKNOWN_PLAN;
+  app.signedInOrOut();
+  await tick();
+  assert.deepEqual(app.gate.view(), { state: "checking", offline: false, problem: UNREACHABLE_UNCHECKED });
+  // An account let in once, its day over: it was checked, over a day ago.
+  shared.userId = "user-a";
+  shared.answer = "offline";
+  shared.clock.now += OFFLINE_GRACE_MS + 1000;
   app.signedInOrOut();
   await tick();
   assert.deepEqual(app.gate.view(), { state: "checking", offline: false, problem: UNREACHABLE });
