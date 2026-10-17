@@ -7,9 +7,10 @@
 #
 # No AWS key is stored here: GitHub's OpenID Connect token is traded for the environment's releaser
 # role (infra/lib/github.ts), which trusts this repository's jobs in that GitHub environment, run
-# from master, alone, and may read the stack's outputs and read and write the downloads bucket's
-# releases/, and nothing else: not the deployer, as this job runs npm ci and electron-builder. The
-# repository's variables AWS_ACCOUNT_ID and AWS_REGION say where it is.
+# from master, alone, and may read the stack's outputs, read and write the downloads bucket's
+# releases/ and sign the Mac's update with the catalog key, and nothing else: not the deployer, as
+# this job runs npm ci and electron-builder, nor the catalog's bucket. The repository's variables
+# AWS_ACCOUNT_ID and AWS_REGION say where it is.
 name: Release the app
 on:
   workflow_dispatch:

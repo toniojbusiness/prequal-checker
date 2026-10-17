@@ -473,7 +473,7 @@ for (const name of ENVIRONMENTS) {
     assert.equal(latest.MinTTL, 0);
   });
 
-  test(`${name}: the site catalog is signed by a KMS key of ECDSA P-256, which only the deployer and the publishing workflow may sign with`, () => {
+  test(`${name}: the site catalog is signed by a KMS key of ECDSA P-256, which only the deployer, the publishing workflow and the release workflow (the Mac's update) may sign with`, () => {
     const key = byId(template, "CatalogKey");
     assert.equal(key.Type, "AWS::KMS::Key");
     assert.equal(key.Properties.KeySpec, "ECC_NIST_P256");
@@ -488,6 +488,7 @@ for (const name of ENVIRONMENTS) {
     const signers = JSON.stringify(sign?.Condition?.ArnLike?.["aws:PrincipalArn"]);
     assert.match(signers, /role\/aws-reserved\/sso\.amazonaws\.com\/\*AWSReservedSSO_AdministratorAccess_\*/);
     assert.ok(signers.includes(`role/prequal-checker-${name}-catalog-publisher`), "the workflow's publisher");
+    assert.ok(signers.includes(`role/prequal-checker-${name}-releaser`), "the release workflow's releaser, which signs the Mac's update");
     assert.ok(!signers.includes("deployer"), "not the workflow's deployer");
     assert.equal(statements.length, 2, "no other use of the key");
   });
@@ -605,7 +606,7 @@ for (const name of ENVIRONMENTS) {
     }
   });
 
-  test(`${name}: GitHub Actions releases the app through OIDC, as this repository's ${name} environment, with a role that may read the stack's outputs, list the bucket and write releases/, and nothing else`, () => {
+  test(`${name}: GitHub Actions releases the app through OIDC, as this repository's ${name} environment, with a role that may read the stack's outputs, list the bucket, write releases/ and sign the Mac's update, and nothing else`, () => {
     const { trust, maxSession, statements } = roleNamed(templates[name], `prequal-checker-${name}-releaser`);
     assertTrustsGitHubEnvironment(trust, name);
     assert.equal(maxSession, 3600);
@@ -616,6 +617,8 @@ for (const name of ENVIRONMENTS) {
         { actions: ["s3:GetObject", "s3:PutObject"], resource: { "Fn::Join": ["", [{ "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, "/releases/*"]] }, condition: undefined },
         // A feed not published yet answers 404 rather than 403 (an environment's first release).
         { actions: ["s3:ListBucket"], resource: { "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, condition: undefined },
+        // But not the catalog bucket: it signs the Mac's update, and can't publish a catalog.
+        { actions: ["kms:Sign"], resource: { "Fn::GetAtt": ["CatalogKey", "Arn"] }, condition: undefined },
       ],
     );
   });

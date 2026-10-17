@@ -141,11 +141,11 @@ pool and the table.
 | S3 bucket | generated (`DownloadsBucketName` output) | Installers and the update feeds (Phase 7): private, public access blocked, versioned (old versions kept 90 days), encrypted (SSE-S3), HTTPS only; retained in staging and prod |
 | CloudFront distribution | its own `*.cloudfront.net` domain (`DownloadsUrl` output) | Serves the bucket over HTTPS only (origin access control: only this distribution may read it), North America and Europe's edges |
 | CloudFront cache policy | `prequal-checker-<env>-latest` | What each release changes (every name with `latest` in it: the feeds, the latest installers), cached a minute; the rest with the managed CachingOptimized policy |
-| KMS key | alias `prequal-checker-<env>-catalog` (`CatalogKeyArn` output) | Signs the site catalog's manifests: ECDSA P-256 (`ECC_NIST_P256`, `SIGN_VERIFY`). Its public key is in the app (`config/backend.json`'s `catalogPublicKey`). Its policy lets the account administer it but not use it (no `kms:*`, no grants), and `kms:Sign` to the deployer (IAM Identity Center's AdministratorAccess roles) and the publisher role alone; no function may use it. Retained in staging and prod, as every app built for them carries its public key |
+| KMS key | alias `prequal-checker-<env>-catalog` (`CatalogKeyArn` output) | Signs the site catalog's manifests: ECDSA P-256 (`ECC_NIST_P256`, `SIGN_VERIFY`). Its public key is in the app (`config/backend.json`'s `catalogPublicKey`). It also signs the Mac's updates (`src/main/updateSignature.ts`). Its policy lets the account administer it but not use it (no `kms:*`, no grants), and `kms:Sign` to the deployer (IAM Identity Center's AdministratorAccess roles), the publisher role and the releaser role alone; no function may use it. Retained in staging and prod, as every app built for them carries its public key |
 | S3 bucket | generated (`CatalogBucketName` output) | The signed site catalogs (`scripts/catalog.mjs`): private, public access blocked, versioned (old versions kept 90 days), encrypted (SSE-S3), HTTPS only; retained in staging and prod. Only `GET /sites` reads it, and only the deployer and the publisher write it |
 | IAM role | `prequal-checker-<env>-catalog-publisher` (`CatalogPublisherRoleArn` output) | GitHub Actions publishing the catalog as each deploy's last step (`.github/workflows/deploy.yml`) and on each push to master that changes a site (`catalog.yml`), trusted through GitHub's OpenID Connect provider as this repository's job in its GitHub environment, run from master (the token's `ref` is `refs/heads/master`, so no other branch's workflow gets it), for an hour at a time: it may read and write the bucket's `catalog/*`, list it, sign with the catalog key, and read its own stack's outputs, and nothing else |
 | IAM role | `prequal-checker-<env>-deployer` (`DeployerRoleArn` output) | GitHub Actions deploying the stack (`.github/workflows/deploy.yml`, `infra/lib/github.ts`), trusted as the publisher is, for an hour at a time: it makes, reads and runs its own stack's change sets, hands CloudFormation the CDK bootstrap's execution role, uploads to the bootstrap's bucket, reads the catalog key's public key, and uploads the terms and billing pages (the downloads bucket's `legal/*` and `billing/*`): not the releases. It assumes no other role, so it can deploy no other stack, and it signs no catalog. Its own stack's change sets run as the CDK bootstrap's execution role, which has AdministratorAccess: what a change set makes can do anything in the account, the other environments' stacks included |
-| IAM role | `prequal-checker-<env>-releaser` (`ReleaserRoleArn` output) | GitHub Actions publishing the app's releases (`.github/workflows/release.yml`), trusted as the publisher is, for an hour at a time: it reads its own stack's outputs, lists the downloads bucket (a feed not published yet is then a 404, not a 403) and reads and writes its `releases/*`, and nothing else, as the release job runs `npm ci` and electron-builder |
+| IAM role | `prequal-checker-<env>-releaser` (`ReleaserRoleArn` output) | GitHub Actions publishing the app's releases (`.github/workflows/release.yml`), trusted as the publisher is, for an hour at a time: it reads its own stack's outputs, lists the downloads bucket (a feed not published yet is then a 404, not a 403), reads and writes its `releases/*`, and signs the Mac's update with the catalog key, and nothing else, as the release job runs `npm ci` and electron-builder: it can't publish a catalog, as the catalog bucket is the publisher's |
 
 There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the hour.
 
@@ -617,8 +617,10 @@ The desktop app is untrusted: a customer can read, change or rebuild it. So:
   against the public key it was built with, for its own environment and catalog format, and the
   script downloaded is the one the manifest names (its size and SHA-256); an older catalog than
   the one it has is refused too. The copy it keeps is checked again each time the app starts. Only
-  the deployer and the publishing workflow can sign: the key's policy names them, no function may
-  use it, and the private key never leaves KMS. A copied or patched app keeps the catalog it had,
+  the deployer, the publishing workflow and the release workflow can sign: the key's policy names
+  them, no function may use it, and the private key never leaves KMS. The release workflow signs
+  the Mac's update with it (Phase 7), but can't put a catalog where `GET /sites` hands it out; a
+  signed update's statement and a catalog's manifest can't be taken for each other. A copied or patched app keeps the catalog it had,
   which goes stale as sites change, and no catalog runs on it for longer than a day without the
   backend letting the account have it.
 - **Backend secrets are in Secrets Manager**, read at run time by the functions that need each,
@@ -1302,6 +1304,7 @@ In place, except the release workflow:
   | --- | --- | --- |
   | `releases/latest.yml`, `releases/latest-mac.yml` | The update feeds, as electron-updater reads them | a minute |
   | `releases/OneProfile-<version>-win-x64.exe`, `-mac-universal.dmg` and `.zip`, and their `.blockmap`s | Each release's installers, never replaced | a year |
+  | `releases/OneProfile-<version>-mac-universal.zip.sig` | The release's signature of the Mac's zip, which the app checks before installing it | a year |
   | `releases/OneProfile-latest-win-x64.exe`, `OneProfile-latest-mac-universal.dmg` | The newest installer under a name that stays, to link to | a minute |
   | `legal/terms-of-service.html`, `legal/privacy-policy.html`, and each version's copy in `legal/<version>/` | The terms and privacy pages (`npm run legal`, deployment.md section 13) | 5 minutes |
 
@@ -1309,14 +1312,24 @@ In place, except the release workflow:
   environment and uploads them with the credentials at hand (the releaser's in GitHub Actions, the
   administrator's on a laptop): a version's files first, then
   the latest-named copies, the feeds last, so no app reads a feed naming a file not there yet.
-  It refuses a version not higher than the one published. How to run it: deployment.md,
-  "Publishing a release".
+  It refuses a version not higher than the one published. Before uploading anything it signs the
+  Mac's zip: a statement of its name, size, SHA-512, version and environment
+  (`src/main/updateSignature.ts`), signed with the environment's catalog key and published beside
+  it as `<zip>.sig`. How to run it: deployment.md, "Publishing a release".
 - **The app's updater** (`src/main/updates.ts`, electron-updater's generic provider) reads its
   environment's feed, `<downloadsUrl>/releases/` from `config/backend.json`, with no credentials:
   on start (after 10 seconds) and every 4 hours. On Windows, installed with the installer, it
   downloads the update in the background and shows "Restart to update", which waits while a run
-  goes on; quitting installs it too. On a Mac, whose unsigned apps can't update themselves (and
-  from the Windows zip), it shows "A new version is available" with a link to the download.
+  goes on; quitting installs it too. On a Mac (from 1.2.8) the same, by the app's own updater
+  (`src/main/macUpdates.ts`), as Squirrel.Mac, electron-updater's, won't install an unsigned app:
+  it downloads the zip, checks its SHA-512 against the feed and the release's signature against
+  the key the app is built with, unpacks it with `ditto` and checks the app in it (bundle id,
+  version, `codesign --verify`), and on the restart or quit a script left running after the app
+  moves the old copy aside, the new one in its place (the old one back if that fails) and opens
+  it. What the app downloads itself carries no quarantine flag, so Gatekeeper doesn't ask again.
+  Where the copy can't be replaced (run from the disk image, from where macOS moved it, or from a
+  folder the account can't change), where a download doesn't check out, and from the Windows zip,
+  it shows "A new version is available" with a link to the download, and on a Mac why.
   Command-line, `--isolated` and spool runs, `--test-mode`, the checkout's `npm start`, and
   `PQ_UPDATES=0` or `--no-updates` never check. A failed check is logged (`logs/updates.log` in
   userData) and tried again at the next one.
@@ -1326,11 +1339,13 @@ In place, except the release workflow:
   steps). The Mac build is ad-hoc signed (no certificate or key: Apple Silicon runs nothing
   unsigned at all). Updates are checked by the SHA-512 in the feed, which catches a damaged
   download but not a replaced one, so the bucket's `releases/` is written by the releaser and the
-  account's administrators alone.
+  account's administrators alone; a Mac's update is also checked against the release's signature
+  (the catalog key's), so whoever could change the bucket or CloudFront but not sign can't have a
+  Mac install anything. Windows' installer has no such signature yet.
 - **From GitHub Actions** (`.github/workflows/release.yml`), run by hand from master with the
   environment's name typed: a Mac runner builds both platforms and publishes them with the
-  environment's releaser role, which may read the stack's outputs, list the bucket and read and
-  write its `releases/`, and nothing else (deployment.md, section 12), so a release never needs
+  environment's releaser role, which may read the stack's outputs, list the bucket, read and
+  write its `releases/` and sign with the catalog key, and nothing else (deployment.md, section 12), so a release never needs
   anyone's laptop (but an environment's first, until its stack has the list grant: prod's, on
   2026-10-16, went from a Mac).
 

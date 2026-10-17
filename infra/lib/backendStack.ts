@@ -61,7 +61,7 @@ export class BackendStack extends Stack {
     const payments = new Payments(this, "Payments", { ...features, auth, downloadsUrl: distribution.url });
     new Rewards(this, "Rewards", features);
     const deployer = config.github ? new Deployer(this, "Deployer", { ...feature, github: config.github, downloads: distribution.bucket, catalogKey: sites.key }) : null;
-    const releaser = config.github ? new Releaser(this, "Releaser", { ...feature, github: config.github, downloads: distribution.bucket }) : null;
+    const releaser = config.github ? new Releaser(this, "Releaser", { ...feature, github: config.github, downloads: distribution.bucket, catalogKey: sites.key }) : null;
 
     // What the app's config (config/backend.json, made by infra/scripts/appConfig.ts) and an operator need: none of it secret.
     const output = (name: string, value: string, description: string) => new CfnOutput(this, name, { value, description });

@@ -61,7 +61,8 @@ import { siteFrom } from "./siteBundles";
 import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from "./spool";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { Notices } from "./notice";
-import { Updates, updateMode } from "./updates";
+import { type Updater, Updates, updateMode } from "./updates";
+import { bundleOf, MacSwapUpdater, startSwap, swapBlocker } from "./macUpdates";
 import { keepOnPage, onPage, rememberBounds, savedBounds } from "./window";
 import { MAX_PARALLEL, PLATFORM_SPACING_MS, runQueue, sendersOf, START_SPACING_MS, WALL_SKIP_REASON, type Settled } from "./yoloQueue";
 
@@ -387,7 +388,7 @@ function installerUrl(): string | null {
 function updateRequiredView(): UpdateRequiredView {
   const required = backendApi?.updates.current();
   if (!required) return { required: false };
-  return { required: true, version: app.getVersion(), minimumVersion: required.minimumVersion, installs: updates?.installs() ?? false, step: updates?.installs() ? updates.step() : "idle", download: installerUrl() };
+  return { required: true, version: app.getVersion(), minimumVersion: required.minimumVersion, installs: updates?.installs() ?? false, step: updates?.installs() ? updates.step() : "idle", reason: updates?.notInstalling() ?? null, download: installerUrl() };
 }
 
 /**
@@ -4739,31 +4740,53 @@ let updates: Updates | null = null;
 /** Checks for updates from here on, as this launch takes them (updateMode). */
 function startUpdates(): void {
   const built = builtBackend();
+  const configured = built.state === "configured" ? built : null;
   const mode = updateMode({
     packaged: app.isPackaged,
     platform: process.platform,
     argv: process.argv,
     env: process.env,
     scripted: commandLine || background,
-    downloadsUrl: built.state === "configured" ? built.downloadsUrl : undefined,
+    downloadsUrl: configured?.downloadsUrl,
     // The installer's copy: its uninstaller beside it, and the update config the release build wrote.
     installed: process.platform === "win32" && app.isPackaged && existsSync(path.join(path.dirname(process.execPath), `Uninstall ${PRODUCT_NAME}.exe`)) && existsSync(path.join(process.resourcesPath, "app-update.yml")),
+    swapBlocked: process.platform !== "darwin" ? null : !app.isPackaged ? "It can't install itself: this is the checkout's build, not an installed app." : !configured?.catalogPublicKey ? "It can't install itself: this build has no key to check an update with." : swapBlocker(bundleOf(process.execPath)),
   });
   if (mode.mode === "off") {
     console.log(`UPDATES off: ${mode.reason}`);
     return;
   }
   const feed = { provider: "generic", url: mode.feedUrl } as const;
-  const updater = process.platform === "darwin" ? new MacUpdater(feed) : new NsisUpdater(feed);
+  const checker = process.platform === "darwin" ? new MacUpdater(feed) : new NsisUpdater(feed);
   // Its errors come as a line, not a stack: being offline is no surprise.
-  updater.logger = { info: logUpdate, warn: logUpdate, error: (message: unknown) => logUpdate(String(message).split("\n")[0] ?? "") };
+  checker.logger = { info: logUpdate, warn: logUpdate, error: (message: unknown) => logUpdate(String(message).split("\n")[0] ?? "") };
   // PQ_UPDATES=1 from the checkout: electron-updater checks only an installed build otherwise.
-  updater.forceDevUpdateConfig = !app.isPackaged;
+  checker.forceDevUpdateConfig = !app.isPackaged;
   // The installer is the whole app, never a web installer fetching it.
-  updater.disableWebInstaller = true;
+  checker.disableWebInstaller = true;
+  // A Mac's copy that can replace itself downloads, checks and installs its updates itself (macUpdates.ts).
+  const updater: Updater =
+    process.platform === "darwin" && mode.mode === "install" && configured?.catalogPublicKey
+      ? new MacSwapUpdater({
+          checker,
+          feedUrl: mode.feedUrl,
+          execPath: process.execPath,
+          environment: configured.environment,
+          publicKey: configured.catalogPublicKey,
+          // The environment's own (the data folder's name), so another environment's copy keeps its download.
+          workDir: path.join(app.getPath("temp"), `${path.basename(app.getPath("userData"))} update`),
+          log: logUpdate,
+          startSwap: (swap) => startSwap(swap, path.join(app.getPath("userData"), "logs", "updates.log")),
+          quit: () => app.quit(),
+          onQuit: (listener) => app.once("quit", listener),
+          // In electron-updater's own session, as its check is: no cookie of the app's.
+          fetch: (url) => session.fromPartition("electron-updater").fetch(url, { cache: "no-store" }),
+        })
+      : checker;
   updates = new Updates({
     mode: mode.mode,
     feedUrl: mode.feedUrl,
+    ...(mode.reason ? { reason: mode.reason } : {}),
     updater,
     busy: runGoingOn,
     changed: (view) => {
@@ -4773,7 +4796,7 @@ function startUpdates(): void {
     log: logUpdate,
   });
   updates.start();
-  logUpdate(`Updates on (${mode.mode}), from ${mode.feedUrl}, at version ${app.getVersion()}`);
+  logUpdate(`Updates on (${mode.mode}${mode.reason ? `: ${mode.reason}` : ""}), from ${mode.feedUrl}, at version ${app.getVersion()}`);
 }
 
 /** The owner's notice (notice.ts): null while this launch shows none. */

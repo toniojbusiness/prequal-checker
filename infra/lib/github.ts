@@ -91,18 +91,20 @@ export class Deployer extends Construct {
 
 /**
  * The role GitHub Actions publishes the app's releases with (.github/workflows/release.yml),
- * trusted as the deployer is: it finds the downloads bucket in the stack's outputs, reads the
- * update feeds published before (listing the bucket, to tell a feed not published yet from a
- * refusal), and uploads a release's installers and feeds to the bucket's releases/, and may do
- * nothing else. The release job runs `npm ci` and electron-builder, so it
- * holds no more than a release needs.
+ * trusted as the deployer is: it finds the downloads bucket and the catalog key in the stack's
+ * outputs, reads the update feeds published before (listing the bucket, to tell a feed not
+ * published yet from a refusal), signs the Mac's update with the catalog key (scripts/release.mjs:
+ * the app installs no download whose signature doesn't verify, src/main/updateSignature.ts), and
+ * uploads a release's installers, signatures and feeds to the bucket's releases/, and may do
+ * nothing else. The release job runs `npm ci` and electron-builder, so it holds no more than a
+ * release needs: it may sign, but not publish a catalog (the catalog bucket is the publisher's).
  */
 export class Releaser extends Construct {
   readonly role: Role;
 
-  constructor(scope: Construct, id: string, props: FeatureProps & { github: GitHubEnvironment; downloads: IBucket }) {
+  constructor(scope: Construct, id: string, props: FeatureProps & { github: GitHubEnvironment; downloads: IBucket; catalogKey: IKey }) {
     super(scope, id);
-    const { prefix, github, downloads } = props;
+    const { prefix, github, downloads, catalogKey } = props;
     const stack = Stack.of(this);
     this.role = new Role(this, "Role", {
       roleName: `${prefix}-releaser`,
@@ -116,5 +118,7 @@ export class Releaser extends Construct {
     // and the release can't tell it from a refusal. With no prefix condition, as a GetObject carries
     // no prefix: the bucket's files are all public anyway.
     this.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["s3:ListBucket"], resources: [downloads.bucketArn] }));
+    // The key's policy names the role among its signers too (sites.ts).
+    this.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["kms:Sign"], resources: [catalogKey.keyArn] }));
   }
 }
