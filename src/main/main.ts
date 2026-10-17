@@ -2125,6 +2125,8 @@ const HEALTH_CONCURRENCY = (() => {
 })();
 /** The least time between two of its sites starting. */
 const HEALTH_GAP_MS = 15_000;
+/** Why a check didn't start for an account that isn't the owner's or a tester's. */
+const HEALTH_REFUSED = "The health check is for the owner's and testers' accounts.";
 
 /** The sites a health check takes, in its order (checkOrder): every one, or a command-line check's. */
 function healthSites(): Adapter[] {
@@ -2132,11 +2134,27 @@ function healthSites(): Adapter[] {
   return checkOrder(sites, healthStore.load().check);
 }
 
+/**
+ * Whether this account may run a health check: the owner's or a tester's while the backend lets it
+ * in (PlanView.role), never a customer's. A command-line run (--health-check, --snapshot) drives the
+ * card itself, as the operator's tooling, and asks no backend for it.
+ */
+function healthOffered(): boolean {
+  if (commandLine) return true;
+  const plan = backendApi?.subscription.last();
+  return !!plan && (plan.role === "owner" || plan.role === "tester") && plan.allowed;
+}
+
+function healthView(): HealthView {
+  return { ...healthStore.view(health?.check ?? null), offered: healthOffered() };
+}
+
 function sendHealth(): void {
-  toSidebar("health:status", healthStore.view(health?.check ?? null));
+  toSidebar("health:status", healthView());
 }
 
 function planHealth(): HealthPlan {
+  if (!healthOffered()) throw new Error(HEALTH_REFUSED);
   const count = healthSites().length;
   return { count, concurrency: HEALTH_CONCURRENCY, minutes: minutesFor(count, HEALTH_CONCURRENCY), address: HEALTH_EMAIL };
 }
@@ -2149,6 +2167,7 @@ function planHealth(): HealthPlan {
  * as it goes; a full check that ends without Stop is the one the reminder counts.
  */
 async function startHealth(count: number): Promise<void> {
+  if (!healthOffered()) throw new Error(HEALTH_REFUSED);
   canRun();
   await sessionForRun();
   const { profile, withheld } = healthProfile(await profileForRun(), HEALTH_EMAIL);
@@ -2532,7 +2551,7 @@ function registerIpc(): void {
   });
   ipcMain.handle("health:get", (event) => {
     fromApp(event);
-    return healthStore.view(health?.check ?? null);
+    return healthView();
   });
   ipcMain.handle("health:plan", (event) => {
     fromApp(event);
@@ -3779,7 +3798,7 @@ async function snapshotOverview(dir: string): Promise<void> {
   ui.send("plan:status", { state: "ACTIVE", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "subscription_active", trialSignupsLeft: null, trialSignups: null, periodEnd: new Date(now + 19 * 86_400_000).toISOString(), cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null } satisfies PlanView);
   ui.send("gmail:status", { clientId: "123456789012-example.apps.googleusercontent.com", connected: true, account: "joshua.artz@example.com", connecting: false });
   const checked = sites.map((s, i): HealthSite => ({ id: s.id, name: s.name, kind: s.kind, state: "checked", outcome: "passed", reason: "It reached its final step.", startedAt: at(420 - i / 10), endedAt: at(419 - i / 10) }));
-  ui.send("health:status", { check: { startedAt: at(420), endedAt: at(230), stopping: false, full: true, concurrency: 3, sites: checked }, lastFull: at(230), due: false } satisfies HealthView);
+  ui.send("health:status", { check: { startedAt: at(420), endedAt: at(230), stopping: false, full: true, concurrency: 3, sites: checked }, lastFull: at(230), due: false, offered: true } satisfies HealthView);
   // Each section's YOLO run, ended a while ago with every site tried: "Finished".
   for (const [i, section] of (["prequal", "signup", "simple", "quote"] as const).entries()) {
     const list = sites.filter((s) => inSection(s, section));
@@ -3902,7 +3921,7 @@ async function snapshotScale(dir: string): Promise<void> {
     const [outcome, reason] = i % 37 === 3 ? outcomes[i % 4]! : (["passed", "It reached its emailed-code step."] as const);
     return { id: s.id, name: s.name, kind: s.kind, state: "checked", outcome, reason, startedAt: at(200 - i / 10), endedAt: at(199 - i / 10) };
   });
-  ui.send("health:status", { check: { startedAt: at(240), endedAt: at(30), stopping: false, full: true, concurrency: 3, sites: checked }, lastFull: at(30), due: false } satisfies HealthView);
+  ui.send("health:status", { check: { startedAt: at(240), endedAt: at(30), stopping: false, full: true, concurrency: 3, sites: checked }, lastFull: at(30), due: false, offered: true } satisfies HealthView);
   const yoloSites = signups.map((s, i): YoloSite => {
     const state: YoloState = i < 400 ? (records[s.id]?.need ? "needs-user" : records[s.id]?.state === "failed" ? "failed" : "done") : i === 400 ? "running" : "queued";
     return { id: s.id, name: s.name, state, reason: state === "done" ? "Sign-up sent." : records[s.id]?.reason ?? "", ...(i <= 400 ? { startedAt: at(400 - i) } : {}), ...(i < 400 ? { endedAt: at(399 - i) } : {}) };
@@ -3964,6 +3983,7 @@ async function snapshotScale(dir: string): Promise<void> {
   await matrix("09-yolo-1500", () => js(`document.getElementById("yolo-details").open = true; document.querySelector(".sidebar").scrollTop = 0; document.getElementById("yolo-card").scrollIntoView({ block: "start" })`));
   await js(`document.getElementById("yolo-details").open = false`);
   await matrix("10-needs-you", () => scrollTo("#needs-card"));
+  await showHealthCard(js);
   await matrix("11-health-1500", () => scrollTo("#health-card"));
   await js(`document.getElementById("profile-edit").click()`);
   await matrix("12-profile-editor", () => js(`document.querySelector(".sidebar").scrollTop = 0`));
@@ -4028,7 +4048,8 @@ async function snapshotHealth(both: (name: string) => Promise<void>): Promise<vo
   // The sample runs and YOLO runs end, so nothing shows as running.
   for (const a of adapters.filter((a) => (a.kind ?? "prequal") === "prequal").slice(1, 3)) sendStatus(a.id, "stopped", "Sample stopped status");
   for (const kind of ["prequal", "signup"] as const) ui.send("yolo:status", { kind, test: false, startedAt: new Date(Date.now() - 3_600_000).toISOString(), endedAt: new Date().toISOString(), stopping: false, sites: [] } satisfies YoloRun);
-  ui.send("health:status", { check: null, lastFull: null, due: true } satisfies HealthView);
+  ui.send("health:status", { check: null, lastFull: null, due: true, offered: true } satisfies HealthView);
+  await showHealthCard(js);
   await top();
   await both("health-due");
   await js(`document.getElementById("health-run").click()`);
@@ -4056,13 +4077,13 @@ async function snapshotHealth(both: (name: string) => Promise<void>): Promise<vo
     waiting: { until: new Date(now + 2 * 60_000).toISOString(), reason: "2 sites in a row showed a bot check, so the next site waits longer." },
     sites: sites.map((s, i) => (i < 4 ? s : i < 7 ? { ...s, state: "running", outcome: undefined, reason: "", endedAt: undefined } : { ...s, state: "queued", outcome: undefined, reason: "", startedAt: undefined, endedAt: undefined })),
   };
-  ui.send("health:status", { check: going, lastFull: null, due: true } satisfies HealthView);
+  ui.send("health:status", { check: going, lastFull: null, due: true, offered: true } satisfies HealthView);
   await top();
   await both("health-running");
-  ui.send("health:status", { check: { ...going, waiting: undefined, endedAt: at(30), sites }, lastFull: at(30), due: false } satisfies HealthView);
+  ui.send("health:status", { check: { ...going, waiting: undefined, endedAt: at(30), sites }, lastFull: at(30), due: false, offered: true } satisfies HealthView);
   await top();
   await both("health-results");
-  ui.send("health:status", { check: { ...going, waiting: undefined, endedAt: at(9 * 24 * 60), startedAt: at(9 * 24 * 60 + 60), sites }, lastFull: at(9 * 24 * 60), due: true } satisfies HealthView);
+  ui.send("health:status", { check: { ...going, waiting: undefined, endedAt: at(9 * 24 * 60), startedAt: at(9 * 24 * 60 + 60), sites }, lastFull: at(9 * 24 * 60), due: true, offered: true } satisfies HealthView);
   await top();
   await both("health-overdue");
   // At the narrowest the window goes: the card is the sidebar's width, the overview's reminder narrower.
@@ -4070,7 +4091,7 @@ async function snapshotHealth(both: (name: string) => Promise<void>): Promise<vo
   sidebar.setBounds({ ...bounds, width: sidebar.getMinimumSize()[0]! });
   await top();
   await both("health-narrow-overdue");
-  ui.send("health:status", { check: null, lastFull: null, due: true } satisfies HealthView);
+  ui.send("health:status", { check: null, lastFull: null, due: true, offered: true } satisfies HealthView);
   await top();
   await both("health-narrow-due");
   sidebar.setBounds(bounds);
@@ -4142,8 +4163,25 @@ async function yoloUi(ids: string[]): Promise<void> {
 }
 
 /**
+ * Shows the Health check card as its user would, by its shortcut (src/renderer/health.ts,
+ * HEALTH_SHORTCUT): pressed until the sidebar has it, as the check is offered once main told it so.
+ */
+async function showHealthCard(js: (code: string) => Promise<unknown>): Promise<void> {
+  const mac = process.platform === "darwin";
+  const press = `(() => {
+    const card = document.getElementById("health-card");
+    if (card.hidden) document.dispatchEvent(new KeyboardEvent("keydown", { key: "H", shiftKey: true, metaKey: ${mac}, ctrlKey: ${!mac} }));
+    return !card.hidden;
+  })()`;
+  for (let waited = 0; !(await js(press)); waited += 100) {
+    if (waited > 10_000) throw new Error("The Health check card didn't show for its shortcut");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+/**
  * `--health-check [<site>,...] [--parallel <n>] [--shots <dir>]`: a health check clicked through the sidebar as a
- * user would: Run check, then the confirmation's start button; waits for it to end. Each site's
+ * user would: its card shown by its shortcut, Run check, then the confirmation's start button; waits for it to end. Each site's
  * outcome is printed as a HEALTH line as it is checked. `--shots <dir>` saves the card's
  * confirmation, the check going on and its results.
  */
@@ -4161,6 +4199,7 @@ async function healthUi(): Promise<void> {
   };
   await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
   while (!(await js(`!!document.querySelector("#sites .site")`))) await sleep(100);
+  await showHealthCard(js);
   await js(`document.getElementById("health-run").click()`);
   while (!(await js(`!document.getElementById("health-confirm").hidden`))) await sleep(100);
   console.log(`HEALTH CONFIRM ${await js(`document.getElementById("health-confirm-message").innerText`)}`);
@@ -4617,6 +4656,9 @@ app.whenReady().then(async () => {
     backend().gate.onChange(followGate);
     backend().gate.onChange(sendProfileLimit);
     backend().subscription.onAnswer(sendProfileLimit);
+    // The health check is offered to the owner and testers: told again as the account, or its role, changes.
+    backend().gate.onChange(sendHealth);
+    backend().subscription.onChange(sendHealth);
     followGate(backend().gate.view());
     void backend().gate.check();
     // Whether the backend still serves this version, before any sign-in: GET /health's minimum.
