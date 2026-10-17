@@ -245,9 +245,10 @@ function Watch([scriptblock] $done, [string] $what, [int] $minutes = 6) {
       $script:Shots++
       Shot ('dialog-{0}' -f $script:Shots)
       Say "at the dialog: $(Describe (AppProcesses))"
-      foreach ($process in AppProcesses) {
-        $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwner -ErrorAction SilentlyContinue
-        Say "  $($process.ProcessId) runs as $($owner.Domain)\$($owner.User) in session $($process.SessionId)"
+      # (Not $process: `done` may read the caller's.)
+      foreach ($found in AppProcesses) {
+        $owner = Invoke-CimMethod -InputObject $found -MethodName GetOwner -ErrorAction SilentlyContinue
+        Say "  $($found.ProcessId) runs as $($owner.Domain)\$($owner.User) in session $($found.SessionId)"
       }
       Locks 'at the dialog'
       if ($contents -match 'want to uninstall') {
@@ -295,6 +296,8 @@ function Run-Installer([string] $file, [string[]] $arguments, [string] $what) {
 New-Item -Force -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit' | Out-Null
 Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit' -Name ProcessCreationIncludeCmdLine_Enabled -Value 1 -Type DWord
 
+$label = (& whoami /groups | Select-String 'Mandatory Label\\(\w+ \w+)').Matches.Groups[1].Value
+Say "this PC: UAC $(if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System').EnableLUA) { 'on' } else { 'off' }); this script runs at $label"
 Say "old: $(if ($Old) { $Old } else { 'none' }); new: $(if ($New) { "$New ($Version)" } else { 'none' }); OneProfile $Running before; $Mode"
 
 # 1. The old version, installed silently.
@@ -316,7 +319,7 @@ if ($Unreachable) {
 $apps = @()
 if ($ZipCopy) {
   # A zip's copy: the app's folder as it unpacks, opened from Downloads.
-  $zipDir = Join-Path $env:USERPROFILE "Downloads\OneProfile-$(Installed)-win-x64"
+  $zipDir = Join-Path $env:USERPROFILE "Downloads\OneProfile-$((Installed) -replace '\.0$', '')-win-x64"
   Copy-Item -Recurse -Path $InstDir -Destination $zipDir
   Remove-Item -Force (Join-Path $zipDir 'Uninstall OneProfile.exe')
   $zip = Start-Process -FilePath (Join-Path $zipDir 'OneProfile.exe') -PassThru -WorkingDirectory $zipDir
