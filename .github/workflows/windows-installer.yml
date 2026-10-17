@@ -1,7 +1,8 @@
-# Checks the Windows installer the way a customer meets it, on a Windows runner: the version prod
-# publishes installed and left running, then this commit's installer run over it
-# (test/windows/installer.ps1). Each case runs on a runner of its own. Nothing is published, and no
-# AWS or other credential is used: prod's installers are public files.
+# Checks the Windows installer the way a customer meets it, on a Windows runner
+# (test/windows/installer.ps1): the version prod publishes installed and left open, closed or
+# never opened, then this commit's installer run over it, by hand or by the app's own update; a
+# fresh install, a second launch and an uninstall. Each case runs on a runner of its own. Nothing
+# is published, and no AWS or other credential is used: prod's installers are public files.
 name: Check the Windows installer
 on:
   push:
@@ -49,7 +50,10 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer
-          path: release/prod/OneProfile-${{ steps.build.outputs.version }}-win-x64.exe
+          path: |
+            release/prod/OneProfile-${{ steps.build.outputs.version }}-win-x64.exe
+            release/prod/OneProfile-${{ steps.build.outputs.version }}-win-x64.exe.blockmap
+            release/prod/latest.yml
           if-no-files-found: error
           retention-days: 7
   check:
@@ -60,39 +64,48 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { case: running, old: published, new: built, running: once, mode: interactive }
-          - { case: running-silent, old: published, new: built, running: once, mode: silent }
-          - { case: running-twice, old: published, new: built, running: twice, mode: interactive }
-          - { case: just-closed, old: published, new: built, running: closed, mode: interactive }
-          - { case: not-running, old: published, new: built, running: none, mode: interactive }
-          - { case: published-over-1.2.5, old: "1.2.5", new: published, running: once, mode: interactive }
+          - { case: running, old: published, running: once, mode: interactive, flags: -SingleCopy -ExpectClean }
+          - { case: running-silent, old: published, running: once, mode: silent, flags: -ExpectClean }
+          - { case: running-twice, old: published, running: twice, mode: interactive, flags: -ExpectClean }
+          - { case: just-closed, old: published, running: closed, mode: interactive, flags: -ExpectClean }
+          - { case: not-running, old: published, running: none, mode: interactive, flags: -ExpectClean }
+          - { case: update, old: published, running: update, mode: silent, flags: -SingleCopy -ExpectClean }
+          - { case: fresh, old: "", running: none, mode: interactive, flags: -SingleCopy -Uninstall -ExpectClean }
+          # What a customer meets uninstalling the published version from Settings: recorded, not checked.
+          - { case: published-uninstall, old: published, new: none, running: none, mode: interactive, flags: -Uninstall }
     name: check (${{ matrix.case }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: installer
-          path: built
-      - name: Get the installers and Sysinternals Handle
+          path: feed
+      - name: Get the published installer and Sysinternals Handle
         shell: pwsh
         env:
           OLD: ${{ matrix.old == 'published' && needs.build.outputs.published || matrix.old }}
-          NEW: ${{ matrix.new == 'published' && needs.build.outputs.published || needs.build.outputs.version }}
-          NEW_FROM: ${{ matrix.new }}
         run: |
-          New-Item -ItemType Directory -Force -Path installers, tools | Out-Null
-          Invoke-WebRequest "$env:DOWNLOADS/OneProfile-$env:OLD-win-x64.exe" -OutFile "installers/old.exe"
-          if ($env:NEW_FROM -eq 'built') { Copy-Item "built/OneProfile-$env:NEW-win-x64.exe" installers/new.exe }
-          else { Invoke-WebRequest "$env:DOWNLOADS/OneProfile-$env:NEW-win-x64.exe" -OutFile "installers/new.exe" }
+          New-Item -ItemType Directory -Force -Path tools | Out-Null
+          if ($env:OLD) { Invoke-WebRequest "$env:DOWNLOADS/OneProfile-$env:OLD-win-x64.exe" -OutFile old.exe }
           Invoke-WebRequest https://download.sysinternals.com/files/Handle.zip -OutFile tools/Handle.zip
           Expand-Archive tools/Handle.zip -DestinationPath tools
-          "OLD_VERSION=$env:OLD" >> $env:GITHUB_ENV
-          "NEW_VERSION=$env:NEW" >> $env:GITHUB_ENV
-      - name: Install ${{ env.OLD_VERSION }}, then ${{ env.NEW_VERSION }} over it
+      - name: ${{ matrix.case }}
         shell: pwsh
-        run: ./test/windows/installer.ps1 -Old installers/old.exe -New installers/new.exe -Version $env:NEW_VERSION -Out results -Running ${{ matrix.running }} -Mode ${{ matrix.mode }} -Handle tools/handle64.exe
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          NEW: ${{ matrix.new }}
+          FLAGS: ${{ matrix.flags }}
+        run: |
+          $params = @{ Out = 'results'; Running = '${{ matrix.running }}'; Mode = '${{ matrix.mode }}'; Handle = 'tools/handle64.exe' }
+          if (Test-Path old.exe) { $params.Old = 'old.exe' }
+          if ($env:NEW -ne 'none') { $params.New = "feed/OneProfile-$env:VERSION-win-x64.exe"; $params.Version = $env:VERSION; $params.Feed = (Resolve-Path feed).Path }
+          foreach ($flag in $env:FLAGS -split ' ' | Where-Object { $_ }) { $params[$flag.TrimStart('-')] = $true }
+          ./test/windows/installer.ps1 @params
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

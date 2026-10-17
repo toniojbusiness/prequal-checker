@@ -11,11 +11,13 @@ import { filesUnder, recipesIn, siteStartUrls } from "./catalog.mjs";
  * PQ_ENV's environment (dev by default) and uploads them, with the update feeds the installed apps
  * check, to that environment's downloads bucket, which its CloudFront distribution serves.
  *
- *   PQ_ENV=dev npm run release [-- --platform win|mac|all] [--version 1.2.3] [--skip-build] [--dry-run]
+ *   PQ_ENV=dev npm run release [-- --platform win|mac] [--version 1.2.3] [--skip-build] [--dry-run]
  *
- * --platform   What to build and publish: all (the default on a Mac), win (the default elsewhere, as
- *              a Mac build needs a Mac) or mac. Each platform's feed is its own, so CI can publish
- *              each from its own runner.
+ * --platform   What to build and publish: mac, on a Mac (its default there), or win, on Windows (its
+ *              default there). Each is built on its own system: electron-builder elsewhere than
+ *              Windows writes an uninstaller that fails NSIS's integrity check (electron-builder
+ *              #10258), which no customer could uninstall the app with, nor a later installer
+ *              replace. Each platform's feed is its own, so CI publishes each from its own runner.
  * --version    The version to build, instead of package.json's (a CI release from its tag).
  * --skip-build Publishes what the last build left in release/<env>/.
  * --dry-run    Builds and checks, then lists what it would upload, uploading nothing.
@@ -92,7 +94,8 @@ export function feedSha512(text, file) {
   return null;
 }
 
-function options(argv) {
+/** What `argv` asks to release, on a computer running `host` (process.platform): see the top. */
+export function options(argv, host = process.platform) {
   const value = (flag) => {
     const index = argv.indexOf(flag);
     if (index === -1) return undefined;
@@ -102,10 +105,11 @@ function options(argv) {
   };
   const known = new Set(["--platform", "--version", "--skip-build", "--dry-run"]);
   for (const arg of argv) if (arg.startsWith("--") && !known.has(arg)) throw new Error(`Unknown option ${arg}`);
-  const platform = value("--platform") ?? (process.platform === "darwin" ? "all" : "win");
-  if (!["win", "mac", "all"].includes(platform)) throw new Error(`--platform takes win, mac or all, not "${platform}"`);
-  const platforms = platform === "all" ? ["win", "mac"] : [platform];
-  if (platforms.includes("mac") && process.platform !== "darwin") throw new Error("The Mac build needs a Mac: use --platform win here");
+  const platform = value("--platform") ?? (host === "win32" ? "win" : "mac");
+  if (!["win", "mac"].includes(platform)) throw new Error(`--platform takes win or mac, not "${platform}"`);
+  if (platform === "mac" && host !== "darwin") throw new Error("The Mac build needs a Mac: use --platform win here");
+  if (platform === "win" && host !== "win32") throw new Error("The Windows build needs Windows: built elsewhere, its uninstaller fails NSIS's integrity check (electron-builder #10258), so customers could neither uninstall the app nor update it. The Release the app workflow builds it on a Windows runner");
+  const platforms = [platform];
   const version = value("--version") ?? pkg.version;
   compareVersions(version, version);
   return { platforms, version, skipBuild: argv.includes("--skip-build"), dryRun: argv.includes("--dry-run") };
