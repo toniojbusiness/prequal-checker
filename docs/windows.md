@@ -62,10 +62,14 @@ is logged in `%APPDATA%\OneProfile\logs\updates.log`.
 run by hand, closes OneProfile itself: each copy from the install folder is closed as its window's
 close button does and given 20 s to quit as it does (stopping a run, giving up the account's
 session), then whatever is left is ended, for up to a minute in all; only then does it say
-"OneProfile cannot be closed" and ask to close it by hand. Opening OneProfile while it is open
-brings its window to the front rather than starting a second copy (from the Start menu, a
-shortcut or the login item; command-line runs and scripts' launches still run as many copies as
-they start).
+"OneProfile cannot be closed", naming the program still running and where its log is, and asks to
+close it by hand. From 1.2.9 the installer and uninstaller write what they found and did -
+the version that ran, every OneProfile process they saw and whether each could be ended, and the
+installed version they replaced - to `%LOCALAPPDATA%\OneProfile\install.log` (which the box names),
+so a customer who is stuck can send it and the cause is named without another round. Opening
+OneProfile while it is open brings its window to the front rather than starting a second copy (from
+the Start menu, a shortcut or the login item; command-line runs and scripts' launches still run as
+many copies as they start).
 
 Up to 1.2.6, installing over an installed version said "OneProfile cannot be closed" and then
 "Failed to uninstall old application files. Please try running the installer again.: 2" whatever

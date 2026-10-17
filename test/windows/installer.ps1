@@ -42,6 +42,9 @@ The customer's history before -New, each step's dialogs recorded but not counted
 -AsCustomer  Every installer, the uninstaller and the app (but -Running admin's) run as a
            customer's do: unelevated, with the token of the PC's Explorer (this script runs as
            administrator, as the runner does).
+-ExpectLog <text>  Fails unless the installer's log (%LOCALAPPDATA%\OneProfile\install.log, which
+           it writes from 1.2.9) holds <text> after -New ran: that the log is written, and names
+           what it found.
 -ExpectClean  Fails unless every installer and uninstaller ended well, with no dialog but their
            own questions, leaving -Version installed (or nothing, after -Uninstall).
 #>
@@ -63,6 +66,7 @@ param(
   [ValidateSet('interactive', 'silent')] [string] $Mode = 'interactive',
   [switch] $SingleCopy,
   [switch] $Uninstall,
+  [string] $ExpectLog = '',
   [string] $Handle = '',
   [switch] $ExpectClean
 )
@@ -564,9 +568,20 @@ foreach ($record in $events) {
     Add-Content -Path (Join-Path $Out 'processes.txt') -Value ('{0:HH:mm:ss.fff} exit  {1} {2}: {3}' -f $record.TimeCreated, [Convert]::ToInt32($data.ProcessId, 16), $data.ProcessName, $data.Status)
   }
 }
-# The app's own logs (updates, errors).
+# The app's own logs (updates, errors), and the installer's own log (from 1.2.9).
 $logs = Join-Path $env:APPDATA 'OneProfile\logs'
 if (Test-Path $logs) { Copy-Item -Recurse -Path $logs -Destination (Join-Path $Out 'app-logs') }
+$installLog = Join-Path $env:LOCALAPPDATA 'OneProfile\install.log'
+if (Test-Path $installLog) {
+  Copy-Item -Path $installLog -Destination (Join-Path $Out 'install.log')
+  Say 'the installer wrote install.log:'
+  Get-Content $installLog | ForEach-Object { Say "  $_" }
+}
+if ($ExpectLog) {
+  if (-not (Test-Path $installLog)) { Problem "the installer wrote no install.log" }
+  elseif (-not (Select-String -Path $installLog -SimpleMatch -Pattern $ExpectLog -Quiet)) { Problem "install.log doesn't hold `"$ExpectLog`"" }
+  else { Say "install.log holds `"$ExpectLog`"" }
+}
 
 $before = @{ none = 'over a OneProfile never opened'; once = 'over an open OneProfile'; twice = 'over two open copies'; closed = 'over a OneProfile just closed'; restart = "by the app's Restart to update"; quit = 'by the app quitting'; system = 'over a OneProfile run as SYSTEM'; admin = 'over a OneProfile run as administrator' }
 $did = if ($New) { "$Version $(if ($Old) { $before[$Running] } else { 'on a PC without it' })" } else { 'the old version' }
