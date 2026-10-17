@@ -36,6 +36,15 @@ export const REMOVED_NOTICE = "This computer was removed from your OneProfile ac
 /** Where the account's password was reset (an answer of 401 signed_out): every computer signed in was signed out. */
 export const PASSWORD_RESET_NOTICE = "Your OneProfile password was reset, which signed out every computer on your account. Sign in with the new password.";
 
+/** Where the account was deleted on another computer (an answer of 401 account_deleted). */
+export const DELETED_ELSEWHERE_NOTICE = "This OneProfile account was deleted, so it's signed out here.";
+
+/** A sign-in that proved the password just now, for a request that needs one (DELETE /account): its tokens, never kept. */
+export interface PasswordProof {
+  accessToken: string;
+  refreshToken: string;
+}
+
 /** On the computer that reset it. */
 export const RESET_NOTICE = "Your password is changed, and every computer signed in to your account is signed out. Sign in with the new password.";
 
@@ -351,6 +360,81 @@ export class AuthService {
   }
 
   /**
+   * Proves the signed-in account's password again, for a request that needs a sign-in made just now
+   * (DELETE /account): a sign-in of its own, as this computer's remembered device, whose tokens are
+   * answered and never kept (the one kept here goes on as it was). "code" where the account asks
+   * for its authenticator's code and none was given: asked again with it.
+   */
+  async confirmPassword(password: string, code = ""): Promise<PasswordProof | "code"> {
+    const session = this.read().session;
+    if (!session) throw new AuthProblem("Sign in first.");
+    if (!password) throw new AuthProblem("Enter your password.");
+    const email = emailOf(session.email);
+    let device: StoredDevice | undefined = this.read().devices[email];
+    try {
+      let signIn: { username: string; answer: AuthAnswer };
+      try {
+        signIn = await this.passwordSignIn(email, password, device);
+      } catch (err) {
+        if (!device || !(err instanceof CognitoError) || !["ResourceNotFoundException", "NotAuthorizedException"].includes(err.code) || !/device/i.test(err.detail)) throw err;
+        device = undefined;
+        signIn = await this.passwordSignIn(email, password, undefined);
+      }
+      if (signIn.username !== session.username) throw new AuthProblem("That password is for another account.");
+      if (device?.username !== signIn.username) device = undefined;
+      let answer = signIn.answer;
+      for (let step = 0; step < 5 && !answer.AuthenticationResult; step++) {
+        if (answer.ChallengeName === "DEVICE_SRP_AUTH" && device) answer = await this.deviceSignIn(signIn.username, device, answer.Session);
+        else if (answer.ChallengeName === "SOFTWARE_TOKEN_MFA" && answer.Session) {
+          if (!code.trim()) return "code";
+          answer = await this.cognitoOrFail().respond("SOFTWARE_TOKEN_MFA", { USERNAME: signIn.username, SOFTWARE_TOKEN_MFA_CODE: codeOf(code), ...(device ? { DEVICE_KEY: device.key } : {}) }, answer.Session);
+        } else throw new AuthProblem(`Your account needs a sign-in step the app can't take here (${answer.ChallengeName ?? "none named"}). Sign out and in again first.`);
+      }
+      const result = answer.AuthenticationResult;
+      if (!result?.AccessToken || !result.RefreshToken) throw new CognitoError("invalid-response", "Cognito's sign-in gave no tokens");
+      return { accessToken: result.AccessToken, refreshToken: result.RefreshToken };
+    } catch (err) {
+      throw problem(err, "confirm");
+    }
+  }
+
+  /** Ends a sign-in confirmPassword made, its request done or failed: its refresh token revoked. A failure is no matter: it ends on its own. */
+  async dropProof(proof: PasswordProof): Promise<void> {
+    await this.cognito?.revokeToken(proof.refreshToken).catch(() => undefined);
+  }
+
+  /**
+   * The account signed in here was deleted (DELETE /account, here; or an answer of 401
+   * account_deleted, elsewhere): its sign-in ends here, and this computer's remembered device of it
+   * is forgotten, as the user pool forgot it with the account. `notice` says so.
+   */
+  accountDeleted(notice: string = DELETED_ELSEWHERE_NOTICE): void {
+    const session = this.read().session;
+    this.flow = null;
+    this.agreed = null;
+    this.madeHere = null;
+    // Ended already (another request was refused for it a moment before): what it says is said all the same.
+    if (session) {
+      this.write((sealed) => {
+        if (sealed.session?.refreshToken !== session.refreshToken) return sealed;
+        const { [emailOf(session.email)]: _gone, ...devices } = sealed.devices;
+        return { session: null, devices };
+      });
+    }
+    this.lastEmail = null;
+    this.access = null;
+    this.terms = null;
+    this.notice = notice;
+    this.notify();
+  }
+
+  /** Says `notice` on the card, signed in or out: what happened after a request answered (a deleted account's profiles here). */
+  tell(notice: string): void {
+    this.notice = notice;
+    this.notify();
+  }
+
+  /**
    * A request was refused for the terms (403 terms_required): newer ones came out since they were
    * asked. They are asked again, and the card asks for them once the backend says.
    */
@@ -643,7 +727,7 @@ function jwtClaims(token: string): Record<string, unknown> {
   }
 }
 
-type During = "sign-up" | "sign-in" | "code" | "new-password" | "reset";
+type During = "sign-up" | "sign-in" | "code" | "new-password" | "reset" | "confirm";
 
 /** Why the backend refused a new account's email, in words, by the code in brackets its message starts with. */
 function signUpRefusal(detail: string): string {
@@ -675,6 +759,7 @@ export function problem(err: unknown, during: During): Error {
   if (code === "NotAuthorizedException" && /session is expired|invalid session/i.test(detail)) return new AuthProblem("That took too long. Start again.");
   if (code === "NotAuthorizedException" && /disabled/i.test(detail)) return new AuthProblem("This account is turned off. Contact support.");
   if ((code === "NotAuthorizedException" || code === "UserNotFoundException") && during === "sign-in") return new AuthProblem("That email and password don't match an account.");
+  if (code === "NotAuthorizedException" && during === "confirm") return new AuthProblem("That password isn't right.");
   if (code === "InvalidParameterException" && /email/i.test(detail)) return new AuthProblem("Enter a valid email address.");
   if (code === "InternalErrorException" || /^http-5/.test(code) || code === "invalid-response") return new AuthProblem("The sign-in service had a problem. Try again in a moment.");
   return new AuthProblem(`That didn't work (${code}). Try again.`);

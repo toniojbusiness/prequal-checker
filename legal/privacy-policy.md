@@ -97,11 +97,11 @@ Our servers are in the United States (Amazon Web Services' US East region). The 
 
 | What | How long |
 | --- | --- |
-| Your account, plan, subscription, computers and profile fingerprints | While your account exists, then deleted within 45 days of your request to close it |
-| Terms acceptances, billing ids, and trial records (which account and computers have had a trial) | Up to 3 years after your account closes, to resolve disputes, keep one trial per computer, and meet legal obligations |
-| Run records | A run's record about 13 months, for questions about a payment; its codes 24 hours (deleted within 2 days) |
+| Your account, plan, subscription, computers and profile fingerprints | While your account exists, then deleted at once when you delete it in the app (or within 45 days of a request to us) |
+| Terms acceptances, billing ids, and trial records (which account and computers have had a trial) | While your account exists. When you delete it in the app, they go with it, but for each computer a trial was used on: its scrambled code stays, naming no account, so the computer has no second trial |
+| Run records | A run's record about 13 months, for questions about a payment, or until you delete your account; its codes 24 hours (deleted within 2 days) |
 | Site requests | While your account exists, then deleted with it |
-| Problem reports | 90 days |
+| Problem reports | 90 days, or until you delete your account (with the ones sent signed out from its computers) |
 | Security signals | 30 days |
 | Emailed code hashes | 10 minutes (deleted soon after); when codes were sent, a day |
 | Request logs | About 90 days |
@@ -117,18 +117,18 @@ Everything between the app and our servers is encrypted in transit (HTTPS), and 
 
 Whatever state you live in, you can:
 
-- **get a copy** of the information we hold about you, or **correct** it, by messaging us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign);
-- **delete** your account and the information we hold, by messaging us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign) (section 9 says what we keep and why). Cancel your subscription first, so you are not charged again;
+- **get a copy** of the information our servers hold about you, in the app: the Account card's **Your data**, **Download**, saves it as a file. To **correct** it, message us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign);
+- **delete** your account and the information we hold, in the app: **Your data**, **Delete account**, with your password. It cancels your subscription first (at once, with no refund for the rest of its month), deletes your Stripe customer record and card, and can delete your profiles on that computer too. Stripe keeps its records of your payments, and section 9 says what else we keep and why;
 - **delete what's on your computer** by deleting profiles in the app, disconnecting Gmail, or uninstalling the app and deleting its data folder;
 - **remove a computer** from your account in the app.
 
-We answer requests within 45 days. To protect your account, we confirm a request comes from you, usually by email from your account's address. We won't treat you differently for using any of these rights.
+We answer requests made to us within 45 days. To protect your account, we confirm a request comes from you, usually by email from your account's address; the app's Download and Delete account need you signed in, and deleting needs your password typed again. We won't treat you differently for using any of these rights.
 
 ## 12. US state privacy rights
 
 We honor the rights below for every customer, whether or not a law requires it of a business our size.
 
-**California (CCPA, as amended by the CPRA).** In the last 12 months we have collected these categories of personal information, for the purposes in section 6, from the sources in section 4, and disclosed them to the service providers in section 7: identifiers (email address, account and installation ids, IP address, and the scrambled code of a computer a trial was used on); commercial information (plan, trial, subscription, run and payment records); internet or network activity (request logs and security signals); approximate geolocation (country); and account log-in details (email and password verifier, a sensitive category we use only to sign you in). We have not sold or shared personal information, including of anyone under 16, and we don't use or disclose sensitive personal information for any purpose other than providing the Service. You have the right to know what we collect, use and disclose; to access, delete and correct it; and not to be discriminated against for using these rights. You can make a request yourself by messaging us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign), or through an authorized agent with your signed permission; we will confirm the request with you. Retention periods are in section 9.
+**California (CCPA, as amended by the CPRA).** In the last 12 months we have collected these categories of personal information, for the purposes in section 6, from the sources in section 4, and disclosed them to the service providers in section 7: identifiers (email address, account and installation ids, IP address, and the scrambled code of a computer a trial was used on); commercial information (plan, trial, subscription, run and payment records); internet or network activity (request logs and security signals); approximate geolocation (country); and account log-in details (email and password verifier, a sensitive category we use only to sign you in). We have not sold or shared personal information, including of anyone under 16, and we don't use or disclose sensitive personal information for any purpose other than providing the Service. You have the right to know what we collect, use and disclose; to access, delete and correct it; and not to be discriminated against for using these rights. You can get a copy of your information and delete your account yourself, in the app (section 11), or make a request by messaging us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign), or through an authorized agent with your signed permission; we will confirm the request with you. Retention periods are in section 9.
 
 **Nevada.** We do not sell covered information as Nevada law defines it. You may still ask us not to by messaging us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign).
 

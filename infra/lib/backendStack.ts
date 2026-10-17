@@ -8,6 +8,7 @@ import type { BackendCode } from "./backendCode.ts";
 import { Business } from "./business.ts";
 import { Dashboard } from "./dashboard.ts";
 import { Data } from "./data.ts";
+import { DataRights } from "./dataRights.ts";
 import { Devices } from "./devices.ts";
 import { Distribution } from "./distribution.ts";
 import type { EnvironmentConfig } from "./environments.ts";
@@ -62,6 +63,7 @@ export class BackendStack extends Stack {
     const reports = new Reports(this, "Reports", { ...features, auth });
     const payments = new Payments(this, "Payments", { ...features, auth, downloadsUrl: distribution.url });
     new Rewards(this, "Rewards", features);
+    new DataRights(this, "DataRights", { ...features, auth, reports: reports.bucket });
     const deployer = config.github ? new Deployer(this, "Deployer", { ...feature, github: config.github, downloads: distribution.bucket, catalogKey: sites.key }) : null;
     const releaser = config.github ? new Releaser(this, "Releaser", { ...feature, github: config.github, downloads: distribution.bucket, catalogKey: sites.key }) : null;
 

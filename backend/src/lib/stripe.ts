@@ -167,6 +167,14 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
       const { data } = await (await stripe()).subscriptions.list({ customer: customerId, status: "all", limit: 20 });
       return data.filter((subscription) => LIVE_STATUSES.has(subscription.status)).map(providerSubscriptionOf);
     },
+    async deleteCustomer(customerId) {
+      try {
+        await (await stripe()).customers.del(customerId);
+      } catch (err) {
+        // Deleted already, by a deletion that stopped part way.
+        if (!(err instanceof Stripe.errors.StripeInvalidRequestError) || err.code !== "resource_missing") throw err;
+      }
+    },
     async createCheckout({ userId, customerId, plan, priceId, successUrl, cancelUrl }) {
       const client = await stripe();
       const metadata = { userId, plan };

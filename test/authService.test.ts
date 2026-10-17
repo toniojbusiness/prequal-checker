@@ -10,7 +10,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { ApiClient } from "../src/main/api/apiClient";
-import { AuthService, PASSWORD_RESET_NOTICE, REMOVED_NOTICE, RESET_NOTICE } from "../src/main/api/authService";
+import { AccountDataService, DELETED_NOTICE } from "../src/main/api/accountDataService";
+import { AuthService, DELETED_ELSEWHERE_NOTICE, PASSWORD_RESET_NOTICE, REMOVED_NOTICE, RESET_NOTICE } from "../src/main/api/authService";
 import { Cognito } from "../src/main/api/cognito";
 import type { BackendConfig } from "../src/main/api/config";
 import type { AuthView } from "../src/shared/types";
@@ -448,4 +449,62 @@ test("with the backend out of reach the terms aren't known, and are asked again 
   const again = nextChange(runner);
   runner.current();
   assert.equal((await again).terms, "unknown");
+});
+
+test("the password typed again is proved by a sign-in of its own, as this computer's remembered device: its tokens aren't kept, and the sign-in here goes on", async () => {
+  const { auth } = service();
+  await signedUp(auth);
+  const kept = await auth.accessToken();
+  fake.calls.length = 0;
+  const proof = await auth.confirmPassword(PASSWORD);
+  assert.ok(proof !== "code");
+  assert.notEqual(proof.accessToken, kept);
+  assert.deepEqual(fake.operations(), ["InitiateAuth USER_SRP_AUTH", "Respond PASSWORD_VERIFIER", "Respond DEVICE_SRP_AUTH", "Respond DEVICE_PASSWORD_VERIFIER"]);
+  assert.equal(fake.users.get("sam@example.com")?.devices.size, 1, "no new device");
+  assert.equal(await auth.accessToken(), kept);
+  assert.match(await refusal(auth.confirmPassword("Wrong-Horse-9-Battery")), /That password isn't right/);
+  assert.match(await refusal(auth.confirmPassword("")), /Enter your password/);
+  assert.equal(auth.signedIn(), true);
+  await auth.signOut();
+  assert.match(await refusal(auth.confirmPassword(PASSWORD)), /Sign in first/);
+});
+
+test("deleting the account: asked with the proof's token alone, then signed out here saying so, this computer's device of it forgotten", async () => {
+  const { auth, api } = service();
+  await signedUp(auth);
+  const data = new AccountDataService(api, auth);
+  assert.deepEqual(await data.download(), { userId: fake.users.get("sam@example.com")?.username, signIn: { email: "sam@example.com" } });
+  fake.apiCalls.length = 0;
+  assert.equal(await data.deleteAccount(PASSWORD), "deleted");
+  assert.deepEqual(fake.apiCalls, ["DELETE /account"]);
+  assert.equal(auth.signedIn(), false);
+  assert.equal(auth.view().notice, DELETED_NOTICE);
+  assert.equal(auth.view().lastEmail, null);
+  // A new account of the same email signs in as a new device: the old one went with the account.
+  await signedUp(auth);
+  assert.ok(!fake.operations().slice(-4).includes("Respond DEVICE_SRP_AUTH"));
+});
+
+test("a deletion the backend refused: its proof's sign-in ended, the sign-in here goes on, and why is said", async () => {
+  const { auth, api } = service();
+  await signedUp(auth);
+  const data = new AccountDataService(api, auth);
+  fake.deleteFails = { status: 500, error: "internal_error" };
+  assert.match(await refusal(data.deleteAccount(PASSWORD)), /Your account couldn't be deleted: the server had a problem/);
+  assert.equal(fake.operations().at(-1), "RevokeToken");
+  assert.equal(auth.signedIn(), true);
+  fake.deleteFails = { status: 403, error: "owner_cannot_delete" };
+  assert.match(await refusal(data.deleteAccount(PASSWORD)), /The owner's account can't be deleted from the app/);
+  assert.match(await refusal(data.deleteAccount("Wrong-Horse-9-Battery")), /That password isn't right/);
+  assert.equal(fake.users.has("sam@example.com"), true);
+});
+
+test("an account deleted on another computer (an answer of 401 account_deleted) ends the sign-in here, saying so", async () => {
+  const { auth } = service();
+  await signedUp(auth);
+  const told: AuthView[] = [];
+  auth.onChange((view) => told.push(view));
+  auth.accountDeleted();
+  assert.equal(auth.signedIn(), false);
+  assert.deepEqual([told.length, told[0]?.email, told[0]?.notice], [1, null, DELETED_ELSEWHERE_NOTICE]);
 });

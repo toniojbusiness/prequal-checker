@@ -71,6 +71,10 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   let typed = "";
   let rewardsNotice: string | null = null;
   let copied = false;
+  /** The account's data: what Download said (the file saved, or why not), and the delete panel while it is open (kept, so what was typed in it outlasts a render). */
+  let dataSaid: { text: string; error: boolean } | null = null;
+  let downloading = false;
+  let deletePanel: HTMLElement | null = null;
 
   const button = (className: string, text: string, onClick: () => void) => {
     const b = h("button", { className, type: "button", textContent: text });
@@ -470,6 +474,113 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     if (view?.email) render();
   }
 
+  /**
+   * The account's data: Download, which saves everything the backend holds about the account where
+   * the user picks, and Delete account (not for the owner's), which opens the panel that asks
+   * first; what Download said under it.
+   */
+  function dataParts(): HTMLElement[] {
+    const download = button("link", downloading ? "Downloading…" : "Download", () => {
+      downloading = true;
+      dataSaid = null;
+      render();
+      api.downloadAccountData().then(
+        (saved) => {
+          downloading = false;
+          dataSaid = saved ? { text: `Saved ${saved.file}.`, error: false } : null;
+          render();
+          if (saved) setTimeout(() => {
+            if (dataSaid?.text !== `Saved ${saved.file}.`) return;
+            dataSaid = null;
+            if (view?.email) render();
+          }, 10_000);
+        },
+        (err) => {
+          downloading = false;
+          dataSaid = { text: cleanError(err), error: true };
+          render();
+        },
+      );
+    });
+    download.disabled = downloading;
+    download.setAttribute("aria-label", "Download your data: everything OneProfile's servers hold about your account, as a file");
+    const remove = plan?.role === "owner" || deletePanel ? [] : [button("link danger", "Delete account", () => {
+      deletePanel = deleteForm();
+      dataSaid = null;
+      render();
+      deletePanel.querySelector<HTMLInputElement>("input[type=password]")?.focus();
+    })];
+    const said = dataSaid ? [h("p", { className: dataSaid.error ? "form-error" : "account-line", role: dataSaid.error ? "alert" : "status", textContent: dataSaid.text })] : [];
+    return [h("p", { className: "account-devices account-data" }, h("span", { textContent: "Your data" }), download, ...remove), ...said, ...(deletePanel ? [deletePanel] : [])];
+  }
+
+  /**
+   * Asks before the account is deleted, saying what goes and what stays, with its password (and,
+   * where the account asks, its authenticator's code) and whether this computer's profiles go too.
+   * Deleted, the window loads the sign-in screen again, which says so.
+   */
+  function deleteForm(): HTMLElement {
+    const password = h("input", { type: "password", name: "delete-password", autocomplete: "current-password", ariaLabel: "Your password" });
+    const code = h("input", { name: "delete-code", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, className: "code-input", placeholder: "6-digit code", ariaLabel: "Authenticator code" });
+    const codeField = h("label", { className: "field", hidden: true }, h("span", { textContent: "Authenticator code" }), code);
+    const profiles = h("input", { type: "checkbox", name: "delete-profiles", checked: true });
+    const hint = h("p", { className: "account-line" });
+    const sayHint = () => (hint.textContent = profiles.checked ? "They're gone for good, unless you exported them with Move to a new computer." : "They stay on this computer, encrypted, and the next OneProfile account signed in here gets them.");
+    profiles.addEventListener("change", sayHint);
+    sayHint();
+    const problem = h("div", { className: "form-error", role: "alert", hidden: true });
+    const back = button("secondary", "Cancel", () => {
+      deletePanel = null;
+      render();
+    });
+    const go = h("button", { className: "secondary danger", type: "submit", textContent: "Delete account" });
+    const el = h(
+      "form",
+      { className: "device-confirm account-delete", noValidate: true, ariaLabel: "Delete your OneProfile account" },
+      h("p", { className: "account-subhead", textContent: "Delete your OneProfile account? This can't be undone." }),
+      h("p", { textContent: "Any plan ends now, with no refund for the rest of its month, and Stripe removes your card. Your computers are signed out, and everything our servers hold about the account is deleted." }),
+      h("p", { className: "account-line", textContent: "Kept: Stripe's record of your payments, as the law requires; and, for each computer that had the free trial, a scrambled code that names no account, so it has no second trial. Download your data first for a copy." }),
+      h("label", { className: "agree" }, profiles, h("span", { textContent: "Also delete my profiles on this computer" })),
+      hint,
+      h("label", { className: "field" }, h("span", { textContent: "Your password" }), password),
+      codeField,
+      problem,
+      h("div", { className: "account-actions" }, back, go),
+    );
+    el.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!password.value) {
+        password.focus();
+        return;
+      }
+      go.disabled = true;
+      back.disabled = true;
+      go.textContent = "Deleting…";
+      problem.hidden = true;
+      api.deleteAccount(password.value, codeField.hidden ? "" : code.value, profiles.checked).then(
+        (answer) => {
+          // Deleted, the sign-in has ended: the window loads the sign-in screen again, which says so.
+          if (answer.state === "deleted") return;
+          go.disabled = false;
+          back.disabled = false;
+          go.textContent = "Delete account";
+          codeField.hidden = false;
+          problem.hidden = false;
+          problem.textContent = "Enter the code from your authenticator app too.";
+          code.focus();
+        },
+        (err) => {
+          go.disabled = false;
+          back.disabled = false;
+          go.textContent = "Delete account";
+          problem.hidden = false;
+          problem.textContent = cleanError(err);
+        },
+      );
+    });
+    return el;
+  }
+
   /** The backend's line under a signed-in account: whether it answers, and for a test build, which it is. */
   function statusLine(): HTMLElement {
     const line = h("p", { className: "account-line" });
@@ -517,7 +628,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     const needsDevice = signedIn && (devices?.state === "limit" || managing);
     const screen = signedIn && view.terms !== "required" ? accountStatus() : null;
     const needsPlan = !!screen && !screen.line && screen.kind !== "trial";
-    const folded = signedIn && view.terms !== "required" && !needsDevice && !needsPlan && !payment;
+    const folded = signedIn && view.terms !== "required" && !needsDevice && !needsPlan && !payment && !deletePanel;
     card.classList.toggle("folded", folded);
     if (signedIn) {
       // Asked again for each account, and once its terms are accepted, which starts a new account's trial.
@@ -556,6 +667,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         ...(claimed ? [claimed] : []),
         ...(accepted ? referralParts() : []),
         ...(accepted && rewardsNotice ? [h("p", { className: "account-notice", role: "status", textContent: rewardsNotice })] : []),
+        ...dataParts(),
         statusLine(),
         // The sidebar's own line under it, once the terms are accepted: the first-run guide's way back.
         ...(view.terms === "accepted" ? [extra()].filter((el): el is HTMLElement => !!el) : []),
@@ -587,6 +699,9 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     rewards = null;
     entering = null;
     rewardsNotice = null;
+    dataSaid = null;
+    downloading = false;
+    deletePanel = null;
     body.replaceChildren(...notice);
   }
 

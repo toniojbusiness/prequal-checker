@@ -98,8 +98,9 @@ export async function referralPaid(deps: ReferralDeps, userId: string, record?: 
 /**
  * Settles the referral of the account `userId` whose first payment was kept (its REFERRED item
  * PENDING with `paidAt`): its referrer credited REFERRAL_CREDIT_CENTS, unless the two accounts
- * share a computer or a card, when it is REFUSED; either way once. "none" for an account with no
- * such referral, "settled" where another request settled it first.
+ * share a computer or a card, or the referrer's account was deleted, when it is REFUSED; either
+ * way once. "none" for an account with no such referral, "settled" where another request settled
+ * it first.
  */
 export async function creditReferral(deps: ReferralDeps, userId: string): Promise<"none" | "CREDITED" | "REFUSED" | "settled"> {
   const record = await deps.accounts.record(userId);
@@ -107,7 +108,9 @@ export async function creditReferral(deps: ReferralDeps, userId: string): Promis
   if (referred?.state !== "PENDING" || !referred.paidAt) return "none";
   const referrer = await deps.accounts.record(referred.referrerId);
   let reason: string | null = null;
-  if (referred.referrerId === userId) reason = "own_code";
+  // The friend deleted their account (its mark, or nothing left of it): a credit ends with the account, as the terms say.
+  if (!referrer.account || referrer.account.deletedAt) reason = "referrer_deleted";
+  else if (referred.referrerId === userId) reason = "own_code";
   else if (overlaps(computersOf(record), computersOf(referrer))) reason = "same_computer";
   else {
     const [mine, theirs] = await Promise.all([cardsOf(deps, record), cardsOf(deps, referrer)]);

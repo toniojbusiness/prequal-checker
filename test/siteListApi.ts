@@ -173,6 +173,12 @@ const api: Api = {
   removeDevice: async () => {
     throw new Error("This build of the app has no account service.");
   },
+  downloadAccountData: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  deleteAccount: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
   onDevices: on("devices"),
   onProfileClaim: on("profileClaim"),
   replacePerson: async () => ({ profile: "Sam Sample", included: true, used: 2, max: 2, change: "swapped" as const, swapsLeft: 1, swapsPer30Days: 2 }),

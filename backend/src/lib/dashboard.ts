@@ -47,6 +47,8 @@ export function snapshotOf(items: Iterable<Record<string, unknown>>): Snapshot {
       trialSignups.push({ userId: pk.slice("RUNS#".length), takenAt: item.takenAt });
     }
   }
+  // An account deleted is no customer: its mark (accountData.ts) stays a day, and nothing else.
+  for (const [userId, record] of records) if (record.account?.deletedAt) records.delete(userId);
   return { records, runs, trialSignups };
 }
 

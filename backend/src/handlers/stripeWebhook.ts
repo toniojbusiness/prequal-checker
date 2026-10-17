@@ -189,7 +189,9 @@ async function keepEnding(provider: PaymentProvider, subscription: ProviderSubsc
 async function accountFor(accounts: () => Accounts, subscriptions: Subscriptions, customerId: string, claimed: string | null): Promise<string | null> {
   const linked = await subscriptions.accountOfCustomer(customerId);
   if (linked) return linked;
-  if (!claimed || !(await accounts().account(claimed))) return null;
+  // A deleted account (its mark, accountData.ts) is no account: its subscription's last events change nothing.
+  const account = claimed ? await accounts().account(claimed) : null;
+  if (!claimed || !account || account.deletedAt) return null;
   // An account linked to another customer already keeps it: a subscription made for it by hand, elsewhere, isn't its.
   return (await subscriptions.linkCustomer(claimed, customerId)) === customerId ? claimed : null;
 }

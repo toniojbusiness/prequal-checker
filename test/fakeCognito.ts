@@ -102,6 +102,8 @@ export class FakeCognito {
   readonly reports: Array<{ route: string; user: string | null; body: Record<string, unknown> }> = [];
   /** Answers the next call with this error (by Cognito's exception name), once. */
   failNext: { type: string; message: string } | null = null;
+  /** Where DELETE /account answers this status and code once, as the backend would refuse it. */
+  deleteFails: { status: number; error: string } | null = null;
   private readonly pending = new Map<string, Pending>();
   private readonly refreshTokens = new Map<string, { username: string; deviceKey: string | undefined; revoked: boolean }>();
   private readonly accessTokens = new Map<string, string>();
@@ -199,6 +201,16 @@ export class FakeCognito {
     if (req.method === "GET" && req.url === "/devices") return send(200, { devices: [device], limits: { maxDevices: 2, used: 1, swapsPer30Days: 2, swapsLeft: 2, nextSwapAt: null } });
     if (req.method === "POST" && req.url === "/sessions/lease") return send(200, { session: { sessionId: `session-${user.username}`, leaseUntil: "2099-01-01T00:00:00Z", renewEverySeconds: 120 } });
     if (req.method === "DELETE" && req.url === "/sessions/lease") return send(204, {});
+    if (req.method === "GET" && req.url === "/account/data") return send(200, { userId: user.username, signIn: { email: user.email } });
+    if (req.method === "DELETE" && req.url === "/account") {
+      if (this.deleteFails) {
+        const { status, error } = this.deleteFails;
+        this.deleteFails = null;
+        return send(status, { error });
+      }
+      this.users.delete(user.email);
+      return send(200, { deleted: true });
+    }
     send(404, { error: "not_found", message: `The stand-in doesn't answer ${req.method} ${req.url}` });
   }
 
