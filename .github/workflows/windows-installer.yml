@@ -7,8 +7,6 @@
 # (electron-builder's templates, and each release's version), and by hand from the Actions tab.
 name: Check the Windows installer
 on:
-  push:
-    branches: [fm/pq-win-staging-repro]
   pull_request:
     paths:
       - build/**
