@@ -22,6 +22,7 @@ import { initPromotions } from "./promotions";
 import { initSession } from "./session";
 import { initUpdateRequired } from "./updateRequired";
 import { initNotice } from "./notice";
+import { initWhatsNew } from "./whatsNew";
 import { initUpdates } from "./updates";
 import { tally as joinTally } from "./text";
 import { initVirtualList } from "./virtualList";
@@ -2680,6 +2681,7 @@ async function openApp(): Promise<void> {
   // A run going on as the sidebar loads (it was reloaded): its banner and Stop show again.
   if (current) onStatus(current);
   else renderSites();
+  whatsNew.appOpened();
 }
 
 // The sign-in screen first: the app behind it loads once an account may use it. The notice over
@@ -2690,4 +2692,5 @@ const report = initReport(api, h, $("report") as HTMLDialogElement, cleanIpcErro
 $("report-open").addEventListener("click", (event) => report.open(event.currentTarget as HTMLElement));
 initNotice(api, $("notice"), localStorage, sendPanelTop);
 initUpdateRequired(api, h, $("update-screen") as HTMLDialogElement, cleanIpcError, report.open);
+const whatsNew = initWhatsNew(api, h, $("whats-new") as HTMLDialogElement, $("about"), $("update-screen") as HTMLDialogElement);
 initGate(api, h, $("gate"), cleanIpcError, () => void openApp(), report.open);

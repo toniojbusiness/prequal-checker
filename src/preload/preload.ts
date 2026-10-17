@@ -200,6 +200,12 @@ const api: Api = {
     ipcRenderer.on("notice:changed", (_event, view: NoticeView) => callback(view));
   },
   openNotice: () => ipcRenderer.send("notice:open"),
+  getWhatsNew: () => ipcRenderer.invoke("whats-new:get"),
+  whatsNewSeen: () => ipcRenderer.send("whats-new:seen"),
+  coverWhatsNew: (open) => ipcRenderer.send("whats-new:cover", open),
+  onShowWhatsNew: (callback) => {
+    ipcRenderer.on("whats-new:show", () => callback());
+  },
   getUpdate: () => ipcRenderer.invoke("update:get"),
   onUpdate: (callback) => {
     ipcRenderer.on("update:changed", (_event, view: UpdateView) => callback(view));

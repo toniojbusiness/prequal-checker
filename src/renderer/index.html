@@ -241,6 +241,12 @@
         </div>
         <ol id="log" class="log"></ol>
       </section>
+
+      <!-- This version, and its notes again (whatsNew.ts). -->
+      <footer class="about" id="about" hidden>
+        <span class="about-version"></span>
+        <button class="link whats-new-open" type="button" hidden>What's new</button>
+      </footer>
     </aside>
 
     <main class="stage" hidden>
@@ -357,6 +363,9 @@
 
     <!-- Over everything, the sign-in and in-use screens too, while the backend no longer serves this version (updateRequired.ts): a modal dialog, the site panel hidden under it. -->
     <dialog class="update-screen" id="update-screen" aria-label="Update required"></dialog>
+
+    <!-- What's new in this version (whatsNew.ts): once after an update, as the app opens, and from the footer or the Help menu. A modal dialog, the site panel hidden under it. -->
+    <dialog class="whats-new-screen" id="whats-new"></dialog>
 
     <!-- Over everything, Update required too, while open: an optional note, exactly what is sent, and Send report (report.ts); the site panel hidden under it. -->
     <dialog class="report-screen" id="report"></dialog>
