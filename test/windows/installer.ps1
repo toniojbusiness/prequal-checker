@@ -7,8 +7,10 @@ open, each installer's and uninstaller's exit code, and the version left install
 auditing, and can stand in for the downloads' CloudFront), never on a customer's PC.
 
   installer.ps1 -Out <folder> [-Old <installer>] [-New <installer> -Version <its version>]
-                [-Running none|once|twice|closed|restart|quit -Feed <folder>] [-Mode interactive|silent]
-                [-SingleCopy] [-Uninstall] [-Handle <handle64.exe>] [-ExpectClean]
+                [-Running none|once|twice|closed|restart|quit|system -Feed <folder>] [-UseFor <s>]
+                [-Unreachable <host>] [-ZipCopy] [-Prior <installer>] [-Uninstalled] [-Cleaned]
+                [-Mode interactive|silent] [-SingleCopy] [-Uninstall] [-Handle <handle64.exe>]
+                [-Psexec <psexec64.exe>] [-ExpectClean]
 
 -Old       The version installed first, silently; none for a fresh install.
 -New       The installer run over it.
@@ -17,7 +19,21 @@ auditing, and can stand in for the downloads' CloudFront), never on a customer's
            window's close button just before. restart and quit: no installer is run by hand: the
            app finds -New in its update feed, which this PC serves from -Feed in prod's
            CloudFront's name, downloads it, and installs it as its Restart to update button does
-           (what the button calls: it shows once signed in), or as it quits.
+           (what the button calls: it shows once signed in), or as it quits. system: opened as
+           Windows' SYSTEM account (-Psexec), as a copy run as administrator is to an installer
+           that isn't: one it can neither close nor end.
+-UseFor    How long OneProfile stays open before it is left as -Running says: 20 s by default, in
+           which it checks for updates (10 s in), and downloads one it finds.
+-Unreachable  A host the old version can't reach while it is open: its environment's downloads, so
+           it finds no newer version there, as when none was published yet.
+-ZipCopy   The old version also copied out to Downloads, as a zip's copy is, and opened from there,
+           left open to the end.
+The customer's history before -New, each step's dialogs recorded but not counted as problems:
+-Prior     An installer run over the old version first, as a customer runs it (an earlier release
+           tried before -New).
+-Uninstalled  The old version then uninstalled as Settings > Apps does, its dialogs answered.
+-Cleaned   Then what is left deleted by hand, as a customer clearing up: the install folder, the
+           app's data folders and its update downloads.
 -Mode      interactive: the installer run as a customer runs it, answering its dialogs as they
            would (OK to close the app; Retry after closing it by hand, twice, then Cancel).
            silent: /S, as the app's own update runs it.
@@ -32,8 +48,15 @@ param(
   [string] $Old = '',
   [string] $New = '',
   [string] $Version = '',
-  [ValidateSet('none', 'once', 'twice', 'closed', 'restart', 'quit')] [string] $Running = 'none',
+  [ValidateSet('none', 'once', 'twice', 'closed', 'restart', 'quit', 'system')] [string] $Running = 'none',
   [string] $Feed = '',
+  [int] $UseFor = 20,
+  [string] $Unreachable = '',
+  [switch] $ZipCopy,
+  [string] $Prior = '',
+  [switch] $Uninstalled,
+  [switch] $Cleaned,
+  [string] $Psexec = '',
   [ValidateSet('interactive', 'silent')] [string] $Mode = 'interactive',
   [switch] $SingleCopy,
   [switch] $Uninstall,
@@ -48,6 +71,9 @@ $AppExe = Join-Path $InstDir 'OneProfile.exe'
 $Log = Join-Path $Out 'log.txt'
 $Began = Get-Date
 $Problems = New-Object System.Collections.Generic.List[string]
+# What went wrong in the customer's history before -New (-Prior, -Uninstalled): recorded, not a problem.
+$Earlier = New-Object System.Collections.Generic.List[string]
+$History = $false
 
 function Say([string] $line) {
   $stamped = '{0:HH:mm:ss.fff} {1}' -f (Get-Date), $line
@@ -56,6 +82,7 @@ function Say([string] $line) {
 }
 
 function Problem([string] $what) {
+  if ($script:History) { Say "in the history before: $what"; $Earlier.Add($what); return }
   Say "PROBLEM: $what"
   $Problems.Add($what)
 }
@@ -156,6 +183,26 @@ function UninstallEntry {
     ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -like 'OneProfile*' } | Select-Object -First 1
 }
 
+# The old version's state that a later installer reads: Settings > Apps' entry, the install
+# location electron-builder records, what opens at sign-in, and what is in the install folder.
+function Leftovers([string] $when) {
+  Say "left $($when):"
+  Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object {
+    $entry = Get-ItemProperty $_.PSPath
+    if ($entry.DisplayName -like 'OneProfile*') { Say "  Settings > Apps: $($_.PSChildName) $($entry.DisplayName) $($entry.DisplayVersion): $($entry.UninstallString)" }
+  }
+  Get-ChildItem 'HKCU:\Software' -ErrorAction SilentlyContinue | ForEach-Object {
+    $location = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).InstallLocation
+    if ($location -like '*prequal-checker*') { Say "  install location ($($_.PSChildName)): $location" }
+  }
+  $run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
+  if ($run) { $run.PSObject.Properties | Where-Object { "$($_.Value)" -match 'OneProfile|prequal' } | ForEach-Object { Say "  opens at sign-in: $($_.Name) = $($_.Value)" } }
+  foreach ($dir in $InstDir, (Join-Path $env:LOCALAPPDATA 'prequal-checker-updater')) {
+    if (Test-Path $dir) { Say "  $dir`: $((Get-ChildItem -Recurse -Force $dir -File | Measure-Object).Count) files, uninstaller $(if (Test-Path (Join-Path $dir 'Uninstall OneProfile.exe')) { 'there' } else { 'not there' })" }
+  }
+  Say "  processes: $(Describe (AppProcesses))"
+}
+
 function Open-App([string[]] $arguments = @()) {
   $app = if ($arguments.Count) { Start-Process -FilePath $AppExe -ArgumentList $arguments -PassThru -WorkingDirectory $InstDir } else { Start-Process -FilePath $AppExe -PassThru -WorkingDirectory $InstDir }
   $deadline = (Get-Date).AddSeconds(60)
@@ -198,6 +245,10 @@ function Watch([scriptblock] $done, [string] $what, [int] $minutes = 6) {
       $script:Shots++
       Shot ('dialog-{0}' -f $script:Shots)
       Say "at the dialog: $(Describe (AppProcesses))"
+      foreach ($process in AppProcesses) {
+        $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwner -ErrorAction SilentlyContinue
+        Say "  $($process.ProcessId) runs as $($owner.Domain)\$($owner.User) in session $($process.SessionId)"
+      }
       Locks 'at the dialog'
       if ($contents -match 'want to uninstall') {
         Say 'a question the customer expects: OK'
@@ -257,20 +308,80 @@ if ($Old) {
 }
 
 # 2. OneProfile as the customer left it.
+if ($Unreachable) {
+  Add-Content -Path "$env:SystemRoot\System32\drivers\etc\hosts" -Value "`r`n0.0.0.0 $Unreachable # unreachable"
+  & ipconfig /flushdns | Out-Null
+  Say "$Unreachable is unreachable while the old version is open"
+}
 $apps = @()
+if ($ZipCopy) {
+  # A zip's copy: the app's folder as it unpacks, opened from Downloads.
+  $zipDir = Join-Path $env:USERPROFILE "Downloads\OneProfile-$(Installed)-win-x64"
+  Copy-Item -Recurse -Path $InstDir -Destination $zipDir
+  Remove-Item -Force (Join-Path $zipDir 'Uninstall OneProfile.exe')
+  $zip = Start-Process -FilePath (Join-Path $zipDir 'OneProfile.exe') -PassThru -WorkingDirectory $zipDir
+  Say "opened the zip's copy (pid $($zip.Id)) from $zipDir"
+}
 if ($Running -in 'once', 'twice', 'closed') { $apps += Open-App }
 if ($Running -eq 'twice') { Start-Sleep -Seconds 3; $apps += Open-App }
-if ($Running -in 'once', 'twice', 'closed') {
+if ($Running -eq 'system') {
+  # As a copy run as administrator is to an installer that isn't: one it may see, but neither close nor end.
+  $session = (Get-Process -Id $PID).SessionId
+  $said = & $Psexec -accepteula -nobanner -s -i $session -d $AppExe 2>&1
+  Say "opened OneProfile as SYSTEM in session $session (psexec: $LASTEXITCODE; $($said -join ' '))"
+}
+if ($Running -in 'once', 'twice', 'closed', 'system') {
   # As a customer would: it has started, and checked for updates (10 s in).
-  Start-Sleep -Seconds 20
+  Start-Sleep -Seconds $UseFor
   Shot '1-app-running'
 }
 if ($Running -eq 'closed') {
   foreach ($app in $apps) { $null = $app.CloseMainWindow() }
   $closedAt = Get-Date
-  while ((AppProcesses).Count -and ((Get-Date) - $closedAt).TotalSeconds -lt 60) { Start-Sleep -Milliseconds 200 }
+  while ((AppProcesses | Where-Object { $_.ExecutablePath -like "$InstDir\*" }).Count -and ((Get-Date) - $closedAt).TotalSeconds -lt 60) { Start-Sleep -Milliseconds 200 }
   Say ("closed with its window's close button: gone after {0:N1} s" -f ((Get-Date) - $closedAt).TotalSeconds)
+  # Quitting installs an update it downloaded (silently, then the update's installer ends).
+  $quitAt = Get-Date
+  while (@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '*\prequal-checker-updater\*' }).Count -and ((Get-Date) - $quitAt).TotalMinutes -lt 4) { Start-Sleep -Seconds 1 }
 }
+if ($Unreachable) {
+  $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+  Set-Content -Path $hosts -Value (Get-Content $hosts | Where-Object { $_ -notmatch '# unreachable$' })
+  & ipconfig /flushdns | Out-Null
+}
+foreach ($folder in 'prequal-checker', 'OneProfile', 'OneProfile Staging') {
+  $file = Join-Path $env:APPDATA "$folder\logs\updates.log"
+  if (Test-Path $file) { Get-Content $file | ForEach-Object { Say "old version's updates.log ($folder): $_" } }
+}
+
+# The customer's history before -New: its dialogs are recorded, not counted.
+$History = $true
+if ($Prior) {
+  Leftovers 'before the earlier installer'
+  Run-Installer $Prior @() 'the earlier installer'
+}
+if ($Uninstalled) {
+  Leftovers 'before uninstalling'
+  $entry = UninstallEntry
+  if (-not $entry) { Say 'Settings > Apps lists no OneProfile to uninstall' }
+  else {
+    Say "uninstall command: $($entry.UninstallString)"
+    $parts = $entry.UninstallString -split '"'
+    Run-Installer $parts[1] @($parts[2].Trim() -split ' ' | Where-Object { $_ }) 'uninstalling the old version'
+    $null = Watch { -not (Test-Path $AppExe) -and -not (UninstallEntry) } "uninstalling the old version's work" 1
+  }
+}
+if ($Cleaned) {
+  Leftovers 'before clearing up'
+  foreach ($dir in $InstDir, (Join-Path $env:LOCALAPPDATA 'prequal-checker-updater'), (Join-Path $env:APPDATA 'OneProfile'), (Join-Path $env:APPDATA 'OneProfile Staging'), (Join-Path $env:APPDATA 'OneProfile Dev'), (Join-Path $env:APPDATA 'prequal-checker')) {
+    if (-not (Test-Path $dir)) { continue }
+    Remove-Item -Recurse -Force -Path $dir -ErrorAction SilentlyContinue -ErrorVariable failed
+    Say "deleted $dir`: $(if (Test-Path $dir) { "$((Get-ChildItem -Recurse -Force $dir -File | Measure-Object).Count) files couldn't be ($($failed[0]))" } else { 'all of it' })"
+  }
+}
+$History = $false
+$CannotClose = 0
+if ($Prior -or $Uninstalled -or $Cleaned) { Leftovers 'for the new version' }
 Say "before the new version: $(Describe (AppProcesses))"
 Locks 'before the new version'
 
@@ -398,9 +509,11 @@ foreach ($record in $events) {
 $logs = Join-Path $env:APPDATA 'OneProfile\logs'
 if (Test-Path $logs) { Copy-Item -Recurse -Path $logs -Destination (Join-Path $Out 'app-logs') }
 
-$before = @{ none = 'over a OneProfile never opened'; once = 'over an open OneProfile'; twice = 'over two open copies'; closed = 'over a OneProfile just closed'; restart = "by the app's Restart to update"; quit = 'by the app quitting' }
+$before = @{ none = 'over a OneProfile never opened'; once = 'over an open OneProfile'; twice = 'over two open copies'; closed = 'over a OneProfile just closed'; restart = "by the app's Restart to update"; quit = 'by the app quitting'; system = 'over a OneProfile run as SYSTEM' }
 $did = if ($New) { "$Version $(if ($Old) { $before[$Running] } else { 'on a PC without it' })" } else { 'the old version' }
-$summary = if ($Problems.Count) { "FAILED: $($Problems -join '; ')" } else { "OK: $did$(if ($SingleCopy) { ', one copy at a time' })$(if ($Uninstall) { ', then uninstalled' }), with no dialog, in $([int]((Get-Date) - $Began).TotalSeconds) s" }
+$steps = @($(if ($Prior) { 'an earlier installer run' }), $(if ($Uninstalled) { 'uninstalled' }), $(if ($Cleaned) { 'its leftovers deleted' }) | Where-Object { $_ })
+if ($steps.Count) { $did += " ($($steps -join ', ')$(if ($Earlier.Count) { ": $($Earlier -join '; ')" }))" }
+$summary = if ($Problems.Count) { "FAILED: $did`: $($Problems -join '; ')" } else { "OK: $did$(if ($SingleCopy) { ', one copy at a time' })$(if ($Uninstall) { ', then uninstalled' }), with no dialog, in $([int]((Get-Date) - $Began).TotalSeconds) s" }
 Say $summary
 Set-Content -Path (Join-Path $Out 'summary.txt') -Value $summary
 if ($ExpectClean -and $Problems.Count) { exit 1 }

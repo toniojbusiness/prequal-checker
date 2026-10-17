@@ -7,6 +7,8 @@
 # (electron-builder's templates, and each release's version), and by hand from the Actions tab.
 name: Check the Windows installer
 on:
+  push:
+    branches: [fm/pq-win-staging-repro]
   pull_request:
     paths:
       - build/**
@@ -19,6 +21,7 @@ permissions:
   contents: read
 env:
   DOWNLOADS: https://d1szvn61jilevt.cloudfront.net/releases
+  STAGING_DOWNLOADS: https://dzbvmexl5638v.cloudfront.net/releases
 jobs:
   build:
     runs-on: windows-latest
@@ -79,6 +82,15 @@ jobs:
           - { case: restart-to-update, old: published, running: restart, mode: silent, flags: -SingleCopy -ExpectClean }
           - { case: update-on-quit, old: published, running: quit, mode: silent, flags: -SingleCopy -ExpectClean }
           - { case: fresh, old: "", running: none, mode: interactive, flags: -SingleCopy -Uninstall -ExpectClean }
+          # A customer who had staging's first Windows build (1.0.0, built on a Mac) before prod's,
+          # then prod's installer: the history each case gives it before that.
+          - { case: staging-uninstalled, old: staging/1.0.0, new: published, running: closed, mode: interactive, flags: -Unreachable=dzbvmexl5638v.cloudfront.net -UseFor=30 -Uninstalled -Cleaned }
+          - { case: staging-uninstalled-open, old: staging/1.0.0, new: published, running: once, mode: interactive, flags: -Unreachable=dzbvmexl5638v.cloudfront.net -UseFor=30 -Uninstalled -Cleaned }
+          - { case: staging-updated, old: staging/1.0.0, new: published, running: closed, mode: interactive, flags: -UseFor=180 -Uninstalled -Cleaned }
+          - { case: staging-prior, old: staging/1.0.0, prior: prod/1.2.6, new: published, running: closed, mode: interactive, flags: -Unreachable=dzbvmexl5638v.cloudfront.net -UseFor=30 -Uninstalled -Cleaned }
+          - { case: staging-system, old: staging/1.0.0, new: published, running: system, mode: interactive, flags: -Unreachable=dzbvmexl5638v.cloudfront.net -UseFor=30 }
+          - { case: staging-zip, old: staging/1.0.0, new: published, running: closed, mode: interactive, flags: -ZipCopy -Unreachable=dzbvmexl5638v.cloudfront.net -UseFor=30 -Uninstalled -Cleaned }
+          - { case: staging-121-uninstalled, old: staging/1.2.1, new: published, running: closed, mode: interactive, flags: -Unreachable=dzbvmexl5638v.cloudfront.net -UseFor=30 -Uninstalled -Cleaned }
     name: check (${{ matrix.case }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,26 +103,45 @@ jobs:
         with:
           name: installer
           path: feed
-      - name: Get the published installer and Sysinternals Handle
+      - name: Get the installers, and Sysinternals' Handle and PsExec
         shell: pwsh
         env:
-          OLD: ${{ matrix.old == 'published' && needs.build.outputs.published || matrix.old }}
+          OLD: ${{ matrix.old == 'published' && format('prod/{0}', needs.build.outputs.published) || matrix.old }}
+          PRIOR: ${{ matrix.prior }}
+          NEW: ${{ matrix.new }}
         run: |
+          # <environment>/<version>: that version's installer from the environment's downloads.
+          function Get-Release([string] $release, [string] $file) {
+            $where, $version = $release -split '/'
+            $url = "$(@{ prod = $env:DOWNLOADS; staging = $env:STAGING_DOWNLOADS }[$where])/OneProfile-$version-win-x64.exe"
+            Invoke-WebRequest $url -OutFile $file
+            Write-Host "$file`: $url"
+          }
           New-Item -ItemType Directory -Force -Path tools | Out-Null
-          if ($env:OLD) { Invoke-WebRequest "$env:DOWNLOADS/OneProfile-$env:OLD-win-x64.exe" -OutFile old.exe }
+          if ($env:OLD) { Get-Release $env:OLD old.exe }
+          if ($env:PRIOR) { Get-Release $env:PRIOR prior.exe }
+          if ($env:NEW -eq 'published') { Get-Release prod/latest published.exe }
           Invoke-WebRequest https://download.sysinternals.com/files/Handle.zip -OutFile tools/Handle.zip
           Expand-Archive tools/Handle.zip -DestinationPath tools
+          Invoke-WebRequest https://download.sysinternals.com/files/PSTools.zip -OutFile tools/PSTools.zip
+          Expand-Archive tools/PSTools.zip -DestinationPath tools
       - name: ${{ matrix.case }}
         shell: pwsh
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ matrix.new == 'published' && needs.build.outputs.published || needs.build.outputs.version }}
           NEW: ${{ matrix.new }}
           FLAGS: ${{ matrix.flags }}
         run: |
-          $params = @{ Out = 'results'; Running = '${{ matrix.running }}'; Mode = '${{ matrix.mode }}'; Handle = 'tools/handle64.exe' }
+          $params = @{ Out = 'results'; Running = '${{ matrix.running }}'; Mode = '${{ matrix.mode }}'; Handle = 'tools/handle64.exe'; Psexec = 'tools/PsExec64.exe' }
           if (Test-Path old.exe) { $params.Old = 'old.exe' }
-          if ($env:NEW -ne 'none') { $params.New = "feed/OneProfile-$env:VERSION-win-x64.exe"; $params.Version = $env:VERSION; $params.Feed = (Resolve-Path feed).Path }
-          foreach ($flag in $env:FLAGS -split ' ' | Where-Object { $_ }) { $params[$flag.TrimStart('-')] = $true }
+          if (Test-Path prior.exe) { $params.Prior = 'prior.exe' }
+          if ($env:NEW -eq 'published') { $params.New = 'published.exe'; $params.Version = $env:VERSION }
+          elseif ($env:NEW -ne 'none') { $params.New = "feed/OneProfile-$env:VERSION-win-x64.exe"; $params.Version = $env:VERSION; $params.Feed = (Resolve-Path feed).Path }
+          # -Name for a switch, -Name=value for a value.
+          foreach ($flag in $env:FLAGS -split ' ' | Where-Object { $_ }) {
+            $name, $value = $flag.TrimStart('-') -split '=', 2
+            $params[$name] = if ($null -ne $value) { $value } else { $true }
+          }
           ./test/windows/installer.ps1 @params
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
