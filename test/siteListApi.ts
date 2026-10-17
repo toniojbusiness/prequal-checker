@@ -112,7 +112,7 @@ const api: Api = {
   closePanel: none,
   setPanelTop: none,
   onFind: on("find"),
-  getHealth: async () => ({ check: null, lastFull: null, due: false }),
+  getHealth: async () => ({ offered: false, check: null, lastFull: null, due: false }),
   planHealth: async () => ({ count: 0, concurrency: 3, minutes: 0, address: null }),
   startHealth: async () => {},
   stopHealth: none,
