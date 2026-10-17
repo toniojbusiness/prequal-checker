@@ -33,7 +33,9 @@ This builds `release/OneProfile-<version>-win-x64.zip`, a folder that runs as it
 `release/OneProfile-<version>-win-x64.exe`, an installer that puts the app in your user's
 programs and adds it to the Start menu. Neither is code-signed, so Windows SmartScreen asks first:
 click **More info**, then **Run anyway**. These are for trying the app on a PC: they don't check
-for updates.
+for updates. Build the installer on the PC: one built on a Mac installs, but the uninstaller it
+leaves fails Windows' integrity check (electron-builder #10258), so Settings can't remove it (the
+next installer built on Windows replaces that uninstaller, as below).
 
 ## Installing a release, and its updates
 
@@ -55,6 +57,24 @@ release"), and downloaded from the environment's CloudFront address:
 The zip's copy shows **A new version is available** with **Download** (the installer) instead,
 as it can't replace itself. Offline, the app goes on as it is and checks again later; each check
 is logged in `%APPDATA%\OneProfile\logs\updates.log`.
+
+**Installing over an open OneProfile** (`build/installer.nsh`). The installer, an update's or one
+run by hand, closes OneProfile itself: each copy from the install folder is closed as its window's
+close button does and given 20 s to quit as it does (stopping a run, giving up the account's
+session), then whatever is left is ended, for up to a minute in all; only then does it say
+"OneProfile cannot be closed" and ask to close it by hand. Opening OneProfile while it is open
+brings its window to the front rather than starting a second copy (from the Start menu, a
+shortcut or the login item; command-line runs and scripts' launches still run as many copies as
+they start).
+
+Up to 1.2.6, installing over an installed version said "OneProfile cannot be closed" and then
+"Failed to uninstall old application files. Please try running the installer again.: 2" whatever
+the customer did, even with OneProfile never opened: the installer first runs the uninstaller the
+installed version left, and those versions were built on a Mac, whose electron-builder writes one
+that fails NSIS's integrity check and can't start (electron-builder #10258; Settings can't
+uninstall them either, saying the installer is corrupted). From 1.2.7 the installer puts its own
+uninstaller in that one's place first, so it installs over any version, and releases are built on
+Windows (deployment.md, section 12). A customer stuck on that message runs the newest installer.
 
 ## First run on a Windows PC
 

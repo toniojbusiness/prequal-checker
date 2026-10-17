@@ -22,6 +22,17 @@ export function inBackground(argv: readonly string[], env: Readonly<Record<strin
 export const background = inBackground(process.argv, process.env);
 
 /**
+ * Whether this is the user's own launch, which runs one copy of the app at a time (main.ts's
+ * single-instance lock): none of the SCRIPTED flags, and no PQ_BACKGROUND either way, as
+ * PQ_BACKGROUND=0 brings a script's launch to the front but leaves it a script's. Scripts run many
+ * copies at once, each in the background or in a folder of its own.
+ */
+export function userLaunch(argv: readonly string[], env: Readonly<Record<string, string | undefined>>): boolean {
+  if (env.PQ_BACKGROUND !== undefined) return false;
+  return !argv.some((arg) => SCRIPTED.some((flag) => arg === flag || arg.startsWith(`${flag}=`)));
+}
+
+/**
  * Keeps the app out of the way from its start: on macOS an accessory app, which never activates
  * and has no Dock icon or Cmd-Tab entry. Called before ready.
  */

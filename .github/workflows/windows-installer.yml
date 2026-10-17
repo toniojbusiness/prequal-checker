@@ -1,0 +1,120 @@
+# Checks the Windows installer the way a customer meets it, on a Windows runner
+# (test/windows/installer.ps1): the version prod publishes installed and left open, closed or
+# never opened, then this commit's installer run over it, by hand or by the app's own update; a
+# fresh install, a second launch and an uninstall. Each case runs on a runner of its own. Nothing
+# is published, and no AWS or other credential is used: prod's installers are public files. It runs
+# for a pull request that changes the installer, the release build or the locked dependencies
+# (electron-builder's templates, and each release's version), and by hand from the Actions tab.
+name: Check the Windows installer
+on:
+  pull_request:
+    paths:
+      - build/**
+      - test/windows/**
+      - scripts/release.mjs
+      - package-lock.json
+      - .github/workflows/windows-installer.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DOWNLOADS: https://d1szvn61jilevt.cloudfront.net/releases
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      published: ${{ steps.build.outputs.published }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      # prod's customer app, as npm run release builds it: package.json's version, or the next one
+      # after prod's where that is published already.
+      - id: build
+        shell: bash
+        run: |
+          node --input-type=module -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            import { build, compareVersions, feedVersion } from "./scripts/release.mjs";
+            import { siteStartUrls } from "./scripts/catalog.mjs";
+            const published = feedVersion(await (await fetch(process.env.DOWNLOADS + "/latest.yml")).text());
+            const own = JSON.parse(readFileSync("package.json", "utf8")).version;
+            const [major, minor, patch] = published.split(".").map(Number);
+            const version = compareVersions(own, published) > 0 ? own : `${major}.${minor}.${patch + 1}`;
+            await build("prod", ["win"], version, "https://d1szvn61jilevt.cloudfront.net", "release/prod", await siteStartUrls());
+            appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\npublished=${published}\n`);
+            console.log(`Built ${version}; prod publishes ${published}`);
+          '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer
+          path: |
+            release/prod/OneProfile-${{ steps.build.outputs.version }}-win-x64.exe
+            release/prod/OneProfile-${{ steps.build.outputs.version }}-win-x64.exe.blockmap
+            release/prod/latest.yml
+          if-no-files-found: error
+          retention-days: 7
+  check:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { case: running, old: published, running: once, mode: interactive, flags: -SingleCopy -ExpectClean }
+          - { case: running-silent, old: published, running: once, mode: silent, flags: -ExpectClean }
+          - { case: running-twice, old: published, running: twice, mode: interactive, flags: -ExpectClean }
+          - { case: just-closed, old: published, running: closed, mode: interactive, flags: -ExpectClean }
+          - { case: not-running, old: published, running: none, mode: interactive, flags: -ExpectClean }
+          - { case: restart-to-update, old: published, running: restart, mode: silent, flags: -SingleCopy -ExpectClean }
+          - { case: update-on-quit, old: published, running: quit, mode: silent, flags: -SingleCopy -ExpectClean }
+          - { case: fresh, old: "", running: none, mode: interactive, flags: -SingleCopy -Uninstall -ExpectClean }
+    name: check (${{ matrix.case }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer
+          path: feed
+      - name: Get the published installer and Sysinternals Handle
+        shell: pwsh
+        env:
+          OLD: ${{ matrix.old == 'published' && needs.build.outputs.published || matrix.old }}
+        run: |
+          New-Item -ItemType Directory -Force -Path tools | Out-Null
+          if ($env:OLD) { Invoke-WebRequest "$env:DOWNLOADS/OneProfile-$env:OLD-win-x64.exe" -OutFile old.exe }
+          Invoke-WebRequest https://download.sysinternals.com/files/Handle.zip -OutFile tools/Handle.zip
+          Expand-Archive tools/Handle.zip -DestinationPath tools
+      - name: ${{ matrix.case }}
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          NEW: ${{ matrix.new }}
+          FLAGS: ${{ matrix.flags }}
+        run: |
+          $params = @{ Out = 'results'; Running = '${{ matrix.running }}'; Mode = '${{ matrix.mode }}'; Handle = 'tools/handle64.exe' }
+          if (Test-Path old.exe) { $params.Old = 'old.exe' }
+          if ($env:NEW -ne 'none') { $params.New = "feed/OneProfile-$env:VERSION-win-x64.exe"; $params.Version = $env:VERSION; $params.Feed = (Resolve-Path feed).Path }
+          foreach ($flag in $env:FLAGS -split ' ' | Where-Object { $_ }) { $params[$flag.TrimStart('-')] = $true }
+          ./test/windows/installer.ps1 @params
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results-${{ matrix.case }}
+          path: results
+          retention-days: 14

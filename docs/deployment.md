@@ -178,7 +178,8 @@ PQ_ENV=prod npm run release        # a release, for customers: prod's entry alon
 ```
 
 (In Windows PowerShell: `$env:PQ_ENV = "prod"; npm run release`.) `npm run dist:win` builds the
-Windows installer and zip for trying on a PC; only a release's build checks for updates.
+Windows installer and zip for trying on a PC (build the installer on the PC: windows.md); only a
+release's build checks for updates.
 
 `PQ_BUILD` picks which app is built (aws-architecture.md, "Phase 6, as built"): `internal`, the
 default, carries every site of `src/main/sites/`, for the owner's own runs, the spool runners and
@@ -433,10 +434,12 @@ download from its CloudFront URL, and their installed apps update from it.
    features), commit it, and tag the commit `v<version>`. The script refuses a version not
    higher than the one published, so a version's files are never replaced.
 2. Merge it to master, then **Actions > Release the app > Run workflow**: branch `master`, the
-   environment, and its name typed again (`.github/workflows/release.yml`). On a Mac runner, with
-   the environment's releaser role (section 15), it runs `npm run release` as below. Ask the
-   captain before each staging and prod run. Or from a Mac, with the deployer's credentials
-   (section 3), from the checkout's root:
+   environment, and its name typed again (`.github/workflows/release.yml`). With the
+   environment's releaser role (section 15), it runs `npm run release` as below twice, each in a
+   job of its own: `--platform win` on a Windows runner and `--platform mac` on a Mac runner (a job
+   that fails is run again alone: **Re-run failed jobs**). Ask the captain before each staging and
+   prod run. Or from a Mac, for the Mac's release (Windows' the same on a PC), with the deployer's
+   credentials (section 3), from the checkout's root:
 
    ```sh
    export AWS_PROFILE=prequal-main
@@ -449,15 +452,20 @@ download from its CloudFront URL, and their installed apps update from it.
    environment's signed catalog, section 16), and refuses to go on if the build holds a site
    recipe anyway: a sites bundle, a source map naming a site file, or a script with a site's start
    page in it, in `dist/` before it is packaged and in each packaged app's `app.asar` after, with
-   `--skip-build` too. It builds the Windows installer (NSIS, x64) and the Mac disk image and zip
-   (universal: Apple Silicon and Intel), checks each feed names the version and each file's
-   SHA-512, then uploads to
+   `--skip-build` too. It builds the Windows installer (NSIS, x64) on Windows, or the Mac disk
+   image and zip (universal: Apple Silicon and Intel) on a Mac, checks the feed names the version
+   and each file's SHA-512, then uploads to
    `s3://<DownloadsBucketName>/releases/`: the version's files first, then the latest-named copies,
    then the feeds, so an app never reads a feed naming a file not there yet. It ends by checking
-   the files answer through CloudFront and printing the download links. `--platform win` or
-   `--platform mac` publishes one (a PC can build only Windows'); `--version 1.2.3` builds that
-   version instead of `package.json`'s (for a run by hand; the Release the app workflow publishes
-   `package.json`'s).
+   the files answer through CloudFront and printing the download links. `--platform mac` (a Mac's
+   default) or `--platform win` (Windows' default) names the one to publish; each computer builds
+   its own, as a Windows installer built elsewhere leaves an uninstaller that fails NSIS's
+   integrity check (electron-builder #10258), which customers could neither uninstall the app with
+   nor update past (windows.md). `--version 1.2.3` builds that version instead of
+   `package.json`'s (for a run by hand; the Release the app workflow publishes `package.json`'s).
+   Before a release that changes the installer, run **Actions > Check the Windows installer**
+   (`.github/workflows/windows-installer.yml`): it installs prod's version on a Windows runner and
+   this one over it, open, closed and by its own update, with a fresh install and an uninstall.
 3. The links to give customers, which always hold the newest release:
    `<DownloadsUrl>/releases/OneProfile-latest-win-x64.exe` and
    `<DownloadsUrl>/releases/OneProfile-latest-mac-universal.dmg`. CloudFront serves the new

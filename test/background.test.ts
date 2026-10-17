@@ -2,7 +2,7 @@
 // never the user's own.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inBackground } from "../src/main/background";
+import { inBackground, userLaunch } from "../src/main/background";
 
 const app = ["/path/Electron", "."];
 
@@ -40,4 +40,13 @@ test("PQ_BACKGROUND=1 puts any launch in the background, and PQ_BACKGROUND=0 ope
 test("a flag is matched whole, not as part of a site's name or another flag", () => {
   assert.equal(inBackground([...app, "--profile", "--isolated-ish"], {}), false);
   assert.equal(inBackground([...app, "--yolo-like"], {}), false);
+});
+
+test("the user's own launches, and only those, run one copy at a time: no script's, whichever way PQ_BACKGROUND is set", () => {
+  for (const args of [[], ["--test-mode"], ["--profile", "Sam"], ["--no-updates"], ["--updated"]]) assert.equal(userLaunch([...app, ...args], {}), true, args.join(" "));
+  for (const args of [["--yolo", "signup"], ["--yolo-spool", "/tmp/spool"], ["--isolated", "--test-run", "x"], ["--snapshot", "/tmp/shots"], ["--remote-debugging-port=0"], ["--list-sites"]]) assert.equal(userLaunch([...app, ...args], {}), false, args.join(" "));
+  assert.equal(userLaunch(app, { PQ_BACKGROUND: "1" }), false);
+  // A script's launch brought to the front (a screenshot's) is still a script's.
+  assert.equal(userLaunch([...app, "--remote-debugging-port=9333"], { PQ_BACKGROUND: "0" }), false);
+  assert.equal(userLaunch(app, { PQ_BACKGROUND: "0" }), false);
 });

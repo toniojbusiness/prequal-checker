@@ -10,7 +10,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
-import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
+import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
 import { LOCKED, UNREACHABLE } from "./api/accessGate";
@@ -4489,6 +4489,24 @@ async function runSpool(dir: string): Promise<void> {
 
 /** Started for a command-line run rather than to be used: what goes wrong is printed, not shown in a dialog. */
 const commandLine = cliYoloIds !== undefined || healthIds !== undefined || testRun || spoolDir !== undefined || ["--snapshot", "--count-emails", "--unsubscribe", "--explore", "--dump-site", "--skip-site", "--unskip-site", "--export-ledger"].some((flag) => process.argv.includes(flag));
+
+/**
+ * The user's own launches run one copy of the app at a time (background.ts, userLaunch): another,
+ * from the Start menu, the Dock or the login item while the app is open, brings the open copy's
+ * window to the front and ends: two would work the same profiles, sign-in and session at once.
+ * Command-line runs and scripts' launches take no lock: they run many copies at once, as before.
+ */
+if (!commandLine && userLaunch(process.argv, process.env) && !app.requestSingleInstanceLock()) {
+  console.log(`${PRODUCT_NAME} is open already: its window is brought to the front`);
+  app.exit(0);
+}
+app.on("second-instance", () => {
+  if (!sidebar || sidebar.isDestroyed()) return;
+  if (sidebar.isMinimized()) sidebar.restore();
+  sidebar.show();
+  if (process.platform === "darwin") app.focus({ steal: true });
+  sidebar.focus();
+});
 
 /**
  * `--export-ledger`: prints the site ledgers of every profile of the account signed in, decrypted,
