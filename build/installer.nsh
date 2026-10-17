@@ -213,8 +213,10 @@ Var logPass
     Push $R8
     Push $R9
     System::Call 'kernel32::GetCommandLineW() w .r0'
-    ${WinVerGetBuild} $1
-    Push "started on Windows build $1: $0"
+    ; Windows' own version, as it records it (e.g. 10.0.19045), for the log.
+    ReadRegStr $1 HKLM "Software\Microsoft\Windows NT\CurrentVersion" CurrentMajorVersionNumber
+    ReadRegStr $R8 HKLM "Software\Microsoft\Windows NT\CurrentVersion" CurrentBuildNumber
+    Push "started on Windows $1 build $R8: $0"
     Call ${UN}log
     StrCpy $appFolder "$INSTDIR"
     System::Call 'kernel32::GetLongPathNameW(w "$INSTDIR", w .r0, i ${NSIS_MAX_STRLEN}) i .r1'
