@@ -90,6 +90,10 @@ jobs:
           - { case: staging-prior, old: staging/1.0.0, prior: prod/1.2.6, new: published, running: closed, mode: interactive, flags: -Unreachable=dzbvmexl5638v.cloudfront.net -UseFor=30 -Uninstalled -Cleaned }
           - { case: staging-system, old: staging/1.0.0, new: published, running: system, mode: interactive, flags: -Unreachable=dzbvmexl5638v.cloudfront.net -UseFor=30 }
           - { case: staging-zip, old: staging/1.0.0, new: published, running: closed, mode: interactive, flags: -ZipCopy -Unreachable=dzbvmexl5638v.cloudfront.net -UseFor=30 -Uninstalled -Cleaned }
+          - { case: staging-admin, old: staging/1.0.0, new: published, running: admin, mode: interactive, flags: -AsCustomer -Unreachable=dzbvmexl5638v.cloudfront.net -UseFor=30 }
+          - { case: staging-uninstalled-customer, old: staging/1.0.0, new: published, running: closed, mode: interactive, flags: -AsCustomer -Unreachable=dzbvmexl5638v.cloudfront.net -UseFor=30 -Uninstalled -Cleaned }
+          - { case: staging-prior-customer, old: staging/1.0.0, prior: prod/1.2.6, new: published, running: closed, mode: interactive, flags: -AsCustomer -Unreachable=dzbvmexl5638v.cloudfront.net -UseFor=30 -Uninstalled -Cleaned }
+          - { case: running-customer, old: published, running: once, mode: interactive, flags: -AsCustomer -ExpectClean }
           - { case: staging-121-uninstalled, old: staging/1.2.1, new: published, running: closed, mode: interactive, flags: -Unreachable=dzbvmexl5638v.cloudfront.net -UseFor=30 -Uninstalled -Cleaned }
     name: check (${{ matrix.case }})
     steps:

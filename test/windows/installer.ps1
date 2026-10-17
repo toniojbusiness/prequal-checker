@@ -10,7 +10,7 @@ auditing, and can stand in for the downloads' CloudFront), never on a customer's
                 [-Running none|once|twice|closed|restart|quit|system -Feed <folder>] [-UseFor <s>]
                 [-Unreachable <host>] [-ZipCopy] [-Prior <installer>] [-Uninstalled] [-Cleaned]
                 [-Mode interactive|silent] [-SingleCopy] [-Uninstall] [-Handle <handle64.exe>]
-                [-Psexec <psexec64.exe>] [-ExpectClean]
+                [-Psexec <psexec64.exe>] [-AsCustomer] [-ExpectClean]
 
 -Old       The version installed first, silently; none for a fresh install.
 -New       The installer run over it.
@@ -20,8 +20,7 @@ auditing, and can stand in for the downloads' CloudFront), never on a customer's
            app finds -New in its update feed, which this PC serves from -Feed in prod's
            CloudFront's name, downloads it, and installs it as its Restart to update button does
            (what the button calls: it shows once signed in), or as it quits. system: opened as
-           Windows' SYSTEM account (-Psexec), as a copy run as administrator is to an installer
-           that isn't: one it can neither close nor end.
+           Windows' SYSTEM account (-Psexec). admin: opened as administrator, with -AsCustomer.
 -UseFor    How long OneProfile stays open before it is left as -Running says: 20 s by default, in
            which it checks for updates (10 s in), and downloads one it finds.
 -Unreachable  A host the old version can't reach while it is open: its environment's downloads, so
@@ -40,6 +39,9 @@ The customer's history before -New, each step's dialogs recorded but not counted
 -SingleCopy  Then opens the installed app again, as from the Start menu: it must come to the front
            of the copy already open, and end.
 -Uninstall Then uninstalls it, as Settings > Apps does.
+-AsCustomer  Every installer, the uninstaller and the app (but -Running admin's) run as a
+           customer's do: unelevated, with the token of the PC's Explorer (this script runs as
+           administrator, as the runner does).
 -ExpectClean  Fails unless every installer and uninstaller ended well, with no dialog but their
            own questions, leaving -Version installed (or nothing, after -Uninstall).
 #>
@@ -48,7 +50,7 @@ param(
   [string] $Old = '',
   [string] $New = '',
   [string] $Version = '',
-  [ValidateSet('none', 'once', 'twice', 'closed', 'restart', 'quit', 'system')] [string] $Running = 'none',
+  [ValidateSet('none', 'once', 'twice', 'closed', 'restart', 'quit', 'system', 'admin')] [string] $Running = 'none',
   [string] $Feed = '',
   [int] $UseFor = 20,
   [string] $Unreachable = '',
@@ -57,6 +59,7 @@ param(
   [switch] $Uninstalled,
   [switch] $Cleaned,
   [string] $Psexec = '',
+  [switch] $AsCustomer,
   [ValidateSet('interactive', 'silent')] [string] $Mode = 'interactive',
   [switch] $SingleCopy,
   [switch] $Uninstall,
@@ -119,6 +122,28 @@ public static class Win {
     EnumChildWindows(dialog, (c, l) => { var t = Text(c); if (t.Length > 0) parts.Add(Class(c) + ": " + t.Replace("\r", "").Replace("\n", " ")); return true; }, IntPtr.Zero);
     return string.Join(" | ", parts);
   }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct StartupInfo {
+    public int cb; public string lpReserved, lpDesktop, lpTitle; public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags; public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+  }
+  [StructLayout(LayoutKind.Sequential)] struct ProcessInformation { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool DuplicateTokenEx(IntPtr token, uint access, IntPtr attributes, int level, int type, out IntPtr copy);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CreateProcessWithTokenW(IntPtr token, uint logonFlags, string application, string commandLine, uint flags, IntPtr environment, string directory, ref StartupInfo startup, out ProcessInformation process);
+  /// Starts `commandLine` with the token of `shell` (Explorer's): unelevated, as a customer's
+  /// double-click starts it.
+  public static Started StartAs(int shell, string commandLine, string directory) {
+    IntPtr process = OpenProcess(0x1000, false, shell), token, copy;
+    if (process == IntPtr.Zero || !OpenProcessToken(process, 0x000B, out token)) throw new System.ComponentModel.Win32Exception();
+    CloseHandle(process);
+    if (!DuplicateTokenEx(token, 0x02000000, IntPtr.Zero, 2, 1, out copy)) throw new System.ComponentModel.Win32Exception();
+    var startup = new StartupInfo(); startup.cb = Marshal.SizeOf(startup); startup.lpDesktop = "winsta0\\default";
+    ProcessInformation started;
+    if (!CreateProcessWithTokenW(copy, 0, null, commandLine, 0, IntPtr.Zero, directory, ref startup, out started)) throw new System.ComponentModel.Win32Exception();
+    CloseHandle(started.hThread); CloseHandle(copy); CloseHandle(token);
+    return new Started(started.hProcess, started.dwProcessId);
+  }
   /// Clicks the dialog's button labelled `label` (its & left out), as a click does: the button's
   /// BN_CLICKED to the dialog. False where it has none.
   public static bool Press(IntPtr dialog, string label) {
@@ -129,6 +154,18 @@ public static class Win {
     SendMessageTimeout(dialog, 0x0111, (IntPtr)GetDlgCtrlID(button), button, 2, 2000, out r);
     return true;
   }
+}
+/// A process StartAs started, as much of a Process as is used here: its handle is kept from the
+/// start, so its exit code is there however soon it ends.
+public class Started {
+  [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+  [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out int code);
+  readonly IntPtr handle;
+  public readonly int Id;
+  public Started(IntPtr handle, int id) { this.handle = handle; Id = id; }
+  public bool HasExited { get { return WaitForSingleObject(handle, 0) == 0; } }
+  public int ExitCode { get { int code; GetExitCodeProcess(handle, out code); return code; } }
+  public void WaitForExit() { WaitForSingleObject(handle, 0xFFFFFFFF); }
 }
 '@
 
@@ -203,8 +240,26 @@ function Leftovers([string] $when) {
   Say "  processes: $(Describe (AppProcesses))"
 }
 
-function Open-App([string[]] $arguments = @()) {
-  $app = if ($arguments.Count) { Start-Process -FilePath $AppExe -ArgumentList $arguments -PassThru -WorkingDirectory $InstDir } else { Start-Process -FilePath $AppExe -PassThru -WorkingDirectory $InstDir }
+# Starts `file` as this script does, or with -AsCustomer as a customer does (and -Elevated, as this
+# script does anyway): its process, whose exit code it keeps.
+function Start-As([string] $file, [string[]] $arguments = @(), [string] $directory = '', [switch] $Elevated) {
+  if (-not $AsCustomer -or $Elevated) {
+    $options = @{ FilePath = $file; PassThru = $true }
+    if ($arguments.Count) { $options.ArgumentList = $arguments }
+    if ($directory) { $options.WorkingDirectory = $directory }
+    $process = Start-Process @options
+  } else {
+    $session = (Get-Process -Id $PID).SessionId
+    $shell = Get-Process explorer | Where-Object { $_.SessionId -eq $session } | Select-Object -First 1
+    $line = (@("`"$((Resolve-Path $file).Path)`"") + $arguments) -join ' '
+    return [Win]::StartAs($shell.Id, $line, $(if ($directory) { $directory } else { $null }))
+  }
+  $null = $process.Handle
+  $process
+}
+
+function Open-App([string[]] $arguments = @(), [switch] $Elevated) {
+  $app = Get-Process -Id (Start-As $AppExe $arguments $InstDir -Elevated:$Elevated).Id
   $deadline = (Get-Date).AddSeconds(60)
   while ((Get-Date) -lt $deadline) {
     $app.Refresh()
@@ -281,9 +336,8 @@ function Watch([scriptblock] $done, [string] $what, [int] $minutes = 6) {
 # Runs an installer or uninstaller as the customer does, answering its dialogs: its exit code.
 function Run-Installer([string] $file, [string[]] $arguments, [string] $what) {
   $at = Get-Date
-  $process = if ($arguments.Count) { Start-Process -FilePath $file -ArgumentList $arguments -PassThru } else { Start-Process -FilePath $file -PassThru }
-  $null = $process.Handle
-  Say "$what started (pid $($process.Id)): $file $arguments"
+  $process = Start-As $file $arguments
+  Say "$what started (pid $($process.Id)$(if ($AsCustomer) { ', unelevated' })): $file $arguments"
   $ended = Watch { $process.HasExited } $what
   if (-not $ended) { Stop-Process -Id $process.Id -Force; $process.WaitForExit() }
   Say ("{0} exited {1} after {2:N1} s; installed: {3}" -f $what, $process.ExitCode, ((Get-Date) - $at).TotalSeconds, (Installed))
@@ -322,10 +376,11 @@ if ($ZipCopy) {
   $zipDir = Join-Path $env:USERPROFILE "Downloads\OneProfile-$((Installed) -replace '\.0$', '')-win-x64"
   Copy-Item -Recurse -Path $InstDir -Destination $zipDir
   Remove-Item -Force (Join-Path $zipDir 'Uninstall OneProfile.exe')
-  $zip = Start-Process -FilePath (Join-Path $zipDir 'OneProfile.exe') -PassThru -WorkingDirectory $zipDir
+  $zip = Start-As (Join-Path $zipDir 'OneProfile.exe') @() $zipDir
   Say "opened the zip's copy (pid $($zip.Id)) from $zipDir"
 }
 if ($Running -in 'once', 'twice', 'closed') { $apps += Open-App }
+if ($Running -eq 'admin') { $apps += Open-App -Elevated }
 if ($Running -eq 'twice') { Start-Sleep -Seconds 3; $apps += Open-App }
 if ($Running -eq 'system') {
   # As a copy run as administrator is to an installer that isn't: one it may see, but neither close nor end.
@@ -333,7 +388,7 @@ if ($Running -eq 'system') {
   $said = & $Psexec -accepteula -nobanner -s -i $session -d $AppExe 2>&1
   Say "opened OneProfile as SYSTEM in session $session (psexec: $LASTEXITCODE; $($said -join ' '))"
 }
-if ($Running -in 'once', 'twice', 'closed', 'system') {
+if ($Running -in 'once', 'twice', 'closed', 'system', 'admin') {
   # As a customer would: it has started, and checked for updates (10 s in).
   Start-Sleep -Seconds $UseFor
   Shot '1-app-running'
@@ -512,7 +567,7 @@ foreach ($record in $events) {
 $logs = Join-Path $env:APPDATA 'OneProfile\logs'
 if (Test-Path $logs) { Copy-Item -Recurse -Path $logs -Destination (Join-Path $Out 'app-logs') }
 
-$before = @{ none = 'over a OneProfile never opened'; once = 'over an open OneProfile'; twice = 'over two open copies'; closed = 'over a OneProfile just closed'; restart = "by the app's Restart to update"; quit = 'by the app quitting'; system = 'over a OneProfile run as SYSTEM' }
+$before = @{ none = 'over a OneProfile never opened'; once = 'over an open OneProfile'; twice = 'over two open copies'; closed = 'over a OneProfile just closed'; restart = "by the app's Restart to update"; quit = 'by the app quitting'; system = 'over a OneProfile run as SYSTEM'; admin = 'over a OneProfile run as administrator' }
 $did = if ($New) { "$Version $(if ($Old) { $before[$Running] } else { 'on a PC without it' })" } else { 'the old version' }
 $steps = @($(if ($Prior) { 'an earlier installer run' }), $(if ($Uninstalled) { 'uninstalled' }), $(if ($Cleaned) { 'its leftovers deleted' }) | Where-Object { $_ })
 if ($steps.Count) { $did += " ($($steps -join ', ')$(if ($Earlier.Count) { ": $($Earlier -join '; ')" }))" }
