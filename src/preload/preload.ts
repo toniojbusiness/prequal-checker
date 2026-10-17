@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, NoticeView, BusinessPanelView, PromotionsPanelView, RewardsView, GateView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfilesView, ProfileView, RunPaymentView, RunStatus, ScheduleView, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, NoticeView, BusinessPanelView, PromotionsPanelView, RewardsView, GateView, DevicesView, GmailStatus, InboxCleanupView, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfilesView, ProfileView, RunPaymentView, RunStatus, ScheduleView, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -61,6 +61,13 @@ const api: Api = {
   openGmailGuideLink: (name) => ipcRenderer.send("gmail:open-guide-link", name),
   onGmail: (callback) => {
     ipcRenderer.on("gmail:status", (_event, status: GmailStatus) => callback(status));
+  },
+  inboxCleanup: () => ipcRenderer.invoke("inbox:get"),
+  setInboxCleanup: (on, withSchedule) => ipcRenderer.invoke("inbox:set", on, withSchedule),
+  cleanInbox: () => ipcRenderer.invoke("inbox:clean"),
+  stopInboxCleanup: () => ipcRenderer.send("inbox:stop"),
+  onInboxCleanup: (callback) => {
+    ipcRenderer.on("inbox:status", (_event, view: InboxCleanupView) => callback(view));
   },
   panel: () => ipcRenderer.invoke("panel:get"),
   onPanel: (callback) => {

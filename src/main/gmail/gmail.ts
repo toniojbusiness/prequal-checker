@@ -10,8 +10,8 @@ import { isAllowedUrl } from "../adapters";
 import type { Adapter, EmailReader } from "../adapters/types";
 import { writeAtomic } from "../files";
 import { profileDir, profileId, profileVault, VAULT_UNAVAILABLE } from "../profiles";
-import { emailKind, emailText, extractCode, extractLink, fromSender, header, messagesSearch, unsubscribeLink, type EmailKind, type GmailMessage, type UnsubscribeLink } from "./extract";
-import { busyReply, pollUntil } from "./poll";
+import { emailKind, emailText, extractCode, extractLink, fromSender, header, messagesSearch, searchQuery, unsubscribeLink, type EmailKind, type GmailMessage, type UnsubscribeLink } from "./extract";
+import { busyReply, pollUntil, unlessBusy } from "./poll";
 
 /**
  * Gmail access for reading the codes and links sign-ups email (docs/gmail-codes.md): OAuth 2.0
@@ -20,7 +20,8 @@ import { busyReply, pollUntil } from "./poll";
  * connects its own Gmail: the client and the refresh token are kept encrypted in the profile's
  * folder like the profile, and a profile added later starts with the client but no token; the
  * access token is kept only in memory, for the profile it was given to. Nothing read from an
- * email is kept or logged: a code is typed, a link opened, and both dropped.
+ * email is kept or logged: a code is typed, a link opened, and both dropped. The inbox cleanup
+ * (inboxCleanup.ts) reads its sites' emails' headers here too, to unsubscribe by them.
  */
 
 const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
@@ -408,6 +409,31 @@ export async function newestUnsubscribeLink(senders: readonly string[], since: n
     if (link) return link;
   }
   return null;
+}
+
+/** The headers the inbox cleanup reads of an email: never its body, unless it has no https unsubscribe address there (cleanupMessage). */
+const CLEANUP_HEADERS = ["From", "Subject", "List-Unsubscribe", "List-Unsubscribe-Post"];
+
+/**
+ * For the inbox cleanup (inboxCleanup.ts): the newest messages (at most `max`) from any of
+ * `senders` received since `since` (ms), newest first, each one's sender and time checked again,
+ * Spam and Trash left out (unsubscribing by a spam email tells its sender the address reads it).
+ * Only their labels and CLEANUP_HEADERS are fetched. Gmail saying it is asked too often waits.
+ */
+export async function cleanupMessages(senders: readonly string[], since: number, max: number, signal: AbortSignal): Promise<GmailMessage[]> {
+  const list = await unlessBusy(() => gmail<{ messages?: Array<{ id: string }> }>(`/messages?q=${encodeURIComponent(searchQuery(senders, since))}&maxResults=${max}`, signal), signal, sleep);
+  const headers = CLEANUP_HEADERS.map((name) => `&metadataHeaders=${encodeURIComponent(name)}`).join("");
+  const messages: GmailMessage[] = [];
+  for (const { id } of list.messages ?? []) {
+    const message = await unlessBusy(() => gmail<GmailMessage>(`/messages/${encodeURIComponent(id)}?format=metadata${headers}`, signal), signal, sleep);
+    if (Number(message.internalDate) >= since && fromSender(header(message, "From"), senders)) messages.push(message);
+  }
+  return messages.sort((a, b) => Number(b.internalDate) - Number(a.internalDate));
+}
+
+/** One whole message, for the inbox cleanup to find the unsubscribe link in its body: read there and dropped. */
+export function cleanupMessage(id: string, signal: AbortSignal): Promise<GmailMessage> {
+  return unlessBusy(() => gmail<GmailMessage>(`/messages/${encodeURIComponent(id)}?format=full`, signal), signal, sleep);
 }
 
 /** The sidebar's Gmail settings, from its own page only (`fromSidebar`); status changes are pushed to it. */

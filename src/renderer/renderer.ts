@@ -5,6 +5,7 @@ import { initAccount } from "./account";
 import { type AdminView, initAdmin } from "./admin";
 import { initGate } from "./gate";
 import { initGmail } from "./gmail";
+import { initInboxCleanup } from "./inboxCleanup";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
 import { initSchedule } from "./schedule";
@@ -2572,6 +2573,7 @@ async function openApp(): Promise<void> {
   initSession(api, h, $("session-screen"), cleanIpcError, report.open);
   const gmail = initGmail(api, h, $("gmail-card"), cleanIpcError);
   gmailCard = gmail;
+  const inbox = initInboxCleanup(api, h, $("inbox-card"), { cleanError: cleanIpcError, timeOf, log: addLog });
   // Connected once is the guide's step done, though Google ends the connection after 7 days.
   const noteGmail = (status: GmailStatus) => {
     if (!status.connected || firstRun.gmailConnected) return;
@@ -2641,7 +2643,7 @@ async function openApp(): Promise<void> {
     clearLog();
     let ledger: Record<string, SiteRecord>;
     let runs: YoloRun[];
-    [, ledger, runs, panel] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, "The sites' outcomes"), orElse(api.lastYoloRuns(), [], "The last YOLO runs"), api.panel(), gmail.refresh()]);
+    [, ledger, runs, panel] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, "The sites' outcomes"), orElse(api.lastYoloRuns(), [], "The last YOLO runs"), api.panel(), gmail.refresh(), inbox.refresh()]);
     records = new Map(Object.entries(ledger));
     showRuns(runs);
     renderSummary();
