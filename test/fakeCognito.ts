@@ -8,6 +8,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { claimSignature, derivedKey, fromHex, g, k, mod, modPow, passwordHash, scrambler } from "../src/main/api/srp";
+import { olderThan } from "../src/main/api/updateGate";
 import { passwordProblem } from "../src/shared/password";
 
 export const POOL_ID = "us-east-1_TestPool1";
@@ -92,6 +93,11 @@ export class FakeCognito {
   readonly calls: Array<{ operation: string; body: Record<string, unknown> }> = [];
   /** Every API request: "GET /me", "POST /terms {...}". */
   readonly apiCalls: string[] = [];
+  /**
+   * The environment's minimum app version, as the backend's (backend/src/lib/http.ts): GET /health
+   * says it, and every other API route refuses an older app with 426 update_required. Null for none.
+   */
+  minimumVersion: string | null = null;
   /** Answers the next call with this error (by Cognito's exception name), once. */
   failNext: { type: string; message: string } | null = null;
   private readonly pending = new Map<string, Pending>();
@@ -159,7 +165,9 @@ export class FakeCognito {
 
   private api(req: IncomingMessage, text: string, send: (status: number, value: unknown) => void): void {
     this.apiCalls.push(`${req.method} ${req.url}${text ? ` ${text}` : ""}`);
-    if (req.url === "/health") return send(200, { status: "ok", environment: "dev", version: "test" });
+    if (req.url === "/health") return send(200, { status: "ok", environment: "dev", version: "test", minimumAppVersion: this.minimumVersion });
+    const minimum = this.minimumVersion;
+    if (minimum && olderThan(String(req.headers["x-app-version"] ?? ""), minimum)) return send(426, { error: "update_required", minimumVersion: minimum, message: `This version of OneProfile is out of date: update to ${minimum} or later to keep using it` });
     const username = this.accessTokens.get(String(req.headers.authorization ?? "").replace(/^Bearer /, ""));
     const user = [...this.users.values()].find((u) => u.username === username);
     if (!user) return send(401, { message: "Unauthorized" });

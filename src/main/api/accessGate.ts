@@ -39,6 +39,8 @@ const CLOCK_SLACK_MS = 5 * 60_000;
 
 /** What the gate says while the backend can't be reached and the last answer is over a day old. */
 export const UNREACHABLE = "OneProfile's server can't be reached to check your account, and it was last checked over a day ago. Connect to the internet and try again.";
+/** What it says while the backend can't be reached and has never let the account in on this computer. */
+export const UNREACHABLE_UNCHECKED = "OneProfile's server can't be reached to check your account. Connect to the internet and try again.";
 
 /** Why a request for an account's data is refused while the gate is shut. */
 export const LOCKED = "Sign in to your OneProfile account first.";
@@ -102,7 +104,7 @@ export class AccessGate {
       if (answer.state === "TRIAL" && answer.trialSignupsLeft === 0 && !this.options.busy?.()) return { state: "plan", offline: false, problem: null };
     }
     if (!this.letIn(userId)) {
-      const problem = this.unreachable === userId ? UNREACHABLE : null;
+      const problem = this.unreachable !== userId ? null : this.checkedBefore(userId) ? UNREACHABLE : UNREACHABLE_UNCHECKED;
       // Shut on no answer, with nothing asked (the day kept over, or another process's answer on
       // disk): asked now, so the screen that says it is checking is.
       if (!problem && !this.asking) queueMicrotask(() => void this.check());
@@ -226,6 +228,11 @@ export class AccessGate {
     const own = this.answer?.userId === userId && this.answer.view.allowed && this.fresh(this.answer.at) ? this.answer.at : null;
     const kept = this.keptFor(userId)?.at ?? null;
     return own === null ? kept : kept === null ? own : Math.max(own, kept);
+  }
+
+  /** Whether the backend ever let `userId` in here, however long ago: this process's own answer, or the one kept on disk. */
+  private checkedBefore(userId: string): boolean {
+    return (this.answer?.userId === userId && this.answer.view.allowed) || this.read()?.userId === userId;
   }
 
   /** The answer kept on disk, where it let `userId` in within the last day. */

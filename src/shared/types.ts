@@ -866,7 +866,7 @@ export interface AuthView {
  * Whether the app opens (src/main/api/accessGate.ts): nothing of a profile, its sites, runs,
  * Activity or Gmail is shown, or answered to the window, until it is "open". "signed-out": the
  * sign-in screen; "checking": signed in, the backend being asked whether the account may use the
- * app (`problem` says so where it can't be reached and the last answer is over a day old); "terms":
+ * app (`problem` says so where it can't be reached, and whether it last let the account in over a day ago or never did here); "terms":
  * the current terms to accept; "plan": the account may not use the app now (its trial or plan
  * ended, a payment late), the plan step; "welcome": a new account's trial, shown once before the
  * app; "open": the app.
