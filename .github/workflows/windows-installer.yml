@@ -121,10 +121,10 @@ jobs:
           if ($env:OLD) { Get-Release $env:OLD old.exe }
           if ($env:PRIOR) { Get-Release $env:PRIOR prior.exe }
           if ($env:NEW -eq 'published') { Get-Release prod/latest published.exe }
-          Invoke-WebRequest https://download.sysinternals.com/files/Handle.zip -OutFile tools/Handle.zip
-          Expand-Archive tools/Handle.zip -DestinationPath tools
-          Invoke-WebRequest https://download.sysinternals.com/files/PSTools.zip -OutFile tools/PSTools.zip
-          Expand-Archive tools/PSTools.zip -DestinationPath tools
+          foreach ($tool in 'Handle', 'PSTools') {
+            Invoke-WebRequest "https://download.sysinternals.com/files/$tool.zip" -OutFile "tools/$tool.zip"
+            Expand-Archive "tools/$tool.zip" -DestinationPath "tools/$tool"
+          }
       - name: ${{ matrix.case }}
         shell: pwsh
         env:
@@ -132,7 +132,7 @@ jobs:
           NEW: ${{ matrix.new }}
           FLAGS: ${{ matrix.flags }}
         run: |
-          $params = @{ Out = 'results'; Running = '${{ matrix.running }}'; Mode = '${{ matrix.mode }}'; Handle = 'tools/handle64.exe'; Psexec = 'tools/PsExec64.exe' }
+          $params = @{ Out = 'results'; Running = '${{ matrix.running }}'; Mode = '${{ matrix.mode }}'; Handle = 'tools/Handle/handle64.exe'; Psexec = 'tools/PSTools/PsExec64.exe' }
           if (Test-Path old.exe) { $params.Old = 'old.exe' }
           if (Test-Path prior.exe) { $params.Prior = 'prior.exe' }
           if ($env:NEW -eq 'published') { $params.New = 'published.exe'; $params.Version = $env:VERSION }
