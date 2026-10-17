@@ -7,6 +7,7 @@ import { meHandler } from "../src/handlers/me.ts";
 import { webhookHandler } from "../src/handlers/stripeWebhook.ts";
 import { termsHandler } from "../src/handlers/terms.ts";
 import { type Sender, signedInRecently, tableAccountData } from "../src/lib/accountData.ts";
+import type { Backups } from "../src/lib/backups.ts";
 import { snapshotOf } from "../src/lib/dashboard.ts";
 import { logger } from "../src/lib/log.ts";
 import type { ProviderSubscription } from "../src/lib/payments.ts";
@@ -126,6 +127,24 @@ const subscription = (more: Partial<ProviderSubscription> = {}): ProviderSubscri
  * begun), an owner's record of its access changed, and the routes over it; and another account's
  * items it must leave as they are.
  */
+/** The backup bucket in memory: each account's versions, newest first. */
+function backupStore() {
+  const versions = new Map<string, Array<{ versionId: string; etag: string; size: number; updatedAt: string }>>();
+  const store: Backups = {
+    latest: async (userId) => (versions.get(userId)?.[0] ? { ...versions.get(userId)![0]!, latest: true } : null),
+    version: async () => null,
+    versions: async (userId) => (versions.get(userId) ?? []).map((v, i) => ({ ...v, latest: i === 0 })),
+    downloadUrl: async () => "",
+    uploadUrl: async () => ({ url: "", headers: {} }),
+    deleteAll: async (userId) => {
+      const count = versions.get(userId)?.length ?? 0;
+      versions.delete(userId);
+      return count;
+    },
+  };
+  return { versions, store };
+}
+
 async function account() {
   const memory = memoryAccounts();
   await memory.accounts.acceptTerms(USER, { version: CURRENT_TERMS, at: "2026-10-14T00:00:00Z", installationId: INSTALLATION, network: "net" });
@@ -169,11 +188,17 @@ async function account() {
   const { data, sent, objects } = tableOver(memory);
   for (const id of ["report-1", "report-2", "report-3"]) objects.set(`reports/${id}.json`, JSON.stringify({ reportId: id, note: id, logs: [{ name: "errors.log", text: "scrubbed", truncated: false }] }));
   const deletedUsers: string[] = [];
+  const backups = backupStore();
+  backups.versions.set(USER, [
+    { versionId: "v2", etag: '"b"', size: 4096, updatedAt: "2026-10-17T11:00:00.000Z" },
+    { versionId: "v1", etag: '"a"', size: 2048, updatedAt: "2026-10-16T11:00:00.000Z" },
+  ]);
+  backups.versions.set(FRIEND, [{ versionId: "f1", etag: '"f"', size: 1024, updatedAt: "2026-10-16T11:00:00.000Z" }]);
   const profile: UserProfile = { email: "sam@example.com", emailVerified: true, createdAt: "2026-10-14T00:00:00Z", changedAt: "2026-10-14T00:00:00Z", status: "CONFIRMED", enabled: true, twoStepSignIn: [] };
   const devices: UserDevice[] = [{ name: "OneProfile on macOS", lastIpAddress: "192.0.2.1", remembered: true, createdAt: "2026-10-14T00:00:00Z", lastSignInAt: "2026-10-17T11:58:00Z" }];
   const users = { profile: async () => profile, devices: async () => devices, deleteUser: async (username: string) => void deletedUsers.push(username) };
   let clock = NOW;
-  const options = { now: () => clock, data: () => data, users: () => users, provider: () => stripe.provider, runs: () => runs, log: quiet };
+  const options = { now: () => clock, data: () => data, users: () => users, provider: () => stripe.provider, runs: () => runs, backups: () => backups.store, log: quiet };
   const download = accountDataHandler(() => memory.accounts, options);
   const remove = accountDeleteHandler(() => memory.accounts, options);
   /** The claims of a sign-in that proved the password `authAgo` seconds ago, its token made `issuedAgo` seconds ago. */
@@ -185,6 +210,7 @@ async function account() {
     stripe,
     sent,
     objects,
+    backups,
     deletedUsers,
     claims,
     tick: (ms: number) => (clock = new Date(clock.getTime() + ms)),
@@ -249,6 +275,9 @@ test("the download is everything the backend holds about the account, each kind 
   ]);
   assert.equal(file.other, undefined);
   assert.deepEqual(Object.keys(file.notIncluded), ["profiles", "payments", "requestLogs"]);
+  // The backup's versions, by size and time: what they hold is sealed, and none of another account's.
+  assert.deepEqual(file.backup.versions, [{ bytes: 4096, uploadedAt: "2026-10-17T11:00:00Z", latest: true }, { bytes: 2048, uploadedAt: "2026-10-16T11:00:00Z", latest: false }]);
+  assert.match(file.backup.about, /encrypted on your computer with your backup passphrase/);
   assert.ok(!JSON.stringify(file.siteRequests).includes(FRIEND));
 });
 
@@ -285,7 +314,7 @@ test("deleting needs a sign-in that proved the password in the last 5 minutes, a
 });
 
 test("deleting a subscribed account: its run refunded, Stripe's subscription cancelled and customer deleted, every item gone but its mark and its computer's trial claim, its user deleted", async () => {
-  const { memory, remove, stripe, deletedUsers, left, sent, objects } = await account();
+  const { memory, remove, stripe, deletedUsers, left, sent, objects, backups } = await account();
   const response = await remove();
   assert.equal(response.statusCode, 200);
   assert.deepEqual(body(response), { deleted: true });
@@ -298,6 +327,9 @@ test("deleting a subscribed account: its run refunded, Stripe's subscription can
   assert.equal(stripe.subscriptions.get("sub_1")?.status, "canceled");
   assert.equal(stripe.customers.has("cus_1"), false);
   assert.deepEqual(deletedUsers, [USER]);
+  // Its backup with it, every version; another account's kept.
+  assert.equal(backups.versions.has(USER), false);
+  assert.equal(backups.versions.get(FRIEND)?.length, 1);
   assert.deepEqual(left(), [`AUDIT|2026-10-15T00:00:00Z#b`, "SITEREQUESTS|DOMAIN#example.com", "TRIALCOMPUTER#computer-a|CLAIM", "TRIALCOMPUTER#computer-b|CLAIM", `USER#${USER}|ACCOUNT`].sort());
   // The mark: when, nothing more, gone in a day.
   assert.deepEqual(memory.item(`USER#${USER}`, "ACCOUNT"), { deletedAt: "2026-10-17T12:00:00Z", signedOutAt: "2026-10-17T12:00:00Z", expiresAt: seconds(NOW) + 86_400 });
@@ -339,7 +371,7 @@ test("a deletion that stopped part way finishes when asked again: before Stripe 
       throw new Error("DynamoDB didn't answer");
     },
   };
-  const handler = accountDeleteHandler(() => second.memory.accounts, { now: () => NOW, data: () => data, users: () => second.users, provider: () => second.stripe.provider, runs: () => memoryRuns(second.memory).runs, log: quiet });
+  const handler = accountDeleteHandler(() => second.memory.accounts, { now: () => NOW, data: () => data, users: () => second.users, provider: () => second.stripe.provider, runs: () => memoryRuns(second.memory).runs, backups: () => second.backups.store, log: quiet });
   const request = () => handler(signedIn("DELETE /account", second.claims(), { headers: { "x-installation-id": INSTALLATION } }));
   assert.equal((await request()).statusCode, 500);
   assert.equal(second.memory.item(`USER#${USER}`, "ACCOUNT")?.deletedAt, "2026-10-17T12:00:00Z");
@@ -409,7 +441,7 @@ test("an account with no Stripe customer, a trial's, is deleted with nothing ask
   const stripe = fakeProvider();
   const { data } = tableOver(memory);
   const deleted: string[] = [];
-  const handler = accountDeleteHandler(() => memory.accounts, { now: () => NOW, data: () => data, users: () => ({ deleteUser: async (u: string) => void deleted.push(u) }), provider: () => stripe.provider, runs: () => memoryRuns(memory).runs, log: quiet });
+  const handler = accountDeleteHandler(() => memory.accounts, { now: () => NOW, data: () => data, users: () => ({ deleteUser: async (u: string) => void deleted.push(u) }), provider: () => stripe.provider, runs: () => memoryRuns(memory).runs, backups: () => backupStore().store, log: quiet });
   const response = await handler(signedIn("DELETE /account", { sub: USER, token_use: "access", username: USER, auth_time: String(seconds(NOW) - 10), iat: String(seconds(NOW) - 10) }));
   assert.equal(response.statusCode, 200);
   assert.deepEqual(stripe.calls, []);

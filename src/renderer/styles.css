@@ -930,6 +930,115 @@ fieldset.field legend {
   text-wrap: pretty;
 }
 
+/* The backup (backup.ts): a line under the switcher saying how it stands, its one step a link. */
+.backup-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: -2px 0 10px;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.backup-text {
+  min-width: 0;
+  text-wrap: pretty;
+}
+
+.backup-line .link {
+  flex: none;
+  font-size: inherit;
+}
+
+.backup-line.info {
+  color: var(--text);
+}
+
+.backup-line.warn {
+  color: var(--warn-text);
+}
+
+/* Each profile changed on two computers, kept twice: its three choices. */
+.backup-conflicts {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: 12px;
+}
+
+.backup-conflict p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Its two profiles' buttons a row each, as their names can be long; Keep both a quiet link under them. */
+.backup-choices {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.backup-choices button:not(.link) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.backup-choices .link {
+  justify-self: center;
+  font-size: var(--text-sm);
+}
+
+/* What losing the passphrase means, said plainly where it is chosen. */
+.backup-warning {
+  padding: 10px var(--space-3);
+  border: 1px solid var(--banner-border);
+  border-radius: var(--radius-md);
+  background: var(--banner-bg);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+.backup-agree {
+  font-size: var(--text-sm);
+}
+
+.backup-problem {
+  color: var(--warn-text);
+}
+
+/* Back up now and Restore an earlier backup, a row each across the panel. */
+.backup-actions {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.backup-links {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  font-size: var(--text-sm);
+}
+
+.backup-links .link {
+  font-size: inherit;
+}
+
+.backup-versions {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.backup-forgot {
+  margin: -2px 0 0;
+  font-size: var(--text-sm);
+}
+
+.backup-forgot .link {
+  font-size: inherit;
+}
+
 /* The profile card's count of site questions left to answer: opens them in the editor. */
 .questions-badge {
   margin-left: auto;

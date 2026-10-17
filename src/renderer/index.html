@@ -68,10 +68,15 @@
           </button>
           <div class="menu" id="profile-menu" role="menu" aria-label="Profiles" hidden></div>
         </div>
+        <!-- How the backup stands, and a banner for each profile changed on two computers, to choose from (backup.ts). -->
+        <p class="backup-line" id="profile-backup" hidden></p>
+        <div class="backup-conflicts" id="profile-conflicts" hidden></div>
         <form class="profile-name-form" id="profile-name-form" hidden novalidate></form>
         <div class="banner confirm" id="profile-delete" hidden></div>
         <!-- Export and Import of the move file (moveFile.ts). -->
         <div class="move-panel" id="profile-move" hidden></div>
+        <!-- The backup's steps: turning it on, restoring it here, Back up now, an earlier backup (backup.ts). -->
+        <div class="move-panel" id="profile-backup-panel" hidden></div>
         <div class="form-error" id="profile-switch-error" role="alert" hidden></div>
         <div id="profile-summary" class="summary"></div>
         <form id="profile-form" class="profile-form" hidden novalidate></form>

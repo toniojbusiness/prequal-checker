@@ -186,93 +186,131 @@ export function initMoveFile(api: Api, h: H, panel: HTMLElement, opts: Options):
   }
 
   function preview(view: MoveImportPreview): void {
-    const choices: MoveImportChoice[] = view.profiles.map(() => "add");
-    const error = errorBox();
-    const limit = h("p", { className: "field-hint" });
-    const go = h("button", { className: "primary", type: "submit" });
-    const rows = view.profiles.map((p, i) => {
-      const box = h("input", { type: "checkbox", checked: true, name: `moveProfile${i}` });
-      const row = h("div", { className: "move-profile" },
-        h("label", { className: "move-check" }, box, h("span", {}, h("strong", { textContent: p.name }), h("span", { className: "move-meta", textContent: carries(p) }))));
-      let mode: "add" | "replace" = "add";
-      if (p.sameAs) {
-        const radio = (value: "add" | "replace", text: string) => {
-          const input = h("input", { type: "radio", name: `moveSame${i}`, value, checked: value === "add" });
-          input.addEventListener("change", () => {
-            mode = value;
-            choices[i] = box.checked ? mode : "skip";
-            update();
-          });
-          return h("label", { className: "choice-option" }, input, h("span", { textContent: text }));
-        };
-        row.append(
-          h("p", { className: "move-same" }, "This computer has a profile named ", h("strong", { textContent: p.sameAs }), "."),
-          h("div", { className: "choices", role: "radiogroup", ariaLabel: `What to do with ${p.name}` } as Partial<HTMLDivElement>, radio("add", "Keep both"), radio("replace", `Replace ${p.sameAs}`)),
-        );
-      }
-      box.addEventListener("change", () => {
-        choices[i] = box.checked ? mode : "skip";
-        row.classList.toggle("off", !box.checked);
-        update();
-      });
-      return row;
-    });
-
-    function update(): void {
-      const adding = choices.filter((c) => c === "add").length;
-      const replacing = choices.filter((c) => c === "replace").length;
-      // Only profiles with details count toward the plan's people, as the main process counts them (planImport).
-      const total = view.kept + view.profiles.reduce((n, p, i) => n + (choices[i] === "skip" || !p.details ? 0 : choices[i] === "replace" && p.sameAsSaved ? 0 : 1), 0);
-      const { max } = view.limit;
-      const over = max !== null && total > max;
-      limit.classList.toggle("field-error", over);
-      limit.classList.toggle("field-hint", !over);
-      limit.textContent = max === null
-        ? `This computer will have ${plural(total, "saved profile")}.`
-        : over
-          ? `${profileLimitNote(view.limit)} This would make ${total} saved here: leave ${total - max} out, or replace one of the same name.`
-          : `${view.limit.tester ? "Your tester access" : "Your plan"} covers ${max} ${max === 1 ? "person" : "people"}; this computer will have ${plural(total, "saved profile")}.`;
-      const count = adding + replacing;
-      go.textContent = count ? `Import ${plural(count, "profile")}` : "Import";
-      go.disabled = !count || over;
-    }
-
     const exported = view.exportedAt ? new Date(view.exportedAt) : null;
-    const form = h("form", { className: "move-form", noValidate: true },
-      h("h3", { className: "move-title", textContent: "Import profiles" }),
-      h("p", { className: "move-text" }, "From ", h("strong", { textContent: view.file }), exported && !Number.isNaN(exported.getTime()) ? `, exported ${exported.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}.` : ".", " Choose what to bring over."),
-      h("div", { className: "move-profiles" }, ...rows),
-      ...(view.empty.length ? [h("p", { className: "field-hint", textContent: `This computer's empty ${view.empty.length === 1 ? `profile "${view.empty[0]}" goes` : `profiles ${names(view.empty.map((n) => `"${n}"`))} go`}: nothing was saved in ${view.empty.length === 1 ? "it" : "them"}.` })] : []),
-      h("p", { className: "field-hint", textContent: "Gmail isn't in the file: connect it for each profile on this computer." }),
-      limit,
-      error,
-      h("div", { className: "form-actions" }, cancelButton(), go),
-    );
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      error.hidden = true;
-      go.disabled = true;
-      go.textContent = "Importing…";
-      api.importMoveFile([...choices]).then(
-        async (result) => {
-          showing = null;
-          panel.hidden = true;
-          panel.replaceChildren();
-          await opts.imported(result);
-          opts.changed();
-          const parts = [result.added.length ? `added ${names(result.added.map((n) => `"${n}"`))}` : "", result.replaced.length ? `replaced ${names(result.replaced.map((n) => `"${n}"`))}` : ""].filter(Boolean);
-          opts.log(`Imported from "${view.file}": ${parts.join(", and ")}. Connect Gmail for each profile on this computer.`);
-        },
-        (err) => {
-          update();
-          fail(error, err);
-        },
-      );
+    const form = importPreview(h, view, {
+      title: "Import profiles",
+      source: ["From ", h("strong", { textContent: view.file }), exported && !Number.isNaN(exported.getTime()) ? `, exported ${exported.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}.` : ".", " Choose what to bring over."],
+      gmail: "Gmail isn't in the file: connect it for each profile on this computer.",
+      action: "Import",
+      busy: "Importing…",
+      leaveOut: true,
+      cancel: cancelButton,
+      fail,
+      submit: (choices) => api.importMoveFile(choices),
+      done: async (result) => {
+        showing = null;
+        panel.hidden = true;
+        panel.replaceChildren();
+        await opts.imported(result);
+        opts.changed();
+        const parts = [result.added.length ? `added ${names(result.added.map((n) => `"${n}"`))}` : "", result.replaced.length ? `replaced ${names(result.replaced.map((n) => `"${n}"`))}` : ""].filter(Boolean);
+        opts.log(`Imported from "${view.file}": ${parts.join(", and ")}. Connect Gmail for each profile on this computer.`);
+      },
     });
-    update();
     show("import", form);
-    go.focus();
+    form.querySelector<HTMLButtonElement>("button[type=submit]")?.focus();
   }
 
   return { open: () => showing !== null, openExport, openImport, close };
+}
+
+/** How an import's preview (importPreview) reads and what its button does: a move file's, or a backup's restore (backup.ts). */
+export interface PreviewHow {
+  title: string;
+  /** Where the profiles come from, under the title. */
+  source: Array<Node | string>;
+  /** That Gmail isn't brought over, in its own words. */
+  gmail: string;
+  /** The button's verb ("Import", "Restore") and its words while it works. */
+  action: string;
+  busy: string;
+  /** Whether a profile can be left out (a checkbox each), as a move file's can; a backup's restore brings every one. */
+  leaveOut: boolean;
+  cancel(): HTMLButtonElement;
+  fail(box: HTMLElement, err: unknown): void;
+  submit(choices: MoveImportChoice[]): Promise<MoveImported>;
+  done(result: MoveImported): Promise<void>;
+}
+
+/**
+ * The preview of an import: what it holds, a row a profile with what it carries, each one of the
+ * same profile as one here kept beside it or put in its place (or, a backup's, the same already),
+ * and the plan's limit said as the choices change. Shared by the move file's Import and the
+ * backup's Restore.
+ */
+export function importPreview(h: H, view: MoveImportPreview, how: PreviewHow): HTMLFormElement {
+  const choices: MoveImportChoice[] = view.profiles.map((p) => (p.inSync ? "replace" : "add"));
+  const error = h("div", { className: "form-error", hidden: true, role: "alert" } as Partial<HTMLDivElement>);
+  const limit = h("p", { className: "field-hint" });
+  const go = h("button", { className: "primary", type: "submit" });
+  const rows = view.profiles.map((p, i) => {
+    const box = h("input", { type: "checkbox", checked: true, name: `moveProfile${i}` });
+    const title = h("span", {}, h("strong", { textContent: p.name }), h("span", { className: "move-meta", textContent: p.inSync ? "Already on this computer, the same" : carries(p) }));
+    const row = h("div", { className: "move-profile" }, how.leaveOut && !p.inSync ? h("label", { className: "move-check" }, box, title) : h("div", { className: "move-check" }, title));
+    let mode: "add" | "replace" = p.inSync ? "replace" : "add";
+    if (p.sameAs && !p.inSync) {
+      const radio = (value: "add" | "replace", text: string) => {
+        const input = h("input", { type: "radio", name: `moveSame${i}`, value, checked: value === "add" });
+        input.addEventListener("change", () => {
+          mode = value;
+          choices[i] = box.checked ? mode : "skip";
+          update();
+        });
+        return h("label", { className: "choice-option" }, input, h("span", { textContent: text }));
+      };
+      row.append(
+        h("p", { className: "move-same" }, "This computer has a profile named ", h("strong", { textContent: p.sameAs }), "."),
+        h("div", { className: "choices", role: "radiogroup", ariaLabel: `What to do with ${p.name}` } as Partial<HTMLDivElement>, radio("add", "Keep both"), radio("replace", `Replace ${p.sameAs}`)),
+      );
+    }
+    box.addEventListener("change", () => {
+      choices[i] = box.checked ? mode : "skip";
+      row.classList.toggle("off", !box.checked);
+      update();
+    });
+    return row;
+  });
+
+  function update(): void {
+    const adding = choices.filter((c) => c === "add").length;
+    const replacing = choices.filter((c, i) => c === "replace" && !view.profiles[i]!.inSync).length;
+    // Only profiles with details count toward the plan's people, as the main process counts them (planImport).
+    const total = view.kept + view.profiles.reduce((n, p, i) => n + (choices[i] === "skip" || !p.details ? 0 : choices[i] === "replace" && p.sameAsSaved ? 0 : 1), 0);
+    const { max } = view.limit;
+    const over = max !== null && total > max;
+    limit.classList.toggle("field-error", over);
+    limit.classList.toggle("field-hint", !over);
+    limit.textContent = max === null
+      ? `This computer will have ${plural(total, "saved profile")}.`
+      : over
+        ? `${profileLimitNote(view.limit)} This would make ${total} saved here: ${how.leaveOut ? `leave ${total - max} out, or replace` : "replace"} one of the same name.`
+        : `${view.limit.tester ? "Your tester access" : "Your plan"} covers ${max} ${max === 1 ? "person" : "people"}; this computer will have ${plural(total, "saved profile")}.`;
+    const count = adding + replacing;
+    go.textContent = count ? `${how.action} ${plural(count, "profile")}` : how.action;
+    // A backup's restore of profiles all here already still goes on: this computer then syncs with it.
+    go.disabled = (!count && how.leaveOut) || over;
+  }
+
+  const form = h("form", { className: "move-form", noValidate: true },
+    h("h3", { className: "move-title", textContent: how.title }),
+    h("p", { className: "move-text" }, ...how.source),
+    h("div", { className: "move-profiles" }, ...rows),
+    ...(view.empty.length ? [h("p", { className: "field-hint", textContent: `This computer's empty ${view.empty.length === 1 ? `profile "${view.empty[0]}" goes` : `profiles ${names(view.empty.map((n) => `"${n}"`))} go`}: nothing was saved in ${view.empty.length === 1 ? "it" : "them"}.` })] : []),
+    h("p", { className: "field-hint", textContent: how.gmail }),
+    limit,
+    error,
+    h("div", { className: "form-actions" }, how.cancel(), go),
+  );
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    error.hidden = true;
+    go.disabled = true;
+    go.textContent = how.busy;
+    how.submit([...choices]).then(how.done, (err) => {
+      update();
+      how.fail(error, err);
+    });
+  });
+  update();
+  return form;
 }

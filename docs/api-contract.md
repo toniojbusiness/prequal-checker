@@ -48,6 +48,11 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `POST /admin/promotions/{promotionId}/end` | token, active device, session, owner | built with promo codes and referrals | `rewards.ts` | `promotionService.ts` |
 | `GET /account/data` | token | built with your data | `dataRights.ts` | `accountDataService.ts` |
 | `DELETE /account` | token, the password proved in the last 5 minutes, not the owner | built with your data | `dataRights.ts` | `accountDataService.ts` |
+| `GET /backup` | token, active device, the account checks | built with backups | `backups.ts` | `backupService.ts` |
+| `GET /backup/versions` | token, active device, the account checks | built with backups | `backups.ts` | `backupService.ts` |
+| `GET /backup/versions/{versionId}` | token, active device, the account checks | built with backups | `backups.ts` | `backupService.ts` |
+| `POST /backup/upload` | token, active device, the account checks | built with backups | `backups.ts` | `backupService.ts` |
+| `DELETE /backup` | token | built with backups | `backups.ts` | `backupService.ts` |
 
 ## Conventions
 
@@ -73,11 +78,12 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
     anew as a new Cognito device) is `device_unregistered` until that sign-in registers it, which
     then replaces the first. So one of the plan's devices is one computer. Every route but
     `/health`, `/me`, `/terms`, the device routes themselves, the billing routes (which check the
-    account themselves, `billingRefusal`), `DELETE /sessions/lease` and the webhook needs one (`checkedAccount`).
+    account themselves, `billingRefusal`), `DELETE /sessions/lease`, `DELETE /backup` and the webhook needs one (`checkedAccount`).
   - *session*: the installation holds the account's session lease (`POST /sessions/lease`). Every
     route that needs an active device needs it too, but the lease's own: refused `403
     session_required` (the app takes the session and asks again) or, where another computer took
-    it over from this one, `409 session_taken_over`. The lease is the installation's, so the app, a
+    it over from this one, `409 session_taken_over`. The backup routes don't need it, so a computer
+    that doesn't hold the session still backs up what it changed. The lease is the installation's, so the app, a
     spool runner and command-line runs on the computer share it. On OneProfile Business, while it
     has access, each active device holds a session of its own, all at once: none is ever refused
     for the session (`severalSessions`, `backend/src/lib/session.ts`).
@@ -88,7 +94,8 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
     change to the group reaches a sign-in at its next token, within the hour. Any other account is
     refused `403 owner_required`, after the account, device and session checks.
 - **Account checks**, on every route that does something (all but `/health`, `/me`, `/terms`, the
-  billing routes, which have their own, the problem reports, which any account or none may send, and the webhook; `checkedAccount` in
+  billing routes, which have their own, the problem reports, which any account or none may send,
+  `DELETE /backup`, which any signed-in account may use for its own data, and the webhook; `checkedAccount` in
   `backend/src/lib/accountCheck.ts` makes a route one): `403
   terms_required` until the current terms are accepted, `403 account_disabled`,
   `403 account_expired` with the `reason` (`GET /me`'s `account.access.reason`: a trial's sign-ups
@@ -203,6 +210,8 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `promotion_used_up` | `POST /promotions/redeem` of a code redeemed its most times, Stripe's and the runs' together |
 | 409 | `promotion_ended` | `POST /promotions/redeem` of a code that expired or was ended |
 | 409 | `promotion_code_taken` | `POST /admin/promotions` with a code an active promotion code in Stripe has already |
+| 404 | `backup_version_not_found` | `GET /backup/versions/{versionId}` for a version the account's backup doesn't have (or no longer keeps) |
+| 413 | `backup_too_large` | `POST /backup/upload` for more than `maxBytes` (32 MB) |
 | 410 | `session_lost` | The lease renewed had run out and another installation took the session; `heldBy` |
 | 426 | `update_required` | The app is older than the environment's minimum app version, or sent no `X-App-Version`; `minimumVersion`. Every route but `GET /health`, the webhook and the problem reports |
 | 500 | `internal_error` | Anything else; the details are in the function's log, never in the answer |
@@ -1047,8 +1056,10 @@ that says what it is (`account`, `termsAccepted`, `trial`, `subscription`, `comp
 kind it doesn't name), each item's attributes as kept but the table's keys, its time to live as
 `deletedAfter`; `problemsReportedInFull`, each problem it reported (signed in, or signed out from
 one of its installations) whole from the reports bucket, up to 3 MB together, past which one is
-said `omitted`; and `notIncluded`, what isn't in it and where that is (the profiles, on the
-computer; the payments, Stripe's; the request logs). Any signed-in account, whatever its state,
+said `omitted`; `backup`, where the account turned backup on, its versions kept (each one's size,
+`bytes`, and `uploadedAt`, the newest `latest`), what they hold being sealed with the user's
+passphrase; and `notIncluded`, what isn't in it and where that is (the profiles, on the computer
+and, encrypted, in the backup; the payments, Stripe's; the request logs). Any signed-in account, whatever its state,
 before the terms are accepted too; not a sign-in a reset ended, nor of a removed computer.
 
 ```json
@@ -1069,8 +1080,9 @@ cards and email; its payments and invoices stay, Stripe's), and a Business accou
 archived; its `ACCOUNT` item made the mark of the account deleted (`deletedAt`, kept a day, which
 refuses its access tokens still valid: `401 account_deleted`); every other item the table holds
 about it deleted (each problem it reported, its whole in the reports bucket first), but each of its computers' trial claims (`TRIALCOMPUTER#`), kept with the account
-taken off it, so a computer still has one trial; and its user deleted from the user pool, which ends
-every sign-in of it. A friend's referral the account referred is refused when its payment comes
+taken off it, so a computer still has one trial; its backup, every version (`deleteBackup`,
+`backend/src/lib/backups.ts`); and its user deleted from the user pool, which ends every sign-in
+of it. A friend's referral the account referred is refused when its payment comes
 (`referrer_deleted`), and Stripe's last events of its subscription write nothing. Asked again
 once deleted (its mark, with a token from before), what is left is seen to.
 
@@ -1381,3 +1393,78 @@ answer.
 
 Errors: `404 promotion_not_found` (no code of the owner's), `403 owner_required`, the device and
 account checks, `403 session_required`, `409 session_taken_over`.
+
+### `GET /backup`
+
+Token, installation, the account checks, an active device; not the session, so a computer that
+doesn't hold it still syncs what it changed. The account's backup of its profiles now
+(aws-architecture.md, "Backups, as built"), with a link that downloads it for 10 minutes, or null
+where it has none; and the biggest backup taken. What is downloaded is sealed on the computer that
+uploaded it, with a key only the user's backup passphrase makes: the backend can't open it.
+
+```json
+200 {
+  "backup": { "versionId": "3HL4kqtJlcpXroDTDmJ…", "etag": "\"9b2cf535f27731c974343645a3985328\"", "size": 48213, "updatedAt": "2026-10-17T12:00:00Z", "latest": true, "url": "https://…s3.amazonaws.com/backups/8f1c…/profiles.bin?versionId=…&X-Amz-Signature=…", "expiresAt": "2026-10-17T12:10:00Z" },
+  "maxBytes": 33554432
+}
+200 { "backup": null, "maxBytes": 33554432 }
+```
+
+The app asks as it opens, every 5 minutes while backup is on, and as its window is focused; it
+downloads only a version whose `etag` isn't the one it last synced.
+
+Errors: the account checks (`403 terms_required`, `account_disabled`, `account_expired`),
+`403 device_unregistered`, `401`.
+
+### `GET /backup/versions`
+
+As `GET /backup` is checked. The versions of the account's backup kept, newest first (at most
+200): the newest is the backup now; each earlier one is kept 30 days after a newer one replaced
+it, and the 10 replaced last however old.
+
+```json
+200 { "versions": [{ "versionId": "…", "etag": "\"…\"", "size": 48213, "updatedAt": "2026-10-17T12:00:00Z", "latest": true }, …], "maxBytes": 33554432 }
+```
+
+### `GET /backup/versions/{versionId}`
+
+As `GET /backup` is checked. One version of the account's backup, with a link that downloads it
+for 10 minutes, as `GET /backup` answers it: what **Restore an earlier backup** opens.
+
+Errors: `404 backup_version_not_found` (another account's version id is one too), as `GET /backup`'s.
+
+### `POST /backup/upload`
+
+As `GET /backup` is checked. A link to upload the account's backup, for 10 minutes, and the
+headers to send with it, signed into it. The app then `PUT`s the bytes to `url` itself: they never
+pass through the API.
+
+```json
+{ "size": 48213, "sha256": "<the bytes' SHA-256, base64>", "ifMatch": "\"9b2cf535f27731c974343645a3985328\"" }
+200 { "upload": { "url": "https://…s3.amazonaws.com/backups/8f1c…/profiles.bin?X-Amz-SignedHeaders=content-length%3Bhost%3Bif-match%3Bx-amz-checksum-sha256&X-Amz-Signature=…", "method": "PUT", "headers": { "content-length": "48213", "x-amz-checksum-sha256": "<the same SHA-256>", "if-match": "\"9b2c…\"" }, "expiresAt": "2026-10-17T12:10:00Z" } }
+```
+
+`ifMatch` is the ETag of the version the upload replaces, the one the app last synced; `null` for
+the account's first backup, which then sends `if-none-match: *` in its place. The link holds the
+upload to `size` bytes, to the bytes whose SHA-256 is `sha256`, and to that condition, so S3
+refuses the `PUT` with `412 Precondition Failed` where another computer's upload came first (the
+app then downloads that one, merges it, and asks again), and with `403` for another size or
+missing headers, and `400 BadDigest` for bytes the checksum doesn't match (it is a signed header, as S3
+checks a checksum only there). S3 answers a successful `PUT` with the new version's `ETag` and
+`x-amz-version-id`.
+
+Errors: `400 bad_request` (`size` a whole number from 1, `sha256` base64 of 32 bytes, `ifMatch`
+an S3 ETag or null), `413 backup_too_large` (with `maxBytes`), as `GET /backup`'s.
+
+### `DELETE /backup`
+
+Token. Deletes the account's backup, every version, for good. Any signed-in account may, whatever
+its plan or state and from any of its computers, as it is the account's own data; only a sign-in
+the account's password reset ended (`401 signed_out`) or whose computer was removed (`403
+device_removed`) is refused. Each computer still syncing with it finds it gone at its next check
+(`GET /backup` answers null), says so, and stops. The account's deletion does the same
+(`deleteBackup`, `backend/src/lib/backups.ts`).
+
+```json
+200 { "deleted": 14 }
+```

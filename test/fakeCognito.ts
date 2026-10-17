@@ -1,10 +1,12 @@
 // A stand-in for Cognito's user pool API and the backend's GET /me and POST /terms, on a loopback
 // port, for authService.test.ts, and for the real app in signinGate.e2e.ts: the few other routes
 // a signed-in app asks for as it opens (GET /health, the device's registration and list, the
-// session's lease) answer as the backend would for a computer that is the account's. Its SRP is
+// session's lease) answer as the backend would for a computer that is the account's. The backup
+// routes (backup.e2e.ts) keep each account's versions in memory, behind links to this server that
+// hold an upload to its size, its SHA-256 and the version it replaces, as S3 does. Its SRP is
 // the server's side for real: it keeps only verifiers, and checks every password and device proof
 // it is sent, so a wrong proof fails as Cognito's would.
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { claimSignature, derivedKey, fromHex, g, k, mod, modPow, passwordHash, scrambler } from "../src/main/api/srp";
@@ -34,6 +36,8 @@ interface User {
   account?: Record<string, unknown>;
   /** GET /me's `profiles.max`: 2, Pro's and a tester's, unless a test says otherwise (null: any number). */
   maxProfiles?: number | null;
+  /** The account's backup, every version, oldest first: what the bucket would hold. */
+  backups: Array<{ versionId: string; etag: string; bytes: Buffer; updatedAt: string }>;
 }
 
 /** When the stand-in's trial started: a few minutes before it was made. */
@@ -100,6 +104,8 @@ export class FakeCognito {
   minimumVersion: string | null = null;
   /** The problem reports sent (POST /reports, POST /reports/signed-out): each one's route, the account it came with (null signed out) and its body. */
   readonly reports: Array<{ route: string; user: string | null; body: Record<string, unknown> }> = [];
+  /** While set, the backup routes and the bucket answer 503, as an outage would: a computer's changes wait. */
+  backupDown = false;
   /** Answers the next call with this error (by Cognito's exception name), once. */
   failNext: { type: string; message: string } | null = null;
   /** Where DELETE /account answers this status and code once, as the backend would refuse it. */
@@ -107,14 +113,17 @@ export class FakeCognito {
   private readonly pending = new Map<string, Pending>();
   private readonly refreshTokens = new Map<string, { username: string; deviceKey: string | undefined; revoked: boolean }>();
   private readonly accessTokens = new Map<string, string>();
+  /** Upload links handed out, by their token: whose, and what the upload must be. */
+  private readonly uploads = new Map<string, { user: User; size: number; sha256: string; ifMatch: string | null }>();
+  private versionsMade = 0;
   private server!: Server;
   url = "";
 
   async start(): Promise<void> {
     this.server = createServer((req, res) => {
-      let body = "";
-      req.on("data", (chunk: Buffer) => (body += chunk.toString()));
-      req.on("end", () => this.answer(req, res, body));
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => (req.url?.startsWith("/bucket/") ? this.bucket(req, res, Buffer.concat(chunks)) : this.answer(req, res, Buffer.concat(chunks).toString())));
     });
     await new Promise<void>((resolve) => this.server.listen(0, "127.0.0.1", resolve));
     this.url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
@@ -128,7 +137,7 @@ export class FakeCognito {
   /** An account an administrator made, in FORCE_CHANGE_PASSWORD until its first sign-in; or one confirmed, with `mfa` for an authenticator. */
   addUser(email: string, password: string, options: { status?: User["status"]; mfa?: boolean } = {}): User {
     const username = randomUUID();
-    const user: User = { username, email, password: verifierOf(POOL, username, password), status: options.status ?? "CONFIRMED", mfa: options.mfa ?? false, devices: new Map(), termsAccepted: null };
+    const user: User = { username, email, password: verifierOf(POOL, username, password), status: options.status ?? "CONFIRMED", mfa: options.mfa ?? false, devices: new Map(), termsAccepted: null, backups: [] };
     this.users.set(email, user);
     return user;
   }
@@ -211,7 +220,62 @@ export class FakeCognito {
       this.users.delete(user.email);
       return send(200, { deleted: true });
     }
+    if (req.url === "/backup" || req.url?.startsWith("/backup/")) return this.backup(req, text, user, send);
     send(404, { error: "not_found", message: `The stand-in doesn't answer ${req.method} ${req.url}` });
+  }
+
+  /** The backup routes (docs/api-contract.md), the account's versions kept in `user.backups`. */
+  private backup(req: IncomingMessage, text: string, user: User, send: (status: number, value: unknown) => void): void {
+    const MAX = 32 * 1024 * 1024;
+    if (this.backupDown) return send(503, { message: "Service Unavailable" });
+    const linked = (v: User["backups"][number]) => ({ versionId: v.versionId, etag: v.etag, size: v.bytes.length, updatedAt: v.updatedAt, latest: v === user.backups.at(-1), url: `${this.url}/bucket/${user.username}/${v.versionId}`, expiresAt: "2099-01-01T00:00:00Z" });
+    if (req.method === "GET" && req.url === "/backup") return send(200, { backup: user.backups.length ? linked(user.backups.at(-1)!) : null, maxBytes: MAX });
+    if (req.method === "GET" && req.url === "/backup/versions") return send(200, { versions: [...user.backups].reverse().map((v) => ({ versionId: v.versionId, etag: v.etag, size: v.bytes.length, updatedAt: v.updatedAt, latest: v === user.backups.at(-1) })), maxBytes: MAX });
+    const one = /^\/backup\/versions\/([^/]+)$/.exec(req.url ?? "");
+    if (req.method === "GET" && one) {
+      const found = user.backups.find((v) => v.versionId === decodeURIComponent(one[1]!));
+      return found ? send(200, { backup: linked(found) }) : send(404, { error: "backup_version_not_found" });
+    }
+    if (req.method === "POST" && req.url === "/backup/upload") {
+      const { size, sha256, ifMatch } = JSON.parse(text || "{}") as { size?: number; sha256?: string; ifMatch?: string | null };
+      if (typeof size !== "number" || typeof sha256 !== "string" || ifMatch === undefined) return send(400, { error: "bad_request" });
+      if (size > MAX) return send(413, { error: "backup_too_large", maxBytes: MAX });
+      const token = randomUUID();
+      this.uploads.set(token, { user, size, sha256, ifMatch });
+      return send(200, { upload: { url: `${this.url}/bucket/upload/${token}`, method: "PUT", headers: { "content-length": String(size), "x-amz-checksum-sha256": sha256, ...(ifMatch ? { "if-match": ifMatch } : { "if-none-match": "*" }) }, expiresAt: "2099-01-01T00:00:00Z" } });
+    }
+    if (req.method === "DELETE" && req.url === "/backup") {
+      const deleted = user.backups.length;
+      user.backups = [];
+      return send(200, { deleted });
+    }
+    send(404, { error: "not_found" });
+  }
+
+  /** The bucket's links: an upload held to what its link says (412 where it doesn't replace the newest), and a version's download. */
+  private bucket(req: IncomingMessage, res: ServerResponse, body: Buffer): void {
+    if (this.backupDown) return void res.writeHead(503).end();
+    const upload = /^\/bucket\/upload\/([^/]+)$/.exec(req.url ?? "");
+    if (req.method === "PUT" && upload) {
+      const asked = this.uploads.get(upload[1]!);
+      if (!asked) return void res.writeHead(403).end();
+      const { user } = asked;
+      const newest = user.backups.at(-1);
+      const condition = req.headers["if-match"] ?? (req.headers["if-none-match"] === "*" ? null : undefined);
+      if (condition === undefined || condition !== asked.ifMatch || body.length !== asked.size || req.headers["x-amz-checksum-sha256"] !== asked.sha256) return void res.writeHead(403).end();
+      // S3 checks the signed checksum against the bytes: 400 BadDigest for others.
+      if (createHash("sha256").update(body).digest("base64") !== asked.sha256) return void res.writeHead(400).end();
+      if ((asked.ifMatch ?? null) !== (newest?.etag ?? null)) return void res.writeHead(412).end();
+      this.uploads.delete(upload[1]!);
+      const version = { versionId: `v${++this.versionsMade}`, etag: `"${createHash("md5").update(body).digest("hex")}"`, bytes: body, updatedAt: new Date().toISOString() };
+      user.backups.push(version);
+      return void res.writeHead(200, { etag: version.etag, "x-amz-version-id": version.versionId }).end();
+    }
+    const download = /^\/bucket\/([^/]+)\/([^/]+)$/.exec(req.url ?? "");
+    const owner = download && [...this.users.values()].find((u) => u.username === download[1]);
+    const found = owner?.backups.find((v) => v.versionId === download![2]);
+    if (req.method === "GET" && found) return void res.writeHead(200, { "content-type": "application/octet-stream" }).end(found.bytes);
+    res.writeHead(404).end();
   }
 
   private operation(operation: string, body: Record<string, unknown>): unknown {

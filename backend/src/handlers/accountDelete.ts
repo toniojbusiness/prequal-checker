@@ -1,6 +1,7 @@
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { type AccountData, accountDataFromEnvironment, type HeldItem, RECENT_SIGN_IN_MINUTES, signedInRecently } from "../lib/accountData.ts";
 import { type AccountRecord, type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
+import { type Backups, backupsFromEnvironment, deleteBackup } from "../lib/backups.ts";
 import { signedIn, signedOutRefusal } from "../lib/caller.ts";
 import { removed, standingOf } from "../lib/devices.ts";
 import { json, route, timestamp } from "../lib/http.ts";
@@ -19,6 +20,8 @@ export interface AccountDeleteOptions {
   users?: () => Pick<UserRecords, "deleteUser">;
   provider?: () => PaymentProvider;
   runs?: () => Runs;
+  /** The accounts' backups (backups.ts). */
+  backups?: () => Backups;
   log?: Log;
 }
 
@@ -35,8 +38,9 @@ export interface AccountDeleteOptions {
  * account's own price archived; then the ACCOUNT item made the mark of the account deleted, which
  * refuses its access tokens still valid to the authorizer (accountData.ts); then every other item
  * the table holds about it deleted (and each problem it reported, its whole in the reports bucket
- * first), its computers' trial claims kept with the account taken off;
- * and last the user in the user pool, which ends every sign-in of it. Asked again once deleted,
+ * first), its computers' trial claims kept with the account taken off; then its backup, every
+ * version of it (backups.ts, deleteBackup); and last the user in the user pool, which ends every
+ * sign-in of it. Asked again once deleted,
  * with a token of before (the mark refuses every other route), what is left is seen to again.
  */
 export function accountDeleteHandler(accounts: () => Accounts, options: AccountDeleteOptions = {}) {
@@ -45,6 +49,7 @@ export function accountDeleteHandler(accounts: () => Accounts, options: AccountD
   const users = options.users ?? (() => userRecordsFromEnvironment());
   const provider = options.provider ?? (() => stripeFromEnvironment());
   const runs = options.runs ?? (() => runsFromEnvironment());
+  const backups = options.backups ?? backupsFromEnvironment;
   const log = options.log ?? defaultLog;
   return route<APIGatewayProxyEventV2WithJWTAuthorizer>(
     signedIn(async ({ caller }) => {
@@ -68,8 +73,9 @@ export function accountDeleteHandler(accounts: () => Accounts, options: AccountD
       }
       const erased = await data().erase(caller.userId, await data().held(caller.userId, pointers));
       await data().pointersSeenTo(caller.userId);
+      const backupVersions = await deleteBackup(caller.userId, backups());
       await users().deleteUser(caller.username);
-      log.info("account deleted", { items: erased, again: !!marked });
+      log.info("account deleted", { items: erased, backupVersions, again: !!marked });
       return json(200, { deleted: true });
     }),
     log,

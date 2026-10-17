@@ -114,6 +114,8 @@ export type ErrorCode =
   | "promotion_used_up"
   | "promotion_ended"
   | "promotion_code_taken"
+  | "backup_too_large"
+  | "backup_version_not_found"
   | "internal_error";
 
 /** GET /health. */
@@ -675,4 +677,56 @@ export interface ReportWhole {
     app: { version: string; environment: string | null; build: string | null; platform: string; arch: string | null; os: string | null };
     logs: { name: string; text: string; truncated: boolean }[];
   };
+}
+
+/** One version of the account's backup (GET /backup/versions): the newest is `latest`. */
+export interface BackupVersion {
+  versionId: string;
+  /** S3's ETag, quoted: what an upload names in `ifMatch` to replace this version. */
+  etag: string;
+  size: number;
+  updatedAt: string;
+  latest: boolean;
+}
+
+/** A version with a link to download it, for a few minutes (GET /backup, GET /backup/versions/{versionId}). */
+export interface BackupLinked extends BackupVersion {
+  url: string;
+  expiresAt: string;
+}
+
+/** GET /backup. */
+export interface BackupLatest {
+  backup: BackupLinked | null;
+  maxBytes: number;
+}
+
+/** GET /backup/versions. */
+export interface BackupVersions {
+  versions: BackupVersion[];
+  maxBytes: number;
+}
+
+/** GET /backup/versions/{versionId}. */
+export interface BackupVersionLinked {
+  backup: BackupLinked;
+}
+
+/** POST /backup/upload's body. */
+export interface BackupUploadRequest {
+  size: number;
+  /** The bytes' SHA-256, base64. */
+  sha256: string;
+  /** The ETag of the version it replaces, or null for the first. */
+  ifMatch: string | null;
+}
+
+/** POST /backup/upload: where to PUT the bytes, with which headers, until when. */
+export interface BackupUpload {
+  upload: { url: string; method: "PUT"; headers: Record<string, string>; expiresAt: string };
+}
+
+/** DELETE /backup. */
+export interface BackupDeleted {
+  deleted: number;
 }

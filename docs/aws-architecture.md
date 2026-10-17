@@ -127,6 +127,7 @@ pool and the table.
 | Lambda function | `prequal-checker-<env>-billingPortal` | `POST /billing/portal`: Stripe's customer portal for the account (25 seconds) |
 | Lambda functions | `prequal-checker-<env>-accountData`, `-accountDelete` | `GET /account/data`: everything the backend holds about the account; `DELETE /account`: the account deleted by its owner, with the password proved in the last 5 minutes (25 seconds, for Stripe's calls) ("Your data, as built") |
 | Lambda function | `prequal-checker-<env>-stripeWebhook` | `POST /webhooks/stripe`, open: Stripe's signed events, the only writer of a subscription (25 seconds) |
+| Lambda functions | `prequal-checker-<env>-backupGet`, `-backupVersions`, `-backupVersion`, `-backupUpload`, `-backupDelete` | `GET /backup`, `GET /backup/versions`, `GET /backup/versions/{versionId}`, `POST /backup/upload`, `DELETE /backup`: the account's backup of its profiles, sealed on the computer ("Backups, as built"): where it is, links to download and upload it, its versions, and its deletion. Each may `Query` the table (the account's checks) and only its own calls on the backup bucket's `backups/*`: `s3:GetObject`, `s3:GetObjectVersion` and the bucket's `s3:ListBucket` to read; `s3:ListBucketVersions` to list; `s3:PutObject` and `s3:GetObject` to sign an upload (S3 takes a write naming the ETag it replaces only from a signer that may read the object); `s3:ListBucketVersions`, `s3:DeleteObject` and `s3:DeleteObjectVersion` to delete |
 | IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `preSignUp` none (it asks DNS alone); `postConfirmation` `UpdateItem` on the table and Cognito's `AdminUserGlobalSignOut` on the user pool (in a policy of its own, as the pool names the function); `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret; `trialSignups` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, and Cognito's `AdminForgetDevice` on the user pool; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `sessionsLease` `Query` and `PutItem`; `sessionsRelease` `Query` and `DeleteItem`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal); `adminTestersCreate` `Query`, `PutItem`, and Cognito's `AdminCreateUser` (with a temporary password, no email) and `AdminGetUser`; `adminTestersList` `Query` on the table and on GSI1 alone, and `AdminGetUser`; `adminTestersCancel` `Query`, `PutItem`, `UpdateItem` and `AdminGetUser`; `billingCheckout` `Query`, `GetItem`, `PutItem`, `UpdateItem`, Stripe's key and `AdminGetUser`; `billingPortal` `Query` and Stripe's key; `runsStart` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and Stripe's key; `runsBegin` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and nothing of Stripe's; `runsRefund` and `runsSweep` `Query`, `GetItem`, `UpdateItem`, `DeleteItem` and Stripe's key; `stripeWebhook` `GetItem`, `PutItem`, `UpdateItem`, `Query` on GSI1 alone, Stripe's key and the webhook secret; `accountData` `Query`, `GetItem`, and Cognito's `AdminGetUser` and `AdminListDevices`, and `s3:GetObject` of the reports bucket's `reports/*`; `accountDelete` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, Stripe's key, Cognito's `AdminDeleteUser`, the one role that may delete a user (the caller's own), and `s3:DeleteObject` of `reports/*`. No role may change a user's groups, attributes or password, and none may send email or call SES |
 | Cognito user pool | `prequal-checker-<env>` | Customers' accounts: self sign-up, confirmed at once by the pre sign-up trigger, email sign-in, verified email, 12-character passwords with all four character kinds, optional TOTP MFA, every device remembered (device tracking), Essentials plan; its one email, a forgotten password's code, from Cognito's own sender in every environment |
 | Cognito user pool group | `owners` | The owner's account (unrestricted, never billed), named in its access token's `cognito:groups`; only the admin script puts an account in it |
@@ -143,6 +144,7 @@ pool and the table.
 | CloudFront distribution | its own `*.cloudfront.net` domain (`DownloadsUrl` output) | Serves the bucket over HTTPS only (origin access control: only this distribution may read it), North America and Europe's edges |
 | CloudFront cache policy | `prequal-checker-<env>-latest` | What each release changes (every name with `latest` in it: the feeds, the latest installers), cached a minute; the rest with the managed CachingOptimized policy |
 | KMS key | alias `prequal-checker-<env>-catalog` (`CatalogKeyArn` output) | Signs the site catalog's manifests: ECDSA P-256 (`ECC_NIST_P256`, `SIGN_VERIFY`). Its public key is in the app (`config/backend.json`'s `catalogPublicKey`). It also signs the Mac's updates (`src/main/updateSignature.ts`). Its policy lets the account administer it but not use it (no `kms:*`, no grants), and `kms:Sign` to the deployer (IAM Identity Center's AdministratorAccess roles), the publisher role and the releaser role alone; no function may use it. Retained in staging and prod, as every app built for them carries its public key |
+| S3 bucket | generated (`BackupBucketName` output, `BackupBucket`) | The accounts' backups, one object an account (`backups/<userId>/profiles.bin`), sealed on the computer with a key only the user's backup passphrase makes: private, public access blocked, versioned (each upload a version; one replaced kept 30 days, and the 10 replaced last however old), encrypted (SSE-S3), HTTPS only, and every `PutObject` conditional (its policy refuses one with neither `If-Match` nor `If-None-Match`); retained in staging and prod. Only the backup functions use it |
 | S3 bucket | generated (`CatalogBucketName` output) | The signed site catalogs (`scripts/catalog.mjs`): private, public access blocked, versioned (old versions kept 90 days), encrypted (SSE-S3), HTTPS only; retained in staging and prod. Only `GET /sites` reads it, and only the deployer and the publisher write it |
 | IAM role | `prequal-checker-<env>-catalog-publisher` (`CatalogPublisherRoleArn` output) | GitHub Actions publishing the catalog as each deploy's last step (`.github/workflows/deploy.yml`) and on each push to master that changes a site (`catalog.yml`), trusted through GitHub's OpenID Connect provider as this repository's job in its GitHub environment, run from master (the token's `ref` is `refs/heads/master`, so no other branch's workflow gets it), for an hour at a time: it may read and write the bucket's `catalog/*`, list it, sign with the catalog key, and read its own stack's outputs, and nothing else |
 | IAM role | `prequal-checker-<env>-deployer` (`DeployerRoleArn` output) | GitHub Actions deploying the stack (`.github/workflows/deploy.yml`, `infra/lib/github.ts`), trusted as the publisher is, for an hour at a time: it makes, reads and runs its own stack's change sets, hands CloudFormation the CDK bootstrap's execution role, uploads to the bootstrap's bucket, reads the catalog key's public key, and uploads the terms and billing pages (the downloads bucket's `legal/*` and `billing/*`): not the releases. It assumes no other role, so it can deploy no other stack, and it signs no catalog. Its own stack's change sets run as the CDK bootstrap's execution role, which has AdministratorAccess: what a change set makes can do anything in the account, the other environments' stacks included |
@@ -679,7 +681,12 @@ email, for each trial (no code proves the address is theirs).
 The customer's profile (name, date of birth, Social Security number, address, income, driver's
 license), the saved site passwords, the Gmail OAuth client and tokens, the site ledger and
 results, health checks and run logs all stay on the customer's computer, encrypted with the OS
-key as today. The backend never receives them, and the API has no route that takes them.
+key as today. The backend never receives them in a form it can read, and the API has no route
+that takes them. The one exception is the customer's own choice: with backup turned on ("Backups,
+as built"), each profile's values and site ledger are sealed on the computer with a key made from
+a passphrase the customer picks and the backend never has, and only those sealed bytes are kept,
+in S3. The Gmail connection, the YOLO history, test outcomes, health checks and logs are never in
+a backup.
 
 On the computer, in userData, the results are sealed with the profiles' vault (Electron's
 `safeStorage`, `src/main/sealed.ts`): each profile's `site-ledger.bin` and `site-ledger-test.bin`
@@ -703,8 +710,9 @@ in DynamoDB, the Cognito user id, trial and subscription state, plan, the paymen
 customer and subscription ids, each device's installation id, platform, app version, name, Cognito
 device id and dates, which installation holds the account's session and since when (and which it
 took it over from), the keyed hashes of each computer a trial started on, the app's codes of each site and profile a trial signed up, and of each profile
-claimed; in CloudWatch, request metadata including source IP addresses and user ids, for as long
-as the retention above.
+claimed; in S3, for an account that turned backup on, its backup's sealed bytes, each version's
+size and time, and nothing that opens them; in CloudWatch, request metadata including source IP
+addresses and user ids, for as long as the retention above.
 
 ### Changes that would destroy data: run `cdk diff` first
 
@@ -719,7 +727,8 @@ for `replace` (docs/deployment.md). In particular, never change after launch:
   data stays;
 - the table's or user pool's logical id (renaming the construct in `infra/lib/backendStack.ts`);
 - the catalog key (`CatalogKey`): a new key has a new public key, and every app built for the
-  environment refuses every catalog it signs until it is updated.
+  environment refuses every catalog it signs until it is updated;
+- the backup bucket (`BackupBucket`): a new one is empty, every customer's backup in the old.
 
 Retention and deletion protection mean an accident leaves the old resource in place rather than
 deleting it, but the app would then talk to the new, empty one.
@@ -742,8 +751,9 @@ Approximate list prices in us-east-1, for about 100 customers each using the app
 | S3 for installers (about 0.9 GB a release, every version kept; 20 releases about $0.40) and CloudFront (each customer's updates, a few hundred MB a month, and an update check every 4 hours: inside the free 1 TB and 10 million requests a month) | under $0.50 |
 | KMS keys signing the site catalog ($1 a key, one an environment; a signature a publish, at $0.03 a 10,000) | $3.00 |
 | The site catalog: `GET /sites` (at the start and every 30 minutes the app runs: about 50,000 requests a month), S3 for the catalogs (0.9 MB a version, kept: well under a GB a year) and their downloads (each customer downloads a new version once, about 8 GB a month at a few versions a day: inside AWS's free 100 GB of data out, about $0.70 past it) | under $0.20 |
+| The backups ("Backups, as built"): `GET /backup` every 5 minutes the app runs with backup on, a few uploads a day, and S3 storage of a few hundred kilobytes a version kept 30 days | under $0.30 |
 | The session lease (step 9): a renewal every 2 minutes, 8 hours a day, about 720,000 requests a month, measured on dev: API Gateway $0.72, DynamoDB $0.54 (a put, and a consistent query of the account's partition, about 1 read unit), CloudWatch Logs $0.40 (about 1.1 KB a renewal: the function's lines with Lambda's own, 0.8 KB, and the access log's, 0.3 KB), Lambda inside its free tier (about 150 ms a renewal) | about $1.70 |
-| **All three environments** | **about $9.80** |
+| **All three environments** | **about $10.10** |
 
 The session's renewals are about $1.30 a month in requests and $0.40 in logs; an app left open
 around the clock triples them. The interval is the server's (`renewEverySeconds`, with the lease's
@@ -1194,6 +1204,74 @@ debugging round. No email is sent of it.
   log to open), Save writes it as a JSON file the owner chooses.
 
 Cost: three functions within Lambda's free tier, a few items and an object of up to 256 KB a report.
+### Backups, as built
+
+The captain's ask (firstmate's brief, `data/pq-cloud-backup`): an encrypted backup and sync of the
+profiles, against a lost or dead laptop, in place of carrying the move file to a new computer, that
+only the user's passphrase unlocks.
+
+- **Sealed on the computer** (`src/main/backup.ts`, on the move file's own sealing,
+  `src/main/passphraseSeal.ts`): the user turns backup on in the profile card with a passphrase,
+  typed twice, at least 12 characters, told plainly that without it the backup can't be restored,
+  by them or by OneProfile, and agreeing to that. A key is made from it with scrypt (128 MiB) and
+  a random salt, once a computer, and kept on the computer encrypted with the OS key as the
+  profiles are (`userData/backup/<userId>.bin`); the passphrase is never kept. Each upload is the
+  account's profiles as the move file carries them (each profile's values and site ledger, with
+  its name and a sync id), gzipped and sealed with AES-256-GCM under a new IV; its header (which
+  backup, how its key is made) is the cipher's additional data. Gmail, YOLO history, test outcomes
+  and anything of the computer are never in it.
+- **Kept, never read** (`infra/lib/backups.ts`, `backend/src/lib/backups.ts`): one object an
+  account, `backups/<userId>/profiles.bin`, in a private, versioned bucket of its own. The
+  functions only say where it is (`GET /backup`), list its versions, sign links for a few minutes
+  to download a version or upload a new one, and delete it. An upload's link fixes its size (32
+  MB at most), its SHA-256 (S3 refuses other bytes) and the version it replaces: `If-Match` the
+  ETag the app last synced, or `If-None-Match: *` for the first. S3's conditional write refuses it
+  (412) where another computer uploaded first, so no computer's upload is ever written over
+  another's unseen, and the bucket's policy refuses any `PutObject` that names neither, whoever
+  signed it. The bytes go straight between the app and S3, never through a function.
+- **Rolled back**: every upload is a version. One replaced is kept 30 days, and the 10 replaced
+  last however old (`noncurrentVersionExpiration`, `noncurrentVersionsToRetain`). **Restore an
+  earlier backup** downloads one (`GET /backup/versions/{versionId}`), opens it with the computer's
+  key and imports the profiles chosen, as a move file's are; the next upload makes them the
+  newest.
+- **Synced** (`src/main/backupSync.ts`, `src/main/backupMerge.ts`): the app's own process alone,
+  while it is open for the account, never a command-line run or a spool runner (whose outcomes it
+  backs up as it finds them). A sync downloads the backup where its ETag isn't the one last
+  synced, merges it three ways with this computer's profiles and the profiles as they were then
+  (kept with the key), applies what changed with each profile's files locked, and uploads the
+  result where it differs. It runs 20 seconds after the profiles last changed (never more than 10
+  minutes after the first change, so a long YOLO run is backed up as it goes), every 5 minutes for
+  the other computers' changes, as the window is focused, and at **Back up now**. What changes the
+  profile in use waits while its editor is open, and removing it waits while a site runs.
+- **Nothing changed on both sides is lost**: a profile is the same on every computer by its sync
+  id (`profiles.ts`). Its site ledger merges site by site (the later run's record, with what is
+  kept once known); its saved site passwords, Site questions answers and remembered answers merge
+  one by one; its details (the editor's fields) merge as one, as they go together. Changed on one
+  side, taken; changed differently on both, a conflict: this computer's profile stays as it is
+  (with the other's outcomes merged in), and the other's is added beside it as a copy, named for
+  that computer ("Sam (Work PC)"); the profile card asks on every computer which to keep (this
+  one, the copy's details and outcomes in its place, or both) until one does. A profile deleted
+  on one side and changed on the other is kept, changed; deleted and unchanged, deleted everywhere.
+  Two computers whose profiles are the same never upload in turn: the order isn't compared.
+- **The plan's computers**: every route but the delete needs the account's checks (terms, not
+  disabled, a trial or plan) and one of its active devices, not the session, so a computer that
+  doesn't hold it still backs up what it changed. **Delete backup** (`DELETE /backup`) needs only
+  a sign-in that isn't signed out or removed, whatever the account's state: it is the account's own
+  data. It deletes every version and marker for good, and each computer still syncing says so at
+  its next check and stops, never uploading it again.
+- **On a new computer**: after sign-in the profile card says the account has a backup; its
+  passphrase opens it (a wrong one opens nothing and changes nothing), and its profiles come in
+  as a move file's would, a profile of the same name kept beside this computer's or put in its
+  place as chosen, the new computer's empty profile going. From then on that computer syncs.
+- **Account deletion** removes the backup: `DELETE /account` (the Account card's **Delete account**)
+  calls `deleteBackup(userId)` in `backend/src/lib/backups.ts` before it deletes the user, every
+  version gone, as `DELETE /backup` does, and the app forgets the key and sync it kept of it; an
+  account closed on request is the admin script's `backup <user> --delete`. **Download my data**
+  (`GET /account/data`) lists the backup's versions, each one's size and time.
+
+Cost: five functions within Lambda's free tier, and an S3 object an account: a few hundred
+kilobytes a version, about $0.02 a GB-month, with a version every few minutes only while the
+profiles change. About 100 customers with 30 days of versions: under $0.10 a month.
 
 ### Phase 5, as built (step 9 of the captain's list): one session at a time
 

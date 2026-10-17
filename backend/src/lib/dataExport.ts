@@ -1,4 +1,5 @@
 import type { HeldItem, ReportWhole } from "./accountData.ts";
+import type { BackupVersion } from "./backups.ts";
 import { timestamp } from "./http.ts";
 import type { UserDevice, UserProfile } from "./users.ts";
 
@@ -48,10 +49,13 @@ const SECTIONS: ReadonlyArray<{ pk: string; sk?: string; name: string; id?: stri
 export const ABOUT =
   "Everything OneProfile's servers hold about your OneProfile account, as of exportedAt. Times are UTC. Codes such as a computer's, a profile's or a site's are scrambled on your computer or our servers, so they can't be turned back into what they were made from.";
 export const NOT_HERE = {
-  profiles: "Your profiles (each person's details), the passwords saved for sites, your Gmail connection and your results never reach our servers: they are on your computer, encrypted, and only there.",
+  profiles: "Your profiles (each person's details), the passwords saved for sites, your Gmail connection and your results never reach our servers in a form we can read: they are on your computer, encrypted. If you turned on backup, your profiles and their results are also in your backup (its versions are listed under backup), encrypted on your computer with your backup passphrase, which we never have: Restore in the app brings them back.",
   payments: "Stripe keeps your card, invoices and payments: see them with Manage billing in the app, or ask Stripe. The ids above are Stripe's for your customer record, subscription and payments.",
   requestLogs: "Each request the app makes is logged (its time, what was asked, the result, your IP address, the app's user agent and your account id) for about 90 days, to run and secure the service. Ask us for them if you want them.",
 };
+
+/** What the file says of the backup's versions. */
+export const BACKUP_ABOUT = "Your backup of your profiles, encrypted on your computer with your backup passphrase before it was sent: we keep only these encrypted copies, and can't open them. The newest is your backup now; each earlier one is kept 30 days after a newer one replaced it. Delete backup in the app deletes them all.";
 
 /** A value as the file says it: a set as a list, a number set as one; anything else as it is. */
 function plain(value: unknown): unknown {
@@ -73,8 +77,13 @@ function entry(item: HeldItem, section: (typeof SECTIONS)[number] | undefined): 
   };
 }
 
-/** The file of everything held about the account at `at`: the user pool's sign-in (`user`, `devices`), the table's `items`, and the problems it reported, whole (`reports`). */
-export function dataExport(at: Date, userId: string, user: UserProfile | null, devices: readonly UserDevice[], items: readonly HeldItem[], reports: readonly ReportWhole[] = []): Record<string, unknown> {
+/**
+ * The file of everything held about the account at `at`: the user pool's sign-in (`user`,
+ * `devices`), the table's `items`, the problems it reported, whole (`reports`), and the versions of
+ * its backup kept (`backup`: each one's size and time, as what it holds is sealed with a key only the
+ * user's passphrase makes).
+ */
+export function dataExport(at: Date, userId: string, user: UserProfile | null, devices: readonly UserDevice[], items: readonly HeldItem[], reports: readonly ReportWhole[] = [], backup: readonly BackupVersion[] = []): Record<string, unknown> {
   const sections: Record<string, Array<Record<string, unknown>>> = {};
   for (const item of items) {
     const section = SECTIONS.find((s) => item.PK.startsWith(s.pk) && (!s.sk || item.SK.startsWith(s.sk)));
@@ -90,6 +99,7 @@ export function dataExport(at: Date, userId: string, user: UserProfile | null, d
     signIn: user ? { ...user, rememberedDevices: devices } : null,
     ...held,
     ...(reports.length ? { problemsReportedInFull: reports } : {}),
+    ...(backup.length ? { backup: { about: BACKUP_ABOUT, versions: backup.map(({ size, updatedAt, latest }) => ({ bytes: size, uploadedAt: updatedAt.replace(/\.\d{3}Z$/, "Z"), latest })) } } : {}),
     notIncluded: NOT_HERE,
   };
 }

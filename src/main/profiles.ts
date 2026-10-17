@@ -35,6 +35,11 @@ interface Entry extends ProfileRef {
   partition: string;
   /** The account it belongs to (its Cognito user id); none until an account signs in here and claims it. */
   owner?: string;
+  /**
+   * The id it has in the account's backup, the same on every computer it syncs to (backupSync.ts):
+   * its own id where it was made here, which it is unless said; the backup's where it came from it.
+   */
+  syncId?: string;
 }
 
 interface Index {
@@ -82,6 +87,9 @@ function theVault(): Vault {
   return vault;
 }
 
+/** A profile's values or ledger that can't be read, naming the profile: an export or a backup says it as it is. */
+export class ProfileUnreadable extends Error {}
+
 /** Thrown for a profile asked for while no account is signed in: the sidebar's and the spool's refusals say it. */
 export const SIGNED_OUT = "Sign in to your OneProfile account to use your profiles.";
 
@@ -100,7 +108,7 @@ function readIndex(): Index {
   const index = JSON.parse(theVault().decrypt(readFileSync(indexPath()))) as Index;
   const entries = Array.isArray(index?.profiles) ? index.profiles : [];
   const profiles = entries.filter((p): p is Entry =>
-    typeof p?.id === "string" && /^[0-9a-z-]+$/.test(p.id) && typeof p.name === "string" && typeof p.partition === "string" && (p.owner === undefined || typeof p.owner === "string"));
+    typeof p?.id === "string" && /^[0-9a-z-]+$/.test(p.id) && typeof p.name === "string" && typeof p.partition === "string" && (p.owner === undefined || typeof p.owner === "string") && (p.syncId === undefined || typeof p.syncId === "string"));
   if (!profiles.length) throw new Error(`${INDEX} lists no profiles`);
   const actives = index.actives && typeof index.actives === "object" ? index.actives : {};
   return { version: 1, active: profiles.some((p) => p.id === index.active) ? index.active : profiles[0]!.id, actives, profiles };
@@ -108,6 +116,20 @@ function readIndex(): Index {
 
 function writeIndex(index: Index): void {
   writeAtomic(indexPath(), theVault().encrypt(JSON.stringify(index)));
+  written();
+}
+
+/** Who hears that this process wrote the profiles' list or a profile's values or ledger: the backup's sync (backupSync.ts). */
+let onWrite: (() => void) | null = null;
+
+/** Tells `listener` each time this process writes the list of profiles, or a profile's values or site ledger (profile.ts and ledger.ts say theirs). */
+export function onProfilesWritten(listener: (() => void) | null): void {
+  onWrite = listener;
+}
+
+/** This process wrote the profiles' list, or a profile's values or ledger. */
+export function written(): void {
+  onWrite?.();
 }
 
 /** A profile's name as kept: spaces tidied, at most NAME_LIMIT characters, none other's (any case). */
@@ -470,23 +492,113 @@ export interface ProfileContent {
  */
 export function profilesContent(): ProfileContent[] {
   inUse();
-  return owned(readIndex()).map((entry) => {
-    const dir = dirOf(entry.id);
-    const read = <T>(file: string, parse: (data: Buffer) => T): T | null => {
-      if (!existsSync(path.join(dir, file))) return null;
-      try {
-        return parse(readFileSync(path.join(dir, file)));
-      } catch (err) {
-        if ((err as { code?: unknown }).code === VAULT_UNAVAILABLE) throw err;
-        throw new Error(`The profile "${entry.name}" couldn't be read, so nothing was exported. Open it and save its details again, then export.`, { cause: err });
-      }
-    };
-    return {
-      name: entry.name,
-      profile: read(PROFILE_FILE, (data) => JSON.parse(theVault().decrypt(data)) as Record<string, unknown>),
-      ledger: read(LEDGER_FILE, (data) => JSON.parse(theVault().decrypt(data)) as Record<string, unknown>) ?? read(PLAIN_LEDGER_FILE, (data) => JSON.parse(data.toString("utf8")) as Record<string, unknown>),
-    };
-  });
+  return owned(readIndex()).map((entry) => contentOf(entry, "exported"));
+}
+
+/**
+ * Profile `entry`'s values and ledger as saved, read from its folder; one that can't be read throws,
+ * naming the profile and saying nothing was `done` ("exported", "backed up").
+ */
+function contentOf(entry: Entry, done: string): ProfileContent {
+  const dir = dirOf(entry.id);
+  const read = <T>(file: string, parse: (data: Buffer) => T): T | null => {
+    if (!existsSync(path.join(dir, file))) return null;
+    try {
+      return parse(readFileSync(path.join(dir, file)));
+    } catch (err) {
+      if ((err as { code?: unknown }).code === VAULT_UNAVAILABLE) throw err;
+      throw new ProfileUnreadable(`The profile "${entry.name}" couldn't be read, so nothing was ${done}. Open it and save its details again, then try again.`, { cause: err });
+    }
+  };
+  return {
+    name: entry.name,
+    profile: read(PROFILE_FILE, (data) => JSON.parse(theVault().decrypt(data)) as Record<string, unknown>),
+    ledger: read(LEDGER_FILE, (data) => JSON.parse(theVault().decrypt(data)) as Record<string, unknown>) ?? read(PLAIN_LEDGER_FILE, (data) => JSON.parse(data.toString("utf8")) as Record<string, unknown>),
+  };
+}
+
+/** Profile `entry`'s id in the account's backup. */
+const syncIdOf = (entry: Entry) => entry.syncId ?? entry.id;
+
+/** One of the account's profiles as its backup holds it: its content, its sync id, and its id here. */
+export interface SyncedContent extends ProfileContent {
+  /** Its id in the backup. */
+  id: string;
+  /** Its id on this computer (profileId's, switchProfile's). */
+  localId: string;
+}
+
+/** Every profile of the account signed in, in the order they were made, as its backup holds it (backupSync.ts). Throws for one that can't be read, as profilesContent does. */
+export function syncedProfiles(): SyncedContent[] {
+  inUse();
+  return owned(readIndex()).map((entry) => ({ ...contentOf(entry, "backed up"), id: syncIdOf(entry), localId: entry.id }));
+}
+
+/** `name`, or "name 2", "name 3"... (shortened to fit) where another of `others` has it: a name a sync gives never fails for being taken. */
+function freeName(name: string, others: readonly ProfileRef[]): string {
+  const clean = name.replace(/\s+/g, " ").trim().slice(0, NAME_LIMIT).trim() || "Profile";
+  const taken = (n: string) => others.some((p) => p.name.toLowerCase() === n.toLowerCase());
+  if (!taken(clean)) return clean;
+  for (let n = 2; ; n++) {
+    const next = `${clean.slice(0, NAME_LIMIT - String(n).length - 1).trim()} ${n}`;
+    if (!taken(next)) return next;
+  }
+}
+
+/**
+ * Adds the backup's profile `content` as a new profile of the account here, by the sync id `syncId`,
+ * in a browser storage of its own and with no Gmail connection: its folder made whole beside the
+ * others before the list names it, as an import's is. Its name is made free where another has it.
+ * The profile in use stays. Returns its id here.
+ */
+export function addSynced(syncId: string, content: ProfileContent): string {
+  const from = inUse();
+  const index = readIndex();
+  const id = newId();
+  const staging = `${dirOf(id)}.partial`;
+  rmSync(staging, { recursive: true, force: true });
+  mkdirSync(staging, { recursive: true });
+  writeContent(staging, content);
+  renameSync(staging, dirOf(id));
+  const entry: Entry = { id, name: freeName(content.name, owned(index)), partition: `persist:profile-${id}`, owner: from.owner!, syncId };
+  writeIndex({ ...index, profiles: [...index.profiles, entry] });
+  return id;
+}
+
+/**
+ * Changes profile `id`'s content as `change` says, from what is saved now: its ledger's lock and its
+ * values' held, so nothing a run or a spool runner writes meanwhile is written over, and its name
+ * (made free where another has it). `change` answers null to change nothing. Returns whether it did.
+ */
+export function updateSynced(id: string, change: (now: ProfileContent) => ProfileContent | null): boolean {
+  const index = readIndex();
+  const entry = entryOf(index, id);
+  const dir = dirOf(id);
+  const ledger = path.join(dir, LEDGER_FILE);
+  const plainLedger = path.join(dir, PLAIN_LEDGER_FILE);
+  const values = path.join(dir, PROFILE_FILE);
+  const next = updateShared(plainLedger, () =>
+    updateShared(values, () => {
+      const wanted = change(contentOf(entry, "synced"));
+      if (!wanted) return null;
+      if (wanted.ledger) writeAtomic(ledger, theVault().encrypt(JSON.stringify(wanted.ledger)));
+      else rmSync(ledger, { force: true });
+      rmSync(plainLedger, { force: true });
+      if (wanted.profile) writeAtomic(values, theVault().encrypt(JSON.stringify(wanted.profile)));
+      else rmSync(values, { force: true });
+      return wanted;
+    }),
+  );
+  if (!next) return false;
+  written();
+  if (next.name !== entry.name) {
+    const fresh = readIndex();
+    const named = entryOf(fresh, id);
+    named.name = freeName(next.name, owned(fresh).filter((p) => p.id !== id));
+    writeIndex(fresh);
+    if (current?.id === id) current = { ...current, name: named.name };
+  }
+  return true;
 }
 
 /**
@@ -522,10 +634,10 @@ export function savedValuesHere(): string[] {
   return values;
 }
 
-/** The account's profiles here, each with whether it is empty (never filled in, with no site outcomes, Gmail or YOLO history) and whether it has details saved. */
-export function profilesHere(): Array<ProfileRef & { empty: boolean; saved: boolean }> {
+/** The account's profiles here, each with whether it is empty (never filled in, with no site outcomes, Gmail or YOLO history), whether it has details saved, and its sync id. */
+export function profilesHere(): Array<ProfileRef & { empty: boolean; saved: boolean; syncId: string }> {
   inUse();
-  return owned(readIndex()).map(({ id, name }) => ({ id, name, empty: ![PROFILE_FILE, LEDGER_FILE, PLAIN_LEDGER_FILE, ...OTHER_FILES].some((f) => existsSync(path.join(dirOf(id), f))), saved: hasDetails(id) }));
+  return owned(readIndex()).map((entry) => ({ id: entry.id, name: entry.name, empty: ![PROFILE_FILE, LEDGER_FILE, PLAIN_LEDGER_FILE, ...OTHER_FILES].some((f) => existsSync(path.join(dirOf(entry.id), f))), saved: hasDetails(entry.id), syncId: syncIdOf(entry) }));
 }
 
 /**
@@ -543,6 +655,7 @@ function writeContent(dir: string, content: ProfileContent): void {
   });
   const values = path.join(dir, PROFILE_FILE);
   updateShared(values, () => (content.profile ? writeAtomic(values, theVault().encrypt(JSON.stringify(content.profile))) : rmSync(values, { force: true })));
+  written();
 }
 
 /**
@@ -552,9 +665,11 @@ function writeContent(dir: string, content: ProfileContent): void {
  * kept; and the empty profiles `remove` deleted. Each new profile's folder is made whole beside the
  * others before the list names it, and the list is saved once, so a start cut short finds the
  * profiles as they were or as imported. The profile in use stays, or is the first added if it was
- * removed. Returns the removed profiles' browser storage, to clear.
+ * removed. Returns the removed profiles' browser storage, to clear. A restore from the account's
+ * backup (backupSync.ts) imports the same way, each profile added or replaced taking the backup's
+ * sync id (`syncId`), so it is the backup's profile from then on.
  */
-export function importProfiles(add: ReadonlyArray<{ name: string; content: ProfileContent }>, replace: ReadonlyArray<{ id: string; content: ProfileContent }>, remove: readonly string[]): string[] {
+export function importProfiles(add: ReadonlyArray<{ name: string; content: ProfileContent; syncId?: string }>, replace: ReadonlyArray<{ id: string; content: ProfileContent; syncId?: string }>, remove: readonly string[]): string[] {
   const from = inUse();
   const index = readIndex();
   const mine = owned(index);
@@ -562,7 +677,7 @@ export function importProfiles(add: ReadonlyArray<{ name: string; content: Profi
   for (const id of remove) entryOf(index, id);
   const left = mine.filter((p) => !remove.includes(p.id));
   const entries: Entry[] = [];
-  for (const { name, content } of add) {
+  for (const { name, content, syncId } of add) {
     const clean = cleanName(name, [...left, ...entries]);
     const id = newId();
     const staging = `${dirOf(id)}.partial`;
@@ -570,10 +685,15 @@ export function importProfiles(add: ReadonlyArray<{ name: string; content: Profi
     mkdirSync(staging, { recursive: true });
     writeContent(staging, content);
     renameSync(staging, dirOf(id));
-    entries.push({ id, name: clean, partition: `persist:profile-${id}`, owner: from.owner! });
+    entries.push({ id, name: clean, partition: `persist:profile-${id}`, owner: from.owner!, ...(syncId ? { syncId } : {}) });
   }
   if (!left.length && !entries.length) throw new Error("An import can't leave the account no profile");
   for (const { id, content } of replace) writeContent(dirOf(id), content);
+  // A profile replaced by the backup's is that profile from now on, on every computer; one kept
+  // beside the backup's, though it was the same profile once, is a profile of its own from now on.
+  for (const { id, syncId } of replace) if (syncId) index.profiles.find((p) => p.id === id)!.syncId = syncId;
+  const replaced = new Set(replace.map((r) => r.id));
+  for (const { syncId } of add) for (const p of left) if (syncId && !replaced.has(p.id) && syncIdOf(p) === syncId) p.syncId = newId();
   const removed = index.profiles.filter((p) => remove.includes(p.id));
   const next = remove.includes(from.id) ? (entries[0] ?? left[0]!) : from;
   const profiles = [...index.profiles.filter((p) => !remove.includes(p.id)), ...entries];

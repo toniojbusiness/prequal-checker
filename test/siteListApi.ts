@@ -59,6 +59,26 @@ const api: Api = {
   },
   importMoveFile: async () => ({ ...profiles, added: [], replaced: [] }),
   cancelMoveFile: async () => undefined,
+  backupStatus: async () => ({ state: "off" }),
+  onBackup: on("backup"),
+  turnOnBackup: async () => ({ state: "off" }),
+  unlockBackup: async () => {
+    throw new Error("No backup in this test");
+  },
+  restoreBackup: async () => ({ ...profiles, added: [], replaced: [] }),
+  backUpNow: async () => ({ state: "off" }),
+  backupVersions: async () => [],
+  openBackupVersion: async () => {
+    throw new Error("No backup in this test");
+  },
+  restoreBackupVersion: async () => ({ ...profiles, added: [], replaced: [] }),
+  cancelBackupRestore: async () => undefined,
+  stopBackup: async () => ({ state: "off" }),
+  deleteBackup: async () => ({ state: "off" }),
+  resolveBackupConflict: async () => profiles,
+  onProfilesSynced: on("profilesSynced"),
+  backupEditing: () => undefined,
+  onBackupNotice: on("backupNotice"),
   getProfile: async () => profile,
   saveProfile: async () => profile,
   revealSecret: async () => "",

@@ -5,6 +5,7 @@ import { AccessGate } from "./accessGate";
 import { AccountDataService } from "./accountDataService";
 import { AdminService, SiteRequestService } from "./adminService";
 import { ApiClient } from "./apiClient";
+import { BackupService } from "./backupService";
 import { AuthService } from "./authService";
 import { BusinessService } from "./businessService";
 import { type BackendConfig, builtBackend } from "./config";
@@ -92,6 +93,8 @@ export class Backend {
   readonly data: AccountDataService;
   readonly status: StatusService;
   readonly upgrade: UpgradeService;
+  /** The account's backup of its profiles, sealed on this computer (backupSync.ts decides when). */
+  readonly backup: BackupService;
   /** Whether the backend still serves this version of the app. */
   readonly updates: UpdateGate;
 
@@ -172,6 +175,7 @@ export class Backend {
     this.profiles = new ProfileService(this.api, () => this.auth.signedIn(), () => this.auth.userId());
     this.runs = new RunService(options.userData, this.api, { signedIn: () => this.auth.signedIn(), plan: () => this.subscription.last().plan, billed: () => void this.subscription.refresh() });
     this.status = new StatusService(this.config, this.api, (minimum) => this.updates.told(minimum));
+    this.backup = new BackupService(this.api, options.fetch);
     this.upgrade = new UpgradeService({
       api: this.api,
       signedIn: () => this.auth.signedIn(),

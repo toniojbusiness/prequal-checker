@@ -540,7 +540,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       "form",
       { className: "device-confirm account-delete", noValidate: true, ariaLabel: "Delete your OneProfile account" },
       h("p", { className: "account-subhead", textContent: "Delete your OneProfile account? This can't be undone." }),
-      h("p", { textContent: "Any plan ends now, with no refund for the rest of its billing period, and Stripe removes your card. Your computers are signed out, and everything our servers hold about the account is deleted." }),
+      h("p", { textContent: "Any plan ends now, with no refund for the rest of its billing period, and Stripe removes your card. Your computers are signed out, and everything our servers hold about the account is deleted, your backup included." }),
       h("p", { className: "account-line", textContent: "Kept: Stripe's record of your payments, as the law requires; and, for each computer that had the free trial, a scrambled code that names no account, so it has no second trial. Download your data first for a copy." }),
       h("label", { className: "agree" }, profiles, h("span", { textContent: "Also delete my profiles on this computer" })),
       hint,

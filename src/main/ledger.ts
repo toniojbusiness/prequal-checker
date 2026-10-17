@@ -3,7 +3,7 @@ import { existsSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { SiteRecord } from "../shared/types";
 import { stamp, updateShared, whyNotSaved } from "./files";
-import { profileVault } from "./profiles";
+import { profileVault, written } from "./profiles";
 import { type Kind, plainOf, readResult, rekeyed, saltedKey, vaultUnavailable, writeSealed } from "./sealed";
 
 /**
@@ -23,9 +23,10 @@ export function ledgerFile(dir: string, test: boolean): string {
 
 /**
  * Two records of a site as one: the later run's, with what is kept once known (the account, the
- * password it was made with, and the site left out) from the other where it lacks them.
+ * password it was made with, and the site left out) from the other where it lacks them. Also how
+ * a backup's sync (backupMerge.ts) merges a site's record changed on two computers.
  */
-function mergeRecord(a: SiteRecord, b: SiteRecord): SiteRecord {
+export function mergeRecord(a: SiteRecord, b: SiteRecord): SiteRecord {
   const [later, earlier] = b.at > a.at ? [b, a] : [a, b];
   const account = later.account ?? earlier.account;
   const password = later.password ?? earlier.password;
@@ -185,6 +186,8 @@ export class SiteLedger {
       writeSealed(file, profileVault(), data);
       rmSync(plainOf(file), { force: true });
       this.cache = { file, data, stamp: stamp(file) };
+      // A test run's outcomes aren't backed up; a real one's are.
+      if (!this.test) written();
     } catch (err) {
       console.error("Could not save the site ledger", err);
       this.warn(`A site's outcome couldn't be saved: ${whyNotSaved(err)}. It shows until the app closes, and is saved with the next outcome that can be.`);
