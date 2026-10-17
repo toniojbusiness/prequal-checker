@@ -72,3 +72,31 @@ export function fixtureSites(count: number): SiteFixture {
   }
   return { sites, records, other };
 }
+
+/**
+ * Made-up outcomes over the app's own site list, for the Overview filled in
+ * (`--snapshot <dir> --overview-shot`): nearly every site done on the profile in use, a handful
+ * needing it (codes, to review) or failed, a few left out, and the other profile a
+ * way behind. Outcomes only: no site is run, and the same list always makes the same fixture.
+ */
+export function overviewFixture(sites: SiteInfo[]): SiteFixture {
+  const next = random(sites.length);
+  const records: Record<string, SiteRecord> = {};
+  const other: SiteFixture["other"] = { accounts: [], done: [], skipped: [] };
+  const now = Date.parse("2026-10-16T09:00:00Z");
+  for (const [i, site] of sites.entries()) {
+    const at = new Date(now - Math.floor(next() * 10 * 24) * 3_600_000).toISOString();
+    const roll = next();
+    // Prequalifications and quotes all done but one prequalification; sign-ups 99% done.
+    const left = site.kind === "signup" ? roll : site.kind === "prequal" && i === sites.findIndex((s) => s.kind === "prequal") + 3 ? 0.005 : 1;
+    if (left < 0.004) records[site.id] = { state: "parked", done: false, reason: "It needs the code the site emailed you.", at, need: "code" };
+    else if (left < 0.0065) records[site.id] = { state: "ready-to-submit", done: false, reason: "Form filled. Review it in the panel, and submit it yourself if it looks right.", at, need: "review" };
+    else if (left < 0.0085) records[site.id] = { state: "failed", done: false, reason: "Couldn't find the Create account button.", at };
+    else if (site.kind === "prequal") records[site.id] = { state: "submitted", done: true, reason: "Submitted.", at, prequal: { result: next() < 0.7 ? "offers" : "approved", said: "" } };
+    else if (site.kind === "quote") records[site.id] = { state: "results", done: true, reason: "Quote shown.", at };
+    else records[site.id] = { state: "submitted", done: true, reason: "Sign-up sent.", at, account: "created", password: "main" };
+    // The other profile has about four in five of the first's done.
+    if (records[site.id]!.done && next() < 0.8) (site.kind === "signup" ? other.accounts : other.done).push(site.id);
+  }
+  return { sites, records, other };
+}

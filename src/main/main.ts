@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -40,7 +40,7 @@ import { clickButtonIfShown } from "./adapters/kit/popups";
 import { copyGmailClient, countMessagesFrom, forgetGmail, gmailReader, newestUnsubscribeLink, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
 import { hiddenLane, type Lane } from "./lanes";
 import { isDone, isSkipped, lastRecordsIn, savedLedger, SiteLedger } from "./ledger";
-import { fixtureSites } from "./fixtureSites";
+import { fixtureSites, overviewFixture, type SiteFixture } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
 import { isSimpleSignup, needsSsn } from "./simpleSignups";
 import { missingReason } from "./adapters/questions";
@@ -234,15 +234,29 @@ const profileName = (() => {
 /**
  * `--fixture-sites <n>` (with --snapshot only): the sidebar lists n made-up sites (fixtureSites),
  * with made-up outcomes for two profiles, in place of the real ones, to see it at scale.
+ * `--overview-shot` (with --snapshot only): the app's own sites with made-up outcomes for two
+ * made-up profiles (overviewFixture), for the Overview filled in (snapshotOverview).
  */
-const fixture = (() => {
+const fixtureCount = (() => {
   const value = option("--fixture-sites");
   if (value === undefined) return null;
   if (!process.argv.includes("--snapshot")) throw new Error("--fixture-sites is for --snapshot");
   const count = Number(value);
   if (!(Number.isInteger(count) && count > 0)) throw new Error(`--fixture-sites takes a number of sites, not "${value}"`);
-  return fixtureSites(count);
+  return count;
 })();
+const overviewShot = (() => {
+  if (!process.argv.includes("--overview-shot")) return false;
+  if (!process.argv.includes("--snapshot")) throw new Error("--overview-shot is for --snapshot");
+  if (fixtureCount !== null) throw new Error("--overview-shot lists the app's own sites, not --fixture-sites");
+  return true;
+})();
+let fixtureMade: SiteFixture | null | undefined;
+/** The snapshot's made-up sites and outcomes, made once asked for (the app's sites are loaded by then), or null outside one. */
+function fixture(): SiteFixture | null {
+  if (fixtureMade === undefined) fixtureMade = fixtureCount !== null ? fixtureSites(fixtureCount) : overviewShot ? overviewFixture(appSites()) : null;
+  return fixtureMade;
+}
 
 /**
  * --snapshot's answers to the owner's Admin panels and to Suggest a site, as each shot sets them
@@ -2395,8 +2409,7 @@ function registerIpc(): void {
   });
   ipcMain.handle("sites:list", (event) => {
     fromApp(event);
-    if (fixture) return fixture.sites;
-    return adapters.map((a): SiteInfo => ({ id: a.id, name: a.name, kind: a.kind ?? "prequal", domain: domainOf(a.startUrl), category: siteCategory(a, domainOf(a.startUrl)), simple: isSimpleSignup(a), ssn: needsSsn(a) }));
+    return fixture()?.sites ?? appSites();
   });
   ipcMain.handle("sites:status", (event): SitesView => {
     fromApp(event);
@@ -2486,7 +2499,8 @@ function registerIpc(): void {
     const mine = await activeRecords();
     // A fixture's other profile is the first one not in use.
     const other = profiles.find((p) => p.id !== active)?.id;
-    const theirs = (id: string) => (fixture ? (id === other ? fixture.other : { accounts: [], done: [], skipped: [] }) : progressOf(lastRecordsIn(profileStore(id).dir, trial)));
+    const made = fixture();
+    const theirs = (id: string) => (made ? (id === other ? made.other : { accounts: [], done: [], skipped: [] }) : progressOf(lastRecordsIn(profileStore(id).dir, trial)));
     return profiles.map(({ id, name }) => ({ id, name, ...(id === active ? progressOf(mine) : theirs(id)) }));
   });
   ipcMain.handle("panel:get", (event): PanelStatus => {
@@ -2531,6 +2545,8 @@ function registerIpc(): void {
   });
   ipcMain.handle("backend:status", (event): Promise<BackendStatus> => {
     fromSidebar(event);
+    // The overview's picture says Connected, as a signed-in app does, without asking a backend.
+    if (overviewShot) return Promise.resolve({ environment: "prod", state: "online" });
     return backend().status.check();
   });
   ipcMain.handle("app:warnings", (event) => {
@@ -2605,9 +2621,15 @@ async function dumpSite(siteId: string): Promise<void> {
 
 /** The profile in use's ledger, as the sidebar shows it: a --test-email run's outcomes are kept for that address. */
 async function activeRecords(): Promise<Record<string, SiteRecord>> {
-  if (fixture) return fixture.records;
+  const made = fixture();
+  if (made) return made.records;
   const stored = await loadProfile();
   return stored ? ledger.records(testEmail ?? stored.email) : {};
+}
+
+/** The app's sites as the sidebar lists them. */
+function appSites(): SiteInfo[] {
+  return adapters.map((a): SiteInfo => ({ id: a.id, name: a.name, kind: a.kind ?? "prequal", domain: domainOf(a.startUrl), category: siteCategory(a, domainOf(a.startUrl)), simple: isSimpleSignup(a), ssn: needsSsn(a) }));
 }
 
 /** A profile's progress from its ledger: the sites it has an account on, those done without one, and those left out. */
@@ -3706,6 +3728,84 @@ async function snapshotSession(both: (name: string) => Promise<void>): Promise<v
 }
 
 /**
+ * `--snapshot <dir> --overview-shot`: the window with the Overview filled in, for the product's
+ * own pictures: a made-up Pro account and two made-up profiles over the app's own sites
+ * (overviewFixture), each section's YOLO run finished, a health check passed this morning, Gmail
+ * connected and a nightly schedule, pushed as the main process would; nothing runs. Saved in
+ * Light and Dark at twice the window's size as overview-light.png and overview-dark.png, each
+ * with the page's text beside it (overview-*.txt) to check for real data.
+ */
+async function snapshotOverview(dir: string): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = <T = unknown>(code: string) => inSnapshotPage<T>(code);
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
+  await mkdir(dir, { recursive: true });
+  const joshuaArtz = { ...SAMPLE_PROFILE, firstName: "Joshua", lastName: "Artz", nameSuffix: "", dateOfBirth: "1988-04-12", ssn: "987654325", email: "joshua.artz@example.com", city: "Portland", state: "OR", zip: "97201" } as ProfileInput;
+  await saveProfile(joshuaArtz);
+  // The site questions listed ahead of any run, answered as a user who has set up would have.
+  const listed = (await loadProfile())?.siteQuestions ?? [];
+  await saveProfile({ ...joshuaArtz, siteAnswers: listed.map((q) => ({ site: q.site, question: q.question, answer: q.answer || q.options?.[0] || "No" })) });
+  const joshua = profileId();
+  renameProfile(joshua, "Joshua");
+  addProfile("Maya", false);
+  switchProfile(joshua);
+  sidebar.setContentSize(1300, 860);
+  ui.reload();
+  await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
+  while (!(await js<boolean>(`!!document.querySelector("#sites .site")`))) await sleep(50);
+  const { sites, records } = fixture()!;
+  const now = Date.now();
+  const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  ui.send("auth:status", { available: true, email: "joshua.artz@example.com", step: null, terms: "accepted", lastEmail: null, notice: null } satisfies AuthView);
+  ui.send("plan:status", { state: "ACTIVE", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "subscription_active", trialSignupsLeft: null, trialSignups: null, periodEnd: new Date(now + 19 * 86_400_000).toISOString(), cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null } satisfies PlanView);
+  ui.send("gmail:status", { clientId: "123456789012-example.apps.googleusercontent.com", connected: true, account: "joshua.artz@example.com", connecting: false });
+  const checked = sites.map((s, i): HealthSite => ({ id: s.id, name: s.name, kind: s.kind, state: "checked", outcome: "passed", reason: "It reached its final step.", startedAt: at(420 - i / 10), endedAt: at(419 - i / 10) }));
+  ui.send("health:status", { check: { startedAt: at(420), endedAt: at(230), stopping: false, full: true, concurrency: 3, sites: checked }, lastFull: at(230), due: false } satisfies HealthView);
+  // Each section's YOLO run, ended a while ago with every site tried: "Finished".
+  for (const [i, section] of (["prequal", "signup", "simple", "quote"] as const).entries()) {
+    const list = sites.filter((s) => inSection(s, section));
+    const ended = 60 + i * 7;
+    const run: YoloRun = {
+      kind: section, test: false, startedAt: at(ended + list.length / 3), stopping: false, endedAt: at(ended),
+      sites: list.map((s) => {
+        const record = records[s.id];
+        const state: YoloState = record?.done ? "done" : needsYou(record) ? "needs-user" : "failed";
+        return { id: s.id, name: s.name, state, reason: record?.reason ?? "", startedAt: at(ended + 1), endedAt: at(ended) };
+      }),
+    };
+    ui.send("yolo:status", run);
+  }
+  const [mine, theirs] = profilesView().profiles;
+  const tonight = timeAfter("02:00", now);
+  const schedule: Schedule = { sections: ["prequal", "signup"], profiles: [mine!.id, theirs!.id], time: "02:00", repeat: "daily", parallel: 3, savedAt: at(9 * 24 * 60) };
+  const pass = (p: typeof mine, section: SiteSection, over: Partial<ScheduledPass>): ScheduledPass => ({ profile: p!.id, name: p!.name, section, state: "ended", ...over });
+  ui.send("schedule:status", {
+    schedule, next: new Date(tonight).toISOString(), openAtLogin: true, loginItems: true,
+    last: { dueAt: new Date(tonight - 86_400_000).toISOString(), endedAt: new Date(tonight - 86_400_000 + 2 * 3_600_000).toISOString(), passes: [pass(mine, "prequal", { note: "Every site is done." }), pass(mine, "signup", { done: 14, needsYou: 2, failed: 1, retried: 2 }), pass(theirs, "prequal", { done: 6 }), pass(theirs, "signup", { done: 38, needsYou: 3, failed: 1, retried: 1 })] },
+  } satisfies ScheduleView);
+  // The first-run guide put away, the done sites listed, everything scrolled to the top.
+  await js(`document.querySelector('[data-focus="guide:hide"]')?.click()`);
+  await js(`(() => { const box = document.getElementById("show-finished"); if (!box.checked) box.click(); })()`);
+  await js(`document.querySelector(".sidebar").scrollTop = 0; document.querySelector(".overview").scrollTop = 0`);
+  const { width, height } = sidebar.getContentBounds();
+  ui.debugger.attach("1.3");
+  try {
+    await ui.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
+    for (const theme of ["light", "dark"]) {
+      await js(`(() => { const t = document.getElementById("theme"); t.value = "${theme}"; t.dispatchEvent(new Event("change")); })()`);
+      await sleep(600);
+      const { data } = (await ui.debugger.sendCommand("Page.captureScreenshot", { format: "png" })) as { data: string };
+      await writeFile(path.join(dir, `overview-${theme}.png`), Buffer.from(data, "base64"));
+      await writeFile(path.join(dir, `overview-${theme}.txt`), await js<string>(`document.body.innerText`));
+    }
+  } finally {
+    ui.debugger.detach();
+  }
+  console.log(`SNAPSHOTS ${dir}`);
+}
+
+/**
  * `--snapshot <dir> --fixture-sites <n>`: the sidebar and overview with n made-up sites
  * (fixtureSites) and two profiles, in every state the site list's scale changed, each in the
  * Light and Dark themes at the narrowest window and a wide one; and how long the list takes to
@@ -3732,7 +3832,7 @@ async function snapshotScale(dir: string): Promise<void> {
   await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
   let firstRows = 0;
   while (!(firstRows = await js<number>(`document.querySelector("#sites .site") ? performance.now() : 0`))) await sleep(10);
-  const { sites, records } = fixture!;
+  const { sites, records } = fixture()!;
   const signups = sites.filter((s) => s.kind === "signup");
 
   const timing = await js<Record<string, unknown>>(`(async () => {
@@ -4493,7 +4593,7 @@ app.whenReady().then(async () => {
   const snapshotIndex = process.argv.indexOf("--snapshot");
   if (snapshotIndex !== -1) {
     const dir = process.argv[snapshotIndex + 1] ?? path.join(app.getPath("temp"), "prequal-snapshots");
-    await (fixture ? snapshotScale(dir) : snapshotUi(dir));
+    await (overviewShot ? snapshotOverview(dir) : fixtureCount !== null ? snapshotScale(dir) : snapshotUi(dir));
     app.quit();
     return;
   }
