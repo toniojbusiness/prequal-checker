@@ -673,6 +673,57 @@ export interface GmailStatus {
   connecting: boolean;
 }
 
+/** How an unsubscribe the inbox cleanup asked for went: done, left to the user (and why), or failed and tried again later. */
+export type UnsubscribeState = "unsubscribed" | "needs-you" | "failed";
+
+/** One sender's unsubscribe, as the inbox cleanup card lists it under its site. */
+export interface SenderUnsubscribe {
+  /** The domain the sender's address is on ("email.example.com"); the address itself is never kept. */
+  domain: string;
+  state: UnsubscribeState;
+  /** How it went through: the sender's one-click unsubscribe (RFC 8058), or its unsubscribe page. */
+  how?: "one-click" | "page";
+  /** Why it needs the user, or failed, in words for them. */
+  why?: string;
+  /** ISO time of the last try. */
+  at: string;
+  /** How many times it was tried: a failed one is tried again a day later, three times at most. */
+  attempts: number;
+}
+
+/** One inbox cleanup: who started it, when, and what it did. */
+export interface CleanupSummary {
+  /** "you" for Clean up now, "schedule" for one after a scheduled run's sites. */
+  by: "you" | "schedule";
+  startedAt: string;
+  endedAt?: string;
+  /** How many sites it looked at, of `sites`. */
+  checked: number;
+  sites: number;
+  unsubscribed: number;
+  needsYou: number;
+  failed: number;
+  /** Why it ended early (Gmail disconnected, stopped), in words. */
+  note?: string;
+}
+
+/**
+ * The inbox cleanup of the profile in use (src/main/inboxCleanup.ts): whether it is on and runs
+ * after scheduled runs too, the one going on, the last one, and each site's senders unsubscribed
+ * from, or that need the user, for the Gmail account connected.
+ */
+export interface InboxCleanupView {
+  on: boolean;
+  withSchedule: boolean;
+  /** Gmail is connected for the profile in use: nothing can be cleaned up without it. */
+  connected: boolean;
+  /** The cleanup going on, how many of its sites it has looked at, and whether Stop was asked. */
+  going: { done: number; total: number; stopping: boolean } | null;
+  last: CleanupSummary | null;
+  /** The sites with a sender handled, by name. */
+  sites: Array<{ id: string; name: string; senders: SenderUnsubscribe[] }>;
+}
+
 /** A saved profile, as the profile card's list names it. */
 export interface ProfileRef {
   /** Its folder's name, never shown. */
@@ -1364,6 +1415,14 @@ export interface Api {
   /** Opens one of the Gmail setup guide's Google pages (GMAIL_GUIDE_LINKS) in the system browser. */
   openGmailGuideLink(name: GmailGuideLink): void;
   onGmail(callback: (status: GmailStatus) => void): void;
+  inboxCleanup(): Promise<InboxCleanupView>;
+  /** Turns the profile's inbox cleanup on or off, and whether it runs after each scheduled run's sites too. */
+  setInboxCleanup(on: boolean, withSchedule: boolean): Promise<InboxCleanupView>;
+  /** Starts a cleanup now; it goes on in the main process, which pushes its progress (onInboxCleanup). */
+  cleanInbox(): Promise<InboxCleanupView>;
+  /** Ends the cleanup going on after the unsubscribe it is on. */
+  stopInboxCleanup(): void;
+  onInboxCleanup(callback: (view: InboxCleanupView) => void): void;
   panel(): Promise<PanelStatus>;
   onPanel(callback: (panel: PanelStatus) => void): void;
   /** Shows the panel's page again, after it was closed. */

@@ -92,7 +92,7 @@ An app in testing mode gets sign-ins that last 7 days. Once one has expired, the
 
 ## What the app reads, and keeps
 
-- **Only the running site's email.** A site lists who sends its email (`emailed.from` in its site
+- **Only the running site's email** (the inbox cleanup, below, once turned on, reads more). A site lists who sends its email (`emailed.from` in its site
   file), and a run searches only for messages from those senders received since the run started,
   and at most the last 3 minutes before the code step, e.g.
   `from:costco.com after:1767225540`. Each message's sender and time are checked again before it
@@ -161,3 +161,51 @@ goes ahead, saying its code may not come.
   platform for that address for 3 hours, doubling with each further refusal to 24 hours, and the
   codes that came in the hours before it become the platform's limit per 65 minutes, for every
   address, only ever lowered.
+
+## Inbox cleanup
+
+Sign-ups bring marketing email. With Gmail connected, the sidebar's **Inbox cleanup** card (under
+**Gmail codes**) unsubscribes the profile from it, once it is turned on: **Clean up now**, and,
+with **Also after each scheduled run** ticked, after each scheduled run's sites for that profile,
+while it is still in use. It is off until the user turns it on, and each profile has its own.
+
+- **Which sites:** the sign-ups a run made the account on for the profile in use (its site ledger
+  says `account: "created"`), never one the profile had already. A site's senders are its
+  `allowedDomains` and `emailed.from`, less a platform's that more than five sites list (Shopify's
+  `shop.app` and `shopifyemail.com`, Workday's): those send for every store on the platform, not
+  this one. Only email received from an hour before the site's run ended counts.
+- **Which emails:** a site's 10 newest, Spam and Trash left out (unsubscribing by spam tells its
+  sender the address reads it), and of them only their labels and headers (From, Subject,
+  List-Unsubscribe, List-Unsubscribe-Post) are fetched. One is unsubscribed by only where it is
+  marketing (`marketingEmail` in `src/main/gmail/extract.ts`): Gmail files it under Promotions or
+  it has a List-Unsubscribe header, it isn't in Gmail's Updates (receipts, bills, notices), and its
+  subject isn't about the account, its password or security, a code or link, a welcome, an order,
+  a receipt, shipping, a bill, a booking, or an application and its result. An email that is any of
+  these is never used, whatever it offers; the sender's next marketing email is.
+- **How:** once per sender address, by its newest marketing email (`src/main/inboxCleanup.ts`):
+  RFC 8058's one-click POST to its List-Unsubscribe https address where it offers that, with no
+  cookies; else that address's page, or where the header has none, the body's unsubscribe link (the
+  only time a body is read, and then dropped), opened in a hidden window in browser storage of its
+  own, in memory and emptied after each page (`src/main/unsubscribe.ts`). The page counts only once
+  it says the unsubscribe went through; it may have one confirm button clicked ("Unsubscribe",
+  "Confirm"). A page that asks to sign in, or for more than that one click, is left to the user, and
+  so is a sender whose emails unsubscribe only by sending one (a mailto address): the access is
+  read-only, so the app can't send it, and Gmail's own Unsubscribe beside the sender's name does it
+  in a click. Each unsubscribe is a second apart.
+- **Again later:** a sender unsubscribed from, or left to the user, is never tried again. One that
+  failed (its sender didn't answer, its address had expired, its page didn't load) is tried by the
+  next cleanup a day or more later, three times in all.
+- **What is kept:** in `inbox-cleanup.bin` in the profile's folder, sealed with the operating
+  system's key as the profile is: whether the cleanup is on, and for the Gmail account connected
+  (known only by its address's salted hash, so another account starts afresh), each sender's
+  domain, the site, how it went and when, the address itself only as a salted hash; and the last
+  cleanup's counts. No address, link, subject or text of any email is kept or logged.
+- **What it never does:** no email is changed, moved, labelled or deleted. Filing marketing under a
+  label and archiving it needs the `gmail.modify` scope, which can change mail. It is a restricted
+  scope, as `gmail.readonly` is: an app published for anyone to use needs Google's verification of
+  it, with a yearly independent security assessment (CASA), and each user's own client in testing
+  mode would need it added under **Data access** and Gmail connected again. The app asks for
+  `gmail.readonly` alone, so the cleanup only unsubscribes.
+
+`--unsubscribe <domain> --since <ISO time>` unsubscribes the same way from one sender's newest
+email since then, for the owner's checks, and prints only how it went.

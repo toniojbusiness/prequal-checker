@@ -200,6 +200,18 @@
         <div id="gmail-body" class="gmail-body"></div>
       </section>
 
+      <!-- The sign-ups' marketing email, unsubscribed from by each sender's own unsubscribe, for the profile in use (inboxCleanup.ts). -->
+      <section class="card" id="inbox-card" hidden>
+        <div class="card-head">
+          <h2>Inbox cleanup</h2>
+          <span class="pill inbox-state" id="inbox-state" hidden></span>
+          <button class="link danger" id="inbox-stop" type="button" hidden>Stop</button>
+          <button class="link" id="inbox-run" type="button" hidden>Clean up now</button>
+        </div>
+        <p class="inbox-summary" id="inbox-summary"></p>
+        <div id="inbox-body" class="inbox-body"></div>
+      </section>
+
       <!-- Every site once in test mode, a few at a time: which changed or show bot checks (health.ts). The owner's and testers' alone, shown by Cmd/Ctrl+Shift+H. -->
       <section class="card" id="health-card" hidden>
         <div class="card-head">

@@ -117,6 +117,11 @@ export interface ScheduledDeps {
   stopped(): string;
   /** Waits until `until` (ms), or `signal` aborts. */
   sleep(until: number, signal: AbortSignal): Promise<void>;
+  /**
+   * Once a profile's passes have run, while it is still in use: its inbox cleanup, where it is set
+   * to follow scheduled runs (inboxCleanup.ts), resolving once it ends. Ended by `signal`.
+   */
+  afterProfile?(id: string, signal: AbortSignal): Promise<void>;
   /** Saves and shows the run, after every change. */
   publish(run: ScheduledRun): void;
   now(): number;
@@ -129,7 +134,8 @@ function noteOf(err: unknown): string {
 
 /**
  * Runs a scheduled run: a YOLO run of each section for each profile, one after another, the
- * profile in use changed between them as needed; then, once RETRY_AFTER_MS has passed, their
+ * profile in use changed between them as needed, each profile's inbox cleanup after its passes
+ * where it is set to follow them (afterProfile); then, once RETRY_AFTER_MS has passed, their
  * failed sites again, once. A pass that can't start says why, and the next goes on. A YOLO run
  * stopped part way (Stop, the session going to another computer), or `signal` (the card's Stop),
  * ends it there. The profile in use at its start is in use again at its end, where nothing runs.
@@ -142,6 +148,14 @@ export async function runScheduled(run: ScheduledRun, schedule: Schedule, deps: 
   deps.publish(run);
   /** The passes whose run ended, with it. */
   const ran: Array<{ pass: ScheduledPass; yolo: YoloRun }> = [];
+  /** The profile of the last pass that started, in use still, whose inbox cleanup follows its passes. */
+  let last: string | null = null;
+  const afterProfile = async () => {
+    const profile = last;
+    last = null;
+    if (!profile || !deps.afterProfile || signal.aborted || run.note || deps.inUse() !== profile) return;
+    await deps.afterProfile(profile, signal).catch(() => undefined);
+  };
   /** Ends a pass, saying why where it ran no site. */
   const end = (pass: ScheduledPass, note?: string) => {
     pass.state = "ended";
@@ -151,11 +165,13 @@ export async function runScheduled(run: ScheduledRun, schedule: Schedule, deps: 
   try {
     for (const pass of run.passes) {
       if (signal.aborted) break;
+      if (last !== null && last !== pass.profile) await afterProfile();
       pass.state = "running";
       deps.publish(run);
       let yolo: YoloRun | null;
       try {
         await deps.use(pass.profile, true);
+        last = pass.profile;
         yolo = await deps.yolo(pass.section, schedule.parallel);
       } catch (err) {
         end(pass, noteOf(err));
@@ -178,6 +194,7 @@ export async function runScheduled(run: ScheduledRun, schedule: Schedule, deps: 
         break;
       }
     }
+    await afterProfile();
     for (const pass of run.passes) if (pass.state === "queued") end(pass, "Not run: the scheduled run was stopped.");
     const failed = ran.filter(({ yolo }) => toRetry(yolo).length);
     if (run.note || signal.aborted || !failed.length) return;
