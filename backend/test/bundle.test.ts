@@ -48,6 +48,13 @@ const server = createServer((req, res) => {
       res.end(CURRENT);
       return;
     }
+    // S3, path style: a problem report put in its bucket.
+    if (req.method === "PUT" && req.url?.startsWith("/prequal-checker-test-reports/")) {
+      sent.push({ target: `s3:PutObject ${req.url.split("?")[0]}`, body: JSON.parse(body) as Record<string, unknown> });
+      res.writeHead(200, { etag: '"e"' });
+      res.end();
+      return;
+    }
     // SES's v2 API is REST: its call is its path.
     const target = req.url === "/v2/email/outbound-emails" ? "SESv2.SendEmail" : String(req.headers["x-amz-target"] ?? "");
     const parsed = JSON.parse(body || "{}") as Record<string, unknown>;
@@ -79,6 +86,7 @@ before(async () => {
     AWS_ENDPOINT_URL_S3: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     AWS_ENDPOINT_URL_SSM: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     CATALOG_BUCKET: "prequal-checker-test-catalog",
+    REPORTS_BUCKET: "prequal-checker-test-reports",
     FINGERPRINT_SECRET_ARN: "arn:aws:secretsmanager:us-east-1:000000000000:secret:fp",
     USER_POOL_ID: "us-east-1_Example1",
     PAYMENT_WEBHOOK_SECRET_ARN: WEBHOOK_SECRET_ARN,
@@ -124,6 +132,23 @@ test("the bundled GET /me starts a trial: the secret read from Secrets Manager, 
   } finally {
     accepted = "2025-01";
   }
+});
+
+test("the bundled POST /reports counts the report and indexes it in one transaction, and puts it in its bucket, through the SDKs it carries", async () => {
+  sent.length = 0;
+  const report = { note: "It froze", app: { version: "1.2.9", platform: "darwin" }, logs: [{ name: "errors.log", text: "line\n", truncated: false }] };
+  // An app older than the environment's minimum (the stand-in's 1.3.0) still reports: the route reads none.
+  process.env.MIN_APP_VERSION_PARAMETER = "/prequal-checker/test/min-app-version";
+  let response;
+  try {
+    response = await (await bundled("reportsCreate"))(signedIn("POST /reports", { sub: "user-123", token_use: "access" }, { body: JSON.stringify(report), headers: { "x-app-version": "1.2.2", "x-installation-id": INSTALLATION } }));
+  } finally {
+    delete process.env.MIN_APP_VERSION_PARAMETER;
+  }
+  assert.equal(response.statusCode, 201, response.body);
+  const { reportId } = JSON.parse(response.body ?? "").report;
+  assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.TransactWriteItems", `s3:PutObject /prequal-checker-test-reports/reports/${reportId}.json`]);
+  assert.deepEqual([sent[1]?.body.userId, sent[1]?.body.note, sent[1]?.body.logs], ["user-123", "It froze", report.logs]);
 });
 
 test("the bundled POST /terms writes its transaction through the SDK it carries", async () => {
@@ -307,7 +332,7 @@ test("the bundled GET /health answers, and each bundle logs its requests", async
   assert.equal((await (await bundled("health"))({ requestContext: { requestId: "r", routeKey: "GET /health" } })).statusCode, 200);
   assert.deepEqual(
     logged.flatMap((line) => (line as { route?: string }).route ?? []),
-    ["GET /me", "GET /me", "POST /terms", "POST /devices/register", "DELETE /devices/{installationId}", "GET /devices", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "GET /sites", "POST /webhooks/stripe", "POST /webhooks/stripe", "POST /billing/checkout", "POST /billing/portal", "POST /sessions/lease", "POST /sessions/lease", "DELETE /sessions/lease", "GET /health"],
+    ["GET /me", "GET /me", "POST /reports", "POST /terms", "POST /devices/register", "DELETE /devices/{installationId}", "GET /devices", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "GET /sites", "POST /webhooks/stripe", "POST /webhooks/stripe", "POST /billing/checkout", "POST /billing/portal", "POST /sessions/lease", "POST /sessions/lease", "DELETE /sessions/lease", "GET /health"],
   );
 });
 

@@ -14,17 +14,18 @@ import type { EnvironmentConfig } from "./environments.ts";
 import type { FeatureProps } from "./feature.ts";
 import { Deployer, Releaser } from "./github.ts";
 import { Payments } from "./payments.ts";
+import { Reports } from "./reports.ts";
 import { Rewards } from "./rewards.ts";
 import { SiteRequests } from "./siteRequests.ts";
 import { Sites } from "./sites.ts";
 
 /**
  * What holds the environment's data, by its fixed logical id: the table, the user pool and its app
- * client, the secrets, the buckets customers' apps update and load their sites from, and the key
- * their apps check catalogs with. A deploy from GitHub Actions refuses to replace or remove any of
+ * client, the secrets, the buckets customers' apps update and load their sites from, the key
+ * their apps check catalogs with, and the bucket their problem reports are kept in. A deploy from GitHub Actions refuses to replace or remove any of
  * them (scripts/changeSet.ts): such a change is deployed from a laptop, its diff read first.
  */
-export const DATA_RESOURCES = ["Table", "UserPool", "DesktopClient", "PaymentWebhookSecret", "FingerprintSecret", "DownloadsBucket", "CatalogBucket", "CatalogKey"] as const;
+export const DATA_RESOURCES = ["Table", "UserPool", "DesktopClient", "PaymentWebhookSecret", "FingerprintSecret", "DownloadsBucket", "CatalogBucket", "CatalogKey", "ReportsBucket"] as const;
 
 export interface BackendStackProps extends StackProps {
   config: EnvironmentConfig;
@@ -58,6 +59,7 @@ export class BackendStack extends Stack {
     new Business(this, "Business", { ...features, auth });
     new Dashboard(this, "Dashboard", { ...features, auth });
     new SiteRequests(this, "SiteRequests", { ...features, auth });
+    const reports = new Reports(this, "Reports", { ...features, auth });
     const payments = new Payments(this, "Payments", { ...features, auth, downloadsUrl: distribution.url });
     new Rewards(this, "Rewards", features);
     const deployer = config.github ? new Deployer(this, "Deployer", { ...feature, github: config.github, downloads: distribution.bucket, catalogKey: sites.key }) : null;
@@ -76,6 +78,7 @@ export class BackendStack extends Stack {
     output("DownloadsUrl", distribution.url, "Where installers and the update feed are downloaded from (CloudFront)");
     output("DownloadsBucketName", distribution.bucket.bucketName, "The bucket a release uploads them to (scripts/release.mjs)");
     output("CatalogBucketName", sites.bucket.bucketName, "The bucket the site catalog is published to (scripts/catalog.mjs)");
+    output("ReportsBucketName", reports.bucket.bucketName, "The bucket customers' problem reports are kept in (GET /admin/reports/{reportId} reads them)");
     output("CatalogKeyArn", sites.key.keyArn, "The KMS key that signs the site catalog: its public key is in the app (config/backend.json)");
     if (sites.publisher) output("CatalogPublisherRoleArn", sites.publisher.roleArn, "The role GitHub Actions publishes the site catalog with (.github/workflows/deploy.yml)");
     if (deployer) output("DeployerRoleArn", deployer.role.roleArn, "The role GitHub Actions deploys this stack with (.github/workflows/deploy.yml)");

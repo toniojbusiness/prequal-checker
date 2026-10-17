@@ -7,9 +7,10 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type WhatsNewView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type WhatsNewView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -35,9 +36,10 @@ import { explore, parseSteps, type ExplorePage } from "./explore";
 import { whyNotSaved, writeAtomic } from "./files";
 import { withSitePassword } from "./adapters/passwords";
 import { HOLDS_VALUE, redactor, siteSays } from "./adapters/redact";
-import { scanPage, waitForSettledPage, type FillOutcome } from "./adapters/stepFiller";
-import { clickButtonIfShown } from "./adapters/kit/popups";
-import { copyGmailClient, countMessagesFrom, forgetGmail, gmailReader, newestUnsubscribeLink, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
+import { scanPage, type FillOutcome } from "./adapters/stepFiller";
+import { cleanupMessage, cleanupMessages, copyGmailClient, countMessagesFrom, forgetGmail, gmailReader, newestUnsubscribeLink, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
+import { cleanupFile, cleanupSites, InboxCleanup, MESSAGES_PER_SITE } from "./inboxCleanup";
+import { oneClickUnsubscribe, pageUnsubscribe } from "./unsubscribe";
 import { hiddenLane, type Lane } from "./lanes";
 import { isDone, isSkipped, lastRecordsIn, savedLedger, SiteLedger } from "./ledger";
 import { fixtureSites, overviewFixture, type SiteFixture } from "./fixtureSites";
@@ -51,7 +53,9 @@ import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, s
 import { endRunFolder, makeRunFolder, sweepRunFolders } from "./isolated";
 import { sealMoveFile } from "./moveFile";
 import { answerMoveDialogs, forgetMoveFile, registerMoveFileIpc } from "./moveFileIpc";
-import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesAccount, profilesContent, profilesHere, profilesView, profileStore, profileVault, renameProfile, switchProfile, useAccount, VAULT_UNAVAILABLE, withProfile, type Vault } from "./profiles";
+import { logFiles, osName, type ReportBody } from "./report";
+import { registerReportIpc } from "./reportIpc";
+import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesAccount, profilesContent, profilesHere, profilesView, profileStore, profileVault, renameProfile, savedValuesHere, switchProfile, useAccount, VAULT_UNAVAILABLE, withProfile, type Vault } from "./profiles";
 import { KEEP, pruneUserData, sizeOfAsync } from "./retention";
 import { announceRunner, liveRunner, runnerView } from "./runnerPresence";
 import { plainOf, readResult, writeSealed } from "./sealed";
@@ -262,8 +266,9 @@ function fixture(): SiteFixture | null {
 }
 
 /**
- * --snapshot's answers to the owner's Admin panels and to Suggest a site, as each shot sets them
- * (snapshotAdminPanels): its signed-out userData asks no backend. Null outside a snapshot.
+ * --snapshot's answers to the owner's Admin panels, to Suggest a site and to Report a problem, as
+ * each shot sets them (snapshotAdminPanels, snapshotReport): its signed-out userData asks no
+ * backend. Null outside a snapshot.
  */
 const snapshotAnswers: {
   overview: Promise<AdminFetched<OverviewFigures>> | AdminFetched<OverviewFigures>;
@@ -271,16 +276,33 @@ const snapshotAnswers: {
   customers: Promise<AdminFetched<CustomerRow[]>> | AdminFetched<CustomerRow[]>;
   requests: Promise<AdminFetched<SiteRequestRow[]>> | AdminFetched<SiteRequestRow[]>;
   suggest: () => Promise<string>;
+  reports: Promise<AdminFetched<ReportRow[]>> | AdminFetched<ReportRow[]>;
+  report: (body: ReportBody) => Promise<string>;
+  reportDetail: (reportId: string) => Promise<ReportDetail>;
+  /** The account a report says it goes with: the made-up one, or none on the sign-in screen. */
+  account: string | null;
 } | null = process.argv.includes("--snapshot")
-  ? { overview: ADMIN_UNKNOWN, runs: ADMIN_UNKNOWN, customers: ADMIN_UNKNOWN, requests: ADMIN_UNKNOWN, suggest: async () => "Thanks. We'll look at adding acme-outdoor.com." }
+  ? {
+      overview: ADMIN_UNKNOWN,
+      runs: ADMIN_UNKNOWN,
+      customers: ADMIN_UNKNOWN,
+      requests: ADMIN_UNKNOWN,
+      suggest: async () => "Thanks. We'll look at adding acme-outdoor.com.",
+      reports: ADMIN_UNKNOWN,
+      report: async () => "Thanks. Your report was sent: its reference is 3F2A9C1B. We'll look into it.",
+      reportDetail: async () => Promise.reject(new Error("That report is gone: reports are kept for 90 days.")),
+      account: "sam@example.com",
+    }
   : null;
-const snapshotAdmin: Pick<AdminService, "overview" | "runs" | "customers" | "siteRequests" | "setSiteRequestStatus"> | null = snapshotAnswers
+const snapshotAdmin: Pick<AdminService, "overview" | "runs" | "customers" | "siteRequests" | "setSiteRequestStatus" | "reports" | "report"> | null = snapshotAnswers
   ? {
       overview: async () => snapshotAnswers.overview,
       runs: async () => snapshotAnswers.runs,
       customers: async () => snapshotAnswers.customers,
       siteRequests: async () => snapshotAnswers.requests,
       setSiteRequestStatus: async () => snapshotAnswers.requests,
+      reports: async () => snapshotAnswers.reports,
+      report: (reportId) => snapshotAnswers.reportDetail(reportId),
     }
   : null;
 const snapshotSuggest: Pick<SiteRequestService, "suggest"> | null = snapshotAnswers ? { suggest: () => snapshotAnswers.suggest() } : null;
@@ -375,6 +397,12 @@ function backend(): Backend {
   return backendApi;
 }
 
+/** The email of the account signed in here, which a problem report goes with; null signed out (or in a snapshot's sign-in screens). */
+function signedInEmail(): string | null {
+  if (snapshotAnswers) return snapshotAnswers.account;
+  return backend().auth.view().email;
+}
+
 /**
  * The environment's installer for this computer (scripts/release.mjs' latest names), the Update
  * required screen's fallback; null where the build has no downloads.
@@ -411,6 +439,7 @@ function followUpdateRequired(): void {
   if (yoloGoing() || health) warnUser(message);
   stopYolo();
   stopHealth();
+  inboxCleanup.stop(message);
   for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) if (run.resume) run.controller.abort(new SessionEnded(message));
 }
 
@@ -558,6 +587,8 @@ let panel: PanelStatus = { siteId: null, open: false };
 let covered = false;
 /** Whether the Update required screen covers it (followUpdateRequired): the panel is hidden under it too. */
 let updateCovered = false;
+/** Whether the Report a problem dialog covers it: the panel is hidden under it too. */
+let reportCovered = false;
 /** Whether What's new is open over the window (whatsNew.ts): the panel is hidden under it. */
 let whatsNewCovered = false;
 /** Where the panel starts down the window, below the notice and the sidebar page's header strip over it (panel:top). */
@@ -661,7 +692,7 @@ function toSidebar(channel: string, ...args: unknown[]): void {
   if (sidebar && !sidebar.isDestroyed() && !sidebar.webContents.isDestroyed()) sidebar.webContents.send(channel, ...args);
 }
 
-/** Shows or hides the panel, holding this site's page, and tells the sidebar. Under the in-use or Update required screen it stays hidden. */
+/** Shows or hides the panel, holding this site's page, and tells the sidebar. Under the in-use or Update required screen, or the Report a problem dialog, it stays hidden. */
 function setPanel(next: PanelStatus): void {
   panel = next;
   showPanel();
@@ -670,7 +701,7 @@ function setPanel(next: PanelStatus): void {
 
 /** The panel shown where it is open and no screen covers the window. */
 function showPanel(): void {
-  if (site?.webContents && !site.webContents.isDestroyed()) site.setVisible(panel.open && !covered && !updateCovered && !whatsNewCovered);
+  if (site?.webContents && !site.webContents.isDestroyed()) site.setVisible(panel.open && !covered && !updateCovered && !reportCovered && !whatsNewCovered);
 }
 
 function sendStatus(siteId: string, state: RunState, message: string, run = activeRun, test = false): void {
@@ -1880,6 +1911,62 @@ function codesWaiting(sites: Adapter[], email: string): NonNullable<YoloPlan["wa
 // Scheduled runs: YOLO runs at a time of day, while the app is open (schedule.ts)
 
 /** The scheduled runs, each account's. */
+/**
+ * The profile in use's inbox cleanup (inboxCleanup.ts): its sign-ups' marketing email, unsubscribed
+ * from once per sender, on the user's Clean up now or after a scheduled run's sites.
+ */
+const inboxCleanup = new InboxCleanup({
+  file: () => cleanupFile(profileDir()),
+  vault: profileVault,
+  account: async () => {
+    const status = await gmailStatus();
+    return status.connected ? status.account ?? "connected" : null;
+  },
+  sites: async () => {
+    const profile = await loadProfile();
+    return profile ? cleanupSites(adapters, ledger.records(profile.email)) : [];
+  },
+  name: (id) => adapters.find((a) => a.id === id)?.name,
+  deps: {
+    messages: (senders, since, signal) => cleanupMessages(senders, since, MESSAGES_PER_SITE, signal),
+    message: cleanupMessage,
+    oneClick: oneClickUnsubscribe,
+    page: (href, signal) => pageUnsubscribe(href, signal, { parent: sidebar }),
+    pause: (ms, signal) =>
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          resolve();
+        }, { once: true });
+      }),
+    now: Date.now,
+  },
+  publish: (view) => toSidebar("inbox:status", view),
+  warn: warnUser,
+});
+
+/** The sidebar's inbox cleanup card: its view, its setting, Clean up now and Stop. */
+function registerInboxCleanupIpc(): void {
+  ipcMain.handle("inbox:get", (event): Promise<InboxCleanupView> => {
+    fromApp(event);
+    return inboxCleanup.view();
+  });
+  ipcMain.handle("inbox:set", (event, on: unknown, withSchedule: unknown): Promise<InboxCleanupView> => {
+    fromApp(event);
+    if (typeof on !== "boolean" || typeof withSchedule !== "boolean") throw new Error("Bad inbox cleanup request");
+    return inboxCleanup.set(on, withSchedule);
+  });
+  ipcMain.handle("inbox:clean", async (event): Promise<InboxCleanupView> => {
+    fromApp(event);
+    await inboxCleanup.start("you");
+    return inboxCleanup.view();
+  });
+  ipcMain.on("inbox:stop", (event) => {
+    if (appEvent(event)) inboxCleanup.stop();
+  });
+}
+
 const scheduleStore = new ScheduleStore(() => scheduleFile(app.getPath("userData")), vault, warnUser);
 /** The scheduled run going on, if any: its account's, what stops it, and the YOLO run it has going. */
 let scheduled: { run: ScheduledRun; account: string; stop: AbortController; current: YoloRun | null } | null = null;
@@ -1942,6 +2029,7 @@ function scheduleBusy(switching: boolean): string | null {
   if (starting || activeRun || sideRuns.size || yoloGoing()) return "a site was running";
   if (health) return "a health check was running";
   if (switching && gmailSigningIn()) return "Gmail was signing in";
+  if (switching && inboxCleanup.running()) return "an inbox cleanup was running";
   if (switching && editing) return "the profile editor was open";
   return null;
 }
@@ -2008,6 +2096,19 @@ async function startScheduled(account: string, schedule: Schedule, at: string): 
           started = await retryYolo(section, startedAt, ids, parallel);
         });
         return started && scheduledEnd();
+      },
+      afterProfile: async (_id, signal) => {
+        if (!inboxCleanup.withSchedule()) return;
+        const stop = () => inboxCleanup.stop("The scheduled run was stopped.");
+        try {
+          const { done } = await inboxCleanup.start("schedule");
+          signal.addEventListener("abort", stop, { once: true });
+          await done;
+        } catch (err) {
+          console.log(`SCHEDULE inbox cleanup not run: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+          signal.removeEventListener("abort", stop);
+        }
       },
       stopped: () => yoloRefused ?? sessionEnded ?? (backendApi?.updates.current() ? "OneProfile needs an update, so it stopped." : "You stopped it."),
       sleep: (until, signal) =>
@@ -2132,6 +2233,8 @@ const HEALTH_CONCURRENCY = (() => {
 })();
 /** The least time between two of its sites starting. */
 const HEALTH_GAP_MS = 15_000;
+/** Why a check didn't start for an account that isn't the owner's or a tester's. */
+const HEALTH_REFUSED = "The health check is for the owner's and testers' accounts.";
 
 /** The sites a health check takes, in its order (checkOrder): every one, or a command-line check's. */
 function healthSites(): Adapter[] {
@@ -2139,11 +2242,27 @@ function healthSites(): Adapter[] {
   return checkOrder(sites, healthStore.load().check);
 }
 
+/**
+ * Whether this account may run a health check: the owner's or a tester's while the backend lets it
+ * in (PlanView.role), never a customer's. A command-line run (--health-check, --snapshot) drives the
+ * card itself, as the operator's tooling, and asks no backend for it.
+ */
+function healthOffered(): boolean {
+  if (commandLine) return true;
+  const plan = backendApi?.subscription.last();
+  return !!plan && (plan.role === "owner" || plan.role === "tester") && plan.allowed;
+}
+
+function healthView(): HealthView {
+  return { ...healthStore.view(health?.check ?? null), offered: healthOffered() };
+}
+
 function sendHealth(): void {
-  toSidebar("health:status", healthStore.view(health?.check ?? null));
+  toSidebar("health:status", healthView());
 }
 
 function planHealth(): HealthPlan {
+  if (!healthOffered()) throw new Error(HEALTH_REFUSED);
   const count = healthSites().length;
   return { count, concurrency: HEALTH_CONCURRENCY, minutes: minutesFor(count, HEALTH_CONCURRENCY), address: HEALTH_EMAIL };
 }
@@ -2156,6 +2275,7 @@ function planHealth(): HealthPlan {
  * as it goes; a full check that ends without Stop is the one the reminder counts.
  */
 async function startHealth(count: number): Promise<void> {
+  if (!healthOffered()) throw new Error(HEALTH_REFUSED);
   canRun();
   await sessionForRun();
   const { profile, withheld } = healthProfile(await profileForRun(), HEALTH_EMAIL);
@@ -2223,6 +2343,7 @@ function canChangeProfile(): void {
   if (activeRun || sideRuns.size || yoloGoing()) throw new Error("A site is running. Wait for it to end, or stop it, to change profiles.");
   if (health) throw new Error("A health check is running. Wait for it to end, or stop it, to change profiles.");
   if (gmailSigningIn()) throw new Error("Finish or cancel the Gmail sign-in first, to change profiles.");
+  if (inboxCleanup.running()) throw new Error("An inbox cleanup is running. Wait for it to end, or stop it, to change profiles.");
 }
 
 /**
@@ -2351,6 +2472,7 @@ function appEvent(event: IpcMainEvent): boolean {
 function registerIpc(): void {
   registerProfileIpc();
   registerScheduleIpc();
+  registerInboxCleanupIpc();
   registerMoveFileIpc({
     fromApp,
     window: () => sidebar,
@@ -2384,7 +2506,31 @@ function registerIpc(): void {
     },
   );
   registerBusinessIpc(fromSidebar, () => backend().business, (view) => toSidebar("business:status", view));
-  registerAdminIpc(fromSidebar, () => snapshotAdmin ?? backend().admin, () => snapshotSuggest ?? backend().siteRequests);
+  registerAdminIpc(fromSidebar, () => snapshotAdmin ?? backend().admin, () => snapshotSuggest ?? backend().siteRequests, async (name, text) => {
+    const { canceled, filePath } = await dialog.showSaveDialog(sidebar, { title: "Save the report", defaultPath: path.join(app.getPath("downloads"), name), filters: [{ name: "Report", extensions: ["json"] }] });
+    if (canceled || !filePath) return null;
+    await writeFile(filePath, text, { mode: 0o600 });
+    return filePath;
+  });
+  registerReportIpc(fromSidebar, {
+    app: () => ({
+      version: app.getVersion(),
+      environment: builtBackend().environment,
+      build: BUILD,
+      platform: process.platform === "darwin" || process.platform === "win32" ? process.platform : "linux",
+      arch: process.arch,
+      os: osName(process.platform, process.getSystemVersion()),
+    }),
+    files: () => logFiles(app.getPath("userData"), process.platform, process.env.LOCALAPPDATA, PRODUCT_NAME),
+    // Every profile's saved values on this computer, the account's email and the health check's address: none of them leaves in a log.
+    context: () => ({ secrets: [...savedValuesHere(), ...(signedInEmail() ? [signedInEmail()!] : []), ...(HEALTH_EMAIL ? [HEALTH_EMAIL] : [])], home: homedir() }),
+    account: () => signedInEmail(),
+    send: (body) => (snapshotAnswers ? snapshotAnswers.report(body) : backend().reports.send(body)),
+    shown: (open) => {
+      reportCovered = open;
+      showPanel();
+    },
+  });
   registerPromotionsIpc(fromSidebar, () => backend().promotions, (view) => toSidebar("promotions:status", view));
   registerRewardsIpc(fromSidebar, () => backend().rewards, (view) => toSidebar("rewards:status", view));
   registerSessionIpc(fromSidebar, () => backend().session);
@@ -2539,7 +2685,7 @@ function registerIpc(): void {
   });
   ipcMain.handle("health:get", (event) => {
     fromApp(event);
-    return healthStore.view(health?.check ?? null);
+    return healthView();
   });
   ipcMain.handle("health:plan", (event) => {
     fromApp(event);
@@ -2766,18 +2912,13 @@ async function countEmails(since: string): Promise<void> {
   }
 }
 
-/** A page's words for an unsubscribe that went through. */
-const UNSUBSCRIBED = /\b(you('| ha)ve been (successfully )?(unsubscribed|removed)|you('re| are) (now )?unsubscribed|successfully unsubscribed|unsubscribed successfully|(has|have) been (unsubscribed|removed)|no longer receive|unsubscribe (was )?successful|preferences (have been )?(updated|saved))\b/i;
-/** The button an unsubscribe page asks to be clicked to confirm it. */
-const CONFIRM_UNSUBSCRIBE = /^(unsubscribe( me| from all( emails)?)?|confirm( unsubscribe)?|yes,? unsubscribe( me)?|opt out|submit)$/i;
-
 /**
  * `--unsubscribe <domain> --since <ISO time>`: undoes a marketing subscription a run made, as the
  * user would. Takes the unsubscribe link (List-Unsubscribe, else the body's) of the newest email
- * from that sender since then, opens it in the hidden panel, clicks its confirm button if it asks,
- * and says whether the page reads as unsubscribed. Where the page doesn't and the email offers
- * RFC 8058's one-click unsubscribe, sends that too. No address, link or email text is printed.
- * Returns whether it is unsubscribed.
+ * from that sender since then, and unsubscribes by it as the inbox cleanup does: RFC 8058's
+ * one-click POST where the email offers it, else its page in a hidden window, its confirm button
+ * clicked if it asks (unsubscribe.ts). No address, link or email text is printed. Returns whether
+ * it is unsubscribed.
  */
 async function unsubscribe(domain: string, since: string): Promise<boolean> {
   const at = Date.parse(since);
@@ -2788,42 +2929,11 @@ async function unsubscribe(domain: string, since: string): Promise<boolean> {
     console.log(`UNSUBSCRIBE ${domain} no email from it since then has an unsubscribe link`);
     return false;
   }
-  const allowedDomains = [...new Set([domain, domainOf(link.href)])];
   console.log(`UNSUBSCRIBE ${domain} link on ${domainOf(link.href)}${link.oneClick ? " (one-click offered)" : ""}`);
-  const profile = await loadProfile().catch(() => null);
-  const redactProfile = profile ? redactor(profile) : (s: string) => s;
-  currentAdapter = { allowedDomains };
-  site.setVisible(true);
-  const controller = new AbortController();
-  const limit = startTimeLimit(controller);
-  const cdp = new Cdp(site.webContents, controller.signal, (url) => isAllowedUrl({ allowedDomains }, url));
-  const says = () => cdp.evaluate<string>("document.body?.innerText ?? ''");
-  let done = false;
-  cdp.attach();
-  try {
-    await cdp.goto(link.href);
-    await waitForSettledPage(cdp, null, 10_000);
-    done = UNSUBSCRIBED.test(await says());
-    if (!done && (await clickButtonIfShown(cdp, CONFIRM_UNSUBSCRIBE, 5000))) {
-      console.log("UNSUBSCRIBE clicked the page's confirm button");
-      await waitForSettledPage(cdp, null, 10_000);
-      await cdp.sleep(2000);
-      done = UNSUBSCRIBED.test(await says());
-    }
-    console.log(`UNSUBSCRIBE page "${redactProfile(await cdp.evaluate<string>("document.title")).replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "<email>")}" ${done ? "says unsubscribed" : "doesn't say unsubscribed"}`);
-  } catch (err) {
-    console.log(`UNSUBSCRIBE page failed: ${redactProfile(err instanceof Error ? err.message : String(err)).replace(/https:\/\/\S+/g, "<link>")}`);
-  } finally {
-    cdp.detach();
-    limit.stop();
-  }
-  if (!done && link.oneClick) {
-    const res = await fetch(link.href, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "List-Unsubscribe=One-Click" }).catch(() => null);
-    console.log(`UNSUBSCRIBE one-click POST answered ${res ? res.status : "nothing"}`);
-    done = !!res && res.ok;
-  }
-  console.log(`UNSUBSCRIBE ${domain} ${done ? "done" : "not confirmed"}`);
-  return done;
+  const signal = new AbortController().signal;
+  const attempt = link.oneClick ? await oneClickUnsubscribe(link.href, signal) : await pageUnsubscribe(link.href, signal, { parent: sidebar });
+  console.log(`UNSUBSCRIBE ${domain} ${attempt.state === "unsubscribed" ? `done (${attempt.how})` : `not confirmed: ${attempt.why}`}`);
+  return attempt.state === "unsubscribed";
 }
 
 /**
@@ -3060,6 +3170,71 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await snapshotListFilters(both);
   await snapshotYoloProgress(both);
   await snapshotGmailGuide(both);
+  await snapshotReport(both);
+  await snapshotInboxCleanup(both);
+}
+
+/**
+ * Report a problem (docs/ui-review.md, decision 31): the dialog over the main screen with made-up
+ * logs in the snapshot's own userData (a made-up email and code in them, taken out as shown), a
+ * note typed (its email taken out, "Sent as" under it), a log opened, sent, and refused; then over
+ * Update required, and from its link. The sign-in screen's is snapshotGateScreens'.
+ */
+async function snapshotReport(both: (name: string) => Promise<void>): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = (code: string) => inSnapshotPage(code);
+  const answers = snapshotAnswers!;
+  const logs = path.join(app.getPath("userData"), "logs");
+  await mkdir(logs, { recursive: true });
+  const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  await writeFile(
+    path.join(logs, "errors.log"),
+    [
+      `${at(42)} WARNING acme-signup said: "jordan.lee@example.com is already registered. Enter the code 482913 we sent."`,
+      `${at(40)} GET /sites couldn't reach the backend (ENOTFOUND)`,
+      `${at(12)} UNCAUGHT EXCEPTION TypeError: Cannot read properties of undefined (reading 'click')`,
+      `    at fill (${path.join(homedir(), "Applications", "OneProfile.app", "Contents", "Resources", "app.asar", "dist", "main.js")}:20412:31)`,
+      `${at(12)} WARNING Something went wrong in the app: Cannot read properties of undefined (reading 'click'). It goes on; the details are in logs/errors.log.`,
+    ].join("\n") + "\n",
+  );
+  await writeFile(path.join(logs, "updates.log"), [`${at(30)} Checking for update`, `${at(30)} Update for version ${app.getVersion()} is not available (latest version: ${app.getVersion()}, downgrade is disallowed).`].join("\n") + "\n");
+  await writeFile(path.join(logs, "notice.log"), `${at(29)} Notice: Questions or problems? Message us from the app. (https://example.com/help)\n`);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
+  await js(`document.querySelector(".sidebar").scrollTop = 0`);
+  await js(`document.getElementById("report-open").click()`);
+  await settle();
+  await both("report");
+  await js(`(() => { const n = document.querySelector("[name=report-note]"); n.value = "The Acme sign-up stopped at the code step. Email me at jordan.lee@example.com"; n.dispatchEvent(new Event("input")); })()`);
+  await settle();
+  await both("report-note");
+  await js(`document.querySelector(".report-log").open = true`);
+  await both("report-log");
+  const bounds = sidebar.getBounds();
+  sidebar.setBounds({ ...bounds, width: sidebar.getMinimumSize()[0]!, height: sidebar.getMinimumSize()[1]! });
+  await both("report-small-window");
+  sidebar.setBounds(bounds);
+  answers.report = async () => {
+    throw new Error("That's the most problem reports for today from this computer. Try again tomorrow.");
+  };
+  await js(`document.querySelector(".report-dialog button[type=submit]").click()`);
+  await settle();
+  await both("report-error");
+  answers.report = async () => "Thanks. Your report was sent: its reference is 3F2A9C1B. We'll look into it.";
+  await js(`document.querySelector(".report-dialog button[type=submit]").click()`);
+  await settle();
+  await both("report-sent");
+  await js(`document.querySelector(".report-dialog .primary").click()`);
+  // Over Update required, from its own link.
+  const required: UpdateRequiredView = { required: true, version: app.getVersion(), minimumVersion: "9.0.0", installs: true, step: "idle", reason: null, download: "https://example.com/OneProfile-latest.exe" };
+  ui.send("update:required", required);
+  await settle();
+  await both("update-required");
+  await js(`document.querySelector(".update-report").click()`);
+  await settle();
+  await both("update-required-report");
+  await js(`document.querySelector(".report-dialog .secondary").click()`);
+  ui.send("update:required", { required: false } satisfies UpdateRequiredView);
+  await settle();
 }
 
 /**
@@ -3234,6 +3409,57 @@ async function snapshotGmailGuide(both: (name: string) => Promise<void>): Promis
 }
 
 /**
+ * The Inbox cleanup card under a connected Gmail card, each of its states pushed as the main
+ * process would, with made-up sites and senders; nothing is saved, read or sent.
+ */
+async function snapshotInboxCleanup(both: (name: string) => Promise<void>): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = (code: string) => inSnapshotPage(code);
+  ui.send("gmail:status", { clientId: "123456789012-example.apps.googleusercontent.com", connected: true, account: "sam.sample@gmail.com", connecting: false });
+  // The card asks for its view again as Gmail's changes: the pushed ones below come after that answer.
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const top = () => js(`document.querySelector(".sidebar").scrollTop = 0; document.getElementById("gmail-card").scrollIntoView({ block: "start" })`);
+  const now = Date.now();
+  const iso = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+  const off: InboxCleanupView = { on: false, withSchedule: false, connected: true, going: null, last: null, sites: [] };
+  ui.send("inbox:status", off);
+  await top();
+  await both("inbox-off");
+  ui.send("inbox:status", { ...off, on: true });
+  await top();
+  await both("inbox-on");
+  const sender = (domain: string, state: SenderUnsubscribe["state"], over: Partial<SenderUnsubscribe> = {}): SenderUnsubscribe => ({ domain, state, at: iso(30), attempts: 1, ...over });
+  const sites: InboxCleanupView["sites"] = [
+    { id: "a", name: "Aaptiv", senders: [sender("email.aaptiv.com", "unsubscribed", { how: "one-click" })] },
+    { id: "b", name: "Barnes & Noble Membership Rewards", senders: [sender("bn.com", "unsubscribed", { how: "page" }), sender("email.bn.com", "unsubscribed", { how: "one-click" })] },
+    { id: "c", name: "Crate & Barrel", senders: [sender("crateandbarrel.com", "needs-you", { why: "Its unsubscribe page asks you to sign in. Unsubscribe from one of its emails." })] },
+    { id: "d", name: "Dick's Sporting Goods", senders: [sender("e.dcsg.com", "unsubscribed", { how: "one-click" })] },
+    { id: "e", name: "Eventbrite", senders: [sender("eventbrite.com", "failed", { why: "Its sender answered 503." })] },
+    { id: "f", name: "Fandango", senders: [sender("fandango.com", "needs-you", { why: "It unsubscribes only by email. In Gmail, open one of its emails and click Unsubscribe by its name." })] },
+  ];
+  ui.send("inbox:status", { ...off, on: true, withSchedule: true, going: { done: 12, total: 40, stopping: false }, last: { by: "you", startedAt: iso(3), checked: 12, sites: 40, unsubscribed: 3, needsYou: 1, failed: 0 }, sites });
+  await top();
+  await both("inbox-going");
+  const last: CleanupSummary = { by: "schedule", startedAt: iso(40), endedAt: iso(31), checked: 40, sites: 40, unsubscribed: 4, needsYou: 2, failed: 1 };
+  ui.send("inbox:status", { ...off, on: true, withSchedule: true, last, sites });
+  await top();
+  await both("inbox-done");
+  await js(`document.querySelector("#inbox-card .inbox-sites").open = true`);
+  await js(`document.getElementById("inbox-card").scrollIntoView({ block: "start" })`);
+  await both("inbox-done-sites");
+  ui.send("inbox:status", { ...off, on: true, last: { ...last, by: "you", checked: 17, unsubscribed: 2, needsYou: 0, failed: 0, note: "Gmail access has expired or was removed, so connect Gmail again." }, sites: sites.slice(0, 2) });
+  await top();
+  await both("inbox-stopped");
+  ui.send("inbox:status", { ...off, on: true, connected: false });
+  ui.send("gmail:status", { clientId: "123456789012-example.apps.googleusercontent.com", connected: false, account: null, connecting: false });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  ui.send("inbox:status", { ...off, on: true, connected: false });
+  await top();
+  await both("inbox-not-connected");
+  ui.send("gmail:status", { clientId: "", connected: false, account: null, connecting: false });
+}
+
+/**
  * The sign-in screen (snapshotGateScreens), then the Account card in each of its states, the
  * signed-in account as the main process would push it. The snapshot's own userData is signed out,
  * so nothing is sent but the forms' own checks.
@@ -3364,6 +3590,13 @@ async function snapshotGateScreens(both: (name: string) => Promise<void>, show: 
   show({});
   gate({});
   await both("gate-sign-in");
+  // Report a problem, signed out: sent with the installation's id alone.
+  snapshotAnswers!.account = null;
+  await click("Report a problem");
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await both("gate-report");
+  await js(`document.querySelector(".report-dialog .secondary").click()`);
+  snapshotAnswers!.account = "sam@example.com";
   await type("email", "sam@example.com");
   await click("Sign in");
   await both("gate-sign-in-error");
@@ -3720,6 +3953,51 @@ async function snapshotAdminPanels(both: (name: string) => Promise<void>, given:
   await both("admin-requests-offline");
   answers.requests = { state: "ready", data: requests, problem: null };
 
+  // The problems customers reported: loading, none yet, the list, one read whole, and an unreachable server.
+  const reports: ReportRow[] = [
+    { reportId: "3f2a9c1b-0000-4000-8000-000000000001", at: ago(0.02), email: "jordan.lee@example.com", signedIn: true, version: "1.2.9", environment: "prod", platform: "darwin", os: "macOS 15.6", note: "The Acme sign-up stopped at the code step. Email me at [email]", bytes: 4210, logs: ["errors.log", "notice.log", "updates.log"] },
+    { reportId: "8c41d7e0-0000-4000-8000-000000000002", at: ago(0.3), email: "", signedIn: false, version: "1.2.8", environment: "prod", platform: "win32", os: "Windows 10.0.26100", note: "The installer says OneProfile cannot be closed, even after a restart.", bytes: 9876, logs: ["errors.log", "updates.log", "install.log"] },
+    { reportId: "b07e2a55-0000-4000-8000-000000000003", at: ago(2), email: "marcus.whitfield-longname@credit-builders.example.com", signedIn: true, version: "1.2.9", environment: "prod", platform: "win32", os: "Windows 10.0.22631", note: "", bytes: 1200, logs: ["updates.log"] },
+    { reportId: "e5d9f310-0000-4000-8000-000000000004", at: ago(6), email: "", signedIn: true, version: "1.2.7", environment: "prod", platform: "darwin", os: "macOS 14.7.1", note: "Update required screen shows even after updating", bytes: 2048, logs: ["errors.log", "updates.log"] },
+  ];
+  const detail: ReportDetail = {
+    reportId: reports[0]!.reportId,
+    at: reports[0]!.at,
+    received: "prod",
+    userId: "c0000000-0000-4000-8000-000000000001",
+    installationId: "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b",
+    note: reports[0]!.note,
+    app: { version: "1.2.9", environment: "prod", build: "customer", platform: "darwin", arch: "arm64", os: "macOS 15.6" },
+    logs: [
+      { name: "errors.log", text: `${ago(0.05)} WARNING acme-signup said: "[email] is already registered. Enter the code [number] we sent."\n${ago(0.04)} GET /sites couldn't reach the backend (ENOTFOUND)\n`, truncated: false },
+      { name: "updates.log", text: `${ago(0.1)} Checking for update\n${ago(0.1)} Update for version 1.2.9 is not available (latest version: 1.2.9, downgrade is disallowed).\n`, truncated: true },
+    ],
+  };
+  answers.reports = new Promise(() => undefined);
+  await nav("reports");
+  await both("admin-reports-loading");
+  answers.reports = { state: "ready", data: [], problem: null };
+  await nav("overview");
+  await nav("reports");
+  await both("admin-reports-empty");
+  answers.reports = { state: "ready", data: reports, problem: null };
+  answers.reportDetail = async () => detail;
+  await nav("overview");
+  await nav("reports");
+  await both("admin-reports");
+  await js(`document.querySelector("#reports-card .report-row .link").click()`);
+  await settle();
+  await js(`document.querySelector("#reports-card .report-log").open = true`);
+  await both("admin-reports-open");
+  sidebar.setBounds({ ...bounds, width: sidebar.getMinimumSize()[0]! });
+  await both("admin-reports-narrow");
+  sidebar.setBounds(bounds);
+  answers.reports = offline;
+  await nav("overview");
+  await nav("reports");
+  await both("admin-reports-offline");
+  answers.reports = { state: "ready", data: reports, problem: null };
+
   // Suggest a site, from the Sites card: the form, a refusal, what was sent; and offered by a search that found nothing.
   await js(`document.getElementById("admin-close").click()`);
   await settle();
@@ -3799,7 +4077,7 @@ async function snapshotOverview(dir: string): Promise<void> {
   ui.send("plan:status", { state: "ACTIVE", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "subscription_active", trialSignupsLeft: null, trialSignups: null, periodEnd: new Date(now + 19 * 86_400_000).toISOString(), cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null } satisfies PlanView);
   ui.send("gmail:status", { clientId: "123456789012-example.apps.googleusercontent.com", connected: true, account: "joshua.artz@example.com", connecting: false });
   const checked = sites.map((s, i): HealthSite => ({ id: s.id, name: s.name, kind: s.kind, state: "checked", outcome: "passed", reason: "It reached its final step.", startedAt: at(420 - i / 10), endedAt: at(419 - i / 10) }));
-  ui.send("health:status", { check: { startedAt: at(420), endedAt: at(230), stopping: false, full: true, concurrency: 3, sites: checked }, lastFull: at(230), due: false } satisfies HealthView);
+  ui.send("health:status", { check: { startedAt: at(420), endedAt: at(230), stopping: false, full: true, concurrency: 3, sites: checked }, lastFull: at(230), due: false, offered: true } satisfies HealthView);
   // Each section's YOLO run, ended a while ago with every site tried: "Finished".
   for (const [i, section] of (["prequal", "signup", "simple", "quote"] as const).entries()) {
     const list = sites.filter((s) => inSection(s, section));
@@ -3922,7 +4200,7 @@ async function snapshotScale(dir: string): Promise<void> {
     const [outcome, reason] = i % 37 === 3 ? outcomes[i % 4]! : (["passed", "It reached its emailed-code step."] as const);
     return { id: s.id, name: s.name, kind: s.kind, state: "checked", outcome, reason, startedAt: at(200 - i / 10), endedAt: at(199 - i / 10) };
   });
-  ui.send("health:status", { check: { startedAt: at(240), endedAt: at(30), stopping: false, full: true, concurrency: 3, sites: checked }, lastFull: at(30), due: false } satisfies HealthView);
+  ui.send("health:status", { check: { startedAt: at(240), endedAt: at(30), stopping: false, full: true, concurrency: 3, sites: checked }, lastFull: at(30), due: false, offered: true } satisfies HealthView);
   const yoloSites = signups.map((s, i): YoloSite => {
     const state: YoloState = i < 400 ? (records[s.id]?.need ? "needs-user" : records[s.id]?.state === "failed" ? "failed" : "done") : i === 400 ? "running" : "queued";
     return { id: s.id, name: s.name, state, reason: state === "done" ? "Sign-up sent." : records[s.id]?.reason ?? "", ...(i <= 400 ? { startedAt: at(400 - i) } : {}), ...(i < 400 ? { endedAt: at(399 - i) } : {}) };
@@ -3984,6 +4262,7 @@ async function snapshotScale(dir: string): Promise<void> {
   await matrix("09-yolo-1500", () => js(`document.getElementById("yolo-details").open = true; document.querySelector(".sidebar").scrollTop = 0; document.getElementById("yolo-card").scrollIntoView({ block: "start" })`));
   await js(`document.getElementById("yolo-details").open = false`);
   await matrix("10-needs-you", () => scrollTo("#needs-card"));
+  await showHealthCard(js);
   await matrix("11-health-1500", () => scrollTo("#health-card"));
   await js(`document.getElementById("profile-edit").click()`);
   await matrix("12-profile-editor", () => js(`document.querySelector(".sidebar").scrollTop = 0`));
@@ -4048,7 +4327,8 @@ async function snapshotHealth(both: (name: string) => Promise<void>): Promise<vo
   // The sample runs and YOLO runs end, so nothing shows as running.
   for (const a of adapters.filter((a) => (a.kind ?? "prequal") === "prequal").slice(1, 3)) sendStatus(a.id, "stopped", "Sample stopped status");
   for (const kind of ["prequal", "signup"] as const) ui.send("yolo:status", { kind, test: false, startedAt: new Date(Date.now() - 3_600_000).toISOString(), endedAt: new Date().toISOString(), stopping: false, sites: [] } satisfies YoloRun);
-  ui.send("health:status", { check: null, lastFull: null, due: true } satisfies HealthView);
+  ui.send("health:status", { check: null, lastFull: null, due: true, offered: true } satisfies HealthView);
+  await showHealthCard(js);
   await top();
   await both("health-due");
   await js(`document.getElementById("health-run").click()`);
@@ -4076,13 +4356,13 @@ async function snapshotHealth(both: (name: string) => Promise<void>): Promise<vo
     waiting: { until: new Date(now + 2 * 60_000).toISOString(), reason: "2 sites in a row showed a bot check, so the next site waits longer." },
     sites: sites.map((s, i) => (i < 4 ? s : i < 7 ? { ...s, state: "running", outcome: undefined, reason: "", endedAt: undefined } : { ...s, state: "queued", outcome: undefined, reason: "", startedAt: undefined, endedAt: undefined })),
   };
-  ui.send("health:status", { check: going, lastFull: null, due: true } satisfies HealthView);
+  ui.send("health:status", { check: going, lastFull: null, due: true, offered: true } satisfies HealthView);
   await top();
   await both("health-running");
-  ui.send("health:status", { check: { ...going, waiting: undefined, endedAt: at(30), sites }, lastFull: at(30), due: false } satisfies HealthView);
+  ui.send("health:status", { check: { ...going, waiting: undefined, endedAt: at(30), sites }, lastFull: at(30), due: false, offered: true } satisfies HealthView);
   await top();
   await both("health-results");
-  ui.send("health:status", { check: { ...going, waiting: undefined, endedAt: at(9 * 24 * 60), startedAt: at(9 * 24 * 60 + 60), sites }, lastFull: at(9 * 24 * 60), due: true } satisfies HealthView);
+  ui.send("health:status", { check: { ...going, waiting: undefined, endedAt: at(9 * 24 * 60), startedAt: at(9 * 24 * 60 + 60), sites }, lastFull: at(9 * 24 * 60), due: true, offered: true } satisfies HealthView);
   await top();
   await both("health-overdue");
   // At the narrowest the window goes: the card is the sidebar's width, the overview's reminder narrower.
@@ -4090,7 +4370,7 @@ async function snapshotHealth(both: (name: string) => Promise<void>): Promise<vo
   sidebar.setBounds({ ...bounds, width: sidebar.getMinimumSize()[0]! });
   await top();
   await both("health-narrow-overdue");
-  ui.send("health:status", { check: null, lastFull: null, due: true } satisfies HealthView);
+  ui.send("health:status", { check: null, lastFull: null, due: true, offered: true } satisfies HealthView);
   await top();
   await both("health-narrow-due");
   sidebar.setBounds(bounds);
@@ -4162,8 +4442,25 @@ async function yoloUi(ids: string[]): Promise<void> {
 }
 
 /**
+ * Shows the Health check card as its user would, by its shortcut (src/renderer/health.ts,
+ * HEALTH_SHORTCUT): pressed until the sidebar has it, as the check is offered once main told it so.
+ */
+async function showHealthCard(js: (code: string) => Promise<unknown>): Promise<void> {
+  const mac = process.platform === "darwin";
+  const press = `(() => {
+    const card = document.getElementById("health-card");
+    if (card.hidden) document.dispatchEvent(new KeyboardEvent("keydown", { key: "H", shiftKey: true, metaKey: ${mac}, ctrlKey: ${!mac} }));
+    return !card.hidden;
+  })()`;
+  for (let waited = 0; !(await js(press)); waited += 100) {
+    if (waited > 10_000) throw new Error("The Health check card didn't show for its shortcut");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+/**
  * `--health-check [<site>,...] [--parallel <n>] [--shots <dir>]`: a health check clicked through the sidebar as a
- * user would: Run check, then the confirmation's start button; waits for it to end. Each site's
+ * user would: its card shown by its shortcut, Run check, then the confirmation's start button; waits for it to end. Each site's
  * outcome is printed as a HEALTH line as it is checked. `--shots <dir>` saves the card's
  * confirmation, the check going on and its results.
  */
@@ -4181,6 +4478,7 @@ async function healthUi(): Promise<void> {
   };
   await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
   while (!(await js(`!!document.querySelector("#sites .site")`))) await sleep(100);
+  await showHealthCard(js);
   await js(`document.getElementById("health-run").click()`);
   while (!(await js(`!document.getElementById("health-confirm").hidden`))) await sleep(100);
   console.log(`HEALTH CONFIRM ${await js(`document.getElementById("health-confirm-message").innerText`)}`);
@@ -4387,6 +4685,7 @@ function shutApp(): void {
   stopScheduled();
   stopYolo();
   stopHealth();
+  inboxCleanup.stop("Stopped: signed out of OneProfile.");
   for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) run.controller.abort(new Error("Stopped: signed out of OneProfile"));
   if (site?.webContents && !site.webContents.isDestroyed()) site.webContents.stop();
   useAccount(null);
@@ -4637,6 +4936,9 @@ app.whenReady().then(async () => {
     backend().gate.onChange(followGate);
     backend().gate.onChange(sendProfileLimit);
     backend().subscription.onAnswer(sendProfileLimit);
+    // The health check is offered to the owner and testers: told again as the account, or its role, changes.
+    backend().gate.onChange(sendHealth);
+    backend().subscription.onChange(sendHealth);
     followGate(backend().gate.view());
     void backend().gate.check();
     // Whether the backend still serves this version, before any sign-in: GET /health's minimum.

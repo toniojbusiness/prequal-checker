@@ -265,3 +265,34 @@ export function emailKind(subject: string): EmailKind {
   if (WELCOME_SUBJECT.test(subject)) return "welcome";
   return "other";
 }
+
+/**
+ * A subject the inbox cleanup (inboxCleanup.ts) never unsubscribes by: the account and its
+ * security, a code or link, an order and its receipt, shipping, a bill, a booking, or an
+ * application and its result. Marketing whose subject says one of these words is passed by too,
+ * for a later email of the same sender's that says none.
+ */
+const KEPT_SUBJECT = /\b(accounts?|passwords?|passcodes?|security|secure|sign[- ]?in|log[- ]?in|login|verif\w*|confirm\w*|activat\w*|codes?|one[- ]?time|otp|pin|welcome|registration|orders?|ordered|receipts?|invoices?|purchase[sd]?|payments?|paid|refunds?|returns?|ship(ped|ping|ment|s)?|deliver(y|ed|ies)?|tracking|statements?|bill(s|ing)?|due|application|applied|pre-?qualif\w*|pre-?approv\w*|approv\w*|declin\w*|decision|credit|loan|bookings?|reservations?|itinerar(y|ies)|appointments?|tickets?|membership|privacy|terms|policy)\b/i;
+
+/** Gmail's labels of mail the cleanup leaves alone: Gmail's own "Updates" (receipts, bills, notices), Spam and Trash, and the user's own. */
+const KEPT_LABELS = new Set(["CATEGORY_UPDATES", "SPAM", "TRASH", "SENT", "DRAFT", "CHAT"]);
+
+/**
+ * Whether an email is marketing the inbox cleanup may unsubscribe by: Gmail files it under
+ * Promotions or it carries a List-Unsubscribe header, as a mailing list's does; it isn't in
+ * Updates, Spam or Trash; and its subject (emailKind, KEPT_SUBJECT) isn't about the account, a
+ * code, an order, a receipt or an application's result. Only its labels and headers are read.
+ */
+export function marketingEmail(message: GmailMessage): boolean {
+  const labels = message.labelIds ?? [];
+  if (labels.some((label) => KEPT_LABELS.has(label))) return false;
+  const subject = header(message, "Subject");
+  if (emailKind(subject) !== "other" || KEPT_SUBJECT.test(subject)) return false;
+  return labels.includes("CATEGORY_PROMOTIONS") || !!header(message, "List-Unsubscribe").trim();
+}
+
+/** Whether an email's List-Unsubscribe header (RFC 2369) offers an https address, and whether a mailto one. */
+export function listUnsubscribe(message: GmailMessage): { https: boolean; mailto: boolean } {
+  const value = header(message, "List-Unsubscribe");
+  return { https: /<\s*https:\/\//i.test(value), mailto: /<\s*mailto:/i.test(value) };
+}

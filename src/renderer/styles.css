@@ -233,7 +233,7 @@ button {
   padding-right: var(--space-4);
 }
 
-/* The title, the owner's Admin button and the theme on one row, the subtitle below across them, so nothing squeezes the title. */
+/* The title, the owner's Admin button and the theme on one row, the subtitle below across them, so nothing squeezes the title; Report a problem under it. */
 .brand {
   display: grid;
   grid-template-columns: 1fr auto auto;
@@ -248,6 +248,15 @@ button {
 
 .brand .theme {
   grid-column: 3;
+}
+
+/* Report a problem, a quiet link on a line of its own, as the row above has no room for it. */
+.brand .report-open {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  justify-self: start;
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
 }
 
 .brand h1 {
@@ -1470,6 +1479,198 @@ fieldset.field legend {
   display: none;
 }
 
+/*
+ * Report a problem (report.ts): a modal dialog over everything, Update required too, the app dimmed
+ * behind it as the in-use screen dims it; the in-use screen's card, wider for what is sent, and
+ * kept inside the window, its list of what is sent scrolling if it must. The site panel, a native
+ * view, is hidden while it shows (main.ts).
+ */
+.report-screen {
+  width: min(560px, calc(100vw - 2 * var(--space-6)));
+  max-width: none;
+  max-height: calc(100vh - 2 * var(--space-6));
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text);
+  overflow: visible;
+}
+
+.report-screen::backdrop {
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter: blur(3px);
+}
+
+/* A column whose list of what is sent alone gives way, scrolling, when the window is short. */
+.report-dialog {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: calc(100vh - 2 * var(--space-6));
+}
+
+.report-dialog > * {
+  flex: none;
+}
+
+.report-dialog > .report-sent {
+  flex: 0 1 auto;
+}
+
+.report-dialog .account-actions {
+  justify-content: flex-end;
+}
+
+.report-note {
+  width: 100%;
+  min-height: 76px;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font: inherit;
+  color: var(--text);
+  resize: vertical;
+}
+
+.report-note:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+  border-color: var(--accent);
+}
+
+.report-note-sent {
+  margin-top: calc(-1 * var(--space-2));
+  overflow-wrap: anywhere;
+}
+
+/* What is sent, on the page's background as the Admin view's boxes are: the facts, then each log to open. */
+.report-sent {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.report-sent-title {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.report-size {
+  letter-spacing: 0;
+  text-transform: none;
+  font-weight: 500;
+}
+
+.report-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px var(--space-3);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.report-facts dt {
+  color: var(--muted);
+}
+
+.report-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.report-facts dd.muted {
+  color: var(--muted);
+}
+
+.report-logs {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.report-log {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
+.report-log summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  padding: 0 var(--space-2);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.report-log summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+  border-radius: var(--radius-control);
+}
+
+.report-log-name {
+  font-weight: 550;
+}
+
+.report-log-size {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.report-log-text {
+  max-height: 220px;
+  margin: 0;
+  padding: var(--space-2);
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.report-log-text:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.report-none {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.report-thanks {
+  color: var(--text);
+}
+
+/* Each screen's way to it: a quiet link under what the screen is for. */
+.gate-report {
+  margin-top: calc(-1 * var(--space-2));
+}
+
+.session-report,
+.update-report {
+  justify-self: start;
+  font-size: var(--text-sm);
+}
+
 .update-installer {
   justify-self: start;
   font-size: var(--text-sm);
@@ -1803,6 +2004,56 @@ fieldset.field legend {
 
 .gmail-actions .link {
   margin-right: auto;
+}
+
+/* Inbox cleanup */
+
+.inbox-state {
+  flex: none;
+  margin-left: auto;
+}
+
+#inbox-card .card-head h2 {
+  margin-right: 8px;
+}
+
+.inbox-summary {
+  color: var(--muted);
+}
+
+/* Why it stopped, on a line of its own under its counts. */
+.inbox-summary .inbox-note {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--warn-text);
+}
+
+.inbox-body {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.inbox-body:empty {
+  display: none;
+}
+
+/* Whether it follows scheduled runs, and Turn off at the row's end. */
+.inbox-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.inbox-sites .needs-site .pill {
+  justify-self: end;
+}
+
+/* A sender's line whole: what to do is at its end. */
+.inbox-sites .needs-reason {
+  display: block;
+  -webkit-line-clamp: none;
 }
 
 /* A mistake in the box above it, said as it is found. */
@@ -3840,6 +4091,52 @@ kbd {
 
 .request-row + .request-list + .tester,
 .request-list + .tester {
+  border-top: 1px solid var(--border);
+}
+
+/* Reports: a row a report (who, the app, when and its reference, its note), Show and Save at its end; the report whole under it. */
+.report-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.report-row .tester-detail,
+.report-row-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.report-row-note {
+  font-size: var(--text-sm);
+}
+
+.report-row.signed-out .tester-email {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.report-actions {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.report-row + .row-confirm + .request-list,
+.report-row + .request-list {
+  padding: var(--space-3);
+}
+
+.report-whole {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.report-whole-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.request-list + .report-row,
+.row-confirm + .report-row {
   border-top: 1px solid var(--border);
 }
 

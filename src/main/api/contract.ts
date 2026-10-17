@@ -632,3 +632,44 @@ export interface SiteSuggested {
   again: boolean;
   left: number;
 }
+
+/** POST /reports and POST /reports/signed-out's answer: the report kept. */
+export interface ReportSent {
+  report: { reportId: string; at: string };
+}
+
+/** A report as GET /admin/reports lists it. */
+export interface ReportListed {
+  reportId: string;
+  at: string;
+  userId: string | null;
+  /** From the user pool; null for one sent signed out, or by an account no longer in it. */
+  email: string | null;
+  installationId: string | null;
+  version: string;
+  environment: string | null;
+  platform: string;
+  os: string | null;
+  note: string | null;
+  bytes: number;
+  logs: string[];
+}
+
+/** GET /admin/reports: the owner's alone, newest first. */
+export interface ReportList {
+  reports: ReportListed[];
+}
+
+/** GET /admin/reports/{reportId}: a report whole, as the app sent it, with who and when. */
+export interface ReportWhole {
+  report: {
+    reportId: string;
+    at: string;
+    received: string | null;
+    userId: string | null;
+    installationId: string | null;
+    note: string | null;
+    app: { version: string; environment: string | null; build: string | null; platform: string; arch: string | null; os: string | null };
+    logs: { name: string; text: string; truncated: boolean }[];
+  };
+}

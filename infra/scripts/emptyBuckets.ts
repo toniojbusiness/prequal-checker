@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
 
 /**
- * Empties dev's buckets, the downloads (lib/distribution.ts) and the site catalog's (lib/sites.ts),
- * every version of every object, so that `npm run destroy:dev` can delete them: CloudFormation
+ * Empties dev's buckets, the downloads (lib/distribution.ts), the site catalog's (lib/sites.ts) and
+ * the problem reports' (lib/reports.ts), every version of every object, so that `npm run destroy:dev` can delete them: CloudFormation
  * leaves a bucket that isn't empty. Dev alone: staging's and prod's buckets are kept, with what
  * customers' apps update from and load their sites from. Uses the AWS CLI with the profile at hand
  * (AWS_PROFILE), as the deploy does.
@@ -24,7 +24,7 @@ try {
   process.exit(0);
 }
 
-for (const name of ["DownloadsBucketName", "CatalogBucketName"]) {
+for (const name of ["DownloadsBucketName", "CatalogBucketName", "ReportsBucketName"]) {
   const bucket = outputs.find((output) => output.OutputKey === name)?.OutputValue;
   if (!bucket) {
     console.log(`PrequalChecker-dev has no ${name}: nothing to empty`);

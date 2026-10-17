@@ -41,10 +41,10 @@ function logo(): SVGSVGElement {
  * a trial or plan (the account's status and the buttons to Stripe's pages, Check again), or a new
  * account's trial, gone on from to the app. The sidebar and the stage are hidden and inert behind
  * it, and hold nothing of an account until `opened` is called, once: the main process refuses
- * them every account's data until then. Passwords and codes go to the main process as they are
+ * them every account's data until then. Under every step, Report a problem (`report`). Passwords and codes go to the main process as they are
  * submitted, and are never kept here.
  */
-export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: unknown) => string, opened: () => void): void {
+export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: unknown) => string, opened: () => void, report: (from: HTMLElement) => void = () => undefined): void {
   let gate: GateView | null = null;
   let auth: AuthView | null = null;
   let plan: PlanView | null = null;
@@ -429,9 +429,17 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
         agreeing
           ? h("p", { className: "gate-terms" }, "Your profile stays on this computer, encrypted.")
           : h("p", { className: "gate-terms" }, "Your profile stays on this computer, encrypted. By using OneProfile you agree to its ", doc("terms", "Terms of Service"), " and ", doc("privacy", "Privacy Policy"), "."),
+        reportLine(),
       ),
     );
     focusFirst();
+  }
+
+  /** The way to Report a problem, under every step: signed out, or whatever the account needs. */
+  function reportLine(): HTMLElement {
+    const link = h("button", { className: "link", type: "button", textContent: "Report a problem" });
+    link.addEventListener("click", () => report(link));
+    return h("p", { className: "gate-terms gate-report" }, "Something not working? ", link);
   }
 
   /** The first field still empty, where the user goes on typing. */

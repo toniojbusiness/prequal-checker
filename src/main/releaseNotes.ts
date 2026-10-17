@@ -21,8 +21,8 @@ export const RELEASE_NOTES: readonly ReleaseNotes[] = [
     version: "1.2.10",
     notes: [
       "What's new: after each update, a short list like this one shows what changed. Find it again any time under What's new, at the bottom of the sidebar or in the Help menu.",
-      "Report a problem: tell us what went wrong right from the app, without writing an email.",
-      "Inbox cleanup: clear away the emails your sign-ups leave in your inbox.",
+      "Report a problem: from any screen, send us a note with the app's logs, your profile details taken out. You see exactly what is sent first.",
+      "Inbox cleanup: with Gmail connected, unsubscribe from the marketing emails your sign-ups send, whenever you like or after each scheduled run.",
       "Macs now download and install OneProfile's updates themselves. When one is ready, choose Restart to update.",
       "Windows updates install smoothly: no more \"cannot be closed\" or \"Failed to uninstall old application files\" errors, and if another program holds up the installer, it says which one.",
       "A clearer Update required screen: when your version is too old to keep using, one button updates it, whatever screen you were on.",

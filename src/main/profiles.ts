@@ -457,6 +457,39 @@ export function profilesContent(): ProfileContent[] {
   });
 }
 
+/**
+ * Every value saved on this computer's profiles, every account's: their details, their Gmail
+ * connections' and their names, for a problem report (report.ts) to take out of the logs it sends.
+ * Never throws: a file that can't be read gives nothing, and with profiles not open there is none.
+ */
+export function savedValuesHere(): string[] {
+  if (!root || !vault) return [];
+  const values: string[] = [];
+  const collect = (value: unknown): void => {
+    if (typeof value === "string") values.push(value);
+    else if (typeof value === "number" && Number.isFinite(value)) values.push(String(value));
+    else if (Array.isArray(value)) value.forEach(collect);
+    else if (value && typeof value === "object") Object.values(value).forEach(collect);
+  };
+  const read = (file: string) => {
+    try {
+      collect(JSON.parse(vault!.decrypt(readFileSync(file))));
+    } catch {
+      // None saved, or unreadable: nothing of it can be in a log either way that this can find.
+    }
+  };
+  read(indexPath());
+  const dir = path.join(root, DIR);
+  let ids: string[] = [];
+  try {
+    ids = readdirSync(dir).filter((id) => /^[0-9a-z-]+$/.test(id));
+  } catch {
+    return values;
+  }
+  for (const id of ids) for (const file of [PROFILE_FILE, "gmail.bin"]) read(path.join(dir, id, file));
+  return values;
+}
+
 /** The account's profiles here, each with whether it is empty (never filled in, with no site outcomes, Gmail or YOLO history) and whether it has details saved. */
 export function profilesHere(): Array<ProfileRef & { empty: boolean; saved: boolean }> {
   inUse();

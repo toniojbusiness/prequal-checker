@@ -98,6 +98,8 @@ export class FakeCognito {
    * says it, and every other API route refuses an older app with 426 update_required. Null for none.
    */
   minimumVersion: string | null = null;
+  /** The problem reports sent (POST /reports, POST /reports/signed-out): each one's route, the account it came with (null signed out) and its body. */
+  readonly reports: Array<{ route: string; user: string | null; body: Record<string, unknown> }> = [];
   /** Answers the next call with this error (by Cognito's exception name), once. */
   failNext: { type: string; message: string } | null = null;
   private readonly pending = new Map<string, Pending>();
@@ -166,8 +168,13 @@ export class FakeCognito {
   private api(req: IncomingMessage, text: string, send: (status: number, value: unknown) => void): void {
     this.apiCalls.push(`${req.method} ${req.url}${text ? ` ${text}` : ""}`);
     if (req.url === "/health") return send(200, { status: "ok", environment: "dev", version: "test", minimumAppVersion: this.minimumVersion });
+    if (req.method === "POST" && req.url === "/reports/signed-out") {
+      this.reports.push({ route: "POST /reports/signed-out", user: null, body: JSON.parse(text) as Record<string, unknown> });
+      return send(201, { report: { reportId: `0f000000-0000-4000-8000-${String(this.reports.length).padStart(12, "0")}`, at: "2026-10-17T21:46:00Z" } });
+    }
+    // The problem reports answer any version, as the backend's do.
     const minimum = this.minimumVersion;
-    if (minimum && olderThan(String(req.headers["x-app-version"] ?? ""), minimum)) return send(426, { error: "update_required", minimumVersion: minimum, message: `This version of OneProfile is out of date: update to ${minimum} or later to keep using it` });
+    if (minimum && req.url !== "/reports" && olderThan(String(req.headers["x-app-version"] ?? ""), minimum)) return send(426, { error: "update_required", minimumVersion: minimum, message: `This version of OneProfile is out of date: update to ${minimum} or later to keep using it` });
     const username = this.accessTokens.get(String(req.headers.authorization ?? "").replace(/^Bearer /, ""));
     const user = [...this.users.values()].find((u) => u.username === username);
     if (!user) return send(401, { message: "Unauthorized" });
@@ -181,6 +188,10 @@ export class FakeCognito {
       const accepted = user.termsAccepted === TERMS_VERSION;
       const account = accepted ? (user.account ?? TRIAL_ACCOUNT) : { ...TRIAL_ACCOUNT, state: "TRIAL", access: { allowed: false, reason: "terms_required" }, trial: null };
       return send(200, { userId: user.username, terms: { current: TERMS_VERSION, accepted: user.termsAccepted }, account, device: { status: "ACTIVE", swapsLeft: 2 }, profiles: { used: 0, max: user.maxProfiles === undefined ? 2 : user.maxProfiles, salt: "test-salt" } });
+    }
+    if (req.method === "POST" && req.url === "/reports") {
+      this.reports.push({ route: "POST /reports", user: user.username, body: JSON.parse(text) as Record<string, unknown> });
+      return send(201, { report: { reportId: `0e000000-0000-4000-8000-${String(this.reports.length).padStart(12, "0")}`, at: "2026-10-17T21:46:00Z" } });
     }
     const installationId = String(req.headers["x-installation-id"] ?? "");
     const device = { installationId, status: "ACTIVE", label: "Test Mac", platform: "darwin", current: true, lastSeenAt: "2026-10-14T01:30:00Z" };
