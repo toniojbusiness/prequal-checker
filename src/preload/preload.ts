@@ -109,7 +109,7 @@ const api: Api = {
     ipcRenderer.on("plan:status", (_event, view: PlanView) => callback(view));
   },
   getUpgrade: () => ipcRenderer.invoke("upgrade:get"),
-  startUpgrade: (action, plan) => ipcRenderer.invoke("upgrade:start", action, plan),
+  startUpgrade: (action, plan, interval) => ipcRenderer.invoke("upgrade:start", action, plan, interval),
   signUp: (email, password, agreed, referralCode) => ipcRenderer.invoke("auth:sign-up", email, password, agreed, referralCode ?? ""),
   resendCode: () => ipcRenderer.invoke("auth:resend"),
   signIn: (email, password) => ipcRenderer.invoke("auth:sign-in", email, password),

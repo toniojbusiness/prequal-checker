@@ -1112,16 +1112,24 @@ fieldset.field legend {
   gap: 2px;
 }
 
+/* Its switches end the row, together; where they don't fit beside the note, they go under it, never squeezing it. */
 .account-plan-more {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: 2px 12px;
 }
 
-.account-plan-more .link {
+.account-plan-switches {
+  display: flex;
   flex: none;
+  gap: 12px;
   margin-left: auto;
+}
+
+.account-plan-switches .link {
+  flex: none;
   font-size: var(--text-sm);
 }
 

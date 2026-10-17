@@ -3288,7 +3288,7 @@ async function snapshotReport(both: (name: string) => Promise<void>): Promise<vo
 async function snapshotGuide(both: (name: string) => Promise<void>): Promise<void> {
   const ui = sidebar.webContents;
   const js = (code: string) => inSnapshotPage(code);
-  ui.send("plan:status", { state: "ACTIVE", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "subscription_active", trialSignupsLeft: null, trialSignups: null, periodEnd: new Date(Date.now() + 30 * 86_400_000).toISOString(), cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null } satisfies PlanView);
+  ui.send("plan:status", { state: "ACTIVE", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "subscription_active", trialSignupsLeft: null, trialSignups: null, periodEnd: new Date(Date.now() + 30 * 86_400_000).toISOString(), cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, interval: null } satisfies PlanView);
   await js(`document.querySelector(".overview").scrollTop = 0; document.querySelector(".sidebar").scrollTop = 0`);
   await both("guide");
   const site = adapters.find((a) => isSimpleSignup(a))!;
@@ -3521,7 +3521,7 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   // and turned off, each with its buttons to Stripe's pages (either plan, a switch to the other,
   // Fix payment, Resubscribe, Manage, Update card, Confirm payment).
   const hour = 3_600_000;
-  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, interval: null, ...view } satisfies PlanView);
   const paid = { trialSignupsLeft: null, trialSignups: null } as const;
   plan({});
   // A new account may still enter a friend's referral code, until it chooses a plan.
@@ -3537,6 +3537,8 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-status-trial-used-up");
   plan({ ...paid, state: "ACTIVE", plan: "pro", reason: "subscription_active", periodEnd: new Date(Date.now() + 20 * 24 * hour).toISOString() });
   await both("account-status-active");
+  plan({ ...paid, state: "ACTIVE", plan: "pro", reason: "subscription_active", interval: "year", periodEnd: new Date(Date.now() + 340 * 24 * hour).toISOString() });
+  await both("account-status-active-yearly");
   // The account's data: Download and Delete account, deleting asked first, the profiles kept or not.
   await click("Delete account");
   await js(`document.querySelector("#account-card [name=delete-password]").value = "correct-horse-battery"`);
@@ -3674,7 +3676,7 @@ async function snapshotGateScreens(both: (name: string) => Promise<void>, show: 
   gate({ state: "terms" });
   await both("gate-terms");
   show({ email: "sam@example.com", terms: "accepted" });
-  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view } satisfies PlanView);
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "TRIAL", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, interval: null, ...view } satisfies PlanView);
   gate({ state: "welcome" });
   plan({});
   await both("gate-welcome-trial");
@@ -4123,7 +4125,7 @@ async function snapshotOverview(dir: string): Promise<void> {
   const now = Date.now();
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
   ui.send("auth:status", { available: true, email: "joshua.artz@example.com", step: null, terms: "accepted", lastEmail: null, notice: null } satisfies AuthView);
-  ui.send("plan:status", { state: "ACTIVE", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "subscription_active", trialSignupsLeft: null, trialSignups: null, periodEnd: new Date(now + 19 * 86_400_000).toISOString(), cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null } satisfies PlanView);
+  ui.send("plan:status", { state: "ACTIVE", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "subscription_active", trialSignupsLeft: null, trialSignups: null, periodEnd: new Date(now + 19 * 86_400_000).toISOString(), cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, interval: null } satisfies PlanView);
   ui.send("gmail:status", { clientId: "123456789012-example.apps.googleusercontent.com", connected: true, account: "joshua.artz@example.com", connecting: false });
   const checked = sites.map((s, i): HealthSite => ({ id: s.id, name: s.name, kind: s.kind, state: "checked", outcome: "passed", reason: "It reached its final step.", startedAt: at(420 - i / 10), endedAt: at(419 - i / 10) }));
   ui.send("health:status", { check: { startedAt: at(420), endedAt: at(230), stopping: false, full: true, concurrency: 3, sites: checked }, lastFull: at(230), due: false, offered: true } satisfies HealthView);

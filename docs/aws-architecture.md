@@ -253,7 +253,7 @@ question is about one account, and a single query on the account's partition ans
 | Trial | `USER#<sub>` | `TRIAL` | | | `plan` (`pro`), `startedAt` (the server's time), `signups` (30), `signupsUsed`, `usedUpAt` (when its last was taken), `installationId` it started on, `computer`: the key of the computer's `TRIALCOMPUTER#` claim. One from the 24-hour trial before (`endsAt`, no `signups`) is a trial of 30, none taken: its `endsAt` is read by nothing, as is a `profile` from when the trial was for one profile |
 | Trial sign-up | `RUNS#<sub>` | `TRIALSIGNUP#<site>#<person>` | | | A sign-up the trial took (`POST /trial/signups`): `profile`, `person`, `takenAt`. `<site>` is the app's code of the profile and the site (opaque, as a run's), and `<person>` the person's id (their claim's), so running it again takes none, but the profile edited into another person takes one of its own. A `TRIALSIGNUP#<site>` from before people were kept is read by nothing. In the runs partition, which the account's query never reads |
 | Trial computer | `TRIALCOMPUTER#<key>` | `CLAIM` | | | `userId` (the account whose trial it was), `claimedAt`. `<key>` is the backend's HMAC-SHA256 of the app's machine key with the fingerprint secret, base64url: never the machine id, nor the app's key of it. Kept after an account goes (the privacy policy's trial records) |
-| Subscription | `USER#<sub>` | `SUBSCRIPTION` | | | `provider` (stripe; `admin` for a test's), `providerSubscriptionId`, `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`), `plan`, `currentPeriodEnd`, `cancelAtPeriodEnd`, `pastDueSince` (the first failed payment, which the grace runs from), `followedBy` (`run`, for a Pro the account moved to Run from: Run's from its end), `lastEventAt`. OneProfile Run's is a card saved and no subscription: `ACTIVE`, `plan` `run`, no `providerSubscriptionId` |
+| Subscription | `USER#<sub>` | `SUBSCRIPTION` | | | `provider` (stripe; `admin` for a test's), `providerSubscriptionId`, `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`), `plan`, `interval` (`month`, `year`: its price's; none on an item written before yearly Pro, all monthly, nor on Run's), `currentPeriodEnd`, `cancelAtPeriodEnd`, `pastDueSince` (the first failed payment, which the grace runs from), `followedBy` (`run`, for a Pro the account moved to Run from: Run's from its end), `lastEventAt`. OneProfile Run's is a card saved and no subscription: `ACTIVE`, `plan` `run`, no `providerSubscriptionId` |
 | Plan entitlements | `PLAN#<plan>` | `ENTITLEMENTS` | | | `maxDevices`, `maxProfiles`, `swapsPer30Days` (Pro: 2, null for any number, 2; Run: 1, null, 2; null set by the admin script's `none`), seeded from `backend/src/lib/plans.ts` the first time a plan is asked for; `updatedBy`, `updatedAt` once changed. A `PLAN#starter` item from before stays, read by nothing, as does a `trialHours` from the 24-hour trial; a `PLAN#pro` seeded before with 2 people is set to none (`plan pro --max-profiles none`) |
 | Account entitlements | `USER#<sub>` | `ENTITLEMENTS` | | | Overrides of the plan's: any of the above, `grantedBy`, `grantedAt`, `reason` |
 | Tester grant | `USER#<sub>` | `TESTER` | `TESTERS` | `USER#<sub>` | The owner's grant of free Pro-level access: `grantedBy` (the owner's user id), `grantedAt`, `endsAt` (none: until cancelled), `cancelledAt`, `cancelledBy`. Read with the rest of the account at every request |
@@ -1787,6 +1787,46 @@ The captain's change: "Monthly price is now updated to $199 and per run is updat
   alone: "Your tester access covers 2 people. Remove one first.", as is a refused claim's.
 - **Terms**: section 4's prices and profiles, section 5's trial and section 6's run charge and plan
   moves. Prod's Stripe is still in test mode with no customer billed, so the version stays 2026-10.
+
+### Pro yearly at $699
+
+The captain's ask (firstmate's brief, `data/pq-annual-plan`): an annual plan, for better cash flow
+and fewer cancellations, at "$699" a year. It is OneProfile Pro billed yearly: the same plan
+(`plan` `pro`, its entitlements, its 2 computers), only its period and price differ.
+
+| | Pro monthly | Pro yearly |
+| --- | --- | --- |
+| Price | $199 a month, paid ahead | $699 a year, paid ahead (70% less than 12 months) |
+| In Stripe | product `oneprofile-pro`, price `oneprofile-pro-monthly-199` | the same product, price `oneprofile-pro-yearly-699` |
+
+- **Prices** (`backend/src/lib/payments.ts`): `PRICE_LOOKUP_KEYS.pro` has one key an interval
+  (`INTERVALS`: `month`, `year`), `YEARLY_PRICES_CENTS.pro` is 69900, and `planOfLookupKey` says
+  `pro` for both. The setup script makes the yearly price as it makes the monthly one.
+- **The subscription** (`ProviderSubscription.interval`, from its price's `recurring`): the
+  webhook writes the item's `interval`, and `GET /me` says it (`account.subscription.interval`;
+  `month` for an item written before, as every subscription was monthly then). Nothing else reads
+  it: renewal, past due and its grace, cancelling at the period's end, a move to Run at the paid
+  period's end, promo codes and referral credits are Pro's, a year being only a longer period.
+- **Checkout** (`POST /billing/checkout {plan: "pro", interval: "year"}`): Pro's yearly price.
+  **The move between monthly and yearly** is the customer portal's, as Stripe's own update of the
+  subscription's one item: the portal's settings (`manage`) list Pro's two prices alone, and make
+  the move at once, invoiced then (`always_invoice`): monthly to yearly charges $699 less the
+  unused part of the month; yearly to monthly puts the unused part of the year on the customer's
+  balance, which pays the monthly charges after. Never at the period's end: a change the portal
+  schedules makes a subscription schedule, which the portal then can't cancel, and which
+  `moveToRunAtPeriodEnd`'s `cancel_at_period_end` would fight. The app's Switch to yearly, or to
+  monthly, asks the checkout route with the other interval, which answers the portal's
+  confirmation of that move (a `subscription_update_confirm` flow) for a Pro subscription on and
+  renewing; Manage reaches the same move from the portal's own page. Business's subscriptions are
+  on their own prices of another product, which the portal's settings don't list: no move for them.
+- **The app** (`src/shared/plan.ts`): "OneProfile Pro yearly · $699/yr · save 70%" beside Pro's
+  monthly button on the trial's and the account's plans (the gate's and the Account card's), "Pro
+  yearly · renews Oct 17, 2027" on the line, and Switch to yearly or to monthly by it; from
+  Run, Switch to Pro yearly beside Switch to Pro.
+- **Revenue** (the owner's Overview): Stripe's monthly amount of a yearly subscription is a
+  twelfth of it (`monthlyCentsOf`), and where Stripe can't be asked, a yearly Pro's item counts $58.25.
+- **Terms**: section 4's price table, and section 6's billing, renewal, cancelling, plan moves,
+  the monthly-or-yearly move and its credits, promo codes on a yearly charge and refunds.
 
 ### Promo codes and referrals
 

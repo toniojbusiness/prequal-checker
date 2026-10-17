@@ -1,6 +1,6 @@
 import Stripe from "stripe";
 import { timestamp } from "./http.ts";
-import { BUSINESS_PRODUCT, businessLookupKey, LIVE_STATUSES, type PaymentProvider, PLAN_PRICES_CENTS, planOfLookupKey, PRICE_LOOKUP_KEYS, type PricedPlan, type ProviderSubscription, providerTime, RUN_FROM_METADATA, RUN_PRODUCT, type RunConfirmation, type RunPayment, SignatureInvalid, type WebhookEvent } from "./payments.ts";
+import { BUSINESS_PRODUCT, businessLookupKey, type Interval, isInterval, LIVE_STATUSES, type PaymentProvider, PLAN_PRICES_CENTS, planOfLookupKey, PRICE_LOOKUP_KEYS, type PricedPlan, type ProviderSubscription, providerTime, RUN_FROM_METADATA, RUN_PRODUCT, type RunConfirmation, type RunPayment, SignatureInvalid, type WebhookEvent } from "./payments.ts";
 import { BUSINESS_PLAN, isPlan, RUN_PLAN } from "./plans.ts";
 import { PROMOTION_METADATA_KEY, type ProviderPromotion } from "./promotions.ts";
 import { cachedSecret } from "./secrets.ts";
@@ -37,11 +37,13 @@ export function providerSubscriptionOf(subscription: Stripe.Subscription): Provi
   const price = item?.price;
   const plan = planOfLookupKey(price?.lookup_key) ?? (isPlan(price?.metadata?.plan) ? price.metadata.plan : null);
   const periodEnd = providerTime(item?.current_period_end);
+  const recurring = price?.recurring;
   return {
     id: subscription.id,
     customerId: typeof subscription.customer === "string" ? subscription.customer : subscription.customer.id,
     status: subscription.status,
     plan,
+    interval: recurring?.interval_count === 1 && isInterval(recurring.interval) ? recurring.interval : null,
     currentPeriodEnd: periodEnd,
     cancelsAt: providerTime(subscription.cancel_at) ?? (subscription.cancel_at_period_end ? periodEnd : null),
     endedAt: providerTime(subscription.ended_at),
@@ -130,9 +132,10 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
     });
     return portal;
   };
-  const priceOf = async (plan: PricedPlan) => {
-    const { data } = await (await stripe()).prices.list({ lookup_keys: [PRICE_LOOKUP_KEYS[plan]], active: true, limit: 1 });
-    if (!data[0]) throw new Error(`Stripe has no active price with the lookup key ${PRICE_LOOKUP_KEYS[plan]}: run backend/scripts/stripe.ts setup (docs/deployment.md)`);
+  const priceOf = async (plan: PricedPlan, interval: Interval) => {
+    const key = PRICE_LOOKUP_KEYS[plan][interval];
+    const { data } = await (await stripe()).prices.list({ lookup_keys: [key], active: true, limit: 1 });
+    if (!data[0]) throw new Error(`Stripe has no active price with the lookup key ${key}: run backend/scripts/stripe.ts setup (docs/deployment.md)`);
     return data[0];
   };
   /** Closes the customer's open checkouts (another click, a tab left open): only the one made next can be completed. */
@@ -175,7 +178,7 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
         if (!(err instanceof Stripe.errors.StripeInvalidRequestError) || err.code !== "resource_missing") throw err;
       }
     },
-    async createCheckout({ userId, customerId, plan, priceId, successUrl, cancelUrl }) {
+    async createCheckout({ userId, customerId, plan, interval = "month", priceId, successUrl, cancelUrl }) {
       const client = await stripe();
       const metadata = { userId, plan };
       await closeOpen(client, customerId);
@@ -198,8 +201,8 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
           : await client.checkout.sessions.create({
               ...common,
               mode: "subscription",
-              // Business: the account's own price, as its invitation says; Pro: its price, by its lookup key.
-              line_items: [{ price: plan === BUSINESS_PLAN ? businessPrice(priceId) : (await priceOf(plan as PricedPlan)).id, quantity: 1 }],
+              // Business: the account's own price, as its invitation says; Pro: its monthly or yearly price, by its lookup key.
+              line_items: [{ price: plan === BUSINESS_PLAN ? businessPrice(priceId) : (await priceOf(plan as PricedPlan, interval)).id, quantity: 1 }],
               subscription_data: { metadata },
               // The owner's promo codes (promotions.ts), which Stripe takes off the subscription as its coupon says.
               allow_promotion_codes: true,
@@ -242,9 +245,19 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
       if (!end) throw new Error(`Subscription ${id} has no period end to end at`);
       return { endsAt: end };
     },
-    async createPortal({ customerId, returnUrl }) {
+    async createPortal({ customerId, returnUrl, switchTo }) {
       const client = await stripe();
-      const session = await client.billingPortal.sessions.create({ customer: customerId, return_url: returnUrl, configuration: await portalSettings() });
+      // A move between monthly and yearly: the portal's confirmation of it, with what it charges or credits now (the settings' proration).
+      const flow = switchTo
+        ? {
+            flow_data: {
+              type: "subscription_update_confirm" as const,
+              subscription_update_confirm: { subscription: switchTo.subscriptionId, items: [{ id: switchTo.itemId, price: (await priceOf("pro", switchTo.interval)).id, quantity: 1 }] },
+              after_completion: { type: "redirect" as const, redirect: { return_url: returnUrl } },
+            },
+          }
+        : {};
+      const session = await client.billingPortal.sessions.create({ customer: customerId, return_url: returnUrl, configuration: await portalSettings(), ...flow });
       return { url: session.url };
     },
     async verifyWebhook(body, signature) {

@@ -153,7 +153,7 @@ const api: Api = {
   openInstaller: () => updateActions.push("installer"),
   // No backend, so no account: the Account card stays hidden.
   getAuth: async () => noAccount,
-  getPlan: async () => ({ state: "unknown", plan: null, maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }),
+  getPlan: async () => ({ state: "unknown", plan: null, maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, interval: null }),
   getUpgrade: async () => ({ open: true, message: null }),
   startUpgrade: async () => ({ open: true, message: null }),
   signUp: noBackend,

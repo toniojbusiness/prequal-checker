@@ -288,7 +288,9 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
   has left (`signupsLeft`, never fewer than 0). The clock never ends a trial: its sign-ups do. A
   trial from the 24-hour trial before has 30, none taken. Null otherwise.
 - `account.subscription`, when there is one: its `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`,
-  `EXPIRED`, as the payment provider's webhook writes it), `plan`, `currentPeriodEnd` (null for
+  `EXPIRED`, as the payment provider's webhook writes it), `plan`, `interval` (how often it bills:
+  `month`, or `year` for Pro yearly; `month` for an item written before yearly Pro, all monthly
+  then; null for Run), `currentPeriodEnd` (null for
   Run, which has no period), `cancelAtPeriodEnd`, `graceEndsAt` (3 days from the first failed
   payment, for `PAST_DUE`; null otherwise), and `followedBy`: `run` for a Pro subscription the
   account moved to Run from (`CANCELLED`, on until `currentPeriodEnd`, then Run: from that time
@@ -964,7 +966,8 @@ Token; the current terms accepted (`403 terms_required`), not turned off (`403
 account_disabled`), and not an account that is never billed, the owner's or a running tester's
 (`403 billing_exempt`). Not the other account checks: an account whose trial or subscription is over
 may choose a plan, from any of its computers. Where the app's Subscribe and Switch buttons lead,
-opened in the browser. `plan` is `pro`, `run` or `business`.
+opened in the browser. `plan` is `pro`, `run` or `business`; `interval`, `month` (where none is
+given) or `year`, is how often Pro is billed: `year` is Pro's alone.
 
 OneProfile Business is by the owner's invitation alone: `business` for an account with no open
 invitation (never invited, or its access ended by the owner) is `403 business_not_invited`,
@@ -973,6 +976,7 @@ business_invited`).
 
 ```json
 { "plan": "run" }
+{ "plan": "pro", "interval": "year" }
 200 { "url": "https://checkout.stripe.com/c/pay/cs_test_…", "opens": "checkout" }
 200 { "url": "https://billing.stripe.com/p/session/…", "opens": "portal" }
 ```
@@ -981,15 +985,23 @@ business_invited`).
   its verified email (for receipts) and its user id, and linked to the account
   (`providerCustomerId`, found by GSI1); the account's user id as its `client_reference_id`. Any
   of the customer's checkouts still open are closed first, so only one can be completed. For
-  `pro`: subscribing to Pro's price, found by its lookup key `oneprofile-pro-monthly-199` ($199 a
-  month, paid ahead; the subscriptions on its $59.95 price before, `oneprofile-pro-monthly`,
-  archived, stay on it, still Pro's). For `run`: saving a card (setup mode, cards only, Link hidden), nothing
+  `pro`: subscribing to Pro's price for `interval`, found by its lookup key:
+  `oneprofile-pro-monthly-199` ($199 a month, paid ahead; the subscriptions on its $59.95 price
+  before, `oneprofile-pro-monthly`, archived, stay on it, still Pro's), or for `year`
+  `oneprofile-pro-yearly-699` ($699 a year, paid ahead). For `run`: saving a card (setup mode, cards only, Link hidden), nothing
   charged and no subscription; the page says each run is charged $50 per profile as it starts.
   For `business`: subscribing to the account's own monthly price, its invitation's (`priceId`),
   paid ahead as Pro's; once paid, it takes the place of Run, should the account be on it.
 - On `plan` already (Stripe's word for Pro: a subscription of the customer's on; the table's for
   Run), moving to Run already (a Pro subscription `followedBy` Run), or with Pro not paid up (past
   due or unpaid: its payment to fix first): the customer portal's home page.
+- Pro the other way, monthly to yearly or yearly to monthly, for a Pro subscription on (`active`)
+  and renewing (not set to end, nor moving to Run): the customer portal's confirmation of the
+  move of its item to Pro's price for `interval` (a `subscription_update_confirm` flow, coming back
+  to `done.html`). The portal makes it at once, invoiced then (`always_invoice`): monthly to
+  yearly charges $699 less the unused part of the month; yearly to monthly credits the unused part
+  of the year to the customer's balance, which pays the monthly charges after. The same move is
+  in the portal's own page too (Manage), between Pro's two prices alone.
 - A move between the plans: Pro (paid up) to Run is Run's checkout, which saves the card; once it
   is saved, the webhook sets Pro to end at its period's end, nothing prorated or refunded, and Run
   follows it then. Run to Pro is Pro's checkout; once Pro is paid for, it takes Run's place
@@ -999,7 +1011,8 @@ business_invited`).
 - Checkout comes back to `<downloadsUrl>/billing/success.html` or `cancel.html`: pages saying to
   return to the app. Nothing here changes what the account may do: only the webhook does.
 
-Errors: `400 bad_request` (a plan that isn't `pro`, `run` or `business`), `409 plan_too_small`, `403
+Errors: `400 bad_request` (a plan that isn't `pro`, `run` or `business`, an interval that isn't
+`month` or `year`, or `year` for another plan than Pro), `409 plan_too_small`, `403
 terms_required`, `403 account_disabled`, `403 billing_exempt`, `403 business_not_invited`, `409
 business_invited`, `403 device_removed`.
 
@@ -1213,7 +1226,7 @@ came in:
 
 | Stripe's status | The `SUBSCRIPTION` item |
 | --- | --- |
-| `active`, `trialing` | `ACTIVE` until `currentPeriodEnd`; `CANCELLED` with `currentPeriodEnd` its end when it is set to end then (`cancel_at_period_end`, `cancel_at`), `followedBy` `run` where a move to Run set it so (its metadata's `oneprofile_run_from` is that end) |
+| `active`, `trialing` | `ACTIVE` until `currentPeriodEnd` (with `interval`, its price's: Pro monthly or yearly, a move between them in the portal written as it is made); `CANCELLED` with `currentPeriodEnd` its end when it is set to end then (`cancel_at_period_end`, `cancel_at`), `followedBy` `run` where a move to Run set it so (its metadata's `oneprofile_run_from` is that end) |
 | `past_due` | `PAST_DUE`, `pastDueSince` the first failed payment's event (kept while it stays past due): access for 3 days from it |
 | `canceled` | `CANCELLED`, `currentPeriodEnd` when it ended: no access from then; or, ended at the time a move to Run set, Run's item (`ACTIVE`, `plan` `run`) |
 | `unpaid`, `paused` | `EXPIRED`: no access |

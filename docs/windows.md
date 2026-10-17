@@ -191,6 +191,9 @@ wrong, even a misaligned button, is worth a note with a screenshot.
         saying test mode, with the account's email filled in and $199 a month. Pay with the
         test card `4242 4242 4242 4242`, any future date, any CVC and ZIP. The page you come back
         to says to return to the app; within seconds the card says Pro, renewing in a month.
+        **Switch to yearly** then opens Stripe's portal on confirming the move ($699 a year, less
+        the unused month); confirmed, the card says "Pro yearly · renews <a year on>", with
+        **Switch to monthly** by it.
 15. [ ] **Switch to Run** opens Stripe Checkout for OneProfile Run, saving a card (nothing charged
         now, the page says each run is charged $50 per profile as it starts): save the test card,
         and within seconds the card says "Pro plan · Run from <the Pro month's end>", Pro staying

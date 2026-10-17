@@ -171,6 +171,7 @@ test("the subscription's answer: its status, plan, period, whether it cancels at
   assert.deepEqual(status({ account: accepted, subscription: subscription("PAST_DUE", { pastDueSince: "2026-10-13T08:30:00Z", currentPeriodEnd: "2026-11-01T00:00:00Z" }) }).subscription, {
     status: "PAST_DUE",
     plan: "run",
+    interval: null,
     currentPeriodEnd: "2026-11-01T00:00:00Z",
     cancelAtPeriodEnd: false,
     graceEndsAt: "2026-10-16T08:30:00Z",
@@ -180,6 +181,10 @@ test("the subscription's answer: its status, plan, period, whether it cancels at
   assert.equal(cancelled?.cancelAtPeriodEnd, true);
   assert.equal(cancelled?.graceEndsAt, null);
   assert.equal(status({ account: accepted, subscription: { status: "ACTIVE", plan: "pro" } }).subscription?.currentPeriodEnd, null);
+  // How often it bills: a monthly Pro's item from before yearly Pro has none, as every one was monthly then.
+  assert.equal(status({ account: accepted, subscription: { status: "ACTIVE", plan: "pro" } }).subscription?.interval, "month");
+  assert.equal(status({ account: accepted, subscription: { status: "ACTIVE", plan: "pro", interval: "year" } }).subscription?.interval, "year");
+  assert.equal(status({ account: accepted, subscription: { status: "ACTIVE", plan: "pro", interval: "fortnight" } }).subscription?.interval, "month");
   assert.equal(status({ account: accepted }).subscription, null);
 });
 

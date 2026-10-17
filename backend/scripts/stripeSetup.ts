@@ -1,18 +1,19 @@
 import type Stripe from "stripe";
-import { BUSINESS_PRODUCT, PLAN_PRICES_CENTS, PRICE_LOOKUP_KEYS, PRICED_PLANS, RETIRED_PRICE_LOOKUP_KEYS, RUN_PRODUCT, WEBHOOK_EVENTS } from "../src/lib/payments.ts";
+import { BUSINESS_PRODUCT, INTERVALS, type Interval, PLAN_PRICES_CENTS, PRICE_LOOKUP_KEYS, PRICED_PLANS, type PricedPlan, priceCents, RETIRED_PRICE_LOOKUP_KEYS, RUN_PRODUCT, WEBHOOK_EVENTS } from "../src/lib/payments.ts";
 import { PLANS, type PlanId } from "../src/lib/plans.ts";
 import { PORTAL_METADATA_KEY, PORTAL_SETTINGS, STRIPE_API_VERSION } from "../src/lib/stripe.ts";
 
 /**
  * Sets up an environment's Stripe account (docs/deployment.md, section 9), from an operator's
  * computer with their own AWS credentials, the account's secret key read from Secrets Manager:
- * the plans' products (Pro's with its monthly price, found by lookup key, never by id; Run's with
+ * the plans' products (Pro's with its monthly and yearly prices, found by lookup key, never by id; Run's with
  * none, as each run is charged its amount as it starts, POST /runs; Business's with none of its
  * own, as each account the owner invites is given a price of its own, POST /admin/business, which
  * this leaves as they are); what plans no longer use
  * archived, never deleted, as it has history (Starter's product and prices, Run's metered price,
  * and the meter of runs it billed by, turned off), and in dev and staging the subscriptions still
- * on Run's metered price cancelled; the customer portal's settings; and the webhook endpoint for
+ * on Run's metered price cancelled; the customer portal's settings (Pro's move between its monthly
+ * and yearly prices among them); and the webhook endpoint for
  * the environment's API, whose signing secret goes in the stack's PaymentWebhookSecret. Run again,
  * it changes only what differs: a new price for a plan whose price changed (its lookup key moved
  * to it, the old one archived; or under a new lookup key, the prices of the keys before archived),
@@ -22,7 +23,7 @@ import { PORTAL_METADATA_KEY, PORTAL_SETTINGS, STRIPE_API_VERSION } from "../src
 
 /** Each plan's product, by an id of ours. */
 export const PRODUCTS: Readonly<Record<PlanId, { id: string; name: string; description: string; unitLabel?: string }>> = {
-  pro: { id: "oneprofile-pro", name: "OneProfile Pro", description: "2 computers and any number of profiles, billed monthly" },
+  pro: { id: "oneprofile-pro", name: "OneProfile Pro", description: "2 computers and any number of profiles, billed monthly or yearly" },
   // Its unit, as the page where a customer confirms a run's payment names it: "1 run".
   run: { id: RUN_PRODUCT, name: "OneProfile Run", description: `1 computer and any number of profiles, ${dollars(PLAN_PRICES_CENTS.run)} per profile per run, charged when the run starts`, unitLabel: "run" },
   business: { id: BUSINESS_PRODUCT, name: "OneProfile Business", description: "Any number of computers and profiles, several at once, by invitation: billed monthly at the price agreed for the account" },
@@ -82,39 +83,45 @@ export async function setUpStripe(deps: SetupDeps, options: SetupOptions = {}): 
     } else say(`product ${product.id}: as it should be`);
   }
 
+  // Each priced plan's price for each interval, by its lookup key: the ids the portal's move between them lists (null in a dry run, for one not made yet).
+  const priceIds = new Map<string, string | null>();
   for (const plan of PRICED_PLANS) {
     const product = PRODUCTS[plan];
-    const lookupKey = PRICE_LOOKUP_KEYS[plan];
-    const [current] = (await stripe.prices.list({ lookup_keys: [lookupKey], limit: 1 })).data;
-    const amount = PLAN_PRICES_CENTS[plan];
-    const recurring = current?.recurring;
-    const right =
-      current &&
-      current.unit_amount === amount &&
-      current.currency === "usd" &&
-      recurring?.interval === "month" &&
-      recurring.interval_count === 1 &&
-      recurring.usage_type === "licensed" &&
-      current.active &&
-      (typeof current.product === "string" ? current.product : current.product.id) === product.id;
-    if (right) {
-      say(`price ${lookupKey}: ${current.id}, ${dollars(amount)} a month`);
-      continue;
+    for (const interval of INTERVALS) {
+      const lookupKey = PRICE_LOOKUP_KEYS[plan][interval];
+      const [current] = (await stripe.prices.list({ lookup_keys: [lookupKey], limit: 1 })).data;
+      const amount = priceCents(plan, interval);
+      const recurring = current?.recurring;
+      const right =
+        current &&
+        current.unit_amount === amount &&
+        current.currency === "usd" &&
+        recurring?.interval === interval &&
+        recurring.interval_count === 1 &&
+        recurring.usage_type === "licensed" &&
+        current.active &&
+        (typeof current.product === "string" ? current.product : current.product.id) === product.id;
+      if (right) {
+        say(`price ${lookupKey}: ${current.id}, ${dollars(amount)} a ${interval}`);
+        priceIds.set(lookupKey, current.id);
+        continue;
+      }
+      // A price's amount can't change: a new one takes the lookup key, and the old one is archived.
+      const made = await act(`create price ${lookupKey}: ${dollars(amount)} a ${interval}${current ? `, in place of ${current.id}` : ""}`, () =>
+        stripe.prices.create({
+          product: product.id,
+          currency: "usd",
+          unit_amount: amount,
+          recurring: { interval, interval_count: 1 },
+          lookup_key: lookupKey,
+          transfer_lookup_key: true,
+          metadata: { plan },
+          nickname: `${product.name}, ${interval === "year" ? "yearly" : "monthly"}`,
+        }),
+      );
+      priceIds.set(lookupKey, made?.id ?? null);
+      if (current?.active) await act(`archive price ${current.id}`, () => stripe.prices.update(current.id, { active: false }));
     }
-    // A price's amount can't change: a new one takes the lookup key, and the old one is archived.
-    await act(`create price ${lookupKey}: ${dollars(amount)} a month${current ? `, in place of ${current.id}` : ""}`, () =>
-      stripe.prices.create({
-        product: product.id,
-        currency: "usd",
-        unit_amount: amount,
-        recurring: { interval: "month", interval_count: 1 },
-        lookup_key: lookupKey,
-        transfer_lookup_key: true,
-        metadata: { plan },
-        nickname: `${product.name}, monthly`,
-      }),
-    );
-    if (current?.active) await act(`archive price ${current.id}`, () => stripe.prices.update(current.id, { active: false }));
   }
 
   // The plans' prices before, under lookup keys of their own: archived, never deleted, and the subscriptions on them left as they are.
@@ -149,8 +156,8 @@ export async function setUpStripe(deps: SetupDeps, options: SetupOptions = {}): 
     else say(`product ${id}: ${retired ? "archived" : "none"}, as it should be`);
   }
 
-  // The portal: the card, the invoices and cancelling Pro. No move between the plans: Run has no
-  // subscription to move to, so the app's Switch opens a checkout.
+  // The portal: the card, the invoices, Pro between monthly and yearly, and cancelling Pro. No move
+  // between the plans: Run has no subscription to move to, so the app's Switch opens a checkout.
   const configurations = await stripe.billingPortal.configurations.list({ limit: 100 });
   const wantedPortal = {
     name: "OneProfile: your subscription",
@@ -162,8 +169,16 @@ export async function setUpStripe(deps: SetupDeps, options: SetupOptions = {}): 
       payment_method_update: { enabled: true },
       // At the period's end: the terms keep access until the period ends, and refund nothing.
       subscription_cancel: { enabled: true, mode: "at_period_end" as const, proration_behavior: "none" as const, cancellation_reason: { enabled: true, options: ["too_expensive", "missing_features", "switched_service", "unused", "other"] as Array<"too_expensive" | "missing_features" | "switched_service" | "unused" | "other"> } },
-      // Off, with no products left listed: Stripe checks those of the plans before, Starter's archived price among them.
-      subscription_update: { enabled: false, default_allowed_updates: "" as const, products: "" as const },
+      // Pro's prices alone, monthly and yearly (no plan's before, archived, nor Business's own): the move
+      // takes effect at once, invoiced then, the yearly price less the month's unused part, or the
+      // year's unused part credited to the monthly charges after (the terms, section 6). None is
+      // scheduled for the period's end: the portal can't cancel a subscription with a change scheduled.
+      subscription_update: {
+        enabled: true,
+        default_allowed_updates: ["price" as const],
+        products: PRICED_PLANS.map((plan) => ({ product: PRODUCTS[plan].id, prices: INTERVALS.map((interval) => priceIdOf(priceIds, plan, interval)) })),
+        proration_behavior: "always_invoice" as const,
+      },
     },
     metadata: { [PORTAL_METADATA_KEY]: PORTAL_SETTINGS },
   };
@@ -204,6 +219,11 @@ export async function setUpStripe(deps: SetupDeps, options: SetupOptions = {}): 
   });
   if (endpoint) await act(`delete webhook endpoint ${endpoint.id}`, () => stripe.webhookEndpoints.del(endpoint.id));
   return { webhookEndpoint: made?.id ?? null };
+}
+
+/** The id of the plan's price for `interval`, as the setup found or made it; in a dry run, a placeholder for one not made yet. */
+function priceIdOf(priceIds: ReadonlyMap<string, string | null>, plan: PricedPlan, interval: Interval): string {
+  return priceIds.get(PRICE_LOOKUP_KEYS[plan][interval]) ?? `(new ${PRICE_LOOKUP_KEYS[plan][interval]})`;
 }
 
 /** `cents` in dollars, whole dollars without cents: "$199", "$19.95". */

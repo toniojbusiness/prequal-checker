@@ -4,11 +4,14 @@ const NAMES = { pro: "Pro", run: "Run", business: "Business" } as const;
 
 /**
  * The plans' prices, as the terms of service give them (legal/terms-of-service.md, section 4): for
- * saying what each costs, OneProfile Pro's a month and OneProfile Run's a run of one profile.
- * Stripe charges what the backend asks (Pro's price, backend/scripts/stripeSetup.ts; Run's amount,
- * backend/src/lib/payments.ts); a test keeps these the terms'.
+ * saying what each costs, OneProfile Pro's a month and a year, and OneProfile Run's a run of one
+ * profile. Stripe charges what the backend asks (Pro's prices, backend/scripts/stripeSetup.ts;
+ * Run's amount, backend/src/lib/payments.ts); a test keeps these the terms'.
  */
-export const PLAN_PRICES = { pro: "$199", run: "$50" } as const;
+export const PLAN_PRICES = { pro: "$199", proYearly: "$699", run: "$50" } as const;
+
+/** What Pro yearly saves on twelve months of monthly Pro, in whole percent, rounded down: "70%". */
+export const YEARLY_SAVING = `${Math.floor(100 - (100 * Number(PLAN_PRICES.proYearly.slice(1))) / (12 * Number(PLAN_PRICES.pro.slice(1))))}%`;
 
 /** What a referral earns the friend whose code it was, as the terms give it (legal/terms-of-service.md, section 6): taken off their next charges. */
 export const REFERRAL_CREDIT = "$50";
@@ -95,19 +98,32 @@ export interface PlanAction {
   kind: UpgradeAction;
   label: string;
   plan?: "pro" | "run" | "business";
+  /** How often Pro is billed: each month (where none is given) or each year. */
+  interval?: "month" | "year";
   detail?: string;
 }
 
-/** Subscribe to either plan, each button saying what it costs and covers, the same facts for both (the terms' table): Run first, Pro the main one. */
+/**
+ * Subscribe to a plan, each button saying what it costs and covers, the same facts for each (the
+ * terms' table): Run first, then Pro yearly beside Pro monthly, the main one.
+ */
 const SUBSCRIBE_ACTIONS: readonly PlanAction[] = [
   { kind: "subscribe", label: `OneProfile Run · ${RUN_CHARGE}`, plan: "run", detail: `${RUN_CHARGE}, on the card you save, for 1 computer and any number of profiles` },
+  { kind: "subscribe", label: `OneProfile Pro yearly · ${PLAN_PRICES.proYearly}/yr · save ${YEARLY_SAVING}, 2 computers · unlimited profiles`, plan: "pro", interval: "year", detail: `${PLAN_PRICES.proYearly} a year, ${YEARLY_SAVING} less than monthly, for 2 computers and any number of profiles` },
   { kind: "subscribe", label: `OneProfile Pro · ${PLAN_PRICES.pro}/mo · 2 computers · unlimited profiles`, plan: "pro", detail: `${PLAN_PRICES.pro} a month for 2 computers and any number of profiles` },
 ];
 
-/** A move to the other plan, from a paid one (a checkout of it): to Pro's 2 computers, or to Run's runs once the Pro month paid for ends. */
-export const SWITCH_ACTIONS: Readonly<Record<"pro" | "run", PlanAction>> = {
+/**
+ * A move from a paid plan: to the other plan (a checkout of it), to Pro's 2 computers, monthly or
+ * yearly, or to Run's runs once the Pro period paid for ends; or Pro between monthly and yearly (the
+ * customer portal's confirmation of it, at once: the terms, section 6).
+ */
+export const SWITCH_ACTIONS: Readonly<Record<"pro" | "proYearly" | "run" | "yearly" | "monthly", PlanAction>> = {
   pro: { kind: "switch", label: "Switch to Pro", plan: "pro", detail: `${PLAN_PRICES.pro} a month for 2 computers and any number of profiles` },
+  proYearly: { kind: "switch", label: "Switch to Pro yearly", plan: "pro", interval: "year", detail: `${PLAN_PRICES.proYearly} a year, ${YEARLY_SAVING} less than monthly, for 2 computers and any number of profiles` },
   run: { kind: "switch", label: "Switch to Run", plan: "run", detail: `${RUN_CHARGE}, for 1 computer and any number of profiles, from the end of the Pro month you paid for` },
+  yearly: { kind: "switch", label: "Switch to yearly", plan: "pro", interval: "year", detail: `${PLAN_PRICES.proYearly} a year instead of ${PLAN_PRICES.pro} a month, ${YEARLY_SAVING} less: charged now, less the unused part of this month` },
+  monthly: { kind: "switch", label: "Switch to monthly", plan: "pro", interval: "month", detail: `${PLAN_PRICES.pro} a month instead of ${PLAN_PRICES.proYearly} a year: the unused part of your year is credited to your monthly charges` },
 };
 
 /**
@@ -152,9 +168,10 @@ export function promotionWords(promotion: { percentOff: number | null; amountOff
  * What the Account card says about the account, from the backend's answer (PlanView): a panel
  * with a title, what it means and what to do, a time counted down to, and the buttons that help
  * (a plan to subscribe to, Resubscribe, Fix payment); or, for a paid plan in good standing (with
- * Manage, and a switch to the other plan), the owner's account or a tester's, a line ("Pro plan ·
- * renews Nov 13", "Run plan · $50 a run", "Pro plan · Run from Nov 13", "Owner · unrestricted,
- * never billed", "Pro tester · through Nov 30"). An explanation only: the backend decides what the
+ * Manage, and a switch to the other plan, or Pro the other way), the owner's account or a
+ * tester's, a line ("Pro plan · renews Nov 13", "Pro yearly · renews Oct 17, 2027", "Run
+ * plan · $50 a run", "Pro plan · Run from Nov 13", "Owner · unrestricted, never billed", "Pro
+ * tester · through Nov 30"). An explanation only: the backend decides what the
  * account may do, at every request.
  */
 export interface PlanStatus {
@@ -189,7 +206,12 @@ export interface DateFormat {
 export function planStatus(view: PlanView, now: number = Date.now(), format: DateFormat = {}): PlanStatus | null {
   if (view.state === "unknown" || view.reason === "terms_required") return null;
   const name = view.plan ? NAMES[view.plan] : null;
-  const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(format.locale, { month: "short", day: "numeric", timeZone: format.timeZone }) : null);
+  // With its year where it isn't this one's: a yearly Pro's renewal, a year ahead.
+  const year = (date: Date) => date.toLocaleDateString(format.locale, { year: "numeric", timeZone: format.timeZone });
+  const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(format.locale, { month: "short", day: "numeric", timeZone: format.timeZone, ...(year(new Date(iso)) === year(new Date(now)) ? {} : { year: "numeric" }) }) : null);
+  // What a Pro subscription's paid period is: a year, billed yearly; otherwise a month.
+  const yearly = view.interval === "year";
+  const period = yearly ? "year" : "month";
   const at = (iso: string | null) => (iso ? `${day(iso)} at ${new Date(iso).toLocaleTimeString(format.locale, { hour: "numeric", minute: "2-digit", timeZone: format.timeZone })}` : null);
   const base = { until: null, actions: [], line: false, note: null } as const;
   const subscribe = { actions: SUBSCRIBE_ACTIONS, note: RUN_EXPLAINED } as const;
@@ -212,17 +234,21 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
     case "ACTIVE": {
       const renews = day(view.periodEnd);
       // Run's runs are each charged as they start, nothing renewing; Pro renews, paid ahead.
-      const when = view.plan === "run" ? `${PLAN_PRICES.run} a run` : renews ? (view.cancelAtPeriodEnd ? `ends ${renews}` : `renews ${renews}`) : "active";
-      const other = view.plan === "run" ? SWITCH_ACTIONS.pro : view.plan === "pro" ? SWITCH_ACTIONS.run : null;
+      const renewal = renews ? (view.cancelAtPeriodEnd ? `ends ${renews}` : `renews ${renews}`) : "active";
+      const when = view.plan === "run" ? `${PLAN_PRICES.run} a run` : renewal;
+      // From Run, Pro either way; from Pro, Run (once its period paid for ends), and Pro the other way.
+      const toRun = yearly ? { ...SWITCH_ACTIONS.run, detail: SWITCH_ACTIONS.run.detail?.replace("Pro month", "Pro year") } : SWITCH_ACTIONS.run;
+      const others = view.plan === "run" ? [SWITCH_ACTIONS.pro, SWITCH_ACTIONS.proYearly] : view.plan === "pro" ? [toRun, yearly ? SWITCH_ACTIONS.monthly : SWITCH_ACTIONS.yearly] : [];
       return {
         ...base,
         kind: "active",
         tone: "ok",
         pill: "Signed in",
-        title: `${name ?? "Your"} plan`,
+        // "Pro yearly · renews Oct 17, 2027": short enough for the line beside Manage.
+        title: view.plan === "pro" && yearly ? "Pro yearly" : `${name ?? "Your"} plan`,
         text: when,
         line: true,
-        actions: [...(other ? [other] : []), { kind: "manage", label: "Manage" }],
+        actions: [...others, { kind: "manage", label: "Manage" }],
         note: view.plan === "run" ? runsSoFar(view.usage) : null,
       };
     }
@@ -239,7 +265,7 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
         tone: "warn",
         pill: "Payment issue",
         title: "Payment didn't go through",
-        text: `We couldn't take this month's payment for ${name ?? "your plan"}. OneProfile keeps working ${grace ? `until ${grace}` : "for 3 days"} while you update your payment method.`,
+        text: `We couldn't take this ${period}'s payment for ${name ?? "your plan"}. OneProfile keeps working ${grace ? `until ${grace}` : "for 3 days"} while you update your payment method.`,
         until: graceEndsAt,
         actions: fix,
       };
@@ -263,7 +289,7 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
           text: ends ? `Run from ${ends}` : "Run next",
           line: true,
           actions: [{ kind: "manage", label: "Manage" }],
-          note: `${name ?? "Your plan"} stays on ${ends ? `until ${ends}` : "until the end of the month you paid for"}, then OneProfile Run: ${RUN_CHARGE}.`,
+          note: `${name ?? "Your plan"} stays on ${ends ? `until ${ends}` : `until the end of the ${period} you paid for`}, then OneProfile Run: ${RUN_CHARGE}.`,
         };
       }
       return {
@@ -272,7 +298,7 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
         tone: "info",
         pill: "Cancelled",
         title: "Subscription cancelled",
-        text: `${name ?? "Your plan"} stays on ${ends ? `until ${ends}` : "until the end of the month you paid for"}, and you won't be charged again. Resubscribe to keep it after that.`,
+        text: `${name ?? "Your plan"} stays on ${ends ? `until ${ends}` : `until the end of the ${period} you paid for`}, and you won't be charged again. Resubscribe to keep it after that.`,
         actions: [{ kind: "resubscribe", label: "Resubscribe" }],
       };
     }

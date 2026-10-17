@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { machineIdOf, machineKeyOf, machineKeyReader, type MachineIdSources } from "../src/main/api/machineKey";
-import { atProfileLimit, claimRefusal, countdown, lastDay, PLAN_PRICES, planStatus, profileLimitNote, profileLimitOf, replaceQuestion, RUN_EXPLAINED, runsSoFar, termLines, TRIAL_SIGNUPS, trialLeft } from "../src/shared/plan";
+import { atProfileLimit, claimRefusal, countdown, lastDay, PLAN_PRICES, planStatus, profileLimitNote, profileLimitOf, replaceQuestion, RUN_EXPLAINED, runsSoFar, termLines, TRIAL_SIGNUPS, trialLeft, YEARLY_SAVING } from "../src/shared/plan";
 import type { PlanView } from "../src/shared/types";
 
 const MAC_ID = "564D8B3C-1A2B-4C3D-9E8F-0123456789AB";
@@ -74,11 +74,12 @@ test("the machine key is read once a process, and again after a read that found 
 });
 
 const NOW = Date.parse("2026-10-14T12:00:00Z");
-const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view });
+const plan = (view: Partial<PlanView>): PlanView => ({ state: "TRIAL", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "trial", trialSignupsLeft: 27, trialSignups: 30, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, interval: null, ...view });
 const status = (view: Partial<PlanView>, now = NOW) => planStatus(plan(view), now, { locale: "en-US", timeZone: "UTC" });
 
 const SUBSCRIBE = [
   { kind: "subscribe", label: "OneProfile Run · $50 per profile per run, charged when the run starts", plan: "run", detail: "$50 per profile per run, charged when the run starts, on the card you save, for 1 computer and any number of profiles" },
+  { kind: "subscribe", label: "OneProfile Pro yearly · $699/yr · save 70%, 2 computers · unlimited profiles", plan: "pro", interval: "year", detail: "$699 a year, 70% less than monthly, for 2 computers and any number of profiles" },
   { kind: "subscribe", label: "OneProfile Pro · $199/mo · 2 computers · unlimited profiles", plan: "pro", detail: "$199 a month for 2 computers and any number of profiles" },
 ];
 
@@ -130,7 +131,7 @@ test("the countdown: days and hours, hours and minutes, minutes and seconds, the
   assert.equal(countdown(NOW - 5000, NOW), "Ending now");
 });
 
-test("a paid plan is a line: Pro's renewal, a switch to Run, and Manage (Stripe's billing page)", () => {
+test("a paid plan is a line: Pro's renewal, a switch to Run, Pro the other way (monthly or yearly), and Manage (Stripe's billing page)", () => {
   assert.deepEqual(status({ state: "ACTIVE", plan: "pro", reason: "subscription_active", periodEnd: "2026-11-13T00:00:00Z" }), {
     kind: "active",
     tone: "ok",
@@ -140,23 +141,40 @@ test("a paid plan is a line: Pro's renewal, a switch to Run, and Manage (Stripe'
     until: null,
     actions: [
       { kind: "switch", label: "Switch to Run", plan: "run", detail: "$50 per profile per run, charged when the run starts, for 1 computer and any number of profiles, from the end of the Pro month you paid for" },
+      { kind: "switch", label: "Switch to yearly", plan: "pro", interval: "year", detail: "$699 a year instead of $199 a month, 70% less: charged now, less the unused part of this month" },
       { kind: "manage", label: "Manage" },
     ],
     line: true,
     note: null,
   });
   assert.equal(status({ state: "ACTIVE", reason: "subscription_active" })?.text, "active");
+  assert.equal(status({ state: "ACTIVE", plan: "pro", reason: "subscription_active", periodEnd: "2026-11-13T00:00:00Z", interval: "month" })?.text, "renews Nov 13", "monthly said as before");
+  // Yearly: said so, its renewal a year ahead with its year, and the switch back to monthly.
+  const yearly = status({ state: "ACTIVE", plan: "pro", reason: "subscription_active", periodEnd: "2027-10-14T12:00:00Z", interval: "year" });
+  assert.deepEqual([yearly?.title, yearly?.text, yearly?.line], ["Pro yearly", "renews Oct 14, 2027", true]);
+  assert.deepEqual(yearly?.actions, [
+    { kind: "switch", label: "Switch to Run", plan: "run", detail: "$50 per profile per run, charged when the run starts, for 1 computer and any number of profiles, from the end of the Pro year you paid for" },
+    { kind: "switch", label: "Switch to monthly", plan: "pro", interval: "month", detail: "$199 a month instead of $699 a year: the unused part of your year is credited to your monthly charges" },
+    { kind: "manage", label: "Manage" },
+  ]);
+  assert.equal(status({ state: "ACTIVE", plan: "pro", reason: "subscription_active", periodEnd: "2027-10-14T12:00:00Z", interval: "year", cancelAtPeriodEnd: true })?.text, "ends Oct 14, 2027");
+  assert.equal(YEARLY_SAVING, "70%", "$699 against 12 × $199 ($2,388)");
 });
 
-test("a plan button's terms break after a comma, never mid-phrase: Run's in two lines, Pro's in one", () => {
+test("a plan button's terms break after a comma, never mid-phrase: Run's and Pro yearly's in two lines, Pro's in one", () => {
   assert.deepEqual(termLines("$50 per profile per run, charged when the run starts"), ["$50 per profile per run,", "charged when the run starts"]);
   assert.deepEqual(termLines("$199/mo · 2 computers · unlimited profiles"), ["$199/mo · 2 computers · unlimited profiles"]);
+  assert.deepEqual(termLines("$699/yr · save 70%, 2 computers · unlimited profiles"), ["$699/yr · save 70%,", "2 computers · unlimited profiles"], "Pro yearly's in two");
 });
 
 test("a Run plan's line: what a run costs, its runs this month and what they were charged, and a switch to Pro", () => {
   const run = status({ state: "ACTIVE", plan: "run", reason: "subscription_active", usage: { runs: 2, centsPerRun: 5000 } });
   assert.deepEqual([run?.title, run?.text, run?.note, run?.line], ["Run plan", "$50 a run", "2 runs this month · $100 charged", true]);
-  assert.deepEqual(run?.actions, [{ kind: "switch", label: "Switch to Pro", plan: "pro", detail: "$199 a month for 2 computers and any number of profiles" }, { kind: "manage", label: "Manage" }]);
+  assert.deepEqual(run?.actions, [
+    { kind: "switch", label: "Switch to Pro", plan: "pro", detail: "$199 a month for 2 computers and any number of profiles" },
+    { kind: "switch", label: "Switch to Pro yearly", plan: "pro", interval: "year", detail: "$699 a year, 70% less than monthly, for 2 computers and any number of profiles" },
+    { kind: "manage", label: "Manage" },
+  ]);
   assert.deepEqual([runsSoFar({ runs: 1, centsPerRun: 5000 }), runsSoFar({ runs: 0, centsPerRun: 5000 }), runsSoFar({ runs: 25, centsPerRun: 5000 }), runsSoFar({ runs: 2, centsPerRun: 1995 }), runsSoFar(null)], ["1 run this month · $50 charged", "No runs yet this month", "25 runs this month · $1,250 charged", "2 runs this month · $39.90 charged", null]);
   assert.equal(status({ state: "ACTIVE", plan: "run", reason: "subscription_active" })?.note, null, "nothing said where the backend doesn't");
 });
@@ -191,6 +209,7 @@ test("a payment that failed: its grace counted down with Fix payment, then pause
   assert.equal(paused?.title, "Pro is paused");
   assert.match(paused?.text ?? "", /more than 3 days late/);
   assert.deepEqual(paused?.actions, [{ kind: "fix-payment", label: "Fix payment" }]);
+  assert.match(status({ state: "PAST_DUE", reason: "past_due_grace", graceEndsAt: "2026-10-16T18:30:00Z", interval: "year" })?.text ?? "", /^We couldn't take this year's payment for Pro\./, "a yearly renewal's");
 });
 
 test("cancelled: on until its period's end, with Resubscribe; then ended, with either plan", () => {
@@ -198,6 +217,7 @@ test("cancelled: on until its period's end, with Resubscribe; then ended, with e
   assert.equal(cancelled?.kind, "cancelled");
   assert.equal(cancelled?.text, "Pro stays on until Nov 13, and you won't be charged again. Resubscribe to keep it after that.");
   assert.deepEqual(cancelled?.actions, [{ kind: "resubscribe", label: "Resubscribe" }]);
+  assert.equal(status({ state: "CANCELLED", plan: "pro", reason: "cancelled_until_period_end", periodEnd: null, cancelAtPeriodEnd: true, interval: "year" })?.text, "Pro stays on until the end of the year you paid for, and you won't be charged again. Resubscribe to keep it after that.");
   const ended = status({ state: "EXPIRED", allowed: false, reason: "subscription_ended", periodEnd: "2026-10-01T00:00:00Z" });
   assert.equal(ended?.kind, "subscription-ended");
   assert.equal(ended?.title, "Your subscription has ended");
@@ -232,7 +252,7 @@ test("nothing before the backend says, or while the terms are to be accepted", (
 
 test("the prices and the trial's sign-ups said are the terms of service's, and the contact is theirs", () => {
   const terms = readFileSync(`${__dirname}/../legal/terms-of-service.md`, "utf8");
-  assert.ok(terms.includes(`| Price | ${PLAN_PRICES.pro} a month | ${PLAN_PRICES.run} per profile per run |`));
+  assert.ok(terms.includes(`| Price | ${PLAN_PRICES.pro} a month, or ${PLAN_PRICES.proYearly} a year | ${PLAN_PRICES.run} per profile per run |`));
   assert.ok(terms.includes(`free for ${TRIAL_SIGNUPS} sign-ups`), "the trial's size");
   assert.ok(terms.includes("u/tonioreign"));
 });

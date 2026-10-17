@@ -988,14 +988,17 @@ export interface PlanView {
   cancelAtPeriodEnd: boolean;
   /** A past-due subscription's end of grace (ISO 8601): 3 days from the first failed payment. */
   graceEndsAt: string | null;
-  /** The plan that follows a cancelled one at its end: Run, where the account switched to it from Pro (Pro runs to the end of the month paid for). */
+  /** The plan that follows a cancelled one at its end: Run, where the account switched to it from Pro (Pro runs to the end of the period paid for). */
   followedBy: "run" | null;
+  /** How often the subscription bills: Pro (or Business) each month, Pro each year; null on Run, or with no subscription. */
+  interval: "month" | "year" | null;
 }
 
 /**
  * What a Subscribe, Switch, Resubscribe, Fix payment, Manage, Update card or Confirm payment button
- * asks for (src/main/api/upgradeService.ts): a plan bought (Stripe Checkout: Pro's or Business's
- * subscription, or Run's card saved), a move to the other plan (a checkout of it), a cancelled subscription kept,
+ * asks for (src/main/api/upgradeService.ts): a plan bought (Stripe Checkout: Pro's, monthly or yearly, or Business's
+ * subscription, or Run's card saved), a move to the other plan (a checkout of it) or Pro's move between monthly and
+ * yearly (the customer portal's confirmation of it), a cancelled subscription kept,
  * the card changed, or the subscription managed (Stripe's customer portal); or a run's payment its
  * card's bank asked the customer to confirm (Stripe's page for that run).
  */
@@ -1569,7 +1572,7 @@ export interface Api {
   /** Whether the Subscribe, Upgrade, Fix payment and Manage buttons can do anything. */
   getUpgrade(): Promise<UpgradeView>;
   /** What such a button asks for, for `plan` where it buys one: Stripe's page, opened in the browser. */
-  startUpgrade(action: UpgradeAction, plan?: "pro" | "run" | "business"): Promise<UpgradeView>;
+  startUpgrade(action: UpgradeAction, plan?: "pro" | "run" | "business", interval?: "month" | "year"): Promise<UpgradeView>;
   /**
    * Makes an account, `agreed` being the terms checkbox (it must be ticked), and signs in to it: the
    * backend checks the email, and emails nothing. A friend's `referralCode`, if typed, is entered once the terms are accepted.

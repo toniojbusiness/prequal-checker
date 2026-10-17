@@ -105,10 +105,10 @@ export function registerAccountIpc(
     fromSidebar(event);
     return upgrade().view();
   });
-  ipcMain.handle("upgrade:start", (event, action: unknown, plan: unknown): Promise<UpgradeView> => {
+  ipcMain.handle("upgrade:start", (event, action: unknown, plan: unknown, interval: unknown): Promise<UpgradeView> => {
     fromSidebar(event);
     if (!UPGRADE_ACTIONS.includes(action as UpgradeAction)) return Promise.resolve(upgrade().view());
-    return upgrade().start(action as UpgradeAction, plan === "pro" || plan === "run" || plan === "business" ? plan : undefined);
+    return upgrade().start(action as UpgradeAction, plan === "pro" || plan === "run" || plan === "business" ? plan : undefined, interval === "month" || interval === "year" ? interval : undefined);
   });
   let watchingTesters = false;
   const tester = (channel: string, work: (...args: unknown[]) => Promise<TestersView>) =>

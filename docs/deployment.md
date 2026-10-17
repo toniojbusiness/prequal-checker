@@ -244,7 +244,8 @@ secret lives in the stack's `PaymentWebhookSecret`, which the webhook alone read
 
 The plans in Stripe: **OneProfile Pro**, product `oneprofile-pro`, $199 a month (price lookup key
 `oneprofile-pro-monthly-199`, paid ahead; its $59.95 price before, `oneprofile-pro-monthly`, is
-archived by the setup, and the subscriptions on it stay there), and **OneProfile Run**, product
+archived by the setup, and the subscriptions on it stay there) or $699 a year (price lookup key
+`oneprofile-pro-yearly-699`, paid ahead), and **OneProfile Run**, product
 `oneprofile-run`, with no price: choosing Run saves a card (Checkout in setup mode), and `POST
 /runs` charges each run $50 on it as it starts, one PaymentIntent a run, refunding a run that never started (`POST
 /runs/{runId}/refund`, and the hourly sweep, `runsSweep`). Starter's product (`oneprofile-starter`)
@@ -274,12 +275,13 @@ are. The Business functions read the environment's key as the billing functions 
    ```
 
 2. Deploy the environment (section 5), so its routes and outputs exist.
-3. Run the setup, a dry run first. It makes the products (Pro's, Run's and Business's) and Pro's price (by lookup key), archives
+3. Run the setup, a dry run first. It makes the products (Pro's, Run's and Business's) and Pro's monthly and yearly prices (by lookup key), archives
    Starter's and Run's old metered price, turns Run's old meter off, and in dev and staging
    cancels any subscription still on that price (nothing invoiced; in prod one stops the setup, to
    be moved by hand), makes the customer portal's settings (`manage`: the card, the invoices,
-   cancelling Pro at the period's end; no move between the plans, so the app's Switch opens a
-   checkout) and turns off the two of the plans before, and makes the webhook endpoint for the
+   Pro between its monthly and yearly prices, at once and invoiced then, cancelling Pro at the
+   period's end; no move between the plans, so the app's Switch opens a checkout) and turns off
+   the two of the plans before, and makes the webhook endpoint for the
    environment's API, its events `WEBHOOK_EVENTS` (with `invoice.created`, which puts referral
    credits on a renewal's draft: an environment set up before promo codes and referrals gets it
    at its next run), whose signing secret it puts in the stack's `PaymentWebhookSecret`. Run
@@ -1632,6 +1634,22 @@ Business price (archived) and their mailboxes:
   write, and one run from the mounted disk image, offered test.5 to download with "It can't install
   itself: this account can't change ..." and "... while OneProfile runs from its disk image: drag
   OneProfile to Applications, then open it there."
+- **Pro yearly at $699** (dev, 2026-10-18, deployed from the branch under the dev lock, the diff
+  only the functions' code; master's Deploy dev redeployed master over it once, so it was deployed
+  again): the Stripe setup made the price `oneprofile-pro-yearly-699` ($699 a year), updated Pro's
+  product description ("billed monthly or yearly") and the `manage` portal settings (Pro between its
+  two prices, `always_invoice`). Two throwaway accounts through the app's services: one's
+  **OneProfile Pro yearly** opened Checkout saying "$699.00 per year" ("$58.25 / month billed
+  annually"), paid with 4242: `GET /me` `ACTIVE` Pro, `interval` `year`, renewing a year on.
+  **Switch to monthly** opened the portal's confirmation (credit of the unused year −$699.00,
+  $199.00 charged, $500.00 left on the balance, $0.00 due); confirmed, Stripe's subscription moved
+  to `oneprofile-pro-monthly-199` and `GET /me` said `interval` `month`, renewing in a month.
+  **Switch to yearly** then charged $500.03 less the $500.02 balance and moved it back (`year`).
+  Manage's portal page offered the same move (Monthly, Yearly). The other, on a test clock: its
+  yearly renewal a year on was invoiced $699 and paid, `GET /me` renewing a year later; with a card
+  that fails, the next year's renewal made it `PAST_DUE` with 3 days' grace, as a monthly one;
+  paid, `ACTIVE`; cancelled, `CANCELLED` until the year's end. Both accounts, their items and
+  Stripe customers were deleted after.
 
 The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing
