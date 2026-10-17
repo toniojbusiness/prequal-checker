@@ -4,7 +4,7 @@
 // marks, how few rows it makes, and how fast it filters; the Simple sign-ups tab and Overview
 // card; a search that matches nothing; the owner's Admin view; the update banner over it all; done
 // sites left out until Show finished, the category and New chips, the first-run guide's test run,
-// and a YOLO run's progress header.
+// a YOLO run's progress header, and Report a problem.
 import { app, BrowserWindow } from "electron";
 import { build } from "esbuild";
 import assert from "node:assert/strict";
@@ -412,6 +412,33 @@ app.whenReady().then(async () => {
       assert.deepEqual(await header(), seen, "another tab shows the same run");
       await js(`window.testHooks.emit("yolo", ${JSON.stringify({ ...run, endedAt: at(0) })}); window.testHooks.emit("status", ${JSON.stringify({ siteId: list[8]!.id, state: "cancelled", message: "Stopped" })}); ${frame}`);
       assert.equal((await header()).hidden, true, "an ended run has no progress header");
+    });
+
+    await check("Report a problem opens over the app, shows what is sent and the note as it goes, sends the report shown, and closes", async () => {
+      const wait = async (what: string, ready: string) => {
+        for (let waited = 0; !(await js<boolean>(ready)); waited += 50) {
+          if (waited > 5000) throw new Error(`${what} never showed`);
+          await new Promise((r) => setTimeout(r, 50));
+        }
+      };
+      await js(`document.getElementById("report-open").click(); ${frame}`);
+      await wait("what is sent", `!!document.querySelector("#report .report-log")`);
+      assert.equal(await js(`document.getElementById("report").open && document.activeElement.name`), "report-note", "the dialog is open, the note to type first");
+      assert.deepEqual(await js(`[...document.querySelectorAll("#report .report-facts dd")].map((d) => d.textContent)`), ["OneProfile 1.2.9 · dev · internal build", "macOS 15.6 · arm64", "Not signed in: sent with this computer's installation id"]);
+      assert.match(await js<string>(`(() => { const d = document.querySelector("#report .report-log"); d.open = true; return d.querySelector("pre").textContent; })()`), /Update for version 1\.2\.9 is not available/);
+      await js(`(() => { const n = document.querySelector("[name=report-note]"); n.value = "Sam Sample here: it froze, write to sam@example.com"; n.dispatchEvent(new Event("input")); })()`);
+      await wait("the note as it goes", `!document.querySelector("#report .report-note-sent").hidden`);
+      assert.equal(await js(`document.querySelector("#report .report-note-sent").textContent`), "Sent as: [profile] here: it froze, write to [email]");
+      await js(`document.querySelector("#report button[type=submit]").click()`);
+      await wait("the thanks", `!!document.querySelector("#report .report-thanks")`);
+      assert.match(await js<string>(`document.querySelector("#report .report-thanks").textContent`), /reference is 3F2A9C1B/);
+      const asked = await js<{ prepared: string[]; sent: string[]; shown: boolean[] }>(`window.testHooks.reports()`);
+      assert.equal(asked.sent.length, 1);
+      assert.equal(asked.sent[0], `p${asked.prepared.length}`, "the report sent is the last one shown");
+      await js(`document.querySelector("#report .report-dialog .primary").click(); ${frame}`);
+      assert.equal(await js(`document.getElementById("report").open`), false);
+      assert.deepEqual((await js<{ shown: boolean[] }>(`window.testHooks.reports()`)).shown, [true, false], "the site panel is hidden while it shows, and back after");
+      assert.equal(await js(`document.activeElement.id`), "report-open", "the keyboard goes back where it was");
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });

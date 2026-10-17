@@ -30,6 +30,8 @@
           <option value="dark">Dark</option>
         </select>
         <p>Prequal checks and sign-ups, filled from your profile</p>
+        <!-- Report a problem, from every screen (report.ts): this one's, and the sign-in, account, in-use and Update required screens' own links. -->
+        <button class="link report-open" id="report-open" type="button" aria-haspopup="dialog" title="Send us a note with the app's logs, which we look at to fix what went wrong">Report a problem</button>
       </header>
 
       <!-- A new version of the app: ready to install on a restart, or to download (updates.ts). -->
@@ -312,6 +314,15 @@
               <p class="admin-panel-intro">The sites customers suggested from the app, those most asked for first. Mark each planned, added or declined as you decide.</p>
               <div id="requests-body" class="testers-body"></div>
             </section>
+            <!-- The problems customers reported from the app, newest first, each to read whole or save (reports.ts). -->
+            <section class="admin-panel" id="reports-card" aria-labelledby="reports-title" hidden>
+              <header class="admin-panel-head">
+                <h2 id="reports-title">Reports</h2>
+                <p class="testers-summary" id="reports-summary" role="status"></p>
+              </header>
+              <p class="admin-panel-intro">The problems customers reported with Report a problem, newest first: their note, the app and computer, and the app's logs, with profile details, emails, codes and keys taken out on their computer. Kept 90 days.</p>
+              <div id="reports-body" class="testers-body"></div>
+            </section>
             <!-- The owner's promo codes: make one in Stripe, list them, end one (promotions.ts). -->
             <section class="admin-panel" id="promotions-card" aria-labelledby="promotions-title" hidden>
               <header class="admin-panel-head">
@@ -334,6 +345,9 @@
 
     <!-- Over everything, the sign-in and in-use screens too, while the backend no longer serves this version (updateRequired.ts): a modal dialog, the site panel hidden under it. -->
     <dialog class="update-screen" id="update-screen" aria-label="Update required"></dialog>
+
+    <!-- Over everything, Update required too, while open: an optional note, exactly what is sent, and Send report (report.ts); the site panel hidden under it. -->
+    <dialog class="report-screen" id="report"></dialog>
 
     <script src="renderer.js"></script>
   </body>

@@ -30,10 +30,10 @@ function ago(iso: string | null): string | null {
  * The "In use on another computer" screen (docs/aws-architecture.md, "Licensing and sharing",
  * measure 3), over the whole window while another computer has the account's session: which
  * computer it is and when it was last seen, or that it took the session over from this one; "Use it
- * here instead", which moves the session here at once, with its refusal in words; and Cancel,
- * which closes it (the Account card opens it again).
+ * here instead", which moves the session here at once, with its refusal in words; Cancel,
+ * which closes it (the Account card opens it again); and Report a problem (`report`).
  */
-export function initSession(api: Api, h: H, screen: HTMLElement, cleanError: (err: unknown) => string): void {
+export function initSession(api: Api, h: H, screen: HTMLElement, cleanError: (err: unknown) => string, report: (from: HTMLElement) => void = () => undefined): void {
   let view: SessionView | null = null;
   let renderedFor: string | null = null;
 
@@ -88,7 +88,8 @@ export function initSession(api: Api, h: H, screen: HTMLElement, cleanError: (er
           note("Your account uses OneProfile on one computer at a time."),
           note("Use it here instead, and the other computer stops after the step it's on."),
         ];
-    return [holder(current), ...words, problem, h("div", { className: "account-actions" }, back, go)];
+    const help = button("link session-report", "Report a problem", () => report(help));
+    return [holder(current), ...words, problem, h("div", { className: "account-actions" }, back, go), help];
   }
 
   function render(): void {

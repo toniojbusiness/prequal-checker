@@ -1189,6 +1189,69 @@ export interface SiteRequestRow {
   requests: { userId: string; email: string; name: string; url: string; note: string; at: string }[];
 }
 
+/** The app as a problem report describes it (src/main/report.ts). */
+export interface ReportApp {
+  version: string;
+  environment: "dev" | "staging" | "prod" | null;
+  build: "internal" | "customer" | null;
+  platform: "darwin" | "win32" | "linux";
+  arch: string | null;
+  /** The operating system's name and version: "macOS 15.6", "Windows 10.0.26100". */
+  os: string | null;
+}
+
+/** One of the app's logs in a report: its file's name, its last part as sent, and whether that is all of it. */
+export interface ReportLog {
+  name: string;
+  text: string;
+  truncated: boolean;
+}
+
+/**
+ * A problem report before it is sent, as the Report a problem dialog shows it: exactly what goes,
+ * the note and logs as scrubbed (src/main/report.ts). The main process keeps it by `id`, so Send
+ * sends what was shown and nothing the page could change.
+ */
+export interface ReportPreview {
+  id: string;
+  note: string | null;
+  app: ReportApp;
+  /** The account's email it is sent with; null signed out (sent with this installation's id alone). */
+  account: string | null;
+  logs: Array<ReportLog & { bytes: number }>;
+  /** The whole report's size, in bytes. */
+  bytes: number;
+}
+
+/** A problem report as the Admin view's Reports panel lists it (docs/api-contract.md, GET /admin/reports). */
+export interface ReportRow {
+  reportId: string;
+  at: string;
+  /** The account's email; "" for one sent signed out, or by an account no longer in sign-in (`signedIn` says which). */
+  email: string;
+  signedIn: boolean;
+  version: string;
+  environment: string;
+  platform: string;
+  os: string;
+  note: string;
+  bytes: number;
+  logs: string[];
+}
+
+/** A problem report whole, as GET /admin/reports/{reportId} answers it: what the app sent, with who and when. */
+export interface ReportDetail {
+  reportId: string;
+  at: string;
+  /** The environment the backend that took it is. */
+  received: string;
+  userId: string | null;
+  installationId: string | null;
+  note: string;
+  app: ReportApp;
+  logs: ReportLog[];
+}
+
 /**
  * The account's referral link and credits, and the promo code its OneProfile Run runs are charged
  * with (src/main/api/rewardsService.ts), for the Account card: a display of GET /me's answer and of
@@ -1522,6 +1585,21 @@ export interface Api {
   setSiteRequestStatus(domain: string, status: SiteRequestStatus): Promise<AdminFetched<SiteRequestRow[]>>;
   /** Suggests a site to add (any signed-in account): what to tell the user, or a refusal thrown in words. */
   suggestSite(name: string, url: string, note: string): Promise<string>;
+  /** The problem reports customers sent, newest first, asked of the backend now: the owner's alone. */
+  getReports(): Promise<AdminFetched<ReportRow[]>>;
+  /** A problem report whole, asked of the backend now: the owner's alone. A refusal throws, in words. */
+  getReport(reportId: string): Promise<ReportDetail>;
+  /** Saves a problem report whole as a file the owner chooses: where it went, or null where they cancelled. A refusal throws, in words. */
+  saveReport(reportId: string): Promise<string | null>;
+  /**
+   * A problem report for `note` as it would be sent now (signed in or not, from any screen): the
+   * app, the note and the logs' last parts, scrubbed. Asked again as the note changes.
+   */
+  prepareReport(note: string): Promise<ReportPreview>;
+  /** Sends the report prepared as `id`: what to tell the user, or a refusal thrown in words. */
+  sendReport(id: string): Promise<string>;
+  /** The Report a problem dialog opened or closed: the site panel, a native view, is hidden under it while it shows. */
+  reportShown(open: boolean): void;
   /** The account's referral link and credits and its Run promo code, as GET /me last said them (asked now if not yet). */
   getRewards(): Promise<RewardsView>;
   /** Enters a friend's referral code, before the account chooses a plan. A refusal is the view's notice. */

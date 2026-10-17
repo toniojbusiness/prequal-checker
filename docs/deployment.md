@@ -135,6 +135,7 @@ A first deploy takes a few minutes. Its outputs:
 | `DownloadsBucketName` | The bucket a release uploads them to (section 12) |
 | `CatalogBucketName`, `CatalogKeyArn` | The site catalog's bucket and its signing key (section 16); the key's public key goes in `config/backend.json` |
 | `CatalogPublisherRoleArn` | The role GitHub Actions signs and uploads the catalog with (section 16) |
+| `ReportsBucketName` | The bucket customers' problem reports are kept in, 90 days each: the Admin view's Reports panel reads them |
 | `DeployerRoleArn` | The role GitHub Actions deploys the stack with (section 15) |
 | `Environment` | dev, staging or prod |
 
@@ -220,7 +221,7 @@ anew.
 | `infra/` | `npm run synth -- -c env=<env>` | Writes an environment's CloudFormation template to `cdk.out/` (staging and prod need the account and region, which may be placeholders for a synth) |
 | `infra/` | `npm run diff -- -c env=<env>` | What a deploy would change |
 | `infra/` | `npm run deploy:dev`, `deploy:staging`, `deploy:prod` | Deploys that environment |
-| `infra/` | `npm run destroy:dev` | Empties dev's downloads and catalog buckets, then deletes the dev stack and its data |
+| `infra/` | `npm run destroy:dev` | Empties dev's downloads, catalog and reports buckets, then deletes the dev stack and its data |
 | `infra/` | `npm run app-config -- <env>` | Writes the environment's entry in `config/backend.json` from `cdk-outputs/<env>.json`, and the catalog key's public key from KMS |
 | `infra/` | `node scripts/changeSet.ts check\|execute <env> <name>` | GitHub Actions' deploy: lists a change set, refusing one that replaces or removes the environment's data, and runs it (section 15) |
 | root | `npm test` | The app's tests, the API layer's and the updater's included |
@@ -418,7 +419,7 @@ aws sesv2 delete-email-identity --email-identity <each one> --profile prequal-ma
   (`git checkout <commit> && PQ_ENV=<env> npm run catalog -- --force`). It is a new version, built
   now, which signed-in apps take within 30 minutes. Copying an older `current.json` back would not
   do: an app refuses a catalog older than the one it has.
-- **Tearing down**: `npm run destroy:dev` empties dev's downloads and catalog buckets and deletes dev
+- **Tearing down**: `npm run destroy:dev` empties dev's downloads, catalog and reports buckets and deletes dev
   and its data; its catalog key is deleted 7 days later. Staging and prod refuse (termination
   protection), and even with it turned off their table, user pool, secret, buckets and catalog key
   stay.
@@ -696,7 +697,7 @@ Each deploy workflow calls `deploy.yml`, which, in the GitHub environment of the
    and makes the stack's change set with `cdk deploy --no-execute`.
 4. Reads it (`infra/scripts/changeSet.ts check`, its table in the run's summary), and **refuses
    one that replaces or removes the environment's data**: the table, the user pool and its app
-   client, the secrets, the downloads and catalog buckets, or the catalog key
+   client, the secrets, the downloads, catalog and reports buckets, or the catalog key
    (`DATA_RESOURCES` in `infra/lib/backendStack.ts`). Such a change is deployed from a laptop,
    its diff read first and the captain asked (section 5).
 5. Runs it and waits for the stack (`changeSet.ts execute`), then checks the environment's entry in
