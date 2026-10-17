@@ -1,0 +1,39 @@
+/**
+ * What's new in each version, as the app shows it once after updating to it (whatsNew.ts), and
+ * again from the sidebar's "What's new". Newest first. Each release adds its version's notes here
+ * before it is made (docs/deployment.md, "Publishing a release"): the release script refuses a
+ * version without them, and a test that package.json's version has them.
+ *
+ * Written for customers: a few short, plain lines on what they will notice, in their words.
+ * Nothing internal: no backend, workflow, environment or file names, no pull request numbers.
+ */
+
+export interface ReleaseNotes {
+  /** MAJOR.MINOR.PATCH, as package.json's version. */
+  version: string;
+  notes: readonly string[];
+}
+
+export const RELEASE_NOTES: readonly ReleaseNotes[] = [
+  {
+    // The first version that shows its notes: it tells of what came since the last version
+    // customers were told about, 1.2.9's included, as no app showed 1.2.9's.
+    version: "1.2.10",
+    notes: [
+      "What's new: after each update, a short list like this one shows what changed. Find it again any time under What's new, at the bottom of the sidebar or in the Help menu.",
+      "Report a problem: tell us what went wrong right from the app, without writing an email.",
+      "Inbox cleanup: clear away the emails your sign-ups leave in your inbox.",
+      "Macs now download and install OneProfile's updates themselves. When one is ready, choose Restart to update.",
+      "Windows updates install smoothly: no more \"cannot be closed\" or \"Failed to uninstall old application files\" errors, and if another program holds up the installer, it says which one.",
+      "A clearer Update required screen: when your version is too old to keep using, one button updates it, whatever screen you were on.",
+      "Need help? The line across the top of the app shows how to reach us on Telegram.",
+    ],
+  },
+  {
+    version: "1.2.9",
+    notes: [
+      "Macs now download and install OneProfile's updates themselves.",
+      "If another program holds up the Windows installer, it says which one.",
+    ],
+  },
+];

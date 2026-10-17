@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type WhatsNewView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -61,6 +61,7 @@ import { siteFrom } from "./siteBundles";
 import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from "./spool";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { Notices } from "./notice";
+import { usedBefore, WhatsNew } from "./whatsNew";
 import { type Updater, Updates, updateMode } from "./updates";
 import { bundleOf, MacSwapUpdater, startSwap, swapBlocker } from "./macUpdates";
 import { keepOnPage, onPage, rememberBounds, savedBounds } from "./window";
@@ -478,6 +479,9 @@ const quotas = new CodeQuotas(((userData) => () => quotaFile(userData))(app.getP
  */
 const accountUserData = app.getPath("userData");
 
+/** Whether an older version of the app was used in userData, read before this start writes there (whatsNew.ts). */
+const usedBeforeStart = usedBefore(accountUserData, existsSync);
+
 // `--isolated` (with --test-run or --dump-site): fresh browser storage and a copy of the saved
 // profiles (the active one, or --profile's, is used), so several test runs can go at once without
 // sharing cookies or sessions. All of it goes when the run ends, but the page shapes, explore
@@ -554,6 +558,8 @@ let panel: PanelStatus = { siteId: null, open: false };
 let covered = false;
 /** Whether the Update required screen covers it (followUpdateRequired): the panel is hidden under it too. */
 let updateCovered = false;
+/** Whether What's new is open over the window (whatsNew.ts): the panel is hidden under it. */
+let whatsNewCovered = false;
 /** Where the panel starts down the window, below the notice and the sidebar page's header strip over it (panel:top). */
 let panelTop = 56;
 
@@ -643,7 +649,7 @@ function layout(): void {
 }
 
 /** What the sign-in screen and the steps after it are told while the app is shut (appOpen): never an account's data. */
-const SHUT_CHANNELS = new Set(["notice:changed", "gate:status", "auth:status", "plan:status", "session:status", "devices:status", "update:changed", "update:required"]);
+const SHUT_CHANNELS = new Set(["notice:changed", "whats-new:show", "gate:status", "auth:status", "plan:status", "session:status", "devices:status", "update:changed", "update:required"]);
 
 /**
  * Tells the sidebar, while it is there: a run still settling as the app quits (SIGTERM, see
@@ -664,7 +670,7 @@ function setPanel(next: PanelStatus): void {
 
 /** The panel shown where it is open and no screen covers the window. */
 function showPanel(): void {
-  if (site?.webContents && !site.webContents.isDestroyed()) site.setVisible(panel.open && !covered && !updateCovered);
+  if (site?.webContents && !site.webContents.isDestroyed()) site.setVisible(panel.open && !covered && !updateCovered && !whatsNewCovered);
 }
 
 function sendStatus(siteId: string, state: RunState, message: string, run = activeRun, test = false): void {
@@ -697,6 +703,7 @@ function setMenu(): void {
     { role: "editMenu" },
     { label: "View", submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
     { role: "windowMenu" },
+    { role: "help", submenu: [{ label: "What's New in OneProfile", click: () => toSidebar("whats-new:show") }] },
   ]));
 }
 
@@ -2570,6 +2577,19 @@ function registerIpc(): void {
     fromSidebar(event);
     const url = notices?.current()?.url;
     if (url) void shell.openExternal(url);
+  });
+  ipcMain.handle("whats-new:get", (event): WhatsNewView => {
+    fromSidebar(event);
+    return whatsNewOf()?.view() ?? { version: app.getVersion(), notes: null, unseen: [] };
+  });
+  ipcMain.on("whats-new:seen", (event) => {
+    fromSidebar(event);
+    whatsNewOf()?.seen();
+  });
+  ipcMain.on("whats-new:cover", (event, open: unknown) => {
+    fromSidebar(event);
+    whatsNewCovered = open === true;
+    showPanel();
   });
   ipcMain.handle("update:get", (event): UpdateView => {
     fromSidebar(event);
@@ -4797,6 +4817,14 @@ function startUpdates(): void {
   });
   updates.start();
   logUpdate(`Updates on (${mode.mode}${mode.reason ? `: ${mode.reason}` : ""}), from ${mode.feedUrl}, at version ${app.getVersion()}`);
+}
+
+/** This start's What's new (whatsNew.ts), made as the sidebar first asks: null in a command-line or --isolated run, which neither shows nor records it. */
+let whatsNew: WhatsNew | null = null;
+
+function whatsNewOf(): WhatsNew | null {
+  if (commandLine || process.argv.includes("--isolated")) return null;
+  return (whatsNew ??= new WhatsNew(accountUserData, app.getVersion(), usedBeforeStart, logError));
 }
 
 /** The owner's notice (notice.ts): null while this launch shows none. */

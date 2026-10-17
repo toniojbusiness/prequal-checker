@@ -2,7 +2,7 @@
 // from a feed, and the order a release's files go up in. Run in plain Node, as npm run release runs it.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -64,6 +64,18 @@ test("the Mac's zip, which its app installs itself, is signed; Windows' installe
   assert.deepEqual(release(`(r) => [r.PLATFORMS.mac.signed("1.2.3"), r.PLATFORMS.win.signed("1.2.3")]`), [["OneProfile-1.2.3-mac-universal.zip"], []]);
   const signed = release(`(r) => r.PLATFORMS.mac.signed("1.2.3").every((name) => r.PLATFORMS.mac.files("1.2.3").includes(name))`);
   assert.equal(signed, true, "a file the release publishes");
+});
+
+test("a release is refused for a version without its notes, which What's new shows after the update", () => {
+  const script = path.resolve("scripts/release.mjs");
+  const refused = (version: string) => {
+    const code = `import(${JSON.stringify(script)}).then((r) => r.refuseWithoutNotes(${JSON.stringify(version)})).then(() => console.log("ok"), (err) => console.log(err.message))`;
+    return execFileSync(process.execPath, ["-e", code], { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  };
+  const { version } = JSON.parse(readFileSync("package.json", "utf8")) as { version: string };
+  assert.equal(refused(version), "ok");
+  assert.equal(refused(`${version}-test.1`), "ok", "a pre-release takes its version's");
+  assert.match(refused("99.0.0"), /99\.0\.0 has no notes in src\/main\/releaseNotes\.ts/);
 });
 
 /** `expression` evaluated with scripts/catalog.mjs's exports in scope, in plain Node: awaited, as some of them are async. */

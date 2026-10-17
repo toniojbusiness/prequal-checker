@@ -1476,6 +1476,77 @@ fieldset.field legend {
 }
 
 /*
+ * What's new (whatsNew.ts): a modal dialog over the whole window, the app dimmed behind it, as
+ * behind the in-use screen; the in-use screen's card, its notes scrolling where they are long.
+ */
+.whats-new-screen {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: var(--space-6);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+.whats-new-screen[open] {
+  display: grid;
+  place-items: center;
+}
+
+.whats-new-screen::backdrop {
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter: blur(3px);
+}
+
+.whats-new-dialog {
+  width: min(480px, 100%);
+  max-height: 100%;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+
+.whats-new-body {
+  display: grid;
+  gap: var(--space-4);
+  overflow-y: auto;
+}
+
+.whats-new-version h3 {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.whats-new-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.whats-new-list li::marker {
+  color: var(--accent);
+}
+
+.whats-new-dialog .account-actions .primary {
+  flex: 1;
+}
+
+/* The sidebar's last line: this version, and What's new. */
+.about {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: 0 var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+/*
  * The sign-in screen (gate.ts): the whole window until an account may use the app, the sidebar and
  * stage hidden behind it. OneProfile's mark, name and line, then one panel (a dialog's radius and
  * shadow, as the in-use screen's) with the form or step, and the terms' line under it.

@@ -822,6 +822,13 @@ export type UpdateView =
 /** The owner's notice across the top of the window (src/main/notice.ts): plain text and an https:// link, or none. */
 export type NoticeView = { text: string; url: string | null } | null;
 
+/** What's new (src/main/whatsNew.ts): this version's notes, and those to show once as it starts, newest first. */
+export interface WhatsNewView {
+  version: string;
+  notes: { version: string; notes: readonly string[] } | null;
+  unseen: { version: string; notes: readonly string[] }[];
+}
+
 /**
  * Whether the backend still serves this version of the app (src/main/api/updateGate.ts): while it
  * doesn't, the Update required screen covers the window, and nothing else can be reached.
@@ -1402,6 +1409,13 @@ export interface Api {
   onNotice(callback: (view: NoticeView) => void): void;
   /** Opens the notice's link in the browser. */
   openNotice(): void;
+  getWhatsNew(): Promise<WhatsNewView>;
+  /** What's new has shown its unseen notes: they don't show again at the next start. */
+  whatsNewSeen(): void;
+  /** What's new is open, or closed: the site panel is hidden under it. */
+  coverWhatsNew(open: boolean): void;
+  /** The menu's What's new was chosen. */
+  onShowWhatsNew(callback: () => void): void;
   getUpdate(): Promise<UpdateView>;
   onUpdate(callback: (view: UpdateView) => void): void;
   /** Restarts into the downloaded update; false, and nothing happens, while a run goes on. */

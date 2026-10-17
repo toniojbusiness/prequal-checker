@@ -129,6 +129,10 @@ const api: Api = {
   getNotice: async () => null,
   onNotice: on("notice"),
   openNotice: () => undefined,
+  getWhatsNew: async () => ({ version: "1.0.0", notes: null, unseen: [] }),
+  whatsNewSeen: () => undefined,
+  coverWhatsNew: () => undefined,
+  onShowWhatsNew: on("whatsNew"),
   getUpdate: async () => ({ state: "none" }),
   onUpdate: on("update"),
   installUpdate: async () => {
