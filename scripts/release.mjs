@@ -153,7 +153,8 @@ export async function asarFiles(asar) {
     .map((name) => ({ name: `${path.relative(root, asar)}:${name}`, text: extractFile(asar, name).toString("utf8") }));
 }
 
-async function build(env, platforms, version, downloadsUrl, out, startUrls) {
+/** Builds `version` of the customer app for `env` into `out`, as published: also what the Windows installer check (.github/workflows/windows-installer.yml) installs. */
+export async function build(env, platforms, version, downloadsUrl, out, startUrls) {
   execFileSync(process.execPath, ["build.mjs"], { cwd: root, stdio: "inherit", env: { ...process.env, PQ_ENV: env, PQ_BUILD: "customer" } });
   refuseRecipes(filesUnder(path.join(root, "dist")), startUrls, "The build in dist/");
   rmSync(out, { recursive: true, force: true });
