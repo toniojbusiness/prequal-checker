@@ -21,6 +21,14 @@ test("a release must be a higher version than the one published", () => {
   assert.throws(() => release(`(r) => r.compareVersions("1.0", "1.0.0")`), /isn't a version/);
 });
 
+test("each platform is built on its own system: Windows' on Windows, as elsewhere its uninstaller fails NSIS's integrity check", () => {
+  assert.deepEqual(release(`(r) => [r.options([], "darwin").platforms, r.options([], "win32").platforms, r.options(["--platform", "mac"], "darwin").platforms, r.options(["--platform", "win"], "win32").platforms]`), [["mac"], ["win"], ["mac"], ["win"]]);
+  assert.throws(() => release(`(r) => r.options(["--platform", "win"], "darwin")`), /The Windows build needs Windows/);
+  assert.throws(() => release(`(r) => r.options([], "linux")`), /The Mac build needs a Mac/);
+  assert.throws(() => release(`(r) => r.options(["--platform", "mac"], "win32")`), /The Mac build needs a Mac/);
+  assert.throws(() => release(`(r) => r.options(["--platform", "all"], "darwin")`), /takes win or mac/);
+});
+
 test("it reads the version and each file's SHA-512 from a feed electron-builder wrote", () => {
   const feed = [
     "version: 1.0.1",

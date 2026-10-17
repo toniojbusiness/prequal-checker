@@ -69,10 +69,9 @@ jobs:
           - { case: running-twice, old: published, running: twice, mode: interactive, flags: -ExpectClean }
           - { case: just-closed, old: published, running: closed, mode: interactive, flags: -ExpectClean }
           - { case: not-running, old: published, running: none, mode: interactive, flags: -ExpectClean }
-          - { case: update, old: published, running: update, mode: silent, flags: -SingleCopy -ExpectClean }
+          - { case: restart-to-update, old: published, running: restart, mode: silent, flags: -SingleCopy -ExpectClean }
+          - { case: update-on-quit, old: published, running: quit, mode: silent, flags: -SingleCopy -ExpectClean }
           - { case: fresh, old: "", running: none, mode: interactive, flags: -SingleCopy -Uninstall -ExpectClean }
-          # What a customer meets uninstalling the published version from Settings: recorded, not checked.
-          - { case: published-uninstall, old: published, new: none, running: none, mode: interactive, flags: -Uninstall }
     name: check (${{ matrix.case }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

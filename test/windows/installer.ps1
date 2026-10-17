@@ -7,16 +7,17 @@ open, each installer's and uninstaller's exit code, and the version left install
 auditing, and can stand in for the downloads' CloudFront), never on a customer's PC.
 
   installer.ps1 -Out <folder> [-Old <installer>] [-New <installer> -Version <its version>]
-                [-Running none|once|twice|closed|update -Feed <folder>] [-Mode interactive|silent]
+                [-Running none|once|twice|closed|restart|quit -Feed <folder>] [-Mode interactive|silent]
                 [-SingleCopy] [-Uninstall] [-Handle <handle64.exe>] [-ExpectClean]
 
 -Old       The version installed first, silently; none for a fresh install.
 -New       The installer run over it.
 -Running   How OneProfile is left before -New runs: not opened, opened once (from the Start menu),
            opened twice (1.2.6 and older run a copy each time), or opened and then closed with its
-           window's close button just before. update: no installer is run by hand: the app finds
-           -New in its update feed, which this PC serves from -Feed in prod's CloudFront's name,
-           downloads it, and installs it with its Restart to update button.
+           window's close button just before. restart and quit: no installer is run by hand: the
+           app finds -New in its update feed, which this PC serves from -Feed in prod's
+           CloudFront's name, downloads it, and installs it as its Restart to update button does
+           (what the button calls: it shows once signed in), or as it quits.
 -Mode      interactive: the installer run as a customer runs it, answering its dialogs as they
            would (OK to close the app; Retry after closing it by hand, twice, then Cancel).
            silent: /S, as the app's own update runs it.
@@ -31,7 +32,7 @@ param(
   [string] $Old = '',
   [string] $New = '',
   [string] $Version = '',
-  [ValidateSet('none', 'once', 'twice', 'closed', 'update')] [string] $Running = 'none',
+  [ValidateSet('none', 'once', 'twice', 'closed', 'restart', 'quit')] [string] $Running = 'none',
   [string] $Feed = '',
   [ValidateSet('interactive', 'silent')] [string] $Mode = 'interactive',
   [switch] $SingleCopy,
@@ -190,8 +191,10 @@ function Watch([scriptblock] $done, [string] $what, [int] $minutes = 6) {
       $Seen[$key] = $true
       $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$([Win]::Pid($dialog))" -ErrorAction SilentlyContinue
       Say "dialog $dialog from $($owner.Name) ($($owner.ProcessId), $($owner.CommandLine)): [$([Win]::Text($dialog))] $contents"
-      # NSIS's own window, with its progress: no question.
+      # NSIS's own window, with its progress: no question. Windows' own (the runner's paging file
+      # notice) are not the installer's either.
       if ($contents -match 'Show &details' -or $contents -notmatch 'Button:') { continue }
+      if ($owner.ExecutablePath -like "$env:SystemRoot\*") { Say "Windows' own: left alone"; continue }
       $script:Shots++
       Shot ('dialog-{0}' -f $script:Shots)
       Say "at the dialog: $(Describe (AppProcesses))"
@@ -272,7 +275,7 @@ Say "before the new version: $(Describe (AppProcesses))"
 Locks 'before the new version'
 
 # 3. The new version.
-if ($New -and $Running -eq 'update') {
+if ($New -and $Running -in 'restart', 'quit') {
   # prod's downloads are this PC, over HTTPS with a certificate Windows trusts, serving -Feed.
   $site = 'd1szvn61jilevt.cloudfront.net'
   $cert = New-SelfSignedCertificate -DnsName $site -CertStoreLocation Cert:\LocalMachine\My -NotAfter (Get-Date).AddDays(2)
@@ -294,7 +297,7 @@ createServer({ pfx: readFileSync(pfx), passphrase: "feed" }, (req, res) => {
   const found = !name.includes("/") && existsSync(file);
   appendFileSync(log, `${new Date().toISOString()} ${req.method} ${req.url} ${found ? 200 : 404}\n`);
   if (!found) { res.writeHead(404).end(); return; }
-  res.writeHead(200, { "content-length": statSync(file).size });
+  res.writeHead(200, { "content-length": statSync(file).size, "content-type": file.endsWith(".yml") ? "text/yaml" : "application/octet-stream" });
   if (req.method === "HEAD") res.end(); else createReadStream(file).pipe(res);
 }).listen(443, "127.0.0.1");
 '@
@@ -303,30 +306,36 @@ createServer({ pfx: readFileSync(pfx), passphrase: "feed" }, (req, res) => {
   Start-Sleep -Seconds 2
   Say "the feed says: $(((Invoke-WebRequest "https://$site/releases/latest.yml" -UseBasicParsing).Content -split "`n")[0])"
 
-  # The customer's copy, with Chromium's debugging port to click its button: PQ_BACKGROUND=0 keeps
-  # it a customer's launch, which takes updates.
+  # The customer's copy, with Chromium's debugging port to reach its page: PQ_BACKGROUND=0 keeps it
+  # a customer's launch, which takes updates.
   $env:PQ_BACKGROUND = '0'
   $null = Open-App @('--remote-debugging-port=9333')
   Remove-Item Env:\PQ_BACKGROUND
   $updatesLog = Join-Path $env:APPDATA 'OneProfile\logs\updates.log'
   if (Watch { (Test-Path $updatesLog) -and (Select-String -Path $updatesLog -Pattern "Update $Version is downloaded" -Quiet) } 'the download' 4) {
     Shot '2-update-ready'
-    $click = Join-Path $env:TEMP 'click.mjs'
-    Set-Content -Path $click -Value @'
+    if ($Running -eq 'restart') {
+      $call = Join-Path $env:TEMP 'restart.mjs'
+      Set-Content -Path $call -Value @'
 const pages = await (await fetch("http://127.0.0.1:9333/json/list")).json();
 const page = pages.find((p) => p.type === "page" && p.url.includes("renderer/index.html"));
 const socket = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((resolve) => socket.addEventListener("open", resolve));
-const expression = `(() => { const b = document.querySelector(".update-act"); if (!b || b.textContent !== "Restart to update") return "no button: " + (b && b.textContent); b.click(); return "clicked"; })()`;
-socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression } }));
+socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: "window.api.installUpdate()", awaitPromise: true, returnByValue: true } }));
 const reply = await new Promise((resolve) => socket.addEventListener("message", (m) => resolve(JSON.parse(m.data))));
-console.log(reply.result?.result?.value ?? JSON.stringify(reply));
+console.log(JSON.stringify(reply.result?.result?.value ?? reply.result ?? reply));
 process.exit(0);
 '@
-    Say "Restart to update: $(& node $click)"
+      Say "Restart to update: $(& node $call)"
+    } else {
+      Get-Process OneProfile -ErrorAction SilentlyContinue | ForEach-Object { $null = $_.CloseMainWindow() }
+      Say 'closed its window: quitting installs the update'
+    }
     $updatedAt = Get-Date
-    $null = Watch { (Installed) -like "$Version*" -and (MainProcesses).Count -ge 1 -and ((Get-Date) - $updatedAt).TotalSeconds -gt 3 } 'the update'
+    $updater = { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '*\prequal-checker-updater\*' }).Count -eq 0 }
+    $null = Watch { ((Get-Date) - $updatedAt).TotalSeconds -gt 3 -and (& $updater) -and (Installed) -like "$Version*" -and ($Running -eq 'quit' -or (MainProcesses).Count -ge 1) } 'the update'
     Say ("after {0:N1} s: {1} installed; running: {2}" -f ((Get-Date) - $updatedAt).TotalSeconds, (Installed), (Describe (MainProcesses)))
+    if ($Running -eq 'restart' -and -not (MainProcesses).Count) { Problem "OneProfile didn't open again after its update" }
   }
   Get-Content $feedLog -ErrorAction SilentlyContinue | ForEach-Object { Say "feed: $_" }
 } elseif ($New) {
@@ -389,7 +398,8 @@ foreach ($record in $events) {
 $logs = Join-Path $env:APPDATA 'OneProfile\logs'
 if (Test-Path $logs) { Copy-Item -Recurse -Path $logs -Destination (Join-Path $Out 'app-logs') }
 
-$did = if ($New) { "$Version over $(if ($Old) { "$Running OneProfile" } else { 'nothing' })" } else { 'the old version' }
+$before = @{ none = 'over a OneProfile never opened'; once = 'over an open OneProfile'; twice = 'over two open copies'; closed = 'over a OneProfile just closed'; restart = "by the app's Restart to update"; quit = 'by the app quitting' }
+$did = if ($New) { "$Version $(if ($Old) { $before[$Running] } else { 'on a PC without it' })" } else { 'the old version' }
 $summary = if ($Problems.Count) { "FAILED: $($Problems -join '; ')" } else { "OK: $did$(if ($SingleCopy) { ', one copy at a time' })$(if ($Uninstall) { ', then uninstalled' }), with no dialog, in $([int]((Get-Date) - $Began).TotalSeconds) s" }
 Say $summary
 Set-Content -Path (Join-Path $Out 'summary.txt') -Value $summary
