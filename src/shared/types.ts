@@ -630,8 +630,17 @@ export interface HealthCheck {
   sites: HealthSite[];
 }
 
-/** The health check as the sidebar shows it: the last one, and whether another is due. */
+/**
+ * The health check as the sidebar shows it: the last one, whether another is due, and whether this
+ * account may run one at all.
+ */
 export interface HealthView {
+  /**
+   * The owner's account or a tester's, as the backend last said (or a command-line run, which drives
+   * the card itself): main starts a check for these alone, and the sidebar offers its card to them
+   * alone, out of sight until its shortcut (src/renderer/health.ts, HEALTH_SHORTCUT).
+   */
+  offered: boolean;
   check: HealthCheck | null;
   /** When the last full check that ran to its end ended, ISO, or null for none. */
   lastFull: string | null;

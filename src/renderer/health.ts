@@ -19,20 +19,26 @@ const TO_FIX: HealthOutcome[] = ["changed", "bot-check", "sms", "unreached"];
 export interface HealthCard {
   /** A health check is going on: no run may start. */
   going(): boolean;
-  /** The reminder's words while a full check is due, for the overview; null while one isn't. */
-  reminder(): string | null;
-  /** Opens the card's confirmation, as its Run check does. */
-  confirm(): Promise<void>;
   render(): void;
 }
 
 /**
- * The Health check card: Run check, which every site runs once in test mode, a few at a time, with
- * the test address; while it goes, how far it is and Stop; after it, the sites to look at, grouped
- * by what they showed, and every site's outcome folded under them. A reminder shows while no full
- * check has ended in HEALTH_DUE_DAYS days.
+ * The shortcut that shows and hides the Health check card, with Cmd on a Mac and Ctrl elsewhere,
+ * and Shift: answered only while main offers the check (HealthView.offered), the owner's account's
+ * and testers'. A customer's sidebar never shows the card, nor anything of the check.
+ */
+export const HEALTH_SHORTCUT = "H";
+
+/**
+ * The Health check card, the owner's and testers' alone and out of sight until HEALTH_SHORTCUT:
+ * Run check, which every site runs once in test mode, a few at a time, with the test address;
+ * while it goes, how far it is and Stop; after it, the sites to look at, grouped by what they
+ * showed, and every site's outcome folded under them. Its pill says Due while no full check has
+ * ended in HEALTH_DUE_DAYS days.
  */
 export function initHealth(api: Api, h: H, card: HTMLElement, options: {
+  /** A Mac's sidebar: the shortcut takes Cmd, not Ctrl. */
+  mac: boolean;
   cleanError(err: unknown): string;
   /** Why a check can't start now ("A site is running..."), or "". */
   why(): string;
@@ -42,20 +48,15 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
   changed(): void;
 }): HealthCard {
   const $ = (id: string) => card.querySelector<HTMLElement>(`#${id}`)!;
-  let view: HealthView = { check: null, lastFull: null, due: false };
+  let view: HealthView = { offered: false, check: null, lastFull: null, due: false };
   let plan: HealthPlan | null = null;
   let lastEnded: string | undefined;
+  /** The shortcut showed the card; it hides again with the shortcut, or once the check isn't offered. */
+  let revealed = false;
 
   const going = () => !!view.check && !view.check.endedAt && !view.check.interrupted;
   const count = (check: HealthCheck, outcome: HealthOutcome) => check.sites.filter((s) => s.outcome === outcome).length;
   const daysSince = (iso: string) => Math.floor((Date.now() - Date.parse(iso)) / (24 * 60 * 60_000));
-
-  function reminder(): string | null {
-    if (going() || !view.due) return null;
-    if (!view.lastFull) return "None has run yet. One finds the sites whose forms changed or that show bot checks, so they are fixed before your next run.";
-    const days = daysSince(view.lastFull);
-    return `The last full one was ${days} days ago (${options.timeOf(view.lastFull)}). Run one to find the sites whose forms changed or that show bot checks.`;
-  }
 
   async function confirm(): Promise<void> {
     try {
@@ -185,6 +186,7 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
   }
 
   function render(): void {
+    card.hidden = !(view.offered && revealed);
     const check = view.check;
     const isGoing = going();
     const why = options.why();
@@ -221,9 +223,8 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
       pill.textContent = "Due";
       summary.textContent = `No check has run yet. Run one every ${HEALTH_DUE_DAYS} days: it tries every site once in test mode, to find forms that changed or show bot checks.`;
     }
-    // Due: said in words too, never by the pill's color alone, and only those words in its color;
-    // the overview has the reminder in full.
-    if (check && reminder()) {
+    // Due: said in words too, never by the pill's color alone, and only those words in its color.
+    if (check && !isGoing && view.due) {
       summary.append(" · ", h("span", { className: "due", textContent: view.lastFull ? `The last full check was ${daysSince(view.lastFull)} days ago.` : "No check of every site has run yet." }));
     }
     const wait = $("health-wait");
@@ -233,6 +234,10 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
 
   function show(next: HealthView): void {
     view = next;
+    if (!view.offered) {
+      revealed = false;
+      closeConfirm();
+    }
     const ended = next.check?.endedAt;
     if (ended && ended !== lastEnded && lastEnded !== undefined && next.check) {
       const toFix = TO_FIX.reduce((n, o) => n + count(next.check!, o), 0);
@@ -252,7 +257,14 @@ export function initHealth(api: Api, h: H, card: HTMLElement, options: {
     render();
   });
   $("health-go").addEventListener("click", () => void start());
+  document.addEventListener("keydown", (event) => {
+    if (!view.offered || !event.shiftKey || !(options.mac ? event.metaKey : event.ctrlKey) || event.altKey || event.key.toUpperCase() !== HEALTH_SHORTCUT) return;
+    event.preventDefault();
+    revealed = !revealed;
+    render();
+    if (revealed) card.scrollIntoView({ block: "nearest" });
+  });
   api.onHealth(show);
   void api.getHealth().then(show);
-  return { going, reminder, confirm, render };
+  return { going, render };
 }

@@ -414,6 +414,30 @@ app.whenReady().then(async () => {
       assert.equal((await header()).hidden, true, "an ended run has no progress header");
     });
 
+    await check("the health check is out of sight: a customer's sidebar never shows it, the owner's and testers' by its shortcut alone", async () => {
+      const shortcut = `document.dispatchEvent(new KeyboardEvent("keydown", { key: "H", shiftKey: true, metaKey: navigator.userAgent.includes("Mac"), ctrlKey: !navigator.userAgent.includes("Mac"), bubbles: true, cancelable: true })); ${frame}`;
+      const shown = () => js<boolean>(`!document.getElementById("health-card").hidden`);
+      const said = () => js<boolean>(`/health check/i.test(document.querySelector(".sidebar").innerText + document.getElementById("overview").innerText)`);
+      // A customer's: due, and never run, as a new account's would be.
+      await js(`window.testHooks.emit("health", { offered: false, check: null, lastFull: null, due: true }); ${frame}`);
+      assert.equal(await shown(), false);
+      assert.equal(await said(), false, "no word of it on the sidebar or the overview");
+      await js(shortcut);
+      assert.equal(await shown(), false, "the shortcut does nothing for a customer");
+      // The owner's or a tester's: hidden still, until the shortcut, which hides it again.
+      await js(`window.testHooks.emit("health", { offered: true, check: null, lastFull: null, due: true }); ${frame}`);
+      assert.equal(await shown(), false);
+      assert.equal(await js<boolean>(`/health check/i.test(document.getElementById("overview").innerText)`), false, "no reminder on the overview");
+      await js(shortcut);
+      assert.equal(await shown(), true);
+      await js(shortcut);
+      assert.equal(await shown(), false);
+      // Shown, then the account is no longer offered it (a tester's grant ended): gone at once.
+      await js(shortcut);
+      await js(`window.testHooks.emit("health", { offered: false, check: null, lastFull: null, due: true }); ${frame}`);
+      assert.equal(await shown(), false);
+    });
+
     await check("Report a problem opens over the app, shows what is sent and the note as it goes, sends the report shown, and closes", async () => {
       const wait = async (what: string, ready: string) => {
         for (let waited = 0; !(await js<boolean>(ready)); waited += 50) {

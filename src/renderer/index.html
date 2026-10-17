@@ -16,8 +16,8 @@
 
     <!--
       The sidebar, in the order it is used: the account and the profile, then the sites to run,
-      what their runs need and the scheduled run, then setting up Gmail and the weekly health
-      check, then Activity.
+      what their runs need and the scheduled run, then setting up Gmail (and, for the owner and
+      testers alone, the health check, out of sight until its shortcut), then Activity.
     -->
     <aside class="sidebar" hidden>
       <header class="brand">
@@ -202,8 +202,8 @@
         <div id="gmail-body" class="gmail-body"></div>
       </section>
 
-      <!-- Every site once in test mode, a few at a time: which changed or show bot checks (health.ts). -->
-      <section class="card" id="health-card">
+      <!-- Every site once in test mode, a few at a time: which changed or show bot checks (health.ts). The owner's and testers' alone, shown by Cmd/Ctrl+Shift+H. -->
+      <section class="card" id="health-card" hidden>
         <div class="card-head">
           <h2>Health check</h2>
           <span class="pill health-state" id="health-state" hidden></span>

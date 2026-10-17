@@ -2219,14 +2219,6 @@ function renderOverview(): void {
     show.addEventListener("click", () => api.openPanel());
     intro.push(h("div", { className: "ov-callout" }, h("p", {}, `${last.name}'s page is still open behind this overview.`), show));
   }
-  // The weekly health check, while one is due: not before the guide's steps, for a new user.
-  const remind = profile && !guide ? healthCard?.reminder() : null;
-  if (remind) {
-    const check = h("button", { className: "secondary", type: "button", textContent: "Run health check", disabled: !!why, title: why || "Runs every site once in test mode, to find the ones to fix" });
-    check.dataset.focus = "overview:health";
-    check.addEventListener("click", () => void healthCard?.confirm());
-    intro.push(h("div", { className: "ov-callout health-callout" }, h("p", {}, h("strong", { textContent: "Health check due. " }), remind), check));
-  }
   const runner = overviewRunner();
   overview.replaceChildren(
     h("header", { className: "ov-title" }, h("h1", { textContent: "Overview" }), h("p", { textContent: "Run a site from the list and its page opens here. You can type into it at any time." })),
@@ -2589,6 +2581,7 @@ async function openApp(): Promise<void> {
   api.onGmail(noteGmail);
   void api.getGmail().then(noteGmail, () => undefined);
   healthCard = initHealth(api, h, $("health-card"), {
+    mac: MAC,
     cleanError: cleanIpcError,
     why: () => (!profile ? "Add your profile to run sites." : siteBusy() ? "A site is running. Wait for it to end, or stop it." : ""),
     timeOf,

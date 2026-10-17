@@ -2,8 +2,17 @@
 
 Sites change their forms, and start showing bot checks, without notice. The health check finds
 them before the next real run: every site runs once in test mode, and the sidebar's Health check
-card lists those to fix or remove. The app reminds you, on the card and the overview, once no
-full check has ended in 7 days.
+card lists those to fix or remove. Its pill says Due once no full check has ended in 7 days.
+
+## Who sees it
+
+The owner's account and testers' alone, as the backend says (`PlanView.role`, "owner" or
+"tester", while the account is let in). For them the card stays out of sight until
+**Cmd+Shift+H** on a Mac, **Ctrl+Shift+H** elsewhere, which shows it and hides it again. A
+customer's app shows nothing of it: no card, no reminder on the overview, and the shortcut does
+nothing. Main starts a check for the owner and testers alone (`healthOffered`), whatever the
+sidebar asks, and tells the sidebar again as the account changes. Command-line runs
+(`--health-check`, `--snapshot`) are the operator's tooling and drive the card as before.
 
 ## What it does
 
@@ -55,7 +64,7 @@ node build.mjs
 npx electron . --isolated --health-check [<id>,<id>...] [--parallel <1-3>] [--shots <dir>]
 ```
 
-It clicks Run check and the confirmation as a user would, prints a `HEALTH <id> <outcome>:
+It shows the card by its shortcut and clicks Run check and the confirmation as a user would, prints a `HEALTH <id> <outcome>:
 <reason>` line per site and a `HEALTH SUMMARY` line, and with `--shots` saves the card. A check of
 named sites doesn't count for the reminder. Wrap live runs in the shared slots
 (`electron-slot.sh`) like any test run.

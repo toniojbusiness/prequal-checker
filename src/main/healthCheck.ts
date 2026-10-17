@@ -236,8 +236,8 @@ export class HealthStore {
     }
   }
 
-  /** The saved check as the sidebar shows it; one that never ended was cut short by the app closing. */
-  view(going: HealthCheck | null, now = Date.now()): HealthView {
+  /** The saved check as the sidebar shows it, but who may run one; one that never ended was cut short by the app closing. */
+  view(going: HealthCheck | null, now = Date.now()): Omit<HealthView, "offered"> {
     const data = this.load();
     const check = going ?? interrupted(data.check);
     return { check, lastFull: data.lastFull, due: isDue(data.lastFull, now) };
