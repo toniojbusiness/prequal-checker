@@ -4493,9 +4493,8 @@ const commandLine = cliYoloIds !== undefined || healthIds !== undefined || testR
 /**
  * The user's own launches run one copy of the app at a time (background.ts, userLaunch): another,
  * from the Start menu, the Dock or the login item while the app is open, brings the open copy's
- * window to the front and ends. Two copies would work the same profiles at once, and one out of
- * sight kept the installer from replacing the app. Command-line runs and scripts' launches take
- * no lock: they run many copies at once, as before.
+ * window to the front and ends: two would work the same profiles, sign-in and session at once.
+ * Command-line runs and scripts' launches take no lock: they run many copies at once, as before.
  */
 if (!commandLine && userLaunch(process.argv, process.env) && !app.requestSingleInstanceLock()) {
   console.log(`${PRODUCT_NAME} is open already: its window is brought to the front`);

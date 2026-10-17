@@ -1,5 +1,5 @@
 ; OneProfile's own steps in its Windows installer and uninstaller, which electron-builder's NSIS
-; templates run (package.json's build.nsis.include; docs/windows.md, "Installing over a running
+; templates run (package.json's build.nsis.include; docs/windows.md, "Installing over an open
 ; OneProfile"). Checked on a Windows runner by .github/workflows/windows-installer.yml.
 ;
 ; - customCheckAppRunning, as the installer starts (and the uninstaller): every OneProfile process

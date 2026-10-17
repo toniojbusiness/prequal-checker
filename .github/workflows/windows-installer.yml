@@ -2,11 +2,18 @@
 # (test/windows/installer.ps1): the version prod publishes installed and left open, closed or
 # never opened, then this commit's installer run over it, by hand or by the app's own update; a
 # fresh install, a second launch and an uninstall. Each case runs on a runner of its own. Nothing
-# is published, and no AWS or other credential is used: prod's installers are public files.
+# is published, and no AWS or other credential is used: prod's installers are public files. It runs
+# for a pull request that changes the installer, the release build or the locked dependencies
+# (electron-builder's templates, and each release's version), and by hand from the Actions tab.
 name: Check the Windows installer
 on:
-  push:
-    branches: [fm/pq-win-installer]
+  pull_request:
+    paths:
+      - build/**
+      - test/windows/**
+      - scripts/release.mjs
+      - package-lock.json
+      - .github/workflows/windows-installer.yml
   workflow_dispatch:
 permissions:
   contents: read
