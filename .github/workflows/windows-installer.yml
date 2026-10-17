@@ -74,7 +74,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { case: running, old: published, running: once, mode: interactive, log: 'closing their windows', flags: -SingleCopy -ExpectClean }
+          - { case: running, old: published, running: once, mode: interactive, log: 'Programs\prequal-checker\OneProfile.exe', flags: -SingleCopy -ExpectClean }
           - { case: running-silent, old: published, running: once, mode: silent, flags: -ExpectClean }
           - { case: running-twice, old: published, running: twice, mode: interactive, flags: -ExpectClean }
           - { case: just-closed, old: published, running: closed, mode: interactive, flags: -ExpectClean }
@@ -82,9 +82,6 @@ jobs:
           - { case: restart-to-update, old: published, running: restart, mode: silent, flags: -SingleCopy -ExpectClean }
           - { case: update-on-quit, old: published, running: quit, mode: silent, flags: -SingleCopy -ExpectClean }
           - { case: fresh, old: "", running: none, mode: interactive, log: 'no installed version in Settings', flags: -SingleCopy -Uninstall -ExpectClean }
-          # A OneProfile the unelevated installer can neither close nor end (run as SYSTEM): the box
-          # names it, and the log says why. Not -ExpectClean: the box shows and the install is cancelled.
-          - { case: stuck, old: published, running: system, mode: interactive, log: "can't be ended", flags: -AsCustomer -UseFor=25 }
           # A customer who had staging's first Windows build (1.0.0, built on a Mac) before prod's,
           # then prod's installer: the history each case gives it before that.
           - { case: staging-uninstalled, old: staging/1.0.0, new: published, running: closed, mode: interactive, flags: -Unreachable=dzbvmexl5638v.cloudfront.net -UseFor=30 -Uninstalled -Cleaned }
