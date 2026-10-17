@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -35,9 +35,10 @@ import { explore, parseSteps, type ExplorePage } from "./explore";
 import { whyNotSaved, writeAtomic } from "./files";
 import { withSitePassword } from "./adapters/passwords";
 import { HOLDS_VALUE, redactor, siteSays } from "./adapters/redact";
-import { scanPage, waitForSettledPage, type FillOutcome } from "./adapters/stepFiller";
-import { clickButtonIfShown } from "./adapters/kit/popups";
-import { copyGmailClient, countMessagesFrom, forgetGmail, gmailReader, newestUnsubscribeLink, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
+import { scanPage, type FillOutcome } from "./adapters/stepFiller";
+import { cleanupMessage, cleanupMessages, copyGmailClient, countMessagesFrom, forgetGmail, gmailReader, newestUnsubscribeLink, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
+import { cleanupFile, cleanupSites, InboxCleanup, MESSAGES_PER_SITE } from "./inboxCleanup";
+import { oneClickUnsubscribe, pageUnsubscribe } from "./unsubscribe";
 import { hiddenLane, type Lane } from "./lanes";
 import { isDone, isSkipped, lastRecordsIn, savedLedger, SiteLedger } from "./ledger";
 import { fixtureSites, overviewFixture, type SiteFixture } from "./fixtureSites";
@@ -410,6 +411,7 @@ function followUpdateRequired(): void {
   if (yoloGoing() || health) warnUser(message);
   stopYolo();
   stopHealth();
+  inboxCleanup.stop(message);
   for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) if (run.resume) run.controller.abort(new SessionEnded(message));
 }
 
@@ -1873,6 +1875,62 @@ function codesWaiting(sites: Adapter[], email: string): NonNullable<YoloPlan["wa
 // Scheduled runs: YOLO runs at a time of day, while the app is open (schedule.ts)
 
 /** The scheduled runs, each account's. */
+/**
+ * The profile in use's inbox cleanup (inboxCleanup.ts): its sign-ups' marketing email, unsubscribed
+ * from once per sender, on the user's Clean up now or after a scheduled run's sites.
+ */
+const inboxCleanup = new InboxCleanup({
+  file: () => cleanupFile(profileDir()),
+  vault: profileVault,
+  account: async () => {
+    const status = await gmailStatus();
+    return status.connected ? status.account ?? "connected" : null;
+  },
+  sites: async () => {
+    const profile = await loadProfile();
+    return profile ? cleanupSites(adapters, ledger.records(profile.email)) : [];
+  },
+  name: (id) => adapters.find((a) => a.id === id)?.name,
+  deps: {
+    messages: (senders, since, signal) => cleanupMessages(senders, since, MESSAGES_PER_SITE, signal),
+    message: cleanupMessage,
+    oneClick: oneClickUnsubscribe,
+    page: (href, signal) => pageUnsubscribe(href, signal, { parent: sidebar }),
+    pause: (ms, signal) =>
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          resolve();
+        }, { once: true });
+      }),
+    now: Date.now,
+  },
+  publish: (view) => toSidebar("inbox:status", view),
+  warn: warnUser,
+});
+
+/** The sidebar's inbox cleanup card: its view, its setting, Clean up now and Stop. */
+function registerInboxCleanupIpc(): void {
+  ipcMain.handle("inbox:get", (event): Promise<InboxCleanupView> => {
+    fromApp(event);
+    return inboxCleanup.view();
+  });
+  ipcMain.handle("inbox:set", (event, on: unknown, withSchedule: unknown): Promise<InboxCleanupView> => {
+    fromApp(event);
+    if (typeof on !== "boolean" || typeof withSchedule !== "boolean") throw new Error("Bad inbox cleanup request");
+    return inboxCleanup.set(on, withSchedule);
+  });
+  ipcMain.handle("inbox:clean", async (event): Promise<InboxCleanupView> => {
+    fromApp(event);
+    await inboxCleanup.start("you");
+    return inboxCleanup.view();
+  });
+  ipcMain.on("inbox:stop", (event) => {
+    if (appEvent(event)) inboxCleanup.stop();
+  });
+}
+
 const scheduleStore = new ScheduleStore(() => scheduleFile(app.getPath("userData")), vault, warnUser);
 /** The scheduled run going on, if any: its account's, what stops it, and the YOLO run it has going. */
 let scheduled: { run: ScheduledRun; account: string; stop: AbortController; current: YoloRun | null } | null = null;
@@ -1935,6 +1993,7 @@ function scheduleBusy(switching: boolean): string | null {
   if (starting || activeRun || sideRuns.size || yoloGoing()) return "a site was running";
   if (health) return "a health check was running";
   if (switching && gmailSigningIn()) return "Gmail was signing in";
+  if (switching && inboxCleanup.running()) return "an inbox cleanup was running";
   if (switching && editing) return "the profile editor was open";
   return null;
 }
@@ -2001,6 +2060,19 @@ async function startScheduled(account: string, schedule: Schedule, at: string): 
           started = await retryYolo(section, startedAt, ids, parallel);
         });
         return started && scheduledEnd();
+      },
+      afterProfile: async (_id, signal) => {
+        if (!inboxCleanup.withSchedule()) return;
+        const stop = () => inboxCleanup.stop("The scheduled run was stopped.");
+        try {
+          const { done } = await inboxCleanup.start("schedule");
+          signal.addEventListener("abort", stop, { once: true });
+          await done;
+        } catch (err) {
+          console.log(`SCHEDULE inbox cleanup not run: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+          signal.removeEventListener("abort", stop);
+        }
       },
       stopped: () => yoloRefused ?? sessionEnded ?? (backendApi?.updates.current() ? "OneProfile needs an update, so it stopped." : "You stopped it."),
       sleep: (until, signal) =>
@@ -2216,6 +2288,7 @@ function canChangeProfile(): void {
   if (activeRun || sideRuns.size || yoloGoing()) throw new Error("A site is running. Wait for it to end, or stop it, to change profiles.");
   if (health) throw new Error("A health check is running. Wait for it to end, or stop it, to change profiles.");
   if (gmailSigningIn()) throw new Error("Finish or cancel the Gmail sign-in first, to change profiles.");
+  if (inboxCleanup.running()) throw new Error("An inbox cleanup is running. Wait for it to end, or stop it, to change profiles.");
 }
 
 /**
@@ -2344,6 +2417,7 @@ function appEvent(event: IpcMainEvent): boolean {
 function registerIpc(): void {
   registerProfileIpc();
   registerScheduleIpc();
+  registerInboxCleanupIpc();
   registerMoveFileIpc({
     fromApp,
     window: () => sidebar,
@@ -2746,18 +2820,13 @@ async function countEmails(since: string): Promise<void> {
   }
 }
 
-/** A page's words for an unsubscribe that went through. */
-const UNSUBSCRIBED = /\b(you('| ha)ve been (successfully )?(unsubscribed|removed)|you('re| are) (now )?unsubscribed|successfully unsubscribed|unsubscribed successfully|(has|have) been (unsubscribed|removed)|no longer receive|unsubscribe (was )?successful|preferences (have been )?(updated|saved))\b/i;
-/** The button an unsubscribe page asks to be clicked to confirm it. */
-const CONFIRM_UNSUBSCRIBE = /^(unsubscribe( me| from all( emails)?)?|confirm( unsubscribe)?|yes,? unsubscribe( me)?|opt out|submit)$/i;
-
 /**
  * `--unsubscribe <domain> --since <ISO time>`: undoes a marketing subscription a run made, as the
  * user would. Takes the unsubscribe link (List-Unsubscribe, else the body's) of the newest email
- * from that sender since then, opens it in the hidden panel, clicks its confirm button if it asks,
- * and says whether the page reads as unsubscribed. Where the page doesn't and the email offers
- * RFC 8058's one-click unsubscribe, sends that too. No address, link or email text is printed.
- * Returns whether it is unsubscribed.
+ * from that sender since then, and unsubscribes by it as the inbox cleanup does: RFC 8058's
+ * one-click POST where the email offers it, else its page in a hidden window, its confirm button
+ * clicked if it asks (unsubscribe.ts). No address, link or email text is printed. Returns whether
+ * it is unsubscribed.
  */
 async function unsubscribe(domain: string, since: string): Promise<boolean> {
   const at = Date.parse(since);
@@ -2768,42 +2837,11 @@ async function unsubscribe(domain: string, since: string): Promise<boolean> {
     console.log(`UNSUBSCRIBE ${domain} no email from it since then has an unsubscribe link`);
     return false;
   }
-  const allowedDomains = [...new Set([domain, domainOf(link.href)])];
   console.log(`UNSUBSCRIBE ${domain} link on ${domainOf(link.href)}${link.oneClick ? " (one-click offered)" : ""}`);
-  const profile = await loadProfile().catch(() => null);
-  const redactProfile = profile ? redactor(profile) : (s: string) => s;
-  currentAdapter = { allowedDomains };
-  site.setVisible(true);
-  const controller = new AbortController();
-  const limit = startTimeLimit(controller);
-  const cdp = new Cdp(site.webContents, controller.signal, (url) => isAllowedUrl({ allowedDomains }, url));
-  const says = () => cdp.evaluate<string>("document.body?.innerText ?? ''");
-  let done = false;
-  cdp.attach();
-  try {
-    await cdp.goto(link.href);
-    await waitForSettledPage(cdp, null, 10_000);
-    done = UNSUBSCRIBED.test(await says());
-    if (!done && (await clickButtonIfShown(cdp, CONFIRM_UNSUBSCRIBE, 5000))) {
-      console.log("UNSUBSCRIBE clicked the page's confirm button");
-      await waitForSettledPage(cdp, null, 10_000);
-      await cdp.sleep(2000);
-      done = UNSUBSCRIBED.test(await says());
-    }
-    console.log(`UNSUBSCRIBE page "${redactProfile(await cdp.evaluate<string>("document.title")).replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "<email>")}" ${done ? "says unsubscribed" : "doesn't say unsubscribed"}`);
-  } catch (err) {
-    console.log(`UNSUBSCRIBE page failed: ${redactProfile(err instanceof Error ? err.message : String(err)).replace(/https:\/\/\S+/g, "<link>")}`);
-  } finally {
-    cdp.detach();
-    limit.stop();
-  }
-  if (!done && link.oneClick) {
-    const res = await fetch(link.href, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "List-Unsubscribe=One-Click" }).catch(() => null);
-    console.log(`UNSUBSCRIBE one-click POST answered ${res ? res.status : "nothing"}`);
-    done = !!res && res.ok;
-  }
-  console.log(`UNSUBSCRIBE ${domain} ${done ? "done" : "not confirmed"}`);
-  return done;
+  const signal = new AbortController().signal;
+  const attempt = link.oneClick ? await oneClickUnsubscribe(link.href, signal) : await pageUnsubscribe(link.href, signal, { parent: sidebar });
+  console.log(`UNSUBSCRIBE ${domain} ${attempt.state === "unsubscribed" ? `done (${attempt.how})` : `not confirmed: ${attempt.why}`}`);
+  return attempt.state === "unsubscribed";
 }
 
 /**
@@ -3040,6 +3078,7 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await snapshotListFilters(both);
   await snapshotYoloProgress(both);
   await snapshotGmailGuide(both);
+  await snapshotInboxCleanup(both);
 }
 
 /**
@@ -3211,6 +3250,57 @@ async function snapshotGmailGuide(both: (name: string) => Promise<void>): Promis
   ui.send("gmail:status", saved);
   await both("gmail-card-not-connected");
   ui.send("gmail:status", none);
+}
+
+/**
+ * The Inbox cleanup card under a connected Gmail card, each of its states pushed as the main
+ * process would, with made-up sites and senders; nothing is saved, read or sent.
+ */
+async function snapshotInboxCleanup(both: (name: string) => Promise<void>): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = (code: string) => inSnapshotPage(code);
+  ui.send("gmail:status", { clientId: "123456789012-example.apps.googleusercontent.com", connected: true, account: "sam.sample@gmail.com", connecting: false });
+  // The card asks for its view again as Gmail's changes: the pushed ones below come after that answer.
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const top = () => js(`document.querySelector(".sidebar").scrollTop = 0; document.getElementById("gmail-card").scrollIntoView({ block: "start" })`);
+  const now = Date.now();
+  const iso = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+  const off: InboxCleanupView = { on: false, withSchedule: false, connected: true, going: null, last: null, sites: [] };
+  ui.send("inbox:status", off);
+  await top();
+  await both("inbox-off");
+  ui.send("inbox:status", { ...off, on: true });
+  await top();
+  await both("inbox-on");
+  const sender = (domain: string, state: SenderUnsubscribe["state"], over: Partial<SenderUnsubscribe> = {}): SenderUnsubscribe => ({ domain, state, at: iso(30), attempts: 1, ...over });
+  const sites: InboxCleanupView["sites"] = [
+    { id: "a", name: "Aaptiv", senders: [sender("email.aaptiv.com", "unsubscribed", { how: "one-click" })] },
+    { id: "b", name: "Barnes & Noble Membership Rewards", senders: [sender("bn.com", "unsubscribed", { how: "page" }), sender("email.bn.com", "unsubscribed", { how: "one-click" })] },
+    { id: "c", name: "Crate & Barrel", senders: [sender("crateandbarrel.com", "needs-you", { why: "Its unsubscribe page asks you to sign in. Unsubscribe from one of its emails." })] },
+    { id: "d", name: "Dick's Sporting Goods", senders: [sender("e.dcsg.com", "unsubscribed", { how: "one-click" })] },
+    { id: "e", name: "Eventbrite", senders: [sender("eventbrite.com", "failed", { why: "Its sender answered 503." })] },
+    { id: "f", name: "Fandango", senders: [sender("fandango.com", "needs-you", { why: "It unsubscribes only by email. In Gmail, open one of its emails and click Unsubscribe by its name." })] },
+  ];
+  ui.send("inbox:status", { ...off, on: true, withSchedule: true, going: { done: 12, total: 40, stopping: false }, last: { by: "you", startedAt: iso(3), checked: 12, sites: 40, unsubscribed: 3, needsYou: 1, failed: 0 }, sites });
+  await top();
+  await both("inbox-going");
+  const last: CleanupSummary = { by: "schedule", startedAt: iso(40), endedAt: iso(31), checked: 40, sites: 40, unsubscribed: 4, needsYou: 2, failed: 1 };
+  ui.send("inbox:status", { ...off, on: true, withSchedule: true, last, sites });
+  await top();
+  await both("inbox-done");
+  await js(`document.querySelector("#inbox-card .inbox-sites").open = true`);
+  await js(`document.getElementById("inbox-card").scrollIntoView({ block: "start" })`);
+  await both("inbox-done-sites");
+  ui.send("inbox:status", { ...off, on: true, last: { ...last, by: "you", checked: 17, unsubscribed: 2, needsYou: 0, failed: 0, note: "Gmail access has expired or was removed, so connect Gmail again." }, sites: sites.slice(0, 2) });
+  await top();
+  await both("inbox-stopped");
+  ui.send("inbox:status", { ...off, on: true, connected: false });
+  ui.send("gmail:status", { clientId: "123456789012-example.apps.googleusercontent.com", connected: false, account: null, connecting: false });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  ui.send("inbox:status", { ...off, on: true, connected: false });
+  await top();
+  await both("inbox-not-connected");
+  ui.send("gmail:status", { clientId: "", connected: false, account: null, connecting: false });
 }
 
 /**
@@ -4367,6 +4457,7 @@ function shutApp(): void {
   stopScheduled();
   stopYolo();
   stopHealth();
+  inboxCleanup.stop("Stopped: signed out of OneProfile.");
   for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) run.controller.abort(new Error("Stopped: signed out of OneProfile"));
   if (site?.webContents && !site.webContents.isDestroyed()) site.webContents.stop();
   useAccount(null);

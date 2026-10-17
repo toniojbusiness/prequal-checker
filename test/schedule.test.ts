@@ -120,6 +120,24 @@ function deps(runs: (profile: string, section: SiteSection) => YoloRun | null | 
   return made;
 }
 
+test("each profile's inbox cleanup follows its passes, while it is in use, before the next profile's; none after a stop", async () => {
+  const run: ScheduledRun = { dueAt: new Date(today(2)).toISOString(), passes: [] };
+  const d = deps((_p, section) => yoloOf(section, ["done"], today(2)));
+  d.afterProfile = async (id) => void d.calls.push(`clean ${id} in use ${d.inUse()}`);
+  await runScheduled(run, schedule({ sections: ["prequal", "signup"], profiles: ["a", "b"] }), d, new AbortController().signal);
+  assert.deepEqual(d.calls, ["yolo a prequal", "yolo a signup", "clean a in use a", "use b", "yolo b prequal", "yolo b signup", "clean b in use b", "use a"]);
+
+  const stopped = deps((_p, section) => ({ ...yoloOf(section, ["done", "queued"], today(2)), stopping: true }));
+  stopped.afterProfile = async (id) => void stopped.calls.push(`clean ${id}`);
+  await runScheduled({ dueAt: run.dueAt, passes: [] }, schedule({ sections: ["prequal", "signup"], profiles: ["a", "b"] }), stopped, new AbortController().signal);
+  assert.ok(!stopped.calls.some((c) => c.startsWith("clean")), "Stop ends it there");
+
+  const refused = deps(() => yoloOf("signup", ["done"], today(2)), { use: async () => Promise.reject(new Error("Not run: a site was running for 30 minutes.")) });
+  refused.afterProfile = async (id) => void refused.calls.push(`clean ${id}`);
+  await runScheduled({ dueAt: run.dueAt, passes: [] }, schedule({ sections: ["signup"], profiles: ["b"] }), refused, new AbortController().signal);
+  assert.ok(!refused.calls.some((c) => c.startsWith("clean")), "not a profile that never came into use");
+});
+
 test("a scheduled run runs each section for each profile in turn, then the profile in use is back", async () => {
   const run: ScheduledRun = { dueAt: new Date(today(2)).toISOString(), passes: [] };
   const d = deps((_p, section) => yoloOf(section, ["done", "needs-user", "skipped"], today(2)));
