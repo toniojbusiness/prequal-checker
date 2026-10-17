@@ -7,9 +7,10 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -52,7 +53,9 @@ import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, s
 import { endRunFolder, makeRunFolder, sweepRunFolders } from "./isolated";
 import { sealMoveFile } from "./moveFile";
 import { answerMoveDialogs, forgetMoveFile, registerMoveFileIpc } from "./moveFileIpc";
-import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesAccount, profilesContent, profilesHere, profilesView, profileStore, profileVault, renameProfile, switchProfile, useAccount, VAULT_UNAVAILABLE, withProfile, type Vault } from "./profiles";
+import { logFiles, osName, type ReportBody } from "./report";
+import { registerReportIpc } from "./reportIpc";
+import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesAccount, profilesContent, profilesHere, profilesView, profileStore, profileVault, renameProfile, savedValuesHere, switchProfile, useAccount, VAULT_UNAVAILABLE, withProfile, type Vault } from "./profiles";
 import { KEEP, pruneUserData, sizeOfAsync } from "./retention";
 import { announceRunner, liveRunner, runnerView } from "./runnerPresence";
 import { plainOf, readResult, writeSealed } from "./sealed";
@@ -262,8 +265,9 @@ function fixture(): SiteFixture | null {
 }
 
 /**
- * --snapshot's answers to the owner's Admin panels and to Suggest a site, as each shot sets them
- * (snapshotAdminPanels): its signed-out userData asks no backend. Null outside a snapshot.
+ * --snapshot's answers to the owner's Admin panels, to Suggest a site and to Report a problem, as
+ * each shot sets them (snapshotAdminPanels, snapshotReport): its signed-out userData asks no
+ * backend. Null outside a snapshot.
  */
 const snapshotAnswers: {
   overview: Promise<AdminFetched<OverviewFigures>> | AdminFetched<OverviewFigures>;
@@ -271,16 +275,33 @@ const snapshotAnswers: {
   customers: Promise<AdminFetched<CustomerRow[]>> | AdminFetched<CustomerRow[]>;
   requests: Promise<AdminFetched<SiteRequestRow[]>> | AdminFetched<SiteRequestRow[]>;
   suggest: () => Promise<string>;
+  reports: Promise<AdminFetched<ReportRow[]>> | AdminFetched<ReportRow[]>;
+  report: (body: ReportBody) => Promise<string>;
+  reportDetail: (reportId: string) => Promise<ReportDetail>;
+  /** The account a report says it goes with: the made-up one, or none on the sign-in screen. */
+  account: string | null;
 } | null = process.argv.includes("--snapshot")
-  ? { overview: ADMIN_UNKNOWN, runs: ADMIN_UNKNOWN, customers: ADMIN_UNKNOWN, requests: ADMIN_UNKNOWN, suggest: async () => "Thanks. We'll look at adding acme-outdoor.com." }
+  ? {
+      overview: ADMIN_UNKNOWN,
+      runs: ADMIN_UNKNOWN,
+      customers: ADMIN_UNKNOWN,
+      requests: ADMIN_UNKNOWN,
+      suggest: async () => "Thanks. We'll look at adding acme-outdoor.com.",
+      reports: ADMIN_UNKNOWN,
+      report: async () => "Thanks. Your report was sent: its reference is 3F2A9C1B. We'll look into it.",
+      reportDetail: async () => Promise.reject(new Error("That report is gone: reports are kept for 90 days.")),
+      account: "sam@example.com",
+    }
   : null;
-const snapshotAdmin: Pick<AdminService, "overview" | "runs" | "customers" | "siteRequests" | "setSiteRequestStatus"> | null = snapshotAnswers
+const snapshotAdmin: Pick<AdminService, "overview" | "runs" | "customers" | "siteRequests" | "setSiteRequestStatus" | "reports" | "report"> | null = snapshotAnswers
   ? {
       overview: async () => snapshotAnswers.overview,
       runs: async () => snapshotAnswers.runs,
       customers: async () => snapshotAnswers.customers,
       siteRequests: async () => snapshotAnswers.requests,
       setSiteRequestStatus: async () => snapshotAnswers.requests,
+      reports: async () => snapshotAnswers.reports,
+      report: (reportId) => snapshotAnswers.reportDetail(reportId),
     }
   : null;
 const snapshotSuggest: Pick<SiteRequestService, "suggest"> | null = snapshotAnswers ? { suggest: () => snapshotAnswers.suggest() } : null;
@@ -373,6 +394,12 @@ function backend(): Backend {
     backendApi.updates.onChange(followUpdateRequired);
   }
   return backendApi;
+}
+
+/** The email of the account signed in here, which a problem report goes with; null signed out (or in a snapshot's sign-in screens). */
+function signedInEmail(): string | null {
+  if (snapshotAnswers) return snapshotAnswers.account;
+  return backend().auth.view().email;
 }
 
 /**
@@ -556,6 +583,8 @@ let panel: PanelStatus = { siteId: null, open: false };
 let covered = false;
 /** Whether the Update required screen covers it (followUpdateRequired): the panel is hidden under it too. */
 let updateCovered = false;
+/** Whether the Report a problem dialog covers it: the panel is hidden under it too. */
+let reportCovered = false;
 /** Where the panel starts down the window, below the notice and the sidebar page's header strip over it (panel:top). */
 let panelTop = 56;
 
@@ -657,7 +686,7 @@ function toSidebar(channel: string, ...args: unknown[]): void {
   if (sidebar && !sidebar.isDestroyed() && !sidebar.webContents.isDestroyed()) sidebar.webContents.send(channel, ...args);
 }
 
-/** Shows or hides the panel, holding this site's page, and tells the sidebar. Under the in-use or Update required screen it stays hidden. */
+/** Shows or hides the panel, holding this site's page, and tells the sidebar. Under the in-use or Update required screen, or the Report a problem dialog, it stays hidden. */
 function setPanel(next: PanelStatus): void {
   panel = next;
   showPanel();
@@ -666,7 +695,7 @@ function setPanel(next: PanelStatus): void {
 
 /** The panel shown where it is open and no screen covers the window. */
 function showPanel(): void {
-  if (site?.webContents && !site.webContents.isDestroyed()) site.setVisible(panel.open && !covered && !updateCovered);
+  if (site?.webContents && !site.webContents.isDestroyed()) site.setVisible(panel.open && !covered && !updateCovered && !reportCovered);
 }
 
 function sendStatus(siteId: string, state: RunState, message: string, run = activeRun, test = false): void {
@@ -2470,7 +2499,31 @@ function registerIpc(): void {
     },
   );
   registerBusinessIpc(fromSidebar, () => backend().business, (view) => toSidebar("business:status", view));
-  registerAdminIpc(fromSidebar, () => snapshotAdmin ?? backend().admin, () => snapshotSuggest ?? backend().siteRequests);
+  registerAdminIpc(fromSidebar, () => snapshotAdmin ?? backend().admin, () => snapshotSuggest ?? backend().siteRequests, async (name, text) => {
+    const { canceled, filePath } = await dialog.showSaveDialog(sidebar, { title: "Save the report", defaultPath: path.join(app.getPath("downloads"), name), filters: [{ name: "Report", extensions: ["json"] }] });
+    if (canceled || !filePath) return null;
+    await writeFile(filePath, text, { mode: 0o600 });
+    return filePath;
+  });
+  registerReportIpc(fromSidebar, {
+    app: () => ({
+      version: app.getVersion(),
+      environment: builtBackend().environment,
+      build: BUILD,
+      platform: process.platform === "darwin" || process.platform === "win32" ? process.platform : "linux",
+      arch: process.arch,
+      os: osName(process.platform, process.getSystemVersion()),
+    }),
+    files: () => logFiles(app.getPath("userData"), process.platform, process.env.LOCALAPPDATA, PRODUCT_NAME),
+    // Every profile's saved values on this computer, the account's email and the health check's address: none of them leaves in a log.
+    context: () => ({ secrets: [...savedValuesHere(), ...(signedInEmail() ? [signedInEmail()!] : []), ...(HEALTH_EMAIL ? [HEALTH_EMAIL] : [])], home: homedir() }),
+    account: () => signedInEmail(),
+    send: (body) => (snapshotAnswers ? snapshotAnswers.report(body) : backend().reports.send(body)),
+    shown: (open) => {
+      reportCovered = open;
+      showPanel();
+    },
+  });
   registerPromotionsIpc(fromSidebar, () => backend().promotions, (view) => toSidebar("promotions:status", view));
   registerRewardsIpc(fromSidebar, () => backend().rewards, (view) => toSidebar("rewards:status", view));
   registerSessionIpc(fromSidebar, () => backend().session);
@@ -3097,7 +3150,71 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await snapshotListFilters(both);
   await snapshotYoloProgress(both);
   await snapshotGmailGuide(both);
+  await snapshotReport(both);
   await snapshotInboxCleanup(both);
+}
+
+/**
+ * Report a problem (docs/ui-review.md, decision 31): the dialog over the main screen with made-up
+ * logs in the snapshot's own userData (a made-up email and code in them, taken out as shown), a
+ * note typed (its email taken out, "Sent as" under it), a log opened, sent, and refused; then over
+ * Update required, and from its link. The sign-in screen's is snapshotGateScreens'.
+ */
+async function snapshotReport(both: (name: string) => Promise<void>): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = (code: string) => inSnapshotPage(code);
+  const answers = snapshotAnswers!;
+  const logs = path.join(app.getPath("userData"), "logs");
+  await mkdir(logs, { recursive: true });
+  const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  await writeFile(
+    path.join(logs, "errors.log"),
+    [
+      `${at(42)} WARNING acme-signup said: "jordan.lee@example.com is already registered. Enter the code 482913 we sent."`,
+      `${at(40)} GET /sites couldn't reach the backend (ENOTFOUND)`,
+      `${at(12)} UNCAUGHT EXCEPTION TypeError: Cannot read properties of undefined (reading 'click')`,
+      `    at fill (${path.join(homedir(), "Applications", "OneProfile.app", "Contents", "Resources", "app.asar", "dist", "main.js")}:20412:31)`,
+      `${at(12)} WARNING Something went wrong in the app: Cannot read properties of undefined (reading 'click'). It goes on; the details are in logs/errors.log.`,
+    ].join("\n") + "\n",
+  );
+  await writeFile(path.join(logs, "updates.log"), [`${at(30)} Checking for update`, `${at(30)} Update for version ${app.getVersion()} is not available (latest version: ${app.getVersion()}, downgrade is disallowed).`].join("\n") + "\n");
+  await writeFile(path.join(logs, "notice.log"), `${at(29)} Notice: Questions or problems? Message us from the app. (https://example.com/help)\n`);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
+  await js(`document.querySelector(".sidebar").scrollTop = 0`);
+  await js(`document.getElementById("report-open").click()`);
+  await settle();
+  await both("report");
+  await js(`(() => { const n = document.querySelector("[name=report-note]"); n.value = "The Acme sign-up stopped at the code step. Email me at jordan.lee@example.com"; n.dispatchEvent(new Event("input")); })()`);
+  await settle();
+  await both("report-note");
+  await js(`document.querySelector(".report-log").open = true`);
+  await both("report-log");
+  const bounds = sidebar.getBounds();
+  sidebar.setBounds({ ...bounds, width: sidebar.getMinimumSize()[0]!, height: sidebar.getMinimumSize()[1]! });
+  await both("report-small-window");
+  sidebar.setBounds(bounds);
+  answers.report = async () => {
+    throw new Error("That's the most problem reports for today from this computer. Try again tomorrow.");
+  };
+  await js(`document.querySelector(".report-dialog button[type=submit]").click()`);
+  await settle();
+  await both("report-error");
+  answers.report = async () => "Thanks. Your report was sent: its reference is 3F2A9C1B. We'll look into it.";
+  await js(`document.querySelector(".report-dialog button[type=submit]").click()`);
+  await settle();
+  await both("report-sent");
+  await js(`document.querySelector(".report-dialog .primary").click()`);
+  // Over Update required, from its own link.
+  const required: UpdateRequiredView = { required: true, version: app.getVersion(), minimumVersion: "9.0.0", installs: true, step: "idle", reason: null, download: "https://example.com/OneProfile-latest.exe" };
+  ui.send("update:required", required);
+  await settle();
+  await both("update-required");
+  await js(`document.querySelector(".update-report").click()`);
+  await settle();
+  await both("update-required-report");
+  await js(`document.querySelector(".report-dialog .secondary").click()`);
+  ui.send("update:required", { required: false } satisfies UpdateRequiredView);
+  await settle();
 }
 
 /**
@@ -3453,6 +3570,13 @@ async function snapshotGateScreens(both: (name: string) => Promise<void>, show: 
   show({});
   gate({});
   await both("gate-sign-in");
+  // Report a problem, signed out: sent with the installation's id alone.
+  snapshotAnswers!.account = null;
+  await click("Report a problem");
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await both("gate-report");
+  await js(`document.querySelector(".report-dialog .secondary").click()`);
+  snapshotAnswers!.account = "sam@example.com";
   await type("email", "sam@example.com");
   await click("Sign in");
   await both("gate-sign-in-error");
@@ -3808,6 +3932,51 @@ async function snapshotAdminPanels(both: (name: string) => Promise<void>, given:
   await nav("requests");
   await both("admin-requests-offline");
   answers.requests = { state: "ready", data: requests, problem: null };
+
+  // The problems customers reported: loading, none yet, the list, one read whole, and an unreachable server.
+  const reports: ReportRow[] = [
+    { reportId: "3f2a9c1b-0000-4000-8000-000000000001", at: ago(0.02), email: "jordan.lee@example.com", signedIn: true, version: "1.2.9", environment: "prod", platform: "darwin", os: "macOS 15.6", note: "The Acme sign-up stopped at the code step. Email me at [email]", bytes: 4210, logs: ["errors.log", "notice.log", "updates.log"] },
+    { reportId: "8c41d7e0-0000-4000-8000-000000000002", at: ago(0.3), email: "", signedIn: false, version: "1.2.8", environment: "prod", platform: "win32", os: "Windows 10.0.26100", note: "The installer says OneProfile cannot be closed, even after a restart.", bytes: 9876, logs: ["errors.log", "updates.log", "install.log"] },
+    { reportId: "b07e2a55-0000-4000-8000-000000000003", at: ago(2), email: "marcus.whitfield-longname@credit-builders.example.com", signedIn: true, version: "1.2.9", environment: "prod", platform: "win32", os: "Windows 10.0.22631", note: "", bytes: 1200, logs: ["updates.log"] },
+    { reportId: "e5d9f310-0000-4000-8000-000000000004", at: ago(6), email: "", signedIn: true, version: "1.2.7", environment: "prod", platform: "darwin", os: "macOS 14.7.1", note: "Update required screen shows even after updating", bytes: 2048, logs: ["errors.log", "updates.log"] },
+  ];
+  const detail: ReportDetail = {
+    reportId: reports[0]!.reportId,
+    at: reports[0]!.at,
+    received: "prod",
+    userId: "c0000000-0000-4000-8000-000000000001",
+    installationId: "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b",
+    note: reports[0]!.note,
+    app: { version: "1.2.9", environment: "prod", build: "customer", platform: "darwin", arch: "arm64", os: "macOS 15.6" },
+    logs: [
+      { name: "errors.log", text: `${ago(0.05)} WARNING acme-signup said: "[email] is already registered. Enter the code [number] we sent."\n${ago(0.04)} GET /sites couldn't reach the backend (ENOTFOUND)\n`, truncated: false },
+      { name: "updates.log", text: `${ago(0.1)} Checking for update\n${ago(0.1)} Update for version 1.2.9 is not available (latest version: 1.2.9, downgrade is disallowed).\n`, truncated: true },
+    ],
+  };
+  answers.reports = new Promise(() => undefined);
+  await nav("reports");
+  await both("admin-reports-loading");
+  answers.reports = { state: "ready", data: [], problem: null };
+  await nav("overview");
+  await nav("reports");
+  await both("admin-reports-empty");
+  answers.reports = { state: "ready", data: reports, problem: null };
+  answers.reportDetail = async () => detail;
+  await nav("overview");
+  await nav("reports");
+  await both("admin-reports");
+  await js(`document.querySelector("#reports-card .report-row .link").click()`);
+  await settle();
+  await js(`document.querySelector("#reports-card .report-log").open = true`);
+  await both("admin-reports-open");
+  sidebar.setBounds({ ...bounds, width: sidebar.getMinimumSize()[0]! });
+  await both("admin-reports-narrow");
+  sidebar.setBounds(bounds);
+  answers.reports = offline;
+  await nav("overview");
+  await nav("reports");
+  await both("admin-reports-offline");
+  answers.reports = { state: "ready", data: reports, problem: null };
 
   // Suggest a site, from the Sites card: the form, a refusal, what was sent; and offered by a search that found nothing.
   await js(`document.getElementById("admin-close").click()`);

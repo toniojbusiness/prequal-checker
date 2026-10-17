@@ -268,6 +268,8 @@ question is about one account, and a single query on the account's partition ans
 | Run's cover | `RUNS#<sub>` | `COVER#<startedAt>#<runId>` | | | What a charged run covers for 24 hours, as the app's codes (opaque: HMACs with a key that never leaves the computer): `kind`, `profile`, `person` (its person's id), and for a site run alone `site`; a pass covers every start of its profile while it is the same person, a site alone that site. Deleted when the run is refunded. `expiresAt` (48 hours) |
 | Site request | `SITEREQUESTS` | `REQUEST#<domain>#<sub>` | | | An account's request of a site to add (`POST /site-requests`): `userId`, `name`, `url`, `domain`, `note`, `at` (when last asked), `firstAt`. One an account and domain: asking again changes it |
 | Requested domain | `SITEREQUESTS` | `DOMAIN#<domain>` | | | `domain`, `name` (the first request's), `count` (the accounts that asked), `firstAt`, `lastAt`, `status` (`new`, `planned`, `added`, `declined`: the owner's), `statusChangedAt`, `statusBy` (the owner's user id) |
+| Problem report | `REPORTS` | `REPORT#<at>#<reportId>` | | | The index of a report sent with Report a problem (`POST /reports`, `POST /reports/signed-out`): `reportId`, `at`, `userId` (null signed out), `installationId`, `version`, `environment` and `platform`/`os` (the app's), `note`, `bytes`, `logs` (their names). The report whole is the reports bucket's `reports/<reportId>.json`. `expiresAt` (90 days, as the object's lifecycle rule) |
+| Report limit | `REPORTLIMIT#<kind>#<id>` | `DAY#<YYYY-MM-DD>` | | | A UTC day's reports by an `account`, an `installation`, a `network` (its hash) or everyone `signed-out` (`all`): `count`, `expiresAt` (a day after its day) |
 | Open run | `OPENRUNS` | `<startedAt>#<sub>#<runId>` | | | A run whose money is at stake (its charge not settled, or charged and not begun): `userId`, `runId`, `startedAt`; deleted when it begins, is refused, refunded or given up. The hourly sweep reads those a day old. `expiresAt` (30 days, a backstop) |
 | Referral code | `REFERRALCODE#<code>` | `CODE` | | | `userId` (the account whose code it is), `createdAt`: put with the account's `referralCode`, each on condition there was none |
 | Referral | `USER#<sub>` | `REFERRED` | | | The friend's code the account entered (`POST /referrals/claim`): `referrerId` (the friend's account), `code`, `referredAt`, `state` (`PENDING`, `CREDITED`, `REFUSED`), `paidAt` (its first payment kept), `settledAt`, `reason` (a refusal's: `same_computer`, `same_payment_method`, `own_code`). Read with the account |
@@ -399,6 +401,11 @@ Access patterns:
     (`attribute_not_exists`) and adding 1 to the code's `PROMO#` count on condition it is below its
     room (its most, less Stripe's own redemptions), so two accounts redeeming its last at once can't
     both pass it.
+22. **A problem reported**: one `TransactWriteItems` adding 1 to each of the day's `REPORTLIMIT#`
+    counters it counts against, each on condition it is below its most (so two at once can't pass
+    it), and putting its `REPORT#` item (`attribute_not_exists`); then its object put in the
+    reports bucket, the item deleted again where that fails. **The owner's list**: a `Query` on
+    `PK = REPORTS`, newest first, 200 at most; a report whole is its object, read by its id.
 
 Time to live only tidies expired items away (it can lag by hours); every check compares times
 itself (`leaseUntil`, a code's `expiresAt`), so nothing depends on when an item is deleted.
@@ -1144,6 +1151,46 @@ in Admin to prioritize.
   text, never opened from the app.
 
 Cost: three functions within Lambda's free tier, and a few items a request.
+
+### Problem reports, as built
+
+The captain's ask (firstmate's brief, `data/pq-report-problem`): a **Report a problem** button that
+sends the app's logs and version in one click, so a support case takes a minute instead of a
+debugging round. No email is sent of it.
+
+- **From every screen** (`src/renderer/report.ts`): the sidebar's header, and a link on the sign-in
+  and account screens, the in-use screen and the Update required screen, open one dialog over
+  everything. The user writes an optional note and sees exactly what goes before it does: the app's
+  version, environment and build, the platform and its version, the account it goes with (or that
+  it goes without one), and the last part of each log (userData's `logs/`: `errors.log`,
+  `updates.log`, `notice.log`; and on Windows the installer's `%LOCALAPPDATA%\OneProfile\install.log`,
+  UTF-16), each to read in full. The main process makes the report and keeps it; the page sends
+  only the note and the id of the report it showed (`src/main/reportIpc.ts`).
+- **Scrubbed on the computer** (`src/main/report.ts`, tested against the logs' real lines in
+  `test/report.test.ts`): every value saved in any profile on the computer (and its Gmail
+  connection's), the account's email and the user's home folder go first, then anything shaped like
+  an email address, a token, key or credential (`token=…`, `Bearer …`, a JWT, AWS and Stripe keys,
+  long base64 or hex), a link's query, fragment and id-like path parts, an SSN, card, phone or
+  date, an IP address, and any other run of 4 or more digits (a code, a ZIP) but a log's own times,
+  versions, line numbers and UUIDs. The note is scrubbed the same, and the dialog shows it as sent.
+  Each log is its last 48 KB, from a whole line, the report cut to fit under 256 KB.
+- **Sent** (`POST /reports`, `infra/lib/reports.ts`): signed in, with the access token, and with
+  no account checks at all, so an expired account, one that hasn't accepted the terms or one whose
+  session another computer has can still report; signed out, or where the sign-in's token isn't
+  taken any more, to the open `POST /reports/signed-out` through a client that sends no token,
+  with the installation's id. Neither is refused for the app's version (the Update required
+  screen's report). Each UTC day: 5 an account and 5 an installation, and signed out also 10 a
+  network (its /24's hash) and 100 from everyone signed out, counted in one transaction with the
+  report's index item (access pattern 22); the routes are throttled to 2 a second (burst 5) and 1
+  a second (burst 3). The report is put whole in a private, encrypted bucket of its own
+  (`ReportsBucket`), its index item in the table, both gone after 90 days.
+- **Reports panel** (`GET /admin/reports`, `GET /admin/reports/{reportId}`), the owner's as every
+  Admin panel is: the newest 200, each with its account's email from the user pool (or "Signed
+  out"), the app's version, environment and platform, its time, its reference (the id's first 8
+  characters, which the app tells its sender) and its note; Show reads it whole under its row (each
+  log to open), Save writes it as a JSON file the owner chooses.
+
+Cost: three functions within Lambda's free tier, a few items and an object of up to 256 KB a report.
 
 ### Phase 5, as built (step 9 of the captain's list): one session at a time
 

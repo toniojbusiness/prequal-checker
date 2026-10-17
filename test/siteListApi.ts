@@ -16,6 +16,8 @@ const ran: string[] = [];
 const planned: string[] = [];
 /** What the update banner asked for: "install", "download". */
 const updateActions: string[] = [];
+/** What the Report a problem dialog asked for: the notes it prepared, the reports it sent, and each time it opened or closed. */
+const reports = { prepared: [] as string[], sent: [] as string[], shown: [] as boolean[] };
 
 const profile = {
   firstName: "Sam", middleName: "", lastName: "Sample", nameSuffix: "", dateOfBirth: "1990-01-01", email: "sam@example.com", username: "",
@@ -205,6 +207,23 @@ const api: Api = {
   suggestSite: async () => {
     throw new Error("This build of the app has no account service.");
   },
+  getReports: async () => ({ state: "unknown", data: null, problem: null }),
+  getReport: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  saveReport: async () => null,
+  // A report as main would prepare it, its note scrubbed as main's is (a made-up profile's name and an email taken out).
+  prepareReport: async (note) => {
+    const sent = note.trim().replace(/Sam Sample/g, "[profile]").replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, "[email]");
+    reports.prepared.push(note);
+    const text = "2026-10-17T21:45:46.412Z Checking for update\n2026-10-17T21:45:46.801Z Update for version 1.2.9 is not available\n";
+    return { id: `p${reports.prepared.length}`, note: sent || null, app: { version: "1.2.9", environment: "dev", build: "internal", platform: "darwin", arch: "arm64", os: "macOS 15.6" }, account: null, logs: [{ name: "updates.log", text, truncated: false, bytes: text.length }], bytes: 400 };
+  },
+  sendReport: async (id) => {
+    reports.sent.push(id);
+    return "Thanks. Your report was sent: its reference is 3F2A9C1B. We'll look into it.";
+  },
+  reportShown: (open) => void reports.shown.push(open),
   getRewards: async () => ({ state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null }),
   enterReferralCode: async () => ({ state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null }),
   redeemPromotion: async () => ({ state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null }),
@@ -234,4 +253,5 @@ contextBridge.exposeInMainWorld("testHooks", {
   ran: () => [...ran],
   planned: () => [...planned],
   updateActions: () => [...updateActions],
+  reports: () => structuredClone(reports),
 });

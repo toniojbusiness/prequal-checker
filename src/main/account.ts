@@ -167,12 +167,18 @@ export function registerBusinessIpc(fromSidebar: (event: IpcMainInvokeEvent | Ip
 }
 
 /**
- * The owner's Admin figure panels (adminService.ts): the overview, the runs, the customers and the sites
- * customers asked for, each asked of the backend as its panel opens, and a requested site's status
- * set; and suggesting a site, for any signed-in account. From the sidebar's own page only: the
+ * The owner's Admin figure panels (adminService.ts): the overview, the runs, the customers, the sites
+ * customers asked for and the problems they reported, each asked of the backend as its panel opens,
+ * a requested site's status set, and a report read whole or saved as a file the owner chooses
+ * (`save`); and suggesting a site, for any signed-in account. From the sidebar's own page only: the
  * backend refuses the owner's for any other account.
  */
-export function registerAdminIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void, admin: () => Pick<AdminService, "overview" | "runs" | "customers" | "siteRequests" | "setSiteRequestStatus">, siteRequests: () => Pick<SiteRequestService, "suggest">): void {
+export function registerAdminIpc(
+  fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void,
+  admin: () => Pick<AdminService, "overview" | "runs" | "customers" | "siteRequests" | "setSiteRequestStatus" | "reports" | "report">,
+  siteRequests: () => Pick<SiteRequestService, "suggest">,
+  save: (name: string, text: string) => Promise<string | null>,
+): void {
   const handle = (channel: string, work: (...args: unknown[]) => Promise<unknown>) =>
     ipcMain.handle(channel, (event, ...args: unknown[]) => {
       fromSidebar(event);
@@ -184,6 +190,12 @@ export function registerAdminIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMa
   handle("admin:site-requests", () => admin().siteRequests());
   handle("admin:site-request-status", (domain, status) => admin().setSiteRequestStatus(text(domain), (SITE_REQUEST_STATUSES.includes(status as SiteRequestStatus) ? status : "") as SiteRequestStatus));
   handle("sites:suggest", (name, url, note) => siteRequests().suggest(text(name), text(url), text(note)));
+  handle("admin:reports", () => admin().reports());
+  handle("admin:report", (reportId) => admin().report(text(reportId)));
+  handle("admin:report-save", async (reportId) => {
+    const report = await admin().report(text(reportId));
+    return save(`OneProfile-report-${report.reportId.slice(0, 8).toUpperCase()}.json`, `${JSON.stringify(report, null, 2)}\n`);
+  });
 }
 
 /**

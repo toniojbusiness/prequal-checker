@@ -15,6 +15,8 @@ import { initOverview } from "./adminOverview";
 import { initRuns } from "./adminRuns";
 import { initCustomers } from "./customers";
 import { initSiteRequests } from "./siteRequests";
+import { initReport } from "./report";
+import { initReports } from "./reports";
 import { initSuggestSite } from "./suggestSite";
 import { initPromotions } from "./promotions";
 import { initSession } from "./session";
@@ -2543,8 +2545,9 @@ async function openApp(): Promise<void> {
   const business = initBusiness(api, h, $("business-card"), cleanIpcError, () => adminView?.render());
   const promotions = initPromotions(api, h, $("promotions-card"), cleanIpcError, () => adminView?.render());
   const requests = initSiteRequests(api, h, $("requests-card"), cleanIpcError, () => adminView?.render());
+  const reports = initReports(api, h, $("reports-card"), cleanIpcError, () => adminView?.render());
   suggest = initSuggestSite(api, h, $("suggest-site"), $("suggest-open") as HTMLButtonElement, cleanIpcError, () => renderSites());
-  adminView = initAdmin(h, $("admin"), $("admin-open") as HTMLButtonElement, [overview.panel, runsPanel.panel, customers.panel, testers.panel, business.panel, promotions.panel, requests.panel], {
+  adminView = initAdmin(h, $("admin"), $("admin-open") as HTMLButtonElement, [overview.panel, runsPanel.panel, customers.panel, testers.panel, business.panel, promotions.panel, requests.panel, reports.panel], {
     // A run's page holds the panel until the run ends; any other the panel hides, as Close does.
     why: () => {
       const live = panel.siteId ? states.get(panel.siteId) : undefined;
@@ -2563,10 +2566,11 @@ async function openApp(): Promise<void> {
     business.show(plan);
     promotions.show(plan);
     requests.show(plan);
+    reports.show(plan);
     suggest?.show(plan);
     adminView?.show(plan);
   }, guideLink);
-  initSession(api, h, $("session-screen"), cleanIpcError);
+  initSession(api, h, $("session-screen"), cleanIpcError, report.open);
   const gmail = initGmail(api, h, $("gmail-card"), cleanIpcError);
   gmailCard = gmail;
   const inbox = initInboxCleanup(api, h, $("inbox-card"), { cleanError: cleanIpcError, timeOf, log: addLog });
@@ -2680,8 +2684,10 @@ async function openApp(): Promise<void> {
 
 // The sign-in screen first: the app behind it loads once an account may use it. The notice over
 // both. Update required covers them too: a version the backend no longer serves can't sign in, but
-// can update.
+// can update. Report a problem opens over any of them.
 markOverlayScrollbars();
+const report = initReport(api, h, $("report") as HTMLDialogElement, cleanIpcError);
+$("report-open").addEventListener("click", (event) => report.open(event.currentTarget as HTMLElement));
 initNotice(api, $("notice"), localStorage, sendPanelTop);
-initUpdateRequired(api, h, $("update-screen") as HTMLDialogElement, cleanIpcError);
-initGate(api, h, $("gate"), cleanIpcError, () => void openApp());
+initUpdateRequired(api, h, $("update-screen") as HTMLDialogElement, cleanIpcError, report.open);
+initGate(api, h, $("gate"), cleanIpcError, () => void openApp(), report.open);

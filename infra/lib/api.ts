@@ -96,10 +96,11 @@ export class Api extends Construct {
    * unless `open`; with limits of its own below the stage's (`throttle`), for a route each of whose
    * requests costs more than its own (calls a provider that limits the account's calls). `fn` reads
    * the minimum app version, which it refuses an older app below, unless the app never calls the
-   * route (`fromApp` false: Stripe's webhook).
+   * route (`fromApp` false: Stripe's webhook) or it answers every version (`anyVersion`: a problem
+   * report, which the Update required screen sends too).
    */
-  route(method: keyof typeof HttpMethod, path: string, fn: LambdaFunction, options: { open?: boolean; throttle?: { rateLimit: number; burstLimit: number }; fromApp?: boolean } = {}): void {
-    if (options.fromApp !== false) {
+  route(method: keyof typeof HttpMethod, path: string, fn: LambdaFunction, options: { open?: boolean; throttle?: { rateLimit: number; burstLimit: number }; fromApp?: boolean; anyVersion?: boolean } = {}): void {
+    if (options.fromApp !== false && !options.anyVersion) {
       fn.addEnvironment("MIN_APP_VERSION_PARAMETER", this.minimumAppVersion.name);
       fn.addToRolePolicy(new PolicyStatement({ actions: ["ssm:GetParameter"], resources: [this.minimumAppVersion.arn] }));
     }

@@ -31,6 +31,10 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `POST /site-requests` | token, active device, session | built with site requests | `siteRequests.ts` | `adminService.ts` |
 | `GET /admin/site-requests` | token, active device, session, owner | built with site requests | `siteRequests.ts` | `adminService.ts` |
 | `POST /admin/site-requests/{domain}` | token, active device, session, owner | built with site requests | `siteRequests.ts` | `adminService.ts` |
+| `POST /reports` | token | built with problem reports | `reports.ts` | `reportService.ts` |
+| `POST /reports/signed-out` | open, installation in the body | built with problem reports | `reports.ts` | `reportService.ts` |
+| `GET /admin/reports` | token, active device, session, owner | built with problem reports | `reports.ts` | `adminService.ts` |
+| `GET /admin/reports/{reportId}` | token, active device, session, owner | built with problem reports | `reports.ts` | `adminService.ts` |
 | `POST /billing/checkout` | token, the terms, not disabled, not never billed | 8, built | `payments.ts` | `upgradeService.ts` |
 | `POST /billing/portal` | token | 8, built | `payments.ts` | `upgradeService.ts` |
 | `POST /runs` | token, active device, session | built with OneProfile Run; charged as each run starts | `payments.ts` | `runService.ts` |
@@ -82,7 +86,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
     change to the group reaches a sign-in at its next token, within the hour. Any other account is
     refused `403 owner_required`, after the account, device and session checks.
 - **Account checks**, on every route that does something (all but `/health`, `/me`, `/terms`, the
-  billing routes, which have their own, and the webhook; `checkedAccount` in
+  billing routes, which have their own, the problem reports, which any account or none may send, and the webhook; `checkedAccount` in
   `backend/src/lib/accountCheck.ts` makes a route one): `403
   terms_required` until the current terms are accepted, `403 account_disabled`,
   `403 account_expired` with the `reason` (`GET /me`'s `account.access.reason`: a trial's sign-ups
@@ -100,9 +104,10 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 - **Update required**: the app sends `X-App-Version: <its version>` (package.json's) with every
   request. Where the environment has a minimum app version (an SSM parameter,
   `/prequal-checker/<env>/min-app-version`, set by `npm run admin -- --env <env> min-version <x.y.z>`,
-  docs/deployment.md section 14; none until one is set), every route but `GET /health` and the
-  webhook refuses an older app, or one that sends no version, with `426 update_required` and the
-  `minimumVersion`, before any other check: the owner's and testers' too. A function reads the
+  docs/deployment.md section 14; none until one is set), every route but `GET /health`, the
+  webhook and the problem reports refuses an older app, or one that sends no version, with `426 update_required` and the
+  `minimumVersion`, before any other check: the owner's and testers' too (the problem reports
+  aren't, as the Update required screen sends them too). A function reads the
   minimum once a minute, so a change applies within it; a read that fails keeps the last one read
   (none in a new container) rather than refusing everyone. `GET /health` says it
   (`minimumAppVersion`), so the app shows **Update required** before it signs in; it compares
@@ -150,6 +155,8 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 404 | `device_not_found` | No such device on the account |
 | 404 | `tester_not_found` | No tester of that user id |
 | 404 | `business_not_found` | No Business invitation of that user id |
+| 404 | `report_not_found` | `GET /admin/reports/{reportId}` for a report there is no longer (kept 90 days), or an id that isn't one |
+| 413 | `report_too_large` | `POST /reports` or `/reports/signed-out` with a body past 256 KB; `maxBytes` |
 | 404 | `site_request_not_found` | `POST /admin/site-requests/{domain}` for a domain no account asked for |
 | 409 | `device_limit_reached` | The plan's devices are all in use; `maxDevices` |
 | 409 | `swap_limit_reached` | No device removals left this month; `nextSwapAt` |
@@ -175,6 +182,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `run_ended` | `POST /runs` for a run given up with no money taken (its charge never finished, or its payment page closed unpaid) |
 | 409 | `run_not_paid` | `POST /runs/{runId}/begin` for a run not charged: declined, or its charge not finished |
 | 409 | `run_begun` | `POST /runs/{runId}/refund` for a run whose first site started: it isn't refunded |
+| 429 | `reports_limit` | `POST /reports` or `/reports/signed-out` past the day's reports (UTC): 5 an account, 5 an installation, and signed out 10 a network and 100 from everyone; `limit` (`account`, `installation`, `network`, `signed-out`), `perDay`, `nextReportAt` (the next day's start) |
 | 429 | `site_requests_limit` | `POST /site-requests` past the account's 5 a day (24 hours on from each); `perDay`, `nextRequestAt` (when it may ask again) |
 | 400 | `computer_unidentified` | `POST /referrals/claim` without a machine key (`X-Machine-Key`) |
 | 404 | `referral_code_unknown` | `POST /referrals/claim` with a code that is no account's |
@@ -191,7 +199,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `promotion_ended` | `POST /promotions/redeem` of a code that expired or was ended |
 | 409 | `promotion_code_taken` | `POST /admin/promotions` with a code an active promotion code in Stripe has already |
 | 410 | `session_lost` | The lease renewed had run out and another installation took the session; `heldBy` |
-| 426 | `update_required` | The app is older than the environment's minimum app version, or sent no `X-App-Version`; `minimumVersion`. Every route but `GET /health` and the webhook |
+| 426 | `update_required` | The app is older than the environment's minimum app version, or sent no `X-App-Version`; `minimumVersion`. Every route but `GET /health`, the webhook and the problem reports |
 | 500 | `internal_error` | Anything else; the details are in the function's log, never in the answer |
 | 503 | `catalog_unavailable` | `GET /sites` before any site catalog is published to the environment |
 
@@ -885,6 +893,65 @@ asked aren't told). Another request of it keeps the status.
 ```
 
 Errors: `404 site_request_not_found`, `400 bad_request`, `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
+
+### `POST /reports`
+
+Token, nothing more: no account, device or session checks, and no `426 update_required`, so a
+problem can be reported from any screen (the sign-in and account screens, the in-use screen, Update
+required). The app's problem report: an optional `note` (up to 2000 characters), the `app` (its
+`version` and `platform`, `darwin`, `win32` or `linux`, and optionally `environment`, `build`,
+`arch` and `os`), and up to 8 `logs`, each a file's `name` (`*.log`) with its `text` and whether it
+was `truncated` to its last part; the body up to 256 KB. The app scrubs the note and logs before
+sending them (aws-architecture.md, "Problem reports, as built"): no profile value, password, code,
+email's contents, token or key. Kept whole for 90 days, with the account and installation
+(`X-Installation-Id`, or the body's `installationId`) and the time; control characters but newlines
+and tabs are taken out. Each UTC day, 5 an account and 5 an installation (`429 reports_limit`). Never
+logged, nor emailed to anyone.
+
+```json
+{ "note": "The Acme sign-up stopped at the code step", "app": { "version": "1.2.9", "environment": "prod", "build": "customer", "platform": "darwin", "arch": "arm64", "os": "macOS 15.6" }, "logs": [{ "name": "errors.log", "text": "2026-10-17T21:45:46.412Z GET /sites couldn't reach the backend (ENOTFOUND)\n", "truncated": false }] }
+201 { "report": { "reportId": "3f2a9c1b-…", "at": "2026-10-17T21:46:00Z" } }
+```
+
+Errors: `400 bad_request`, `401 access_token_required`, `413 report_too_large`, `429 reports_limit`.
+
+### `POST /reports/signed-out`
+
+Open: the same report from an app with no account signed in (or whose sign-in's token the API no
+longer takes), with the installation's `installationId` (its random UUID) in the body, required.
+Each UTC day, 5 an installation, 10 a network (a hash of the address's /24 or /48) and 100 from
+everyone signed out (`429 reports_limit`).
+
+```json
+{ "note": null, "app": { "version": "1.2.8", "platform": "win32" }, "logs": [], "installationId": "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b" }
+201 { "report": { "reportId": "8c41d7e0-…", "at": "2026-10-17T21:46:00Z" } }
+```
+
+Errors: `400 bad_request`, `413 report_too_large`, `429 reports_limit`.
+
+### `GET /admin/reports`
+
+Token, active device, the account checks, session, owner. The newest 200 problem reports, newest
+first: `reportId`, `at`, `userId` and the account's `email` from the user pool (both null for one
+sent signed out; the email null for an account no longer in it), `installationId`, the app's
+`version`, `environment`, `platform` and `os`, the `note`, `bytes` and the `logs`' names.
+
+```json
+200 { "reports": [{ "reportId": "3f2a9c1b-…", "at": "…", "userId": "c000…", "email": "jordan@example.com", "installationId": "0b5a…", "version": "1.2.9", "environment": "prod", "platform": "darwin", "os": "macOS 15.6", "note": "…", "bytes": 4210, "logs": ["errors.log", "updates.log"] }] }
+```
+
+Errors: `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
+
+### `GET /admin/reports/{reportId}`
+
+Token, active device, the account checks, session, owner. A report whole, as kept: `reportId`,
+`at`, `received` (the backend's environment), `userId`, `installationId`, `note`, `app` and `logs`.
+
+```json
+200 { "report": { "reportId": "3f2a9c1b-…", "at": "…", "received": "prod", "userId": "c000…", "installationId": "0b5a…", "note": "…", "app": { "version": "1.2.9", "environment": "prod", "build": "customer", "platform": "darwin", "arch": "arm64", "os": "macOS 15.6" }, "logs": [{ "name": "errors.log", "text": "…", "truncated": false }] } }
+```
+
+Errors: `404 report_not_found`, `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
 
 ### `POST /billing/checkout`
 

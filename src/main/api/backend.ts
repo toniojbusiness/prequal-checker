@@ -11,6 +11,7 @@ import type { Me } from "./contract";
 import { DeviceService } from "./deviceService";
 import { machineKeyReader } from "./machineKey";
 import { ProfileService } from "./profileService";
+import { ReportService } from "./reportService";
 import { PromotionService } from "./promotionService";
 import { RewardsService } from "./rewardsService";
 import { RunService } from "./runService";
@@ -47,7 +48,7 @@ export interface BackendOptions {
 /**
  * The app's backend (docs/aws-architecture.md) and every part of the app that talks to it, a
  * service a file: signing in, the subscription, this installation and the account's devices, the
- * session, the site catalog, profiles, OneProfile Run's runs, referrals and promo codes, the owner's testers, Business accounts and promo codes, the status line,
+ * session, the site catalog, profiles, OneProfile Run's runs, referrals and promo codes, the owner's testers, Business accounts and promo codes, problem reports, the status line,
  * and the gate the app opens through (accessGate.ts): an account signed in, that the backend let in
  * within the last day. Nothing here runs until asked.
  *
@@ -80,6 +81,8 @@ export class Backend {
   readonly admin: AdminService;
   /** Suggesting a site, for any signed-in account. */
   readonly siteRequests: SiteRequestService;
+  /** Reporting a problem, signed in or not. */
+  readonly reports: ReportService;
   readonly rewards: RewardsService;
   readonly promotions: PromotionService;
   readonly status: StatusService;
@@ -121,6 +124,8 @@ export class Backend {
             ...(options.fetch ? { fetch: options.fetch } : {}),
           })
         : null;
+    // The signed-out problem report's: no token, nothing of an account.
+    const open = this.config.state === "configured" ? new ApiClient({ baseUrl: this.config.apiUrl, userAgent, appVersion: options.appVersion, ...(options.fetch ? { fetch: options.fetch } : {}) }) : null;
     this.subscription = new SubscriptionService(this.api, this.auth);
     this.gate = new AccessGate({ auth: this.auth, subscription: this.subscription, config: this.config, file: path.join(options.userData, "access-check.bin"), vault: options.vault, ...(options.busy ? { busy: options.busy } : {}) });
     this.device = new DeviceService(options.userData, this.api, { signedIn: () => this.auth.signedIn(), appVersion: options.appVersion, ...(options.computerName ? { label: options.computerName } : {}) });
@@ -128,6 +133,7 @@ export class Backend {
     this.business = new BusinessService(this.api, () => this.auth.signedIn());
     this.admin = new AdminService(this.api, () => this.auth.signedIn());
     this.siteRequests = new SiteRequestService(this.api);
+    this.reports = new ReportService(this.api, open, { signedIn: () => this.auth.signedIn(), installationId: () => this.device.installationId() });
     this.rewards = new RewardsService(this.api, this.subscription, () => this.auth.signedIn());
     this.promotions = new PromotionService(this.api, () => this.auth.signedIn());
     this.session = new SessionService(this.api, { signedIn: () => this.auth.signedIn() });
