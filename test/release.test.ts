@@ -60,6 +60,12 @@ test("each platform's files are its version's, its feed electron-updater's, and 
   }
 });
 
+test("the Mac's zip, which its app installs itself, is signed; Windows' installer, electron-updater's, isn't", () => {
+  assert.deepEqual(release(`(r) => [r.PLATFORMS.mac.signed("1.2.3"), r.PLATFORMS.win.signed("1.2.3")]`), [["OneProfile-1.2.3-mac-universal.zip"], []]);
+  const signed = release(`(r) => r.PLATFORMS.mac.signed("1.2.3").every((name) => r.PLATFORMS.mac.files("1.2.3").includes(name))`);
+  assert.equal(signed, true, "a file the release publishes");
+});
+
 /** `expression` evaluated with scripts/catalog.mjs's exports in scope, in plain Node: awaited, as some of them are async. */
 function catalogScript(expression: string): unknown {
   const script = path.resolve("scripts/catalog.mjs");

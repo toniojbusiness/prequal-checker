@@ -455,15 +455,21 @@ download from its CloudFront URL, and their installed apps update from it.
    page in it, in `dist/` before it is packaged and in each packaged app's `app.asar` after, with
    `--skip-build` too. It builds the Windows installer (NSIS, x64) on Windows, or the Mac disk
    image and zip (universal: Apple Silicon and Intel) on a Mac, checks the feed names the version
-   and each file's SHA-512, then uploads to
-   `s3://<DownloadsBucketName>/releases/`: the version's files first, then the latest-named copies,
-   then the feeds, so an app never reads a feed naming a file not there yet. It ends by checking
+   and each file's SHA-512, and signs the Mac's zip, which its app installs itself: a statement of
+   the file (its name, size, SHA-512, version and environment, `src/main/updateSignature.ts`)
+   signed with the environment's catalog key (`CatalogKeyArn`, as section 16 signs a catalog),
+   checked with the app's own check against `config/backend.json`'s `catalogPublicKey` and
+   written beside it as `<zip>.sig`. A key it can't use stops the release there, before anything
+   is uploaded; `--dry-run` signs too, so it tells. Then it uploads to
+   `s3://<DownloadsBucketName>/releases/`: the version's files and the signature first, then the
+   latest-named copies, then the feeds, so an app never reads a feed naming a file not there yet. It ends by checking
    the files answer through CloudFront and printing the download links. `--platform mac` (a Mac's
    default) or `--platform win` (Windows' default) names the one to publish; each computer builds
    its own, as a Windows installer built elsewhere leaves an uninstaller that fails NSIS's
    integrity check (electron-builder #10258), which customers could neither uninstall the app with
    nor update past (windows.md). `--version 1.2.3` builds that version instead of
-   `package.json`'s (for a run by hand; the Release the app workflow publishes `package.json`'s).
+   `package.json`'s (for a run by hand; the Release the app workflow publishes `package.json`'s);
+   a pre-release such as `1.2.8-test.1` (a trial in dev) goes on the same feed as any version.
    Before a release that changes the installer, run **Actions > Check the Windows installer**
    (`.github/workflows/windows-installer.yml`): it installs prod's version on a Windows runner and
    this one over it, open, closed and by its own update, with a fresh install and an uninstall.
@@ -472,12 +478,20 @@ download from its CloudFront URL, and their installed apps update from it.
    `<DownloadsUrl>/releases/OneProfile-latest-mac-universal.dmg`. CloudFront serves the new
    ones within a minute.
 
-Installed apps check on start (after 10 seconds) and every 4 hours. On Windows the update
-downloads in the background and the sidebar shows **Restart to update** (it waits for a run going
-on to end; quitting installs it too). On a Mac, the sidebar shows **A new version is available**
-with **Download**: the customer opens the disk image and drags OneProfile to Applications,
-replacing the old one, as unsigned Mac apps can't replace themselves. Updates use no AWS
-credentials: the feed and installers are public files behind CloudFront.
+Installed apps check on start (after 10 seconds) and every 4 hours. The update downloads in the
+background and the sidebar shows **Restart to update** (it waits for a run going on to end;
+quitting installs it too), on Windows and, from 1.2.8, on a Mac. A Mac's is the app's own
+(`src/main/macUpdates.ts`), as Squirrel.Mac won't install an unsigned app: it downloads the zip,
+checks its SHA-512 against the feed and its signature against the key the app is built with,
+unpacks it with `ditto` and checks the app in it (its bundle id, version and `codesign --verify`),
+then on the restart or quit swaps it in place of the running copy (the old copy moved aside first,
+and put back if the swap fails) and opens it. What the app downloads itself has no quarantine
+flag, so Gatekeeper doesn't ask again. A Mac's copy that can't do that safely shows **A new
+version is available** with **Download** and a line saying why: one run from the disk image or
+from where macOS opened it in Downloads (App Translocation), one in a folder the account can't
+change, and one whose download didn't check out; so does the Windows zip. Each step is in
+`logs/updates.log`. Updates use no AWS credentials: the feed and installers are public files
+behind CloudFront.
 
 Turn updates off for a run with `PQ_UPDATES=0` or `--no-updates`. Command-line, `--isolated` and
 spool runs, `--test-mode` and `npm start` never check; `PQ_UPDATES=1 npm start` checks from the
@@ -494,8 +508,9 @@ decision), to put beside the download links:
 - **macOS**: opening OneProfile the first time says Apple could not verify it is free of
   malware: click **Done** (not Move to Trash), open **System Settings > Privacy & Security**,
   scroll to "OneProfile was blocked to protect your Mac", click **Open Anyway** and confirm with
-  the Mac's password. It opens normally from then on, and again after each new version is
-  dragged in (the same steps once more).
+  the Mac's password. It opens normally from then on. From 1.2.8, kept in Applications, it
+  installs each new version itself, with no warning; a version before 1.2.8, or a copy run from
+  the disk image, takes a new version dragged in by hand (the same steps once more).
 
 ## 13. Publishing the terms of service and privacy policy
 
@@ -711,9 +726,10 @@ CloudFormation the bootstrap's execution role, uploads to the bootstrap's bucket
 key's public key, and uploads to the downloads bucket's `legal/` and `billing/`, and nothing else
 of it. It can't sign a catalog; the publisher can do nothing else. The releaser (the release
 workflow's) may read its stack's outputs, list the downloads bucket (so a feed not published yet,
-at an environment's first release, answers 404 rather than 403) and read and write its `releases/`,
-and nothing else: the release job runs `npm ci` and electron-builder, so it never holds the
-deployer.
+at an environment's first release, answers 404 rather than 403), read and write its `releases/`,
+and sign the Mac's update with the catalog key (section 12), and nothing else: the release job
+runs `npm ci` and electron-builder, so it never holds the deployer, and it can't publish a
+catalog, whose bucket is the publisher's.
 
 **The repository's Actions settings** (set on 2026-10-15): every action must be pinned to a full
 commit SHA, and only GitHub's own actions and `aws-actions/*` may run (a workflow naming another,
@@ -770,8 +786,9 @@ PQ_ENV=dev npm run catalog -- --force     # a new version even of the same scrip
 ```
 
 Only the deployer (IAM Identity Center's AdministratorAccess roles, `catalog.signers` in
-`infra/lib/environments.ts`) and the environment's publisher role may sign: the key's policy names
-them, and no function may use the key. Signed-in apps take a new catalog at their next check: at
+`infra/lib/environments.ts`), the environment's publisher role and its releaser role (which signs
+the Mac's update with it, section 12, but can't publish a catalog) may sign: the key's policy
+names them, and no function may use the key. Signed-in apps take a new catalog at their next check: at
 the start, at a sign-in, and every 30 minutes.
 
 **From GitHub Actions** (section 15): as each deploy's last step, dev's on every push to master,
@@ -1588,6 +1605,27 @@ Business price (archived) and their mailboxes:
   invoice finalized with nothing due, 2500 left. `E2E-TEN3` ended was refused (`promotion_ended`).
   No function logged an error; the sweep settled nothing. The accounts, their items, Stripe
   customers, the codes' coupons and the webhook records were deleted after.
+- **A Mac's own updates** (dev, 2026-10-17, from the branch on the Mac with the deployer's
+  credentials; no stack deployed): `npm run release -- --version 1.2.8-test.1`, then `-test.2`,
+  `-test.4` and `-test.5`, each signed with dev's catalog key (`<zip>.sig`, its statement checked
+  with the app's own check), dev's Mac feed left at 1.2.8-test.5 (below 1.2.8). Each copy ran in a
+  folder of its own with a home of its own and a mock keychain, opened through LaunchServices
+  (`open --env HOME=...`). A test.1 copy, from dev's disk image downloaded and quarantined as a
+  browser does it, then allowed once (its quarantine flag cleared, as **Open Anyway** does),
+  downloaded test.2 10 seconds after its start, checked it in 12 s and staged it with no quarantine
+  flag; Restart to update had it quit, swapped in and opened as test.2 within a second, with the
+  same arguments, and macOS's check of the launch (syspolicyd's scan) let it run without a
+  prompt; so did opening it again through LaunchServices. A test.3 made by hand (test.2's app with a
+  file added, its feed's SHA-512 made to match, and test.2's signature beside it), as whoever could
+  write the bucket but not sign would publish it, was downloaded and refused ("its signature is of
+  another file"), the copy staying test.2 and offering the download with that line; the feed was
+  put back. Quitting a test.2 copy after it downloaded test.5 installed it with nothing opened; it
+  opened as test.5. A test.4 copy signed out, its process's GET /health answering a minimum of
+  1.2.9, showed Update required over the sign-in screen; **Update now** said "Downloading the
+  update..." and restarted it as test.5, which dev serves. A test.4 copy in a folder it couldn't
+  write, and one run from the mounted disk image, offered test.5 to download with "It can't install
+  itself: this account can't change ..." and "... while OneProfile runs from its disk image: drag
+  OneProfile to Applications, then open it there."
 
 The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

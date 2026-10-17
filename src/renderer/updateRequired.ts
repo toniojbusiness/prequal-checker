@@ -12,9 +12,9 @@ const STEPS: Record<Exclude<Extract<UpdateRequiredView, { required: true }>["ste
 /**
  * The Update required screen (src/main/api/updateGate.ts), over the whole window, the sign-in
  * screen and the in-use screen too, while the backend no longer serves this version: one sentence,
- * **Update now** (on Windows it downloads and installs the update, and restarts; on a Mac, whose
- * app can't update itself, it opens the download), and the environment's installer as a fallback
- * link. A modal dialog, in the top layer: nothing behind it takes a click, a key or focus, and
+ * **Update now** (where the app installs its updates, it downloads and installs the update, and
+ * restarts; where it can't, as a Mac's copy run from its disk image, it opens the download, with a
+ * line saying why), and the environment's installer as a fallback link. A modal dialog, in the top layer: nothing behind it takes a click, a key or focus, and
  * Escape doesn't close it.
  */
 export function initUpdateRequired(api: Api, h: H, screen: HTMLDialogElement, cleanError: (err: unknown) => string): void {
@@ -57,7 +57,7 @@ export function initUpdateRequired(api: Api, h: H, screen: HTMLDialogElement, cl
     const failed = step === "failed" ? "The update couldn't be downloaded. Try again, or download the installer below." : problem;
     error.hidden = !failed;
     error.textContent = failed ?? "";
-    const said = busy ? STEPS[step as keyof typeof STEPS] : opened ? "The download opened in your browser: open it to install the new version." : "";
+    const said = busy ? STEPS[step as keyof typeof STEPS] : opened ? "The download opened in your browser: open it to install the new version." : !view.installs ? (view.reason ?? "") : "";
     line.hidden = !said;
     line.textContent = said;
     installer.hidden = !view.download;

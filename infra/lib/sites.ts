@@ -35,7 +35,8 @@ const KEY_ADMINISTRATION = [
 /**
  * What the backend protects (Phase 6, docs/api-contract.md). The site catalog: its signing key
  * (KMS, ECDSA P-256), whose public key the app is built with and checks every catalog against, and
- * which only the deployer and the publishing workflow may sign with; the private, versioned bucket
+ * which only the deployer, the publishing workflow and the release workflow (whose Mac update the
+ * app checks against it too, src/main/updateSignature.ts) may sign with; the private, versioned bucket
  * the signed catalogs are published to (scripts/catalog.mjs); GET /sites, which hands the current
  * one to an account that may use the app, on one of its active devices; and the GitHub workflow's
  * role, which may upload a catalog and sign one, and nothing else. And POST /profiles/claim, the
@@ -53,7 +54,8 @@ export class Sites extends Construct {
     const role = (name: string) => `arn:${Aws.PARTITION}:iam::${Aws.ACCOUNT_ID}:role/${name}`;
     // Named, so the key's policy can name it without depending on it (the role's policy names the key).
     const publisherName = `${prefix}-catalog-publisher`;
-    const signers = [...(config.github ? [role(publisherName)] : []), ...config.catalog.signers.map(role)];
+    // And the releaser (github.ts), which signs the Mac's update (scripts/release.mjs) but can't publish a catalog.
+    const signers = [...(config.github ? [role(publisherName), role(`${prefix}-releaser`)] : []), ...config.catalog.signers.map(role)];
 
     this.key = new Key(this, "Key", {
       description: `${prefix}: signs the site catalog, which the app checks against the key's public key`,

@@ -810,14 +810,14 @@ export interface SitesView {
 /**
  * Where the app's update stands (src/main/updates.ts): nothing to show (none: up to date, still
  * checking, or updates off), one downloading, one downloaded and ready to install on a restart
- * (Windows; `busy` while a run goes on, which the restart would cut short), or one to download by
- * hand (macOS, the Windows zip).
+ * (`busy` while a run goes on, which the restart would cut short), or one to download by hand (the
+ * Windows zip; a Mac's copy that can't replace itself, `reason` saying why).
  */
 export type UpdateView =
   | { state: "none" }
   | { state: "downloading"; version: string }
   | { state: "ready"; version: string; busy: boolean }
-  | { state: "available"; version: string; url: string };
+  | { state: "available"; version: string; url: string; reason?: string };
 
 /** The owner's notice across the top of the window (src/main/notice.ts): plain text and an https:// link, or none. */
 export type NoticeView = { text: string; url: string | null } | null;
@@ -833,10 +833,12 @@ export type UpdateRequiredView =
       /** This app's version, and the oldest the backend serves (null where its refusal didn't say). */
       version: string;
       minimumVersion: string | null;
-      /** Whether Update now installs the update in place and restarts (an installed Windows app), or opens its download. */
+      /** Whether Update now installs the update in place and restarts (an installed Windows app, a Mac's that can replace itself), or opens its download. */
       installs: boolean;
       /** Where Update now is, where it installs (src/main/updates.ts' InstallStep). */
       step: "idle" | "downloading" | "waiting" | "restarting" | "failed";
+      /** Where it opens the download instead: why the app doesn't install it itself, where it says (a Mac's). */
+      reason: string | null;
       /** The environment's installer for this computer, the screen's fallback link; null where the build has no downloads. */
       download: string | null;
     };

@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { backendFor, stackOutputs as deployedOutputs } from "./backend.mjs";
 import { filesUnder, recipesIn, siteStartUrls } from "./catalog.mjs";
+import { loadTs } from "./sites.mjs";
 
 /**
  * Publishes a release (docs/deployment.md, "Publishing a release"): builds the installers for
@@ -27,6 +28,12 @@ import { filesUnder, recipesIn, siteStartUrls } from "./catalog.mjs";
  * release, the feeds last, so an app never reads a feed naming a file not there yet. A version not
  * higher than the one published is refused: a version's files are never replaced.
  *
+ * The Mac's update, the zip its app downloads and installs itself (src/main/macUpdates.ts), is
+ * signed before anything is uploaded: a statement of the file (src/main/updateSignature.ts),
+ * signed with the environment's catalog key (KMS, as npm run catalog signs a catalog) and checked
+ * with the app's own check against config/backend.json's catalogPublicKey, then uploaded beside it
+ * as `<file>.sig`. An app installs no download without it.
+ *
  * A release is the customer build (PQ_BUILD=customer, build.mjs), whose sites come from the
  * backend's signed catalog: one with a site recipe in it is refused, before it is packaged and
  * again in each packaged app, --skip-build's included.
@@ -36,17 +43,24 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
 const PRODUCT = pkg.productName;
 
-/** What each platform's release is: its electron-builder targets, its files, its feed, and the name that always holds the newest installer. */
+/**
+ * What each platform's release is: its files, its feed, the name that always holds the newest
+ * installer, and the files whose signature is published beside them (the update an app installs
+ * itself only once its signature checks out: the Mac's zip; Windows' installer is
+ * electron-updater's, checked against the feed alone).
+ */
 export const PLATFORMS = {
   win: {
     feed: "latest.yml",
     files: (v) => [`${PRODUCT}-${v}-win-x64.exe`, `${PRODUCT}-${v}-win-x64.exe.blockmap`],
     latest: { from: (v) => `${PRODUCT}-${v}-win-x64.exe`, to: `${PRODUCT}-latest-win-x64.exe` },
+    signed: () => [],
   },
   mac: {
     feed: "latest-mac.yml",
     files: (v) => [`${PRODUCT}-${v}-mac-universal.dmg`, `${PRODUCT}-${v}-mac-universal.dmg.blockmap`, `${PRODUCT}-${v}-mac-universal.zip`, `${PRODUCT}-${v}-mac-universal.zip.blockmap`],
     latest: { from: (v) => `${PRODUCT}-${v}-mac-universal.dmg`, to: `${PRODUCT}-latest-mac-universal.dmg` },
+    signed: (v) => [`${PRODUCT}-${v}-mac-universal.zip`],
   },
 };
 
@@ -57,7 +71,7 @@ export const RELEASES = "releases";
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const CHANGING = "public, max-age=60";
 
-const TYPES = { ".exe": "application/vnd.microsoft.portable-executable", ".dmg": "application/x-apple-diskimage", ".zip": "application/zip", ".yml": "text/yaml; charset=utf-8", ".blockmap": "application/octet-stream" };
+const TYPES = { ".exe": "application/vnd.microsoft.portable-executable", ".dmg": "application/x-apple-diskimage", ".zip": "application/zip", ".yml": "text/yaml; charset=utf-8", ".blockmap": "application/octet-stream", ".sig": "application/json" };
 
 /** `a` compared with `b`, both MAJOR.MINOR.PATCH with an optional pre-release: below 0, 0 or above 0. */
 export function compareVersions(a, b) {
@@ -117,11 +131,35 @@ export function options(argv, host = process.platform) {
 
 const aws = (...args) => execFileSync("aws", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
-/** The environment's stack outputs: its bucket, and its distribution's URL. */
+/** The environment's stack outputs: its bucket, its distribution's URL, and the key that signs the updates (the catalog's). */
 export function stackOutputs(env) {
   const outputs = deployedOutputs(env);
   if (!outputs.DownloadsBucketName || !outputs.DownloadsUrl) throw new Error(`PrequalChecker-${env} has no downloads yet: deploy it (docs/deployment.md)`);
-  return { bucket: outputs.DownloadsBucketName, url: outputs.DownloadsUrl.replace(/\/+$/, "") };
+  return { bucket: outputs.DownloadsBucketName, url: outputs.DownloadsUrl.replace(/\/+$/, ""), key: outputs.CatalogKeyArn ?? null };
+}
+
+/** src/main/updateSignature.ts, the statement an update's signature signs and the app's check of it, loaded in plain Node. */
+const signatureModule = () => loadTs('export * from "./src/main/updateSignature";', "update-signature-entry.ts");
+
+/**
+ * The signature of `name` in `out`, `version` of `platform`'s release to `env`: its statement signed
+ * with `key` (KMS, as npm run catalog signs a catalog), then checked as the app checks it, against
+ * `publicKey`, so a signature the app would refuse is never published. Written beside the file.
+ */
+async function sign(out, name, { env, platform, version, key, publicKey }) {
+  const { SIGNATURE_SUFFIX, checkStatement, signedStatement, updateStatement, verifiedStatement } = await signatureModule();
+  const bytes = readFileSync(path.join(out, name));
+  const fields = { platform, version, file: name, size: bytes.length, sha512: createHash("sha512").update(bytes).digest("base64") };
+  const statement = updateStatement({ environment: env, ...fields });
+  const message = path.join(out, `${name}.statement`);
+  writeFileSync(message, statement);
+  // RAW: KMS takes the statement's SHA-256 itself.
+  const signature = aws("kms", "sign", "--key-id", key, "--message", `fileb://${message}`, "--message-type", "RAW", "--signing-algorithm", "ECDSA_SHA_256", "--query", "Signature", "--output", "text").trim();
+  rmSync(message);
+  const signed = signedStatement(statement, signature);
+  checkStatement(verifiedStatement(signed, publicKey, env), fields);
+  writeFileSync(path.join(out, `${name}${SIGNATURE_SUFFIX}`), signed);
+  return `${name}${SIGNATURE_SUFFIX}`;
 }
 
 /** The feed published in the bucket, or null before the first release. */
@@ -175,6 +213,8 @@ export async function build(env, platforms, version, downloadsUrl, out, startUrl
       directories: { output: path.relative(root, out) },
       // The installed app's update config (app-update.yml), and what writes the feeds: the environment's own releases.
       publish: [{ provider: "generic", url: `${downloadsUrl}/${RELEASES}` }],
+      // One feed for every version: a pre-release (--version 1.2.3-test.1, a trial in dev) on it too, not a channel's of its own.
+      detectUpdateChannel: false,
       extraMetadata: { version },
     },
   });
@@ -193,9 +233,12 @@ async function main() {
   const { platforms, version, skipBuild, dryRun } = options(process.argv.slice(2));
   const { endpoints } = backendFor(env, path.join(root, "config/backend.json"));
   const downloadsUrl = endpoints?.downloadsUrl;
+  const publicKey = endpoints?.catalogPublicKey;
   if (!downloadsUrl) throw new Error(`config/backend.json's ${env} entry has no downloadsUrl: deploy ${env} first (docs/deployment.md)`);
   const stack = stackOutputs(env);
   if (stack.url !== downloadsUrl) throw new Error(`PrequalChecker-${env}'s DownloadsUrl is ${stack.url}, but config/backend.json says ${downloadsUrl}: run npm run app-config -- ${env} in infra/ and commit it`);
+  const signs = platforms.some((platform) => PLATFORMS[platform].signed(version).length);
+  if (signs && (!stack.key || !publicKey)) throw new Error(`PrequalChecker-${env} has no catalog key, or config/backend.json's ${env} entry no catalogPublicKey, to sign the Mac's update with: deploy ${env} first (docs/deployment.md)`);
   console.log(`Releasing ${PRODUCT} ${version} (${platforms.join(", ")}) to ${env}: s3://${stack.bucket}/${RELEASES}/, served at ${downloadsUrl}/${RELEASES}/`);
 
   for (const platform of platforms) {
@@ -225,8 +268,16 @@ async function main() {
     }
   }
 
-  // This version's files, then the latest-named copies, then the feeds.
+  // Each update an app installs itself, signed, before anything is uploaded: a key that can't be used stops the release here.
+  const signatures = [];
+  for (const platform of platforms) {
+    for (const name of PLATFORMS[platform].signed(version)) signatures.push(await sign(out, name, { env, platform, version, key: stack.key, publicKey }));
+  }
+  if (signatures.length) console.log(`signed ${signatures.join(", ")} with PrequalChecker-${env}'s catalog key`);
+
+  // This version's files and their signatures, then the latest-named copies, then the feeds.
   for (const platform of platforms) for (const name of PLATFORMS[platform].files(version)) upload(stack.bucket, path.join(out, name), `${RELEASES}/${name}`, IMMUTABLE, dryRun);
+  for (const name of signatures) upload(stack.bucket, path.join(out, name), `${RELEASES}/${name}`, IMMUTABLE, dryRun);
   for (const platform of platforms) {
     const { from, to } = PLATFORMS[platform].latest;
     upload(stack.bucket, path.join(out, from(version)), `${RELEASES}/${to}`, CHANGING, dryRun, `attachment; filename="${from(version)}"`);
@@ -236,7 +287,7 @@ async function main() {
 
   // What a customer's app and browser will get, through CloudFront.
   for (const platform of platforms) {
-    for (const name of [PLATFORMS[platform].files(version)[0], PLATFORMS[platform].latest.to]) {
+    for (const name of [PLATFORMS[platform].files(version)[0], PLATFORMS[platform].latest.to, ...signatures]) {
       const response = await fetch(`${downloadsUrl}/${RELEASES}/${name}`, { method: "HEAD" });
       if (!response.ok) throw new Error(`${downloadsUrl}/${RELEASES}/${name} answers ${response.status}`);
     }

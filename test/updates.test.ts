@@ -1,18 +1,22 @@
-// When the app takes updates and how (src/main/updates.ts): which launches never do, Windows'
-// download and restart, the Mac's link, and a run going on holding the restart back.
+// When the app takes updates and how (src/main/updates.ts): which launches never do, the download
+// and restart (Windows', and a Mac's that can replace itself), the link where it can't, with why,
+// a Mac's download that doesn't check out offered to download instead, and a run going on holding
+// the restart back.
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import type { UpdateView } from "../src/shared/types";
-import { downloadOf, type FeedInfo, type Updater, Updates, type UpdateSettings, updateMode } from "../src/main/updates";
+import { downloadOf, type FeedInfo, type Updater, UpdateRefused, Updates, type UpdateSettings, updateMode } from "../src/main/updates";
 
 const FEED = "https://d111111abcdef8.cloudfront.net/releases";
 const installed: UpdateSettings = { packaged: true, platform: "win32", argv: ["OneProfile.exe"], env: {}, scripted: false, downloadsUrl: "https://d111111abcdef8.cloudfront.net", installed: true };
 
-test("an installed Windows app downloads and installs updates; a Mac's and the Windows zip's say one is there", () => {
+test("an installed Windows app and a Mac's copy that can replace itself download and install updates; the Windows zip and a Mac's that can't say one is there", () => {
   assert.deepEqual(updateMode(installed), { mode: "install", feedUrl: FEED });
   assert.deepEqual(updateMode({ ...installed, installed: false }), { mode: "notify", feedUrl: FEED });
-  assert.deepEqual(updateMode({ ...installed, platform: "darwin", installed: false }), { mode: "notify", feedUrl: FEED });
+  assert.deepEqual(updateMode({ ...installed, platform: "darwin", installed: false, swapBlocked: null }), { mode: "install", feedUrl: FEED });
+  const blocked = "It can't install itself while OneProfile runs from its disk image: drag OneProfile to Applications, then open it there.";
+  assert.deepEqual(updateMode({ ...installed, platform: "darwin", installed: false, swapBlocked: blocked }), { mode: "notify", feedUrl: FEED, reason: blocked });
   assert.equal(updateMode({ ...installed, platform: "linux" }).mode, "off");
 });
 
@@ -62,12 +66,12 @@ class FakeUpdater extends EventEmitter implements Updater {
   }
 }
 
-function updates(mode: "install" | "notify", platform: NodeJS.Platform = mode === "install" ? "win32" : "darwin") {
+function updates(mode: "install" | "notify", platform: NodeJS.Platform = mode === "install" ? "win32" : "darwin", reason?: string) {
   const updater = new FakeUpdater();
   const views: UpdateView[] = [];
   const lines: string[] = [];
   let busy = false;
-  const subject = new Updates({ mode, feedUrl: FEED, updater, busy: () => busy, changed: (view) => views.push(view), log: (line) => lines.push(line), platform });
+  const subject = new Updates({ mode, feedUrl: FEED, ...(reason ? { reason } : {}), updater, busy: () => busy, changed: (view) => views.push(view), log: (line) => lines.push(line), platform });
   return { updater, views, lines, subject, setBusy: (value: boolean) => (busy = value) };
 }
 
@@ -95,15 +99,59 @@ test("Windows: an update downloads by itself, then waits for a restart, which a 
   assert.deepEqual(updater.installs, [[true, true]], "silently, and opened again");
 });
 
-test("a Mac: a newer version shows with its download, and the updater downloads nothing", async () => {
-  const { updater, views, subject } = updates("notify");
+test("a Mac's copy that can't replace itself: a newer version shows with its download and why, and the updater downloads nothing", async () => {
+  const reason = "It can't install itself while OneProfile runs from its disk image: drag OneProfile to Applications, then open it there.";
+  const { updater, views, subject } = updates("notify", "darwin", reason);
   assert.equal(updater.autoDownload, false);
   assert.equal(updater.autoInstallOnAppQuit, false);
+  assert.equal(subject.installs(), false);
+  assert.equal(subject.notInstalling(), reason);
   updater.emit("update-available", { version: "1.2.0", files: [{ url: "OneProfile-1.2.0-mac-universal.zip" }, { url: "OneProfile-1.2.0-mac-universal.dmg" }] });
-  assert.deepEqual(views.at(-1), { state: "available", version: "1.2.0", url: `${FEED}/OneProfile-1.2.0-mac-universal.dmg` });
+  assert.deepEqual(views.at(-1), { state: "available", version: "1.2.0", url: `${FEED}/OneProfile-1.2.0-mac-universal.dmg`, reason });
   assert.equal(subject.install(), false);
   updater.emit("update-not-available");
   assert.deepEqual(subject.current(), { state: "none" });
+});
+
+test("a Mac's copy that can replace itself downloads its update and restarts into it, as Windows' does", async () => {
+  const { updater, views, subject } = updates("install", "darwin");
+  assert.equal(updater.autoDownload, true);
+  assert.equal(updater.autoInstallOnAppQuit, true);
+  assert.equal(subject.notInstalling(), null);
+  updater.emit("update-available", { version: "1.2.9", files: [{ url: "OneProfile-1.2.9-mac-universal.zip" }, { url: "OneProfile-1.2.9-mac-universal.dmg" }] });
+  assert.deepEqual(views.at(-1), { state: "downloading", version: "1.2.9" });
+  updater.emit("update-downloaded", { version: "1.2.9", files: [] });
+  assert.equal(subject.install(), true);
+  assert.deepEqual(updater.installs, [[true, true]]);
+});
+
+test("a Mac's download that doesn't check out is never installed: the launch offers it to download instead, saying why, and Update now opens it", async () => {
+  const { updater, views, subject, lines } = updates("install", "darwin");
+  subject.installNow();
+  assert.equal(subject.step(), "downloading");
+  updater.emit("update-available", { version: "1.2.9", files: [{ url: "OneProfile-1.2.9-mac-universal.zip" }, { url: "OneProfile-1.2.9-mac-universal.dmg" }] });
+  updater.emit("error", new UpdateRefused("its signature doesn't verify"));
+  const reason = "It couldn't install itself: its signature doesn't verify.";
+  assert.deepEqual(views.at(-1), { state: "available", version: "1.2.9", url: `${FEED}/OneProfile-1.2.9-mac-universal.dmg`, reason });
+  assert.ok(lines.some((line) => line.includes("wasn't installed: its signature doesn't verify")), lines.join("\n"));
+  assert.equal(updater.autoDownload, false, "nothing more downloaded this launch");
+  assert.equal(updater.autoInstallOnAppQuit, false);
+  assert.equal(subject.installs(), false, "Update now opens the download (main.ts)");
+  assert.equal(subject.notInstalling(), reason);
+  assert.equal(subject.install(), false);
+  assert.deepEqual(updater.installs, []);
+  // A later check offers what the feed has, still to download.
+  updater.emit("update-available", { version: "1.3.0", files: [{ url: "OneProfile-1.3.0-mac-universal.dmg" }] });
+  assert.deepEqual(subject.current(), { state: "available", version: "1.3.0", url: `${FEED}/OneProfile-1.3.0-mac-universal.dmg`, reason });
+});
+
+test("Windows: a download's failed checksum is no refusal of the install mode: nothing shows, and the next check tries again", () => {
+  const { updater, subject } = updates("install");
+  updater.emit("update-available", { version: "1.2.9", files: [] });
+  updater.emit("error", new Error("sha512 checksum mismatch"));
+  assert.deepEqual(subject.current(), { state: "none" });
+  assert.equal(subject.installs(), true);
+  assert.equal(updater.autoDownload, true);
 });
 
 test("offline, or a download that fails its checksum: nothing shows, and the next check tries again", async () => {
@@ -150,7 +198,7 @@ test("Update now (Update required's): downloads the update, waits for the run go
   assert.deepEqual(none.updater.installs, []);
 });
 
-test("Update now does nothing where the app can't install its updates: a Mac's opens the download instead (main.ts)", () => {
+test("Update now does nothing where the app can't install its updates: it opens the download instead (main.ts)", () => {
   const { updater, subject } = updates("notify");
   assert.equal(subject.installs(), false);
   subject.installNow();

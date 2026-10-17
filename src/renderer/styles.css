@@ -1876,6 +1876,13 @@ fieldset.field legend {
   background: var(--accent-soft);
 }
 
+/* Why a Mac's copy doesn't install the update itself */
+.update-reason {
+  margin-top: -4px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
 
 /* Scheduled run */
 

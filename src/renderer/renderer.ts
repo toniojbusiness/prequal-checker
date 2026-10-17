@@ -2592,7 +2592,6 @@ async function openApp(): Promise<void> {
     changed: () => renderSites(),
   });
   initUpdates(api, $("update"), { cleanError: cleanIpcError, log: addLog });
-  initUpdateRequired(api, h, $("update-screen") as HTMLDialogElement, cleanIpcError);
   // A save that failed or a record that couldn't be read, before the sidebar loaded and as it goes.
   api.onWarning((message) => addLog(message, true));
   for (const message of await orElse(api.warnings(), [], "The app's warnings")) addLog(message, true);
@@ -2684,7 +2683,10 @@ async function openApp(): Promise<void> {
   else renderSites();
 }
 
-// The sign-in screen first: the app behind it loads once an account may use it. The notice over both.
+// The sign-in screen first: the app behind it loads once an account may use it. The notice over
+// both. Update required covers them too: a version the backend no longer serves can't sign in, but
+// can update.
 markOverlayScrollbars();
 initNotice(api, $("notice"), localStorage, sendPanelTop);
+initUpdateRequired(api, h, $("update-screen") as HTMLDialogElement, cleanIpcError);
 initGate(api, h, $("gate"), cleanIpcError, () => void openApp());

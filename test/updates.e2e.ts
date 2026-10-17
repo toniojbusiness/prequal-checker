@@ -2,9 +2,11 @@
 // an update feed served on this computer as the CloudFront distribution serves a release's: the
 // Windows updater resolves the feed, downloads the installer it names and checks its SHA-512, then
 // offers the restart; a download that fails its checksum and a feed that can't be reached show
-// nothing; on a Mac, the Mac updater finds the new version and links its disk image. No request
-// carries credentials of any kind.
-import { app } from "electron";
+// nothing; on a Mac, a copy that can't replace itself finds the new version and links its disk
+// image, saying why, and one that can (macUpdates.ts) downloads the zip the feed names through
+// Electron's session, checks it and its signature, and is ready to restart, while a zip whose
+// signature doesn't verify is offered to download instead. No request carries credentials of any kind.
+import { app, session } from "electron";
 import { MacUpdater, NsisUpdater } from "electron-updater";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
@@ -14,9 +16,11 @@ import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { UpdateView } from "../src/shared/types";
+import { MacSwapUpdater, type Swap } from "../src/main/macUpdates";
 import { Updates } from "../src/main/updates";
 import { keepInBackground } from "../src/main/background";
 import { check, finish } from "./e2eChecks";
+import { bundle, environmentKey, releaseSignature, zipOf } from "./macBundle";
 
 // Never in front of what the user is doing, nor in the Dock (background.ts).
 keepInBackground();
@@ -59,8 +63,8 @@ async function until(views: UpdateView[], done: (view: UpdateView) => boolean): 
   throw new Error(`No such update view: ${JSON.stringify(views)}`);
 }
 
-/** An Updates over a real electron-updater updater of `kind`, reading `feedUrl`. */
-function updatesOf(kind: "nsis" | "mac", feedUrl: string, busy = () => false) {
+/** An Updates over a real electron-updater updater of `kind`, reading `feedUrl`: a Mac's in notify mode, saying `reason`. */
+function updatesOf(kind: "nsis" | "mac", feedUrl: string, busy = () => false, reason?: string) {
   const updater = kind === "nsis" ? new NsisUpdater() : new MacUpdater();
   // As the release build's app-update.yml, which a download needs; set before the feed, which it resets.
   const config = path.join(dir, `app-update-${kind}.yml`);
@@ -78,10 +82,44 @@ function updatesOf(kind: "nsis" | "mac", feedUrl: string, busy = () => false) {
   };
   updater.logger = { info: say, warn: say, error: say, debug: say };
   const views: UpdateView[] = [];
-  const updates = new Updates({ mode: kind === "nsis" ? "install" : "notify", feedUrl, updater, busy, changed: (view) => views.push(view), log: say, platform: kind === "nsis" ? "win32" : "darwin" });
+  const updates = new Updates({ mode: kind === "nsis" ? "install" : "notify", feedUrl, ...(reason ? { reason } : {}), updater, busy, changed: (view) => views.push(view), log: say, platform: kind === "nsis" ? "win32" : "darwin" });
   // Quitting the test mustn't run the made-up installer.
   updater.autoInstallOnAppQuit = false;
   return { updater, updates, views, lines };
+}
+
+/** The environment's key, made up, for the Mac's signed updates. */
+const key = environmentKey();
+
+/**
+ * A Mac's copy that can replace itself, installed in a folder of its own: an Updates in install
+ * mode over a MacSwapUpdater, which electron-updater's real MacUpdater checks the feed for, and
+ * which downloads through Electron's session as main.ts's does. Its swap is recorded, not run.
+ */
+function swappingOf(feedUrl: string, name: string) {
+  const { updater: checker, lines } = updatesOf("mac", feedUrl);
+  const installed = bundle(path.join(dir, name, "Applications"), "1.2.8");
+  const swaps: Swap[] = [];
+  const say = (m: string) => {
+    if (process.env.PQ_DEBUG) console.log(m);
+    lines.push(m);
+  };
+  const updater = new MacSwapUpdater({
+    checker,
+    feedUrl,
+    execPath: path.join(installed, "Contents", "MacOS", "OneProfile"),
+    environment: "dev",
+    publicKey: key.publicKey,
+    workDir: path.join(dir, name, "work"),
+    log: say,
+    startSwap: (swap) => swaps.push(swap),
+    quit: () => {},
+    onQuit: () => {},
+    fetch: (url) => session.fromPartition("electron-updater").fetch(url, { cache: "no-store" }),
+  });
+  const views: UpdateView[] = [];
+  const updates = new Updates({ mode: "install", feedUrl, updater, busy: () => false, changed: (view) => views.push(view), log: say, platform: "darwin" });
+  return { updates, views, lines, swaps };
 }
 
 /** What electron-updater left unhandled: a failed download must be an error event alone. */
@@ -130,14 +168,49 @@ app.whenReady().then(async () => {
     });
 
     if (process.platform === "darwin") {
-      await check("a Mac: the Mac feed's newer version shows with its disk image, and nothing downloads", async () => {
+      await check("a Mac's copy that can't replace itself: the Mac feed's newer version shows with its disk image and why, and nothing downloads", async () => {
         const before = asked.length;
-        const { updates, views } = updatesOf("mac", feedUrl);
+        const reason = "It can't install itself while OneProfile runs from its disk image: drag OneProfile to Applications, then open it there.";
+        const { updates, views } = updatesOf("mac", feedUrl, () => false, reason);
         await updates.check();
-        assert.deepEqual(await until(views, (view) => view.state === "available"), { state: "available", version: VERSION, url: `${feedUrl}/${dmg.name}` });
+        assert.deepEqual(await until(views, (view) => view.state === "available"), { state: "available", version: VERSION, url: `${feedUrl}/${dmg.name}`, reason });
         const urls = asked.slice(before).map((r) => r.url);
         assert.ok(urls.some((url) => url.startsWith("/releases/latest-mac.yml")), urls.join(", "));
         assert.ok(!urls.some((url) => url.includes(zip.name) || url.includes(dmg.name)), "no download");
+      });
+
+      // A real app's zip, as the release publishes it: the feed electron-updater reads gives its SHA-512 and size.
+      const app = bundle(path.join(dir, "built"), VERSION);
+      const appZip = { name: `OneProfile-${VERSION}-mac-universal.zip`, bytes: zipOf(app, path.join(releases, `OneProfile-${VERSION}-mac-universal.zip`)) };
+      const signedZip = { ...appZip, sha512: createHash("sha512").update(appZip.bytes).digest("base64") };
+      const signature = path.join(releases, `${appZip.name}.sig`);
+
+      await check("a Mac's copy that can replace itself: the zip the feed names downloads, checks out with the release's signature, and waits for a restart", async () => {
+        writeFileSync(path.join(releases, "latest-mac.yml"), feed([signedZip, dmg]));
+        writeFileSync(signature, releaseSignature(appZip.bytes, appZip.name, VERSION, "dev", key.privateKey));
+        const before = asked.length;
+        const { updates, views, lines, swaps } = swappingOf(feedUrl, "mac-good");
+        await updates.check();
+        assert.deepEqual(await until(views, (view) => view.state === "ready" || view.state === "available"), { state: "ready", version: VERSION, busy: false }, lines.join("\n"));
+        assert.deepEqual(views[0], { state: "downloading", version: VERSION });
+        const urls = asked.slice(before).map((r) => r.url);
+        assert.ok(urls.includes(`/releases/${appZip.name}`) && urls.includes(`/releases/${appZip.name}.sig`), urls.join(", "));
+        assert.ok(!urls.some((url) => url.includes(dmg.name)), "not the disk image");
+        assert.equal(updates.install(), true);
+        assert.equal(swaps.length, 1);
+        assert.equal(swaps[0]?.relaunch, true);
+      });
+
+      await check("a Mac's copy that can replace itself: a zip whose signature doesn't verify is never installed, and is offered to download, saying why", async () => {
+        writeFileSync(signature, releaseSignature(appZip.bytes, appZip.name, VERSION, "dev", environmentKey().privateKey));
+        const { updates, views, lines, swaps } = swappingOf(feedUrl, "mac-forged");
+        await updates.check();
+        assert.deepEqual(await until(views, (view) => view.state === "ready" || view.state === "available"), { state: "available", version: VERSION, url: `${feedUrl}/${dmg.name}`, reason: "It couldn't install itself: its signature doesn't verify." }, lines.join("\n"));
+        assert.equal(updates.installs(), false);
+        assert.equal(updates.install(), false);
+        assert.deepEqual(swaps, []);
+        rmSync(signature);
+        writeFileSync(path.join(releases, "latest-mac.yml"), feed([zip, dmg]));
       });
     }
 

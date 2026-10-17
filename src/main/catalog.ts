@@ -89,19 +89,25 @@ export function parseManifest(text: string): CatalogManifest {
 }
 
 /**
- * The manifest `text`, once `signature` (base64, DER: KMS's ECDSA_SHA_256) is checked against
- * `publicKey` (base64 DER, SubjectPublicKeyInfo: the KMS key's GetPublicKey), and it is a catalog
- * this app takes: its own format, for `environment`. Throws CatalogRefused otherwise.
+ * Whether `signature` (base64, DER: KMS's ECDSA_SHA_256) of `text` verifies against `publicKey`
+ * (base64 DER, SubjectPublicKeyInfo: the KMS key's GetPublicKey), the environment's key: what a
+ * catalog's manifest and an update's statement (updateSignature.ts) are checked with.
  */
-export function verifiedManifest(text: string, signature: string, publicKey: string, environment: string): CatalogManifest {
-  let good = false;
+export function signedBy(text: string, signature: string, publicKey: string): boolean {
   try {
     const key = createPublicKey({ key: Buffer.from(publicKey, "base64"), format: "der", type: "spki" });
-    good = verify("sha256", Buffer.from(text, "utf8"), { key, dsaEncoding: "der" }, Buffer.from(signature, "base64"));
+    return verify("sha256", Buffer.from(text, "utf8"), { key, dsaEncoding: "der" }, Buffer.from(signature, "base64"));
   } catch {
-    good = false;
+    return false;
   }
-  if (!good) throw new CatalogRefused("The catalog's signature doesn't verify");
+}
+
+/**
+ * The manifest `text`, once its `signature` is checked against `publicKey` (signedBy), and it is a
+ * catalog this app takes: its own format, for `environment`. Throws CatalogRefused otherwise.
+ */
+export function verifiedManifest(text: string, signature: string, publicKey: string, environment: string): CatalogManifest {
+  if (!signedBy(text, signature, publicKey)) throw new CatalogRefused("The catalog's signature doesn't verify");
   const manifest = parseManifest(text);
   if (manifest.format !== CATALOG_FORMAT) throw new CatalogRefused(`The catalog is of format ${manifest.format}, and this app takes format ${CATALOG_FORMAT}: update the app`);
   if (manifest.environment !== environment) throw new CatalogRefused(`The catalog is ${manifest.environment}'s, not ${environment}'s`);
