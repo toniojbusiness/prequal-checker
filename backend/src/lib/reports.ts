@@ -230,13 +230,20 @@ export interface BucketSender {
   send(command: PutObjectCommand | GetObjectCommand): Promise<unknown>;
 }
 
-/** The reports in DynamoDB table `tableName` and S3 bucket `bucket`. */
+/**
+ * The reports in DynamoDB table `tableName` and S3 bucket `bucket`; null for a function given none
+ * (the owner's list reads the table alone), which may then neither store nor read a report whole.
+ */
 export function storedReports(
   tableName: string,
-  bucket: string,
+  bucket: string | null,
   table: TableSender = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } }),
   s3: BucketSender = new S3Client({}),
 ): Reports {
+  const theBucket = (): string => {
+    if (!bucket) throw new Error("REPORTS_BUCKET isn't set: the infrastructure gives it to the routes that store or read a report whole");
+    return bucket;
+  };
   return {
     async record(item, limits, at) {
       const day = dayOf(at);
@@ -271,7 +278,7 @@ export function storedReports(
       }
     },
     async store(report, body) {
-      await s3.send(new PutObjectCommand({ Bucket: bucket, Key: objectKey(report.reportId), Body: body, ContentType: "application/json; charset=utf-8" }));
+      await s3.send(new PutObjectCommand({ Bucket: theBucket(), Key: objectKey(report.reportId), Body: body, ContentType: "application/json; charset=utf-8" }));
     },
     async unrecord({ at, reportId }) {
       await table.send(new DeleteCommand({ TableName: tableName, Key: reportKey(at, reportId) }));
@@ -297,7 +304,7 @@ export function storedReports(
     },
     async read(reportId) {
       try {
-        const object = (await s3.send(new GetObjectCommand({ Bucket: bucket, Key: objectKey(reportId) }))) as { Body?: { transformToString(encoding: string): Promise<string> } };
+        const object = (await s3.send(new GetObjectCommand({ Bucket: theBucket(), Key: objectKey(reportId) }))) as { Body?: { transformToString(encoding: string): Promise<string> } };
         const text = await object.Body?.transformToString("utf8");
         return text ? (JSON.parse(text) as StoredReport) : null;
       } catch (err) {
@@ -308,12 +315,14 @@ export function storedReports(
   };
 }
 
-/** The reports in the table and bucket the infrastructure names (TABLE_NAME, REPORTS_BUCKET), made at the first call. */
+/**
+ * The reports in the table and bucket the infrastructure names (TABLE_NAME, REPORTS_BUCKET), made at
+ * the first call. The owner's list has no bucket: it reads the index alone.
+ */
 let fromEnvironment: Reports | undefined;
 export function reportsFromEnvironment(env: NodeJS.ProcessEnv = process.env): Reports {
   if (fromEnvironment) return fromEnvironment;
   if (!env.TABLE_NAME) throw new Error("TABLE_NAME isn't set: the infrastructure gives it to every function that reads the table");
-  if (!env.REPORTS_BUCKET) throw new Error("REPORTS_BUCKET isn't set: the infrastructure gives it to the report routes");
-  fromEnvironment = storedReports(env.TABLE_NAME, env.REPORTS_BUCKET);
+  fromEnvironment = storedReports(env.TABLE_NAME, env.REPORTS_BUCKET || null);
   return fromEnvironment;
 }

@@ -8,7 +8,7 @@ import { listHandler } from "../src/handlers/adminReportsList.ts";
 import { createHandler } from "../src/handlers/reportsCreate.ts";
 import { logger } from "../src/lib/log.ts";
 import type { People } from "../src/lib/people.ts";
-import { type Limit, type LimitKind, nextDayAt, REPORT_BYTES, REPORT_LIMITS, reportOf, type ReportItem, type Reports, storedReports, type StoredReport } from "../src/lib/reports.ts";
+import { type Limit, type LimitKind, nextDayAt, REPORT_BYTES, REPORT_LIMITS, reportOf, type ReportItem, type Reports, reportsFromEnvironment, storedReports, type StoredReport } from "../src/lib/reports.ts";
 import { CURRENT_TERMS } from "../src/lib/terms.ts";
 import { memoryAccounts } from "./accounts.ts";
 import { event, signedIn } from "./events.ts";
@@ -295,4 +295,15 @@ test("the list is the newest items of the reports' partition, a page at a time; 
   assert.deepEqual(sent[4]?.input, { TableName: "prequal-checker-test", Key: { PK: "REPORTS", SK: "REPORT#2026-10-17T12:00:00Z#r1" } });
   const none = stored(() => Promise.reject(Object.assign(new Error("no"), { name: "NoSuchKey" })));
   assert.equal(await none.reports.read("r1"), null);
+});
+
+test("the owner's list, given the table alone as its function is, lists the index; storing or reading a report whole needs the bucket", async () => {
+  const page = { Items: [{ PK: "REPORTS", SK: "REPORT#a#r1", ...ITEM, expiresAt: 1 }] };
+  const send = async () => page;
+  const listing = storedReports("prequal-checker-test", null, { send }, { send });
+  assert.deepEqual((await listing.list(200)).map((item) => item.reportId), ["r1"]);
+  await assert.rejects(listing.store({ reportId: "r1" } as StoredReport, "{}"), /REPORTS_BUCKET isn't set/);
+  await assert.rejects(listing.read("r1"), /REPORTS_BUCKET isn't set/);
+  // As the infrastructure makes the list's function: TABLE_NAME and no REPORTS_BUCKET.
+  assert.doesNotThrow(() => reportsFromEnvironment({ TABLE_NAME: "prequal-checker-test" }));
 });
