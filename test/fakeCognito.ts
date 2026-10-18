@@ -10,6 +10,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { claimSignature, derivedKey, fromHex, g, k, mod, modPow, passwordHash, scrambler } from "../src/main/api/srp";
+import { TERMS } from "../src/main/api/terms";
 import { olderThan } from "../src/main/api/updateGate";
 import { passwordProblem } from "../src/shared/password";
 
@@ -17,7 +18,7 @@ export const POOL_ID = "us-east-1_TestPool1";
 const POOL = "TestPool1";
 export const RESET_CODE = "111111";
 export const MFA_CODE = "654321";
-export const TERMS_VERSION = "2026-10";
+export const TERMS_VERSION = TERMS.version;
 
 interface Verifier {
   salt: string;

@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { test } from "node:test";
 import { adminCommand, type AdminDeps, timeOf, UsageError } from "../scripts/adminCommands.ts";
+import { CURRENT_TERMS } from "../src/lib/terms.ts";
 
 // The administrator's script's commands, against a table that keeps what it is sent: what each
 // writes, what it refuses, and what it shows.
@@ -87,7 +88,7 @@ function deps(env: AdminDeps["env"] = "dev", items: Record<string, Record<string
 const run = (argv: string, context = deps()) => adminCommand(argv.match(/"[^"]*"|\S+/g)!.map((arg) => arg.replace(/^"|"$/g, "")), context.deps);
 
 test("show prints the account's state, access, plan and entitlements, and its items", async () => {
-  const context = deps("dev", { ACCOUNT: { termsVersion: "2026-10" }, TRIAL: { plan: "pro", startedAt: "2026-10-14T00:00:00Z", signups: 30, signupsUsed: 4 } });
+  const context = deps("dev", { ACCOUNT: { termsVersion: CURRENT_TERMS }, TRIAL: { plan: "pro", startedAt: "2026-10-14T00:00:00Z", signups: 30, signupsUsed: 4 } });
   const shown = JSON.parse(await run(`--env dev show ${USER.email}`, context));
   assert.deepEqual({ ...shown, items: undefined }, { environment: "dev", userId: USER.userId, email: USER.email, state: "TRIAL", access: { allowed: true, reason: "trial" }, role: null, groups: [], plan: "pro", entitlements: { maxDevices: 2, maxProfiles: null, swapsPer30Days: 2 }, items: undefined });
   assert.deepEqual(shown.items.trial, { plan: "pro", startedAt: "2026-10-14T00:00:00Z", signups: 30, signupsUsed: 4 });
@@ -97,7 +98,7 @@ test("show prints the account's state, access, plan and entitlements, and its it
 test("show lists the account's devices, its profile claims and its session, and none of the codes left from before codes were dropped", async () => {
   const installation = "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b";
   const context = deps("dev", {
-    ACCOUNT: { termsVersion: "2026-10", activeDevices: 1 },
+    ACCOUNT: { termsVersion: CURRENT_TERMS, activeDevices: 1 },
     [`DEVICE#${installation}`]: { status: "PENDING", label: "Mac" },
     [`VERIFY#${installation}`]: { codeHash: "secret-hash", attempts: 1, sentAt: "2026-10-14T11:59:00Z", expiresAt: 1_791_993_540 },
     "PROFILE#k1": { claimedAt: "2026-10-14T11:00:00Z" },
@@ -205,7 +206,7 @@ test("a command needs an account the user pool has, and nothing unknown", async 
 });
 
 test("owner puts the account in the owners group, records who did it, and shows it as the owner's, with no limits; --remove takes it back", async () => {
-  const context = deps("dev", { ACCOUNT: { termsVersion: "2026-10" }, TRIAL: { plan: "pro", startedAt: "2026-10-14T00:00:00Z", endsAt: "2026-10-15T00:00:00Z" } });
+  const context = deps("dev", { ACCOUNT: { termsVersion: CURRENT_TERMS }, TRIAL: { plan: "pro", startedAt: "2026-10-14T00:00:00Z", endsAt: "2026-10-15T00:00:00Z" } });
   const shown = await run(`--env dev owner ${USER.email}`, context);
   assert.deepEqual(context.pool, [`add ${USER.userId} owners`]);
   const record = context.writes()[0];
@@ -266,11 +267,11 @@ test("audit lists the latest records of who changed an account's role, newest fi
 });
 
 test("show says a tester's grant, and its state", async () => {
-  const running = deps("dev", { ACCOUNT: { termsVersion: "2026-10" }, TESTER: { grantedBy: "owner-id", grantedAt: "2026-10-14T00:00:00Z", endsAt: "2026-11-01T00:00:00Z" } });
+  const running = deps("dev", { ACCOUNT: { termsVersion: CURRENT_TERMS }, TESTER: { grantedBy: "owner-id", grantedAt: "2026-10-14T00:00:00Z", endsAt: "2026-11-01T00:00:00Z" } });
   const shown = JSON.parse(await run(`--env dev show ${USER.email}`, running));
   assert.deepEqual([shown.state, shown.role, shown.plan, shown.entitlements.maxDevices], ["TESTER", "tester", "pro", 2]);
   assert.deepEqual(shown.items.tester, { grantedBy: "owner-id", grantedAt: "2026-10-14T00:00:00Z", endsAt: "2026-11-01T00:00:00Z" });
-  const ended = JSON.parse(await run(`--env dev show ${USER.email}`, deps("dev", { ACCOUNT: { termsVersion: "2026-10" }, TESTER: { grantedBy: "owner-id", grantedAt: "2026-10-01T00:00:00Z", endsAt: "2026-10-14T00:00:00Z" } })));
+  const ended = JSON.parse(await run(`--env dev show ${USER.email}`, deps("dev", { ACCOUNT: { termsVersion: CURRENT_TERMS }, TESTER: { grantedBy: "owner-id", grantedAt: "2026-10-01T00:00:00Z", endsAt: "2026-10-14T00:00:00Z" } })));
   assert.deepEqual([ended.state, ended.access, ended.role], ["EXPIRED", { allowed: false, reason: "tester_ended" }, null]);
 });
 

@@ -1,7 +1,7 @@
 ---
 title: Terms of Service
-version: 2026-10
-effective: 2026-10-14
+version: 2026-11
+effective: 2026-11-01
 status: final
 ---
 
@@ -14,7 +14,7 @@ By ticking "I agree to the Terms of Service and Privacy Policy" when you create 
 OneProfile is an app you install on your own computer. You enter a profile (a person's name, date of birth, Social Security number, address, income, driver's license and similar details) once, and the app uses it to fill in sign-up forms and prequalification checks on third-party websites (stores, card issuers, lenders and other businesses that are not us, "Third-Party Sites"), in a browser window inside the app.
 
 - **It runs on your computer.** The app stores your profile, the passwords it creates or you save for Third-Party Sites, your Gmail connection and your results on your computer, encrypted with your operating system's key. They are not sent to our servers, unless you turn on backup, which sends your profiles encrypted on your computer with a passphrase only you know, so we can't read them. Our servers handle your account, your subscription, your devices and any backup, as the Privacy Policy explains.
-- **It acts on your instructions.** Each run, whether of one site or many in a row, happens because you start it. When you run a site, the app sends that site the parts of your profile its form asks for, from your computer, as you would by typing them yourself. You are the one submitting each form, through the app.
+- **It acts on your instructions.** Each run, whether of one site or many in a row, happens because you start it. When you run a site, the app sends that site the parts of your profile its form asks for, from your computer, as you would by typing them yourself. You are the one submitting each form, through the app. Likewise, if you turn on Inbox cleanup, the app unsubscribes you from the marketing email of the sites it signed you up for when you click **Clean up now** or, if you choose, after each scheduled run; each unsubscribe is your own request, sent from your computer to the email's sender.
 - **It is not a lender, broker or credit bureau.** We don't make credit decisions, arrange credit, recommend products, or give financial, legal or tax advice. Any offer, approval, account or decline comes from the Third-Party Site, under its own terms.
 
 ## 2. Eligibility
@@ -23,7 +23,7 @@ To use the Service you must be at least 18 years old, live in the United States,
 
 ## 3. Your account
 
-- **One person, one account.** An account is for one person: you. Keep your password to yourself and secure. You are responsible for what happens under your account. Tell us at once, by messaging us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign), if you think someone else has used it.
+- **One person, one account.** An account is for one person: you. Keep your password to yourself and secure. You are responsible for what happens under your account. Tell us at once, by messaging us on Telegram: @toniojx (https://t.me/toniojx), if you think someone else has used it.
 - **Accurate account details.** Give a real email address that you control. We send codes and notices to it, and you need it to sign in on a new computer.
 - **No sharing or reselling.** You may not share your account, let others use it, or sell, rent or sublicense access to the Service.
 
@@ -78,6 +78,7 @@ A new account can try OneProfile free for 30 sign-ups, once. The trial covers th
 - **Sign-ups.** We don't guarantee that any sign-up succeeds, that a Third-Party Site accepts the account, or that any offer, reward, discount or account feature will be available to you.
 - **Prequalifications are soft-pull only.** The app submits a prequalification only where the Third-Party Site's own page says checking won't affect your credit score (a "soft" inquiry), and never where the page mentions a hard inquiry. It doesn't submit full credit applications. We rely on what each site says about its own check; we can't verify how a site or a credit bureau actually treats it, and we aren't responsible if a site's statement is wrong. If you go on to apply for credit yourself, the lender will usually make a hard inquiry.
 - **A prequalification is not an approval.** We don't guarantee that you will prequalify, be approved, or be offered any rate, limit or terms.
+- **Inbox cleanup.** We don't guarantee that a sender honors an unsubscribe or stops emailing you, and some senders are left for you to unsubscribe from yourself. The app can't undo an unsubscribe: to get a sender's email again, subscribe again on its site.
 - **Your profile.** You are responsible for keeping your profile accurate, complete and current. The app submits what you entered. Entering false information on a credit or account form can be a crime.
 
 ## 9. Acceptable use
@@ -102,7 +103,7 @@ While your account is in good standing, we give you a limited, personal, non-exc
 
 ## 12. Suspension and termination
 
-- **By you.** You can stop using the Service and cancel at any time (section 6). To close your account and have its data deleted, delete it in the app (the Account card's **Your data**, **Delete account**), which cancels any subscription at once, with no refund for the rest of its billing period, or ask us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign) (see the Privacy Policy).
+- **By you.** You can stop using the Service and cancel at any time (section 6). To close your account and have its data deleted, delete it in the app (the Account card's **Your data**, **Delete account**), which cancels any subscription at once, with no refund for the rest of its billing period, or ask us on Telegram: @toniojx (https://t.me/toniojx) (see the Privacy Policy).
 - **By us.** We may suspend or close your account, or require you to confirm a code before it is used again, if we reasonably believe you have broken these Terms, your account is being shared or used in an unusual way, it is at risk, a payment is past due beyond the grace period or disputed, or the law requires it. Where we can, we will tell you why and give you a chance to fix the problem first. If we close your account for a reason other than your breach of these Terms, we will refund any part of a billing period you have paid for and can no longer use.
 - **The Service changing.** We may change or stop parts of the Service, including support for particular Third-Party Sites. If we stop offering the Service altogether, we will tell you at least 30 days ahead and refund any part of a billing period you have paid for after it stops.
 - **What lasts.** Sections 7 to 10 and 12 to 17 continue to apply after your account ends.
@@ -121,16 +122,16 @@ You agree to compensate us for, and defend us against, claims by others (includi
 
 ## 16. Changes to these Terms
 
-We may update these Terms and the Privacy Policy. Each version has a date-based version number, shown at the top. When we publish a new version, we will tell you by email or in the app before it takes effect, and the app will ask you to accept it the next time you sign in. Until you accept it, you won't be able to use the Service, though you can still cancel your subscription. If you don't accept a new version, you can cancel, and you keep access under the version you accepted until the end of the billing period you have paid for. We will never apply a change to a dispute that arose before it.
+We may update these Terms and the Privacy Policy. Each version has a date-based version number, shown at the top. When we publish a new version, we will tell you by email or in the app before it takes effect, and the app will ask you to accept it before you go on using the Service. Until you accept it, you won't be able to use the Service, though you can still cancel your subscription. If you don't accept a new version, you can cancel, and you keep access under the version you accepted until the end of the billing period you have paid for. We will never apply a change to a dispute that arose before it.
 
 ## 17. General
 
 - **Governing law.** These Terms are governed by the laws of the United States and the State of Nevada, without regard to its conflict-of-laws rules. Before filing a claim, each of us agrees to try to resolve the dispute informally for 30 days, starting when one of us writes to the other. Any claim that is not resolved must be brought in the state or federal courts located in Nevada, and you and we consent to their jurisdiction, except that either of us may bring an individual claim in small claims court.
-- **Notices.** We send notices to your account's email address, and they count as received when sent. You agree that we may give you these Terms, notices, receipts and other communications electronically. Send notices to us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign).
+- **Notices.** We send notices to your account's email address, and they count as received when sent. You agree that we may give you these Terms, notices, receipts and other communications electronically. Send notices to us on Telegram: @toniojx (https://t.me/toniojx).
 - **The whole agreement.** These Terms and the Privacy Policy are the whole agreement between you and us about the Service. If any part is found unenforceable, the rest stays in effect. Our not enforcing a part isn't a waiver of it. You may not transfer these Terms; we may transfer them to a business that takes over the Service, and we will tell you if we do. We aren't responsible for delays or failures caused by events beyond our reasonable control.
 
 ## 18. Contact
 
 OneProfile
 
-Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign)
+Telegram: @toniojx (https://t.me/toniojx)

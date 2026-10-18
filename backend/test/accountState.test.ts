@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { AccountRecord } from "../src/lib/accounts.ts";
 import { ACCOUNT_STATES, ALLOWED, accountStatus, neverBilled, PAST_DUE_GRACE_HOURS, REFUSED, type TrialRefused, trialSignups } from "../src/lib/accountState.ts";
 import { TRIAL_FINISH_MINUTES } from "../src/lib/plans.ts";
+import { CURRENT_TERMS } from "../src/lib/terms.ts";
 
 // The account-state rules (docs/aws-architecture.md, "Account states"), at each boundary, with the
 // clock given: the same items at a millisecond either side of a boundary fall either side of it.
@@ -14,7 +15,7 @@ const HOUR = 3_600_000;
 const GRACE = PAST_DUE_GRACE_HOURS * HOUR;
 
 type Items = Partial<Pick<AccountRecord, "account" | "trial" | "subscription" | "tester" | "business">> & { trialRefused?: TrialRefused; owner?: boolean };
-const accepted = { termsVersion: "2026-10", createdAt: ms(-48 * HOUR) };
+const accepted = { termsVersion: CURRENT_TERMS, createdAt: ms(-48 * HOUR) };
 /** A trial of 30 sign-ups with `used` of them taken (the last at `usedUpAt`, where all are). */
 const trial = (used = 0, extra: Record<string, unknown> = {}) => ({ plan: "pro", startedAt: ms(-HOUR), signups: 30, signupsUsed: used, ...extra });
 const FINISH = TRIAL_FINISH_MINUTES * 60_000;
