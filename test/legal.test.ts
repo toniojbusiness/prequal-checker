@@ -32,7 +32,7 @@ test("both documents are version 2026-11, the version the sign-up records, final
     assert.equal(doc.meta.status, "final");
     assert.equal(doc.meta.effective, "2026-10-18");
     assert.doesNotMatch(doc.html, /Draft for review|\(draft\)/);
-    assert.match(doc.html, /Version 2026-11\. Effective 2026-11-01/);
+    assert.match(doc.html, /Version 2026-11\. Effective 2026-10-18/);
   }
 });
 
