@@ -487,7 +487,9 @@ download from its CloudFront URL, and their installed apps update from it.
    Before a release that changes the installer, run **Actions > Check the Windows installer**
    (`.github/workflows/windows-installer.yml`): it installs prod's version on a Windows runner and
    this one over it, open, closed and by its own update, with a fresh install and an uninstall,
-   and one refusing to run as Node, with `NODE_OPTIONS` or under a debugger.
+   and one refusing to run as Node, with `NODE_OPTIONS` or under a debugger; a `cleaner` job runs
+   the app's own Windows run-folder cleaner (PowerShell, not the old `ELECTRON_RUN_AS_NODE` path) on
+   a Windows runner.
 3. The links to give customers, which always hold the newest release:
    `<DownloadsUrl>/releases/OneProfile-latest-win-x64.exe` and
    `<DownloadsUrl>/releases/OneProfile-latest-mac-universal.dmg`. CloudFront serves the new
