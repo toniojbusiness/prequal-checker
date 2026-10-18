@@ -24,14 +24,15 @@ export function isScope(scope: unknown): scope is YoloScope {
   return scope === EVERYTHING || SITE_SECTIONS.includes(scope as SiteSection);
 }
 
-/** The YOLO start asked for (an IPC request's, the phone relay's), checked, or why not. */
+/** The YOLO start asked for (an IPC request's, the phone relay's), checked, or why not; its sites at once no more than this computer takes (MAX_PARALLEL). */
 export function checkYoloStart(input: unknown): YoloStart {
   const s = input as Partial<YoloStart> | null;
   if (!s || typeof s !== "object") throw new Error("Bad YOLO request");
   if (!isScope(s.scope)) throw new Error(`Unknown section of sites "${String(s.scope)}"`);
   if (!Number.isInteger(s.count) || s.count! < 0 || typeof s.includeDone !== "boolean") throw new Error("Bad YOLO request");
-  if (!Number.isInteger(s.parallel) || s.parallel! < 1 || s.parallel! > MAX_PARALLEL) throw new Error("Bad YOLO request");
-  return { scope: s.scope, count: s.count!, includeDone: s.includeDone, parallel: s.parallel! };
+  if (!Number.isInteger(s.parallel) || s.parallel! < 1) throw new Error("Bad YOLO request");
+  // More at once than this computer takes (the phone's relay doesn't know it) is as many as it does.
+  return { scope: s.scope, count: s.count!, includeDone: s.includeDone, parallel: Math.min(s.parallel!, MAX_PARALLEL) };
 }
 
 /**

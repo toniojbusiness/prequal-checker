@@ -3,8 +3,10 @@ import { tally } from "./text";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
-/** How many sites at once a scheduled run's YOLO runs may take: the YOLO confirmation's choice. */
-const PARALLEL = [1, 2, 3, 4, 5, 6];
+/** The note beside a Sites at once choice: its most is this computer's, `max`. */
+export function parallelNote(max: number): string {
+  return `Up to ${max} on this computer, from its memory and processor`;
+}
 
 /** The time a new schedule is set for: overnight. */
 const DEFAULT_TIME = "02:00";
@@ -32,6 +34,8 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
   title(section: SiteSection): string;
   timeOf(iso: string): string;
   log(message: string, failed?: boolean): void;
+  /** The most sites a YOLO run takes at once on this computer: the YOLO confirmation's choices, 1 to it. */
+  maxParallel(): number;
 }): ScheduleCard {
   const $ = (id: string) => card.querySelector<HTMLElement>(`#${id}`)!;
   const form = $("schedule-form") as HTMLFormElement;
@@ -178,7 +182,7 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
       h("option", { value: "once", textContent: "Once" }));
     repeat.value = schedule?.repeat ?? "daily";
     const parallel = h("select", { className: "theme", name: "scheduleParallel", title: "How many sites each YOLO run takes at the same time: the first shows in the panel, the others run beside it, unseen." },
-      ...PARALLEL.map((n) => h("option", { value: String(n), textContent: String(n) })));
+      ...Array.from({ length: options.maxParallel() }, (_, i) => h("option", { value: String(i + 1), textContent: String(i + 1) })));
     parallel.value = String(schedule?.parallel ?? 1);
     const login = view.loginItems
       ? h("label", { className: "include-done wide" }, h("input", { type: "checkbox", name: "scheduleLogin", checked: view.openAtLogin }), h("span", { textContent: "Open OneProfile at login" }))
@@ -192,7 +196,7 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
       ...(profilePicks ? [profilePicks] : []),
       h("label", { className: "field" }, h("span", { textContent: "Time" }), time),
       h("label", { className: "field" }, h("span", { textContent: "Repeat" }), repeat),
-      h("label", { className: "parallel wide" }, h("span", { textContent: "Sites at once" }), parallel),
+      h("label", { className: "parallel wide" }, h("span", { textContent: "Sites at once" }), parallel, h("span", { className: "parallel-note", textContent: parallelNote(options.maxParallel()) })),
       h(
         "ul",
         { className: "confirm-list schedule-rules" },

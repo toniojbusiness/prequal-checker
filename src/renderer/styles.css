@@ -3318,10 +3318,19 @@ kbd {
 
 .parallel {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   margin-top: 6px;
   font-weight: 550;
+}
+
+/* What sets the most sites at once, this computer, on its own line below. */
+.parallel .parallel-note {
+  flex-basis: 100%;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--muted);
 }
 
 .test-note {

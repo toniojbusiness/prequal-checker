@@ -38,20 +38,25 @@ export interface ScheduleRecord {
 /** Hours 0 to 23 and minutes, "HH:MM". */
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
+/** A schedule's sites at once, no more than this computer takes (MAX_PARALLEL): one saved on a bigger computer runs here with fewer. */
+export function parallelHere(parallel: number): number {
+  return Math.min(parallel, MAX_PARALLEL);
+}
+
 /** The schedule asked for, checked (an IPC request's), or why not. */
 export function checkSchedule(input: unknown, profiles: readonly ProfileRef[]): Omit<Schedule, "savedAt"> {
   const s = input as Partial<Schedule> | null;
   if (!s || typeof s !== "object") throw new Error("Bad schedule request");
   if (typeof s.time !== "string" || !TIME.test(s.time)) throw new Error("Pick a time for the scheduled run");
   if (s.repeat !== "once" && s.repeat !== "daily") throw new Error("Bad schedule request");
-  if (!Number.isInteger(s.parallel) || s.parallel! < 1 || s.parallel! > MAX_PARALLEL) throw new Error("Bad schedule request");
+  if (!Number.isInteger(s.parallel) || s.parallel! < 1) throw new Error("Bad schedule request");
   if (!Array.isArray(s.sections) || !s.sections.every((x) => SITE_SECTIONS.includes(x))) throw new Error("Bad schedule request");
   if (!Array.isArray(s.profiles) || !s.profiles.every((x) => typeof x === "string")) throw new Error("Bad schedule request");
   const sections = SITE_SECTIONS.filter((x) => s.sections!.includes(x));
   const chosen = profiles.filter((p) => s.profiles!.includes(p.id)).map((p) => p.id);
   if (!sections.length) throw new Error("Pick at least one section of sites to run");
   if (!chosen.length) throw new Error("Pick at least one profile to run");
-  return { sections, profiles: chosen, time: s.time, repeat: s.repeat, parallel: s.parallel! };
+  return { sections, profiles: chosen, time: s.time, repeat: s.repeat, parallel: parallelHere(s.parallel!) };
 }
 
 /** The first time after `after` (ms) that the clock reads `time` ("HH:MM"), in the computer's time zone. */
@@ -172,7 +177,7 @@ export async function runScheduled(run: ScheduledRun, schedule: Schedule, deps: 
       try {
         await deps.use(pass.profile, true);
         last = pass.profile;
-        yolo = await deps.yolo(pass.section, schedule.parallel);
+        yolo = await deps.yolo(pass.section, parallelHere(schedule.parallel));
       } catch (err) {
         end(pass, noteOf(err));
         continue;
@@ -210,7 +215,7 @@ export async function runScheduled(run: ScheduledRun, schedule: Schedule, deps: 
       deps.publish(run);
       try {
         await deps.use(pass.profile, true);
-        const again = await deps.retry(pass.section, yolo.startedAt, ids, schedule.parallel);
+        const again = await deps.retry(pass.section, yolo.startedAt, ids, parallelHere(schedule.parallel));
         if (again) Object.assign(pass, tallyOf(again), { retried: again.sites.filter((s) => s.retried && ids.includes(s.id)).length });
         end(pass);
         if (again?.stopping && !again.stoppedFor) {

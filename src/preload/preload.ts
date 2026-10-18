@@ -60,6 +60,7 @@ const api: Api = {
     ipcRenderer.on("run:status", (_event, status: RunStatus) => callback(status));
   },
   planYolo: (scope) => ipcRenderer.invoke("yolo:plan", scope),
+  maxParallel: () => ipcRenderer.invoke("yolo:max-parallel"),
   startYolo: (scope, count, includeDone, parallel = 1) => ipcRenderer.invoke("yolo:start", { scope, count, includeDone, parallel } satisfies YoloStart),
   resumeYolo: (scope, count, parallel = 1) => ipcRenderer.invoke("yolo:resume", scope, count, parallel),
   planPass: (section, need) => ipcRenderer.invoke("yolo:plan-pass", section, need),

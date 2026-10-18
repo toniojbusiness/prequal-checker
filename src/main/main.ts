@@ -64,7 +64,7 @@ import { KEEP, pruneUserData, sizeOfAsync } from "./retention";
 import { announceRunner, liveRunner, runnerView } from "./runnerPresence";
 import { plainOf, readResult, writeSealed } from "./sealed";
 import { sealUserData, YOLO_RUN } from "./sealing";
-import { checkSchedule, dueAt, GRACE_MS, nextDue, runScheduled, ScheduleStore, scheduleFile, timeAfter, type ScheduleRecord } from "./schedule";
+import { checkSchedule, dueAt, GRACE_MS, nextDue, parallelHere, runScheduled, ScheduleStore, scheduleFile, timeAfter, type ScheduleRecord } from "./schedule";
 import { siteFrom } from "./siteBundles";
 import type { RunningView, YoloPlanView } from "../shared/phoneProtocol";
 import { type HostSnapshot, type PromptHandle, RemoteControl } from "./phone/remote";
@@ -2195,7 +2195,8 @@ function scheduleView(): ScheduleView {
   // A daily one's time passed while the app was closed: missed (scheduleTick says so), and due next at its time after now.
   if (schedule?.repeat === "daily" && next !== null && next < Date.now() - GRACE_MS) next = timeAfter(schedule.time, Date.now());
   return {
-    schedule,
+    // One saved on a bigger computer shows with as many sites at once as it runs here.
+    schedule: schedule && { ...schedule, parallel: parallelHere(schedule.parallel) },
     next: next === null ? null : new Date(next).toISOString(),
     last: (scheduled?.account === account ? scheduled?.run : undefined) ?? record.last ?? null,
     openAtLogin: loginItems() && app.getLoginItemSettings().openAtLogin,
@@ -3070,6 +3071,10 @@ function registerIpc(): void {
     activeRun.controller.abort(new Error("Cancelled"));
     site.webContents.stop();
   });
+  ipcMain.handle("yolo:max-parallel", (event) => {
+    fromSidebar(event);
+    return MAX_PARALLEL;
+  });
   ipcMain.handle("yolo:plan", async (event, scope: unknown) => {
     fromApp(event);
     if (!isScope(scope)) throw new Error(`Unknown section of sites "${scope}"`);
@@ -3208,7 +3213,7 @@ function registerIpc(): void {
   });
   ipcMain.handle("whats-new:get", (event): WhatsNewView => {
     fromSidebar(event);
-    return whatsNewOf()?.view() ?? { version: app.getVersion(), notes: null, unseen: [] };
+    return whatsNewOf()?.view() ?? { version: app.getVersion(), recent: [], unseen: false };
   });
   ipcMain.on("whats-new:seen", (event) => {
     fromSidebar(event);

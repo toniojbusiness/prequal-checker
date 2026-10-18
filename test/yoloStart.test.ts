@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EVERYTHING, type SiteSection, type YoloRun, type YoloScope, type YoloStart } from "../src/shared/types";
 import { UNCHARGED, type StartedRun } from "../src/main/api/runService";
-import { runQueue } from "../src/main/yoloQueue";
+import { MAX_PARALLEL, runQueue } from "../src/main/yoloQueue";
 import { checkYoloStart, EVERYTHING_ORDER, everythingOrder, isScope, planSections, startYolo, type StartDeps } from "../src/main/yoloStart";
 import { sectionNow, sectionsOf } from "../src/shared/yoloProgress";
 
@@ -143,9 +143,9 @@ test("a start whose count no longer matches the sites, or with none, or refused,
   assert.equal(elsewhere.said.length, 0);
 });
 
-test("a start a caller sends (the sidebar, the phone's relay) is checked: a section or everything, a count, include done, and 1 to 6 at once", () => {
+test("a start a caller sends (the sidebar, the phone's relay) is checked: a section or everything, a count, include done, and 1 to this computer's most at once, more lowered to it", () => {
   assert.ok(isScope(EVERYTHING) && isScope("simple") && !isScope("all") && !isScope(undefined));
-  assert.deepEqual(checkYoloStart({ scope: EVERYTHING, count: 12, includeDone: true, parallel: 6, extra: "dropped" }), { scope: EVERYTHING, count: 12, includeDone: true, parallel: 6 });
+  assert.deepEqual(checkYoloStart({ scope: EVERYTHING, count: 12, includeDone: true, parallel: 2, extra: "dropped" }), { scope: EVERYTHING, count: 12, includeDone: true, parallel: 2 });
   assert.deepEqual(checkYoloStart(start()), start());
   assert.throws(() => checkYoloStart(null), /Bad YOLO request/);
   assert.throws(() => checkYoloStart(start({ scope: "all" as YoloScope })), /Unknown section of sites "all"/);
@@ -153,7 +153,8 @@ test("a start a caller sends (the sidebar, the phone's relay) is checked: a sect
   assert.throws(() => checkYoloStart(start({ count: -1 })), /Bad YOLO request/);
   assert.throws(() => checkYoloStart({ ...start(), includeDone: "yes" }), /Bad YOLO request/);
   assert.throws(() => checkYoloStart(start({ parallel: 0 })), /Bad YOLO request/);
-  assert.throws(() => checkYoloStart(start({ parallel: 7 })), /Bad YOLO request/);
+  assert.throws(() => checkYoloStart(start({ parallel: 1.5 })), /Bad YOLO request/);
+  assert.equal(checkYoloStart(start({ scope: EVERYTHING, parallel: 99 })).parallel, MAX_PARALLEL, "an Everything run takes this computer's most, as a section's does");
 });
 
 /** An Everything run's sites, as startYolo leaves them, with states. */

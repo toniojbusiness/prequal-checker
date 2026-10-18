@@ -989,8 +989,10 @@ export type NoticeView = { text: string; url: string | null } | null;
 /** What's new (src/main/whatsNew.ts): this version's notes, and those to show once as it starts, newest first. */
 export interface WhatsNewView {
   version: string;
-  notes: { version: string; notes: readonly string[] } | null;
-  unseen: { version: string; notes: readonly string[] }[];
+  /** The newest versions' notes up to this one, newest first (whatsNew.ts, RECENT). */
+  recent: { version: string; notes: readonly string[] }[];
+  /** Whether some of them have not shown yet: they show as the app opens. */
+  unseen: boolean;
 }
 
 /**
@@ -1636,6 +1638,8 @@ export interface Api {
   onStatus(callback: (status: RunStatus) => void): void;
   /** What a YOLO run of a section, or of every section (EVERYTHING), would do, for its confirmation. */
   planYolo(scope: YoloScope): Promise<YoloPlan>;
+  /** The most sites a YOLO run takes at once on this computer, from its memory and processor. */
+  maxParallel(): Promise<number>;
   /**
    * Starts the confirmed plan, with its done sites if `includeDone`, `parallel` sites at once (1
    * unless given); `count` must still match it.

@@ -100,6 +100,7 @@ const api: Api = {
   reload: none,
   cancel: none,
   onStatus: on("status"),
+  maxParallel: async () => 8,
   planYolo: async (section) => {
     planned.push(section);
     return { kind: section, count: 0, done: 0, test: true };
@@ -164,7 +165,7 @@ const api: Api = {
   getNotice: async () => null,
   onNotice: on("notice"),
   openNotice: () => undefined,
-  getWhatsNew: async () => ({ version: "1.0.0", notes: null, unseen: [] }),
+  getWhatsNew: async () => ({ version: "1.0.0", recent: [], unseen: false }),
   whatsNewSeen: () => undefined,
   coverWhatsNew: () => undefined,
   onShowWhatsNew: on("whatsNew"),

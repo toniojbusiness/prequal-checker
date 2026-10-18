@@ -2,12 +2,13 @@
 // same site twice, never two that may get the same email, a code-limited platform's codes counted
 // across the sites running on it, the spacing between starts, bot walls and Stop.
 import assert from "node:assert/strict";
+import { availableParallelism, totalmem } from "node:os";
 import { test } from "node:test";
 import { type YoloRun, yoloLeft } from "../src/shared/types";
 import type { Adapter } from "../src/main/adapters/types";
 import type { QuotaState } from "../src/main/codeQuota";
 import type { Platform } from "../src/main/platforms";
-import { nextStep, runQueue, sendersOverlap, WALL_WAIT_MS, type QueueDeps, type Settled } from "../src/main/yoloQueue";
+import { MAX_PARALLEL, nextStep, PARALLEL_CEILING, PARALLEL_FLOOR, parallelLimit, runQueue, sendersOverlap, WALL_WAIT_MS, type QueueDeps, type Settled } from "../src/main/yoloQueue";
 
 const site = (id: string, from?: string[], platform?: string): Adapter => ({
   kind: "signup", id, name: id, startUrl: `https://${id}.example/`, allowedDomains: [`${id}.example`],
@@ -306,4 +307,21 @@ test("a site that says stop (the free trial's sign-ups used) isn't run: the queu
   assert.equal(run.sites[2]?.startedAt, undefined, "the refused site is left as it was");
   assert.deepEqual([run.stopping, run.stoppedFor, !!run.endedAt], [true, USED_UP, true]);
   assert.ok(!d.ran.some((r) => r.id > "c"), "no site after it starts");
+});
+
+test("the most sites at once is set by the computer's memory and cores, 2 to 8", () => {
+  const GB = 2 ** 30;
+  // The measured computer: an Apple M3 Pro, 36 GB and 12 cores.
+  assert.equal(parallelLimit(36 * GB, 12), 8);
+  assert.equal(parallelLimit(8 * GB, 8), 4, "an 8 GB laptop");
+  assert.equal(parallelLimit(16 * GB, 10), 6);
+  assert.equal(parallelLimit(24 * GB, 12), 8);
+  assert.equal(parallelLimit(12 * GB, 8), 5);
+  assert.equal(parallelLimit(7.8 * GB, 8), 4, "an 8 GB computer that reports a little less");
+  assert.equal(parallelLimit(16 * GB, 6), 4, "few cores hold it below its memory's");
+  assert.equal(parallelLimit(16 * GB, 4), PARALLEL_FLOOR);
+  assert.equal(parallelLimit(4 * GB, 2), PARALLEL_FLOOR, "never under 2");
+  assert.equal(parallelLimit(128 * GB, 32), PARALLEL_CEILING, "never over 8");
+  assert.equal(PARALLEL_CEILING, 8);
+  assert.equal(MAX_PARALLEL, parallelLimit(totalmem(), availableParallelism()), "this computer's");
 });

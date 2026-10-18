@@ -9,7 +9,7 @@ import { initInboxCleanup } from "./inboxCleanup";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
 import { initPhone } from "./phone";
-import { initSchedule } from "./schedule";
+import { initSchedule, parallelNote } from "./schedule";
 import { initTesters } from "./testers";
 import { initBusiness } from "./business";
 import { initOverview } from "./adminOverview";
@@ -1561,6 +1561,16 @@ let plan: (YoloPlan & { resume: boolean }) | null = null;
 /** A new YOLO run's two plans, the section's and Everything's, which the confirmation picks between; null for a Continue. */
 let picks: { section: YoloPlan; everything: YoloPlan } | null = null;
 
+/** The most sites a YOLO run takes at once on this computer (yoloQueue.ts parallelLimit), as the main process says. */
+let maxParallel = 1;
+
+/** The Sites at once choices, 1 to this computer's most, and what sets that most. */
+function renderParallelChoices(): void {
+  const select = $("yolo-parallel") as HTMLSelectElement;
+  select.replaceChildren(...Array.from({ length: maxParallel }, (_, i) => h("option", { value: String(i + 1), textContent: String(i + 1) })));
+  $("yolo-parallel-note").textContent = parallelNote(maxParallel);
+}
+
 function goingYolo(): YoloRun | undefined {
   return [...Object.values(yoloRuns), ...(pass ? [pass] : [])].find((run) => !run.endedAt && !run.interrupted);
 }
@@ -1595,7 +1605,8 @@ function confirmResume(run: YoloRun): void {
   picks = null;
   const left = yoloLeft(run);
   plan = { kind: run.kind, count: left.length, done: 0, test: run.test, resume: true, ...(run.kind === EVERYTHING ? { sections: sectionsOf(left) } : {}) };
-  ($("yolo-parallel") as HTMLSelectElement).value = String(run.parallel ?? 1);
+  // A run started with more than this computer takes (on a bigger one) goes on with as many as it does.
+  ($("yolo-parallel") as HTMLSelectElement).value = String(Math.min(run.parallel ?? 1, maxParallel));
   renderConfirm();
 }
 
@@ -2674,10 +2685,12 @@ async function openApp(): Promise<void> {
   let ledger: Record<string, SiteRecord>;
   let runs: YoloRun[];
   let profiles: ProfilesView;
-  [profiles, , sites, sitesSource, runs, ledger, theme.value, current, panel] = await Promise.all([
+  [profiles, , sites, sitesSource, runs, ledger, theme.value, current, panel, maxParallel] = await Promise.all([
     api.getProfiles(), readProfile(), orElse(api.listSites(), [], "The sites"), orElse(api.sitesStatus(), sitesSource, "Where the sites come from"), orElse(api.lastYoloRuns(), [], "The last YOLO runs"),
     orElse(api.siteLedger(), {}, "The sites' outcomes"), orElse(api.getTheme(), "system", "The theme"), orElse(api.currentRun(), null, "The run going on"), orElse(api.panel(), panel, "The panel"),
+    orElse(api.maxParallel(), maxParallel, "How many sites this computer runs at once"),
   ]);
+  renderParallelChoices();
   records = new Map(Object.entries(ledger));
   indexSites();
   // A customer build's catalog, as it loads, changes or can no longer be used: the list as it is now.
@@ -2764,6 +2777,7 @@ async function openApp(): Promise<void> {
     title: (s) => KIND_TITLES[s],
     timeOf,
     log: addLog,
+    maxParallel: () => maxParallel,
   });
   initPhone(api, h, $("phone-card"), { cleanError: cleanIpcError, log: addLog });
   renderSummary();
