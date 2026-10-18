@@ -10,7 +10,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type WhatsNewView, type UpdateRequiredView, type UpdateView, EVERYTHING, sectionKind, type YoloPlan, type YoloRun, type YoloScope, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type OfferedAnswer, type WhatsNewView, type UpdateRequiredView, type UpdateView, EVERYTHING, sectionKind, type YoloPlan, type YoloRun, type YoloScope, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerDataIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -48,6 +48,7 @@ import { oneClickUnsubscribe, pageUnsubscribe } from "./unsubscribe";
 import { hiddenLane, type Lane } from "./lanes";
 import { isDone, isSkipped, lastRecordsIn, savedLedger, SiteLedger } from "./ledger";
 import { type OtherProfile, personSkip } from "./onePerPerson";
+import { answersFromOthers } from "./sharedAnswers";
 import { fixtureSites, overviewFixture, type SiteFixture } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
 import { isSimpleSignup, needsSsn } from "./simpleSignups";
@@ -1716,6 +1717,25 @@ function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mo
   return settled;
 }
 
+/**
+ * The answers the account's other profiles here gave to the profile in use's unanswered site
+ * questions (answersFromOthers), for the editor to offer. None where a profile can't be read.
+ */
+async function otherSiteAnswers(): Promise<OfferedAnswer[]> {
+  const mine = await loadProfile().catch(() => null);
+  if (!mine) return [];
+  const active = profilesView().profiles.find((p) => p.id === profileId())?.name;
+  try {
+    const others = profilesContent()
+      .filter((c) => c.name !== active && c.profile)
+      .map((c) => ({ name: c.name, siteQuestions: validateProfile(c.profile as Partial<Profile>).siteQuestions }));
+    return answersFromOthers(validateProfile(mine).siteQuestions, others);
+  } catch (err) {
+    console.error("Could not read the other profiles' site answers", err);
+    return [];
+  }
+}
+
 /** The other profiles on this computer, each with the sites its ledger has an account on (personSkip). */
 function otherProfiles(): OtherProfile[] {
   const { active, profiles } = profilesView();
@@ -2845,6 +2865,10 @@ function registerIpc(): void {
     const limit = profileLimit();
     if (!saved.includes(active) && atProfileLimit(limit, saved.length)) throw new Error(profileLimitNote(limit));
     return profileView(await saveProfile(input));
+  });
+  ipcMain.handle("profile:otherAnswers", async (event): Promise<OfferedAnswer[]> => {
+    fromApp(event);
+    return otherSiteAnswers();
   });
   ipcMain.handle("profile:reveal", async (event, field: Revealable) => {
     fromApp(event);

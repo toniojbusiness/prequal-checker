@@ -83,6 +83,19 @@ export interface SiteQuestionEntry {
   note?: string;
 }
 
+/**
+ * Another profile's answer to one of this profile's unanswered site questions, which the editor
+ * offers ("Use the answer from <from>"): never copied unless the user takes it, and never for a
+ * question asking for personal data (src/main/sharedAnswers.ts).
+ */
+export interface OfferedAnswer {
+  site: string;
+  question: string;
+  answer: string;
+  /** The other profile's name. */
+  from: string;
+}
+
 /** An answer to a site question from the profile editor, or its removal. */
 export interface SiteAnswerInput {
   site: string;
@@ -1575,6 +1588,8 @@ export interface Api {
   /** The saved profile in use, or null before its values are saved. */
   getProfile(): Promise<ProfileView | null>;
   saveProfile(input: ProfileInput): Promise<ProfileView>;
+  /** The answers the other profiles here gave to the profile in use's unanswered site questions, to offer (OfferedAnswer). */
+  otherSiteAnswers(): Promise<OfferedAnswer[]>;
   /** A saved SSN or password of the profile in use, for the editor's Show; "" for none. Never logged. */
   revealSecret(field: Revealable): Promise<string>;
   /** The saved profile as it changes outside the editor: a run added or turned down a site question. */
