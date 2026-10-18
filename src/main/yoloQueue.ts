@@ -1,10 +1,29 @@
+import { availableParallelism, totalmem } from "node:os";
 import type { Need, YoloRun, YoloSite, YoloState } from "../shared/types";
 import type { Adapter } from "./adapters/types";
 import type { QuotaState } from "./codeQuota";
 import type { Platform } from "./platforms";
 
-/** The most sites a YOLO run takes at once. */
-export const MAX_PARALLEL = 6;
+/** The most sites a YOLO run takes at once on any computer, and the least any computer's limit is. */
+export const PARALLEL_CEILING = 8;
+export const PARALLEL_FLOOR = 2;
+
+/**
+ * The most sites a YOLO run takes at once on a computer with `memory` bytes of memory and `cores`
+ * processor cores: 2, and 1 more for each 4 GB, but no more than two thirds of its cores, and from
+ * PARALLEL_FLOOR to PARALLEL_CEILING. So 4 on an 8 GB computer, 6 on 16 GB with 9 cores or more,
+ * and 8 on 24 GB or more with 12 cores or more. Measured on a 36 GB, 12-core Apple M3 Pro: 6 at
+ * once kept it at about 40% memory and 31% of its processor on average (68% at the peak), the run
+ * itself about 1.7 GB, and it takes 8; the cores' share keeps the peak within a smaller processor.
+ * Memory is counted in whole GB, rounded, as a computer sold with 8 GB may report a little less.
+ */
+export function parallelLimit(memory: number, cores: number): number {
+  const gb = Math.round(memory / 2 ** 30);
+  return Math.max(PARALLEL_FLOOR, Math.min(PARALLEL_CEILING, 2 + Math.floor(gb / 4), Math.floor((cores * 2) / 3)));
+}
+
+/** The most sites a YOLO run takes at once on this computer (parallelLimit). */
+export const MAX_PARALLEL = parallelLimit(totalmem(), availableParallelism());
 
 /** The least time between two sites of a parallel YOLO run starting, so loads stay spaced. */
 export const START_SPACING_MS = 2000;

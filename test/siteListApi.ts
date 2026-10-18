@@ -98,6 +98,7 @@ const api: Api = {
   reload: none,
   cancel: none,
   onStatus: on("status"),
+  maxParallel: async () => 8,
   planYolo: async (section) => {
     planned.push(section);
     return { kind: section, count: 0, done: 0, test: true };

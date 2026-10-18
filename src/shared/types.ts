@@ -1567,6 +1567,8 @@ export interface Api {
   cancel(): void;
   onStatus(callback: (status: RunStatus) => void): void;
   planYolo(section: SiteSection): Promise<YoloPlan>;
+  /** The most sites a YOLO run takes at once on this computer, from its memory and processor. */
+  maxParallel(): Promise<number>;
   /**
    * Starts the confirmed plan, with its done sites if `includeDone`, `parallel` sites at once (1
    * unless given); `count` must still match it.
