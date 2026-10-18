@@ -24,8 +24,8 @@ export default {
     const form = "form[data-pq-signup]";
     await ctx.cdp.waitUntil(`[...document.querySelectorAll('form[action="/Account/Register" i]')].some(f => f.getClientRects().length && f.querySelector('input[name="ConfirmPassword"]'))`, 30_000, "the sign-up form");
     await ctx.cdp.evaluate(`[...document.querySelectorAll('form[action="/Account/Register" i]')].find(f => f.getClientRects().length && f.querySelector('input[name="ConfirmPassword"]'))?.setAttribute("data-pq-signup", "")`);
-    // Its first step's button reads "Sign up" as the last step's does: it is named "Next" here.
-    await ctx.cdp.evaluate(`document.querySelector('form[data-pq-signup] [data-signup-next="1"]')?.setAttribute("aria-label", "Next")`);
+    // Its first step's button reads "Sign up" as the last step's does: it reads "Next" here.
+    await ctx.cdp.evaluate(`(() => { const b = document.querySelector('form[data-pq-signup] [data-signup-next="1"]'); if (b) b.textContent = "Next"; })()`);
     return fillSteps(ctx, { next: /^next$/i, submit: /^sign up$/i, signUp: true, form, questions: QUESTIONS, maxSteps: 3 });
   },
 } satisfies SignupAdapter;
