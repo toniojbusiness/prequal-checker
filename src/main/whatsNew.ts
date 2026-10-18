@@ -5,8 +5,9 @@ import { olderThan } from "./api/updateGate";
 import { RELEASE_NOTES, type ReleaseNotes } from "./releaseNotes";
 
 /**
- * "What's new" (src/renderer/whatsNew.ts): the notes of each version the app was updated to
- * (releaseNotes.ts), shown once, on the first start of that version, then on request.
+ * "What's new" (src/renderer/whatsNew.ts): the notes of the newest versions up to this one
+ * (releaseNotes.ts, RECENT of them), shown once on the first start of a version with notes not
+ * yet seen, then on request.
  *
  * The last version shown, or started with nothing to show, is kept in userData's SEEN_FILE. A
  * folder with none is a fresh install, which shows nothing, unless the app was used there before
@@ -20,6 +21,9 @@ export const SEEN_FILE = "whats-new.json";
 /** What an app from before What's new leaves in userData: its sign-in, its computer's id, its window's place. */
 export const USED_BEFORE = ["auth.json", "installation.json", "window.json"];
 
+/** How many versions' notes What's new shows, newest first. */
+export const RECENT = 3;
+
 /** `version` without a pre-release (1.2.10-test.1 is 1.2.10), whose notes it shows. */
 function release(version: string): string {
   return version.replace(/-.*$/, "");
@@ -30,8 +34,13 @@ export function notesFor(version: string, all: readonly ReleaseNotes[] = RELEASE
   return all.find((entry) => entry.version === release(version)) ?? null;
 }
 
+/** The notes What's new shows at `current`: the newest RECENT versions' up to its own, newest first, those without notes skipped. */
+export function recentNotes(current: string, all: readonly ReleaseNotes[] = RELEASE_NOTES): ReleaseNotes[] {
+  return all.filter((entry) => !olderThan(release(current), entry.version)).slice(0, RECENT);
+}
+
 /**
- * The notes to show as `current` starts, newest first: those of every version after `seen` up to
+ * The notes not yet seen as `current` starts, newest first: those of every version after `seen` up to
  * `current`'s. With nothing seen, none for a fresh install, and `current`'s alone where an older
  * version was used (`usedBefore`), as it kept no record of which.
  */
@@ -75,7 +84,7 @@ export class WhatsNew {
   }
 
   view(): WhatsNewView {
-    return { version: this.version, notes: notesFor(this.version), unseen: this.unseen };
+    return { version: this.version, recent: recentNotes(this.version), unseen: this.unseen.length > 0 };
   }
 
   /** The notes have shown: they don't again at the next start. */

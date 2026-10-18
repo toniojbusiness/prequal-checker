@@ -157,7 +157,7 @@ const api: Api = {
   getNotice: async () => null,
   onNotice: on("notice"),
   openNotice: () => undefined,
-  getWhatsNew: async () => ({ version: "1.0.0", notes: null, unseen: [] }),
+  getWhatsNew: async () => ({ version: "1.0.0", recent: [], unseen: false }),
   whatsNewSeen: () => undefined,
   coverWhatsNew: () => undefined,
   onShowWhatsNew: on("whatsNew"),
