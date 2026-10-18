@@ -11,7 +11,7 @@ import { RELEASE_NOTES } from "../src/main/releaseNotes";
 import { SEEN_FILE } from "../src/main/whatsNew";
 import { App, buildApp, click, type Page, shots, SIGNED_IN, signIn, sleep, userDataIn } from "./appDriver";
 import { check, finish } from "./e2eChecks";
-import { FakeCognito } from "./fakeCognito";
+import { FakeCognito, TERMS_VERSION } from "./fakeCognito";
 
 keepInBackground();
 
@@ -43,7 +43,7 @@ async function notShown(page: Page, where: string): Promise<void> {
 void app.whenReady().then(async () => {
   const fake = new FakeCognito();
   await fake.start();
-  fake.addUser(USER.email, USER.password).termsAccepted = "2026-10";
+  fake.addUser(USER.email, USER.password).termsAccepted = TERMS_VERSION;
   const dir = mkdtempSync(path.join(tmpdir(), "prequal-whats-new-"));
   const home = path.join(dir, "home");
   const built = path.join(dir, "app");

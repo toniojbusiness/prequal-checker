@@ -16,7 +16,7 @@ import { keepInBackground } from "../src/main/background";
 import type { ProfileInput } from "../src/shared/types";
 import { App, buildApp, click, commandLine, fill, type Page, shots, SIGNED_IN, signIn, sleep, userDataIn } from "./appDriver";
 import { check, finish } from "./e2eChecks";
-import { FakeCognito, TRIAL_ACCOUNT } from "./fakeCognito";
+import { FakeCognito, TRIAL_ACCOUNT, TERMS_VERSION } from "./fakeCognito";
 
 keepInBackground();
 
@@ -56,10 +56,10 @@ app.on("window-all-closed", () => {});
 void app.whenReady().then(async () => {
   const fake = new FakeCognito();
   await fake.start();
-  fake.addUser(MAIN.email, MAIN.password).termsAccepted = "2026-10";
-  fake.addUser(SECOND.email, SECOND.password).termsAccepted = "2026-10";
+  fake.addUser(MAIN.email, MAIN.password).termsAccepted = TERMS_VERSION;
+  fake.addUser(SECOND.email, SECOND.password).termsAccepted = TERMS_VERSION;
   const ended = fake.addUser(ENDED.email, ENDED.password);
-  ended.termsAccepted = "2026-10";
+  ended.termsAccepted = TERMS_VERSION;
   ended.account = { ...TRIAL_ACCOUNT, state: "EXPIRED", access: { allowed: false, reason: "trial_ended" }, trial: { ...TRIAL_ACCOUNT.trial, signupsUsed: 30, signupsLeft: 0 } };
   const dir = mkdtempSync(path.join(tmpdir(), "prequal-signin-gate-"));
   const home = path.join(dir, "home");
