@@ -4,11 +4,11 @@ import type { AccountDocument, AuthStep, AuthView } from "../../shared/types";
 import { stamp, updateShared, writeAtomic } from "../files";
 import { VAULT_UNAVAILABLE, type Vault } from "../profiles";
 import type { ApiClient } from "./apiClient";
-import { type AuthAnswer, type AuthenticationResult, Cognito, CognitoError } from "./cognito";
+import { type AuthAnswer, type AuthenticationResult, Cognito, CognitoError } from "../../shared/cognito";
 import type { BackendConfig } from "./config";
 import type { Me, TermsAccepted } from "./contract";
 import { referralCodeOf } from "./rewardsService";
-import { cognitoTimestamp, deviceSecret, SrpSession } from "./srp";
+import { cognitoTimestamp, deviceSecret, SrpSession } from "../../shared/srp";
 import { documentUrl, TERMS } from "./terms";
 
 /**

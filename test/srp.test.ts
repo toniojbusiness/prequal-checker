@@ -1,9 +1,9 @@
-// SRP-6a as Cognito does it (src/main/api/srp.ts), against fixed vectors from AWS's own client
+// SRP-6a as Cognito does it (src/shared/srp.ts), against fixed vectors from AWS's own client
 // (test/srp-vectors.json): the multiplier, A, the key a password derives, the claim's signature
 // and timestamp, and a device's verifier and key. And both sides of the protocol agreeing.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { claimSignature, cognitoTimestamp, derivedKey, deviceSecret, fromHex, g, k, mod, modPow, N, padHex, passwordHash, scrambler, SrpSession } from "../src/main/api/srp";
+import { claimSignature, cognitoTimestamp, derivedKey, deviceSecret, fromHex, g, k, mod, modPow, N, padHex, passwordHash, scrambler, SrpSession } from "../src/shared/srp";
 import vectors from "./srp-vectors.json";
 
 test("the group is RFC 3526's 3072-bit prime with g = 2, and k is H(N | g)", () => {
@@ -26,7 +26,7 @@ test("a user's sign-in comes to the reference client's A, key and signature", ()
   const session = new SrpSession(user.poolName, fromHex(user.smallA));
   assert.equal(session.srpA, user.A);
   const key = session.key(user.userId, user.password, user.B, user.saltHex);
-  assert.equal(key.toString("hex"), user.key);
+  assert.equal(Buffer.from(key).toString("hex"), user.key);
   assert.equal(session.signature(key, user.userId, user.secretBlock, user.timestamp), user.signature);
 });
 
@@ -34,7 +34,7 @@ test("a wrong password, salt or user derives another key", () => {
   const { user } = vectors;
   const session = new SrpSession(user.poolName, fromHex(user.smallA));
   for (const [id, password, salt] of [[user.userId, `${user.password}!`, user.saltHex], [user.userId, user.password, `00${user.saltHex.slice(2)}`], ["someone-else", user.password, user.saltHex]] as const) {
-    assert.notEqual(session.key(id, password, user.B, salt).toString("hex"), user.key);
+    assert.notEqual(Buffer.from(session.key(id, password, user.B, salt)).toString("hex"), user.key);
   }
 });
 
@@ -46,7 +46,7 @@ test("a device's verifier and its sign-in come to the reference client's", () =>
   assert.equal(Buffer.from(secret.verifierConfig.Salt, "base64").toString("hex"), device.saltHex);
   const session = new SrpSession(device.deviceGroupKey, fromHex(device.smallA));
   assert.equal(session.srpA, device.A);
-  assert.equal(session.key(device.deviceKey, device.devicePassword, device.B, device.saltHex).toString("hex"), device.key);
+  assert.equal(Buffer.from(session.key(device.deviceKey, device.devicePassword, device.B, device.saltHex)).toString("hex"), device.key);
 });
 
 test("a new device gets its own random password and salt each time", () => {
