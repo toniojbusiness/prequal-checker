@@ -1,6 +1,6 @@
 import Stripe from "stripe";
 import { timestamp } from "./http.ts";
-import { BUSINESS_PRODUCT, businessLookupKey, type Interval, isInterval, LIVE_STATUSES, type PaymentProvider, PLAN_PRICES_CENTS, planOfLookupKey, PRICE_LOOKUP_KEYS, type PricedPlan, type ProviderSubscription, providerTime, RUN_FROM_METADATA, RUN_PRODUCT, type RunConfirmation, type RunPayment, SignatureInvalid, type WebhookEvent } from "./payments.ts";
+import { BUSINESS_PRODUCT, businessLookupKey, type Interval, type IntervalSwitchQuote, isInterval, LIVE_STATUSES, type PaymentProvider, PLAN_PRICES_CENTS, planOfLookupKey, PRICE_LOOKUP_KEYS, type PricedPlan, type ProviderSubscription, providerTime, RUN_FROM_METADATA, RUN_PRODUCT, type RunConfirmation, type RunPayment, SignatureInvalid, type WebhookEvent } from "./payments.ts";
 import { BUSINESS_PLAN, isPlan, RUN_PLAN } from "./plans.ts";
 import { PROMOTION_METADATA_KEY, type ProviderPromotion } from "./promotions.ts";
 import { cachedSecret } from "./secrets.ts";
@@ -260,6 +260,16 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
       const session = await client.billingPortal.sessions.create({ customer: customerId, return_url: returnUrl, configuration: await portalSettings(), ...flow });
       return { url: session.url };
     },
+    async quoteIntervalSwitch({ customerId, subscriptionId, itemId, interval }) {
+      const client = await stripe();
+      // The move as the portal's settings make it (stripeSetup.ts), previewed: at once, a new period from now, the unused part credited.
+      const preview = await client.invoices.createPreview({
+        customer: customerId,
+        subscription: subscriptionId,
+        subscription_details: { items: [{ id: itemId, price: (await priceOf("pro", interval)).id, quantity: 1 }], proration_behavior: "always_invoice", billing_cycle_anchor: { type: "now" } },
+      });
+      return switchQuoteOf(preview, interval);
+    },
     async verifyWebhook(body, signature) {
       if (!options.webhookSecret) throw new Error("This function isn't given the webhook's signing secret");
       if (!signature) throw new SignatureInvalid("No Stripe-Signature");
@@ -509,6 +519,27 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
       );
       return transaction.id;
     },
+  };
+}
+
+/**
+ * What the preview `invoice` of a move to Pro's price for `interval` comes to (IntervalSwitchQuote):
+ * its proration lines are the credit for the period paid for, its other lines the new price's first
+ * period, from the move (whose start and end the quote's time and renewal are).
+ */
+export function switchQuoteOf(invoice: Pick<Stripe.Invoice, "total" | "amount_due"> & { lines: { data: Array<Pick<Stripe.InvoiceLineItem, "amount" | "period" | "parent">> } }, interval: Interval): IntervalSwitchQuote {
+  const prorated = (line: (typeof invoice.lines.data)[number]) => line.parent?.subscription_item_details?.proration === true;
+  const charged = invoice.lines.data.filter((line) => !prorated(line));
+  if (!charged.length) throw new Error("Stripe's preview of the move has no line for the new price");
+  const unusedCents = Math.max(0, -invoice.lines.data.filter(prorated).reduce((sum, line) => sum + line.amount, 0));
+  return {
+    interval,
+    priceCents: invoice.total + unusedCents,
+    unusedCents,
+    dueCents: invoice.amount_due,
+    creditCents: Math.max(0, -invoice.total),
+    renewsAt: providerTime(Math.max(...charged.map((line) => line.period.end))) ?? timestamp(new Date()),
+    at: providerTime(Math.min(...charged.map((line) => line.period.start))) ?? timestamp(new Date()),
   };
 }
 

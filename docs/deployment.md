@@ -1758,6 +1758,23 @@ Business price (archived) and their mailboxes:
   that fails, the next year's renewal made it `PAST_DUE` with 3 days' grace, as a monthly one;
   paid, `ACTIVE`; cancelled, `CANCELLED` until the year's end. Both accounts, their items and
   Stripe customers were deleted after.
+- **Paying the difference to yearly** (dev, 2026-10-18, deployed from the branch under the dev
+  lock, the diff adding `billingSwitch` and its route, the rest the functions' code). Before it, 10
+  days into a month the move to yearly charged $545.04 ($679.85, the yearly price prorated to the
+  first month's billing day, less $134.81), the year ending on that day 355 days on. The Stripe setup
+  then updated the `manage` portal settings (`billing_cycle_anchor: now`). A throwaway account on a
+  test clock, Pro monthly on 4242, 10 days on: `GET /billing/switch` quoted `dueCents` 56419
+  (`priceCents` 69900, `unusedCents` 13481), renewing a year from the move; the app's **Switch to
+  yearly** opened the portal's confirmation saying "Amount due today $564.19" (a prorated credit of
+  −$134.81 and $699.00), yearly from that day a year on. Confirmed: one invoice, $564.19 paid, the
+  subscription's period from the move to a year on, and `GET /me` `ACTIVE`, allowed, at every ask
+  each second through it, `interval` `year` within 7 seconds. 30 days on, the quote back to monthly
+  was `creditCents` 44255 (`unusedCents` 64155, `priceCents` 19900, `dueCents` 0), and Manage's
+  portal page, Update subscription, Monthly, showed the same: −$641.55, $199.00, $442.55 to the
+  balance, $0.00 due, monthly from that day a month on; confirmed, `GET /me` `month` within 4
+  seconds, never not allowed, and the balance −$442.55. Its first monthly renewal a month on was
+  paid from the balance ($0 charged, $243.55 left). No other invoice: the first month's renewal date
+  passed with nothing charged. The account, its items and its Stripe customer were deleted after.
 
 The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

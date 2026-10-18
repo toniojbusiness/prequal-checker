@@ -132,6 +132,7 @@ const api: Api = {
   },
   getUpgrade: () => ipcRenderer.invoke("upgrade:get"),
   startUpgrade: (action, plan, interval) => ipcRenderer.invoke("upgrade:start", action, plan, interval),
+  getSwitchQuote: () => ipcRenderer.invoke("upgrade:quote"),
   signUp: (email, password, agreed, referralCode) => ipcRenderer.invoke("auth:sign-up", email, password, agreed, referralCode ?? ""),
   resendCode: () => ipcRenderer.invoke("auth:resend"),
   signIn: (email, password) => ipcRenderer.invoke("auth:sign-in", email, password),

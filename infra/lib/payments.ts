@@ -13,7 +13,8 @@ import { BackendFunction, type FeatureProps } from "./feature.ts";
 
 /**
  * Payments, with Stripe (Phase 8, docs/api-contract.md): POST /billing/checkout and /billing/portal,
- * which open Stripe's pages for the signed-in account; POST /runs, which charges a OneProfile Run
+ * which open Stripe's pages for the signed-in account, and GET /billing/switch, what Pro's move
+ * between monthly and yearly comes to; POST /runs, which charges a OneProfile Run
  * account's run as it starts, POST /runs/{runId}/begin and /refund, as its first site starts or it
  * fails to, and the hourly sweep, which refunds a charged run whose first site never started; and
  * POST /webhooks/stripe, open to the internet as Stripe calls it, its signature checked, the only
@@ -68,6 +69,13 @@ export class Payments extends Construct {
     data.grant(portal.role, "dynamodb:Query");
     stripeKey.grantRead(portal.role);
     api.route("POST", "/billing/portal", portal.function, { throttle });
+
+    // Reads the account's partition. Asked as the Account card shows a Pro plan's Switch to yearly or
+    // monthly, and again as the pointer comes to it: more often than a page is opened, three of Stripe's calls each.
+    const quote = new BackendFunction(this, "Switch", { ...props, handler: "billingSwitch", description: "GET /billing/switch: what Pro's move between monthly and yearly comes to now", environment, timeout });
+    data.grant(quote.role, "dynamodb:Query");
+    stripeKey.grantRead(quote.role);
+    api.route("GET", "/billing/switch", quote.function, { throttle: { rateLimit: 5, burstLimit: 10 } });
 
     // Reads the account's partition (the run's person's claim among it, keyed with the fingerprint
     // secret), a run's record, its runs' covers of the last day (its own partition), its promo codes

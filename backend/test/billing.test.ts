@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkoutHandler } from "../src/handlers/billingCheckout.ts";
 import { portalHandler } from "../src/handlers/billingPortal.ts";
+import { switchHandler } from "../src/handlers/billingSwitch.ts";
 import { meHandler } from "../src/handlers/me.ts";
 import { webhookHandler } from "../src/handlers/stripeWebhook.ts";
 import type { BillingOptions } from "../src/lib/billing.ts";
@@ -33,10 +34,11 @@ async function setup(options: { terms?: string | null; more?: BillingOptions; ow
     signedIn(routeKey, { sub: "user-123", token_use: "access", username: "user-123", device_key: DEVICE_KEY, ...(options.owner ? { "cognito:groups": "[owners]" } : {}) }, { ...(more.body === undefined ? {} : { body: JSON.stringify(more.body) }), headers: { "x-installation-id": INSTALLATION, "x-machine-key": MACHINE_KEY, ...more.headers } });
   const checkout = (plan: unknown, interval?: unknown) => checkoutHandler(() => memory.accounts, deps)(request("POST /billing/checkout", { body: interval === undefined ? { plan } : { plan, interval } }));
   const portal = () => portalHandler(() => memory.accounts, deps)(request("POST /billing/portal", { body: {} }));
+  const quote = () => switchHandler(() => memory.accounts, deps)(request("GET /billing/switch"));
   const me = async () => body(await meHandler(() => memory.accounts, { now: () => now, computerKey: async (key) => computerKeyOf(key, "secret-of-the-tests-0123456789abcdef"), log: quiet })(request("GET /me")));
   const webhook = (delivery: { body: string; isBase64Encoded: boolean; headers: Record<string, string | undefined> }) =>
     webhookHandler(() => memory.accounts, deps)({ ...event("POST /webhooks/stripe"), body: delivery.body, isBase64Encoded: delivery.isBase64Encoded, headers: delivery.headers });
-  return { memory, stripe, subscriptions, before, checkout, portal, me, webhook, at: (iso: string) => (now = new Date(iso)) };
+  return { memory, stripe, subscriptions, before, checkout, portal, quote, me, webhook, at: (iso: string) => (now = new Date(iso)) };
 }
 
 /** A subscription as Stripe would have it, for the account's customer. */
@@ -198,6 +200,43 @@ test("Pro yearly: its checkout from a trial or Run; a monthly Pro's move to it, 
     assert.equal(body(await checkout("pro", "year")).opens, "portal");
     assert.deepEqual(stripe.calls.at(-1), { call: "createPortal", customerId: "cus_1", returnUrl: "https://d1example.cloudfront.net/billing/done.html" }, JSON.stringify(more));
   }
+});
+
+test("GET /billing/switch quotes a Pro subscription's move to its other interval, as the portal makes it, and changes nothing; no move to quote, 409 no_switch", async () => {
+  const { checkout, quote, stripe, memory } = await setup();
+  // A trial: no customer yet, nothing to move.
+  assert.deepEqual([(await quote()).statusCode, body(await quote()).error], [409, "no_switch"]);
+  await checkout("pro");
+  stripe.calls.length = 0;
+  // Monthly, on and renewing: what yearly comes to now.
+  stripe.subscriptions.set("sub_1", subscription());
+  const yearly = await quote();
+  assert.equal(yearly.statusCode, 200);
+  assert.deepEqual(body(yearly), { interval: "year", priceCents: 69900, unusedCents: 9950, dueCents: 59950, creditCents: 0, renewsAt: "2027-10-14T12:00:00Z", at: "2026-10-14T12:00:00Z" });
+  assert.deepEqual(stripe.calls.at(-1), { call: "quoteIntervalSwitch", customerId: "cus_1", subscriptionId: "sub_1", itemId: "si_1", interval: "year" });
+  // Yearly: what monthly comes to, the year's unused part left as credit.
+  stripe.subscriptions.set("sub_1", subscription({ interval: "year", currentPeriodEnd: "2027-10-14T12:00:00Z" }));
+  assert.deepEqual([body(await quote()).interval, body(await quote()).dueCents, body(await quote()).creditCents], ["month", 0, 15050]);
+  assert.ok(!stripe.calls.some((c) => ["createCheckout", "createPortal", "changeSubscriptionPrice", "endSubscription"].includes(c.call)), "a quote changes nothing");
+  // Ending (cancelled, or moving to Run), a payment to fix, Run, Business, an interval it doesn't know: none.
+  for (const more of [{ cancelsAt: "2026-11-14T12:00:00Z" }, { status: "past_due" }, { status: "unpaid" }, { plan: "business" as const }, { interval: null }, { itemId: null }]) {
+    stripe.subscriptions.set("sub_1", subscription(more));
+    const refused = await quote();
+    assert.deepEqual([refused.statusCode, body(refused).error], [409, "no_switch"], JSON.stringify(more));
+  }
+  stripe.subscriptions.delete("sub_1");
+  assert.equal(body(await quote()).error, "no_switch", "no live subscription: Run, or none");
+  // Stripe not answering: the request fails, and the app shows the switch without its amounts.
+  stripe.subscriptions.set("sub_1", subscription());
+  stripe.failing.add("quoteIntervalSwitch");
+  assert.equal((await quote()).statusCode, 500);
+  // Refused as a checkout is: an account turned off; one invited to Business, offered Business alone.
+  stripe.failing.delete("quoteIntervalSwitch");
+  memory.put("USER#user-123", "ACCOUNT", { disabledAt: "2026-10-14T11:30:00Z" });
+  assert.equal(body(await quote()).error, "account_disabled");
+  memory.put("USER#user-123", "ACCOUNT", { disabledAt: undefined });
+  memory.put("USER#user-123", "BUSINESS", { priceId: "price_business_1", priceCents: 50000, invitedAt: "2026-10-14T11:00:00Z" });
+  assert.equal(body(await quote()).error, "business_invited");
 });
 
 test("a trial account checks out Pro and turns ACTIVE through the webhook alone", async () => {

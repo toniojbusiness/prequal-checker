@@ -4,7 +4,7 @@ import { removed, standingOf } from "./devices.ts";
 import { type Caller, signedOutRefusal } from "./caller.ts";
 import { json, type Response } from "./http.ts";
 import { log as defaultLog, type Log } from "./log.ts";
-import type { PaymentProvider } from "./payments.ts";
+import { type Interval, type PaymentProvider, type ProviderSubscription } from "./payments.ts";
 import { entitlementsOf, type PlanId } from "./plans.ts";
 import { type Rewards, rewardsFromEnvironment } from "./rewards.ts";
 import { stripeFromEnvironment } from "./stripe.ts";
@@ -13,7 +13,7 @@ import { CURRENT_TERMS } from "./terms.ts";
 import { type Users, usersFromEnvironment } from "./users.ts";
 
 /**
- * What the billing routes (POST /billing/checkout and /billing/portal, docs/api-contract.md) share:
+ * What the billing routes (POST /billing/checkout, POST /billing/portal and GET /billing/switch, docs/api-contract.md) share:
  * who may use them, the pages the provider's come back to, and whether an account fits a plan.
  */
 
@@ -55,6 +55,17 @@ export async function fitsPlan(accounts: Accounts, record: AccountRecord, plan: 
   const devices = Number(record.account?.activeDevices ?? 0);
   const profiles = Number(record.account?.activeProfiles ?? 0);
   return { fits: (maxDevices === null || devices <= maxDevices) && (maxProfiles === null || profiles <= maxProfiles), maxDevices, maxProfiles, devices, profiles };
+}
+
+/**
+ * The move between monthly and yearly that `live` (the customer's newest live subscription) can
+ * make: to Pro's other interval, for a Pro subscription on and renewing, its interval and item
+ * known; null for any other. One ending (cancelled, or moving to Run) is renewed in the portal
+ * first, and one with a payment to fix is paid first.
+ */
+export function intervalSwitchOf(live: ProviderSubscription | undefined): { subscriptionId: string; itemId: string; interval: Interval } | null {
+  if (live?.plan !== "pro" || !live.interval || !live.itemId || live.cancelsAt || (live.status !== "active" && live.status !== "trialing")) return null;
+  return { subscriptionId: live.id, itemId: live.itemId, interval: live.interval === "month" ? "year" : "month" };
 }
 
 /** What the billing routes are given: the provider, the table's subscriptions and rewards, the user pool, the clock. Tests give their own. */

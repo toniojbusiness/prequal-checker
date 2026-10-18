@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { machineIdOf, machineKeyOf, machineKeyReader, type MachineIdSources } from "../src/main/api/machineKey";
-import { atProfileLimit, claimRefusal, countdown, lastDay, PLAN_PRICES, planStatus, profileLimitNote, profileLimitOf, replaceQuestion, RUN_EXPLAINED, runsSoFar, termLines, TRIAL_SIGNUPS, trialLeft, YEARLY_SAVING } from "../src/shared/plan";
-import type { PlanView } from "../src/shared/types";
+import { atProfileLimit, claimRefusal, countdown, intervalSwitch, lastDay, PLAN_PRICES, planStatus, profileLimitNote, profileLimitOf, replaceQuestion, RUN_EXPLAINED, runsSoFar, termLines, TRIAL_SIGNUPS, trialLeft, YEARLY_SAVING } from "../src/shared/plan";
+import type { PlanView, SwitchQuoteView } from "../src/shared/types";
 
 const MAC_ID = "564D8B3C-1A2B-4C3D-9E8F-0123456789AB";
 
@@ -159,6 +159,40 @@ test("a paid plan is a line: Pro's renewal, a switch to Run, Pro the other way (
   ]);
   assert.equal(status({ state: "ACTIVE", plan: "pro", reason: "subscription_active", periodEnd: "2027-10-14T12:00:00Z", interval: "year", cancelAtPeriodEnd: true })?.text, "ends Oct 14, 2027");
   assert.equal(YEARLY_SAVING, "70%", "$699 against 12 × $199 ($2,388)");
+});
+
+test("Pro's Switch to the other interval says what it comes to now, where the backend quoted it: what is paid today, and the move at once, from today", () => {
+  const quoted = (quote: SwitchQuoteView, view: Partial<PlanView>) => planStatus(plan({ state: "ACTIVE", plan: "pro", reason: "subscription_active", ...view }), NOW, { locale: "en-US", timeZone: "UTC" }, quote)?.actions.find((action) => action.plan === "pro");
+  // Monthly, 10 days in (dev's preview): the year less the month's unused part, paid today, the year from today.
+  const toYearly: SwitchQuoteView = { interval: "year", priceCents: 69900, unusedCents: 13481, dueCents: 56419, creditCents: 0, renewsAt: "2027-10-14T12:00:00Z", at: "2026-10-14T12:00:00Z" };
+  assert.deepEqual(quoted(toYearly, { interval: "month", periodEnd: "2026-11-04T12:00:00Z" }), {
+    kind: "switch",
+    label: "Switch to yearly · pay $564.19 today",
+    plan: "pro",
+    interval: "year",
+    detail: "Pro yearly from today, instead of $199 a month: $699.00 for the year, less $134.81 for the unused part of this month, so $564.19 is charged now. Your year starts today and renews Oct 14, 2027.",
+  });
+  // Yearly, 30 days in: the year's unused part pays the first month, and the rest is credit.
+  const toMonthly: SwitchQuoteView = { interval: "month", priceCents: 19900, unusedCents: 64155, dueCents: 0, creditCents: 44255, renewsAt: "2026-11-14T12:00:00Z", at: "2026-10-14T12:00:00Z" };
+  assert.deepEqual(quoted(toMonthly, { interval: "year", periodEnd: "2027-09-14T12:00:00Z" }), {
+    kind: "switch",
+    label: "Switch to monthly · $641.55 credit",
+    plan: "pro",
+    interval: "month",
+    detail: "Pro monthly from today, instead of $699 a year: the unused part of your year, $641.55, becomes credit that pays this month's $199.00, and the $442.55 left pays the months after, so nothing is charged now. The credit isn't paid back as money. Your first month renews Nov 14.",
+  });
+  // Late in the year: the unused part pays part of the first month, the rest charged now.
+  const late = intervalSwitch("month", { ...toMonthly, unusedCents: 5000, dueCents: 14900, creditCents: 0 });
+  assert.deepEqual([late.label, late.detail], ["Switch to monthly · pay $149.00 today", "Pro monthly from today, instead of $699 a year: the unused part of your year, $50.00, becomes credit that pays $50.00 of this month's $199.00, so $149.00 is charged now. The credit isn't paid back as money."]);
+  // A referral's credit on the account pays part of the yearly charge, or all of it.
+  const withCredit = intervalSwitch("year", { ...toYearly, dueCents: 51419 });
+  assert.match(withCredit.detail ?? "", /less \$134\.81 for the unused part of this month and \$50\.00 of your account's credit, so \$514\.19 is charged now/);
+  assert.equal(intervalSwitch("year", { ...toYearly, dueCents: 0 }).label, "Switch to yearly · nothing to pay today");
+  // No quote, one for the other way (a plan just moved), or a subscription ending: the switch as before.
+  for (const [quote, view] of [[null, { interval: "month" }], [toMonthly, { interval: "month" }], [toYearly, { interval: "year" }]] as const) {
+    assert.deepEqual(quoted(quote as SwitchQuoteView, view), view.interval === "month" ? { kind: "switch", label: "Switch to yearly", plan: "pro", interval: "year", detail: "$699 a year instead of $199 a month, 70% less: charged now, less the unused part of this month" } : { kind: "switch", label: "Switch to monthly", plan: "pro", interval: "month", detail: "$199 a month instead of $699 a year: the unused part of your year is credited to your monthly charges" });
+  }
+  assert.equal(quoted(toYearly, { interval: "month", cancelAtPeriodEnd: true })?.label, "Switch to yearly", "ending: no amount, as the portal renews it first");
 });
 
 test("a plan button's terms break after a comma, never mid-phrase: Run's and Pro yearly's in two lines, Pro's in one", () => {

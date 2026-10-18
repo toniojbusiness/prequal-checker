@@ -1,6 +1,6 @@
 import { clipboard, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import path from "node:path";
-import { type AuthView, type BusinessPanelView, type DevicesView, type NewPromotion, type PlanView, type PromotionsPanelView, type RewardsView, type RunPaymentView, type SessionView, SITE_REQUEST_STATUSES, type SiteRequestStatus, type TestersView, type UpgradeAction, type UpgradeView } from "../shared/types";
+import { type AuthView, type BusinessPanelView, type DevicesView, type NewPromotion, type PlanView, type PromotionsPanelView, type RewardsView, type RunPaymentView, type SessionView, SITE_REQUEST_STATUSES, type SiteRequestStatus, type SwitchQuoteView, type TestersView, type UpgradeAction, type UpgradeView } from "../shared/types";
 import { type AccountDataService, DELETED_NOTICE } from "./api/accountDataService";
 import type { AdminService, SiteRequestService } from "./api/adminService";
 import type { AuthService } from "./api/authService";
@@ -43,7 +43,7 @@ export function registerAccountIpc(
   devices: () => DeviceService,
   sendDevices: (view: DevicesView) => void,
   sendPlan: (view: PlanView) => void,
-  upgrade: () => UpgradeService,
+  upgrade: () => Pick<UpgradeService, "view" | "start" | "quote">,
   testers: () => TesterService,
   sendTesters: (view: TestersView) => void,
   changed: (view: AuthView) => void = () => undefined,
@@ -109,6 +109,10 @@ export function registerAccountIpc(
     fromSidebar(event);
     if (!UPGRADE_ACTIONS.includes(action as UpgradeAction)) return Promise.resolve(upgrade().view());
     return upgrade().start(action as UpgradeAction, plan === "pro" || plan === "run" || plan === "business" ? plan : undefined, interval === "month" || interval === "year" ? interval : undefined);
+  });
+  ipcMain.handle("upgrade:quote", (event): Promise<SwitchQuoteView | null> => {
+    fromSidebar(event);
+    return upgrade().quote();
   });
   let watchingTesters = false;
   const tester = (channel: string, work: (...args: unknown[]) => Promise<TestersView>) =>

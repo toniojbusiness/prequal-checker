@@ -301,6 +301,17 @@ export interface BillingLink {
   opens?: "checkout" | "portal";
 }
 
+/** GET /billing/switch: what Pro's move to its other interval comes to now, in US cents (SwitchQuoteView). */
+export interface SwitchQuote {
+  interval: "month" | "year";
+  priceCents: number;
+  unusedCents: number;
+  dueCents: number;
+  creditCents: number;
+  renewsAt: string;
+  at: string;
+}
+
 /** OneProfile Run's runs charged this month that started, what each costs, and what they were charged after promo codes and credits, in US cents. */
 export interface RunUsage {
   runs: number;

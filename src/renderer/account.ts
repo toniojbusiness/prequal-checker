@@ -1,5 +1,5 @@
 import { claimRefusal, countdown, dollars, type PlanAction, type PlanStatus, planStatus, REFERRAL_CREDIT, REPLACE_PERSON, replaceQuestion, SWITCH_ACTIONS, termLines } from "../shared/plan";
-import type { Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, RewardsView, RunPaymentView, SessionView, UpgradeView } from "../shared/types";
+import type { Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, RewardsView, RunPaymentView, SessionView, SwitchQuoteView, UpgradeView } from "../shared/types";
 import { computerName } from "./session";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -44,6 +44,10 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   let planFor: string | null = null;
   let planAsk = 0;
   let planAskedAt = 0;
+  /** What Pro's Switch to yearly or monthly comes to now, as the backend last quoted it, and when it was asked: a quote ages, as the month's unused part shrinks. */
+  let quote: SwitchQuoteView | null = null;
+  let quoteAsk = 0;
+  let quoteAskedAt = 0;
   /** The end (a trial's, a grace's) the backend was asked about again, once it passed. */
   let endAsked: number | null = null;
   /** Whether the Subscribe, Upgrade, Fix payment and Manage buttons can do anything, and what one said when pressed (Stripe's page opened). */
@@ -100,6 +104,31 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     void api.getPlan().then((next) => showPlan(next, ask));
   }
 
+  /** Whether `next` is a Pro plan on and renewing, whose Switch to the other interval says what it comes to. */
+  const quotable = (next: PlanView | null) => next?.state === "ACTIVE" && next.plan === "pro" && !!next.interval && !next.cancelAtPeriodEnd;
+
+  /** Asks the backend what the Switch to the other interval comes to now, where the plan has one and the quote is older than `maxAgeMs`. */
+  function askQuote(maxAgeMs = 0): void {
+    if (!quotable(plan)) {
+      quoteAsk++;
+      quote = null;
+      return;
+    }
+    // A quote for the move the other way (asked before the plan moved interval) is none.
+    const wanted = plan?.interval === "year" ? "month" : "year";
+    if (quote?.interval === wanted && Date.now() - quoteAskedAt < maxAgeMs) return;
+    const ask = ++quoteAsk;
+    quoteAskedAt = Date.now();
+    void api.getSwitchQuote().then(
+      (next) => {
+        if (ask !== quoteAsk) return;
+        quote = next;
+        if (view?.email) render();
+      },
+      () => undefined,
+    );
+  }
+
   /** The plan as the backend said it; offline ("unknown" for an account it said something of), what it said last stands. */
   function showPlan(next: PlanView, ask = ++planAsk): void {
     if (ask !== planAsk) return;
@@ -111,12 +140,15 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     // and registers this computer where the old plan's limit had refused it.
     if (before && plan !== before && (plan.state !== before.state || plan.plan !== before.plan) && view?.email && view.terms === "accepted" && devicesFor === view.email) askDevices();
     onPlan(plan);
+    // The Switch's amounts: asked again for a plan moved to the other interval, and once a minute old.
+    if (!quotable(plan)) askQuote();
+    else askQuote(before && before.interval !== plan.interval ? 0 : 60_000);
     if (view?.email) render();
   }
 
   /** The account's status: null until the backend says, or while the terms are to accept. */
   function accountStatus(): PlanStatus | null {
-    return plan && planStatus(plan);
+    return plan && planStatus(plan, Date.now(), {}, quote);
   }
 
   /** The panel's parts: a title with the time left, what it means, and what to do. */
@@ -175,6 +207,12 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     if (action.detail) {
       b.title = action.detail;
       b.setAttribute("aria-label", `${action.label}: ${action.detail}`);
+    }
+    // Pro's Switch to the other interval: its amounts asked again as the pointer or focus comes to it, so they are this minute's when it is clicked.
+    if (action.kind === "switch" && action.interval && plan?.plan === "pro") {
+      const fresh = () => askQuote(20_000);
+      b.addEventListener("pointerenter", fresh);
+      b.addEventListener("focus", fresh);
     }
     // A plan to subscribe to: its name over its price and computers, as one row is too narrow for both.
     const at = action.kind === "subscribe" && action.plan ? action.label.indexOf(" · ") : -1;
@@ -728,6 +766,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   // Back from Stripe's page (a billing button said to wait for the plan here): asked at once.
   window.addEventListener("focus", () => {
     if (view?.email && view.terms !== "required" && (upgradeSaid || Date.now() - planAskedAt > 5 * 60_000)) askPlan();
+    else if (view?.email && view.terms === "accepted") askQuote(60_000);
     if (!view?.email || view.terms !== "accepted" || devicesFor !== view.email) return;
     if (devices?.state === "limit") return;
     if (devices?.state === "unknown" || Date.now() - devicesAskedAt > 5 * 60_000) askDevices();

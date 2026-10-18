@@ -56,7 +56,8 @@ test("while an update is required GET /health is asked again now and then, and n
   await new Promise((resolve) => setTimeout(resolve, 60));
   assert.equal(rechecks(), 0);
   subject.told("9.0.0");
-  await new Promise((resolve) => setTimeout(resolve, 70));
+  // Twice, every 20 ms: waited for rather than slept on, as a loaded machine's timers run late.
+  for (const started = Date.now(); rechecks() < 2 && Date.now() - started < 2000; ) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.ok(rechecks() >= 2, String(rechecks()));
   subject.told(null);
   const after = rechecks();
