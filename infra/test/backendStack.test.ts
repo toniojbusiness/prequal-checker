@@ -177,7 +177,7 @@ for (const name of ENVIRONMENTS) {
 
   test(`${name}: every log group is kept ${environments[name].logRetention} days`, () => {
     const groups = Object.values(template.findResources("AWS::Logs::LogGroup"));
-    assert.equal(groups.length, FUNCTIONS.length + 2, "each function's, and the API's and the relay's access logs");
+    assert.equal(groups.length, FUNCTIONS.length + 1, "each function's, and the API's access log (the relay's needs the account's logging role: its functions log each connection)");
     for (const group of groups) assert.equal(group.Properties.RetentionInDays, environments[name].logRetention);
     for (const fn of Object.values(template.findResources("AWS::Lambda::Function"))) {
       assert.equal(fn.Properties.LoggingConfig.LogFormat, "JSON");
@@ -534,7 +534,7 @@ for (const name of ENVIRONMENTS) {
     template.hasOutput("Environment", { Value: name });
   });
 
-  test(`${name}: the phone relay is a WebSocket API whose $connect takes a ticket, whose keepalive calls no function, throttled and logging each request without its query`, () => {
+  test(`${name}: the phone relay is a WebSocket API whose $connect takes a ticket, whose keepalive calls no function, throttled`, () => {
     const relay = Object.entries(template.findResources("AWS::ApiGatewayV2::Api")).find(([, a]) => a.Properties.ProtocolType === "WEBSOCKET")!;
     const routes = Object.values(template.findResources("AWS::ApiGatewayV2::Route")).filter((r) => JSON.stringify(r.Properties.ApiId) === JSON.stringify({ Ref: relay[0] }));
     assert.deepEqual(routes.map((r) => r.Properties.RouteKey).sort(), ["$connect", "$disconnect", "ping"]);
@@ -545,10 +545,8 @@ for (const name of ENVIRONMENTS) {
     const stage = Object.values(template.findResources("AWS::ApiGatewayV2::Stage")).find((st) => JSON.stringify(st.Properties.ApiId) === JSON.stringify({ Ref: relay[0] }))!;
     assert.equal(stage.Properties.StageName, "live");
     assert.deepEqual(stage.Properties.DefaultRouteSettings, { ThrottlingRateLimit: environments[name].throttle.rateLimit, ThrottlingBurstLimit: environments[name].throttle.burstLimit });
-    const format = JSON.parse((stage.Properties.AccessLogSettings as { Format: string }).Format) as Record<string, string>;
-    assert.equal(format.connectionId, "$context.connectionId");
-    assert.ok(!Object.values(format).some((value) => /querystring|header|body|authorization|ticket/i.test(value)), "no ticket, header or body in the access log");
-    template.hasResourceProperties("AWS::Logs::LogGroup", { LogGroupName: `/aws/apigateway/prequal-checker-${name}-relay` });
+    // An access log would need the account's API Gateway logging role, which no stack sets: $connect's and $disconnect's functions log each connection.
+    assert.equal(stage.Properties.AccessLogSettings, undefined);
     // Each phone function knows the table, where to post, and the address tickets connect to.
     for (const fn of PHONE_FUNCTIONS) {
       const variables = Object.values(template.findResources("AWS::Lambda::Function")).find((f) => f.Properties.FunctionName === `prequal-checker-${name}-${fn}`)!.Properties.Environment.Variables;

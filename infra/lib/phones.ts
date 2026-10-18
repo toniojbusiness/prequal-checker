@@ -1,8 +1,5 @@
-import { RemovalPolicy } from "aws-cdk-lib";
-import { AccessLogFormat } from "aws-cdk-lib/aws-apigateway";
-import { LogGroupLogDestination, WebSocketApi, WebSocketStage } from "aws-cdk-lib/aws-apigatewayv2";
+import { WebSocketApi, WebSocketStage } from "aws-cdk-lib/aws-apigatewayv2";
 import { WebSocketLambdaIntegration, WebSocketMockIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations";
-import { LogGroup } from "aws-cdk-lib/aws-logs";
 import { Construct } from "constructs";
 import type { Api } from "./api.ts";
 import type { Data } from "./data.ts";
@@ -33,29 +30,15 @@ export class Phones extends Construct {
     const { config, prefix, api, data } = props;
 
     this.relay = new WebSocketApi(this, "Relay", { apiName: `${prefix}-relay`, description: `Prequal Checker phone relay (${config.name})`, routeSelectionExpression: "$request.body.action" });
-    const accessLogs = new LogGroup(this, "RelayAccessLogs", { logGroupName: `/aws/apigateway/${prefix}-relay`, retention: config.logRetention, removalPolicy: RemovalPolicy.DESTROY });
+    // No access log of its own: a WebSocket stage's needs the account's API Gateway logging role,
+    // which every environment of the account shares, so no stack sets it. Its $connect and
+    // $disconnect functions log a line a connection, as every function logs a request.
     this.stage = new WebSocketStage(this, "RelayStage", {
       webSocketApi: this.relay,
       stageName: "live",
       autoDeploy: true,
       // Its connections and keepalives: a computer or phone connects once and stays; a burst is a script's.
       throttle: { rateLimit: config.throttle.rateLimit, burstLimit: config.throttle.burstLimit },
-      accessLogSettings: {
-        destination: new LogGroupLogDestination(accessLogs),
-        format: AccessLogFormat.custom(
-          JSON.stringify({
-            requestId: "$context.requestId",
-            time: "$context.requestTime",
-            route: "$context.routeKey",
-            eventType: "$context.eventType",
-            status: "$context.status",
-            connectionId: "$context.connectionId",
-            sourceIp: "$context.identity.sourceIp",
-            userAgent: "$context.identity.userAgent",
-            integrationStatus: "$context.integration.status",
-          }),
-        ),
-      },
     });
 
     const environment = { TABLE_NAME: data.table.tableName, RELAY_ENDPOINT: this.stage.callbackUrl, RELAY_URL: this.stage.url };
