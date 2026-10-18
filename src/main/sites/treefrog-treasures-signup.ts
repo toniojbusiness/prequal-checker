@@ -1,3 +1,4 @@
+import { withPasswordRule } from "../adapters/kit/password";
 import { check, choice, leave, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
@@ -18,9 +19,10 @@ const QUESTIONS: SiteQuestion[] = [
 
 /**
  * Treefrog Treasures (toy soldiers and military miniatures, Rochester, Minnesota), on
- * AspDotNetStorefront: its create-account page asks the name, email, the password twice and a
- * phone (no code is texted), then the billing and shipping addresses; "Create Account" makes the
- * account. The header's search box is never filled.
+ * AspDotNetStorefront: its create-account page asks the name, email, the password twice (8 or more
+ * characters with an upper and a lower case letter, a number and a symbol, its rule) and a phone
+ * (no code is texted), then the billing and shipping addresses; "Create Account" makes the account.
+ * The header's search box is never filled.
  */
 export default {
   kind: "signup",
@@ -32,7 +34,8 @@ export default {
   async fill(ctx) {
     const form = "form#aspnetForm";
     await ctx.cdp.waitFor(`${form} input#ctl00_PageContent_ctrlAccount_txtPasswordConfirm`, 30_000);
+    const run = withPasswordRule(ctx, /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/, "Treefrog Treasures takes only passwords of 8 or more characters with an upper and a lower case letter, a number and a symbol");
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, form, questions: QUESTIONS, maxSteps: 2 });
+    return fillSteps(run, { next: /(?!)/, submit: /^create account$/i, signUp: true, form, questions: QUESTIONS, maxSteps: 2 });
   },
 } satisfies SignupAdapter;

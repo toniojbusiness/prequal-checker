@@ -8,7 +8,9 @@ const QUESTIONS: SiteQuestion[] = [{ id: "honeypot", ask: [/^company website\b/,
 /**
  * Montaage Furniture & Rugs (handmade and machine-made rugs and furniture, New Jersey), on its own
  * store: its create page asks the first and last name, email, an optional phone and the password
- * twice (its second box labelled for the filler); "Create Account" makes the account.
+ * twice (its second box labelled for the filler); "Create Account" makes the account ("Your account
+ * has been created. Please verify your email address before signing in."), which waits for the link
+ * it emails.
  */
 export default {
   kind: "signup",
@@ -17,6 +19,7 @@ export default {
   startUrl: "https://www.montaageinc.com/user/register",
   allowedDomains: ["montaageinc.com"],
   category: "retail-home",
+  asks: ["emailed-link"],
   async fill(ctx) {
     const form = 'form[action*="/user/register"]';
     await ctx.cdp.waitFor(`${form} input[name="confirm_password"]`, 30_000);

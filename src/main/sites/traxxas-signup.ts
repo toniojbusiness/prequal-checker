@@ -7,6 +7,6 @@ const QUESTIONS: SiteQuestion[] = [{ id: "termsAgreement", ask: [/\bi agree trax
 /**
  * Traxxas (radio-controlled cars and trucks), its official US store on Magento: its form adds a
  * phone (no code is texted), the address and two required boxes, its data-use and terms boxes,
- * which are ticked.
+ * which are ticked. It emails a link that confirms the account.
  */
-export default { ...magentoSignup("traxxas-signup", "Traxxas", "https://traxxas.com/customer/account/create/", { questions: QUESTIONS }), category: "retail-hobbies" };
+export default { ...magentoSignup("traxxas-signup", "Traxxas", "https://traxxas.com/customer/account/create/", { questions: QUESTIONS, confirmLink: true }), category: "retail-hobbies" };
