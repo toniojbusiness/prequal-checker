@@ -158,10 +158,20 @@ export interface Envelope {
   t: string;
 }
 
-/** `message`'s box for the pair `pairId`, going `direction`, sealed with `key` (that direction's): it is given an id and the time now. */
-export async function seal(key: BoxKey, pairId: string, direction: Direction, message: { t: string } & Record<string, unknown>, now = Date.now()): Promise<string> {
+/** A new message's id: 12 random bytes, hex. */
+export function newMessageId(): string {
+  return toHex(randomBytes(12));
+}
+
+/**
+ * `message`'s box for the pair `pairId`, going `direction`, sealed with `key` (that direction's):
+ * it is given the time now, and an id (newMessageId) unless it has one, which the other side's
+ * answer to it names.
+ */
+export async function seal(key: BoxKey, pairId: string, direction: Direction, message: { t: string; id?: string } & Record<string, unknown>, now = Date.now()): Promise<string> {
   const iv = randomBytes(12);
-  const plain = utf8(JSON.stringify({ ...message, id: toHex(randomBytes(12)), at: now }));
+  const id = typeof message.id === "string" && /^[0-9a-f]{24}$/.test(message.id) ? message.id : newMessageId();
+  const plain = utf8(JSON.stringify({ ...message, id, at: now }));
   const sealed = new Uint8Array(await subtle().encrypt({ name: "AES-GCM", iv, additionalData: aad(pairId, direction) }, key, plain));
   const box = toBase64Url(concat(new Uint8Array([BOX_VERSION]), iv, sealed));
   if (box.length > MAX_BOX_LENGTH) throw new Error("The message is too big to send");
