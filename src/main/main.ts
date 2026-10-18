@@ -45,6 +45,7 @@ import { cleanupFile, cleanupSites, InboxCleanup, MESSAGES_PER_SITE } from "./in
 import { oneClickUnsubscribe, pageUnsubscribe } from "./unsubscribe";
 import { hiddenLane, type Lane } from "./lanes";
 import { isDone, isSkipped, lastRecordsIn, savedLedger, SiteLedger } from "./ledger";
+import { type OtherProfile, personSkip } from "./onePerPerson";
 import { fixtureSites, overviewFixture, type SiteFixture } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
 import { isSimpleSignup, needsSsn } from "./simpleSignups";
@@ -1663,6 +1664,18 @@ function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mo
       return { state: "queued", reason: waits, deferred: { until: new Date(quota.until).toISOString(), reason: waits } };
     }
   }
+  // A site that keeps one account per person, which this person has under another profile here:
+  // left out for this profile (SiteRecord.skipped), not failed nor under Needs you (onePerPerson.ts).
+  const person = !trial && makesAccounts && result.state !== "cancelled"
+    ? personSkip({ id: adapter.id, platform }, { state, reason }, () => otherProfiles(), adapters.filter((a) => sitePlatform(a).id === platform.id).map((a) => a.id))
+    : null;
+  if (person) {
+    const kept = ledger.record(profile.email, adapter.id, { state: result.state, done: false, reason: person, at, skipped: person });
+    toSidebar("ledger:update", adapter.id, kept);
+    const settled: Settled = { state: "skipped", reason: person };
+    if (attended) settleYoloEntry(adapter, { ...settled, startedAt, endedAt: at });
+    return settled;
+  }
   const record: SiteRecord = {
     state: park && state === "needs-user" ? "parked" : result.state, done: state === "done", reason, at,
     ...(account ? { account } : {}), ...(password ? { password } : {}), ...(need ? { need } : {}), ...(prequal ? { prequal } : {}),
@@ -1675,6 +1688,15 @@ function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mo
   // A run stopped part way leaves the site as it was.
   if (attended && result.state !== "cancelled") settleYoloEntry(adapter, { ...settled, startedAt, endedAt: at });
   return settled;
+}
+
+/** The other profiles on this computer, each with the sites its ledger has an account on (personSkip). */
+function otherProfiles(): OtherProfile[] {
+  const { active, profiles } = profilesView();
+  return profiles.filter((p) => p.id !== active).map((p) => ({
+    name: p.name,
+    accounts: Object.entries(lastRecordsIn(profileStore(p.id).dir, trial)).filter(([, r]) => r.account).map(([id]) => id),
+  }));
 }
 
 /**
