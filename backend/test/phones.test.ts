@@ -399,7 +399,12 @@ test("tablePhones: an answer, a pair and a ticket on the conditions that make ea
   assert.deepEqual(sent[2]?.input.Key, { PK: "TICKET#hash", SK: "TICKET" });
   assert.equal(sent[2]?.input.ConditionExpression, "expiresAt > :now");
   assert.equal(sent[2]?.input.ReturnValues, "ALL_OLD");
+  // Counted, and a ticket's reference kept, apart from the partition each request reads.
   await phones.count(A, "send:x:phone", { index: 7, max: 240, expiresAt: 99 });
   assert.equal(sent[3]?.input.ConditionExpression, "attribute_not_exists(#count) OR #count < :max");
-  assert.deepEqual(sent[3]?.input.Key, { PK: `PHONE#${A}`, SK: "LIMIT#send:x:phone#7" });
+  assert.deepEqual(sent[3]?.input.Key, { PK: `PHONEUSE#${A}`, SK: "LIMIT#send:x:phone#7" });
+  await phones.ticket("hash", { userId: A, side: "computer", installationId: INSTALLATION, expiresAt: 99 });
+  const ticket = (sent[4]?.input as { TransactItems: Array<{ Put: { Item: Record<string, unknown>; ConditionExpression?: string } }> }).TransactItems;
+  assert.deepEqual(ticket.map(({ Put }) => [Put.Item.PK, Put.Item.SK, Put.ConditionExpression]), [["TICKET#hash", "TICKET", "attribute_not_exists(PK)"], [`PHONEUSE#${A}`, "TICKET#hash", undefined]]);
+  assert.equal(ticket[1]?.Put.Item.expiresAt, 99);
 });

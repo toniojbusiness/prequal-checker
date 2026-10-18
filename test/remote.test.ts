@@ -30,6 +30,7 @@ const SNAPSHOT: HostSnapshot = {
   maxParallel: 6,
   running: null,
   schedule: null,
+  lastRun: { summary: "Sign-ups: 1 done of 1.", endedAt: "2026-10-18T12:00:00Z" },
   results: [{ site: "Acme", kind: "signup", outcome: "Account created", tone: "good", at: "2026-10-18T12:00:00Z" }],
   questions: [],
 };

@@ -569,6 +569,10 @@ button:disabled {
   margin: 0;
 }
 
+.settings > button + p {
+  margin-top: var(--space-3);
+}
+
 .settings .row {
   margin-top: var(--space-2);
 }

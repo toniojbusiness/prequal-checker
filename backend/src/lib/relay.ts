@@ -12,12 +12,14 @@ import type { Log } from "./log.ts";
  *   {"type":"box","pairId":...,"box":...}         a sealed message from the other side of the pair
  *   {"type":"presence","pairId":...,"side":...,"online":...}   the other side connected, or went
  *   {"type":"unpaired","pairId":...}               the pair was undone, from the other side
+ *   {"type":"ended","reason":"account_deleted"}    the account was deleted: its connections close next
  */
 
 export type Frame =
   | { type: "box"; pairId: string; box: string }
   | { type: "presence"; pairId: string; side: "computer" | "phone"; online: boolean }
-  | { type: "unpaired"; pairId: string };
+  | { type: "unpaired"; pairId: string }
+  | { type: "ended"; reason: "account_deleted" };
 
 /** The relay's connections, as the functions post to them. */
 export interface Relay {

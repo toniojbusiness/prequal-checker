@@ -101,29 +101,31 @@ export function initPhone(api: Api, h: H, card: HTMLElement, options: { cleanErr
   }
 
   function phoneRow(pair: PairedPhoneView): HTMLElement {
-    const asking = confirming === pair.pairId;
+    if (confirming === pair.pairId) {
+      const keep = h("button", { className: "secondary", type: "button", textContent: "Keep it", onclick: () => {
+        confirming = null;
+        render();
+      } });
+      const go = h("button", { className: "secondary danger", type: "button", textContent: "Unpair", onclick: () => act(() => api.unpairPhone(pair.pairId), () => {
+        confirming = null;
+        options.log(`${pair.label} was unpaired from this computer.`);
+      }) });
+      return h("li", { className: "device-confirm", role: "group", ariaLabel: `Unpair ${pair.label}` }, h("p", { textContent: `Unpair ${pair.label}? It can't see or start runs here, nor tell you when one finishes, until it's paired again.` }), h("div", { className: "account-actions" }, keep, go));
+    }
     const details = [`Paired ${dayOf(pair.pairedAt)}`, pair.online ? "Connected now" : "Not open now", ...(pair.notifications ? ["Tells you when a YOLO run finishes"] : [])].join(" · ");
     return h(
       "li",
       { className: "phone-row" },
-      h("span", { className: `phone-dot${pair.online ? " online" : ""}`, title: pair.online ? "OneProfile is open on it now" : "OneProfile isn't open on it now" }),
-      h("div", { className: "phone-row-text" }, h("p", { className: "phone-name", textContent: pair.label }), h("p", { className: "phone-details", textContent: details })),
-      ...(asking
-        ? [
-            h("span", { className: "phone-confirm", textContent: "Unpair?" }),
-            h("button", { className: "link danger", type: "button", textContent: "Unpair", onclick: () => act(() => api.unpairPhone(pair.pairId), () => {
-              confirming = null;
-              options.log(`${pair.label} was unpaired from this computer.`);
-            }) }),
-            h("button", { className: "link", type: "button", textContent: "Keep", onclick: () => {
-              confirming = null;
-              render();
-            } }),
-          ]
-        : [h("button", { className: "link danger", type: "button", textContent: "Unpair", title: `Unpairs ${pair.label}: it can't see or start runs here until it's paired again`, onclick: () => {
-            confirming = pair.pairId;
-            render();
-          } })]),
+      h(
+        "div",
+        { className: "phone-row-text" },
+        h("p", { className: "phone-name" }, h("span", { className: `phone-dot${pair.online ? " online" : ""}`, title: pair.online ? "OneProfile is open on it now" : "OneProfile isn't open on it now" }), pair.label),
+        h("p", { className: "phone-details", textContent: details }),
+      ),
+      h("button", { className: "link danger", type: "button", textContent: "Unpair", title: `Unpairs ${pair.label}: it can't see or start runs here until it's paired again`, onclick: () => {
+        confirming = pair.pairId;
+        render();
+      } }),
     );
   }
 
@@ -133,7 +135,8 @@ export function initPhone(api: Api, h: H, card: HTMLElement, options: { cleanErr
     const pill = $("phone-state");
     const online = view.pairs.filter((p) => p.online).length;
     pill.hidden = view.state !== "ready" || !view.pairs.length;
-    pill.className = `pill ${online ? "yolo-running" : ""}`.trim();
+    // Green as the account's "Signed in", where a phone is connected now.
+    pill.className = `pill phone-state${online ? " submitted" : ""}`;
     pill.textContent = online ? "Connected" : view.remote ? `${view.pairs.length} paired` : "Remote off";
     const pair = $("phone-pair") as HTMLButtonElement;
     pair.hidden = view.state !== "ready" || !!view.pairing;

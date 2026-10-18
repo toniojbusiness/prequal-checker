@@ -1,4 +1,4 @@
-import type { QuestionView, ResultView, RunningView } from "../../shared/phoneProtocol";
+import type { LastRunView, QuestionView, ResultView, RunningView } from "../../shared/phoneProtocol";
 import { EVERYTHING, PREQUAL_RESULTS, type RunStatus, type Schedule, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SiteSection, type YoloRun, type YoloScope } from "../../shared/types";
 import { leftText, rateText, yoloProgress } from "../../shared/yoloProgress";
 
@@ -105,4 +105,16 @@ export function finishedSummary(run: YoloRun, profile?: string): { title: string
   const left = count("queued") + count("stopped");
   const stopped = left ? ` Stopped with ${left} not run.` : "";
   return { title: "YOLO run finished", body: `${scopeTitle(run.kind)}${profile ? ` for ${profile}` : ""}: ${parts.join(", ")} of ${run.sites.length}.${stopped}` };
+}
+
+/** Of `runs`, the one that ended last, leaving out test runs and passes over Needs you: or null. */
+export function lastEnded(runs: ReadonlyArray<YoloRun | null | undefined>): YoloRun | null {
+  let last: YoloRun | null = null;
+  for (const run of runs) if (run?.endedAt && !run.test && !run.attended && (!last || run.endedAt > last.endedAt!)) last = run;
+  return last;
+}
+
+/** The phone's view of the last YOLO run that ended: its summary, as its notification says it. */
+export function lastRunOf(run: YoloRun | null, profile?: string): LastRunView | null {
+  return run?.endedAt ? { summary: finishedSummary(run, profile).body, endedAt: run.endedAt } : null;
 }

@@ -21,7 +21,7 @@ import { newVapidKeys, push as webPush, type PushOutcome, type Subscription, typ
  */
 
 /** What the state the phone is told holds of the app (main.ts gives it): what runs, what it can start, and its outcomes. */
-export type HostSnapshot = Pick<StateMessage, "blocked" | "profiles" | "profile" | "choices" | "maxParallel" | "running" | "schedule" | "results" | "questions">;
+export type HostSnapshot = Pick<StateMessage, "blocked" | "profiles" | "profile" | "choices" | "maxParallel" | "running" | "schedule" | "lastRun" | "results" | "questions">;
 
 /** What remote control needs of the app (main.ts): its account, what it runs, and what a phone asks of it, each with the rules a start from the sidebar meets. */
 export interface RemoteHost {
@@ -358,7 +358,7 @@ export class RemoteControl {
   private async state(): Promise<Omit<StateMessage, "push">> {
     const computer = await this.deps.host.computer();
     if (!this.kept.remote) {
-      return { t: "state", computer, remote: false, blocked: REMOTE_OFF, profiles: [], profile: null, choices: [], maxParallel: 1, running: null, prompts: [], schedule: null, results: [], questions: [] };
+      return { t: "state", computer, remote: false, blocked: REMOTE_OFF, profiles: [], profile: null, choices: [], maxParallel: 1, running: null, prompts: [], schedule: null, lastRun: null, results: [], questions: [] };
     }
     const snapshot = await this.deps.host.snapshot();
     return { t: "state", computer, remote: true, ...snapshot, prompts: [...this.prompts.values()].map((p) => p.view) };
@@ -383,6 +383,8 @@ export class RemoteControl {
   }
 
   private async frame(frame: RelayFrame): Promise<void> {
+    // The account deleted: this computer learns it from its own next call, which signs it out.
+    if (frame.type === "ended") return;
     const pair = this.kept.pairs.find((p) => p.pairId === frame.pairId);
     if (frame.type === "unpaired") {
       if (pair) {

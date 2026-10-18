@@ -5,7 +5,10 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { Cognito } from "../src/shared/cognito";
+import { PhoneApiError } from "../src/phone/api";
 import { PhoneAuth, phoneKind, phonePlatform, SignInProblem } from "../src/phone/auth";
+import { Link } from "../src/phone/link";
+import type { Kept } from "../src/phone/storage";
 import { FakeCognito, MFA_CODE, POOL_ID } from "./fakeCognito";
 
 const fake = new FakeCognito();
@@ -74,6 +77,20 @@ test("the sign-in is kept for the next time the app opens, and refreshed with it
   await third.load();
   assert.equal(await third.token(), null);
   assert.ok(!third.signedIn());
+});
+
+test("a sign-in the service ended sends the phone back to signing in, as it next calls the backend", async () => {
+  fake.addUser("sam@example.com", "Correct-horse-9");
+  const { auth, store } = phone();
+  await auth.signIn("sam@example.com", "Correct-horse-9");
+  fake.revokeAll();
+  const reopened = phone(store).auth;
+  await reopened.load();
+  const ended: string[] = [];
+  const link = new Link(reopened, store as unknown as Kept, { state: () => undefined, online: () => undefined, unpaired: () => undefined, signedOut: (message) => ended.push(message) });
+  await assert.rejects(link.pairWith("K7QM-3XRD"), (err) => err instanceof PhoneApiError && err.code === "signed_out_here");
+  assert.deepEqual(ended, ["Your sign-in on this phone ended. Sign in again."]);
+  assert.ok(!reopened.signedIn());
 });
 
 test("an account with an authenticator is asked its code", async () => {

@@ -29,7 +29,14 @@ export const connectionKey = (userId: string, connectionId: string) => ({ PK: ph
 /** A connection's pointer to its account, which $disconnect looks it up by. */
 export const connectionPointerKey = (connectionId: string) => ({ PK: `RELAYCONN#${connectionId}`, SK: "CONNECTION" });
 export const ticketKey = (hash: string) => ({ PK: `TICKET#${hash}`, SK: "TICKET" });
-export const limitKey = (userId: string, scope: string, window: number) => ({ PK: phoneKey(userId), SK: `LIMIT#${scope}#${window}` });
+/**
+ * What of the account only counts and expires, kept out of the partition each request reads whole
+ * (a counter a minute while messages go): the requests counted, and a reference to each ticket
+ * given, whose own item is found by its hash alone, so the account's deletion finds it.
+ */
+export const phoneUseKey = (userId: string) => `PHONEUSE#${userId}`;
+export const ticketRefKey = (userId: string, hash: string) => ({ PK: phoneUseKey(userId), SK: `TICKET#${hash}` });
+export const limitKey = (userId: string, scope: string, window: number) => ({ PK: phoneUseKey(userId), SK: `LIMIT#${scope}#${window}` });
 
 /** How long a pairing offer waits for the phone: the app's PAIRING_MS (src/shared/phoneCrypto.ts). */
 export const PAIRING_SECONDS = 600;
@@ -281,7 +288,14 @@ export function tablePhones(tableName: string, client: Sender = DynamoDBDocument
       return pair as unknown as PairItem;
     },
     async ticket(hash, ticket) {
-      await client.send(new PutCommand({ TableName: tableName, Item: { ...ticketKey(hash), ...ticket }, ConditionExpression: "attribute_not_exists(PK)" }));
+      await client.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            { Put: { TableName: tableName, Item: { ...ticketKey(hash), ...ticket }, ConditionExpression: "attribute_not_exists(PK)" } },
+            { Put: { TableName: tableName, Item: { ...ticketRefKey(ticket.userId, hash), expiresAt: ticket.expiresAt } } },
+          ],
+        }),
+      );
     },
     async takeTicket(hash, now) {
       try {

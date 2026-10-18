@@ -4,7 +4,7 @@
 // phone shows them, with nothing of a profile's values.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { finishedSummary, questionsOf, resultsOf, scheduleWhat, yoloRunning } from "../src/main/phone/snapshot";
+import { finishedSummary, lastEnded, lastRunOf, questionsOf, resultsOf, scheduleWhat, yoloRunning } from "../src/main/phone/snapshot";
 import { commandOf, subscriptionOf } from "../src/shared/phoneProtocol";
 import type { SiteRecord, YoloRun } from "../src/shared/types";
 
@@ -82,6 +82,18 @@ test("a scheduled run, and a finished run's notification, as the phone says them
   ] };
   assert.deepEqual(finishedSummary(run, "Sam"), { title: "YOLO run finished", body: "Everything for Sam: 2 done, 1 needs you, 1 failed of 4." });
   assert.equal(finishedSummary({ ...run, kind: "signup", sites: [...run.sites, { id: "e", name: "E", state: "queued", reason: "" }] }).body, "Sign-ups: 2 done, 1 needs you, 1 failed of 5. Stopped with 1 not run.");
+});
+
+test("the last YOLO run is the one that ended last: not one going on, a test run, nor a pass over Needs you", () => {
+  const run = (kind: YoloRun["kind"], endedAt: string | undefined, extra: Partial<YoloRun> = {}): YoloRun => ({ kind, test: false, startedAt: "2026-10-18T09:00:00Z", stopping: false, sites: [{ id: "a", name: "A", state: "done", reason: "" }], ...(endedAt ? { endedAt } : {}), ...extra });
+  const quotes = run("quote", "2026-10-18T10:00:00Z");
+  const signups = run("signup", "2026-10-18T11:00:00Z");
+  assert.equal(lastEnded([quotes, signups, null, undefined]), signups);
+  assert.equal(lastEnded([quotes, run("signup", undefined)]), quotes, "one going on hasn't ended");
+  assert.equal(lastEnded([quotes, run("signup", "2026-10-18T12:00:00Z", { test: true }), run("signup", "2026-10-18T12:00:00Z", { attended: true })]), quotes);
+  assert.equal(lastEnded([]), null);
+  assert.deepEqual(lastRunOf(signups, "Sam"), { summary: "Sign-ups for Sam: 1 done of 1.", endedAt: "2026-10-18T11:00:00Z" });
+  assert.equal(lastRunOf(null), null);
 });
 
 test("a YOLO run going on: its progress, and each site's step with the profile's values taken out", () => {

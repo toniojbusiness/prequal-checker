@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accountDataHandler } from "../src/handlers/accountData.ts";
 import { accountDeleteHandler } from "../src/handlers/accountDelete.ts";
+import { memoryRelay } from "./phoneFakes.ts";
 import { meHandler } from "../src/handlers/me.ts";
 import { webhookHandler } from "../src/handlers/stripeWebhook.ts";
 import { termsHandler } from "../src/handlers/terms.ts";
@@ -175,6 +176,18 @@ async function account() {
   memory.put("REPORTS", "REPORT#2026-10-16T12:00:00Z#report-3", { reportId: "report-3", at: "2026-10-16T12:00:00Z", userId: FRIEND, installationId: null, version: "1.2.9", note: null, bytes: 40, logs: [], expiresAt: 0 });
   memory.put(`REPORTLIMIT#account#${USER}`, "DAY#2026-10-16", { count: 1, expiresAt: 0 });
   memory.put("TRIALCOMPUTER#computer-a", "CLAIM", { userId: USER, claimedAt: "2026-10-14T00:00:00Z" });
+  // A phone paired with its computer, both connected to the relay; an offer to pair another, and the requests counted.
+  const phones = `PHONE#${USER}`;
+  memory.put(phones, "PAIRING", { pairId: "pair-2", installationId: INSTALLATION, key: "computer-key", proof: "proof", computer: { label: "Sam's MacBook", platform: "darwin" }, createdAt: "2026-10-17T11:55:00Z", expiresAt: seconds(new Date("2026-10-17T12:05:00Z")) });
+  memory.put(phones, "PAIR#pair-1", { pairId: "pair-1", installationId: INSTALLATION, phone: { label: "iPhone", platform: "ios" }, phoneDeviceKey: "phone-device", pairedAt: "2026-10-16T10:00:00Z" });
+  memory.put(phones, "CONN#conn-computer", { connectionId: "conn-computer", side: "computer", installationId: INSTALLATION, connectedAt: "2026-10-17T11:00:00Z", expiresAt: seconds(new Date("2026-10-17T14:00:00Z")) });
+  memory.put(phones, "CONN#conn-phone", { connectionId: "conn-phone", side: "phone", pairId: "pair-1", connectedAt: "2026-10-17T11:30:00Z", expiresAt: seconds(new Date("2026-10-17T14:30:00Z")) });
+  memory.put(`PHONEUSE#${USER}`, "LIMIT#send:pair-1:phone#29871679", { count: 4, expiresAt: seconds(new Date("2026-10-17T12:02:00Z")) });
+  // A ticket to the relay given and not taken yet: its reference, and the ticket found by its hash alone.
+  memory.put(`PHONEUSE#${USER}`, "TICKET#ticket-hash", { expiresAt: seconds(new Date("2026-10-17T12:01:00Z")) });
+  memory.put("TICKET#ticket-hash", "TICKET", { userId: USER, side: "phone", pairId: "pair-1", expiresAt: seconds(new Date("2026-10-17T12:01:00Z")) });
+  memory.put("RELAYCONN#conn-computer", "CONNECTION", { userId: USER, connectionId: "conn-computer", expiresAt: seconds(new Date("2026-10-17T14:00:00Z")) });
+  memory.put("RELAYCONN#conn-phone", "CONNECTION", { userId: USER, connectionId: "conn-phone", expiresAt: seconds(new Date("2026-10-17T14:30:00Z")) });
   // Another account's trial on the second computer, and the friend's own items.
   memory.put("TRIALCOMPUTER#computer-b", "CLAIM", { userId: FRIEND, claimedAt: "2026-10-01T00:00:00Z" });
   memory.put(`USER#${FRIEND}`, "ACCOUNT", { referralCode: "FRNDCODE", termsVersion: CURRENT_TERMS });
@@ -198,7 +211,8 @@ async function account() {
   const devices: UserDevice[] = [{ name: "OneProfile on macOS", lastIpAddress: "192.0.2.1", remembered: true, createdAt: "2026-10-14T00:00:00Z", lastSignInAt: "2026-10-17T11:58:00Z" }];
   const users = { profile: async () => profile, devices: async () => devices, deleteUser: async (username: string) => void deletedUsers.push(username) };
   let clock = NOW;
-  const options = { now: () => clock, data: () => data, users: () => users, provider: () => stripe.provider, runs: () => runs, backups: () => backups.store, log: quiet };
+  const relay = memoryRelay();
+  const options = { now: () => clock, data: () => data, users: () => users, provider: () => stripe.provider, runs: () => runs, backups: () => backups.store, relay: () => relay.relay, log: quiet };
   const download = accountDataHandler(() => memory.accounts, options);
   const remove = accountDeleteHandler(() => memory.accounts, options);
   /** The claims of a sign-in that proved the password `authAgo` seconds ago, its token made `issuedAgo` seconds ago. */
@@ -208,6 +222,7 @@ async function account() {
   return {
     memory,
     stripe,
+    relay,
     sent,
     objects,
     backups,
@@ -273,6 +288,14 @@ test("the download is everything the backend holds about the account, each kind 
     { reportId: "report-1", report: { reportId: "report-1", note: "report-1", logs: [{ name: "errors.log", text: "scrubbed", truncated: false }] } },
     { reportId: "report-2", report: { reportId: "report-2", note: "report-2", logs: [{ name: "errors.log", text: "scrubbed", truncated: false }] } },
   ]);
+  // The phone paired and the offer to pair, the connections to the relay (each once), the requests counted.
+  assert.deepEqual(file.pairedPhones.map((pair: { pairId: string }) => pair.pairId), ["pair-1"]);
+  assert.equal(file.phonePairing.pairId, "pair-2");
+  assert.deepEqual(file.phoneConnections.map((c: { connectionId: string; side: string }) => [c.connectionId, c.side]), [["conn-computer", "computer"], ["conn-phone", "phone"]]);
+  assert.deepEqual(file.phoneConnectionLookups.map((c: { connectionId: string }) => c.connectionId), ["conn-computer", "conn-phone"]);
+  assert.equal(file.phoneRequestsCounted.length, 1);
+  assert.deepEqual(file.relayTicketsGiven.map((t: { ticket: string }) => t.ticket), ["ticket-hash"]);
+  assert.deepEqual(file.relayTickets.map((t: { ticket: string; side: string }) => [t.ticket, t.side]), [["ticket-hash", "phone"]]);
   assert.equal(file.other, undefined);
   assert.deepEqual(Object.keys(file.notIncluded), ["profiles", "payments", "requestLogs"]);
   // The backup's versions, by size and time: what they hold is sealed, and none of another account's.
@@ -314,7 +337,7 @@ test("deleting needs a sign-in that proved the password in the last 5 minutes, a
 });
 
 test("deleting a subscribed account: its run refunded, Stripe's subscription cancelled and customer deleted, every item gone but its mark and its computer's trial claim, its user deleted", async () => {
-  const { memory, remove, stripe, deletedUsers, left, sent, objects, backups } = await account();
+  const { memory, remove, stripe, deletedUsers, left, sent, objects, backups, relay } = await account();
   const response = await remove();
   assert.equal(response.statusCode, 200);
   assert.deepEqual(body(response), { deleted: true });
@@ -343,6 +366,9 @@ test("deleting a subscribed account: its run refunded, Stripe's subscription can
   assert.deepEqual([...objects.keys()], ["reports/report-3.json"]);
   assert.ok(memory.item("REPORTS", "REPORT#2026-10-16T12:00:00Z#report-3"));
   assert.ok(sent.length > 0);
+  // Its computer's and its phone's connections to the relay told the account is gone, and closed.
+  for (const connection of ["conn-computer", "conn-phone"]) assert.deepEqual(relay.frames(connection), [{ type: "ended", reason: "account_deleted" }], connection);
+  assert.deepEqual([...relay.closed].sort(), ["conn-computer", "conn-phone"]);
 });
 
 test("a deletion that stopped part way finishes when asked again: before Stripe answered, nothing is gone; after the mark, with the same sign-in", async () => {

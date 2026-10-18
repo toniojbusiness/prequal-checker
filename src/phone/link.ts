@@ -43,6 +43,9 @@ const ENDS: Record<string, string> = {
   account_deleted: "This OneProfile account was deleted.",
 };
 
+/** The sign-in ended on the phone: the service refused its refresh (it expired, or was revoked). */
+const ENDED_HERE = "Your sign-in on this phone ended. Sign in again.";
+
 /** How long a command waits for the computer's answer. */
 const ANSWER_MS = 30_000;
 
@@ -91,7 +94,11 @@ export class Link {
   /** The backend's call, with the access token; a refusal that ends the sign-in ends it here too. */
   private async call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
     const token = await this.auth.token();
-    if (!token) throw new PhoneApiError(401, "signed_out_here", "Sign in again.");
+    if (!token) {
+      this.stop();
+      this.events.signedOut(ENDED_HERE);
+      throw new PhoneApiError(401, "signed_out_here", ENDED_HERE);
+    }
     try {
       return await call<T>(method, path, token, body);
     } catch (err) {
@@ -181,6 +188,7 @@ export class Link {
   }
 
   private async frame(frame: RelayFrame): Promise<void> {
+    if (frame.type === "ended") return this.accountDeleted();
     if (!this.pair || frame.pairId !== this.pair.pairId) return;
     if (frame.type === "unpaired") return this.unpaired();
     if (frame.type === "presence") {
@@ -237,6 +245,13 @@ export class Link {
       if (!(err instanceof PhoneApiError && err.code === "not_paired")) throw err;
     }
     await this.forget();
+  }
+
+  /** The account was deleted (the backend said so down the relay): its pair, its sign-in and its device forgotten here. */
+  private async accountDeleted(): Promise<void> {
+    await this.forget();
+    await this.auth.end(true);
+    this.events.signedOut(ENDS.account_deleted!);
   }
 
   private async unpaired(): Promise<void> {

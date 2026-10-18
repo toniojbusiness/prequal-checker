@@ -68,8 +68,9 @@ export class BackendStack extends Stack {
     new Rewards(this, "Rewards", features);
     // Made before the account's data, whose deletion deletes the account's backup.
     const backups = new Backups(this, "Backups", features);
-    new DataRights(this, "DataRights", { ...features, auth, reports: reports.bucket, backups: backups.bucket });
+    // Made before the account's data too, whose deletion closes the account's connections to the phone relay.
     const phones = new Phones(this, "Phones", features);
+    new DataRights(this, "DataRights", { ...features, auth, reports: reports.bucket, backups: backups.bucket, relay: phones.stage });
     const deployer = config.github ? new Deployer(this, "Deployer", { ...feature, github: config.github, downloads: distribution.bucket, catalogKey: sites.key }) : null;
     const releaser = config.github ? new Releaser(this, "Releaser", { ...feature, github: config.github, downloads: distribution.bucket, catalogKey: sites.key }) : null;
 

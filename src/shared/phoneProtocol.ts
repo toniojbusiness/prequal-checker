@@ -52,6 +52,12 @@ export interface QuestionView extends QuestionAsked {
   siteName: string;
 }
 
+/** The last YOLO run that ended, of the profile in use: what it ran and did ("Quotes: 5 done, 2 failed of 7."), and when it ended. */
+export interface LastRunView {
+  summary: string;
+  endedAt: string;
+}
+
 /** A recent outcome of the profile in use's runs: an account made, a prequalification's result, a quote asked. */
 export interface ResultView {
   site: string;
@@ -133,6 +139,7 @@ export interface StateMessage {
   prompts: PromptView[];
   /** The scheduled run: what it runs and when it next starts. */
   schedule: { what: string; next: string | null } | null;
+  lastRun: LastRunView | null;
   results: ResultView[];
   questions: QuestionView[];
   /** This phone's notifications: on (a subscription kept), and the pair's own key a subscription is made with (VAPID, base64url). */

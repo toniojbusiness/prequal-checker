@@ -75,7 +75,8 @@ test("frames are read as the relay posts them, and anything else is let go", () 
   assert.deepEqual(frameOf('{"type":"box","pairId":"p","box":"b"}'), { type: "box", pairId: "p", box: "b" });
   assert.deepEqual(frameOf('{"type":"presence","pairId":"p","side":"phone","online":true}'), { type: "presence", pairId: "p", side: "phone", online: true });
   assert.deepEqual(frameOf('{"type":"unpaired","pairId":"p"}'), { type: "unpaired", pairId: "p" });
-  for (const bad of ["nope", '{"type":"box","pairId":"p"}', '{"type":"presence","pairId":"p","side":"x","online":true}', '{"message":"Forbidden"}', 7]) assert.equal(frameOf(bad), null, String(bad));
+  assert.deepEqual(frameOf('{"type":"ended","reason":"account_deleted"}'), { type: "ended", reason: "account_deleted" });
+  for (const bad of ["nope", '{"type":"ended","reason":"other"}', "null", '{"type":"box","pairId":"p"}', '{"type":"presence","pairId":"p","side":"x","online":true}', '{"message":"Forbidden"}', 7]) assert.equal(frameOf(bad), null, String(bad));
 });
 
 test("it connects with a ticket, passes frames on, and sends a keepalive every few minutes", async () => {

@@ -11,7 +11,8 @@
 export type RelayFrame =
   | { type: "box"; pairId: string; box: string }
   | { type: "presence"; pairId: string; side: "computer" | "phone"; online: boolean }
-  | { type: "unpaired"; pairId: string };
+  | { type: "unpaired"; pairId: string }
+  | { type: "ended"; reason: "account_deleted" };
 
 /** A frame as received, checked: null for anything else. */
 export function frameOf(data: unknown): RelayFrame | null {
@@ -22,6 +23,7 @@ export function frameOf(data: unknown): RelayFrame | null {
   } catch {
     return null;
   }
+  if (frame?.type === "ended" && frame.reason === "account_deleted") return { type: "ended", reason: "account_deleted" };
   if (!frame || typeof frame.pairId !== "string") return null;
   if (frame.type === "box" && typeof frame.box === "string") return { type: "box", pairId: frame.pairId, box: frame.box };
   if (frame.type === "presence" && (frame.side === "computer" || frame.side === "phone") && typeof frame.online === "boolean") return { type: "presence", pairId: frame.pairId, side: frame.side, online: frame.online };

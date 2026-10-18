@@ -68,7 +68,7 @@ import { checkSchedule, dueAt, GRACE_MS, nextDue, parallelHere, runScheduled, Sc
 import { siteFrom } from "./siteBundles";
 import type { RunningView, YoloPlanView } from "../shared/phoneProtocol";
 import { type HostSnapshot, type PromptHandle, RemoteControl } from "./phone/remote";
-import { finishedSummary, questionsOf, resultsOf, scheduleWhat, scopeTitle, siteRunning, yoloRunning } from "./phone/snapshot";
+import { finishedSummary, lastEnded, lastRunOf, questionsOf, resultsOf, scheduleWhat, scopeTitle, siteRunning, yoloRunning } from "./phone/snapshot";
 import { PhoneStore } from "./phone/store";
 import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from "./spool";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
@@ -2446,12 +2446,24 @@ function phoneBlocked(): string | null {
 }
 
 /** What the phone shows of the app now (phone/snapshot.ts): never a profile value. */
+/** The newest saved YOLO run that ended, of a profile's folder: read once a folder, as this session's own runs are in memory. */
+let savedLastRun: { dir: string; run: YoloRun | null } | null = null;
+
+/** The last YOLO run that ended, of the profile in use. */
+function lastEndedYolo(): YoloRun | null {
+  const dir = yoloDir();
+  if (savedLastRun?.dir !== dir) savedLastRun = { dir, run: lastEnded(Object.values(savedYoloRuns())) };
+  return lastEnded([savedLastRun.run, yolo]);
+}
+
 async function phoneSnapshot(): Promise<HostSnapshot> {
   const { active, profiles } = profilesView();
   const stored = await loadProfile();
   const redact = stored ? (message: string) => redactReason(stored, message) : (message: string) => message;
+  // A step waiting on the user, without its clause to click the sidebar's Continue: the phone has its own buttons.
+  const told = (status: RunStatus): RunStatus => (status.state === "needs-user" ? { ...status, message: beforeContinue(status.message) || status.message } : status);
   const statuses = new Map<string, RunStatus>();
-  for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) if (run.status) statuses.set(run.status.siteId, run.status);
+  for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) if (run.status) statuses.set(run.status.siteId, told(run.status));
   const name = profiles.find((p) => p.id === active)?.name;
   const several = profiles.length > 1 ? name : undefined;
   let running: RunningView | null = null;
@@ -2460,7 +2472,7 @@ async function phoneSnapshot(): Promise<HostSnapshot> {
     const place = scheduled && pass !== -1 ? `Scheduled · ${pass + 1} of ${scheduled.run.passes.length}` : scheduled ? "Scheduled" : undefined;
     running = yoloRunning(yolo!, statuses, redact, Date.now(), several, place);
   } else if (activeRun?.status) {
-    running = siteRunning(adapters.find((a) => a.id === activeRun!.status!.siteId)?.name ?? "A site", activeRun.status, redact);
+    running = siteRunning(adapters.find((a) => a.id === activeRun!.status!.siteId)?.name ?? "A site", told(activeRun.status), redact);
   } else if (scheduled) {
     // Between its YOLO runs, or waiting to run its failed sites again: what it did so far.
     const { run } = scheduled;
@@ -2477,7 +2489,7 @@ async function phoneSnapshot(): Promise<HostSnapshot> {
       failed: sum("failed"),
       now: [],
       stopping: !!run.stopping,
-      ...(run.retryAt ? { waiting: { until: run.retryAt, reason: "Its failed sites run once more then." } } : {}),
+      ...(run.retryAt ? { waiting: { until: run.retryAt, reason: `It runs its ${sum("failed")} failed ${sum("failed") === 1 ? "site" : "sites"} once more then.` } } : {}),
     };
   } else if (health) {
     const checked = health.check.sites.filter((s) => s.state === "checked").length;
@@ -2494,6 +2506,7 @@ async function phoneSnapshot(): Promise<HostSnapshot> {
     maxParallel: MAX_PARALLEL,
     running,
     schedule: schedule ? { what: scheduleWhat(schedule, profiles), next: scheduleView().next } : null,
+    lastRun: lastRunOf(lastEndedYolo(), several),
     results: stored ? resultsOf(ledger.records(testEmail ?? stored.email), sites) : [],
     questions: stored ? questionsOf(profileView(stored).siteQuestions, adapters) : [],
   };

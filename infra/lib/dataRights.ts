@@ -3,6 +3,7 @@ import { PolicyStatement } from "aws-cdk-lib/aws-iam";
 import type { Bucket } from "aws-cdk-lib/aws-s3";
 import { Secret } from "aws-cdk-lib/aws-secretsmanager";
 import { Construct } from "constructs";
+import type { WebSocketStage } from "aws-cdk-lib/aws-apigatewayv2";
 import type { Api } from "./api.ts";
 import type { Auth } from "./auth.ts";
 import type { Data } from "./data.ts";
@@ -14,12 +15,13 @@ import { BackendFunction, type FeatureProps } from "./feature.ts";
  * deleted, with a sign-in that just proved its password: its runs at stake settled, its Stripe
  * subscription cancelled and customer deleted, its items in the table, the problems it reported in
  * the reports bucket (`reports`, reports.ts), its backup in the backup bucket (`backups`, every
- * version, backups.ts), and its user in the pool.
+ * version, backups.ts), its connections to the phone relay (`relay`, phones.ts) told and closed,
+ * and its user in the pool.
  */
 export class DataRights extends Construct {
-  constructor(scope: Construct, id: string, props: FeatureProps & { api: Api; data: Data; auth: Auth; reports: Bucket; backups: Bucket }) {
+  constructor(scope: Construct, id: string, props: FeatureProps & { api: Api; data: Data; auth: Auth; reports: Bucket; backups: Bucket; relay: WebSocketStage }) {
     super(scope, id);
-    const { config, api, data, auth, reports, backups } = props;
+    const { config, api, data, auth, reports, backups, relay } = props;
     const environment = { TABLE_NAME: data.table.tableName, USER_POOL_ID: auth.userPool.userPoolId, REPORTS_BUCKET: reports.bucketName, BACKUP_BUCKET: backups.bucketName };
 
     // Queries the account's partitions and the shared ones that name it (its site requests, a
@@ -41,12 +43,13 @@ export class DataRights extends Construct {
     // deletes its customer in Stripe, archiving a Business account's own price; puts its ACCOUNT
     // item anew as the mark of the account deleted, then deletes its items and takes the account off
     // its computers' trial claims (updates), each problem report's whole in the bucket first; lists
-    // and deletes every version of its backup; and deletes its user from the pool.
+    // and deletes every version of its backup; posts to and closes its connections to the phone
+    // relay; and deletes its user from the pool.
     const remove = new BackendFunction(this, "Delete", {
       ...props,
       handler: "accountDelete",
       description: "DELETE /account: the account deleted by its owner, its Stripe subscription cancelled first",
-      environment: { ...environment, STRIPE_SECRET_KEY_NAME: config.stripeSecretKey },
+      environment: { ...environment, STRIPE_SECRET_KEY_NAME: config.stripeSecretKey, RELAY_ENDPOINT: relay.callbackUrl },
       // Stripe's calls, then a few items at a time of what could be hundreds (a year of runs): within API Gateway's 30 seconds.
       timeout: Duration.seconds(25),
     });
@@ -56,6 +59,7 @@ export class DataRights extends Construct {
     remove.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["s3:DeleteObject"], resources: [reports.arnForObjects("reports/*")] }));
     remove.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["s3:ListBucketVersions"], resources: [backups.bucketArn] }));
     remove.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["s3:DeleteObject", "s3:DeleteObjectVersion"], resources: [backups.arnForObjects("backups/*")] }));
+    relay.grantManagementApiAccess(remove.role);
     // A few of Stripe's calls each, as the billing routes' are.
     api.route("DELETE", "/account", remove.function, { throttle: { rateLimit: 2, burstLimit: 5 } });
   }
