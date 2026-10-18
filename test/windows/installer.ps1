@@ -10,7 +10,7 @@ auditing, and can stand in for the downloads' CloudFront), never on a customer's
                 [-Running none|once|twice|closed|restart|quit|system -Feed <folder>] [-UseFor <s>]
                 [-Unreachable <host>] [-ZipCopy] [-Prior <installer>] [-Uninstalled] [-Cleaned]
                 [-Mode interactive|silent] [-SingleCopy] [-Uninstall] [-Handle <handle64.exe>]
-                [-Psexec <psexec64.exe>] [-AsCustomer] [-ExpectClean]
+                [-Psexec <psexec64.exe>] [-AsCustomer] [-Scripted] [-ExpectClean]
 
 -Old       The version installed first, silently; none for a fresh install.
 -New       The installer run over it.
@@ -38,6 +38,11 @@ The customer's history before -New, each step's dialogs recorded but not counted
            silent: /S, as the app's own update runs it.
 -SingleCopy  Then opens the installed app again, as from the Start menu: it must come to the front
            of the copy already open, and end.
+-Scripted  Then runs it as another program on this PC could, each run closed after: as Node
+           (ELECTRON_RUN_AS_NODE), with code through NODE_OPTIONS, and with --inspect, none of which
+           it may take (its fuses, scripts/release.mjs); then as a script's run does, --snapshot,
+           whose run folder in the temp folder must be gone soon after it ends, with no copy of the
+           app left running.
 -Uninstall Then uninstalls it, as Settings > Apps does.
 -AsCustomer  Every installer, the uninstaller and the app (but -Running admin's) run as a
            customer's do: unelevated, with the token of the PC's Explorer (this script runs as
@@ -65,6 +70,7 @@ param(
   [switch] $AsCustomer,
   [ValidateSet('interactive', 'silent')] [string] $Mode = 'interactive',
   [switch] $SingleCopy,
+  [switch] $Scripted,
   [switch] $Uninstall,
   [string] $ExpectLog = '',
   [string] $Handle = '',
@@ -539,7 +545,52 @@ if ($SingleCopy) {
   Shot '4-second-launch'
 }
 
-# 5. Uninstalled, as Settings > Apps does: its uninstall command, its question answered.
+# 5. What another program on this PC could make of the installed app, then a script's run.
+if ($Scripted) {
+  $marker = Join-Path $env:TEMP 'oneprofile-ran-node.txt'
+  $require = Join-Path $env:TEMP 'oneprofile-node-options.js'
+  $write = "require('fs').writeFileSync('$($marker -replace '\\', '/')', process.argv0)"
+  Set-Content -Path $require -Value $write
+  foreach ($try in @(
+      @{ what = 'as Node (ELECTRON_RUN_AS_NODE=1)'; name = 'ELECTRON_RUN_AS_NODE'; value = '1'; arguments = "-e `"$write`"" },
+      @{ what = 'with NODE_OPTIONS=--require'; name = 'NODE_OPTIONS'; value = "--require `"$require`""; arguments = '' },
+      @{ what = 'with --inspect'; name = ''; value = ''; arguments = '--inspect=9229' })) {
+    Remove-Item -Force $marker -ErrorAction SilentlyContinue
+    if ($try.name) { Set-Item -Path "Env:\$($try.name)" -Value $try.value }
+    $options = @{ FilePath = $AppExe; PassThru = $true; WorkingDirectory = $InstDir }
+    if ($try.arguments) { $options.ArgumentList = $try.arguments }
+    $run = Start-Process @options
+    if ($try.name) { Remove-Item -Path "Env:\$($try.name)" }
+    Start-Sleep -Seconds 15
+    $listening = @(Get-NetTCPConnection -LocalPort 9229 -State Listen -ErrorAction SilentlyContinue)
+    $ran = Test-Path $marker
+    $run.Refresh()
+    Say "opened $($try.what): $(if ($run.HasExited) { "ended, $($run.ExitCode)" } else { 'running' }); ran Node's code: $(if ($ran) { Get-Content $marker } else { 'no' }); a debugger on 9229: $(if ($listening.Count) { 'yes' } else { 'no' })"
+    if ($ran) { Problem "OneProfile ran Node's code $($try.what)" }
+    if ($listening.Count) { Problem "OneProfile listened for a debugger $($try.what)" }
+    MainProcesses | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    $null = Watch { -not (AppProcesses).Count } "closing OneProfile opened $($try.what)" 1
+  }
+  Remove-Item -Force $marker, $require -ErrorAction SilentlyContinue
+
+  # A script's run: --snapshot, its screens, from a run folder of its own in the temp folder,
+  # which a process it leaves removes once it has ended (src/main/isolated.ts).
+  $shots = Join-Path (Resolve-Path $Out).Path 'snapshot'
+  $folders = { @(Get-ChildItem $env:TEMP -Directory -Filter 'prequal-snapshot-*' -ErrorAction SilentlyContinue | Where-Object { $_.CreationTime -gt $Began }) }
+  $run = Start-Process -FilePath $AppExe -ArgumentList "--snapshot `"$shots`"" -PassThru -WorkingDirectory $InstDir
+  $null = $run.Handle
+  if (-not $run.WaitForExit(480000)) { Problem 'a --snapshot run was still running after 8 minutes'; Stop-Process -Id $run.Id -Force }
+  else {
+    $pngs = @(Get-ChildItem $shots -Filter '*.png' -ErrorAction SilentlyContinue)
+    Say "a --snapshot run ended $($run.ExitCode), with $($pngs.Count) screenshots; its run folder: $((& $folders | ForEach-Object Name) -join ', ')"
+    if ($run.ExitCode -ne 0) { Problem "a --snapshot run ended $($run.ExitCode)" }
+    if ($pngs.Count -lt 10) { Problem "a --snapshot run took $($pngs.Count) screenshots" }
+    if (Watch { -not (& $folders).Count -and -not (AppProcesses).Count } 'removing the run folder' 1) { Say 'its run folder is gone, and no copy of OneProfile runs' }
+    else { Say "left: $((& $folders | ForEach-Object FullName) -join ', '); running: $(Describe (AppProcesses))" }
+  }
+}
+
+# 6. Uninstalled, as Settings > Apps does: its uninstall command, its question answered.
 if ($Uninstall) {
   $entry = UninstallEntry
   if (-not $entry) { Problem 'Settings > Apps lists no OneProfile to uninstall' }
@@ -553,7 +604,7 @@ if ($Uninstall) {
   }
 }
 
-# 6. What ran, with its exit code, from the Security log.
+# 7. What ran, with its exit code, from the Security log.
 Start-Sleep -Seconds 2
 $events = Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688, 4689; StartTime = $Began } -ErrorAction SilentlyContinue | Sort-Object TimeCreated
 $interesting = 'OneProfile|Uninstall|uninstaller|Un_|powershell|taskkill|tasklist|cmd\.exe|\\Temp\\|prequal-checker'
@@ -587,7 +638,7 @@ $before = @{ none = 'over a OneProfile never opened'; once = 'over an open OnePr
 $did = if ($New) { "$Version $(if ($Old) { $before[$Running] } else { 'on a PC without it' })" } else { 'the old version' }
 $steps = @($(if ($Prior) { 'an earlier installer run' }), $(if ($Uninstalled) { 'uninstalled' }), $(if ($Cleaned) { 'its leftovers deleted' }) | Where-Object { $_ })
 if ($steps.Count) { $did += " ($($steps -join ', ')$(if ($Earlier.Count) { ": $($Earlier -join '; ')" }))" }
-$summary = if ($Problems.Count) { "FAILED: $did`: $($Problems -join '; ')" } else { "OK: $did$(if ($SingleCopy) { ', one copy at a time' })$(if ($Uninstall) { ', then uninstalled' }), with no dialog, in $([int]((Get-Date) - $Began).TotalSeconds) s" }
+$summary = if ($Problems.Count) { "FAILED: $did`: $($Problems -join '; ')" } else { "OK: $did$(if ($SingleCopy) { ', one copy at a time' })$(if ($Scripted) { ', refusing Node and a debugger, its run folder removed' })$(if ($Uninstall) { ', then uninstalled' }), with no dialog, in $([int]((Get-Date) - $Began).TotalSeconds) s" }
 Say $summary
 Set-Content -Path (Join-Path $Out 'summary.txt') -Value $summary
 if ($ExpectClean -and $Problems.Count) { exit 1 }

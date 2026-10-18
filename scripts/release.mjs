@@ -45,6 +45,10 @@ import { loadTs } from "./sites.mjs";
  * "The Mac's signing identity"), which must be in a keychain on the search list, and checked before
  * anything is uploaded: its signature OneProfile's, and its Keychain helper the one every release
  * has (checkMacApp).
+ *
+ * Its Electron is packaged with FUSES, which no local program can get past: it can't be started
+ * as plain Node, given code through NODE_OPTIONS or a debugger through --inspect, nor made to load
+ * an app.asar other than the one it was signed with. Each packaged app's are checked (checkFuses).
  */
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -74,6 +78,63 @@ export const PLATFORMS = {
 
 /** Where a release's files go in the bucket, and where the app's updater reads them. */
 export const RELEASES = "releases";
+
+/**
+ * The Electron fuses a customer's app is packaged with (electron-builder's electronFuses, flipped
+ * before the Mac's app is signed). Off, what would let any local program use the app, signed as
+ * OneProfile's, as its own: started as plain Node (ELECTRON_RUN_AS_NODE), with code through
+ * NODE_OPTIONS, or under a debugger (--inspect and the like), it could run
+ * OneProfile Keychain, which gives the key to the saved profiles to OneProfile alone
+ * (build/mac/keychain/keychain.c). On, so its own app.asar is all it runs: it checks the asar
+ * against the hash packaged with it (in the Mac's Info.plist, which its signature covers; in
+ * Windows' OneProfile.exe), and loads no app from anywhere else. The checkout's build, the tests'
+ * and the internal app's keep Electron's defaults.
+ */
+export const FUSES = {
+  runAsNode: false,
+  enableNodeOptionsEnvironmentVariable: false,
+  enableNodeCliInspectArguments: false,
+  enableEmbeddedAsarIntegrityValidation: true,
+  onlyLoadAppFromAsar: true,
+};
+
+/** Each fuse's place in Electron's fuse wire (@electron/fuses' FuseV1Options), by its name in FUSES. */
+const FUSE_INDEX = { runAsNode: 0, enableCookieEncryption: 1, enableNodeOptionsEnvironmentVariable: 2, enableNodeCliInspectArguments: 3, enableEmbeddedAsarIntegrityValidation: 4, onlyLoadAppFromAsar: 5 };
+
+/** What marks the fuse wire in Electron's binary, once in each architecture's: the wire's version, its length, then a byte a fuse, "1" on, "0" off. */
+const FUSE_SENTINEL = Buffer.from("dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX");
+
+/** Each fuse wire in `binary` (one an architecture, so two in the Mac's universal app): each fuse of FUSES on (true), off (false), or another byte. */
+export function fuseWires(binary) {
+  const wires = [];
+  for (let at = binary.indexOf(FUSE_SENTINEL); at !== -1; at = binary.indexOf(FUSE_SENTINEL, at + 1)) {
+    const start = at + FUSE_SENTINEL.length;
+    const length = binary[start + 1];
+    wires.push(Object.fromEntries(Object.keys(FUSES).map((name) => {
+      const byte = FUSE_INDEX[name] < length ? binary[start + 2 + FUSE_INDEX[name]] : undefined;
+      return [name, byte === 0x31 ? true : byte === 0x30 ? false : byte];
+    })));
+  }
+  return wires;
+}
+
+/** The binary whose fuse wire Electron reads, for a packaged app's app.asar (packagedApps'): the Mac's Electron Framework, or Windows' OneProfile.exe. */
+export function fusedBinary(asar) {
+  const mac = asar.indexOf(`.app${path.sep}Contents${path.sep}`);
+  if (mac !== -1) return path.join(asar.slice(0, mac + ".app".length), "Contents", "Frameworks", "Electron Framework.framework", "Electron Framework");
+  return path.join(path.dirname(path.dirname(asar)), `${PRODUCT}.exe`);
+}
+
+/** Throws unless `binary` (fusedBinary's) has FUSES in every architecture's fuse wire. */
+export function checkFuses(binary, bytes = readFileSync(binary)) {
+  const wires = fuseWires(bytes);
+  const name = path.relative(root, binary);
+  if (!wires.length) throw new Error(`${name} has no Electron fuse wire`);
+  for (const wire of wires) {
+    const wrong = Object.entries(FUSES).filter(([fuse, on]) => wire[fuse] !== on);
+    if (wrong.length) throw new Error(`${name} isn't packaged with the fuses a customer's app has: ${wrong.map(([fuse, on]) => `${fuse} must be ${on ? "on" : "off"}, not ${typeof wire[fuse] === "boolean" ? (wire[fuse] ? "on" : "off") : "there"}`).join("; ")}`);
+  }
+}
 
 /** A version's files are never replaced: cached a year. What changes each release, a minute (lib/distribution.ts caches it no longer). */
 const IMMUTABLE = "public, max-age=31536000, immutable";
@@ -297,8 +358,10 @@ export async function build(env, platforms, version, downloadsUrl, out, startUrl
       // One feed for every version: a pre-release (--version 1.2.3-test.1, a trial in dev) on it too, not a channel's of its own.
       detectUpdateChannel: false,
       extraMetadata: { version },
+      electronFuses: FUSES,
     },
   });
+  for (const asar of packagedApps(out)) checkFuses(fusedBinary(asar));
 }
 
 function upload(bucket, file, key, cacheControl, dryRun, disposition) {
@@ -336,7 +399,10 @@ async function main() {
   // What goes to customers: each packaged app, checked as it was packaged, whoever built it.
   const apps = packagedApps(out);
   if (!apps.length) throw new Error(`${path.relative(root, out)}/ holds no packaged app to check: build it again, without --skip-build`);
-  for (const asar of apps) refuseRecipes(await asarFiles(asar), startUrls, path.relative(root, asar));
+  for (const asar of apps) {
+    refuseRecipes(await asarFiles(asar), startUrls, path.relative(root, asar));
+    checkFuses(fusedBinary(asar));
+  }
 
   // Every file is there, and each feed names this version, with the SHA-512 of the file built.
   for (const platform of platforms) {

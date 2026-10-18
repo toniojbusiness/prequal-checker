@@ -80,6 +80,8 @@ jobs:
           - { case: restart-to-update, old: published, running: restart, mode: silent, flags: -SingleCopy -ExpectClean }
           - { case: update-on-quit, old: published, running: quit, mode: silent, flags: -SingleCopy -ExpectClean }
           - { case: fresh, old: "", running: none, mode: interactive, log: 'no installed version in Settings', flags: -SingleCopy -Uninstall -ExpectClean }
+          # What another program could make of the installed app (its fuses), and a script's run.
+          - { case: scripted, old: "", running: none, mode: interactive, flags: -Scripted -ExpectClean }
           # A customer who had staging's first Windows build (1.0.0, built on a Mac) before prod's,
           # then prod's installer: the history each case gives it before that.
           - { case: staging-uninstalled, old: staging/1.0.0, new: published, running: closed, mode: interactive, flags: -Unreachable=dzbvmexl5638v.cloudfront.net -UseFor=30 -Uninstalled -Cleaned }
