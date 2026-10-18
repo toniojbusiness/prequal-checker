@@ -18,14 +18,18 @@ export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
     // The first version that shows its notes: it tells of what came since the last version
     // customers were told about, 1.2.9's included, as no app showed 1.2.9's.
-    version: "1.2.10",
+    version: "1.3.0",
     notes: [
-      "What's new: after each update, a short list like this one shows what changed. Find it again any time under What's new, at the bottom of the sidebar or in the Help menu.",
+      "Backup: keep your profiles backed up and in sync on your computers, encrypted with a passphrase only you know. Turn it on from the profile card, and restore them on a new computer with the same passphrase.",
+      "OneProfile Pro yearly: $699 a year, beside monthly. Switch between the two from your account.",
+      "Your data: download everything OneProfile keeps about your account, or delete your account, from the Account card.",
       "Report a problem: from any screen, send us a note with the app's logs, your profile details taken out. You see exactly what is sent first.",
       "Inbox cleanup: with Gmail connected, unsubscribe from the marketing emails your sign-ups send, whenever you like or after each scheduled run.",
-      "Macs now download and install OneProfile's updates themselves. When one is ready, choose Restart to update.",
+      "What's new: after each update, a short list like this one shows what changed. Find it again any time under What's new, at the bottom of the sidebar or in the Help menu.",
+      "Macs download and install OneProfile's updates themselves. macOS asks one last time whether OneProfile Keychain may use the key to your saved profiles: choose Always Allow, and no later update asks again.",
       "Windows updates install smoothly: no more \"cannot be closed\" or \"Failed to uninstall old application files\" errors, and if another program holds up the installer, it says which one.",
       "A clearer Update required screen: when your version is too old to keep using, one button updates it, whatever screen you were on.",
+      "New terms and privacy policy: you're asked to accept them once.",
       "Need help? The line across the top of the app shows how to reach us on Telegram.",
     ],
   },
