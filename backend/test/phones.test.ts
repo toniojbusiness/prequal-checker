@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
+import { removeHandler } from "../src/handlers/devicesRemove.ts";
 import { appPairingAnswerHandler } from "../src/handlers/phoneAppPairingAnswer.ts";
 import { appPairingGetHandler } from "../src/handlers/phoneAppPairingGet.ts";
 import { appSendHandler } from "../src/handlers/phoneAppSend.ts";
@@ -72,8 +73,9 @@ async function setUp(start = new Date("2026-10-18T12:00:00Z")) {
     appUnpair: appUnpairHandler(accounts, options),
     appTicket: appTicketHandler(accounts, options),
     appSend: appSendHandler(accounts, options),
-    connect: connectHandler(options),
+    connect: connectHandler(accounts, options),
     disconnect: disconnectHandler(options),
+    removeDevice: removeHandler(accounts, { ...options, users: { forgetDevice: async () => undefined } }),
   };
   /** The computer `installation` of account `userId`, signed in as its device. */
   const computer = (userId = A, installation = INSTALLATION, deviceKey = installation === INSTALLATION ? COMPUTER_KEY : OTHER_KEY) => {
@@ -114,7 +116,10 @@ async function setUp(start = new Date("2026-10-18T12:00:00Z")) {
     assert.equal((await computer(A, installation).create(id)).statusCode, 201);
     return id;
   };
-  return { memory, store, relay, computer, phone, connect, disconnect, paired, at: (date: Date) => void (now = date) };
+  /** The computer `target` removed from account A's computers, from its other computer. */
+  const removeDevice = (target: string) =>
+    handlers.removeDevice({ ...signedIn("DELETE /devices/{installationId}", { sub: A, token_use: "access", username: A, device_key: OTHER_KEY }, { headers: { "x-installation-id": OTHER } }), pathParameters: { installationId: target } });
+  return { memory, store, relay, computer, phone, connect, disconnect, paired, removeDevice, at: (date: Date) => void (now = date) };
 }
 
 test("a pairing: the computer's offer, the phone's answer, the computer's check of it, and the pair", async () => {
@@ -333,6 +338,36 @@ test("unpairing from the computer tells the phone, closes its connections and en
   assert.equal((await t.phone().ticket()).statusCode, 404);
   assert.equal((await t.phone().send({ box: box() })).statusCode, 404);
   assert.equal((await t.computer().remove(id)).statusCode, 404);
+});
+
+test("a computer removed from the account is cut off from its phones: its pairs undone, each phone told, and its connections closed", async () => {
+  const t = await setUp();
+  // Its two computers counted, as registering them would have.
+  t.memory.put(`USER#${A}`, "ACCOUNT", { ...t.memory.item(`USER#${A}`, "ACCOUNT"), activeDevices: 2 });
+  const id = await t.paired();
+  const kept = await t.paired(PHONE_KEY.replace(/.$/, "9"), OTHER);
+  await t.connect(body(await t.computer().ticket()).relay.url, "computer-1");
+  await t.connect(body(await t.phone().ticket()).relay.url, "phone-1");
+  assert.equal((await t.computer().start({ pairId: pairId(), key: key(), proof: proof() })).statusCode, 201);
+  assert.equal((await t.removeDevice(INSTALLATION)).statusCode, 200);
+  assert.deepEqual(t.relay.frames("phone-1"), [{ type: "unpaired", pairId: id }]);
+  assert.deepEqual([...t.relay.closed].sort(), ["computer-1", "phone-1"]);
+  const left = [...t.store.items(A).keys()];
+  assert.deepEqual(left.filter((k) => /^(PAIR|PAIRING|CONN#)/.test(k)), [`PAIR#${kept}`], "only the other computer's pair is left, and no offer");
+  assert.equal((await t.phone().ticket()).statusCode, 404);
+});
+
+test("a ticket given before the computer was removed, or the account deleted, doesn't connect", async () => {
+  const t = await setUp();
+  await t.paired();
+  const computerTicket = body(await t.computer().ticket()).relay.url;
+  const phoneTicket = body(await t.phone().ticket()).relay.url;
+  const device = t.memory.item(`USER#${A}`, `DEVICE#${INSTALLATION}`)!;
+  t.memory.put(`USER#${A}`, `DEVICE#${INSTALLATION}`, { ...device, status: "REMOVED", removedAt: "2026-10-18T12:00:00Z" });
+  assert.equal((await t.connect(computerTicket, "computer-1")).statusCode, 401);
+  t.memory.put(`USER#${A}`, "ACCOUNT", { deletedAt: "2026-10-18T12:00:00Z", signedOutAt: "2026-10-18T12:00:00Z" });
+  assert.equal((await t.connect(phoneTicket, "phone-1")).statusCode, 401);
+  assert.ok(![...t.store.items(A).keys()].some((k) => k.startsWith("CONN#")));
 });
 
 test("unpairing from the phone tells the computer and ends the pair", async () => {

@@ -198,11 +198,22 @@ export async function open(key: BoxKey, pairId: string, direction: Direction, bo
 /**
  * The messages a side has taken, by id, for MAX_AGE_MS: `fresh` says whether a message opened is
  * one to act on (sealed within MAX_AGE_MS of now, either way, and not seen before), and remembers it.
+ * `taken` is what it remembers, by id and when, which a side that acts on commands keeps across its
+ * restarts and gives back as `seen`: a message relayed again then is still one seen before.
  */
 export class Received {
   private readonly seen = new Map<string, number>();
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly now: () => number = Date.now,
+    seen: Readonly<Record<string, number>> = {},
+  ) {
+    for (const [id, at] of Object.entries(seen)) if (typeof at === "number") this.seen.set(id, at);
+  }
+
+  taken(): Record<string, number> {
+    return Object.fromEntries(this.seen);
+  }
 
   fresh(message: Envelope): boolean {
     const now = this.now();

@@ -57,7 +57,9 @@ export class BackendStack extends Stack {
     const api = new Api(this, "Api", { ...feature, auth, phoneOrigin: distribution.url });
     const features = { ...feature, api, data };
     new Account(this, "Account", { ...features, downloadsUrl: distribution.url });
-    new Devices(this, "Devices", { ...features, auth });
+    // Made before the devices and the account's data, whose removal and deletion close connections to the phone relay.
+    const phones = new Phones(this, "Phones", features);
+    new Devices(this, "Devices", { ...features, auth, relay: phones.stage });
     const sites = new Sites(this, "Sites", features);
     new Admin(this, "Admin", { ...features, auth });
     new Business(this, "Business", { ...features, auth });
@@ -68,8 +70,6 @@ export class BackendStack extends Stack {
     new Rewards(this, "Rewards", features);
     // Made before the account's data, whose deletion deletes the account's backup.
     const backups = new Backups(this, "Backups", features);
-    // Made before the account's data too, whose deletion closes the account's connections to the phone relay.
-    const phones = new Phones(this, "Phones", features);
     new DataRights(this, "DataRights", { ...features, auth, reports: reports.bucket, backups: backups.bucket, relay: phones.stage });
     const deployer = config.github ? new Deployer(this, "Deployer", { ...feature, github: config.github, downloads: distribution.bucket, catalogKey: sites.key }) : null;
     const releaser = config.github ? new Releaser(this, "Releaser", { ...feature, github: config.github, downloads: distribution.bucket, catalogKey: sites.key }) : null;

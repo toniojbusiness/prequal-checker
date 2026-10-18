@@ -3,7 +3,7 @@ import { checkedAccount } from "../lib/accountCheck.ts";
 import { type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
 import { json, route } from "../lib/http.ts";
 import { connectionsOf } from "../lib/phones.ts";
-import { pairIdParameter, phoneDeps, type PhoneRouteOptions } from "../lib/phoneRoutes.ts";
+import { closeConnections, pairIdParameter, phoneDeps, type PhoneRouteOptions } from "../lib/phoneRoutes.ts";
 import { broadcast } from "../lib/relay.ts";
 
 /**
@@ -27,10 +27,7 @@ export function pairsRemoveHandler(accounts: () => Accounts, options: PhoneRoute
         await table.unpair(caller.userId, pairId);
         const { phone } = connectionsOf(record, pair);
         await broadcast(relay(), table, caller.userId, phone, { type: "unpaired", pairId }, log);
-        await Promise.all(phone.map(async ({ connectionId }) => {
-          await relay().close(connectionId).catch(() => undefined);
-          await Promise.all([table.disconnect(caller.userId, connectionId), table.dropPointer(connectionId)]);
-        }));
+        await closeConnections(table, relay(), caller.userId, phone);
         log.info("phone unpaired", { by: "computer" });
         return json(200, { removed: true });
       },

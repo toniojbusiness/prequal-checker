@@ -23,6 +23,8 @@ export interface KeptPair {
   vapid: VapidKeys;
   /** The phone's push subscription, while its notifications are on. */
   push: Subscription | null;
+  /** The phone's messages taken in the last minutes, by id and when (Received): one relayed again after the app restarts is refused, as before. */
+  taken?: Record<string, number>;
 }
 
 /** An account's phone companion on this computer. */

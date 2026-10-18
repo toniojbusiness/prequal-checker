@@ -1,3 +1,5 @@
+import { type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
+import { deviceOf } from "../lib/devices.ts";
 import { route, timestamp } from "../lib/http.ts";
 import { type ConnectionItem, CONNECTION_SECONDS, connectionsOf, expiry, TICKET, ticketHash } from "../lib/phones.ts";
 import { phoneDeps, type PhoneRouteOptions } from "../lib/phoneRoutes.ts";
@@ -15,9 +17,10 @@ export interface ConnectEvent {
  * phone connecting to the WebSocket API with the ticket it was given (POST /phone/relay/ticket, POST
  * /phone/app/ticket), which is taken once, within its TICKET_SECONDS. The connection is recorded
  * (its CONN# item, and its pointer, for $disconnect), and the other side of each of its pairs told
- * it is online. Any other connection is refused (401), and API Gateway closes it.
+ * it is online. Any other connection is refused (401), and API Gateway closes it: so is one whose
+ * account was deleted, or whose computer was removed, since its ticket was given.
  */
-export function connectHandler(options: PhoneRouteOptions = {}) {
+export function connectHandler(accounts: () => Accounts, options: PhoneRouteOptions = {}) {
   const { now, phones, relay, log } = phoneDeps(options);
   const refused = { statusCode: 401, body: "" };
   return route<ConnectEvent>(
@@ -28,6 +31,9 @@ export function connectHandler(options: PhoneRouteOptions = {}) {
       const table = phones();
       const ticket = await table.takeTicket(ticketHash(token), at);
       if (!ticket) return refused;
+      const account = await accounts().record(ticket.userId);
+      if (!account.account || account.account.deletedAt) return refused;
+      if (ticket.side === "computer" && deviceOf(account, ticket.installationId ?? null)?.status !== "ACTIVE") return refused;
       const record = await table.record(ticket.userId, at);
       const pairs = ticket.side === "phone" ? record.pairs.filter((p) => p.pairId === ticket.pairId) : record.pairs.filter((p) => p.installationId === ticket.installationId);
       // A phone's pair undone since its ticket was given.
@@ -54,4 +60,4 @@ export function connectHandler(options: PhoneRouteOptions = {}) {
   );
 }
 
-export const handler = connectHandler();
+export const handler = connectHandler(accountsFromEnvironment);

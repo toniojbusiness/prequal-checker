@@ -1,4 +1,4 @@
-import { boxKey, type BoxKey, codeKey, computerProofOf, newPairId, newPairingCode, newPairingKeys, open, PAIRING_MS, pairKeysOf, phoneProofOf, proofHolds, proofOf, Received, seal, shownCode } from "../../shared/phoneCrypto";
+import { boxKey, type BoxKey, codeKey, computerProofOf, newMessageId, newPairId, newPairingCode, newPairingKeys, open, PAIRING_MS, pairKeysOf, phoneProofOf, proofHolds, proofOf, Received, seal, shownCode } from "../../shared/phoneCrypto";
 import { commandOf, type ComputerMessage, type PhoneCommand, type PromptView, type QuestionAsked, type StateMessage, type YoloPlanView } from "../../shared/phoneProtocol";
 import { RelayClient, type RelayFrame, type RelayOptions } from "../../shared/relayClient";
 import type { PairedPhoneView, PhonePairingView, PhoneView, YoloScope } from "../../shared/types";
@@ -97,7 +97,6 @@ export class RemoteControl {
   private readonly relay: Pick<RelayClient, "start" | "stop" | "restart" | "connected">;
   private flush: ReturnType<typeof setTimeout> | null = null;
   private flushDue = 0;
-  private nextPrompt = 1;
 
   constructor(private readonly deps: RemoteDeps) {
     const options: RelayOptions = {
@@ -403,8 +402,11 @@ export class RemoteControl {
     }
     const message = await open((await this.keysOf(pair)).p2c, pair.pairId, "p2c", frame.box);
     let received = this.received.get(pair.pairId);
-    if (!received) this.received.set(pair.pairId, (received = new Received(() => this.now())));
+    if (!received) this.received.set(pair.pairId, (received = new Received(() => this.now(), pair.taken ?? {})));
     if (!message || !received.fresh(message)) return;
+    // Kept before it is acted on: the relay can't have it acted on again after the app restarts.
+    pair.taken = received.taken();
+    this.save();
     // A phone that speaks is watching, whatever the presence said.
     if (!this.watching.has(pair.pairId)) {
       this.watching.add(pair.pairId);
@@ -482,7 +484,8 @@ export class RemoteControl {
    * user, who may set the site aside from the phone. Shown while remote control is on.
    */
   prompt(view: { site: string; kind: PromptView["kind"]; reason: string; until?: number; questions?: QuestionAsked[]; canSkip: boolean }): PromptHandle {
-    const id = `p${this.nextPrompt++}`;
+    // Random, not counted: a prompt's id never names another's, before or after the app restarts.
+    const id = newMessageId();
     let resolve!: (answer: PromptAnswer | null) => void;
     const answer = new Promise<PromptAnswer | null>((r) => (resolve = r));
     const { until, ...rest } = view;

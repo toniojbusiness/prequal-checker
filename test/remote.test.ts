@@ -102,20 +102,28 @@ function setUp(snapshot: HostSnapshot = SNAPSHOT) {
     show: (view) => void views.push(view),
     log: () => undefined,
   };
-  const remote = new RemoteControl({
-    phone: () => b.service,
-    store,
-    host,
-    relay: (options) => ((relayOptions = options), relay),
-    push: async (subscription, message) => {
-      pushes.push({ endpoint: subscription.endpoint, message });
-      return pushAnswer;
-    },
-    pollMs: 1,
-    settleMs: 1,
-  });
+  const make = () =>
+    new RemoteControl({
+      phone: () => b.service,
+      store,
+      host,
+      relay: (options) => ((relayOptions = options), relay),
+      push: async (subscription, message) => {
+        pushes.push({ endpoint: subscription.endpoint, message });
+        return pushAnswer;
+      },
+      pollMs: 1,
+      settleMs: 1,
+    });
+  const remote = make();
   remote.follow();
-  return { b, store, remote, relay, asked, views, pushes, gone: () => (pushAnswer = "gone"), frame: (frame: RelayFrame) => relayOptions.onFrame(frame) };
+  /** The app quit and opened again: a new RemoteControl over what this computer kept, listening in the old one's place. */
+  const restart = () => {
+    const again = make();
+    again.follow();
+    return again;
+  };
+  return { b, store, remote, relay, asked, views, pushes, restart, gone: () => (pushAnswer = "gone"), frame: (frame: RelayFrame) => relayOptions.onFrame(frame) };
 }
 
 /** The phone's side of a pairing: reads the offer, checks its proof with the code `typed`, answers; its keys once the computer finished. */
@@ -233,6 +241,20 @@ test("a command is acted on once, and an old one not at all", async () => {
   t.frame({ type: "box", pairId: t.phone.pairId, box: back });
   await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(t.asked, ["stop"]);
+});
+
+test("a command relayed again after the app restarts is refused too, and a new one taken", async () => {
+  const t = await paired();
+  const box = await seal(t.phone.keys.p2c, t.phone.pairId, "p2c", { t: "scheduleNow" });
+  t.frame({ type: "box", pairId: t.phone.pairId, box });
+  await until(() => t.asked.length === 1, "run once");
+  t.restart();
+  t.frame({ type: "box", pairId: t.phone.pairId, box });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(t.asked, ["scheduleNow"], "the same box, after a restart: refused");
+  t.frame({ type: "box", pairId: t.phone.pairId, box: await seal(t.phone.keys.p2c, t.phone.pairId, "p2c", { t: "stop" }) });
+  await until(() => t.asked.length === 2, "a new command taken");
+  assert.deepEqual(t.asked, ["scheduleNow", "stop"]);
 });
 
 test("remote control off: the phone is told only that, and its commands are refused", async () => {

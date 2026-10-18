@@ -4,8 +4,8 @@ import type { AccountRecord, Accounts } from "./accounts.ts";
 import { type Caller, signedIn, signedOutRefusal } from "./caller.ts";
 import { json, type Response } from "./http.ts";
 import { log as defaultLog, type Log } from "./log.ts";
-import { type Limit, type PairItem, type Phones, phonesFromEnvironment, type PhoneRecord, retryAt, withinLimit } from "./phones.ts";
-import { type Relay, relayFromEnvironment, relayUrl } from "./relay.ts";
+import { type ConnectionItem, connectionsOf, type Limit, type PairItem, type Phones, phonesFromEnvironment, type PhoneRecord, retryAt, withinLimit } from "./phones.ts";
+import { broadcast, type Relay, relayFromEnvironment, relayUrl } from "./relay.ts";
 
 /** What the phone companion's routes are given: the clock, the table's phone items, the relay and the log. Tests give their own. */
 export interface PhoneRouteOptions {
@@ -78,3 +78,35 @@ export function phoneDetails(body: Record<string, unknown> | undefined): { label
 export function pairIdParameter(value: string | undefined): string | null {
   return value && /^[A-Za-z0-9_-]{22}$/.test(value) ? value : null;
 }
+
+/** Closes each of `connections` (of the account `userId`) and forgets it. */
+export async function closeConnections(phones: Phones, relay: Relay, userId: string, connections: readonly ConnectionItem[]): Promise<void> {
+  await Promise.all(
+    connections.map(async ({ connectionId }) => {
+      await relay.close(connectionId).catch(() => undefined);
+      await Promise.all([phones.disconnect(userId, connectionId), phones.dropPointer(connectionId)]);
+    }),
+  );
+}
+
+/**
+ * Cuts the computer `installationId` off from its phones, as its device is removed: its offer
+ * withdrawn, each of its pairs deleted, each pair's phone told it was unpaired (it forgets the
+ * pair's keys) and its connections closed, and the computer's own connections closed, so a removed
+ * computer hears nothing more from them. How many pairs it had.
+ */
+export async function cutOffComputer(deps: { phones: Phones; relay: Relay; log: Log; now: Date }, userId: string, installationId: string): Promise<number> {
+  const { phones, relay, log, now } = deps;
+  const record = await phones.record(userId, now);
+  if (record.pairing?.installationId === installationId) await phones.cancel(userId, record.pairing.pairId);
+  const pairs = record.pairs.filter((pair) => pair.installationId === installationId);
+  for (const pair of pairs) {
+    await phones.unpair(userId, pair.pairId);
+    const { phone } = connectionsOf(record, pair);
+    await broadcast(relay, phones, userId, phone, { type: "unpaired", pairId: pair.pairId }, log);
+    await closeConnections(phones, relay, userId, phone);
+  }
+  await closeConnections(phones, relay, userId, record.connections.filter((c) => c.side === "computer" && c.installationId === installationId));
+  return pairs.length;
+}
+

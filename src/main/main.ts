@@ -1457,7 +1457,8 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
           }
           for (const { question, answer: given } of answer.answers) {
             const entry = siteQuestions.find((q) => q.question === question) ?? (await loadProfile())?.siteQuestions.find((q) => q.site === siteId && q.question === question);
-            if (!entry) continue;
+            // As the phone's Site questions answer them (phoneQuestion): a choice only one of the site's options.
+            if (!entry || (entry.control === "choice" && !entry.options.includes(given))) continue;
             const saved = await answerSiteQuestion(siteId, question, given, entry.control);
             if (saved) showProfile(saved);
             const kept = siteQuestions.find((q) => q.question === question);

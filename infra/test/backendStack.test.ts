@@ -232,9 +232,11 @@ for (const name of ENVIRONMENTS) {
       { actions: ["cognito-idp:AdminForgetDevice"], resource: pool },
     ]);
     assert.deepEqual(calls("devicesList"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"], resource: table }]);
+    // A removed computer is cut off from its phones: its pairs undone, its relay connections closed.
     assert.deepEqual(calls("devicesRemove"), [
       { actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table },
       { actions: ["cognito-idp:AdminForgetDevice"], resource: pool },
+      { actions: ["execute-api:ManageConnections"], resource: calls("relaySend")![1]!.resource },
     ]);
     // The session: a conditional put, taking, renewing or taking it over, no plan read; the release a delete alone.
     assert.deepEqual(calls("sessionsLease"), [{ actions: ["dynamodb:PutItem", "dynamodb:Query"], resource: table }]);
@@ -357,7 +359,7 @@ for (const name of ENVIRONMENTS) {
     );
     // The phone companion: the account's partition and its phone partition read, and only the writes
     // each makes; the relay's connections posted to (and closed) by those that tell the other side
-    // something, and the account's deletion, which ends them; no other function.
+    // something, a computer's removal and the account's deletion, which end them; no other function.
     const posting = ["execute-api:ManageConnections"];
     const phoneCalls: Record<string, string[]> = {
       phonePairingStart: ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"],
@@ -389,7 +391,7 @@ for (const name of ENVIRONMENTS) {
     }
     assert.deepEqual(
       Object.entries(allowed).filter(([, statements]) => JSON.stringify(statements).includes("execute-api:")).map(([fn]) => fn).sort(),
-      [...posts, "accountDelete"].map((fn) => `prequal-checker-${name}-${fn}`).sort(),
+      [...posts, "accountDelete", "devicesRemove"].map((fn) => `prequal-checker-${name}-${fn}`).sort(),
     );
     for (const [fn, statements] of Object.entries(allowed)) {
       if (!fn.endsWith("-stripeWebhook")) assert.ok(!JSON.stringify(statements).includes("PaymentWebhookSecret"), `${fn} can't read the webhook's secret`);

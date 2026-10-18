@@ -482,7 +482,9 @@ Token, the account checks. Removes a device. An `ACTIVE` device's removal is one
 a `PENDING` one's (left from before codes were dropped), which never was in use, isn't. At once its every request is refused (`403
 device_removed`, its lease's renewals too), a session it held is freed for another computer, and
 Cognito forgets its device (`AdminForgetDevice`), so its refresh token is refused: the app there is
-signed out at its next request. It may come back only by signing in again and registering, within the plan's
+signed out at its next request. Its phones are unpaired from it (each told, as `DELETE
+/phone/pairs/{pairId}` tells it), its offer to pair one withdrawn, and its connections to the phone
+relay closed. It may come back only by signing in again and registering, within the plan's
 devices. Removing a removed device again answers as the first time, using no removal. One
 transaction on the account's version (access pattern 4).
 
@@ -1671,8 +1673,9 @@ A message the phone sealed for its computer, as `POST /phone/relay/send`: `{ "bo
 ### The relay
 
 A WebSocket API (`RelayUrl`, its stage `live`), with no authorizer: `$connect` takes the `ticket`
-in the address's query once (`401` and closed without one), records the connection, and tells the
-other side of each of its pairs. A side only listens: what it says goes by the routes above. The
+in the address's query once (`401` and closed without one, and for a ticket whose account was
+deleted, whose computer was removed, or whose phone's pair was undone since it was given), records
+the connection, and tells the other side of each of its pairs. A side only listens: what it says goes by the routes above. The
 backend posts these frames down a connection:
 
 ```json
@@ -1696,5 +1699,6 @@ profile's recent results and unanswered site questions, the scheduled run, and t
 VAPID key), and its `done` and `plan` answers; the phone's `hello`, `plan`, `start`, `scheduleNow`,
 `stop`, `answer` (a code, or questions' answers), `skip`, `question` and `push` (its push
 subscription, or none). Each carries its own id and time: a side acts on a message once, and only
-within 10 minutes of when it was sealed.
+within 10 minutes of when it was sealed; the computer keeps the ids it took with the pair (sealed
+on it), so one relayed again after the app restarts is refused too.
 
