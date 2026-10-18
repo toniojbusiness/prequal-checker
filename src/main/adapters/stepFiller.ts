@@ -895,37 +895,113 @@ async function closeCover(ctx: AdapterContext, form?: string, keep: readonly Reg
   return true;
 }
 
+/** Names of the boxes a bot check draws itself in: never hidden, nor clicked past (PerimeterX's #px-captcha, Aerin's). */
+const CAPTCHA_NAMES = /captcha|perimeterx|\bpx-|recaptcha|turnstile|challenge|arkose|funcaptcha|datadome/i;
+
+/**
+ * Page-side: hides what covers `selector`'s centre, where nothing closes it (COVER_CLOSE): an ad's
+ * frame laid over it (Memphis Flyer's), or the fixed or sticky pop-up or banner around what sits
+ * there (San Diego Reader's ad pop-up, SharkNinja's Exponea banner), made unseen and unclickable.
+ * Returns what it hid, by tag, id and class, "captcha" for a bot check's box, which is never
+ * hidden, or null where nothing it could hide covers it.
+ */
+const HIDE_COVER = (selector: string) => `(() => {
+  ${DEEP}
+  const el = deepAll(${JSON.stringify(selector)}).filter(e => e.getClientRects().length > 0)[0];
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return null;
+  const top = deepFromPoint(x, y);
+  if (!top || deepContains(el, top) || deepContains(top, el) || top.closest("label")?.control === el) return null;
+  const CAPTCHA = new RegExp(${JSON.stringify(CAPTCHA_NAMES.source)}, ${JSON.stringify(CAPTCHA_NAMES.flags)});
+  const named = n => [n.id, typeof n.className === "string" ? n.className : "", n.getAttribute("src"), n.getAttribute("title"), n.getAttribute("name")].filter(Boolean).join(" ");
+  for (let n = top; n && n !== document.body; n = n.parentElement || n.getRootNode().host) if (CAPTCHA.test(named(n))) return "captcha";
+  let cover = top;
+  while (cover && cover !== document.body && cover !== document.documentElement && !["fixed", "sticky"].includes(getComputedStyle(cover).position)) cover = cover.parentElement || cover.getRootNode().host;
+  // Not fixed: only a frame laid over it (an ad's), never the page's own boxes.
+  if (!cover || cover === document.body || cover === document.documentElement) cover = top.tagName === "IFRAME" ? top : null;
+  if (!cover || deepContains(cover, el)) return null;
+  if (deepAll("iframe, div", cover).slice(0, 200).some(n => CAPTCHA.test(named(n)))) return "captcha";
+  cover.style.setProperty("visibility", "hidden", "important");
+  cover.style.setProperty("pointer-events", "none", "important");
+  cover.dataset.pqHidden = "1";
+  return [cover.tagName.toLowerCase(), cover.id && "#" + cover.id, typeof cover.className === "string" && cover.className.trim() && "." + cover.className.trim().split(/\\s+/).slice(0, 2).join(".")].filter(Boolean).join("").slice(0, 80);
+})()`;
+
+/** Page-side: clicks `selector`'s first visible element by script, as a last resort (clickPastCovers). Whether there was one. */
+const SCRIPT_CLICK = (selector: string) => `(() => {
+  ${DEEP}
+  const el = deepAll(${JSON.stringify(selector)}).filter(e => e.getClientRects().length > 0)[0];
+  if (!el) return false;
+  el.click();
+  return true;
+})()`;
+
+/** Whether `err` is a click that landed on something else (Cdp.click's "off screen or covered"). */
+const coveredClick = (err: unknown): err is Error => err instanceof Error && /off screen or covered/.test(err.message);
+
+/** How clickPastCovers got its click through: past a cover it closed, one it hid, by script, or none in the way. */
+export type PastCover = "closed" | "hidden" | "script" | false;
+
 /**
  * Clicks `selector`; where a banner or pop-up covers it, closes that first (see COVER_CLOSE) and
- * clicks again. Returns whether it closed one. For the run's own buttons and links: a form's
- * Next and create buttons, and the links and buttons sites click to reach their forms (Samsung's,
- * Sally Beauty's, Rooms To Go's, under a cookie banner or an offer).
+ * clicks again. Where nothing closes what covers it, hides it (an ad's frame, a pop-up or banner:
+ * HIDE_COVER) and clicks again, and where it is covered still, clicks it by script. Never past a
+ * bot check's box (CAPTCHA_NAMES): that click fails as covered. Returns how it got through. For
+ * the run's own buttons and links: a form's Next and create buttons, and the links and buttons
+ * sites click to reach their forms (Samsung's, Sally Beauty's, Rooms To Go's, under a cookie
+ * banner or an offer).
  */
-export async function clickPastCovers(cdp: Cdp, selector: string, timeoutMs?: number): Promise<boolean> {
+export async function clickPastCovers(cdp: Cdp, selector: string, timeoutMs?: number): Promise<PastCover> {
   try {
     await cdp.click(selector, timeoutMs);
     return false;
   } catch (err) {
-    if (!(err instanceof Error && /off screen or covered/.test(err.message))) throw err;
+    if (!coveredClick(err)) throw err;
     // Attentive's offer frame (La-Z-Boy's, over its create button) closes on Escape, as for a person.
     if (await cdp.evaluate<boolean>(`(() => { const f = document.querySelector("iframe#attentive_creative"); if (!f || f.getBoundingClientRect().width <= 50) return false; f.focus(); return true; })()`)) {
       await cdp.press("Escape");
       await cdp.sleep(1500);
       await cdp.click(selector);
-      return true;
+      return "closed";
     }
+    let covered: Error = err;
     const closer = await cdp.evaluate<string | null>(COVER_CLOSE(selector));
-    if (!closer) throw err;
-    await cdp.click(sel(closer));
-    await cdp.sleep(1000);
-    await cdp.click(selector);
-    return true;
+    if (closer) {
+      await cdp.click(sel(closer));
+      await cdp.sleep(1000);
+      try {
+        await cdp.click(selector);
+        return "closed";
+      } catch (again) {
+        if (!coveredClick(again)) throw again;
+        covered = again;
+      }
+    }
+    const hidden = await cdp.evaluate<string | null>(HIDE_COVER(selector));
+    if (hidden === "captcha") throw covered;
+    if (hidden) {
+      await cdp.sleep(300);
+      try {
+        await cdp.click(selector);
+        return "hidden";
+      } catch (again) {
+        if (!coveredClick(again)) throw again;
+      }
+    }
+    // Nothing a person could close covers it (a box that keeps the focus, Staples'): a script click.
+    if ((await cdp.evaluate<string | null>(HIDE_COVER(selector))) === "captcha" || !(await cdp.evaluate<boolean>(SCRIPT_CLICK(selector)))) throw covered;
+    return "script";
   }
 }
 
-/** clickPastCovers, saying so when it closed a banner. */
+/** clickPastCovers, saying how it got past a cover. */
 async function clickPastCover(ctx: AdapterContext, selector: string): Promise<void> {
-  if (await clickPastCovers(ctx.cdp, selector)) ctx.log("Closed a banner covering the form's button");
+  const past = await clickPastCovers(ctx.cdp, selector);
+  if (past === "closed") ctx.log("Closed a banner covering the form's button");
+  else if (past === "hidden") ctx.log("Hid an ad or banner covering the form's button that had no way to close it");
+  else if (past === "script") ctx.log("Clicked the form's button by script, as something kept covering it");
 }
 /** Page-side expression for the first element matching `selector`, inside shadow roots too. */
 const query = (selector: string) => `(() => { ${DEEP} return deepOne(${JSON.stringify(selector)}); })()`;

@@ -15,7 +15,7 @@ import type { Adapter, PrequalAdapter } from "../src/main/adapters/types";
 import upgradeLoan from "../src/main/sites/upgrade-loan";
 import usBank from "../src/main/sites/us-bank";
 import wellsFargo from "../src/main/sites/wells-fargo";
-import { clickButton, fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
+import { clickButton, clickPastCovers, fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
 import { clickLink } from "../src/main/adapters/kit/links";
 import { closeOfferPopup } from "../src/main/adapters/kit/overlays";
 import { declineCookies } from "../src/main/adapters/kit/cookieBanner";
@@ -1602,6 +1602,34 @@ app.whenReady().then(async () => {
       assert.deepEqual(reasons, []);
       assert.equal(await cdp.evaluate("window.created"), 1);
     }
+  });
+
+  await check("hides an ad or banner over the create button that has no way to close it, else clicks it by script, then creates the account (Memphis Flyer, SharkNinja, Staples)", async () => {
+    const at = (style: string) => `<script>const r = create.getBoundingClientRect(); const c = document.getElementById("cover"); Object.assign(c.style, { left: "0", width: "100%", top: (r.top - 10 + scrollY) + "px", height: (r.height + 20) + "px", border: "0", background: "#eee", zIndex: "9", ${style} });</script>`;
+    for (const [what, cover, log] of [
+      ["an ad's frame laid over it", `<iframe id="cover" class="ad-slot" srcdoc="<p>Advertisement</p>"></iframe>${at('position: "absolute"')}`, /^Hid an ad or banner/],
+      ["a fixed banner with no close button", `<div id="cover" class="exponea-banner">Get 10% off today</div>${at('position: "fixed", top: "0"')}`, /^Hid an ad or banner/],
+      ["a box of the page laid over it", `<div id="cover">Chat with us</div>${at('position: "absolute"')}`, /^Clicked the form's button by script/],
+    ] as const) {
+      await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace("</form>", `</form>${cover}`)));
+      // The fixed banner sits where the button is once the page has scrolled to it.
+      await cdp.evaluate(`void (create.scrollIntoView({ block: "center", behavior: "instant" }), document.getElementById("cover").style.position === "fixed" && Object.assign(document.getElementById("cover").style, { top: (create.getBoundingClientRect().top - 10) + "px" }))`);
+      const reasons: string[] = [];
+      const logs: string[] = [];
+      const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, log: (m: string) => void logs.push(m), handOff: async (reason: string) => void reasons.push(reason) };
+      assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted", what);
+      assert.deepEqual(reasons, [], what);
+      assert.equal(await cdp.evaluate("window.created"), 1, what);
+      assert.ok(logs.some((l) => log.test(l)), `${what}: ${logs.join(" | ")}`);
+    }
+  }, 180_000);
+
+  await check("never hides nor clicks past a bot check's box over a button (Aerin's PerimeterX frame)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<button id="go" onclick="window.clicked = true">Continue</button>
+      <div id="px-captcha" style="position:fixed;left:0;top:0;width:100%;height:100%;background:#fff"><iframe title="Human verification challenge" style="width:300px;height:100px;border:0"></iframe></div>`));
+    await assert.rejects(clickPastCovers(cdp, "#go"), /off screen or covered/);
+    assert.equal(await cdp.evaluate("window.clicked || false"), false);
+    assert.equal(await cdp.evaluate(`getComputedStyle(document.getElementById("px-captcha")).visibility`), "visible");
   });
 
   {
