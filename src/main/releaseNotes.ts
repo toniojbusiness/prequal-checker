@@ -16,6 +16,12 @@ export interface ReleaseNotes {
 
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "1.3.2",
+    notes: [
+      "Control OneProfile from your phone: pair with a QR code, start and stop runs, answer codes, and get notified when a YOLO run finishes.",
+    ],
+  },
+  {
     version: "1.3.1",
     notes: [
       "Switch to yearly and pay only the difference: moving OneProfile Pro from monthly to yearly charges the year less the unused part of your month, and shows you the amount before you confirm.",
