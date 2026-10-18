@@ -2547,12 +2547,15 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       await ctx.handOff(listing ? withSiteQuestions(reason, open, open.length === unknown.length) : reason);
       await learnAnswers(ctx, asked, form);
     };
-    const missing = pending.length ? ` Your profile has no answer for: ${listed(pending)}` : "";
+    // Password boxes left empty as none of the saved passwords fits the site's rule (withPasswordRule)
+    // say so, with the rule (Unity by Hard Rock's), not as boxes the profile has nothing for.
+    const unfit = ctx.passwordRule && !ctx.profile.accountPassword && savedPasswords(ctx).length ? ` ${ctx.passwordRule}, and none of your saved passwords is one, so choose one for this site.` : "";
+    const missing = pending.length ? ` Your profile has no answer for: ${listed(pending)}${unfit}` : "";
     /** The hand-off for fields only the user can fill: one the profile has no SSN or date of birth for named as such, first. */
     const needs = (names: string[]) => {
       const lacked = lacking.filter((m) => names.includes(m.name));
       const others = names.filter((name) => !lacked.some((m) => m.name === name));
-      if (!lacked.length) return `${needsFilling(names)} Then click Continue in the sidebar.`;
+      if (!lacked.length) return `${needsFilling(names)}${unfit} Then click Continue in the sidebar.`;
       return missingHandOff(lacked.map((m) => m.field), others.length ? needsFilling(others) : "");
     };
     // A button that stays greyed out, or goes away, once marketing boxes are unticked may need

@@ -29,7 +29,7 @@ test("a one-per-person platform's silent refusal is skipped where another profil
   // Another of the platform's studios, which the other profile made: the same person's account.
   assert.match(personSkip({ id: "yogasix-signup", platform: xponential }, silent, () => main, ["clubpilates-signup", "yogasix-signup"]) ?? "", /another profile, Sam/);
   assert.equal(personSkip({ id: "yogasix-signup", platform: xponential }, silent, () => [{ name: "Sam", accounts: [] }]), null, "no other profile has it: a refusal like any other");
-  assert.equal(personSkip({ id: "golfballs-signup", platform: own("golfballs-signup") }, silent, () => main), null, "a site of its own that says nothing of the person");
+  assert.equal(personSkip({ id: "acme-signup", platform: own("acme-signup") }, silent, () => main), null, "a site of its own that says nothing of the person");
 });
 
 test("only a run that didn't make the account is skipped, and other profiles are read only then", () => {
@@ -41,6 +41,6 @@ test("only a run that didn't make the account is skipped, and other profiles are
   for (const state of ["done", "stopped", "skipped", "queued"] as const) {
     assert.equal(personSkip({ id: "clubpilates-signup", platform: xponential }, { state, reason: "Please use a different phone number" }, others), null, state);
   }
-  assert.equal(personSkip({ id: "golfballs-signup", platform: own("golfballs-signup") }, { state: "failed", reason: "Timed out" }, others), null);
+  assert.equal(personSkip({ id: "acme-signup", platform: own("acme-signup") }, { state: "failed", reason: "Timed out" }, others), null);
   assert.equal(read, 0);
 });

@@ -35,7 +35,8 @@ export default {
   id: "eventbrite-signup",
   name: "Eventbrite",
   startUrl: "https://www.eventbrite.com/signin/signup/",
-  allowedDomains: ["eventbrite.com"],
+  // Its pages' scripts come from its own CDN, evbstatic.com: without it the page stays blank.
+  allowedDomains: ["eventbrite.com", "evbstatic.com"],
   // The code it emails once the form is sent ("Resend code"), from its own domain
   // (login.eventbrite.com).
   emailed: { from: ["eventbrite.com"], code: CODE, confirm: /^submit$/i },

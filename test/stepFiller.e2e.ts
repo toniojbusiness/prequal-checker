@@ -20,6 +20,7 @@ import { clickLink } from "../src/main/adapters/kit/links";
 import { closeOfferPopup } from "../src/main/adapters/kit/overlays";
 import { declineCookies } from "../src/main/adapters/kit/cookieBanner";
 import { followEmailedLink, PASSWORD_SET } from "../src/main/adapters/emailed";
+import { withPasswordRule } from "../src/main/adapters/kit/password";
 import { enterEmail } from "../src/main/adapters/kit/emailFirst";
 import type { AdapterContext, SubmitReport } from "../src/main/adapters/types";
 import { needOf, type Profile } from "../src/shared/types";
@@ -1053,6 +1054,23 @@ app.whenReady().then(async () => {
     const one = await attempt(signupProfile);
     assert.equal(one.created, 0);
     assert.ok(!one.logs.some((l) => /turned down/.test(l)), one.logs.join("\n"));
+  });
+
+  await check("says the site's password rule where no saved password fits it, its create button waiting for one (Unity by Hard Rock)", async () => {
+    // Its create button stays greyed out until both password boxes are filled.
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace('<button id="create">', '<button id="create" disabled>') + `<script>f.addEventListener("input", () => { create.disabled = !(pw.value && pw2.value); });</script>`));
+    const reasons: string[] = [];
+    const ruled = withPasswordRule({ ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => {
+      reasons.push(reason);
+      throw new Error("parked");
+    } }, /^[a-z]{1,4}$/, "Example takes only passwords of 1 to 4 small letters");
+    await fillSteps(ruled, SIGNUP_RULES).catch(() => "");
+    assert.equal(reasons[0], "It needs Create a password and Confirm password filled in. Example takes only passwords of 1 to 4 small letters, and none of your saved passwords is one, so choose one for this site. Then click Continue in the sidebar.");
+    // Boxes the site doesn't mark required, its button greyed out until they are filled (Hard Rock's).
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(/ type="password" required/g, ' type="password"').replace('<button id="create">', '<button id="create" disabled>') + `<script>f.addEventListener("input", () => { create.disabled = !(pw.value && pw2.value); });</script>`));
+    reasons.length = 0;
+    await fillSteps(ruled, SIGNUP_RULES).catch(() => "");
+    assert.match(reasons[0] ?? "", /Your profile has no answer for: Create a password, Confirm password[^.]*\. Example takes only passwords of 1 to 4 small letters, and none of your saved passwords is one, so choose one for this site\./);
   });
 
   await check("a sign-up test run stops on the create button, and a prequalification never agrees to terms", async () => {
@@ -3010,6 +3028,17 @@ app.whenReady().then(async () => {
     await handOffIfBlocked({ ...ctx, email, handOff: async (reason: string) => void reasons.push(reason) });
     assert.deepEqual(reasons, []);
     assert.equal(await cdp.evaluate("window.sent"), "4KQZ7B");
+  });
+
+  await check("sends a typed code with the button beside its box where the declared button's words aren't on the page (Eventbrite)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = otp.value; document.body.innerHTML = '<p>Let us set up your account</p>'">
+      <p>Check your email for a code</p><label for="otp">Enter code</label><input id="otp" autocomplete="one-time-code">
+      <button>Verify</button></form><button type="button">Resend code</button>`));
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, confirm: /^submit$/i, read: async () => ({ found: "604918" }) };
+    await handOffIfBlocked({ ...ctx, email, handOff: async (reason: string) => void reasons.push(reason) });
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.sent"), "604918");
   });
 
   await check("finds and types an emailed code into boxes labelled only \"Digit 1 of 6\" (Harris Teeter)", async () => {
