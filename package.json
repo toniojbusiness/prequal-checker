@@ -1,7 +1,7 @@
 {
   "name": "prequal-checker",
   "productName": "OneProfile",
-  "version": "1.2.9",
+  "version": "1.3.0",
   "description": "Fills soft-pull prequalification forms from a locally encrypted profile",
   "main": "dist/main.js",
   "scripts": {
