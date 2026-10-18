@@ -83,14 +83,14 @@ void app.whenReady().then(async () => {
       await page.until(`!(${OPEN})`, "What's new closed");
     });
 
-    await check("updated from a version before What's new, it shows this version's notes once", async () => {
+    await check("updated from a version before What's new, it shows the newest versions' notes once", async () => {
       await quit();
       rmSync(seenFile);
       const { page } = await launch();
       const text = await shown(page, "after the update");
       assert.match(text, new RegExp(`OneProfile ${NEWEST.version.replace(/\./g, "\\.")}`, "i"));
       for (const note of NEWEST.notes) assert.ok(text.includes(note), `the note "${note}"`);
-      assert.ok(!text.includes(`In ${BEFORE.version}`), "only this version's");
+      assert.ok(text.indexOf(`\n${NEWEST.version}\n`) < text.indexOf(`\n${BEFORE.version}\n`), "under each version, newest first");
       assert.equal(await page.js<boolean>(SIGNED_IN), true, "over the signed-in app");
       await page.shot("whats-new-updated");
       // Escape closes it, as Got it does.
@@ -104,8 +104,7 @@ void app.whenReady().then(async () => {
       writeFileSync(seenFile, JSON.stringify({ version: "1.2.8" }));
       const { page } = await launch();
       const text = await shown(page, "after skipping versions");
-      assert.ok(text.includes(`In ${NEWEST.version}`) && text.includes(`In ${BEFORE.version}`), "a section for each");
-      assert.ok(text.indexOf(`In ${NEWEST.version}`) < text.indexOf(`In ${BEFORE.version}`), "newest first");
+      assert.ok(text.includes(`\n${NEWEST.version}\n`) && text.includes(`\n${BEFORE.version}\n`), "a section for each");
       await page.shot("whats-new-several");
       await click(page, "Got it");
       await notShown(await launch().then((a) => a.page), "the next start");

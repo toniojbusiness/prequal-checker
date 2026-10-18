@@ -2930,7 +2930,7 @@ function registerIpc(): void {
   });
   ipcMain.handle("whats-new:get", (event): WhatsNewView => {
     fromSidebar(event);
-    return whatsNewOf()?.view() ?? { version: app.getVersion(), notes: null, unseen: [] };
+    return whatsNewOf()?.view() ?? { version: app.getVersion(), recent: [], unseen: false };
   });
   ipcMain.on("whats-new:seen", (event) => {
     fromSidebar(event);

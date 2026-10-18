@@ -2,12 +2,10 @@ import type { Api, WhatsNewView } from "../shared/types";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
-type Notes = NonNullable<WhatsNewView["notes"]>;
-
 /**
- * What's new (src/main/whatsNew.ts): a modal dialog of a version's notes, shown once as the app
- * opens on the first start of a version it was updated to (every version since the last shown,
- * newest first), and again from the sidebar's footer or the Help menu. Got it or Escape closes it.
+ * What's new (src/main/whatsNew.ts): a modal dialog of the newest versions' notes, newest first,
+ * each under its version, shown once as the app opens on the first start of a version it was
+ * updated to, and again from the sidebar's footer or the Help menu. Got it or Escape closes it.
  * The site panel, a native view, is hidden while it shows (main.ts). Under Update required it
  * waits for the next start.
  */
@@ -33,10 +31,11 @@ export function initWhatsNew(api: Api, h: H, screen: HTMLDialogElement, footer: 
 
   const list = (notes: readonly string[]) => h("ul", { className: "whats-new-list" }, ...notes.map((note) => h("li", { textContent: note })));
 
-  function show(shown: readonly Notes[]): void {
-    if (!view || !shown.length) return;
-    kicker.textContent = shown.length === 1 ? `OneProfile ${shown[0]!.version}` : `OneProfile ${shown[shown.length - 1]!.version} to ${shown[0]!.version}`;
-    body.replaceChildren(...(shown.length === 1 ? [list(shown[0]!.notes)] : shown.map((notes) => h("section", { className: "whats-new-version" }, h("h3", { textContent: `In ${notes.version}` }), list(notes.notes)))));
+  function show(): void {
+    const shown = view?.recent ?? [];
+    if (!shown.length) return;
+    kicker.textContent = `OneProfile ${view!.version}`;
+    body.replaceChildren(...shown.map((notes) => h("section", { className: "whats-new-version" }, h("h3", { textContent: notes.version }), list(notes.notes))));
     if (!screen.open) screen.showModal();
     body.scrollTop = 0;
     done.focus();
@@ -45,18 +44,16 @@ export function initWhatsNew(api: Api, h: H, screen: HTMLDialogElement, footer: 
 
   done.addEventListener("click", () => screen.close());
   screen.addEventListener("close", () => api.coverWhatsNew(false));
-  link.addEventListener("click", () => {
-    if (view?.notes) show([view.notes]);
-  });
+  link.addEventListener("click", show);
   api.onShowWhatsNew(() => {
-    if (view?.notes && !updateScreen.open) show([view.notes]);
+    if (!updateScreen.open) show();
   });
 
   const loaded = api.getWhatsNew().then(
     (next) => {
       view = next;
       version.textContent = `OneProfile ${next.version}`;
-      link.hidden = !next.notes;
+      link.hidden = !next.recent.length;
       footer.hidden = false;
     },
     () => undefined,
@@ -66,9 +63,9 @@ export function initWhatsNew(api: Api, h: H, screen: HTMLDialogElement, footer: 
     /** The app is open, past the sign-in screen: the notes not yet seen show, once. */
     appOpened() {
       void loaded.then(() => {
-        if (opened || !view?.unseen.length || updateScreen.open) return;
+        if (opened || !view?.unseen || updateScreen.open) return;
         opened = true;
-        show(view.unseen);
+        show();
         api.whatsNewSeen();
       });
     },

@@ -944,8 +944,10 @@ export type NoticeView = { text: string; url: string | null } | null;
 /** What's new (src/main/whatsNew.ts): this version's notes, and those to show once as it starts, newest first. */
 export interface WhatsNewView {
   version: string;
-  notes: { version: string; notes: readonly string[] } | null;
-  unseen: { version: string; notes: readonly string[] }[];
+  /** The newest versions' notes up to this one, newest first (whatsNew.ts, RECENT). */
+  recent: { version: string; notes: readonly string[] }[];
+  /** Whether some of them have not shown yet: they show as the app opens. */
+  unseen: boolean;
 }
 
 /**
