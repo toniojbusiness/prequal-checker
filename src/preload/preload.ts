@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, BackupView, NoticeView, BusinessPanelView, PromotionsPanelView, RewardsView, GateView, DevicesView, GmailStatus, InboxCleanupView, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfilesView, ProfileView, RunPaymentView, RunStatus, ScheduleView, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, BackupView, NoticeView, BusinessPanelView, PromotionsPanelView, RewardsView, GateView, DevicesView, GmailStatus, InboxCleanupView, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfilesView, ProfileView, RunPaymentView, RunStatus, ScheduleView, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun, YoloStart } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -59,9 +59,9 @@ const api: Api = {
   onStatus: (callback) => {
     ipcRenderer.on("run:status", (_event, status: RunStatus) => callback(status));
   },
-  planYolo: (section) => ipcRenderer.invoke("yolo:plan", section),
-  startYolo: (section, count, includeDone, parallel = 1) => ipcRenderer.invoke("yolo:start", section, count, includeDone, parallel),
-  resumeYolo: (section, count, parallel = 1) => ipcRenderer.invoke("yolo:resume", section, count, parallel),
+  planYolo: (scope) => ipcRenderer.invoke("yolo:plan", scope),
+  startYolo: (scope, count, includeDone, parallel = 1) => ipcRenderer.invoke("yolo:start", { scope, count, includeDone, parallel } satisfies YoloStart),
+  resumeYolo: (scope, count, parallel = 1) => ipcRenderer.invoke("yolo:resume", scope, count, parallel),
   planPass: (section, need) => ipcRenderer.invoke("yolo:plan-pass", section, need),
   startPass: (section, need, count) => ipcRenderer.invoke("yolo:pass", section, need, count),
   stopYolo: () => ipcRenderer.send("yolo:stop"),

@@ -120,6 +120,17 @@
         </div>
         <p class="sites-note" id="sites-note" hidden>Add your profile to run sites.</p>
         <div class="banner confirm" id="yolo-confirm" hidden>
+          <!-- A new run's pick: the section shown, or every section's sites in one run (renderConfirm). -->
+          <div class="choices yolo-scope" id="yolo-scope" role="radiogroup" aria-label="Sites to run">
+            <label class="choice-option" title="Runs this section's sites">
+              <input type="radio" name="yolo-scope" id="yolo-scope-section" value="section" checked />
+              <span id="yolo-scope-section-label"></span>
+            </label>
+            <label class="choice-option" title="Runs every section's sites in one run, section by section">
+              <input type="radio" name="yolo-scope" id="yolo-scope-everything" value="everything" />
+              <span id="yolo-scope-everything-label">Everything</span>
+            </label>
+          </div>
           <p id="yolo-confirm-message"></p>
           <label class="include-done" id="yolo-include" hidden>
             <input type="checkbox" id="yolo-include-done" />
