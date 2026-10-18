@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { busyReply, GmailBusy, pollUntil } from "../src/main/gmail/poll";
+import { busyReply, GmailBusy, pollUntil, WAIT_MS, waitWords } from "../src/main/gmail/poll";
 
 /** A clock that moves only as the poll sleeps, keeping what each sleep asked for. */
 function clock() {
@@ -16,8 +16,6 @@ function clock() {
   };
 }
 
-const WAIT_MS = 3 * 60_000;
-
 test("looks in Gmail at once, then every 2 s until the email comes", async () => {
   const c = clock();
   let looks = 0;
@@ -26,12 +24,21 @@ test("looks in Gmail at once, then every 2 s until the email comes", async () =>
   assert.deepEqual(c.sleeps, [2000, 2000, 2000]);
 });
 
-test("gives up after the wait's 3 minutes, its last sleep cut to the end", async () => {
+test("waits 45 seconds for an email, said so in words", () => {
+  assert.equal(WAIT_MS, 45_000);
+  assert.equal(waitWords(), "45 seconds");
+  assert.equal(waitWords(60_000), "1 minute");
+  assert.equal(waitWords(3 * 60_000), "3 minutes");
+  assert.equal(waitWords(1000), "1 second");
+});
+
+test("gives up after the wait's 45 seconds, its last sleep cut to the end", async () => {
   const c = clock();
   let looks = 0;
   const found = await pollUntil(async () => void looks++, WAIT_MS, new AbortController().signal, c.sleep, c.now);
   assert.equal(found, undefined);
-  assert.equal(looks, 90);
+  assert.equal(looks, 23);
+  assert.equal(c.sleeps.at(-1), 1000);
   assert.equal(c.now(), WAIT_MS);
 });
 

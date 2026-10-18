@@ -6,6 +6,17 @@
  */
 export const POLL_MS = 2000;
 
+/** How long a run waits for a site's email: codes come within about 30 s, so a site that sent none by then moves on. */
+export const WAIT_MS = 45_000;
+
+/** WAIT_MS in words, for the run's log and the hand-off: "45 seconds". */
+export function waitWords(ms = WAIT_MS): string {
+  const seconds = Math.round(ms / 1000);
+  if (seconds % 60) return `${seconds} second${seconds === 1 ? "" : "s"}`;
+  const minutes = seconds / 60;
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+}
+
 /** The first wait after Gmail says it is asked too often, doubling each time it says so again, to BUSY_MAX_MS. */
 const BUSY_MS = 4000;
 const BUSY_MAX_MS = 30_000;

@@ -11,7 +11,7 @@ import type { Adapter, EmailReader } from "../adapters/types";
 import { writeAtomic } from "../files";
 import { profileDir, profileId, profileVault, VAULT_UNAVAILABLE } from "../profiles";
 import { emailKind, emailText, extractCode, extractLink, fromSender, header, messagesSearch, searchQuery, unsubscribeLink, type EmailKind, type GmailMessage, type UnsubscribeLink } from "./extract";
-import { busyReply, pollUntil, unlessBusy } from "./poll";
+import { busyReply, pollUntil, unlessBusy, WAIT_MS, waitWords } from "./poll";
 
 /**
  * Gmail access for reading the codes and links sign-ups email (docs/gmail-codes.md): OAuth 2.0
@@ -32,8 +32,6 @@ const API = "https://gmail.googleapis.com/gmail/v1/users/me";
 
 /** How long a sign-in in the browser may take. */
 const SIGN_IN_MS = 5 * 60_000;
-/** How long a run waits for a site's email (how often it looks: poll.ts). */
-const WAIT_MS = 3 * 60_000;
 /** How far back a run's search reaches: the site sent the email moments before its code step. */
 const LOOK_BACK_MS = 3 * 60_000;
 
@@ -338,7 +336,7 @@ export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; starte
       const since = Math.max(run.startedAt, Date.now() - LOOK_BACK_MS);
       const deadline = Date.now() + WAIT_MS;
       const unread = new Set<string>();
-      run.log(`Waiting up to 3 minutes for the ${what} ${adapter.name} emails you to reach Gmail. You can enter it in the panel yourself instead.`);
+      run.log(`Waiting up to ${waitWords()} for the ${what} ${adapter.name} emails you to reach Gmail. You can enter it in the panel yourself instead.`);
       try {
         const found = await pollUntil(async () => {
           const list = await gmail<{ messages?: Array<{ id: string }> }>(messagesSearch(declared.from, since, 10), signal);
@@ -368,7 +366,7 @@ export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; starte
       }
       if (run.signal.aborted) throw run.signal.reason;
       if (signal.aborted) return { missing: "" };
-      return { missing: `No email from ${adapter.name} with a ${what} reached your Gmail in 3 minutes.` };
+      return { missing: `No email from ${adapter.name} with a ${what} reached your Gmail in ${waitWords()}.` };
     },
   };
 }
