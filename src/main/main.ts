@@ -41,6 +41,7 @@ import { withSitePassword } from "./adapters/passwords";
 import { HOLDS_VALUE, redactor, siteSays } from "./adapters/redact";
 import { scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { cleanupMessage, cleanupMessages, copyGmailClient, countMessagesFrom, forgetGmail, gmailReader, newestUnsubscribeLink, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
+import { POLL_MS } from "./gmail/poll";
 import { cleanupFile, cleanupSites, InboxCleanup, MESSAGES_PER_SITE } from "./inboxCleanup";
 import { oneClickUnsubscribe, pageUnsubscribe } from "./unsubscribe";
 import { hiddenLane, type Lane } from "./lanes";
@@ -1291,11 +1292,22 @@ function notifyNeedsYou(adapter: Adapter, reason: string): void {
  * them to look at it, before the next site replaces it. The run goes on in the site panel, or in
  * a YOLO run of several sites at once, in its `lane`. Returns how the run leaves the site.
  */
-async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warning?: string, lane: Lane = panelLane(), stop?: AbortSignal, test = false, defer = false): Promise<Settled> {
+/**
+ * How a YOLO run's queue has a site run: `defer`, a create its platform refuses goes back in the
+ * queue (recordOutcome); `lateLink`, only the link its site emailed after its run had moved on is
+ * opened, searched for from then (ms), the sign-up sent already (YoloSite.lateEmail).
+ */
+interface QueuedRun {
+  defer?: boolean;
+  lateLink?: number;
+}
+
+async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warning?: string, lane: Lane = panelLane(), stop?: AbortSignal, test = false, queued: QueuedRun = {}): Promise<Settled> {
   const siteId = adapter.id;
   // Not run on the free trial (its sign-ups used, or not a sign-up): said, and nothing recorded;
   // a YOLO run stops there, the site left for Continue. A test run creates nothing, so takes none.
-  const refused = test ? null : await trialRefusal(adapter, profile);
+  // A late link's run only opens the link of a sign-up the trial counted already.
+  const refused = test || queued.lateLink ? null : await trialRefusal(adapter, profile);
   if (refused) {
     if (mode === "single") sendStatus(siteId, "failed", refused, null);
     if (realCli) cliLog(`RUN ${siteId} not run: ${refused}`);
@@ -1303,7 +1315,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
     return { state: "queued", reason: refused, stop: true };
   }
   try {
-    return await runSiteNow(adapter, profile, mode, warning, lane, stop, test, defer);
+    return await runSiteNow(adapter, profile, mode, warning, lane, stop, test, queued);
   } finally {
     afterTrialRun();
   }
@@ -1314,7 +1326,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
  * run from the sidebar (Api.testSite) is run as the command line's test runs are, in this app's
  * own storage: it stops before the final button, reads no Gmail and records no outcome.
  */
-async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, warning: string | undefined, lane: Lane, stop: AbortSignal | undefined, test = false, defer = false): Promise<Settled> {
+async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, warning: string | undefined, lane: Lane, stop: AbortSignal | undefined, test = false, queued: QueuedRun = {}): Promise<Settled> {
   const siteId = adapter.id;
   const park = mode === "park";
   const testing = trial || test;
@@ -1395,7 +1407,10 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
       throw signal.reason;
     },
     // Never in a test run or test YOLO run: a code typed there would create the account.
-    email: adapter.emailed && !testing ? watchedReader(gmailReader(adapter, { signal, startedAt: Date.now(), log: (message) => status("running", message) }), codeAsked) : undefined,
+    // A late link's run looks for it once more, from when its sign-up was sent.
+    email: adapter.emailed && !testing
+      ? watchedReader(gmailReader(adapter, { signal, log: (message) => status("running", message), ...(queued.lateLink ? { startedAt: queued.lateLink, fromStart: true, waitMs: POLL_MS } : { startedAt: Date.now() }) }), codeAsked)
+      : undefined,
     handOff: async (reason) => {
       // A run stopped meanwhile would never resume.
       signal.throwIfAborted();
@@ -1455,12 +1470,19 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     ctx.replies = (at) => replies!.since(at);
     ctx.sending = () => replies!.sending();
     if (warning) status("running", warning);
-    status("running", `Opening ${adapter.name}`);
-    await cdp.goto(adapter.startUrl);
-    await handOffIfBlocked(ctx);
-    arrived = true;
-    await requireSoftPullDisclosure(cdp, adapter);
-    const outcome = await fillOrSignedIn(adapter, withSitePassword(ctx, siteId));
+    let outcome: FillOutcome;
+    if (queued.lateLink) {
+      // Sent already: only its link is opened, from the email that came after its run moved on.
+      arrived = true;
+      outcome = "submitted";
+    } else {
+      status("running", `Opening ${adapter.name}`);
+      await cdp.goto(adapter.startUrl);
+      await handOffIfBlocked(ctx);
+      arrived = true;
+      await requireSoftPullDisclosure(cdp, adapter);
+      outcome = await fillOrSignedIn(adapter, withSitePassword(ctx, siteId));
+    }
     signal.throwIfAborted();
     // The panel moves on to the next site, so the user sees a prequalification's end first.
     const review = mode === "pass" && (adapter.kind ?? "prequal") === "prequal" ? PASS_REVIEW[outcome] : undefined;
@@ -1539,7 +1561,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     }
     return { state: result.state === "failed" ? "failed" : "done", reason: redactReason(profile, result.message) };
   }
-  const settled = recordOutcome(adapter, profile, result, mode, startedAt, defer);
+  const settled = recordOutcome(adapter, profile, result, mode, startedAt, !!queued.defer);
   return { ...settled, ...(wall && result.state !== "cancelled" ? { wall } : {}) };
 }
 
@@ -2058,7 +2080,8 @@ async function runYolo(run: YoloRun, charge: StartedRun = UNCHARGED): Promise<vo
         started = true;
         await first();
         // A site its platform refused once in this run goes under Needs you the second time.
-        return runSite(adapter, await profileForRun(), run.attended ? "pass" : "park", undefined, lane, undefined, false, !entry.platformRefused);
+        const lateLink = entry.lateEmail?.kind === "link" ? Date.parse(entry.lateEmail.since) : undefined;
+        return runSite(adapter, await profileForRun(), run.attended ? "pass" : "park", undefined, lane, undefined, false, { defer: !entry.platformRefused, ...(lateLink ? { lateLink } : {}) });
       },
       lanes: [panelLane(), ...hidden],
       // A command-line run loads its sites no faster than one every --gap seconds.
@@ -2073,6 +2096,9 @@ async function runYolo(run: YoloRun, charge: StartedRun = UNCHARGED): Promise<vo
       // A run the user started runs its failed sites once more at its end; a scheduled run does that
       // itself (schedule.ts), a pass over Needs you waits for the user, and a command-line run ends.
       ...(!run.attended && !scheduled && !cliYoloIds ? { retryAfterMs: RETRY_AFTER_MS } : {}),
+      // At its end, Gmail looked in once more for the codes and links that came after their site's
+      // wait (a test run reads none), each site's own wait kept at WAIT_MS.
+      ...(!run.attended && !cliYoloIds && !trial ? { emailCame: lateEmailCame } : {}),
     });
   } catch (err) {
     // Failed before any site started: a charged run is refunded.
@@ -2082,6 +2108,12 @@ async function runYolo(run: YoloRun, charge: StartedRun = UNCHARGED): Promise<vo
     for (const lane of hidden) lane.close();
     afterTrialRun();
   }
+}
+
+/** Whether `adapter`'s emailed code or link has reached Gmail since `since` (ms): one look, for the sweep at a YOLO run's end. */
+async function lateEmailCame(adapter: Adapter, _kind: "code" | "link", since: number): Promise<boolean> {
+  const reader = gmailReader(adapter, { signal: new AbortController().signal, startedAt: since, fromStart: true, waitMs: POLL_MS, log: () => undefined });
+  return !!reader && "found" in (await reader.read());
 }
 
 function stopYolo(): void {

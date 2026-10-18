@@ -79,6 +79,29 @@ export interface QueueDeps<L> {
    * own, a pass over Needs you waits for the user).
    */
   retryAfterMs?: number;
+  /**
+   * Whether the email with the site's code or link (`kind`) has reached Gmail since `since` (ms):
+   * a sweep at the run's end, for each site left under Needs you as its email didn't come in the
+   * site's own wait (lateEmailSites). Unset: no sweep (a test run reads no Gmail).
+   */
+  emailCame?(adapter: Adapter, kind: "code" | "link", since: number): Promise<boolean>;
+}
+
+/** A site's run left under Needs you as its emailed code or link didn't reach Gmail in its wait (gmailReader's words). */
+const EMAIL_MISSING = /\bNo email from .+ with a (code|link) reached your Gmail\b/;
+
+/**
+ * The sites of a run, with what their site emails, that the sweep at its end looks for in Gmail
+ * once more: those under Needs you for an emailed code or link that didn't come in the site's own
+ * wait (WAIT_MS), once each, so a late one is used rather than left for the user.
+ */
+export function lateEmailSites(run: YoloRun, adapter: (id: string) => Adapter | null): Array<{ entry: YoloSite; adapter: Adapter; kind: "code" | "link" }> {
+  return run.sites.flatMap((entry) => {
+    if (entry.state !== "needs-user" || entry.lateEmail || !EMAIL_MISSING.test(entry.reason)) return [];
+    const site = adapter(entry.id);
+    if (!site?.emailed) return [];
+    return [{ entry, adapter: site, kind: "link" in site.emailed ? ("link" as const) : ("code" as const) }];
+  });
 }
 
 /**
@@ -323,6 +346,8 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
 
   /** Whether the run's failed sites have had their one more run (QueueDeps.retryAfterMs). */
   let retried = deps.retryAfterMs === undefined;
+  /** Whether Gmail has been looked in once more for the emails that didn't come (QueueDeps.emailCame). */
+  let swept = !deps.emailCame;
   for (;;) {
     const seen = ends;
     const more = run.sites.some((s) => s.state === "queued");
@@ -331,7 +356,35 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
         await ended(seen);
         continue;
       }
-      if (run.stopping || retried) break;
+      if (run.stopping) break;
+      if (!swept) {
+        swept = true;
+        // Emails that came after their site's wait: a link is opened, a code's site run once more.
+        const late: YoloSite[] = [];
+        for (const { entry, adapter, kind } of lateEmailSites(run, (id) => {
+          try {
+            return deps.adapter(id);
+          } catch {
+            return null;
+          }
+        })) {
+          if (run.stopping) break;
+          const since = Date.parse(entry.startedAt ?? run.startedAt);
+          if (await deps.emailCame!(adapter, kind, since).catch(() => false)) {
+            Object.assign(entry, { state: "queued", reason: "", lateEmail: { kind, since: new Date(since).toISOString() } });
+            delete entry.need;
+            delete entry.startedAt;
+            delete entry.endedAt;
+            late.push(entry);
+          }
+        }
+        if (late.length) {
+          deps.log?.(`YOLO late emails: ${late.map((e) => e.id).join(" ")}`);
+          deps.publish(run);
+          continue;
+        }
+      }
+      if (retried) break;
       retried = true;
       const again = toRetry(run);
       if (!again.length) break;

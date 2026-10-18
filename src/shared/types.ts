@@ -469,6 +469,12 @@ export interface YoloSite {
    * went back in the queue to wait for it: a second refusal leaves it under Needs you.
    */
   platformRefused?: boolean;
+  /**
+   * Its emailed code or link came only after its run had moved on, found by the sweep at the run's
+   * end: a link is opened from the email, from `since` (ISO, when its sign-up was sent); a code's
+   * site is run once more. Once only.
+   */
+  lateEmail?: { kind: "code" | "link"; since: string };
   /** In an Everything run: the section it is run under (a simple sign-up's is "simple"). */
   section?: SiteSection;
 }

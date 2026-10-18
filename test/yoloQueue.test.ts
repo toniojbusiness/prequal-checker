@@ -263,6 +263,45 @@ test("a failed site is run once more only once, and not at all without the retry
   assert.equal(stopped.sites[0]!.state, "failed");
 });
 
+test("at its end, a run looks in Gmail once more for the codes and links that came late, and runs those sites again, once", async () => {
+  const sites = [site("linked", ["linked.com"]), site("coded", ["coded.com"]), site("never", ["never.com"]), site("asks"), site("ok")];
+  sites[0]!.emailed = { from: ["linked.com"], link: "linked.example" };
+  const run = newRun(sites);
+  const d = deps(sites);
+  const runs: Array<{ id: string; late?: string }> = [];
+  d.runSite = async (a, _lane, entry) => {
+    runs.push({ id: a.id, ...(entry.lateEmail ? { late: entry.lateEmail.kind } : {}) });
+    if (entry.lateEmail) return { state: "done", reason: "Sign-up sent, and the link it emailed you was opened." };
+    if (a.id === "asks") return { state: "needs-user", reason: "Your profile has no answer for: Shoe size", need: "question" };
+    if (a.id === "ok") return { state: "done", reason: "Sign-up sent." };
+    const what = a.id === "linked" ? "link" : "code";
+    return { state: "needs-user", reason: `Sign-up sent, but it may not be finished. No email from ${a.id} with a ${what} reached your Gmail in 45 seconds.`, need: "code" };
+  };
+  const looked: Array<{ id: string; kind: string; since: number }> = [];
+  d.emailCame = async (a, kind, since) => {
+    looked.push({ id: a.id, kind, since });
+    return a.id !== "never";
+  };
+  await runQueue(run, d);
+  assert.deepEqual(looked.map((l) => `${l.id} ${l.kind}`), ["linked link", "coded code", "never code"], "only the sites whose email didn't come, each as its site emails");
+  assert.ok(looked.every((l) => l.since > 0 && l.since <= Date.now()), "from when each site's run started");
+  assert.deepEqual(runs.slice(5), [{ id: "linked", late: "link" }, { id: "coded", late: "code" }], "run again once each, told the email came late");
+  const at = (id: string) => run.sites.find((s) => s.id === id)!;
+  assert.equal(at("linked").state, "done");
+  assert.equal(at("never").state, "needs-user", "left under Needs you as it was");
+  assert.equal(at("asks").state, "needs-user");
+  assert.ok(run.endedAt);
+});
+
+test("without a Gmail sweep, a site whose email didn't come is left under Needs you", async () => {
+  const sites = [site("coded", ["coded.com"])];
+  const d = deps(sites, { outcome: async () => ({ state: "needs-user", reason: "No email from coded with a code reached your Gmail in 45 seconds.", need: "code" }) });
+  const run = newRun(sites);
+  await runQueue(run, d);
+  assert.equal(d.ran.length, 1);
+  assert.equal(run.sites[0]!.state, "needs-user");
+});
+
 test("spaces the starts of sites running at once", async () => {
   const sites = ["a", "b", "c", "d"].map((id) => site(id));
   const d = deps(sites, { spacingMs: 100, ms: 500 });
