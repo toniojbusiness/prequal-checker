@@ -22,6 +22,7 @@ export const RELEASE_NOTES: readonly ReleaseNotes[] = [
       "YOLO Everything: run every section in one go.",
       "Sites at once now matches what your computer can handle.",
       "Runs move on faster when a site's email code doesn't arrive.",
+      "More sign-ups succeed: smarter retries, late emails caught, fewer blocked clicks.",
     ],
   },
   {
