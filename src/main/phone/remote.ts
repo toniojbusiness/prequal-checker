@@ -2,6 +2,7 @@ import { boxKey, type BoxKey, codeKey, computerProofOf, newPairId, newPairingCod
 import { commandOf, type ComputerMessage, type PhoneCommand, type PromptView, type QuestionAsked, type StateMessage, type YoloPlanView } from "../../shared/phoneProtocol";
 import { RelayClient, type RelayFrame, type RelayOptions } from "../../shared/relayClient";
 import type { PairedPhoneView, PhonePairingView, PhoneView, YoloScope } from "../../shared/types";
+import { ApiError } from "../api/apiClient";
 import type { PhoneService } from "../api/phoneService";
 import { qrCode, qrPath } from "./qr";
 import { type KeptPair, type KeptPhones, NO_PHONES, type PhoneStore } from "./store";
@@ -72,10 +73,15 @@ export interface RemoteDeps {
 /** Why a phone's command isn't acted on, while remote control is off. */
 export const REMOTE_OFF = "Remote control is off on this computer. Turn it on in OneProfile's Phone card to start or stop runs from your phone.";
 
-/** A backend error, in the user's words, for the Phone card. */
-function problemOf(err: unknown): string {
-  return `The phones couldn't be reached: ${err instanceof Error ? err.message : String(err)}`;
+/** A backend error, in the user's words, for the Phone card: null for one that passes by itself (this computer not registered yet, as it signs in). */
+function problemOf(err: unknown): string | null {
+  if (err instanceof ApiError && err.code === "device_unregistered") return null;
+  if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) return "OneProfile's servers couldn't be reached, so your phones can't be listed now. It tries again in a moment.";
+  return `Your phones couldn't be listed just now (${err instanceof ApiError && err.code ? err.code : err instanceof Error ? err.message : String(err)}). It tries again in a moment.`;
 }
+
+/** How soon the paired phones are asked for again after the backend couldn't say. */
+const SYNC_RETRY_MS = 30_000;
 
 export class RemoteControl {
   private account: string | null = null;
@@ -192,8 +198,16 @@ export class RemoteControl {
       this.changed();
     } catch (err) {
       this.problem = problemOf(err);
+      if (this.problem) setTimeout(() => void (account === this.account && this.problem && this.sync()), SYNC_RETRY_MS);
     }
     this.show();
+  }
+
+  /** Asks the backend for the paired phones again, and listens for them: as this computer becomes one of the account's (it signed in). */
+  refresh(): void {
+    if (!this.account || !this.deps.phone()) return;
+    void this.sync();
+    if (this.kept.pairs.length) this.relay.start();
   }
 
   /** Turns remote control on or off; the phones watching are told. */
@@ -300,6 +314,8 @@ export class RemoteControl {
   }
 
   private dropPair(pairId: string): void {
+    // The pairing that made it, still shown as paired, goes with it.
+    if (this.pairing?.pairId === pairId) this.pairing = null;
     this.kept.pairs = this.kept.pairs.filter((p) => p.pairId !== pairId);
     this.save();
     this.watching.delete(pairId);

@@ -2547,10 +2547,11 @@ fieldset.field legend {
 
 .phone-code {
   margin: 2px 0 0;
-  font-size: var(--text-3xl);
+  font-size: var(--text-2xl);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
   color: var(--text);
 }
 

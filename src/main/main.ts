@@ -28,7 +28,7 @@ import { registerBackupIpc } from "./backupIpc";
 import { BackupSync } from "./backupSync";
 import { BUILD, HEALTH_EMAIL } from "./buildMode";
 import { enterCode, followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
-import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
+import { beforeContinue, fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
 import type { Adapter, AdapterContext, EmailReader, SubmitReport } from "./adapters/types";
 import { CodeQuotas, countsAccounts, quotaFile, type CodeResult, type QuotaState } from "./codeQuota";
@@ -2461,6 +2461,24 @@ async function phoneSnapshot(): Promise<HostSnapshot> {
     running = yoloRunning(yolo!, statuses, redact, Date.now(), several, place);
   } else if (activeRun?.status) {
     running = siteRunning(adapters.find((a) => a.id === activeRun!.status!.siteId)?.name ?? "A site", activeRun.status, redact);
+  } else if (scheduled) {
+    // Between its YOLO runs, or waiting to run its failed sites again: what it did so far.
+    const { run } = scheduled;
+    const sum = (key: "done" | "needsYou" | "failed" | "skipped") => run.passes.reduce((n, p) => n + (p[key] ?? 0), 0);
+    const ended = sum("done") + sum("needsYou") + sum("failed") + sum("skipped");
+    running = {
+      kind: "yolo",
+      title: "Scheduled run",
+      startedAt: run.dueAt,
+      total: ended,
+      ended,
+      done: sum("done"),
+      needs: sum("needsYou"),
+      failed: sum("failed"),
+      now: [],
+      stopping: !!run.stopping,
+      ...(run.retryAt ? { waiting: { until: run.retryAt, reason: "Its failed sites run once more then." } } : {}),
+    };
   } else if (health) {
     const checked = health.check.sites.filter((s) => s.state === "checked").length;
     running = { kind: "health", title: "Health check", total: health.check.sites.length, ended: checked, done: checked, needs: 0, failed: 0, now: [], stopping: health.check.stopping };
@@ -2613,12 +2631,14 @@ function phoneReader(reader: EmailReader | undefined, adapter: Adapter): EmailRe
 async function handOffPrompt(adapter: Adapter, reason: string, redacted: string): Promise<PromptHandle | null> {
   if (!remote?.phoneWatching()) return null;
   const need = needOf(reason);
-  if (need === "code") return remote.prompt({ site: adapter.name, kind: "code", reason: redacted, canSkip: true });
+  // The run's words, but the clause to click the sidebar's Continue: the phone has its own buttons.
+  const said = beforeContinue(redacted);
+  if (need === "code") return remote.prompt({ site: adapter.name, kind: "code", reason: `${adapter.name} is waiting for the code it emailed you. Type it here, and it goes in the site's code box.`, canSkip: true });
   if (need === "question") {
     const questions = (await loadProfile())?.siteQuestions.filter((q) => q.site === adapter.id && !q.answer && (q.control === "text" || q.options.length)) ?? [];
-    if (questions.length) return remote.prompt({ site: adapter.name, kind: "question", reason: redacted, questions: questions.map(({ question, control, options }) => ({ question, control, options })), canSkip: true });
+    if (questions.length) return remote.prompt({ site: adapter.name, kind: "question", reason: said, questions: questions.map(({ question, control, options }) => ({ question, control, options })), canSkip: true });
   }
-  return remote.prompt({ site: adapter.name, kind: "step", reason: `${redacted} This needs you at the computer.`, canSkip: true });
+  return remote.prompt({ site: adapter.name, kind: "step", reason: `${said} That needs you at the computer: do it in the site panel there, or skip this site from here.`, canSkip: true });
 }
 
 /** A YOLO run's end, told to each phone that asked: the run's summary (not a pass over Needs you's, nor each of a scheduled run's YOLO runs, whose own end is told). */
@@ -5258,6 +5278,8 @@ let deviceSeen: DevicesView["state"] | null = null;
  * the account changes: once it is an active device.
  */
 function devicesChanged(view: DevicesView): void {
+  // The paired phones too: the backend lists a computer's only once it is one of the account's.
+  if (view.state === "active") remote?.refresh();
   // The backup waits for this computer to be one of the account's.
   if (view.state === "active" && view.state !== deviceSeen && backupSync?.current().state !== "on") void backupSync?.refresh();
   if (!catalogBuild || view.state === deviceSeen) return;

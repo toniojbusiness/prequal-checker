@@ -38,7 +38,7 @@ let relayOnline = false;
 let computerOnline = false;
 
 /** The pairing code from the QR code's address (#pair=...), kept for after the sign-in. */
-const fromAddress = (() => {
+let fromAddress = (() => {
   const match = /[#&]pair=([0-9A-Za-z-]{8,9})/.exec(location.hash);
   const code = match ? readPairingCode(match[1]!) : null;
   if (code) {
@@ -165,7 +165,7 @@ function renderSignIn(): void {
     h("label", { className: "field" }, h("span", { textContent: "Email" }), email),
     h("label", { className: "field" }, h("span", { textContent: "Password" }), password),
     h("button", { type: "submit", className: "primary wide", textContent: "Sign in" }),
-    h("p", { className: "muted small", textContent: "Forgot your password, or no account yet? Use OneProfile on your computer: then sign in here." }),
+    h("p", { className: "muted small", textContent: "Forgot your password, or don't have an account yet? Use OneProfile on your computer, then sign in here." }),
   );
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -209,7 +209,9 @@ function renderPair(): void {
     "form",
     { className: "card form" },
     h("h2", { textContent: "Pair with your computer" }),
-    h("ol", { className: "steps" }, h("li", { textContent: "In OneProfile on your computer, find the Phone card and choose Pair a phone." }), h("li", { textContent: "Enter the code it shows." })),
+    fromAddress
+      ? h("p", { className: "muted", textContent: "The code from your computer's QR code is filled in. Check it matches the one your computer shows, then pair." })
+      : h("ol", { className: "steps" }, h("li", { textContent: "In OneProfile on your computer, find the Phone card and choose Pair a phone." }), h("li", { textContent: "Enter the code it shows." })),
     h("label", { className: "field" }, h("span", { textContent: "Pairing code" }), code),
     h("button", { type: "submit", className: "primary wide", textContent: "Pair" }),
     h("p", { className: "muted small", textContent: "Your profiles stay on your computer: this phone never gets them. What the two say to each other is encrypted end to end." }),
@@ -224,6 +226,7 @@ function renderPair(): void {
     void link.pairWith(code.value).then(
       () => {
         sessionStorage.removeItem("pairCode");
+        fromAddress = null;
         say("Paired. Your computer's runs show here.");
         go("home");
       },
@@ -298,7 +301,7 @@ function drawRunning(running: RunningView | null): void {
     ...(running.kind !== "site" ? [h("p", { className: "progress" }, h("strong", { textContent: String(running.ended) }), ` of ${running.total} sites`, ...(running.left ? [h("span", { className: "left", textContent: running.left })] : [])), meter] : []),
     ...(running.section ? [h("p", { className: "muted", textContent: `Now: ${running.section}` })] : []),
     ...(counts ? [h("p", { className: "muted", textContent: counts })] : []),
-    ...(running.waiting ? [h("p", { className: "wait", textContent: running.waiting.reason })] : []),
+    ...(running.waiting ? [h("p", { className: "wait", textContent: `${running.waiting.reason} Next at ${new Date(running.waiting.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.` })] : []),
     ...(running.now.length ? [h("ul", { className: "now" }, ...running.now.map((n) => h("li", { className: n.needsYou ? "asks" : "" }, h("span", { className: "site", textContent: n.site }), h("span", { className: "step", textContent: n.step }))))] : []),
     ...(state?.remote ? [stop] : []),
   );

@@ -40,8 +40,10 @@ export function connectHandler(options: PhoneRouteOptions = {}) {
         expiresAt: expiry(at, CONNECTION_SECONDS),
       };
       await table.connect(ticket.userId, connection);
+      // Read again once this one is recorded: a computer and its phone connecting at once each see the other in one read or the other.
+      const current = await table.record(ticket.userId, at);
       for (const pair of pairs) {
-        const others = connectionsOf(record, pair)[ticket.side === "computer" ? "phone" : "computer"];
+        const others = connectionsOf(current, pair)[ticket.side === "computer" ? "phone" : "computer"];
         await broadcast(relay(), table, ticket.userId, others, { type: "presence", pairId: pair.pairId, side: ticket.side, online: true }, log);
       }
       log.info("relay connected", { side: ticket.side });
