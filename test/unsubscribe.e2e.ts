@@ -98,7 +98,7 @@ app.whenReady().then(async () => {
     const before = asked.length;
     const http = await pageUnsubscribe(at("news.example.test", "/done"), never);
     assert.equal(http.state, "needs-you");
-    assert.match(http.why!, /https/);
+    assert.match(http.why!, /isn't a secure page/);
     assert.equal(asked.length, before, "not asked for");
   });
 
