@@ -1,7 +1,7 @@
 import type { AccountRecord, SubscriptionItem, TrialItem } from "./accounts.ts";
 import { businessRuns, businessState, type BusinessState, businessSubscription } from "./business.ts";
 import { timestamp } from "./http.ts";
-import { runItem, stillOn } from "./payments.ts";
+import { type Interval, isInterval, runItem, stillOn } from "./payments.ts";
 import { BUSINESS_PLAN, isPlan, type PlanId, RUN_PLAN, TESTER_PLAN, TRIAL_FINISH_MINUTES, TRIAL_SIGNUPS } from "./plans.ts";
 import { grantState, type GrantState } from "./roles.ts";
 
@@ -61,8 +61,11 @@ export interface AccountStatus {
   access: { allowed: boolean; reason: AccessReason };
   /** The trial's sign-ups: how many it has, has taken and has left (none, once over). */
   trial: { plan: PlanId | null; startedAt: string; signups: number; signupsUsed: number; signupsLeft: number } | null;
-  /** `followedBy`: the plan that follows a cancelled one at its end (Run, where the account moved to it). */
-  subscription: { status: string; plan: PlanId | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null; followedBy: PlanId | null } | null;
+  /**
+   * `interval`: how often it bills (a month or a year; null for Run's, which charges by the run);
+   * `followedBy`: the plan that follows a cancelled one at its end (Run, where the account moved to it).
+   */
+  subscription: { status: string; plan: PlanId | null; interval: Interval | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null; followedBy: PlanId | null } | null;
   /** The owner's grant of tester access, running or not, and how it stands; null for an account never made a tester. */
   tester: { state: GrantState; grantedAt: string; endsAt: string | null; cancelledAt: string | null } | null;
   /** The owner's invitation to OneProfile Business, running or not, and how it stands (business.ts); null for an account never invited. Its note is the owner's alone. */
@@ -128,6 +131,8 @@ export function accountStatus(record: StatusInput, now: Date): AccountStatus {
       ? {
           status: subscription.status,
           plan: planOf(subscription.plan),
+          // An item written before yearly Pro has none: every subscription was monthly then.
+          interval: subscription.plan === RUN_PLAN ? null : isInterval(subscription.interval) ? subscription.interval : "month",
           currentPeriodEnd: subscription.currentPeriodEnd ?? null,
           cancelAtPeriodEnd: subscription.cancelAtPeriodEnd === true,
           graceEndsAt: Number.isFinite(graceEnds) ? timestamp(new Date(graceEnds)) : null,

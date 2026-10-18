@@ -104,7 +104,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   function showPlan(next: PlanView, ask = ++planAsk): void {
     if (ask !== planAsk) return;
     // Stripe's page said to wait for the plan here: once it shows, that's said.
-    if (upgradeSaid && plan && next.state !== "unknown" && (next.state !== plan.state || next.plan !== plan.plan || next.periodEnd !== plan.periodEnd || next.cancelAtPeriodEnd !== plan.cancelAtPeriodEnd)) upgradeSaid = null;
+    if (upgradeSaid && plan && next.state !== "unknown" && (next.state !== plan.state || next.plan !== plan.plan || next.periodEnd !== plan.periodEnd || next.cancelAtPeriodEnd !== plan.cancelAtPeriodEnd || next.interval !== plan.interval)) upgradeSaid = null;
     const before = plan;
     if (next.state !== "unknown" || !plan) plan = next;
     // The computers allowed are the plan's: a new plan (subscribed, switched, ended) lists them again,
@@ -136,7 +136,9 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       // plan; but at the computer limit, whose panel below offers the switch to Pro, not twice.
       const switches = devices?.state === "limit" ? [] : screen.actions.filter((action) => action.kind === "switch").map((action) => upgradeButton(action, "link"));
       if (!screen.note && !switches.length) return row;
-      return h("div", { className: "account-plan-block" }, row, h("div", { className: "account-plan-more" }, ...(screen.note ? [h("p", { className: "account-line", textContent: screen.note })] : []), ...switches));
+      // The switches as one group, so they end the row together, or go under the note together.
+      const group = switches.length ? [h("div", { className: "account-plan-switches" }, ...switches)] : [];
+      return h("div", { className: "account-plan-block" }, row, h("div", { className: "account-plan-more" }, ...(screen.note ? [h("p", { className: "account-line", textContent: screen.note })] : []), ...group));
     }
     const buttons = screen.actions.map((action, i) => upgradeButton(action, i === screen.actions.length - 1 ? "primary" : "secondary"));
     // With no backend in the build, one note in the buttons' place, not one each.
@@ -158,7 +160,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       if (!upgrade?.open) return;
       b.disabled = true;
       upgradeSaid = null;
-      api.startUpgrade(action.kind, action.plan).then(
+      api.startUpgrade(action.kind, action.plan, action.interval).then(
         (next) => {
           upgrade = next;
           upgradeSaid = next.message;
@@ -538,7 +540,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       "form",
       { className: "device-confirm account-delete", noValidate: true, ariaLabel: "Delete your OneProfile account" },
       h("p", { className: "account-subhead", textContent: "Delete your OneProfile account? This can't be undone." }),
-      h("p", { textContent: "Any plan ends now, with no refund for the rest of its month, and Stripe removes your card. Your computers are signed out, and everything our servers hold about the account is deleted." }),
+      h("p", { textContent: "Any plan ends now, with no refund for the rest of its billing period, and Stripe removes your card. Your computers are signed out, and everything our servers hold about the account is deleted." }),
       h("p", { className: "account-line", textContent: "Kept: Stripe's record of your payments, as the law requires; and, for each computer that had the free trial, a scrambled code that names no account, so it has no second trial. Download your data first for a copy." }),
       h("label", { className: "agree" }, profiles, h("span", { textContent: "Also delete my profiles on this computer" })),
       hint,

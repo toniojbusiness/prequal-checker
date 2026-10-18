@@ -123,7 +123,7 @@ async function setUp() {
   /** Stripe's Business subscription for `userId` on the price made for it, and the webhook's event about it. */
   const subscribed = async (userId: string, more: Partial<ProviderSubscription> = {}) => {
     const customerId = String(memory.item(`USER#${userId}`, "ACCOUNT")?.providerCustomerId ?? "cus_1");
-    const subscription: ProviderSubscription = { id: `sub_${userId.slice(-4)}`, customerId, status: "active", plan: "business", currentPeriodEnd: "2026-11-14T12:00:00Z", cancelsAt: null, endedAt: null, userId, itemId: "si_1", runFrom: null, priceAccount: userId, ...more };
+    const subscription: ProviderSubscription = { id: `sub_${userId.slice(-4)}`, customerId, status: "active", plan: "business", interval: "month", currentPeriodEnd: "2026-11-14T12:00:00Z", cancelsAt: null, endedAt: null, userId, itemId: "si_1", runFrom: null, priceAccount: userId, ...more };
     stripe.subscriptions.set(subscription.id, subscription);
     const delivery = stripe.deliver({ type: "customer.subscription.updated", subscriptionId: subscription.id, customerId, created: clock.toISOString() });
     const answer = await webhook({ ...event("POST /webhooks/stripe"), body: delivery.body, isBase64Encoded: delivery.isBase64Encoded, headers: delivery.headers });

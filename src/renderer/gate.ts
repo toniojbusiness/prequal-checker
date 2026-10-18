@@ -315,7 +315,7 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
     const b = button(`${kind} gate-plan`, action.label, () => {
       if (!upgrade?.open) return;
       b.disabled = true;
-      api.startUpgrade(action.kind, action.plan).then(
+      api.startUpgrade(action.kind, action.plan, action.interval).then(
         (next) => {
           upgrade = next;
           upgradeSaid = next.message;

@@ -7,7 +7,8 @@ import type { PromotionRequest, ProviderPromotion } from "./promotions.ts";
  * Payments (Phase 8, docs/aws-architecture.md): what the backend asks of its payment provider,
  * Stripe (stripe.ts), as an interface the routes and tests share. The provider holds the cards and
  * takes the money; the backend only opens its pages (Checkout to subscribe to Pro or Business or
- * save a card for Run, the customer portal to change the card or cancel), makes each Business
+ * save a card for Run, the customer portal to change the card, move Pro between monthly and
+ * yearly, or cancel), makes each Business
  * account's own price as the owner invites it, changes it or ends it (business.ts), charges a OneProfile Run account's
  * saved card as each run starts and refunds a charged run that never started (runs.ts), makes and
  * ends the owner's promo codes and puts referral credits on a customer's balance (promotions.ts,
@@ -16,12 +17,20 @@ import type { PromotionRequest, ProviderPromotion } from "./promotions.ts";
  * account's SUBSCRIPTION item. Nothing the app says about a payment is ever believed.
  */
 
-/** The plans with a price in the provider: Pro's, monthly. Run's runs are charged by amount, one payment a run. */
+/** The plans with a price in the provider: Pro's, monthly and yearly. Run's runs are charged by amount, one payment a run. */
 export const PRICED_PLANS = ["pro"] as const;
 export type PricedPlan = (typeof PRICED_PLANS)[number];
 
-/** Each priced plan's price, found in the provider by this lookup key (backend/scripts/stripe.ts makes it), never by an id written in code. */
-export const PRICE_LOOKUP_KEYS: Readonly<Record<PricedPlan, string>> = { pro: "oneprofile-pro-monthly-199" };
+/** How often a priced plan bills: each month, or each year, the same plan either way. */
+export const INTERVALS = ["month", "year"] as const;
+export type Interval = (typeof INTERVALS)[number];
+
+export function isInterval(value: unknown): value is Interval {
+  return typeof value === "string" && (INTERVALS as readonly string[]).includes(value);
+}
+
+/** Each priced plan's prices, by interval, found in the provider by these lookup keys (backend/scripts/stripe.ts makes them), never by an id written in code. */
+export const PRICE_LOOKUP_KEYS: Readonly<Record<PricedPlan, Readonly<Record<Interval, string>>>> = { pro: { month: "oneprofile-pro-monthly-199", year: "oneprofile-pro-yearly-699" } };
 
 /**
  * The lookup keys of each priced plan's prices before: archived by the setup script, so no checkout
@@ -35,6 +44,14 @@ export const RETIRED_PRICE_LOOKUP_KEYS: Readonly<Record<PricedPlan, readonly str
  * the provider's. Business's is agreed per account, a price of its own (businessLookupKey).
  */
 export const PLAN_PRICES_CENTS: Readonly<Record<"pro" | "run", number>> = { pro: 19900, run: 5000 };
+
+/** What each priced plan costs a year, in US cents, billed yearly: the terms' (legal/terms-of-service.md, section 4). */
+export const YEARLY_PRICES_CENTS: Readonly<Record<PricedPlan, number>> = { pro: 69900 };
+
+/** What the priced plan `plan` costs each `interval`, in US cents. */
+export function priceCents(plan: PricedPlan, interval: Interval): number {
+  return interval === "year" ? YEARLY_PRICES_CENTS[plan] : PLAN_PRICES_CENTS[plan];
+}
 
 /** Run's product in the provider, which an on-session payment of a run names (backend/scripts/stripeSetup.ts makes it). */
 export const RUN_PRODUCT = "oneprofile-run";
@@ -52,7 +69,7 @@ export const RUN_FROM_METADATA = "oneprofile_run_from";
 
 /** The plan a price's lookup key is for (its price now, or one before), or null for a price that isn't a priced plan's. */
 export function planOfLookupKey(key: string | null | undefined): PricedPlan | null {
-  return PRICED_PLANS.find((plan) => PRICE_LOOKUP_KEYS[plan] === key || RETIRED_PRICE_LOOKUP_KEYS[plan].includes(key ?? "")) ?? null;
+  return PRICED_PLANS.find((plan) => INTERVALS.some((interval) => PRICE_LOOKUP_KEYS[plan][interval] === key) || RETIRED_PRICE_LOOKUP_KEYS[plan].includes(key ?? "")) ?? null;
 }
 
 /** A subscription as the provider says it is now: what the webhook writes from, read again from its API for every event. */
@@ -63,6 +80,8 @@ export interface ProviderSubscription {
   status: string;
   /** The plan its price is for, by the price's lookup key; null for a price that isn't a plan's. */
   plan: PlanId | null;
+  /** How often its price bills (a month, a year); null for any other. */
+  interval: Interval | null;
   /** The end of the period paid for, ISO 8601. */
   currentPeriodEnd: string | null;
   /** When it ends rather than renews, where it is set to (cancelled at the period's end, or at a time); null while it renews. */
@@ -182,12 +201,12 @@ export interface PaymentProvider {
   deleteCustomer(customerId: string): Promise<void>;
   /**
    * A Checkout page for the account `userId` (its client_reference_id) and the customer, coming
-   * back to `successUrl` or `cancelUrl`: for Pro, subscribing to its price (found by its lookup
-   * key); for Business, to the account's own price (`priceId`, its invitation's); for Run, saving a
+   * back to `successUrl` or `cancelUrl`: for Pro, subscribing to its price for `interval` (found by
+   * its lookup key: monthly where none is given); for Business, to the account's own price (`priceId`, its invitation's); for Run, saving a
    * card for the runs to be charged on as they start (setup mode, no subscription). Any of the
    * customer's checkouts still open are closed first, so only one can be completed.
    */
-  createCheckout(request: { userId: string; customerId: string; plan: PlanId; priceId?: string; successUrl: string; cancelUrl: string }): Promise<{ url: string }>;
+  createCheckout(request: { userId: string; customerId: string; plan: PlanId; interval?: Interval; priceId?: string; successUrl: string; cancelUrl: string }): Promise<{ url: string }>;
   /**
    * A monthly price of `amountCents` on Business's product, made for the account `userId` alone (its
    * metadata says whose), its lookup key moved to it (businessLookupKey): the price id.
@@ -202,8 +221,12 @@ export interface PaymentProvider {
    * paid period's end. Resolves to when it ends.
    */
   endSubscription(id: string, when: "now" | "period_end"): Promise<{ endsAt: string }>;
-  /** A customer portal session, returning to `returnUrl`: the card, the invoices, cancelling Pro at the period's end and renewing it. */
-  createPortal(request: { customerId: string; returnUrl: string }): Promise<{ url: string }>;
+  /**
+   * A customer portal session, returning to `returnUrl`: the card, the invoices, Pro between monthly
+   * and yearly, cancelling Pro at the period's end and renewing it. With `switchTo`, it opens on
+   * confirming the move of that Pro subscription's item to Pro's price for the interval.
+   */
+  createPortal(request: { customerId: string; returnUrl: string; switchTo?: { subscriptionId: string; itemId: string; interval: Interval } }): Promise<{ url: string }>;
   /** The event `body` (the request's exact bytes) is, if `signature` is the provider's for it; SignatureInvalid otherwise. */
   verifyWebhook(body: Buffer, signature: string | undefined): Promise<WebhookEvent>;
   /** The subscription `id` as the provider has it now; null where it has none. */
@@ -298,6 +321,7 @@ export function subscriptionItemFor(subscription: ProviderSubscription, previous
     provider: "stripe",
     providerSubscriptionId: subscription.id,
     plan: subscription.plan,
+    ...(subscription.interval ? { interval: subscription.interval } : {}),
     ...(subscription.currentPeriodEnd ? { currentPeriodEnd: subscription.currentPeriodEnd } : {}),
     cancelAtPeriodEnd: false,
     lastEventAt: eventAt,

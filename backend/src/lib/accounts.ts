@@ -147,6 +147,8 @@ export interface SubscriptionItem {
   /** One of SUBSCRIPTION_STATUSES (accountState.ts). */
   status: string;
   plan: string;
+  /** How often its price bills ("month", "year": payments.ts's INTERVALS); none on an item written before yearly Pro, all monthly, and on Run's. */
+  interval?: string;
   currentPeriodEnd?: string;
   cancelAtPeriodEnd?: boolean;
   /** When the first payment failed, for PAST_DUE: its grace runs from it. */

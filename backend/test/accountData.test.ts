@@ -108,6 +108,7 @@ const subscription = (more: Partial<ProviderSubscription> = {}): ProviderSubscri
   customerId: "cus_1",
   status: "active",
   plan: "pro",
+  interval: "month",
   currentPeriodEnd: "2026-11-14T12:00:00Z",
   cancelsAt: null,
   endedAt: null,

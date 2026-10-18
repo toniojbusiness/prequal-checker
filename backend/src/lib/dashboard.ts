@@ -2,7 +2,7 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import { type AccountRecord, emptyRecord, sortInto } from "./accounts.ts";
 import { type AccountState, accountStatus, type AccountStatus } from "./accountState.ts";
-import { PLAN_PRICES_CENTS } from "./payments.ts";
+import { PLAN_PRICES_CENTS, YEARLY_PRICES_CENTS } from "./payments.ts";
 import type { Log } from "./log.ts";
 import type { People, Person } from "./people.ts";
 import type { RunItem } from "./runs.ts";
@@ -213,7 +213,8 @@ export function overviewOf(snapshot: Snapshot, people: readonly Person[], owners
     if (customer.state !== "ACTIVE" || (customer.plan !== "pro" && customer.plan !== "business")) continue;
     const record = snapshot.records.get(customer.userId)!;
     const id = record.subscription?.providerSubscriptionId;
-    const own = customer.plan === "pro" ? PLAN_PRICES_CENTS.pro : (record.business?.priceCents ?? 0);
+    // Where Stripe couldn't say: the plan's price a month, a yearly Pro's twelfth.
+    const own = customer.plan === "pro" ? (record.subscription?.interval === "year" ? Math.round(YEARLY_PRICES_CENTS.pro / 12) : PLAN_PRICES_CENTS.pro) : (record.business?.priceCents ?? 0);
     const cents = amounts && id ? (amounts.get(id) ?? own) : own;
     const into = customer.plan === "pro" ? pro : business;
     into.subscriptions++;

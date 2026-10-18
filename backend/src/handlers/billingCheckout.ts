@@ -5,14 +5,15 @@ import { type BillingOptions, billingDeps, billingPages, billingRefusal, fitsPla
 import { businessOpen } from "../lib/business.ts";
 import { signedIn } from "../lib/caller.ts";
 import { json, jsonBody, route } from "../lib/http.ts";
+import { INTERVALS, isInterval } from "../lib/payments.ts";
 import { BUSINESS_PLAN, isPlan, PLANS, RUN_PLAN } from "../lib/plans.ts";
 
 /**
- * POST /billing/checkout {plan} (docs/api-contract.md): where the app's Subscribe and Switch
- * buttons lead, opened in the browser. A Stripe Checkout page for the account's own Stripe customer
- * (made the first time, with its verified email for receipts, and linked to the account), the
- * account's user id as its client_reference_id, so the webhook knows whose it is: for Pro,
- * subscribing to its monthly price; for Run, saving the card each run is charged on as it starts
+ * POST /billing/checkout {plan, interval} (docs/api-contract.md): where the app's Subscribe and
+ * Switch buttons lead, opened in the browser. A Stripe Checkout page for the account's own Stripe
+ * customer (made the first time, with its verified email for receipts, and linked to the account),
+ * the account's user id as its client_reference_id, so the webhook knows whose it is: for Pro,
+ * subscribing to its monthly or yearly price (`interval`, "month" where none is given); for Run, saving the card each run is charged on as it starts
  * (setup mode: nothing charged now, nothing recurring); for Business, subscribing to the account's
  * own monthly price, its invitation's.
  *
@@ -25,7 +26,10 @@ import { BUSINESS_PLAN, isPlan, PLANS, RUN_PLAN } from "../lib/plans.ts";
  * table's Run), moving to Run already, or with Pro's payment to fix first, the customer portal. A
  * move from Pro to Run saves the card now, and Pro runs to the end of the month paid for, then Run
  * follows (the webhook sets it so); a move from Run to Pro is Pro's checkout, which once paid takes
- * Run's place. A move to a plan the account's computers or people don't fit is refused (409
+ * Run's place. A move between Pro monthly and Pro yearly, its subscription on and renewing, is the
+ * customer portal's confirmation of it (the portal's settings charge the yearly price at once, less
+ * the month's unused part, or credit the year's unused part to the charges after: stripeSetup.ts).
+ * A move to a plan the account's computers or people don't fit is refused (409
  * plan_too_small): the terms say computers over the plan's must be removed first, and Run's any
  * number of people don't fit Pro's 2.
  *
@@ -40,8 +44,12 @@ export function checkoutHandler(accounts: () => Accounts, options: BillingOption
       const now = deps.now();
       const refusal = billingRefusal(record, caller, "checkout", now);
       if (refusal) return refusal;
-      const plan = jsonBody(event)?.plan;
-      if (!isPlan(plan)) return json(400, { error: "bad_request", message: `The body is {"plan": "${PLANS.join('" | "')}"}` });
+      const body = jsonBody(event);
+      const plan = body?.plan;
+      const interval = body?.interval ?? "month";
+      if (!isPlan(plan) || !isInterval(interval) || (interval !== "month" && plan !== "pro")) {
+        return json(400, { error: "bad_request", message: `The body is {"plan": "${PLANS.join('" | "')}", "interval": "${INTERVALS.join('" | "')}"}, a yearly one Pro's alone` });
+      }
       const invite = businessOpen(record.business, now) ? record.business : null;
       if (plan === BUSINESS_PLAN && !invite) {
         deps.log.warn("business checkout refused", { reason: "business_not_invited" });
@@ -60,14 +68,18 @@ export function checkoutHandler(accounts: () => Accounts, options: BillingOption
         if (!customerId) throw new Error("The account has no ACCOUNT item, though its terms were accepted");
         deps.log.info("payment customer linked", { made: made === customerId });
       }
-      const portal = async (reason: string) => {
-        const { url } = await provider.createPortal({ customerId, returnUrl: pages.done });
-        deps.log.info("billing portal opened", { reason, plan });
+      const portal = async (reason: string, switchTo?: { subscriptionId: string; itemId: string }) => {
+        const { url } = await provider.createPortal({ customerId, returnUrl: pages.done, ...(switchTo ? { switchTo: { ...switchTo, interval } } : {}) });
+        deps.log.info("billing portal opened", { reason, plan, interval });
         return json(200, { url, opens: "portal" });
       };
 
       // Stripe's word on Pro, not the table's; Run has no subscription, so the table's word on it.
       const [live] = await provider.liveSubscriptions(customerId);
+      // Pro the other way, monthly or yearly: the portal's confirmation of the move, for a subscription on and renewing (one ending, or moving to Run, is renewed in the portal first).
+      if (plan === "pro" && live?.plan === "pro" && live.interval && live.interval !== interval && (live.status === "active" || live.status === "trialing") && !live.cancelsAt && live.itemId) {
+        return portal("interval_switch", { subscriptionId: live.id, itemId: live.itemId });
+      }
       const status = accountStatus({ ...record, owner: caller.owner }, now);
       const onRun = status.plan === RUN_PLAN && status.access.allowed;
       const movingToRun = status.subscription?.followedBy === RUN_PLAN;
@@ -81,8 +93,8 @@ export function checkoutHandler(accounts: () => Accounts, options: BillingOption
           return json(409, { error: "plan_too_small", plan, maxDevices: fit.maxDevices, maxProfiles: fit.maxProfiles, devices: fit.devices, profiles: fit.profiles });
         }
       }
-      const { url } = await provider.createCheckout({ userId: caller.userId, customerId, plan, ...(invite ? { priceId: invite.priceId } : {}), successUrl: pages.success, cancelUrl: pages.cancel });
-      deps.log.info("checkout opened", { plan, switching: !!live || onRun });
+      const { url } = await provider.createCheckout({ userId: caller.userId, customerId, plan, ...(plan === "pro" ? { interval } : {}), ...(invite ? { priceId: invite.priceId } : {}), successUrl: pages.success, cancelUrl: pages.cancel });
+      deps.log.info("checkout opened", { plan, interval, switching: !!live || onRun });
       return json(200, { url, opens: "checkout" });
     }),
     deps.log,
