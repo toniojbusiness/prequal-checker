@@ -16,6 +16,15 @@ export interface ReleaseNotes {
 
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "1.3.1",
+    notes: [
+      "Switch to yearly and pay only the difference: moving OneProfile Pro from monthly to yearly charges the year less the unused part of your month, and shows you the amount before you confirm.",
+      "YOLO Everything: run every section in one go.",
+      "Sites at once now matches what your computer can handle.",
+      "Runs move on faster when a site's email code doesn't arrive.",
+    ],
+  },
+  {
     // The first version that shows its notes: it tells of what came since the last version
     // customers were told about, 1.2.9's included, as no app showed 1.2.9's.
     version: "1.3.0",

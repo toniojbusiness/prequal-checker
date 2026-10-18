@@ -180,11 +180,14 @@ app.whenReady().then(async () => {
       assert.equal(await chip("needs"), simple.filter((s) => needsYou(records[s.id])).length);
       const shown = (await rendered()).filter((i) => i.key.startsWith("site:")).map((i) => i.key.slice("site:".length));
       assert.ok(shown.length > 0 && shown.every((id) => simple.some((s) => s.id === id)), "only simple sign-ups are listed");
+      // Its confirmation plans the section shown and Everything, to pick between.
+      const before = (await js<string[]>(`window.testHooks.planned()`)).length;
       await js(`document.getElementById("yolo").click()`);
-      for (let waited = 0; (await js<string[]>(`window.testHooks.planned()`)).at(-1) !== "simple"; waited += 50) {
+      for (let waited = 0; (await js<string[]>(`window.testHooks.planned()`)).length < before + 2; waited += 50) {
         if (waited > 5000) throw new Error("YOLO planned no run of the simple sign-ups");
         await new Promise((r) => setTimeout(r, 50));
       }
+      assert.deepEqual((await js<string[]>(`window.testHooks.planned()`)).slice(before), ["simple", "everything"]);
       await js(`document.getElementById("yolo-cancel").click(); document.getElementById("tab-signup").click(); ${frame}`);
       assert.equal(await chip("all"), signups.length, "they are under Sign-ups too");
     });
@@ -200,11 +203,11 @@ app.whenReady().then(async () => {
       assert.match(seen.note, /no SSN or other ID, and need no code or link from your email/);
       const before = (await js<string[]>(`window.testHooks.planned()`)).length;
       await js(`${card}.querySelector(".ov-actions .yolo").click()`);
-      for (let waited = 0; (await js<string[]>(`window.testHooks.planned()`)).length === before; waited += 50) {
+      for (let waited = 0; (await js<string[]>(`window.testHooks.planned()`)).length < before + 2; waited += 50) {
         if (waited > 5000) throw new Error("The card's YOLO planned no run");
         await new Promise((r) => setTimeout(r, 50));
       }
-      assert.equal((await js<string[]>(`window.testHooks.planned()`)).at(-1), "simple");
+      assert.deepEqual((await js<string[]>(`window.testHooks.planned()`)).slice(before), ["simple", "everything"]);
       assert.equal(await js(`document.getElementById("tab-simple").getAttribute("aria-selected")`), "true");
       await js(`document.getElementById("yolo-cancel").click(); document.getElementById("tab-signup").click(); ${frame}`);
     });
