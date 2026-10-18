@@ -28,8 +28,9 @@ export default {
   async fill(ctx) {
     const form = 'form:has(input#uPassword2)';
     await ctx.cdp.waitFor(`${form} input#uPassword2`, 30_000);
-    // Its loading cover (div.se-pre-con) lies over the form until the page has loaded.
-    await ctx.cdp.waitUntil(`[...document.querySelectorAll(".se-pre-con")].every(el => !el.getClientRects().length || getComputedStyle(el).display === "none" || getComputedStyle(el).visibility === "hidden")`, 30_000, "its loading cover to go");
+    // Its loading cover (div.se-pre-con) lies over the form and is faded out by a script that
+    // can fail to load: it is taken away here.
+    await ctx.cdp.evaluate(`document.querySelectorAll(".se-pre-con").forEach(el => el.remove())`);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^register$/i, signUp: true, form, questions: QUESTIONS, maxSteps: 2 });
   },

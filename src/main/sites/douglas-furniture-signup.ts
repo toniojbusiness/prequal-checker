@@ -7,8 +7,9 @@ const QUESTIONS: SiteQuestion[] = [{ id: "honeypot", ask: [/^website\b/], contro
 
 /**
  * Douglas Furniture (a furniture store, Minnesota), on the EZProcessPro furniture storefront: its
- * register page's sign-up tab asks the email, the password twice, the first and last name and a
- * phone (no code is texted); "Sign up" makes the account. The sign-in tab's form is never filled.
+ * register page's sign-up tab asks the email and the password twice, then, after its first "Sign
+ * up", the first and last name and a phone (no code is texted); the second "Sign up" makes the
+ * account ("Thank you, you have successfully signed up!"). The sign-in tab's form is never filled.
  */
 export default {
   kind: "signup",
@@ -23,7 +24,8 @@ export default {
     const form = "form[data-pq-signup]";
     await ctx.cdp.waitUntil(`[...document.querySelectorAll('form[action="/Account/Register" i]')].some(f => f.getClientRects().length && f.querySelector('input[name="ConfirmPassword"]'))`, 30_000, "the sign-up form");
     await ctx.cdp.evaluate(`[...document.querySelectorAll('form[action="/Account/Register" i]')].find(f => f.getClientRects().length && f.querySelector('input[name="ConfirmPassword"]'))?.setAttribute("data-pq-signup", "")`);
-    // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^sign up$/i, signUp: true, form, questions: QUESTIONS, maxSteps: 2 });
+    // Its first step's button reads "Sign up" as the last step's does: it is named "Next" here.
+    await ctx.cdp.evaluate(`document.querySelector('form[data-pq-signup] [data-signup-next="1"]')?.setAttribute("aria-label", "Next")`);
+    return fillSteps(ctx, { next: /^next$/i, submit: /^sign up$/i, signUp: true, form, questions: QUESTIONS, maxSteps: 3 });
   },
 } satisfies SignupAdapter;
