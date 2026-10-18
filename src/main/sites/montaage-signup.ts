@@ -1,0 +1,26 @@
+import { leave, type SiteQuestion } from "../adapters/questions";
+import { fillSteps } from "../adapters/stepFiller";
+import type { SignupAdapter } from "../adapters/types";
+
+/** Its "Company Website" box, a trap for bots: left empty. */
+const QUESTIONS: SiteQuestion[] = [{ id: "honeypot", ask: [/^company website\b/, /\bcompany_website\b/], controls: ["text"], answer: () => leave() }];
+
+/**
+ * Montaage Furniture & Rugs (handmade and machine-made rugs and furniture, New Jersey), on its own
+ * store: its create page asks the first and last name, email, an optional phone and the password
+ * twice; "Create Account" makes the account.
+ */
+export default {
+  kind: "signup",
+  id: "montaage-signup",
+  name: "Montaage Furniture & Rugs",
+  startUrl: "https://www.montaageinc.com/user/register",
+  allowedDomains: ["montaageinc.com"],
+  category: "retail-home",
+  async fill(ctx) {
+    const form = 'form[action*="/user/register"]';
+    await ctx.cdp.waitFor(`${form} input[name="confirm_password"]`, 30_000);
+    // One page, so there is never a button to advance with.
+    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, form, questions: QUESTIONS, maxSteps: 2 });
+  },
+} satisfies SignupAdapter;
