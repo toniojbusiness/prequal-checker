@@ -64,7 +64,7 @@ import { KEEP, pruneUserData, sizeOfAsync } from "./retention";
 import { announceRunner, liveRunner, runnerView } from "./runnerPresence";
 import { plainOf, readResult, writeSealed } from "./sealed";
 import { sealUserData, YOLO_RUN } from "./sealing";
-import { checkSchedule, dueAt, GRACE_MS, nextDue, parallelHere, runScheduled, ScheduleStore, scheduleFile, timeAfter, type ScheduleRecord } from "./schedule";
+import { checkSchedule, dueAt, GRACE_MS, nextDue, parallelHere, RETRY_AFTER_MS, runScheduled, ScheduleStore, scheduleFile, timeAfter, type ScheduleRecord } from "./schedule";
 import { siteFrom } from "./siteBundles";
 import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from "./spool";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
@@ -2070,6 +2070,9 @@ async function runYolo(run: YoloRun, charge: StartedRun = UNCHARGED): Promise<vo
       onWait: (end) => {
         endYoloWait = end;
       },
+      // A run the user started runs its failed sites once more at its end; a scheduled run does that
+      // itself (schedule.ts), a pass over Needs you waits for the user, and a command-line run ends.
+      ...(!run.attended && !scheduled && !cliYoloIds ? { retryAfterMs: RETRY_AFTER_MS } : {}),
     });
   } catch (err) {
     // Failed before any site started: a charged run is refunded.

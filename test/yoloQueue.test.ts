@@ -197,6 +197,72 @@ test("a site its platform refused goes back in the queue, waiting for the platfo
   assert.equal(run.sites[0]!.deferred, undefined);
 });
 
+test("a run the user started runs its failed sites once more at its end, after the retry wait, but not permanent failures nor skipped sites", async () => {
+  const sites = ["flaky", "cert", "bug", "wall", "person", "ok"].map((id) => site(id));
+  const run = newRun(sites);
+  const tries = new Map<string, number>();
+  const d = deps(sites);
+  d.retryAfterMs = 150;
+  d.runSite = async (a) => {
+    const n = (tries.get(a.id) ?? 0) + 1;
+    tries.set(a.id, n);
+    switch (a.id) {
+      case "flaky": return n === 1 ? { state: "failed", reason: 'Timed out waiting for "#careerform"' } : { state: "done", reason: "Sign-up sent." };
+      case "cert": return { state: "failed", reason: "net::ERR_CERT_DATE_INVALID loading https://cert.example/" };
+      case "bug": return { state: "failed", reason: "Page script failed: TypeError: (el.value || \"\").trim is not a function" };
+      case "wall": return { state: "skipped", reason: "bot check" };
+      case "person": return { state: "skipped", reason: "This person already has an account here (another profile, Sam), and the site allows one per person, so it is skipped for this profile." };
+      default: return { state: "done", reason: "Sign-up sent." };
+    }
+  };
+  const waits: string[] = [];
+  d.publish = (r) => {
+    if (r.waiting) waits.push(r.waiting.reason);
+  };
+  const t0 = Date.now();
+  await runQueue(run, d);
+  assert.deepEqual(Object.fromEntries(tries), { flaky: 2, cert: 1, bug: 1, wall: 1, person: 1, ok: 1 });
+  assert.ok(Date.now() - t0 >= 140, "waited before the retry");
+  assert.ok(waits.some((w) => /^The site that failed runs once more at /.test(w)), waits.join(" | "));
+  const flaky = run.sites.find((s) => s.id === "flaky")!;
+  assert.equal(flaky.state, "done");
+  assert.equal(flaky.retried, true);
+  assert.ok(run.retriedAt && run.endedAt);
+  assert.equal(run.waiting, undefined);
+});
+
+test("a failed site is run once more only once, and not at all without the retry wait set or once Stop is clicked", async () => {
+  const sites = [site("down")];
+  const fails = async (): Promise<Settled> => ({ state: "failed", reason: "Timed out" });
+  const once = newRun(sites);
+  const d = deps(sites, { outcome: fails });
+  d.retryAfterMs = 0;
+  await runQueue(once, d);
+  assert.equal(d.ran.length, 2, "run, then once more");
+  const none = deps(sites, { outcome: fails });
+  await runQueue(newRun(sites), none);
+  assert.equal(none.ran.length, 1, "no retry for a run that isn't the user's");
+  const stopped = newRun(sites);
+  const s = deps(sites, { outcome: fails });
+  s.retryAfterMs = 5000;
+  let end: (() => void) | null = null;
+  s.onWait = (e) => {
+    end = e;
+  };
+  // Stop, a moment into the wait, as the app's does: stopping set, and the wait ended.
+  s.publish = (r) => {
+    if (r.waiting) setTimeout(() => {
+      r.stopping = true;
+      end?.();
+    }, 20);
+  };
+  const t0 = Date.now();
+  await runQueue(stopped, s);
+  assert.ok(Date.now() - t0 < 2000, "Stop ended the wait");
+  assert.equal(s.ran.length, 1);
+  assert.equal(stopped.sites[0]!.state, "failed");
+});
+
 test("spaces the starts of sites running at once", async () => {
   const sites = ["a", "b", "c", "d"].map((id) => site(id));
   const d = deps(sites, { spacingMs: 100, ms: 500 });

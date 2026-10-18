@@ -72,6 +72,43 @@ export interface QueueDeps<L> {
   onWait?(end: (() => void) | null): void;
   /** How long the queue waits after a site met a bot wall (WALL_WAIT_MS). */
   wallWaitMs?: number;
+  /**
+   * A run the user started: once its queue is through, its failed sites that may go better a second
+   * time (toRetry) run once more, this long after the last of them failed, so no site is loaded
+   * more often than the spool runner's pace allows. Unset: none is (a scheduled run retries its
+   * own, a pass over Needs you waits for the user).
+   */
+  retryAfterMs?: number;
+}
+
+/**
+ * A failure that a second try won't change: the site's certificate expired or its name no longer
+ * found (mapleblockmeat's ERR_CERT_DATE_INVALID), the site gone from the app, a script error in
+ * the run itself (iprefer's ".trim is not a function"), or the profile's own data, which only the
+ * user can change.
+ */
+const PERMANENT_FAILURE = /\bERR_(CERT_[A-Z_]+|SSL_[A-Z_]+|NAME_NOT_RESOLVED|ADDRESS_INVALID)\b|\bUnknown site "|\b(TypeError|ReferenceError|SyntaxError)\b|\bis not a function\b|\bCannot read properties of\b|\byour profile\b|\bsave your profile\b/i;
+
+/**
+ * The sites of a run that are run once more at its end: those that failed, but not twice (one
+ * retried already), nor for a reason a second try won't change (PERMANENT_FAILURE). A site
+ * skipped (a bot check, one account per person) or under Needs you isn't: it would meet the same
+ * wall, or wait for the same answer.
+ */
+export function toRetry(run: YoloRun): YoloSite[] {
+  return run.sites.filter((s) => s.state === "failed" && !s.retried && !PERMANENT_FAILURE.test(s.reason));
+}
+
+/** When a run's failed sites may run again: `afterMs` after the last of them failed. */
+export function retryTime(runs: readonly YoloRun[], now: number, afterMs: number): number {
+  const ends = runs.flatMap((run) => toRetry(run).map((s) => (s.endedAt ? Date.parse(s.endedAt) : now)));
+  return Math.max(now, ...ends) + afterMs;
+}
+
+/** Why a run waits before running its failed sites again, until `until`. */
+export function retryWaitReason(count: number, until: number): string {
+  const clock = new Date(until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return `${count === 1 ? "The site that failed runs" : `The ${count} sites that failed run`} once more at ${clock}, so no site is loaded too often.`;
 }
 
 /**
@@ -284,12 +321,35 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
     })();
   };
 
+  /** Whether the run's failed sites have had their one more run (QueueDeps.retryAfterMs). */
+  let retried = deps.retryAfterMs === undefined;
   for (;;) {
     const seen = ends;
     const more = run.sites.some((s) => s.state === "queued");
     if (run.stopping || !more) {
-      if (!running.size) break;
-      await ended(seen);
+      if (running.size) {
+        await ended(seen);
+        continue;
+      }
+      if (run.stopping || retried) break;
+      retried = true;
+      const again = toRetry(run);
+      if (!again.length) break;
+      // Its failed sites, once more: after a wait that only Stop or Go on now ends early.
+      const until = retryTime([run], Date.now(), deps.retryAfterMs!);
+      run.waiting = { until: new Date(until).toISOString(), reason: retryWaitReason(again.length, until) };
+      deps.log?.(`YOLO waiting ${Math.round((until - Date.now()) / 1000)} s: ${run.waiting.reason}`);
+      deps.publish(run);
+      if (until > Date.now()) await pause(until - Date.now(), true);
+      delete run.waiting;
+      if (run.stopping) break;
+      for (const entry of again) {
+        Object.assign(entry, { state: "queued", reason: "", retried: true });
+        delete entry.startedAt;
+        delete entry.endedAt;
+      }
+      run.retriedAt = new Date().toISOString();
+      deps.publish(run);
       continue;
     }
     if (!free.length) {
