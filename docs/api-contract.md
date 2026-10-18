@@ -1161,8 +1161,8 @@ profile_not_claimed`, the session, device and account checks (a trial over: `403
 ### `POST /runs`
 
 Token, active device, session, the account checks. A run is starting: the app says it before each
-YOLO start from the sidebar (a section's YOLO, its Continue, a pass over Needs you) and each site
-run by itself (from the list, or a spool runner's job), and on OneProfile Run the backend charges
+YOLO start from the sidebar (a section's YOLO, an Everything run of every section's sites, said
+once, their Continue, a pass over Needs you) and each site run by itself (from the list, or a spool runner's job), and on OneProfile Run the backend charges
 it before the app may start it. A run is one YOLO pass over every section (prequalifications,
 sign-ups, simple sign-ups and quotes) for one profile, or one site run by itself. Within 24 hours
 of a charged pass's start, every YOLO start and every site run alone of the same profile is part
