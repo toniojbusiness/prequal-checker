@@ -11,10 +11,14 @@ const QUESTIONS: SiteQuestion[] = [
   { id: "profileVisibility", ask: [/\bmake my profile visible\b/i], controls: ["radio"], answer: () => choice(/^only recruiters\b/i) },
 ];
 
-/** A tenant's own password rule, where it is stricter than the family's (CenterPoint Energy's). */
+/**
+ * A tenant's own password rule, where it is stricter than the family's (CenterPoint Energy's), and
+ * the Data Privacy Statement's accept button, where it isn't "Accept" (Bechtel's "Acknowledge").
+ */
 export interface SuccessFactorsTenant {
   passwordRule?: RegExp;
   passwordTakes?: string;
+  privacyAccept?: RegExp;
 }
 
 const COUNTRY = "select#fbclc_country";
@@ -73,7 +77,7 @@ export function successFactorsSignup(id: string, name: string, startUrl: string,
       const accepted = () => ctx.cdp.evaluate<boolean>(`!!document.querySelector('${PRIVACY_ACCEPTED}')?.value`);
       if (!(await accepted())) {
         await ctx.cdp.click("#dataPrivacyId");
-        await clickButton(ctx.cdp, /^accept$/i);
+        await clickButton(ctx.cdp, tenant.privacyAccept ?? /^accept$/i);
         await ctx.cdp.waitUntil(`!!document.querySelector('${PRIVACY_ACCEPTED}')?.value`, 15_000, "the Data Privacy Statement accepted");
         ctx.log("Accepted the Data Privacy Statement the create button needs");
       }
