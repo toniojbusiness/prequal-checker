@@ -77,9 +77,10 @@ export function fixtureSites(count: number): SiteFixture {
  * Made-up outcomes over the app's own site list, for the Overview filled in
  * (`--snapshot <dir> --overview-shot`): nearly every site done on the profile in use, a handful
  * needing it (codes, to review) or failed, a few left out, and the other profile a
- * way behind. Outcomes only: no site is run, and the same list always makes the same fixture.
+ * way behind. `everyDone` (the ad pictures, --ad-shots): every site done on the profile in use.
+ * Outcomes only: no site is run, and the same list always makes the same fixture.
  */
-export function overviewFixture(sites: SiteInfo[]): SiteFixture {
+export function overviewFixture(sites: SiteInfo[], everyDone = false): SiteFixture {
   const next = random(sites.length);
   const records: Record<string, SiteRecord> = {};
   const other: SiteFixture["other"] = { accounts: [], done: [], skipped: [] };
@@ -88,7 +89,7 @@ export function overviewFixture(sites: SiteInfo[]): SiteFixture {
     const at = new Date(now - Math.floor(next() * 10 * 24) * 3_600_000).toISOString();
     const roll = next();
     // Prequalifications and quotes all done but one prequalification; sign-ups 99% done.
-    const left = site.kind === "signup" ? roll : site.kind === "prequal" && i === sites.findIndex((s) => s.kind === "prequal") + 3 ? 0.005 : 1;
+    const left = everyDone ? 1 : site.kind === "signup" ? roll : site.kind === "prequal" && i === sites.findIndex((s) => s.kind === "prequal") + 3 ? 0.005 : 1;
     if (left < 0.004) records[site.id] = { state: "parked", done: false, reason: "It needs the code the site emailed you.", at, need: "code" };
     else if (left < 0.0065) records[site.id] = { state: "ready-to-submit", done: false, reason: "Form filled. Review it in the panel, and submit it yourself if it looks right.", at, need: "review" };
     else if (left < 0.0085) records[site.id] = { state: "failed", done: false, reason: "Couldn't find the Create account button.", at };

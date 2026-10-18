@@ -10,7 +10,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type OfferedAnswer, type WhatsNewView, type UpdateRequiredView, type UpdateView, type PhoneView, EVERYTHING, sectionKind, type YoloPlan, type YoloRun, type YoloScope, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, type BackupView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type OfferedAnswer, type WhatsNewView, type UpdateRequiredView, type UpdateView, type PhoneView, EVERYTHING, sectionKind, type YoloPlan, type YoloRun, type YoloScope, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerDataIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -74,10 +74,11 @@ import type { RunningView, YoloPlanView } from "../shared/phoneProtocol";
 import { type HostSnapshot, type PromptHandle, RemoteControl } from "./phone/remote";
 import { finishedSummary, lastEnded, lastRunOf, questionsOf, resultsOf, scheduleWhat, scopeTitle, siteRunning, yoloRunning } from "./phone/snapshot";
 import { PhoneStore } from "./phone/store";
+import { qrCode, qrPath } from "./phone/qr";
 import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from "./spool";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { Notices } from "./notice";
-import { usedBefore, WhatsNew } from "./whatsNew";
+import { recentNotes, usedBefore, WhatsNew } from "./whatsNew";
 import { type Updater, Updates, updateMode } from "./updates";
 import { bundleOf, MacSwapUpdater, startSwap, swapBlocker } from "./macUpdates";
 import { APP_REQUIREMENT } from "./macSigning";
@@ -259,6 +260,8 @@ const profileName = (() => {
  * with made-up outcomes for two profiles, in place of the real ones, to see it at scale.
  * `--overview-shot` (with --snapshot only): the app's own sites with made-up outcomes for two
  * made-up profiles (overviewFixture), for the Overview filled in (snapshotOverview).
+ * `--ad-shots` (with --snapshot only): the same with every site done, and each feature's picture
+ * for the product's advertising (snapshotAds).
  */
 const fixtureCount = (() => {
   const value = option("--fixture-sites");
@@ -274,10 +277,16 @@ const overviewShot = (() => {
   if (fixtureCount !== null) throw new Error("--overview-shot lists the app's own sites, not --fixture-sites");
   return true;
 })();
+const adShots = (() => {
+  if (!process.argv.includes("--ad-shots")) return false;
+  if (!process.argv.includes("--snapshot")) throw new Error("--ad-shots is for --snapshot");
+  if (fixtureCount !== null || overviewShot) throw new Error("--ad-shots is a snapshot of its own, not with --fixture-sites or --overview-shot");
+  return true;
+})();
 let fixtureMade: SiteFixture | null | undefined;
 /** The snapshot's made-up sites and outcomes, made once asked for (the app's sites are loaded by then), or null outside one. */
 function fixture(): SiteFixture | null {
-  if (fixtureMade === undefined) fixtureMade = fixtureCount !== null ? fixtureSites(fixtureCount) : overviewShot ? overviewFixture(appSites()) : null;
+  if (fixtureMade === undefined) fixtureMade = fixtureCount !== null ? fixtureSites(fixtureCount) : overviewShot || adShots ? overviewFixture(appSites(), adShots) : null;
   return fixtureMade;
 }
 
@@ -3113,7 +3122,8 @@ function registerIpc(): void {
     app: () => ({
       version: app.getVersion(),
       environment: builtBackend().environment,
-      build: BUILD,
+      // The ad pictures show the app as customers have it, which an internal build stands in for (it holds the sites).
+      build: adShots ? "customer" : BUILD,
       platform: process.platform === "darwin" || process.platform === "win32" ? process.platform : "linux",
       arch: process.arch,
       os: osName(process.platform, process.getSystemVersion()),
@@ -3335,7 +3345,7 @@ function registerIpc(): void {
   ipcMain.handle("backend:status", (event): Promise<BackendStatus> => {
     fromSidebar(event);
     // The overview's picture says Connected, as a signed-in app does, without asking a backend.
-    if (overviewShot) return Promise.resolve({ environment: "prod", state: "online" });
+    if (overviewShot || adShots) return Promise.resolve({ environment: "prod", state: "online" });
     return backend().status.check();
   });
   ipcMain.handle("app:warnings", (event) => {
@@ -3354,7 +3364,8 @@ function registerIpc(): void {
   });
   ipcMain.handle("whats-new:get", (event): WhatsNewView => {
     fromSidebar(event);
-    return whatsNewOf()?.view() ?? { version: app.getVersion(), recent: [], unseen: false };
+    // The ad pictures' What's new lists the recent versions' notes, as the app's own shows them.
+    return whatsNewOf()?.view() ?? { version: app.getVersion(), recent: adShots ? recentNotes(app.getVersion()) : [], unseen: false };
   });
   ipcMain.on("whats-new:seen", (event) => {
     fromSidebar(event);
@@ -4711,38 +4722,36 @@ async function snapshotSession(both: (name: string) => Promise<void>): Promise<v
 }
 
 /**
- * `--snapshot <dir> --overview-shot`: the window with the Overview filled in, for the product's
- * own pictures: a made-up Pro account and two made-up profiles over the app's own sites
- * (overviewFixture), each section's YOLO run finished, a health check passed this morning, Gmail
- * connected and a nightly schedule, pushed as the main process would; nothing runs. Saved in
- * Light and Dark at twice the window's size as overview-light.png and overview-dark.png, each
- * with the page's text beside it (overview-*.txt) to check for real data.
+ * The window with the Overview filled in, for the product's own pictures (snapshotOverview,
+ * snapshotAds): `person` saved as the profile in use and named `names[0]`, beside a second profile
+ * `names[1]`, over the app's own sites with made-up outcomes (overviewFixture), signed in to a
+ * made-up Pro account, each section's YOLO run finished, a health check passed this morning, Gmail
+ * connected and a nightly schedule, pushed as the main process would; nothing runs. The window's
+ * content is `size`, the first-run guide put away, the done sites listed.
  */
-async function snapshotOverview(dir: string): Promise<void> {
+async function fillOverview(person: ProfileInput, names: [string, string], size: [number, number]): Promise<void> {
   const ui = sidebar.webContents;
   const js = <T = unknown>(code: string) => inSnapshotPage<T>(code);
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-  await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
-  await mkdir(dir, { recursive: true });
-  const joshuaArtz = { ...SAMPLE_PROFILE, firstName: "Joshua", lastName: "Artz", nameSuffix: "", dateOfBirth: "1988-04-12", ssn: "987654325", email: "joshua.artz@example.com", city: "Portland", state: "OR", zip: "97201" } as ProfileInput;
-  await saveProfile(joshuaArtz);
+  await saveProfile(person);
   // The site questions listed ahead of any run, answered as a user who has set up would have.
   const listed = (await loadProfile())?.siteQuestions ?? [];
-  await saveProfile({ ...joshuaArtz, siteAnswers: listed.map((q) => ({ site: q.site, question: q.question, answer: q.answer || q.options?.[0] || "No" })) });
-  const joshua = profileId();
-  renameProfile(joshua, "Joshua");
-  addProfile("Maya", false);
-  switchProfile(joshua);
-  sidebar.setContentSize(1300, 860);
+  await saveProfile({ ...person, siteAnswers: listed.map((q) => ({ site: q.site, question: q.question, answer: q.answer || q.options?.[0] || "No" })) });
+  const first = profileId();
+  renameProfile(first, names[0]);
+  addProfile(names[1], false);
+  switchProfile(first);
+  sidebar.setContentSize(...size);
   ui.reload();
   await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
-  while (!(await js<boolean>(`!!document.querySelector("#sites .site")`))) await sleep(50);
+  // Listed, or with every site done, all of them finished and left out of the list until shown.
+  while (!(await js<boolean>(`!!document.querySelector("#sites .site") || !document.getElementById("show-finished-row").hidden`))) await sleep(50);
   const { sites, records } = fixture()!;
   const now = Date.now();
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
-  ui.send("auth:status", { available: true, email: "joshua.artz@example.com", step: null, terms: "accepted", lastEmail: null, notice: null } satisfies AuthView);
+  ui.send("auth:status", { available: true, email: person.email, step: null, terms: "accepted", lastEmail: null, notice: null } satisfies AuthView);
   ui.send("plan:status", { state: "ACTIVE", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "subscription_active", trialSignupsLeft: null, trialSignups: null, periodEnd: new Date(now + 19 * 86_400_000).toISOString(), cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, interval: null } satisfies PlanView);
-  ui.send("gmail:status", { clientId: "123456789012-example.apps.googleusercontent.com", connected: true, account: "joshua.artz@example.com", connecting: false });
+  ui.send("gmail:status", { clientId: "123456789012-example.apps.googleusercontent.com", connected: true, account: person.email, connecting: false });
   const checked = sites.map((s, i): HealthSite => ({ id: s.id, name: s.name, kind: s.kind, state: "checked", outcome: "passed", reason: "It reached its final step.", startedAt: at(420 - i / 10), endedAt: at(419 - i / 10) }));
   ui.send("health:status", { check: { startedAt: at(420), endedAt: at(230), stopping: false, full: true, concurrency: 3, sites: checked }, lastFull: at(230), due: false, offered: true } satisfies HealthView);
   // Each section's YOLO run, ended a while ago with every site tried: "Finished".
@@ -4771,17 +4780,287 @@ async function snapshotOverview(dir: string): Promise<void> {
   await js(`document.querySelector('[data-focus="guide:hide"]')?.click()`);
   await js(`(() => { const box = document.getElementById("show-finished"); if (!box.checked) box.click(); })()`);
   await js(`document.querySelector(".sidebar").scrollTop = 0; document.querySelector(".overview").scrollTop = 0`);
-  const { width, height } = sidebar.getContentBounds();
+}
+
+/**
+ * Saves the window as it is, at twice its size, as `<name>.png` in `dir` (the window's debugger
+ * attached; `tall`, its page laid out that many pixels high, for a dialog taller than the screen),
+ * with the page's text, typed values and placeholders beside it (`<name>.txt`) to check for real
+ * data. Resolves with that text.
+ */
+async function captureWindow(dir: string, name: string, tall?: number): Promise<string> {
+  const ui = sidebar.webContents;
+  const { width, height: shown } = sidebar.getContentBounds();
+  const height = tall ?? shown;
+  await ui.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
+  const { data } = (await ui.debugger.sendCommand("Page.captureScreenshot", { format: "png" })) as { data: string };
+  await writeFile(path.join(dir, `${name}.png`), Buffer.from(data, "base64"));
+  const text = await inSnapshotPage<string>(`[document.body.innerText, ...[...document.querySelectorAll("input, textarea")].flatMap((i) => [i.value, i.placeholder])].join("\\n")`);
+  await writeFile(path.join(dir, `${name}.txt`), text);
+  return text;
+}
+
+/**
+ * `--snapshot <dir> --overview-shot`: the window with the Overview filled in, for the product's
+ * own pictures: a made-up Pro account and two made-up profiles over the app's own sites
+ * (fillOverview). Saved in Light and Dark at twice the window's size as overview-light.png and
+ * overview-dark.png, each with the page's text beside it (overview-*.txt) to check for real data.
+ */
+async function snapshotOverview(dir: string): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = <T = unknown>(code: string) => inSnapshotPage<T>(code);
+  if (ui.isLoading()) await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
+  await mkdir(dir, { recursive: true });
+  const joshuaArtz = { ...SAMPLE_PROFILE, firstName: "Joshua", lastName: "Artz", nameSuffix: "", dateOfBirth: "1988-04-12", ssn: "987654325", email: "joshua.artz@example.com", city: "Portland", state: "OR", zip: "97201" } as ProfileInput;
+  await fillOverview(joshuaArtz, ["Joshua", "Maya"], [1300, 860]);
   ui.debugger.attach("1.3");
   try {
-    await ui.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
     for (const theme of ["light", "dark"]) {
       await js(`(() => { const t = document.getElementById("theme"); t.value = "${theme}"; t.dispatchEvent(new Event("change")); })()`);
-      await sleep(600);
-      const { data } = (await ui.debugger.sendCommand("Page.captureScreenshot", { format: "png" })) as { data: string };
-      await writeFile(path.join(dir, `overview-${theme}.png`), Buffer.from(data, "base64"));
-      await writeFile(path.join(dir, `overview-${theme}.txt`), await js<string>(`document.body.innerText`));
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await captureWindow(dir, `overview-${theme}`);
     }
+  } finally {
+    ui.debugger.detach();
+  }
+  console.log(`SNAPSHOTS ${dir}`);
+}
+
+/** The ad pictures' made-up person: SSN 987-65-4320, of the numbers the SSA keeps for advertising, and never shown. */
+const JOHN_DOE = {
+  ...SAMPLE_PROFILE, firstName: "John", lastName: "Doe", nameSuffix: "", dateOfBirth: "1985-06-15", ssn: "987654320", email: "john.doe@example.com", phone: "5555550123",
+  addressLine1: "123 Main Street", city: "Springfield", state: "IL", zip: "62701", occupation: "Project manager", annualIncome: 72000, netAnnualIncome: 54000,
+  accountPassword: "Maple-Harbor-2026",
+} as ProfileInput;
+
+/**
+ * `--snapshot <dir> --ad-shots`: the product's advertising pictures, one for each feature, of a
+ * made-up John Doe over the app's own sites, every one done on his profile (fillOverview), each
+ * state pushed as the main process would; nothing runs and no backend is asked. Each is saved at
+ * twice the window's size, in Light (and in Dark too, where both are named), with its text beside
+ * it to check for real data. The SSN is never shown, not even its last four: the profile card's
+ * line names the city alone and the editor's SSN box says Saved, in every picture, and a picture
+ * whose text holds any of it fails the snapshot.
+ */
+async function snapshotAds(dir: string): Promise<void> {
+  const ui = sidebar.webContents;
+  const js = <T = unknown>(code: string) => inSnapshotPage<T>(code);
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  if (ui.isLoading()) await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
+  await mkdir(dir, { recursive: true });
+  await fillOverview(JOHN_DOE, ["John", "Jane"], [1440, 900]);
+  const { sites, records } = fixture()!;
+  const now = Date.now();
+  const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  const hour = 3_600_000;
+  const top = (id: string) => js(`document.querySelector(".sidebar").scrollTop = 0; document.getElementById(${JSON.stringify(id)}).scrollIntoView({ block: "start" })`);
+  const shoot = async (name: string, themes: readonly ("light" | "dark")[] = ["light"], tall?: number) => {
+    for (const theme of themes) {
+      await js(`(() => { const t = document.getElementById("theme"); if (t.value !== "${theme}") { t.value = "${theme}"; t.dispatchEvent(new Event("change")); } })()`);
+      await sleep(500);
+      await js(`(() => {
+        for (const el of document.querySelectorAll("#profile-card .meta")) el.textContent = el.textContent.replace(/ · (SSN ending \\d{4}|No SSN saved)$/, "");
+        for (const el of document.querySelectorAll("[name=ssn]")) if (/\\d/.test(el.placeholder)) el.placeholder = "Saved";
+      })()`);
+      const text = await captureWindow(dir, themes.length > 1 ? `${name}-${theme}` : name, tall);
+      if (/SSN ending|Ends in \d|987-?65-?432|\b4320\b/.test(text)) throw new Error(`The picture ${name} shows the SSN`);
+    }
+  };
+  const plan = (view: Partial<PlanView>) => ui.send("plan:status", { state: "ACTIVE", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "subscription_active", trialSignupsLeft: null, trialSignups: null, periodEnd: new Date(now + 19 * 86_400_000).toISOString(), cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, interval: "month", ...view } satisfies PlanView);
+  ui.debugger.attach("1.3");
+  try {
+    await shoot("01-overview", ["light", "dark"]);
+    // Each section's list, every site done, with its results: offers and approvals, accounts, quotes.
+    for (const [i, tab] of (["prequal", "signup", "simple", "quote"] as const).entries()) {
+      await js(`document.getElementById("tab-${tab}").click()`);
+      await js(`(() => { const box = document.getElementById("show-finished"); if (!box.checked) box.click(); })()`);
+      await top("sites-card");
+      await shoot(`0${i + 2}-sites-${tab}`, tab === "simple" ? ["light", "dark"] : ["light"]);
+    }
+
+    await js(`document.getElementById("tab-prequal").click()`);
+    await top("schedule-card");
+    await shoot("09-schedule");
+    await js(`document.getElementById("schedule-edit").click()`);
+    await top("schedule-card");
+    await shoot("09-schedule-form");
+    await js(`document.querySelector("#schedule-form .secondary").click()`);
+
+    // Profiles: the menu switching between them, and a new copy of John, his site answers with it.
+    await js(`document.querySelector(".sidebar").scrollTop = 0; document.getElementById("profile-switch").click()`);
+    await shoot("10-profiles");
+    await js(`[...document.querySelectorAll("#profile-menu .menu-item")].find((b) => b.textContent.includes("New copy")).click()`);
+    await shoot("11-profile-copy");
+    await js(`document.querySelector("#profile-name-form .secondary").click()`);
+    await js(`document.getElementById("profile-edit").click()`);
+    await sleep(300);
+    await js(`document.querySelector(".sidebar").scrollTop = 0`);
+    await shoot("12-profile-editor");
+    await js(`document.querySelector(".profile-form .secondary").click()`);
+
+    // Encrypted cloud backup and sync: the line under the profile, and its settings.
+    ui.send("backup:status", { state: "on", syncedAt: at(2), syncing: false, problem: null, conflicts: [] } satisfies BackupView);
+    await sleep(300);
+    await js(`document.querySelector(".sidebar").scrollTop = 0`);
+    await shoot("13-backup");
+    await js(`document.querySelector("#profile-backup button").click()`);
+    await shoot("14-backup-settings");
+    await js(`[...document.querySelectorAll("#profile-backup-panel button")].find((b) => b.textContent === "Done").click()`);
+
+    // The Gmail setup guide, a step of it, then connected.
+    const client = "123456789012-example.apps.googleusercontent.com";
+    ui.send("gmail:status", { clientId: "", connected: false, account: null, connecting: false });
+    await sleep(300);
+    await top("gmail-card");
+    await js(`document.querySelector("#gmail-card .gmail-actions .primary").click()`);
+    for (let i = 0; i < 3; i++) await js(`document.querySelector("#gmail-card .guide > .gmail-actions .primary").click()`);
+    await top("gmail-card");
+    await shoot("15-gmail-guide");
+    await js(`[...document.querySelectorAll("#gmail-card button")].find((b) => b.textContent === "Close").click()`);
+    ui.send("gmail:status", { clientId: client, connected: true, account: JOHN_DOE.email, connecting: false });
+    await sleep(300);
+    await top("gmail-card");
+    await shoot("16-gmail-connected");
+
+    // Inbox cleanup, after a run: the senders it unsubscribed John from.
+    const senders = sites.filter((s) => s.kind === "signup").slice(0, 7);
+    const sender = (domain: string, state: SenderUnsubscribe["state"], over: Partial<SenderUnsubscribe> = {}): SenderUnsubscribe => ({ domain, state, at: at(30), attempts: 1, ...over });
+    const cleaned: InboxCleanupView["sites"] = senders.map((s, i) => ({ id: s.id, name: s.name, senders: [i === 4 ? sender(`email.${s.domain}`, "needs-you", { why: "It unsubscribes only by email. In Gmail, open one of its emails and click Unsubscribe by its name." }) : sender(`email.${s.domain}`, "unsubscribed", { how: i % 2 ? "page" : "one-click" })] }));
+    ui.send("inbox:status", { on: true, withSchedule: true, connected: true, going: null, last: { by: "schedule", startedAt: at(40), endedAt: at(31), checked: 212, sites: 212, unsubscribed: 6, needsYou: 1, failed: 0 }, sites: cleaned } satisfies InboxCleanupView);
+    await sleep(300);
+    await js(`document.querySelector("#inbox-card .inbox-sites").open = true`);
+    await top("inbox-card");
+    await shoot("17-inbox-cleanup");
+
+    // The phone: pairing with its QR code, then paired, told when a YOLO run finishes.
+    const url = "https://d1szvn61jilevt.cloudfront.net/phone/#pair=K7QM3XRD";
+    const phone = (view: Partial<PhoneView>) => ui.send("phone:status", { state: "ready", remote: true, pairs: [], max: 5, pairing: null, connected: true, problem: null, ...view } satisfies PhoneView);
+    phone({ pairing: { code: "K7QM-3XRD", url, qr: qrPath(qrCode(url)), expiresAt: new Date(now + 9 * 60_000).toISOString(), phase: "waiting" } });
+    await sleep(300);
+    await top("phone-card");
+    await shoot("18-phone-pairing");
+    phone({ pairs: [{ pairId: "Jd8x2Qm4Vt7Rk1Np5Ls9Wa", label: "iPhone", platform: "ios", pairedAt: at(3), online: true, notifications: true }] });
+    await sleep(300);
+    await top("phone-card");
+    await shoot("19-phone-paired");
+
+    // Account and plans: Pro monthly with its switch to yearly quoted, paying the difference; Run; the plans to choose from.
+    snapshotAnswers!.quote = { interval: "year", priceCents: 69900, unusedCents: 12605, dueCents: 57295, creditCents: 0, renewsAt: new Date(now + 365 * 24 * hour).toISOString(), at: new Date().toISOString() };
+    plan({});
+    await sleep(500);
+    await js(`document.querySelector(".sidebar").scrollTop = 0`);
+    await shoot("20-account-pro");
+    snapshotAnswers!.quote = null;
+    plan({ plan: "run", usage: { runs: 3, centsPerRun: 5000 }, interval: null });
+    await sleep(500);
+    await js(`document.querySelector(".sidebar").scrollTop = 0`);
+    await shoot("21-account-run");
+    plan({});
+    await sleep(300);
+    await js(`[...document.querySelectorAll("#account-card button")].find((b) => b.textContent === "Delete account").click()`);
+    await js(`document.querySelector(".sidebar").scrollTop = 0`);
+    await shoot("22-delete-account");
+    await js(`[...document.querySelectorAll("#account-card button")].find((b) => b.textContent === "Cancel").click()`);
+    ui.send("gate:status", { state: "plan", offline: false, problem: null } satisfies GateView);
+    plan({ state: "EXPIRED", allowed: false, reason: "trial_ended", trialSignupsLeft: 0, trialSignups: 30, periodEnd: null, interval: null });
+    await sleep(500);
+    await shoot("23-plans", ["light", "dark"]);
+    ui.send("gate:status", { state: "open", offline: false, problem: null } satisfies GateView);
+    plan({});
+    await sleep(500);
+
+    // What's new: the last three versions' notes, taller than the window, so laid out whole in a taller page.
+    await ui.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1380, deviceScaleFactor: 2, mobile: false });
+    ui.send("whats-new:show");
+    await sleep(800);
+    await shoot("24-whats-new", ["light"], 1380);
+    await js(`document.getElementById("whats-new").close()`);
+
+    // Report a problem, a note typed, sent with John's account.
+    snapshotAnswers!.account = JOHN_DOE.email;
+    await js(`document.querySelector(".sidebar").scrollTop = 0; document.getElementById("report-open").click()`);
+    await sleep(500);
+    await js(`(() => { const n = document.querySelector("[name=report-note]"); n.value = "A sign-up stopped at its code step. Could you take a look?"; n.dispatchEvent(new Event("input")); })()`);
+    await sleep(300);
+    await shoot("25-report-problem");
+    await js(`document.querySelector(".report-dialog .secondary").click()`);
+
+    // The owner's notice across the top: questions answered on Telegram.
+    ui.send("notice:changed", { text: "Questions or problems? Message me on Telegram: @toniojx", url: "https://t.me/toniojx" } satisfies NoticeView);
+    await sleep(500);
+    await js(`document.querySelector(".sidebar").scrollTop = 0; document.querySelector(".overview").scrollTop = 0`);
+    await shoot("26-notice");
+
+    // YOLO last, as its sites' steps fill Activity. Its start: Everything, 4 sites at once, done ones taken again.
+    ui.send("notice:changed", null);
+    await sleep(300);
+    await js(`document.getElementById("tab-signup").click(); document.getElementById("yolo").click()`);
+    while (!(await js<boolean>(`!document.getElementById("yolo-confirm").hidden`))) await sleep(100);
+    await js(`(() => { const pick = document.getElementById("yolo-scope-everything"); pick.checked = true; pick.dispatchEvent(new Event("change")); })()`);
+    await sleep(300);
+    await js(`(() => { const box = document.getElementById("yolo-include-done"); if (!box.closest("[hidden]") && !box.checked) box.click(); const p = document.getElementById("yolo-parallel"); p.value = String(Math.min(4, p.options.length)); p.dispatchEvent(new Event("change")); })()`);
+    await sleep(300);
+    await js(`document.querySelector(".sidebar").scrollTop = 0; document.getElementById("yolo-confirm").scrollIntoView({ block: "center" })`);
+    await shoot("06-yolo-start");
+    await js(`document.getElementById("yolo-cancel").click()`);
+    // A run going on over `list`, at 6.2 sites a minute: its first `through` sites ended (a few needing
+    // John or failed), the next 4 running, the rest queued; the ledger as the run has it meanwhile.
+    const perMinute = 6.2;
+    const goingOn = (list: Array<{ site: SiteInfo; section?: SiteSection }>, through: number): { startedAt: string; sites: YoloSite[] } => {
+      const startedAgo = through / perMinute + 0.4;
+      return {
+        startedAt: at(startedAgo),
+        sites: list.map(({ site, section }, i): YoloSite => {
+          const state: YoloState = i < through ? (i % 97 === 41 ? "needs-user" : i % 211 === 17 ? "failed" : "done") : i < through + 4 ? "running" : "queued";
+          const started = startedAgo - i / perMinute;
+          return {
+            id: site.id, name: site.name, state, reason: state === "done" ? "Sign-up sent." : state === "needs-user" ? "Check the box that says you're not a robot." : state === "failed" ? "Couldn't find the Create account button." : "",
+            ...(section ? { section } : {}),
+            ...(state === "queued" ? {} : { startedAt: at(started) }),
+            ...(state === "queued" || state === "running" ? {} : { endedAt: at(started - 0.12) }),
+          };
+        }),
+      };
+    };
+    const asRun = (run: YoloSite[]) => {
+      for (const s of run) {
+        if (s.state === "done") continue;
+        const record: SiteRecord | null = s.state === "needs-user" ? { state: "parked", done: false, reason: s.reason, at: at(1), need: "bot-check" } : s.state === "failed" ? { state: "failed", done: false, reason: s.reason, at: at(1) } : null;
+        ui.send("ledger:update", s.id, record);
+      }
+    };
+    const restore = (run: YoloSite[]) => {
+      for (const s of run) if (s.state !== "done") ui.send("ledger:update", s.id, records[s.id]);
+    };
+    const steps = ["Page 2: 7 fields filled", "Page 1: 5 fields filled", "Checking the account was created", "Opening the sign-up page"];
+    // A sign-up run going on: its live progress, pace and time left.
+    const signups = sites.filter((s) => inSection(s, "signup"));
+    const live = goingOn(signups.map((site) => ({ site })), 1412);
+    asRun(live.sites);
+    // The sections' finished runs, which the run going on has overtaken, are left unsaid: a run with no sites says nothing.
+    const unsaid = (section: SiteSection) => ui.send("yolo:status", { kind: section, test: false, startedAt: at(600), endedAt: at(600), stopping: false, sites: [] } satisfies YoloRun);
+    unsaid("simple");
+    ui.send("yolo:status", { kind: "signup", test: false, startedAt: live.startedAt, stopping: false, parallel: 4, sites: live.sites } satisfies YoloRun);
+    live.sites.filter((s) => s.state === "running").forEach((s, i) => sendStatus(s.id, "running", steps[i]!));
+    await sleep(500);
+    await top("yolo-card");
+    await shoot("07-yolo-live", ["light", "dark"]);
+    restore(live.sites);
+    // Everything: its simple sign-ups through, the other sign-ups going on, the prequalifications and quotes after them.
+    const simple = sites.filter((s) => inSection(s, "simple"));
+    const all = goingOn([
+      ...simple.map((site) => ({ site, section: "simple" as const })),
+      ...signups.filter((s) => !s.simple).map((site) => ({ site, section: "signup" as const })),
+      ...sites.filter((s) => inSection(s, "quote")).map((site) => ({ site, section: "quote" as const })),
+      ...sites.filter((s) => inSection(s, "prequal")).map((site) => ({ site, section: "prequal" as const })),
+    ], simple.length + 96);
+    asRun(all.sites);
+    for (const section of SITE_SECTIONS) unsaid(section);
+    ui.send("yolo:status", { kind: EVERYTHING, test: false, startedAt: all.startedAt, stopping: false, parallel: 4, sites: all.sites } satisfies YoloRun);
+    all.sites.filter((s) => s.state === "running").forEach((s, i) => sendStatus(s.id, "running", steps[i]!));
+    await sleep(500);
+    await top("yolo-card");
+    await shoot("08-yolo-everything", ["light", "dark"]);
   } finally {
     ui.debugger.detach();
   }
@@ -5632,7 +5911,7 @@ app.whenReady().then(async () => {
   const snapshotIndex = process.argv.indexOf("--snapshot");
   if (snapshotIndex !== -1) {
     const dir = process.argv[snapshotIndex + 1] ?? path.join(app.getPath("temp"), "prequal-snapshots");
-    await (overviewShot ? snapshotOverview(dir) : fixtureCount !== null ? snapshotScale(dir) : snapshotUi(dir));
+    await (overviewShot ? snapshotOverview(dir) : adShots ? snapshotAds(dir) : fixtureCount !== null ? snapshotScale(dir) : snapshotUi(dir));
     app.quit();
     return;
   }
