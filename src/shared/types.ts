@@ -1591,6 +1591,8 @@ export interface Api {
   onStatus(callback: (status: RunStatus) => void): void;
   /** What a YOLO run of a section, or of every section (EVERYTHING), would do, for its confirmation. */
   planYolo(scope: YoloScope): Promise<YoloPlan>;
+  /** The most sites a YOLO run takes at once on this computer, from its memory and processor. */
+  maxParallel(): Promise<number>;
   /**
    * Starts the confirmed plan, with its done sites if `includeDone`, `parallel` sites at once (1
    * unless given); `count` must still match it.

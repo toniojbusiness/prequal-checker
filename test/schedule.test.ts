@@ -10,6 +10,7 @@ import { test } from "node:test";
 import type { ProfileRef, Schedule, ScheduledRun, SiteSection, YoloRun, YoloSite } from "../src/shared/types";
 import { checkSchedule, dueAt, GRACE_MS, nextDue, RETRY_AFTER_MS, runScheduled, ScheduleStore, scheduleFile, timeAfter, type ScheduledDeps } from "../src/main/schedule";
 import { PACE } from "../src/main/spool";
+import { MAX_PARALLEL } from "../src/main/yoloQueue";
 
 /** Reversible, and not plaintext: a file read without it isn't the JSON written. */
 const vault = {
@@ -60,16 +61,18 @@ test("a run is due once its time comes, missed once GRACE_MS has passed, and a d
   assert.deepEqual(dueAt(closed, null, today(2) + 60_000), { at: today(2), missed: false }, "the days before are not run");
 });
 
-test("a schedule asked for is checked: a time, sections in the sidebar's order, and only saved profiles", () => {
+test("a schedule asked for is checked: a time, sections in the sidebar's order, only saved profiles, and no more sites at once than this computer takes", () => {
   const profiles: ProfileRef[] = [{ id: "a", name: "Sam" }, { id: "b", name: "Alex" }];
   assert.deepEqual(
-    checkSchedule({ sections: ["quote", "prequal"], profiles: ["b", "gone", "a"], time: "23:30", repeat: "once", parallel: 3 }, profiles),
-    { sections: ["prequal", "quote"], profiles: ["a", "b"], time: "23:30", repeat: "once", parallel: 3 },
+    checkSchedule({ sections: ["quote", "prequal"], profiles: ["b", "gone", "a"], time: "23:30", repeat: "once", parallel: 2 }, profiles),
+    { sections: ["prequal", "quote"], profiles: ["a", "b"], time: "23:30", repeat: "once", parallel: 2 },
   );
   assert.throws(() => checkSchedule({ sections: ["signup"], profiles: ["a"], time: "24:00", repeat: "daily", parallel: 1 }, profiles), /Pick a time/);
   assert.throws(() => checkSchedule({ sections: [], profiles: ["a"], time: "02:00", repeat: "daily", parallel: 1 }, profiles), /at least one section/);
   assert.throws(() => checkSchedule({ sections: ["signup"], profiles: ["gone"], time: "02:00", repeat: "daily", parallel: 1 }, profiles), /at least one profile/);
-  assert.throws(() => checkSchedule({ sections: ["signup"], profiles: ["a"], time: "02:00", repeat: "daily", parallel: 7 }, profiles), /Bad schedule/);
+  assert.throws(() => checkSchedule({ sections: ["signup"], profiles: ["a"], time: "02:00", repeat: "daily", parallel: 0 }, profiles), /Bad schedule/);
+  assert.throws(() => checkSchedule({ sections: ["signup"], profiles: ["a"], time: "02:00", repeat: "daily", parallel: 1.5 }, profiles), /Bad schedule/);
+  assert.equal(checkSchedule({ sections: ["signup"], profiles: ["a"], time: "02:00", repeat: "daily", parallel: 99 }, profiles).parallel, MAX_PARALLEL, "more than this computer takes is as many as it does");
   assert.throws(() => checkSchedule({ sections: ["signup"], profiles: ["a"], time: "02:00", repeat: "weekly", parallel: 1 }, profiles), /Bad schedule/);
 });
 
@@ -151,6 +154,22 @@ test("a scheduled run runs each section for each profile in turn, then the profi
   assert.equal(run.endedAt, new Date(today(3)).toISOString());
   assert.deepEqual(d.slept, [], "nothing failed: no retry");
   assert.equal(d.shown.at(-1)?.endedAt, run.endedAt, "shown as it ended");
+});
+
+test("a schedule saved with more sites at once than this computer takes runs with as many as it does, its retry too", async () => {
+  const asked: number[] = [];
+  const d = deps((_p, section) => yoloOf(section, ["failed"], today(2)), {
+    yolo: async (section, parallel) => {
+      asked.push(parallel);
+      return yoloOf(section, ["failed"], today(2));
+    },
+    retry: async (_section, _startedAt, _ids, parallel) => {
+      asked.push(parallel);
+      return null;
+    },
+  });
+  await runScheduled({ dueAt: new Date(today(2)).toISOString(), passes: [] }, schedule({ parallel: 99 }), d, new AbortController().signal);
+  assert.deepEqual(asked, [MAX_PARALLEL, MAX_PARALLEL]);
 });
 
 test("a pass that can't start, or has no site to run, says why and the next goes on", async () => {
