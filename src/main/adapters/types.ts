@@ -91,7 +91,7 @@ export interface EmailReader {
   /** What the site emails: a code to type (EmailedCode) or a link to open (EmailedLink). */
   kind: "code" | "link";
   /**
-   * Waits up to about 3 minutes for the site's email to reach Gmail, newest first, and gives its
+   * Waits up to 45 seconds (WAIT_MS) for the site's email to reach Gmail, newest first, and gives its
    * code or link, never read twice in one run. Otherwise says why there is none ("Gmail isn't
    * connected"), as a sentence for the hand-off. `stop` ends the wait early, with nothing to say
    * (""); the run's own end rejects it.

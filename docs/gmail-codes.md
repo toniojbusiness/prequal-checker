@@ -97,7 +97,7 @@ An app in testing mode gets sign-ins that last 7 days. Once one has expired, the
   and at most the last 3 minutes before the code step, e.g.
   `from:costco.com after:1767225540`. Each message's sender and time are checked again before it
   is read.
-- **Only for a few minutes.** A run waits up to 3 minutes for the email, checking every 2 seconds
+- **Only for a short while.** A run waits up to 45 seconds for the email, checking every 2 seconds
   (less often for a while when Gmail says it is asked too often).
   You can type the code in the panel yourself meanwhile, which ends the wait.
 - **Nothing is kept.** The code is typed into the site's code box and dropped; a link is opened
