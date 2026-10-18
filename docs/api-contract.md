@@ -1099,7 +1099,8 @@ it last signed in from and when), then every item the table holds about it, each
 that says what it is (`account`, `termsAccepted`, `trial`, `subscription`, `computers`, `session`,
 `profileFingerprints`, `securitySignals`, `runs`, `runCovers`, `trialSignups`, `siteRequests`,
 `referralCodeYouEntered`, `referralCredits`, `promoCodesRedeemed`, `changesToYourAccess`,
-`trialComputers`, `problemsReported`, ...; one of a kind as the item, the rest as lists, `other` with its key for a
+`trialComputers`, `problemsReported`, `pairedPhones`, `phonePairing`, `phoneConnections`,
+`phoneRequestsCounted`, `relayTickets`, ...; one of a kind as the item, the rest as lists, `other` with its key for a
 kind it doesn't name), each item's attributes as kept but the table's keys, its time to live as
 `deletedAfter`; `problemsReportedInFull`, each problem it reported (signed in, or signed out from
 one of its installations) whole from the reports bucket, up to 3 MB together, past which one is
@@ -1127,9 +1128,11 @@ cards and email; its payments and invoices stay, Stripe's), and a Business accou
 archived; its `ACCOUNT` item made the mark of the account deleted (`deletedAt`, kept a day, which
 refuses its access tokens still valid: `401 account_deleted`); every other item the table holds
 about it deleted (each problem it reported, its whole in the reports bucket first), but each of its computers' trial claims (`TRIALCOMPUTER#`), kept with the account
-taken off it, so a computer still has one trial; its backup, every version (`deleteBackup`,
-`backend/src/lib/backups.ts`); and its user deleted from the user pool, which ends every sign-in
-of it. A friend's referral the account referred is refused when its payment comes
+taken off it, so a computer still has one trial, and its paired phones and tickets to the phone
+relay with the rest; its backup, every version (`deleteBackup`, `backend/src/lib/backups.ts`); each
+of its computers' and phones' connections to the relay told the account is gone and closed (the
+`ended` frame, "The relay" below), so a phone app open on it says so at once; and its user deleted
+from the user pool, which ends every sign-in of it. A friend's referral the account referred is refused when its payment comes
 (`referrer_deleted`), and Stripe's last events of its subscription write nothing. Asked again
 once deleted (its mark, with a token from before), what is left is seen to.
 
@@ -1532,8 +1535,9 @@ tokens are refused everywhere else), the account's sign-out marks (`401 signed_o
 neither, and isn't refused for its version. Its pair is the one bound to its sign-in's Cognito
 device (the access token's `device_key`): `403 phone_device_required` for a token with none.
 
-Rate limits, counted in the account's partition (`429 rate_limited` with `retryAt`, the next
-window's start): 20 pairing offers an hour an account; 30 looks at the offer and answers an hour
+Rate limits, counted in a partition of the account's own (`PHONEUSE#`, apart from the one each
+request reads, with a reference to each ticket given), answered `429 rate_limited` with `retryAt`,
+the next window's start: 20 pairing offers an hour an account; 30 looks at the offer and answers an hour
 from its phones; 120 tickets an hour a computer or a pair; 240 messages a minute each way of a pair.
 
 ### `POST /phone/pairing`
@@ -1675,7 +1679,12 @@ backend posts these frames down a connection:
 { "type": "box", "pairId": "kqbd…", "box": "AeR…" }
 { "type": "presence", "pairId": "kqbd…", "side": "phone", "online": true }
 { "type": "unpaired", "pairId": "kqbd…" }
+{ "type": "ended", "reason": "account_deleted" }
 ```
+
+`unpaired` is the pair undone from the other side, or replaced by the phone's next; `ended` is the
+account deleted (`DELETE /account`), just before the backend closes the connection: the phone app
+forgets its pair, its sign-in and its device, and says the account was deleted.
 
 A connection idle for 10 minutes is closed: each side sends `{"action":"ping"}` every 4 minutes,
 which a mock integration answers with nothing. API Gateway closes every connection after 2 hours;

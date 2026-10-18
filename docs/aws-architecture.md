@@ -104,8 +104,13 @@ pool and the table.
 
 | Resource | Name | What it is for |
 | --- | --- | --- |
-| API Gateway HTTP API | `prequal-checker-<env>` | The app's API, `$default` stage, auto-deployed |
-| JWT authorizer | `CognitoJwt` | Checks Cognito tokens (issuer, signature, expiry, app client) on every route but `/health` |
+| API Gateway HTTP API | `prequal-checker-<env>` | The app's API, `$default` stage, auto-deployed; CORS for the phone app's page alone (the downloads distribution's origin: `GET`, `POST`, `DELETE`, the `authorization` and `content-type` headers, kept a day) |
+| JWT authorizer | `CognitoJwt` | Checks Cognito tokens (issuer, signature, expiry, app client) on every route but `/health` and the phone app's |
+| JWT authorizer | `PhoneJwt` | The phone app's routes (`/phone/app/...`): its own app client's tokens alone ("The phone companion, as built") |
+| API Gateway WebSocket API | `prequal-checker-<env>-relay`, stage `live` (`RelayUrl` output) | The phone relay: a computer and its paired phones listen on it for what the other sent, sealed end to end; `$connect` takes a one-time ticket, a `ping` route answers keepalives with nothing (a mock integration), the API's throttle. No access log of its own (a WebSocket stage's needs the account's API Gateway logging role, which every environment shares): its `$connect` and `$disconnect` functions log a line a connection |
+| Lambda functions | `prequal-checker-<env>-phonePairingStart`, `-phonePairingGet`, `-phonePairingCancel`, `-phonePairsCreate`, `-phonePairsList`, `-phonePairsRemove`, `-relayTicket`, `-relaySend` | The computer's side of the phone companion: `POST`, `GET` and `DELETE /phone/pairing` (its offer to pair a phone), `POST`, `GET /phone/pairs` and `DELETE /phone/pairs/{pairId}` (its phones), `POST /phone/relay/ticket` and `/phone/relay/send` (its ticket to the relay, and a sealed message to a phone) |
+| Lambda functions | `prequal-checker-<env>-phoneAppPairingGet`, `-phoneAppPairingAnswer`, `-phoneAppUnpair`, `-phoneAppTicket`, `-phoneAppSend` | The phone app's: `GET` and `POST /phone/app/pairing` (the offer, and its answer), `DELETE /phone/app/pair`, `POST /phone/app/ticket` and `/phone/app/send` |
+| Lambda functions | `prequal-checker-<env>-relayConnect`, `-relayDisconnect` | The relay's `$connect` (a ticket taken, the connection recorded, the other side told) and `$disconnect` |
 | Lambda function | `prequal-checker-<env>-postConfirmation` | Cognito's post confirmation trigger: a forgotten password reset signs out every computer on the account (`AdminUserGlobalSignOut`) and records when (`signedOutAt`), so older access tokens are refused |
 | Lambda function | `prequal-checker-<env>-preSignUp` | Cognito's pre sign-up trigger: checks a new account's email (its shape, and that its domain takes email, by DNS) and confirms the account and its email at once, so no sign-up code is emailed |
 | Lambda function | `prequal-checker-<env>-health` | `GET /health`: `{"status":"ok","environment":...,"version":...}` |
@@ -129,10 +134,11 @@ pool and the table.
 | Lambda functions | `prequal-checker-<env>-accountData`, `-accountDelete` | `GET /account/data`: everything the backend holds about the account; `DELETE /account`: the account deleted by its owner, with the password proved in the last 5 minutes (25 seconds, for Stripe's calls) ("Your data, as built") |
 | Lambda function | `prequal-checker-<env>-stripeWebhook` | `POST /webhooks/stripe`, open: Stripe's signed events, the only writer of a subscription (25 seconds) |
 | Lambda functions | `prequal-checker-<env>-backupGet`, `-backupVersions`, `-backupVersion`, `-backupUpload`, `-backupDelete` | `GET /backup`, `GET /backup/versions`, `GET /backup/versions/{versionId}`, `POST /backup/upload`, `DELETE /backup`: the account's backup of its profiles, sealed on the computer ("Backups, as built"): where it is, links to download and upload it, its versions, and its deletion. Each may `Query` the table (the account's checks) and only its own calls on the backup bucket's `backups/*`: `s3:GetObject`, `s3:GetObjectVersion` and the bucket's `s3:ListBucket` to read; `s3:ListBucketVersions` to list; `s3:PutObject` and `s3:GetObject` to sign an upload (S3 takes a write naming the ETag it replaces only from a signer that may read the object); `s3:ListBucketVersions`, `s3:DeleteObject` and `s3:DeleteObjectVersion` to delete |
-| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `preSignUp` none (it asks DNS alone); `postConfirmation` `UpdateItem` on the table and Cognito's `AdminUserGlobalSignOut` on the user pool (in a policy of its own, as the pool names the function); `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret; `trialSignups` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, and Cognito's `AdminForgetDevice` on the user pool; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `sessionsLease` `Query` and `PutItem`; `sessionsRelease` `Query` and `DeleteItem`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal); `adminTestersCreate` `Query`, `PutItem`, and Cognito's `AdminCreateUser` (with a temporary password, no email) and `AdminGetUser`; `adminTestersList` `Query` on the table and on GSI1 alone, and `AdminGetUser`; `adminTestersCancel` `Query`, `PutItem`, `UpdateItem` and `AdminGetUser`; `billingCheckout` `Query`, `GetItem`, `PutItem`, `UpdateItem`, Stripe's key and `AdminGetUser`; `billingPortal` and `billingSwitch` `Query` and Stripe's key; `runsStart` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and Stripe's key; `runsBegin` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and nothing of Stripe's; `runsRefund` and `runsSweep` `Query`, `GetItem`, `UpdateItem`, `DeleteItem` and Stripe's key; `stripeWebhook` `GetItem`, `PutItem`, `UpdateItem`, `Query` on GSI1 alone, Stripe's key and the webhook secret; `accountData` `Query`, `GetItem`, and Cognito's `AdminGetUser` and `AdminListDevices`, and `s3:GetObject` of the reports bucket's `reports/*`; `accountDelete` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, Stripe's key, Cognito's `AdminDeleteUser`, the one role that may delete a user (the caller's own), and `s3:DeleteObject` of `reports/*`. No role may change a user's groups, attributes or password, and none may send email or call SES |
+| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `preSignUp` none (it asks DNS alone); `postConfirmation` `UpdateItem` on the table and Cognito's `AdminUserGlobalSignOut` on the user pool (in a policy of its own, as the pool names the function); `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret; `trialSignups` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, and Cognito's `AdminForgetDevice` on the user pool; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `sessionsLease` `Query` and `PutItem`; `sessionsRelease` `Query` and `DeleteItem`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal); `adminTestersCreate` `Query`, `PutItem`, and Cognito's `AdminCreateUser` (with a temporary password, no email) and `AdminGetUser`; `adminTestersList` `Query` on the table and on GSI1 alone, and `AdminGetUser`; `adminTestersCancel` `Query`, `PutItem`, `UpdateItem` and `AdminGetUser`; `billingCheckout` `Query`, `GetItem`, `PutItem`, `UpdateItem`, Stripe's key and `AdminGetUser`; `billingPortal` and `billingSwitch` `Query` and Stripe's key; `runsStart` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and Stripe's key; `runsBegin` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and nothing of Stripe's; `runsRefund` and `runsSweep` `Query`, `GetItem`, `UpdateItem`, `DeleteItem` and Stripe's key; `stripeWebhook` `GetItem`, `PutItem`, `UpdateItem`, `Query` on GSI1 alone, Stripe's key and the webhook secret; `accountData` `Query`, `GetItem`, and Cognito's `AdminGetUser` and `AdminListDevices`, and `s3:GetObject` of the reports bucket's `reports/*`; `accountDelete` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, Stripe's key, Cognito's `AdminDeleteUser`, the one role that may delete a user (the caller's own), and `s3:DeleteObject` of `reports/*`, and `execute-api:ManageConnections` on the phone relay's connections (to tell them the account is gone, and close them); the phone companion's functions each `Query` and only their own writes on the table (`PutItem`, `UpdateItem` or `DeleteItem`, as each makes them), and only those that tell the other side something (`phonePairsCreate`, `phonePairsRemove`, `relaySend`, `phoneAppUnpair`, `phoneAppSend`, `relayConnect`, `relayDisconnect`) `execute-api:ManageConnections` on the relay's connections. No role may change a user's groups, attributes or password, and none may send email or call SES |
 | Cognito user pool | `prequal-checker-<env>` | Customers' accounts: self sign-up, confirmed at once by the pre sign-up trigger, email sign-in, verified email, 12-character passwords with all four character kinds, optional TOTP MFA, every device remembered (device tracking), Essentials plan; its one email, a forgotten password's code, from Cognito's own sender in every environment |
 | Cognito user pool group | `owners` | The owner's account (unrestricted, never billed), named in its access token's `cognito:groups`; only the admin script puts an account in it |
 | Cognito app client | `prequal-checker-<env>-desktop` | The desktop app: public (no secret), SRP sign-in, refresh tokens 30 days, access and ID tokens 1 hour, 10 minutes for a sign-in's steps, token revocation, no user-existence errors, OAuth off |
+| Cognito app client | `prequal-checker-<env>-phone` (`PhoneClientId` output) | The phone app, as the desktop app's: public, SRP sign-in, the same token lifetimes and revocation, OAuth off. Its tokens open the phone app's routes alone, and the desktop app's are refused there |
 | DynamoDB table | `prequal-checker-<env>` | Accounts, trials, subscriptions, devices (below) |
 | Secrets Manager secret | generated (`FingerprintSecret`) | The key of the backend's HMACs of what the app fingerprints, each with its own prefix: a computer's machine key for its one trial (Phase 4), and a profile's fingerprint (Phase 5). Random, made by Secrets Manager; `me` and `profilesClaim` read it. Kept as the table is, as a new one would make every key in the table mean nothing |
 | Secrets Manager secret | generated (`PaymentWebhookSecret`) | The Stripe webhook endpoint's signing secret (`whsec_...`), which the setup script puts in it (a random placeholder before, which no signature matches); `stripeWebhook` alone reads it. Its properties never change, so no deploy generates a new value over Stripe's |
@@ -142,13 +148,13 @@ pool and the table.
 | CloudWatch alarm | `prequal-checker-<env>-runs-sweep-errors` | The runs sweep failed in an hour (a run it couldn't settle: a refund may be owed; its log says which) |
 | SNS topic | `prequal-checker-<env>-alarms` | Where the alarm goes: an email subscription for `toniojbusiness@gmail.com` (`ALARM_EMAIL` in `infra/lib/environments.ts`), confirmed once from the email AWS sends |
 | S3 bucket | generated (`DownloadsBucketName` output) | Installers and the update feeds (Phase 7): private, public access blocked, versioned (old versions kept 90 days), encrypted (SSE-S3), HTTPS only; retained in staging and prod |
-| CloudFront distribution | its own `*.cloudfront.net` domain (`DownloadsUrl` output) | Serves the bucket over HTTPS only (origin access control: only this distribution may read it), North America and Europe's edges |
+| CloudFront distribution | its own `*.cloudfront.net` domain (`DownloadsUrl` output) | Serves the bucket over HTTPS only (origin access control: only this distribution may read it), North America and Europe's edges; the phone app at `/phone/` (`npm run phone-app`) |
 | CloudFront cache policy | `prequal-checker-<env>-latest` | What each release changes (every name with `latest` in it: the feeds, the latest installers), cached a minute; the rest with the managed CachingOptimized policy |
 | KMS key | alias `prequal-checker-<env>-catalog` (`CatalogKeyArn` output) | Signs the site catalog's manifests: ECDSA P-256 (`ECC_NIST_P256`, `SIGN_VERIFY`). Its public key is in the app (`config/backend.json`'s `catalogPublicKey`). It also signs the Mac's updates (`src/main/updateSignature.ts`). Its policy lets the account administer it but not use it (no `kms:*`, no grants), and `kms:Sign` to the deployer (IAM Identity Center's AdministratorAccess roles), the publisher role and the releaser role alone; no function may use it. Retained in staging and prod, as every app built for them carries its public key |
 | S3 bucket | generated (`BackupBucketName` output, `BackupBucket`) | The accounts' backups, one object an account (`backups/<userId>/profiles.bin`), sealed on the computer with a key only the user's backup passphrase makes: private, public access blocked, versioned (each upload a version; one replaced kept 30 days, and the 10 replaced last however old), encrypted (SSE-S3), HTTPS only, and every `PutObject` conditional (its policy refuses one with neither `If-Match` nor `If-None-Match`); retained in staging and prod. Only the backup functions use it |
 | S3 bucket | generated (`CatalogBucketName` output) | The signed site catalogs (`scripts/catalog.mjs`): private, public access blocked, versioned (old versions kept 90 days), encrypted (SSE-S3), HTTPS only; retained in staging and prod. Only `GET /sites` reads it, and only the deployer and the publisher write it |
 | IAM role | `prequal-checker-<env>-catalog-publisher` (`CatalogPublisherRoleArn` output) | GitHub Actions publishing the catalog as each deploy's last step (`.github/workflows/deploy.yml`) and on each push to master that changes a site (`catalog.yml`), trusted through GitHub's OpenID Connect provider as this repository's job in its GitHub environment, run from master (the token's `ref` is `refs/heads/master`, so no other branch's workflow gets it), for an hour at a time: it may read and write the bucket's `catalog/*`, list it, sign with the catalog key, and read its own stack's outputs, and nothing else |
-| IAM role | `prequal-checker-<env>-deployer` (`DeployerRoleArn` output) | GitHub Actions deploying the stack (`.github/workflows/deploy.yml`, `infra/lib/github.ts`), trusted as the publisher is, for an hour at a time: it makes, reads and runs its own stack's change sets, hands CloudFormation the CDK bootstrap's execution role, uploads to the bootstrap's bucket, reads the catalog key's public key, and uploads the terms and billing pages (the downloads bucket's `legal/*` and `billing/*`): not the releases. It assumes no other role, so it can deploy no other stack, and it signs no catalog. Its own stack's change sets run as the CDK bootstrap's execution role, which has AdministratorAccess: what a change set makes can do anything in the account, the other environments' stacks included |
+| IAM role | `prequal-checker-<env>-deployer` (`DeployerRoleArn` output) | GitHub Actions deploying the stack (`.github/workflows/deploy.yml`, `infra/lib/github.ts`), trusted as the publisher is, for an hour at a time: it makes, reads and runs its own stack's change sets, hands CloudFormation the CDK bootstrap's execution role, uploads to the bootstrap's bucket, reads the catalog key's public key, and uploads the terms and billing pages and the phone app (the downloads bucket's `legal/*`, `billing/*` and `phone/*`): not the releases. It assumes no other role, so it can deploy no other stack, and it signs no catalog. Its own stack's change sets run as the CDK bootstrap's execution role, which has AdministratorAccess: what a change set makes can do anything in the account, the other environments' stacks included |
 | IAM role | `prequal-checker-<env>-releaser` (`ReleaserRoleArn` output) | GitHub Actions publishing the app's releases (`.github/workflows/release.yml`), trusted as the publisher is, for an hour at a time: it reads its own stack's outputs, lists the downloads bucket (a feed not published yet is then a 404, not a 403), reads and writes its `releases/*`, and signs the Mac's update with the catalog key, and nothing else, as the release job runs `npm ci` and electron-builder: it can't publish a catalog, as the catalog bucket is the publisher's |
 
 There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the hour.
@@ -157,7 +163,7 @@ There is no VPC, NAT gateway, EC2, RDS, EKS or ECS: nothing that bills by the ho
 
 | Environment | Stack | Deployed | State |
 | --- | --- | --- | --- |
-| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-15 (UTC), no emails but a forgotten password's, on Phase 5's session lease (step 9), Phase 8's payments (step 8), the owner and testers, OneProfile Pro and Run (`POST /runs`), and a password reset's sign-out of every computer (the post confirmation trigger) | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; every other route without a token answers 401; the app signs up, in and out against it, shows the account's trial and plan, registers its computer, lists and removes computers, and claims profiles; a customer build loads its sites from the signed dev catalog `GET /sites` hands it; the owner's account (the `owners` group) has no limits and invites, lists and cancels testers; an account subscribes through Stripe Checkout (test mode) and manages its subscription in the customer portal, the webhook writing what Stripe says; one computer at a time holds the account's session, another takes it over at once; since 2026-10-15, no email but a forgotten password's: sign-up confirmed by the pre sign-up trigger's email check, a new computer added by its sign-in alone, a tester's temporary password shown to the owner; a password reset signs out every other computer at its next request |
+| dev | `PrequalChecker-dev`, account 976033325938, us-east-1 | 2026-10-15 (UTC), no emails but a forgotten password's, on Phase 5's session lease (step 9), Phase 8's payments (step 8), the owner and testers, OneProfile Pro and Run (`POST /runs`), and a password reset's sign-out of every computer (the post confirmation trigger) | `GET /health` answers 200 `{"status":"ok","environment":"dev","version":"0.1.0"}`; every other route without a token answers 401; the app signs up, in and out against it, shows the account's trial and plan, registers its computer, lists and removes computers, and claims profiles; a customer build loads its sites from the signed dev catalog `GET /sites` hands it; the owner's account (the `owners` group) has no limits and invites, lists and cancels testers; an account subscribes through Stripe Checkout (test mode) and manages its subscription in the customer portal, the webhook writing what Stripe says; one computer at a time holds the account's session, another takes it over at once; since 2026-10-15, no email but a forgotten password's: sign-up confirmed by the pre sign-up trigger's email check, a new computer added by its sign-in alone, a tester's temporary password shown to the owner; a password reset signs out every other computer at its next request; on 2026-10-18 the phone companion, from its branch before its merge (its relay, functions and app client, and the phone app at `/phone/`): a phone-sized browser and the desktop app paired by the QR code's link and by the code typed, started YOLO runs (Everything and a section) and a scheduled run, watched and stopped them, answered an emailed code (in a YOLO run's wait and a site run's hand-off), skipped a site waiting at the computer, answered a site question, got "YOLO run finished" pushed, and unpaired from either side; deleting the account told the phone at once and left nothing of it |
 | staging | `PrequalChecker-staging`, account 976033325938, us-east-1 | 2026-10-15 (UTC), its first release, release 1.1.0 and its Stripe sandbox (deployment.md, "Deployed so far") | `GET /health` answers 200; Pro and Run check out in its Stripe sandbox (test mode) |
 | prod | `PrequalChecker-prod` | not yet | |
 
@@ -219,8 +225,8 @@ stack's one line that adds it (`infra/lib/backendStack.ts`):
 | File | Construct | What it holds |
 | --- | --- | --- |
 | `data.ts` | `Data` | The table, and the fingerprint secret its keys are made with |
-| `auth.ts` | `Auth` | The user pool, its pre sign-up trigger, the desktop app's client, and the `owners` group |
-| `api.ts` | `Api` | The HTTP API, its stage, access logs, alarm, the Cognito authorizer, and `GET /health`; `route()` adds a feature's route |
+| `auth.ts` | `Auth` | The user pool, its pre sign-up trigger, the desktop app's and the phone app's clients, and the `owners` group |
+| `api.ts` | `Api` | The HTTP API, its stage, access logs, alarm, the Cognito authorizers (the desktop app's, and the phone app's for its routes), CORS for the phone app's page, and `GET /health`; `route()` adds a feature's route |
 | `account.ts` | `Account` | `GET /me` (the account's state, the trial), `POST /trial/signups` (the trial's sign-ups) and `POST /terms` |
 | `devices.ts` | `Devices` | Devices and the session (Phase 5): register, list, remove; the session lease, and its takeover |
 | `sites.ts` | `Sites` | The site catalog (Phase 6): its KMS key, bucket, `GET /sites` and the publisher role; and profile claims (Phase 5, of measure 7) |
@@ -228,6 +234,7 @@ stack's one line that adds it (`infra/lib/backendStack.ts`):
 | `distribution.ts` | `Distribution` | Installers and updates (Phase 7): the downloads bucket and its CloudFront distribution |
 | `payments.ts` | `Payments` | Stripe (Phase 8): checkout, the portal, the webhook and its secret |
 | `dataRights.ts` | `DataRights` | The account's data: `GET /account/data` and `DELETE /account` ("Your data, as built") |
+| `phones.ts` | `Phones` | The phone companion: the relay (a WebSocket API and its stage), its `$connect` and `$disconnect`, and the `/phone` routes, the computer's and the phone app's ("The phone companion, as built") |
 | `github.ts` | `Deployer`, `Releaser` | GitHub Actions' deployer and releaser roles, and the OIDC trust they and the catalog publisher share (`gitHubPrincipal`: the repository's environment, run from master) |
 | `feature.ts` | `BackendFunction` | A function with its own log group and role, for any feature |
 
@@ -240,7 +247,7 @@ props.api.route("POST", "/devices/register", register.function);
 ```
 
 The table's, user pool's, app client's, secret's and downloads bucket's CloudFormation logical
-ids are fixed (`Table`, `FingerprintSecret`, `UserPool`, `DesktopClient`, `PaymentWebhookSecret`, `DownloadsBucket`),
+ids are fixed (`Table`, `FingerprintSecret`, `UserPool`, `DesktopClient`, `PhoneClient`, `PaymentWebhookSecret`, `DownloadsBucket`),
 whichever construct they sit in: a changed logical id would make CloudFormation create new, empty
 ones. A test holds them.
 
@@ -284,6 +291,13 @@ question is about one account, and a single query on the account's partition ans
 | Credit used on an invoice | `RUNS#<sub>` | `CREDITUSE#<invoiceId>` | | | Credits taken for a Pro or Business invoice: `invoiceId`, `customerId`, `cents`, `at`, and once on the Stripe customer's balance, `balanceTransactionId`. In the runs partition, which the account's query never reads |
 | Promo code redeemed | `USER#<sub>` | `PROMOTION#<promotionCodeId>` | | | A promo code the account redeemed for Run's runs (`POST /promotions/redeem`), as Stripe's said then: `code`, `percentOff` or `amountOffCents`, `duration` (`once`, `repeating`), `months`, `redeemedAt`, `until` (a repeating one's end), and for a once one, `usedBy` (the run that used it) and `usedAt`. Read with the account. One with its key alone (a once code given back after it was replaced) is read by nothing |
 | Promo code's runs | `PROMO#<promotionCodeId>` | `COUNT` | | | `code`, `runRedemptions`: the Run accounts that redeemed it, counted with Stripe's own against its most |
+| Phone pairing offer | `PHONE#<sub>` | `PAIRING` | | | A computer's offer to pair a phone (`POST /phone/pairing`), the account's one: `pairId`, `installationId` (the computer's), `computer` (`label`, `platform`), `key` (its ECDH P-256 public key) and `proof` (of the code it shows), `createdAt`, `expiresAt` (10 minutes), and once a phone answered, `phone` (`key`, `proof`, `label`, `platform`, `deviceKey`: its sign-in's Cognito device, `answeredAt`) |
+| Paired phone | `PHONE#<sub>` | `PAIR#<pairId>` | | | `pairId`, `installationId` (the computer it is paired with), `computer`, `phone` (`label`, `platform`), `phoneDeviceKey` (the Cognito device of the phone's sign-in, the only one whose token is the pair's), `pairedAt`. No key: the pair's keys are the computer's and the phone's alone |
+| Relay connection | `PHONE#<sub>` | `CONN#<connectionId>` | | | A computer's or a phone's connection to the relay: `connectionId` (API Gateway's), `side` (`computer`, `phone`), `installationId` (a computer's) or `pairId` (a phone's), `connectedAt`, `expiresAt` (3 hours: API Gateway closes a connection after 2) |
+| Relay connection's lookup | `RELAYCONN#<connectionId>` | `CONNECTION` | | | `userId`, `connectionId`, `expiresAt`: which account a connection is, for its `$disconnect`, which names only the connection |
+| Relay ticket | `TICKET#<hash>` | `TICKET` | | | A ticket to connect to the relay with, once, for 60 seconds (`POST /phone/relay/ticket`, `POST /phone/app/ticket`): `userId`, `side`, `installationId` or `pairId`, `expiresAt`. `<hash>` is the SHA-256 of the ticket (32 random bytes, base64url), which is never kept |
+| Ticket given | `PHONEUSE#<sub>` | `TICKET#<hash>` | | | `expiresAt`: the reference by which the account's deletion and its data find its tickets |
+| Phone requests counted | `PHONEUSE#<sub>` | `LIMIT#<scope>#<window>` | | | A rate limit's window (`pairing`, `phonePairing`, `ticket:<installation or pair>` an hour; `send:<pairId>:<side>` a minute): `count`, `expiresAt` (its window's end). In a partition of their own, so the phone partition each request reads stays small |
 
 `<sub>` is the Cognito user id; `<plan>` is `pro` or `run`. The `VERIFY#` and `TAKEOVER#`
 codes of before codes were dropped (and the account's `recentCodes`) are read by nothing; each
@@ -412,6 +426,18 @@ Access patterns:
     it), and putting its `REPORT#` item (`attribute_not_exists`); then its object put in the
     reports bucket, the item deleted again where that fails. **The owner's list**: a `Query` on
     `PK = REPORTS`, newest first, 200 at most; a report whole is its object, read by its id.
+23. **The phone companion's checks** (each `/phone` route, the relay's `$connect`): the account's
+    query (access pattern 1), and one consistent `Query` on `PK = PHONE#<sub>`: the offer, the
+    pairs and the connections. A rate limit is an `UpdateItem` of its window's counter in
+    `PHONEUSE#<sub>` (`ADD count 1`, on condition it is below its most). **An offer answered** is an
+    `UpdateItem` on condition it is the one the phone read, unanswered and not expired; **the pair
+    made**, one `TransactWriteItems` deleting the offer (on condition it is that answered one),
+    putting `PAIR#<pairId>` (`attribute_not_exists`) and deleting the phone's pair before. **A
+    ticket** is a `TransactWriteItems` putting `TICKET#<hash>` (`attribute_not_exists`) and its
+    reference in `PHONEUSE#<sub>`; **taken** at `$connect`, a `DeleteItem` on condition it hasn't
+    expired (`ALL_OLD`: what it lets connect), so it connects once. **A connection** is one
+    transaction putting `CONN#` and `RELAYCONN#`; at `$disconnect`, `RELAYCONN#` deleted
+    (`ALL_OLD`: its account) and then its `CONN#`.
 
 Time to live only tidies expired items away (it can lag by hours); every check compares times
 itself (`leaseUntil`, a code's `expiresAt`), so nothing depends on when an item is deleted.
@@ -468,8 +494,8 @@ renderer never calls the API and never sees a token.
 | `apiClient.ts` | `fetch` with a time limit (10 s), and up to 2 retries for a GET that failed on something passing (no connection, no answer in time, 429, 502, 503, 504), with a growing wait or the Retry-After; a POST is never retried, but for one refused `403 session_required`, which did nothing: the session is taken, and it is asked once more. Redirects are refused. Errors are typed (`network`, `timeout`, `aborted`, `http` with the status and the backend's error code, `invalid-response`) and never hold a token, the host or a body. It sends the access token as a Bearer `Authorization`, and logs nothing. |
 | `contract.ts` | The requests' and answers' shapes, from [api-contract.md](api-contract.md). |
 | `authService.ts` | Signing in to the OneProfile account ("Signing in" below): the session, its steps, and the access token, refreshed before it expires. |
-| `cognito.ts` | The user pool's API over `fetch` (no AWS credentials: the client's own calls), its errors typed by Cognito's exception name. |
-| `srp.ts` | SRP-6a as Cognito does it, for the password and for a remembered device; tested against vectors from AWS's own client (`test/srp-vectors.json`). |
+| `../shared/cognito.ts` | The user pool's API over `fetch` (no AWS credentials: the client's own calls), its errors typed by Cognito's exception name. In `src/shared/`, as the phone app signs in with it too. |
+| `../shared/srp.ts` | SRP-6a as Cognito does it, for the password and for a remembered device, over `Uint8Array` and a SHA-256 of its own (`src/shared/sha256.ts`), so the phone's browser runs it as the main process does; tested against vectors from AWS's own client (`test/srp-vectors.json`). |
 | `terms.ts` | The terms' version, from `config/terms.json`, which the backend is built with too, and the documents' links under the build's `downloadsUrl`. |
 | `subscriptionService.ts` | The account's state, plan and access from `GET /me`, for the Account card's status screens ("The account's status screens" below) and the access gate, which hears every answer; `unknown` while no one is signed in or offline. Asked again (`refresh`) after a request is refused for the account. |
 | `accessGate.ts` | Whether the app opens: an account signed in that `GET /me` let in (a trial, a plan, the owner's or a tester's) within the last day, kept for the installation in `userData/access-check.bin` ("The sign-in screen and whose profiles" below). |
@@ -481,6 +507,7 @@ renderer never calls the API and never sees a token.
 | `profileService.ts` | Profile claims against the plan's limit (Phase 6). |
 | `testerService.ts` | The owner's testers: list, invite, cancel (`/admin/testers`), for the Admin view's Testers panel. |
 | `statusService.ts` | Whether the backend answers, for the status line. |
+| `phoneService.ts` | The computer's `/phone` routes: its offer to pair a phone, the phone's answer to it, its paired phones, unpairing one, its ticket to the relay and a sealed message to a phone. The rest of the phone companion is `src/main/phone/` ("The phone companion, as built"). |
 | `backend.ts` | Puts them together, made the first time something asks. A new service is a file and a line here. |
 
 `config/backend.json` is written by `infra/scripts/appConfig.ts` from a deploy's outputs
@@ -675,6 +702,13 @@ The desktop app is untrusted: a customer can read, change or rebuild it. So:
   trial. A changed app can send a made-up key: like the profile limit, this holds back ordinary
   customers, not a determined one, who still needs another email address, of a domain that takes
 email, for each trial (no code proves the address is theirs).
+- **A paired phone sees no profile value, and the backend nothing of what the two say.** The
+  phone and the computer agree their keys with the pairing code the computer shows, which never
+  reaches the backend, and seal every message with them ("The phone companion, as built"): the
+  backend relays boxes it can't open, keeps none, and knows only which computer and phone are
+  paired and connected. What the computer tells the phone holds no profile value, and every start
+  from the phone goes through the desktop's own checks, as a click there would; remote control is
+  the computer's to turn off.
 - **Data is protected in staging and prod**: retained on stack deletion, deletion protection,
   point-in-time recovery for the table, termination protection for the stack.
 
@@ -755,7 +789,8 @@ Approximate list prices in us-east-1, for about 100 customers each using the app
 | The site catalog: `GET /sites` (at the start and every 30 minutes the app runs: about 50,000 requests a month), S3 for the catalogs (0.9 MB a version, kept: well under a GB a year) and their downloads (each customer downloads a new version once, about 8 GB a month at a few versions a day: inside AWS's free 100 GB of data out, about $0.70 past it) | under $0.20 |
 | The backups ("Backups, as built"): `GET /backup` every 5 minutes the app runs with backup on, a few uploads a day, and S3 storage of a few hundred kilobytes a version kept 30 days | under $0.30 |
 | The session lease (step 9): a renewal every 2 minutes, 8 hours a day, about 720,000 requests a month, measured on dev: API Gateway $0.72, DynamoDB $0.54 (a put, and a consistent query of the account's partition, about 1 read unit), CloudWatch Logs $0.40 (about 1.1 KB a renewal: the function's lines with Lambda's own, 0.8 KB, and the access log's, 0.3 KB), Lambda inside its free tier (about 150 ms a renewal) | about $1.70 |
-| **All three environments** | **about $10.10** |
+| The phone companion: a relay connection a computer while the app is open and a phone while its app is (WebSocket API, $1 a million messages and $0.25 a million connection minutes: a computer open 8 hours a day is about 15,000 minutes a month), its state sent as runs change (a few thousand messages a day while a run goes, a few hundred bytes each), and the functions' requests and logs | under $0.50 |
+| **All three environments** | **about $10.60** |
 
 The session's renewals are about $1.30 a month in requests and $0.40 in logs; an app left open
 around the clock triples them. The interval is the server's (`renewEverySeconds`, with the lease's
@@ -1981,6 +2016,66 @@ the account's referrals earned and has left.
 The terms (section 6) say what a code and a credit give; the privacy policy what is kept for them.
 The version stays 2026-10, as no customer is billed in live mode yet.
 
+### The phone companion, as built
+
+The captain's ask (firstmate's brief, `data/pq-phone-app`): a phone companion, an installable web
+app signed in with the same OneProfile account, paired with the user's computer, to see what it
+runs, start a YOLO run or the scheduled run now, stop, answer what a run waits on, and see recent
+results, with the profiles' values never on the phone and the backend relaying only what it can't
+read. Notifications only for a YOLO run finished (the captain's change, inbox 001), and the start
+screen's **Everything** as well as each section (YOLO Everything, #128).
+
+- **The phone app** (`src/phone/`, built and published by `scripts/phone-app.mjs` to the
+  downloads distribution's `/phone/`, its config from the stack's outputs): a page, its script and
+  styles (named by their hash), a manifest and icons, so it installs to the home screen, and a
+  service worker that keeps its files and shows its notifications. Its Content-Security-Policy
+  loads only its own files and talks only to the API, Cognito's user pool API and the relay. It
+  signs in as the desktop app does (SRP, `src/shared/cognito.ts` and `srp.ts`) with its own app
+  client, as a remembered device of the account, an authenticator's code asked where the account
+  has one; its refresh token, device secret and the pair's keys are kept in IndexedDB, encrypted
+  with a key the browser can't export (`storage.ts`), and the access token in memory alone.
+- **Pairing** (`src/shared/phoneCrypto.ts`): the computer's Phone card shows an 8-character code
+  (40 random bits, Crockford base32) and a QR code of the phone app's address with it in the
+  fragment, which never reaches a server. Each side makes an ECDH P-256 key; the code, stretched
+  with PBKDF2 (300,000 rounds, salted with the offer's id), keys an HMAC each proves it with over
+  both public keys, so a backend that swapped a key would fail the proof. The phone checks the
+  computer's proof before it answers; the computer checks the phone's before it finishes. The
+  pair's two keys (computer to phone, phone to computer) come from the shared secret and the
+  code's key by HKDF-SHA256. An offer lasts 10 minutes, is the account's one, and is answered
+  once; a computer has 5 phones at most, and a phone one computer (pairing again replaces it).
+- **The relay** (`infra/lib/phones.ts`, `backend/src/lib/relay.ts`): each side connects to a
+  WebSocket API with a ticket a route gave it (60 seconds, once, only its SHA-256 kept), listens,
+  and sends a keepalive every 4 minutes. What a side says goes by HTTPS (`POST /phone/relay/send`,
+  `POST /phone/app/send`), sealed with AES-256-GCM (its pair and direction the additional data),
+  and is posted down the other side's connections at once, never kept; the backend also tells a
+  side when the other connects or goes, and when the pair is undone. Each message carries its id
+  and time: a side acts on one once, and only within 10 minutes of when it was sealed, so the
+  backend can't replay a command. A phone's token opens only its own pair (the pair names its
+  sign-in's Cognito device); the computer's routes take the account's checks as `GET /backup`.
+  Rate limits: 20 offers and 30 answers an hour, 120 tickets an hour a side, 240 messages a minute
+  each way.
+- **On the computer** (`src/main/phone/`): `remote.ts` keeps the pairs (encrypted with the OS key,
+  `userData/phone/<userId>.bin`), connects while a phone is paired, and while a phone is watching
+  sends it the app's state as it changes (`snapshot.ts`: what runs and how far, the sites running
+  and their steps, what a run waits on, what it can start and for which profile, the scheduled
+  run, the last YOLO run, the profile's recent outcomes and unanswered site questions, each with
+  its values taken out, `redactReason`). A start from the phone is the desktop's own start, every
+  rule of it checked (the plan's, the trial's, the session's, a run going on, the sites at once);
+  **Remote control** off in the Phone card answers every command with that and tells the phone
+  nothing else. What a run waits on: an emailed code is typed from the phone into the site's code
+  box (a YOLO run's 45-second wait, or a site run's hand-off), a site question is answered and
+  saved to the profile, and a step only the user can do says "needs you at the computer", with
+  **Skip this site**.
+- **Notifications** (`src/main/phone/webPush.ts`): "YOLO run finished" with its summary, sent by
+  the computer straight to the phone's push service (Web Push, RFC 8291's encryption and RFC
+  8292's VAPID, a key of each pair's own, only to the push services of Apple, Google, Mozilla and
+  Microsoft), never through the backend. A phone turns them on and off itself.
+- **Undone**: unpairing from either side deletes the pair and tells the other side at once; the
+  account's deletion deletes everything of it and closes its connections ("Your data, as built");
+  the phone forgets its pair when told, and its sign-in and device too for a deleted account.
+
+Proven on dev on 2026-10-18 ("What is deployed").
+
 ### Your data, as built
 
 The captain's ask (firstmate's brief, `data/pq-data-rights`): "Self-serve account and data
@@ -1992,7 +2087,8 @@ picks, everything the backend holds about the account: the user pool's sign-in (
 `AdminGetUser` and `AdminListDevices`), then every item of its two partitions (`USER#`, `RUNS#`)
 and every item elsewhere that names it (its `SITEREQUESTS` requests, an `OWEDREFERRALS` and an
 `OPENRUNS` item, the `AUDIT` records of its access changed, its `REFERRALCODE#` item, the
-`TRIALCOMPUTER#` claims of its computers, and the problems it reported: their `REPORTS` index items,
+`TRIALCOMPUTER#` claims of its computers, its phone partitions (`PHONE#`, `PHONEUSE#`) with each relay
+connection's lookup and each ticket to the relay not taken yet, and the problems it reported: their `REPORTS` index items,
 signed in or sent signed out from one of its installations, its `REPORTLIMIT#account#` counts, and
 each report whole from the reports bucket, up to 3 MB together), each kind under a name that says
 what it is (`backend/src/lib/dataExport.ts`); and what isn't in it: the profiles, which never leave the
@@ -2013,7 +2109,9 @@ a Business account's own price; replaces its `ACCOUNT` item with the mark of the
 computers' keys and installations), which every route that reads the account refuses its tokens for
 (`401 account_deleted`, `signedOutRefusal`); deletes every other item Download lists (a problem report's whole from the bucket before its
 index item), but takes the account off each of its computers' trial claims, which stay, so a
-computer still has one trial; and
+computer still has one trial; deletes its backup; tells each of its computers' and phones'
+connections to the phone relay the account is gone (`{"type":"ended"}`) and closes it, so a phone
+app open on it forgets its pair and says so at once; and
 deletes its user from the user pool (`AdminDeleteUser`, the one function granted it), which ends
 every sign-in of it. The app then signs out, forgets its remembered device, and deletes or keeps
 the profiles; another computer signed in to it is signed out at its next request.
