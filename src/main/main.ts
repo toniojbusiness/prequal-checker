@@ -47,7 +47,7 @@ import { cleanupFile, cleanupSites, InboxCleanup, MESSAGES_PER_SITE } from "./in
 import { oneClickUnsubscribe, pageUnsubscribe } from "./unsubscribe";
 import { hiddenLane, type Lane } from "./lanes";
 import { isDone, isSkipped, lastRecordsIn, savedLedger, SiteLedger } from "./ledger";
-import { type OtherProfile, personSkip } from "./onePerPerson";
+import { ONE_PER_PERSON_PLATFORMS, type OtherProfile, personSkip } from "./onePerPerson";
 import { answersFromOthers } from "./sharedAnswers";
 import { fixtureSites, overviewFixture, type SiteFixture } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
@@ -1287,14 +1287,6 @@ function notifyNeedsYou(adapter: Adapter, reason: string): void {
 }
 
 /**
- * Runs one site, and saves how it ended to the ledger. In "park" mode (a YOLO run), a hand-off
- * ends the run as "parked" instead of waiting for the user, and the run stops at its time limit,
- * so neither holds up the queue. Otherwise a hand-off waits for the user's Continue, or Skip,
- * which parks it; in "pass" mode a prequalification also waits on its final step or results for
- * them to look at it, before the next site replaces it. The run goes on in the site panel, or in
- * a YOLO run of several sites at once, in its `lane`. Returns how the run leaves the site.
- */
-/**
  * How a YOLO run's queue has a site run: `defer`, a create its platform refuses goes back in the
  * queue (recordOutcome); `lateLink`, only the link its site emailed after its run had moved on is
  * opened, searched for from then (ms), the sign-up sent already (YoloSite.lateEmail).
@@ -1304,6 +1296,14 @@ interface QueuedRun {
   lateLink?: number;
 }
 
+/**
+ * Runs one site, and saves how it ended to the ledger. In "park" mode (a YOLO run), a hand-off
+ * ends the run as "parked" instead of waiting for the user, and the run stops at its time limit,
+ * so neither holds up the queue. Otherwise a hand-off waits for the user's Continue, or Skip,
+ * which parks it; in "pass" mode a prequalification also waits on its final step or results for
+ * them to look at it, before the next site replaces it. The run goes on in the site panel, or in
+ * a YOLO run of several sites at once, in its `lane`. Returns how the run leaves the site.
+ */
 async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warning?: string, lane: Lane = panelLane(), stop?: AbortSignal, test = false, queued: QueuedRun = {}): Promise<Settled> {
   const siteId = adapter.id;
   // Not run on the free trial (its sign-ups used, or not a sign-up): said, and nothing recorded;
@@ -1694,7 +1694,7 @@ function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mo
   // left out for this profile (SiteRecord.skipped), not failed nor under Needs you (onePerPerson.ts).
   // So is a CleanTalk site, once CleanTalk listed this profile's address (antiSpam.ts).
   const person = !trial && makesAccounts && result.state !== "cancelled" && (state === "failed" || state === "needs-user")
-    ? antiSpamSkip(reason, adapter.name) ?? personSkip({ id: adapter.id, platform }, { state, reason }, () => otherProfiles(), adapters.filter((a) => sitePlatform(a).id === platform.id).map((a) => a.id))
+    ? antiSpamSkip(reason, adapter.name) ?? personSkip({ id: adapter.id, platform }, { state, reason }, () => otherProfiles(), ONE_PER_PERSON_PLATFORMS.has(platform.id) ? adapters.filter((a) => sitePlatform(a).id === platform.id).map((a) => a.id) : [])
     : null;
   if (person) {
     const kept = ledger.record(profile.email, adapter.id, { state: result.state, done: false, reason: person, at, skipped: person });
@@ -2103,8 +2103,8 @@ async function runYolo(run: YoloRun, charge: StartedRun = UNCHARGED): Promise<vo
       runSite: async (adapter, lane, entry) => {
         started = true;
         await first();
-        // A site its platform refused once in this run goes under Needs you the second time.
         const lateLink = entry.lateEmail?.kind === "link" ? Date.parse(entry.lateEmail.since) : undefined;
+        // A site its platform refused once in this run goes under Needs you the second time.
         return runSite(adapter, await profileForRun(), run.attended ? "pass" : "park", undefined, lane, undefined, false, { defer: !entry.platformRefused, ...(lateLink ? { lateLink } : {}) });
       },
       lanes: [panelLane(), ...hidden],
