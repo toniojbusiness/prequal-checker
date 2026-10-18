@@ -8,7 +8,7 @@ const QUESTIONS: SiteQuestion[] = [
   { id: "phoneCountryCode", ask: [/\bcountry code\b/i, /\bitu\b/i], controls: ["select"], answer: () => choice(/united states|^\+?1\b|\(\+1\)/i) },
   { id: "country", ask: [/\bcountry\/region of residence\b/i], controls: ["select"], answer: () => choice(/^united states$/i) },
   // Who may find the profile in a search: the narrowest, only recruiters of jobs applied to.
-  { id: "profileVisibility", ask: [/\bmake my profile visible\b/i], controls: ["radio"], answer: () => choice(/^only recruiters\b/i) },
+  { id: "profileVisibility", ask: [/\bmake my profile visible\b/i], controls: ["radio"], answer: () => choice(/^only recruiters?\b/i) },
 ];
 
 /**
