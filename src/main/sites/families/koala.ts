@@ -16,7 +16,9 @@ const QUESTIONS: SiteQuestion[] = [{ id: "middleName", ask: [/^middle name\b/, /
  * name, an optional middle name (left empty), the email, a phone (its note consents to order and
  * loyalty texts; no code is texted) and a password, with a required terms box ("By signing up, I
  * accept the Terms and Conditions and Privacy Policy of <brand>"), ticked by its own box; "Join" makes
- * the account. A cookie banner is declined.
+ * the account. A cookie banner is declined. Koala limits sign-ups across its brands: after a few
+ * in a row it answers "Too many attempts — please wait about an hour before trying again.", which
+ * goes to the user.
  */
 export function koalaSignup(id: string, name: string, domain: string): SignupAdapter {
   return {
