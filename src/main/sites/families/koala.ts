@@ -15,7 +15,7 @@ const QUESTIONS: SiteQuestion[] = [{ id: "middleName", ask: [/^middle name\b/, /
  * api.koala.io. Each brand keeps its own accounts. Its /sign-up page is one form: first and last
  * name, an optional middle name (left empty), the email, a phone (its note consents to order and
  * loyalty texts; no code is texted) and a password, with a required terms box ("By signing up, I
- * accept the Terms and Conditions and Privacy Policy of <brand>"), which is ticked; "Join" makes
+ * accept the Terms and Conditions and Privacy Policy of <brand>"), ticked by its own box; "Join" makes
  * the account. A cookie banner is declined.
  */
 export function koalaSignup(id: string, name: string, domain: string): SignupAdapter {
@@ -29,6 +29,9 @@ export function koalaSignup(id: string, name: string, domain: string): SignupAda
     async fill(ctx) {
       await ctx.cdp.waitFor(`${FORM} input#password`, 30_000);
       await declineCookies(ctx.cdp, { timeoutMs: 3000 });
+      // Its label is mostly links to the terms and the policy, so a click on it can open one
+      // instead (Eltana's): its own box is ticked here.
+      await ctx.cdp.evaluate(`(() => { const box = document.querySelector("input#terms_and_conditions"); if (box && !box.checked) box.click(); })()`);
       // One page, so there is never a button to advance with.
       return fillSteps(ctx, { next: /(?!)/, submit: /^join$/i, signUp: true, form: FORM, questions: QUESTIONS, maxSteps: 2 });
     },

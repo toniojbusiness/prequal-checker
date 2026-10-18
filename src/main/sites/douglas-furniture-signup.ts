@@ -18,8 +18,11 @@ export default {
   allowedDomains: ["douglascountyfurniture.com"],
   category: "retail-home",
   async fill(ctx) {
-    const form = "form#signup-tab";
-    await ctx.cdp.waitFor(`${form} input#sut-password-confirm`, 30_000);
+    // The page carries several copies of the sign-in and sign-up forms (tabs and pop-ups): the
+    // shown sign-up one is marked and filled.
+    const form = "form[data-pq-signup]";
+    await ctx.cdp.waitUntil(`[...document.querySelectorAll('form[action="/Account/Register" i]')].some(f => f.getClientRects().length && f.querySelector('input[name="ConfirmPassword"]'))`, 30_000, "the sign-up form");
+    await ctx.cdp.evaluate(`[...document.querySelectorAll('form[action="/Account/Register" i]')].find(f => f.getClientRects().length && f.querySelector('input[name="ConfirmPassword"]'))?.setAttribute("data-pq-signup", "")`);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^sign up$/i, signUp: true, form, questions: QUESTIONS, maxSteps: 2 });
   },

@@ -8,7 +8,7 @@ const QUESTIONS: SiteQuestion[] = [{ id: "honeypot", ask: [/^company website\b/,
 /**
  * Montaage Furniture & Rugs (handmade and machine-made rugs and furniture, New Jersey), on its own
  * store: its create page asks the first and last name, email, an optional phone and the password
- * twice; "Create Account" makes the account.
+ * twice (its second box labelled for the filler); "Create Account" makes the account.
  */
 export default {
   kind: "signup",
@@ -20,6 +20,8 @@ export default {
   async fill(ctx) {
     const form = 'form[action*="/user/register"]';
     await ctx.cdp.waitFor(`${form} input[name="confirm_password"]`, 30_000);
+    // Its second password box reads as nothing to the filler: it is given its label's words.
+    await ctx.cdp.evaluate(`document.querySelector('input[name="confirm_password"]')?.setAttribute("aria-label", "Confirm password")`);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, form, questions: QUESTIONS, maxSteps: 2 });
   },
