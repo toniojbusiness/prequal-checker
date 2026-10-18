@@ -28,9 +28,6 @@ export const RELEASE_NOTES: readonly ReleaseNotes[] = [
       "What's new: after each update, a short list like this one shows what changed. Find it again any time under What's new, at the bottom of the sidebar or in the Help menu.",
       "Macs download and install OneProfile's updates themselves. macOS asks one last time whether OneProfile Keychain may use the key to your saved profiles: choose Always Allow, and no later update asks again.",
       "Windows updates install smoothly: no more \"cannot be closed\" or \"Failed to uninstall old application files\" errors, and if another program holds up the installer, it says which one.",
-      "A clearer Update required screen: when your version is too old to keep using, one button updates it, whatever screen you were on.",
-      "New terms and privacy policy: you're asked to accept them once.",
-      "Need help? The line across the top of the app shows how to reach us on Telegram.",
     ],
   },
   {
