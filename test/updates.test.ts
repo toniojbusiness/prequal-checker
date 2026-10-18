@@ -210,7 +210,8 @@ test("it checks soon after the start and then now and then, on timers that never
   const updater = new FakeUpdater();
   const subject = new Updates({ mode: "install", feedUrl: FEED, updater, busy: () => false, changed: () => {}, log: () => {}, firstCheckMs: 5, everyMs: 20 });
   subject.start();
-  await new Promise((resolve) => setTimeout(resolve, 70));
+  // Up to 5 s for the first check and two more, as a busy machine runs timers late.
+  for (const end = Date.now() + 5000; updater.checks < 3 && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 10));
   subject.stop();
   const checks = updater.checks;
   assert.ok(checks >= 3, `${checks} checks`);
