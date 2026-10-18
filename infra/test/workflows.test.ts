@@ -27,7 +27,10 @@ test("a deploy or a release runs from master alone, in the GitHub environment it
     assert.equal(roles.length, [...text.matchAll(/role-to-assume:/g)].length, `${name}: a role of the environment's own`);
     // A release holds the releaser alone, which may write releases/ and nothing else: never the deployer.
     assert.deepEqual(roles, name === "release.yml" ? ["releaser"] : ["deployer", "catalog-publisher"], name);
-    assert.doesNotMatch(text, /secrets\.|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY/, name);
+    assert.doesNotMatch(text, /AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY/, name);
+    // No secret but the Mac release's signing identity (docs/deployment.md, "The Mac's signing identity").
+    const secrets = [...text.matchAll(/secrets\.(\w+)/g)].map((secret) => secret[1]);
+    assert.deepEqual(secrets, name === "release.yml" ? ["MAC_SIGNING_P12", "MAC_SIGNING_PASSWORD"] : [], name);
   }
   assert.match(workflow("deploy-dev.yml"), /environment: dev\n {6}confirm: dev\n/);
   for (const env of ["staging", "prod"]) assert.match(workflow(`deploy-${env}.yml`), new RegExp(`environment: ${env}\\n {6}confirm: \\$\\{\\{ inputs\\.confirm \\}\\}\\n`), env);
