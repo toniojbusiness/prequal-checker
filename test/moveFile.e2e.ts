@@ -16,7 +16,7 @@ import { saltedKey } from "../src/main/sealed";
 import type { MoveImported, ProfileInput, ProfilesView, SiteRecord } from "../src/shared/types";
 import { App, buildApp, click, commandLine, fill, type Page, shots, SIGNED_IN, signIn, userDataIn } from "./appDriver";
 import { check, finish } from "./e2eChecks";
-import { FakeCognito, OWNER_ACCOUNT, RUN_ACCOUNT, TESTER_ACCOUNT } from "./fakeCognito";
+import { FakeCognito, OWNER_ACCOUNT, RUN_ACCOUNT, TESTER_ACCOUNT, TERMS_VERSION } from "./fakeCognito";
 
 keepInBackground();
 
@@ -99,7 +99,7 @@ void app.whenReady().then(async () => {
   await fake.start();
   // A tester's: Pro's 2 people (backend/src/lib/plans.ts TESTER_PLAN).
   const user = fake.addUser(MAIN.email, MAIN.password);
-  user.termsAccepted = "2026-10";
+  user.termsAccepted = TERMS_VERSION;
   user.account = TESTER_ACCOUNT;
   const dir = mkdtempSync(path.join(tmpdir(), "prequal-move-file-"));
   const oldHome = path.join(dir, "old-computer");

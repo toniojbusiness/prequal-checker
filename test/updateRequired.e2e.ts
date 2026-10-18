@@ -11,7 +11,7 @@ import path from "node:path";
 import { keepInBackground } from "../src/main/background";
 import { App, buildApp, click, type Page, shots, SIGNED_IN, signIn, userDataIn } from "./appDriver";
 import { check, finish } from "./e2eChecks";
-import { FakeCognito, TRIAL_ACCOUNT } from "./fakeCognito";
+import { FakeCognito, TRIAL_ACCOUNT, TERMS_VERSION } from "./fakeCognito";
 
 keepInBackground();
 
@@ -38,9 +38,9 @@ async function updateRequired(page: Page, where: string): Promise<void> {
 void app.whenReady().then(async () => {
   const fake = new FakeCognito();
   await fake.start();
-  fake.addUser(MAIN.email, MAIN.password).termsAccepted = "2026-10";
+  fake.addUser(MAIN.email, MAIN.password).termsAccepted = TERMS_VERSION;
   const ended = fake.addUser(ENDED.email, ENDED.password);
-  ended.termsAccepted = "2026-10";
+  ended.termsAccepted = TERMS_VERSION;
   ended.account = { ...TRIAL_ACCOUNT, state: "EXPIRED", access: { allowed: false, reason: "trial_ended" }, trial: { ...TRIAL_ACCOUNT.trial, signupsUsed: 30, signupsLeft: 0 } };
   const dir = mkdtempSync(path.join(tmpdir(), "prequal-update-required-"));
   const home = path.join(dir, "home");
