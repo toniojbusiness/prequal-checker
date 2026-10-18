@@ -39,7 +39,11 @@ const [main] = await Promise.all([
   ...(customer ? [] : [build({ ...SITES_BUNDLE, ...common, outfile: "dist/sites.js" })]),
   build({ ...common, entryPoints: ["src/preload/preload.ts"], outfile: "dist/preload.js", platform: "node", format: "cjs", external: ["electron"] }),
   build({ ...common, entryPoints: ["src/renderer/renderer.ts"], outfile: "dist/renderer/renderer.js", platform: "browser", format: "iife" }),
+  // A Mac's Keychain screen (src/main/keychainScreen.ts), its own page with its own preload.
+  build({ ...common, entryPoints: ["src/preload/keychain.ts"], outfile: "dist/keychainPreload.js", platform: "node", format: "cjs", external: ["electron"] }),
+  build({ ...common, entryPoints: ["src/renderer/keychain.ts"], outfile: "dist/renderer/keychain.js", platform: "browser", format: "iife" }),
   cp("src/renderer/index.html", "dist/renderer/index.html"),
+  cp("src/renderer/keychain.html", "dist/renderer/keychain.html"),
   cp("src/renderer/styles.css", "dist/renderer/styles.css"),
 ]);
 

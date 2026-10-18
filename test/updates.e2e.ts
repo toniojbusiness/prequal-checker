@@ -110,6 +110,8 @@ function swappingOf(feedUrl: string, name: string) {
     execPath: path.join(installed, "Contents", "MacOS", "OneProfile"),
     environment: "dev",
     publicKey: key.publicKey,
+    // The bundles here are ad-hoc signed: their bundle id is what an update's signature must name.
+    requirement: 'identifier "com.oneprofile.app"',
     workDir: path.join(dir, name, "work"),
     log: say,
     startSwap: (swap) => swaps.push(swap),

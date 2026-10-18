@@ -10,10 +10,10 @@ import { checkStatement, SIGNATURE_SUFFIX, verifiedStatement } from "./updateSig
 import { type FeedInfo, type Updater, UpdateRefused } from "./updates";
 
 /**
- * A Mac's updates, installed by the app itself (updates.ts' install mode). A release's Mac app is
- * unsigned (ad-hoc, no Apple Developer ID), which Squirrel.Mac, electron-updater's way of
- * installing, refuses, and which Gatekeeper warns of each time a new version is downloaded by
- * hand. So here:
+ * A Mac's updates, installed by the app itself (updates.ts' install mode). A release's Mac app
+ * is signed with OneProfile's own identity, not an Apple Developer ID (macSigning.ts), which
+ * Squirrel.Mac, electron-updater's way of installing, refuses, and which Gatekeeper warns of each
+ * time a new version is downloaded by hand. So here:
  *
  * 1. electron-updater's MacUpdater (`checker`) reads the feed, latest-mac.yml, and says whether a
  *    newer version is there; it downloads nothing.
@@ -22,7 +22,9 @@ import { type FeedInfo, type Updater, UpdateRefused } from "./updates";
  *    public key the app is built with.
  * 3. It is unpacked with ditto into a folder of the user's temporary folder (`workDir`), and the
  *    app in it checked: this app's bundle id and executable, the feed's version, and
- *    `codesign --verify` (its ad-hoc signature intact: every file as it was built).
+ *    `codesign --verify` against OneProfile's own signing identity (macSigning.ts' APP_REQUIREMENT:
+ *    its signature intact, every file as it was built, and made with OneProfile's certificate, which
+ *    a version before it, ad-hoc signed, never checked).
  * 4. Restart to update, Update now and quitting start SWAP, a shell script that outlives the app:
  *    it waits for the app to end, moves the old copy aside, moves the new one in its place, and
  *    opens it (but after a quit); a move that fails puts the old copy back.
@@ -139,6 +141,8 @@ export interface MacSwapOptions {
   /** The backend environment the build is for, and its public key (config/backend.json's catalogPublicKey), which a release's signature must verify against. */
   environment: string;
   publicKey: string;
+  /** The code requirement the new copy's signature must meet: macSigning.ts' APP_REQUIREMENT. */
+  requirement: string;
   /** Where a download is kept and unpacked: emptied before each. */
   workDir: string;
   log(line: string): void;
@@ -274,7 +278,10 @@ export class MacSwapUpdater implements Updater {
     await this.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]).catch(() => {
       throw new UpdateRefused("its app's code signature doesn't verify");
     });
-    log(`Update ${info.version} checks out: its SHA-512, the release's signature, ${theirs.id} ${theirs.version} and its code signature`);
+    await this.run("/usr/bin/codesign", ["--verify", "-R", `=${this.options.requirement}`, app]).catch(() => {
+      throw new UpdateRefused("its app isn't signed with OneProfile's identity");
+    });
+    log(`Update ${info.version} checks out: its SHA-512, the release's signature, ${theirs.id} ${theirs.version} and its code signature, OneProfile's`);
     return { version: info.version, app };
   }
 

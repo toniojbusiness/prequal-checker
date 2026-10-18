@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -40,6 +40,11 @@ import { loadTs } from "./sites.mjs";
  * A release is the customer build (PQ_BUILD=customer, build.mjs), whose sites come from the
  * backend's signed catalog: one with a site recipe in it is refused, before it is packaged and
  * again in each packaged app, --skip-build's included.
+ *
+ * The Mac's app is signed with OneProfile's own identity (src/main/macSigning.ts; docs/deployment.md,
+ * "The Mac's signing identity"), which must be in a keychain on the search list, and checked before
+ * anything is uploaded: its signature OneProfile's, and its Keychain helper the one every release
+ * has (checkMacApp).
  */
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -144,6 +149,68 @@ export function stackOutputs(env) {
 /** src/main/updateSignature.ts, the statement an update's signature signs and the app's check of it, loaded in plain Node. */
 const signatureModule = () => loadTs('export * from "./src/main/updateSignature";', "update-signature-entry.ts");
 
+/** src/main/macSigning.ts: OneProfile's signing identity on the Mac and its Keychain helper's pinned cdhashes. */
+const macSigningModule = () => loadTs('export * from "./src/main/macSigning";', "mac-signing-entry.ts");
+
+/**
+ * electron-builder's sign step for the Mac (its mac.sign): @electron/osx-sign, as electron-builder
+ * would run it, with OneProfile's own identity in place of the ad-hoc "-" package.json names. That
+ * "-" only gets past electron-builder's own lookup, which looks among the identities macOS trusts
+ * (`security find-identity -v`), as a self-signed one isn't; codesign signs with it all the same.
+ * The Keychain helper is left as it is committed (package.json's signIgnore): signed once, so its
+ * cdhash stays the same.
+ */
+async function signMac(options) {
+  const { MAC_SIGNER } = await macSigningModule();
+  const { signAsync } = await import("@electron/osx-sign");
+  await signAsync({ ...options, identity: MAC_SIGNER.toUpperCase(), identityValidation: false });
+}
+
+/** codesign with `args`: what it printed (it prints to stderr), or an Error with it. */
+function codesign(...args) {
+  const result = spawnSync("/usr/bin/codesign", args, { encoding: "utf8" });
+  const said = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+  if (result.status !== 0) throw new Error(said || `codesign ${args[0]} failed`);
+  return said;
+}
+
+/** The cdhash `codesign --display --verbose=3` prints. */
+export function cdhashOf(text) {
+  return /^CDHash=([0-9a-f]{40})$/m.exec(text)?.[1] ?? null;
+}
+
+/**
+ * Throws unless the Mac app at `app` is what a release must be: its signature intact and
+ * OneProfile's (APP_REQUIREMENT), which its own updates check, and its Keychain helper's cdhash in
+ * each architecture the pinned one, which macOS lets read the key: any other would have every user
+ * asked again. `run` is codesign, or a test's.
+ */
+export async function checkMacApp(app, run = codesign) {
+  const { APP_REQUIREMENT, KEYCHAIN_HELPER, KEYCHAIN_HELPER_CDHASHES } = await macSigningModule();
+  const name = path.relative(root, app);
+  const check = (what, ...args) => {
+    try {
+      return run(...args);
+    } catch (err) {
+      throw new Error(`${name} ${what}: ${err.message}`);
+    }
+  };
+  check("doesn't verify", "--verify", "--deep", "--strict", app);
+  check("isn't signed with OneProfile's identity (docs/deployment.md, \"The Mac's signing identity\")", "--verify", "-R", `=${APP_REQUIREMENT}`, app);
+  const helper = path.join(app, "Contents", "Helpers", KEYCHAIN_HELPER);
+  for (const [arch, pinned] of Object.entries(KEYCHAIN_HELPER_CDHASHES)) {
+    const cdhash = cdhashOf(check(`has no ${KEYCHAIN_HELPER} for ${arch}`, "--display", "--arch", arch, "--verbose=3", helper));
+    if (cdhash !== pinned) throw new Error(`${name}'s ${KEYCHAIN_HELPER} for ${arch} is ${cdhash ?? "unsigned"}, not ${pinned}: macOS would ask every user again whether it may read the key. Package the committed build/mac/${KEYCHAIN_HELPER}, signed as it is`);
+  }
+}
+
+/** The Mac apps under `dir` (release/<env>/), by their app.asar. */
+export function macApps(dir) {
+  return packagedApps(dir)
+    .filter((asar) => asar.includes(`.app${path.sep}Contents${path.sep}Resources${path.sep}`))
+    .map((asar) => asar.slice(0, asar.indexOf(`.app${path.sep}`) + ".app".length));
+}
+
 /**
  * The signature of `name` in `out`, `version` of `platform`'s release to `env`: its statement signed
  * with `key` (KMS, as npm run catalog signs a catalog), then checked as the app checks it, against
@@ -223,6 +290,7 @@ export async function build(env, platforms, version, downloadsUrl, out, startUrl
     publish: "never",
     config: {
       ...pkg.build,
+      mac: { ...pkg.build.mac, sign: signMac },
       directories: { output: path.relative(root, out) },
       // The installed app's update config (app-update.yml), and what writes the feeds: the environment's own releases.
       publish: [{ provider: "generic", url: `${downloadsUrl}/${RELEASES}` }],
@@ -280,6 +348,14 @@ async function main() {
       const sha512 = createHash("sha512").update(readFileSync(path.join(out, name))).digest("base64");
       if (feedSha512(text, name) !== sha512) throw new Error(`${feed}'s SHA-512 for ${name} isn't the file's`);
     }
+  }
+
+  // The Mac's app signed with OneProfile's identity, and its Keychain helper the one every release has.
+  if (platforms.includes("mac")) {
+    const apps = macApps(out);
+    if (!apps.length) throw new Error(`${path.relative(root, out)}/ holds no Mac app to check: build it again, without --skip-build`);
+    for (const app of apps) await checkMacApp(app);
+    console.log(`checked ${apps.map((app) => path.relative(root, app)).join(", ")}: OneProfile's signature, and its Keychain helper's pinned cdhashes`);
   }
 
   // Each update an app installs itself, signed, before anything is uploaded: a key that can't be used stops the release here.

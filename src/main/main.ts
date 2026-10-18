@@ -71,6 +71,9 @@ import { Notices } from "./notice";
 import { usedBefore, WhatsNew } from "./whatsNew";
 import { type Updater, Updates, updateMode } from "./updates";
 import { bundleOf, MacSwapUpdater, startSwap, swapBlocker } from "./macUpdates";
+import { APP_REQUIREMENT } from "./macSigning";
+import { askKeychain, helperOf, keychainVault, stopAsking } from "./keychain";
+import { focusKeychainScreen, keychainScreen } from "./keychainScreen";
 import { keepOnPage, onPage, rememberBounds, savedBounds } from "./window";
 import { MAX_PARALLEL, PLATFORM_SPACING_MS, runQueue, sendersOf, START_SPACING_MS, WALL_SKIP_REASON, type Settled } from "./yoloQueue";
 
@@ -494,22 +497,77 @@ function followUpdateRequired(): void {
 const ledger = new SiteLedger(trial, profileDir, warnUser);
 
 /**
+ * A Mac release's Keychain helper (keychain.ts), which reads the key in the app's place, so one
+ * Always Allow lasts through every update; null where Electron's safeStorage reads it in-process,
+ * as on Windows, from the checkout and with --use-mock-keychain (the tests' and isolated runs').
+ */
+const keychainHelper = process.platform === "darwin" && app.isPackaged && !process.argv.includes("--use-mock-keychain") ? helperOf(process.execPath) : null;
+/** The key the helper gave, as a vault, once it has (openKeychain, before anything is read). */
+let keychainKey: Vault | null = null;
+/** Closes the Keychain screen where it showed: once the app's window is up, as the app quits when its last window closes. */
+let closeKeychainScreen: (() => void) | null = null;
+
+/**
  * What encrypts every profile's files. Never plaintext: a key the OS keeps backs it, in the
  * Keychain on macOS and with DPAPI on Windows, so the files open only for this user on this computer.
  */
 const vault: Vault = {
   encrypt: (text) => {
     requireEncryption();
-    return safeStorage.encryptString(text);
+    return keychainKey ? keychainKey.encrypt(text) : safeStorage.encryptString(text);
   },
   decrypt: (data) => {
     requireEncryption();
-    return safeStorage.decryptString(data);
+    return keychainKey ? keychainKey.decrypt(data) : safeStorage.decryptString(data);
   },
 };
 
 function requireEncryption(): void {
-  if (!safeStorage.isEncryptionAvailable()) throw Object.assign(new Error("OS encryption is unavailable, refusing to store or read profiles"), { code: VAULT_UNAVAILABLE });
+  if (keychainHelper ? !keychainKey : !safeStorage.isEncryptionAvailable()) throw Object.assign(new Error("OS encryption is unavailable, refusing to store or read profiles"), { code: VAULT_UNAVAILABLE });
+}
+
+/**
+ * Reads the key with the Keychain helper (keychain.ts), before anything of the saved data is read:
+ * silently first; where macOS would ask, the user's launch shows the Keychain screen
+ * (keychainScreen.ts) until it is read, and a script's lets macOS ask, as safeStorage did. False
+ * where the app is to end: the screen closed, or a script's read that failed (said why).
+ */
+async function openKeychain(): Promise<boolean> {
+  if (!keychainHelper) return true;
+  const silent = await askKeychain(keychainHelper, false);
+  if ("key" in silent) {
+    keychainKey = keychainVault(silent.key);
+    return true;
+  }
+  if (commandLine || background) {
+    const answer = silent.problem === "ask" ? await askKeychain(keychainHelper, true) : silent;
+    if ("key" in answer) {
+      keychainKey = keychainVault(answer.key);
+      return true;
+    }
+    console.error(`${PRODUCT_NAME} couldn't read the key to its saved data from the keychain (${answer.problem}${answer.detail ? `: ${answer.detail}` : ""})`);
+    app.exit(1);
+    return false;
+  }
+  loadTheme();
+  const read = await keychainScreen({
+    helper: keychainHelper,
+    first: silent,
+    ask: () => askKeychain(keychainHelper, true),
+    page: path.join(__dirname, "renderer", "keychain.html"),
+    preload: path.join(__dirname, "keychainPreload.js"),
+    log: (line) => {
+      console.log(line);
+      logError(line);
+    },
+  });
+  if (!read) {
+    app.quit();
+    return false;
+  }
+  keychainKey = keychainVault(read.key);
+  closeKeychainScreen = read.close;
+  return true;
 }
 
 // The temp folders of runs that ended without emptying them (isolated.ts), a day old and held by
@@ -4957,7 +5015,7 @@ if (!commandLine && userLaunch(process.argv, process.env) && !app.requestSingleI
   app.exit(0);
 }
 app.on("second-instance", () => {
-  if (!sidebar || sidebar.isDestroyed()) return;
+  if (focusKeychainScreen() || !sidebar || sidebar.isDestroyed()) return;
   if (sidebar.isMinimized()) sidebar.restore();
   sidebar.show();
   if (process.platform === "darwin") app.focus({ steal: true });
@@ -5021,6 +5079,8 @@ function openSavedProfiles(): boolean {
 }
 
 app.whenReady().then(async () => {
+  // Before anything of the saved data is read: the site catalog's copy is sealed too.
+  if (!(await openKeychain())) return;
   if (catalogBuild) {
     const ready = watchCatalog();
     // A command-line run takes the sites there are once the backend answered; the app lists them as they come.
@@ -5069,6 +5129,7 @@ app.whenReady().then(async () => {
   loadTheme();
   setMenu();
   createWindow();
+  closeKeychainScreen?.();
   const snapshotIndex = process.argv.indexOf("--snapshot");
   if (snapshotIndex !== -1) {
     const dir = process.argv[snapshotIndex + 1] ?? path.join(app.getPath("temp"), "prequal-snapshots");
@@ -5216,6 +5277,7 @@ function startUpdates(): void {
           execPath: process.execPath,
           environment: configured.environment,
           publicKey: configured.catalogPublicKey,
+          requirement: APP_REQUIREMENT,
           // The environment's own (the data folder's name), so another environment's copy keeps its download.
           workDir: path.join(app.getPath("temp"), `${path.basename(app.getPath("userData"))} update`),
           log: logUpdate,
@@ -5311,6 +5373,9 @@ function giveUpSession(event: { preventDefault(): void }): void {
   event.preventDefault();
   void backendApi.session.end().finally(() => app.quit());
 }
+
+// A Keychain helper still waiting on macOS's question (keychain.ts) ends with the app.
+app.on("will-quit", stopAsking);
 
 // Node's own handling of these ends the process at once; they quit the app instead, as above.
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => app.quit());

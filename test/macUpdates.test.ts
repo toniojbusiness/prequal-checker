@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { verifiedManifest } from "../src/main/catalog";
+import { APP_REQUIREMENT } from "../src/main/macSigning";
 import { bundleOf, MacSwapUpdater, SWAP, type Swap, swapBlocker } from "../src/main/macUpdates";
 import { checkStatement, signedStatement, updateStatement, verifiedStatement } from "../src/main/updateSignature";
 import { type FeedInfo, UpdateRefused } from "../src/main/updates";
@@ -109,8 +110,12 @@ function publish(app: string, version: string, options: { signature?: boolean | 
   return { version, files: [{ url: file, sha512: options.sha512 ?? sha512(bytes), size: bytes.length }] };
 }
 
-/** A MacSwapUpdater of the copy installed in a folder of its own, at 1.2.8, with what it did. */
-function installed(name: string) {
+/**
+ * A MacSwapUpdater of the copy installed in a folder of its own, at 1.2.8, with what it did. The
+ * bundles here are ad-hoc signed, so the signature required of an update is the bundle id alone
+ * but where a test asks for OneProfile's own (macSigning.ts' APP_REQUIREMENT).
+ */
+function installed(name: string, requirement = 'identifier "com.oneprofile.app"') {
   const folder = path.join(dir, name, "Applications");
   mkdirSync(folder, { recursive: true });
   const app = bundle(folder, "1.2.8");
@@ -126,6 +131,7 @@ function installed(name: string) {
     execPath: path.join(app, "Contents", "MacOS", "OneProfile"),
     environment: "dev",
     publicKey: PUBLIC_KEY,
+    requirement,
     workDir: path.join(dir, name, "work"),
     log: () => {},
     startSwap: (swap) => swaps.push(swap),
@@ -178,8 +184,8 @@ test("quitting installs a downloaded update, without opening it; with none downl
 });
 
 test("a download that doesn't check out is refused, and nothing is staged to swap in", { skip: !mac }, async () => {
-  const refusal = async (name: string, info: (build: string) => FeedInfo, pattern: RegExp) => {
-    const subject = installed(`refused-${name}`);
+  const refusal = async (name: string, info: (build: string) => FeedInfo, pattern: RegExp, requirement?: string) => {
+    const subject = installed(`refused-${name}`, requirement);
     await checked(subject, info(path.join(dir, `build-${name}`)));
     assert.equal(subject.errors.length, 1, name);
     assert.ok(subject.errors[0] instanceof UpdateRefused, `${name}: ${subject.errors[0]}`);
@@ -217,6 +223,8 @@ test("a download that doesn't check out is refused, and nothing is staged to swa
     writeFileSync(path.join(app, "Contents", "MacOS", "OneProfile"), "#!/bin/sh\necho changed\n");
     return publish(app, "1.2.9");
   }, /code signature doesn't verify/);
+  // An app not signed with OneProfile's certificate, as every version before it was (ad-hoc), from the first version that is.
+  await refusal("not-oneprofile-signed", (at) => publish(bundle(at, "1.2.9"), "1.2.9"), /isn't signed with OneProfile's identity/, APP_REQUIREMENT);
   await refusal("not-in-feed-folder", () => ({ version: "1.2.9", files: [{ url: "https://example.com/OneProfile-1.2.9-mac-universal.zip", sha512: "x", size: 1 }] }), /isn't one of its own files/);
 });
 

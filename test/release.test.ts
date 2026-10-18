@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { KEYCHAIN_HELPER_CDHASHES } from "../src/main/macSigning";
 
 /** `expression` evaluated with release.mjs's exports in scope, in plain Node. */
 function release(expression: string): unknown {
@@ -64,6 +65,28 @@ test("the Mac's zip, which its app installs itself, is signed; Windows' installe
   assert.deepEqual(release(`(r) => [r.PLATFORMS.mac.signed("1.2.3"), r.PLATFORMS.win.signed("1.2.3")]`), [["OneProfile-1.2.3-mac-universal.zip"], []]);
   const signed = release(`(r) => r.PLATFORMS.mac.signed("1.2.3").every((name) => r.PLATFORMS.mac.files("1.2.3").includes(name))`);
   assert.equal(signed, true, "a file the release publishes");
+});
+
+/**
+ * What checkMacApp says of an app whose codesign answers as `answers` says (by the command's
+ * first argument, or `display <arch>`): "ok", or the error it throws.
+ */
+function macCheck(answers: Record<string, string | { fails: string }>): string {
+  const script = path.resolve("scripts/release.mjs");
+  const run = `(...args) => { const said = ${JSON.stringify(answers)}[args[0] === "--display" ? "display " + args[2] : args.includes("-R") ? "requirement" : "verify"]; if (said && typeof said === "object") throw new Error(said.fails); return said ?? ""; }`;
+  const code = `import(${JSON.stringify(script)}).then((r) => r.checkMacApp(${JSON.stringify(path.resolve("release/dev/mac-universal/OneProfile.app"))}, ${run})).then(() => console.log("ok"), (err) => console.log(err.message))`;
+  return execFileSync(process.execPath, ["-e", code], { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+
+test("a Mac app is published only signed with OneProfile's identity and with the Keychain helper every release has", () => {
+  const pinned = KEYCHAIN_HELPER_CDHASHES;
+  const helper = (cdhash: string) => `Executable=/x\nIdentifier=com.oneprofile.keychain\nCodeDirectory v=20500 size=280 flags=0x10000(runtime) hashes=3+2 location=embedded\nCDHash=${cdhash}\n`;
+  const good = { "display arm64": helper(pinned.arm64), "display x86_64": helper(pinned.x86_64) };
+  assert.equal(macCheck(good), "ok");
+  assert.match(macCheck({ ...good, verify: { fails: "a sealed resource is missing or invalid" } }), /OneProfile\.app doesn't verify: a sealed resource is missing/);
+  assert.match(macCheck({ ...good, requirement: { fails: "test-requirement: code failed to satisfy specified code requirement(s)" } }), /isn't signed with OneProfile's identity/);
+  assert.match(macCheck({ ...good, "display x86_64": helper("0".repeat(40)) }), new RegExp(`OneProfile Keychain for x86_64 is 0{40}, not ${pinned.x86_64}: macOS would ask every user again`));
+  assert.match(macCheck({ ...good, "display arm64": { fails: "code object is not signed at all" } }), /has no OneProfile Keychain for arm64: code object is not signed at all/);
 });
 
 test("a release is refused for a version without its notes, which What's new shows after the update", () => {

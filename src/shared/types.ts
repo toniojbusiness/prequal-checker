@@ -947,6 +947,31 @@ export type UpdateRequiredView =
     };
 
 /**
+ * The Keychain screen, a Mac's window before the app opens while the key to its saved data
+ * isn't read yet (src/main/keychainScreen.ts): `ask`, macOS will ask once whether OneProfile
+ * Keychain may read it, said before it does; `asking`, macOS is asking; `denied`, it was denied or
+ * cancelled, with the steps to let it; `problem`, something else stopped it, said in `detail`.
+ */
+export interface KeychainView {
+  step: "ask" | "asking" | "denied" | "problem";
+  /** The keychain item holding the key, as Keychain Access lists it. */
+  item: string;
+  /** OneProfile Keychain's name, and the folder it is in, to add it in Keychain Access. */
+  helper: string;
+  folder: string;
+  detail: string | null;
+}
+
+/** What the Keychain screen's page may ask of the main process (src/preload/keychain.ts). */
+export interface KeychainApi {
+  view(): Promise<KeychainView>;
+  onView(callback: (view: KeychainView) => void): void;
+  /** Reads the key, letting macOS ask: the screen's Continue and Try again. */
+  ask(): Promise<KeychainView>;
+  openKeychainAccess(): Promise<void>;
+}
+
+/**
  * The OneProfile account, for the sidebar's Account card (src/main/api/authService.ts): who is signed
  * in and where a sign-up, sign-in or password reset is. Never a token, a password or a code.
  */

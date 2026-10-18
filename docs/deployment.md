@@ -490,10 +490,11 @@ download from its CloudFront URL, and their installed apps update from it.
 Installed apps check on start (after 10 seconds) and every 4 hours. The update downloads in the
 background and the sidebar shows **Restart to update** (it waits for a run going on to end;
 quitting installs it too), on Windows and, from 1.2.8, on a Mac. A Mac's is the app's own
-(`src/main/macUpdates.ts`), as Squirrel.Mac won't install an unsigned app: it downloads the zip,
-checks its SHA-512 against the feed and its signature against the key the app is built with,
-unpacks it with `ditto` and checks the app in it (its bundle id, version and `codesign --verify`),
-then on the restart or quit swaps it in place of the running copy (the old copy moved aside first,
+(`src/main/macUpdates.ts`), as Squirrel.Mac won't install an app without an Apple Developer ID: it
+downloads the zip, checks its SHA-512 against the feed and its signature against the key the app
+is built with, unpacks it with `ditto` and checks the app in it (its bundle id, version and
+`codesign --verify`, and that OneProfile's own identity signed it: "The Mac's signing identity"
+below), then on the restart or quit swaps it in place of the running copy (the old copy moved aside first,
 and put back if the swap fails) and opens it. What the app downloads itself has no quarantine
 flag, so Gatekeeper doesn't ask again. A Mac's copy that can't do that safely shows **A new
 version is available** with **Download** and a line saying why: one run from the disk image or
@@ -507,8 +508,8 @@ spool runs, `--test-mode` and `npm start` never check; `PQ_UPDATES=1 npm start` 
 checkout (it reports the version in `package.json`). Each check is logged in `logs/updates.log`
 in userData.
 
-**What a customer sees with an unsigned build** (the builds aren't code-signed, the captain's
-decision), to put beside the download links:
+**What a customer sees with a build Apple and Microsoft don't know** (no Apple Developer ID and no
+Windows code-signing certificate, the captain's decision), to put beside the download links:
 
 - **Windows**: the browser may say the file "isn't commonly downloaded": choose **Keep**. Running
   it, SmartScreen shows "Windows protected your PC": click **More info**, then **Run anyway**.
@@ -519,7 +520,105 @@ decision), to put beside the download links:
   scroll to "OneProfile was blocked to protect your Mac", click **Open Anyway** and confirm with
   the Mac's password. It opens normally from then on. From 1.2.8, kept in Applications, it
   installs each new version itself, with no warning; a version before 1.2.8, or a copy run from
-  the disk image, takes a new version dragged in by hand (the same steps once more).
+  the disk image, takes a new version dragged in by hand (the same steps once more). The first
+  version with OneProfile Keychain (below) says, before its window opens, that macOS will ask
+  once whether "OneProfile Keychain" may use "prequal-checker Safe Storage": enter the Mac's
+  password and choose **Always Allow**. No later version asks again. A **Deny** leaves the steps to
+  let it on that screen, with **Try again**; the item must never be deleted, as it holds the key
+  to the saved profiles.
+
+### The Mac's signing identity
+
+Every Mac release is signed with OneProfile's own code-signing identity: a self-signed
+certificate, CN `OneProfile`, SHA-1 `9fa2cd7fb9089190ab6376b3f7f61972226313b3`, valid until
+2056-10-16 (`MAC_SIGNER` in `src/main/macSigning.ts`). It isn't an Apple Developer ID, so
+Gatekeeper warns of a download as before. What it does:
+
+- **The key to the saved data is read by OneProfile Keychain**, a small program in the app
+  (`Contents/Helpers/OneProfile Keychain`, from `build/mac/keychain/keychain.c`), not by the app.
+  The key stays where Electron's safeStorage made it, the keychain item "prequal-checker Safe
+  Storage", and the app encrypts as safeStorage does (`src/main/keychain.ts`), so every profile,
+  sign-in and ledger an earlier version saved opens. macOS lets a program read the item without
+  asking only where it is on the item's list, and it knows a program with no Apple-issued Team ID
+  by its cdhash, which every build of the app changes: that is why Always Allow lasted only until
+  the next update (measured on 2026-10-17, and why a self-signed identity alone doesn't fix it).
+  OneProfile Keychain is built once and committed, signed with the identity, and never changed:
+  its cdhash is the same in every release (`KEYCHAIN_HELPER_CDHASHES`), so one Always Allow lasts.
+  It gives the key to no program but OneProfile signed with the same certificate (the process that
+  runs it, by its code signature), and is hardened, so nothing can be loaded into it. The app asks
+  it silently first: where macOS would ask, the Keychain screen (`src/main/keychainScreen.ts`)
+  says so before it does.
+- **A Mac installs only an update signed with it**: its own updates check the new copy against
+  `APP_REQUIREMENT`, from the first version signed with it (the ad-hoc versions before checked
+  `codesign --verify` alone, which the signed one passes).
+- **A release refuses a Mac app** not signed with it, or whose OneProfile Keychain has another
+  cdhash (`checkMacApp` in `scripts/release.mjs`), before anything is uploaded: a different helper
+  would have every user asked again.
+
+**Where it is kept**: as each GitHub environment's secrets `MAC_SIGNING_P12` (the identity's
+`.p12`, in base64) and `MAC_SIGNING_PASSWORD` (its password), which the Release the app workflow
+puts in a keychain of the job's own; and a copy of both offline, with the captain (a password
+manager). Never in the repository. Without it, the next release can't be signed so that installed
+copies take it as an update (see Rotating). To set an environment's secrets, from the folder the
+`.p12` is in:
+
+```sh
+base64 -i OneProfile-signing.p12 | tr -d '\n' | gh secret set MAC_SIGNING_P12 --env <env>
+tr -d '\n' < p12-password.txt | gh secret set MAC_SIGNING_PASSWORD --env <env>
+gh secret list --env <env>   # both, with their dates
+```
+
+**A Mac release from a laptop** (step 2) needs the identity in a keychain on the search list:
+`security import OneProfile-signing.p12 -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign`
+(it asks for the `.p12`'s password). `security find-identity -p codesigning` then lists
+`OneProfile (CSSMERR_TP_NOT_TRUSTED)`: macOS trusts no self-signed certificate, and codesign signs
+with it all the same. electron-builder looks an identity up only among those macOS trusts, so
+`package.json` names its ad-hoc `-`, and `scripts/release.mjs` signs with this one (`signMac`).
+
+**How it was made** (once, on 2026-10-17):
+
+```sh
+cat > cert.cnf <<'EOF'
+[req]
+distinguished_name = dn
+x509_extensions = ext
+prompt = no
+[dn]
+CN = OneProfile
+O = OneProfile
+[ext]
+basicConstraints = critical, CA:false
+keyUsage = critical, digitalSignature
+extendedKeyUsage = critical, codeSigning
+subjectKeyIdentifier = hash
+EOF
+umask 077; openssl rand -base64 24 | tr -d '\n' > p12-password.txt
+openssl req -x509 -newkey rsa:3072 -nodes -keyout key.pem -out cert.pem -days 10957 -config cert.cnf
+openssl pkcs12 -export -legacy -inkey key.pem -in cert.pem -name OneProfile -out OneProfile-signing.p12 -passout file:p12-password.txt
+rm key.pem
+openssl x509 -in cert.pem -noout -fingerprint -sha1   # MAC_SIGNER, in lower case without colons
+```
+
+Then OneProfile Keychain was built and signed with it, the identity in a keychain on the search
+list: `build/mac/keychain/build.sh <SHA-1>`, which prints its cdhash in each architecture, pinned
+in `KEYCHAIN_HELPER_CDHASHES`, and the binary committed. Building it again with the same Xcode
+gives the same cdhashes; another Xcode may not, and the release refuses a helper whose cdhash
+isn't the pinned one. Change it only for a reason worth asking every Mac user once more (as the
+first version with it did); then pin the new cdhashes.
+
+**Rotating** (only if the private key leaks or is lost: the certificate lasts until 2056):
+
+1. Make a new identity as above, and keep the old one.
+2. Release a bridge version, still signed with the old one, whose `APP_REQUIREMENT` takes either
+   certificate: `identifier "com.oneprofile.app" and (certificate leaf = H"<old>" or certificate
+   leaf = H"<new>")`. Let it reach the Macs (each updates within 4 hours of opening).
+3. Build OneProfile Keychain with the new identity, pin its cdhashes, put the new SHA-1 in
+   `MAC_SIGNER` (and `APP_REQUIREMENT` on the new certificate alone), replace both secrets in every
+   environment, and release. Each Mac asks once more, the Keychain screen saying so first.
+
+A lost key leaves no bridge: the installed copies refuse the new release's update ("its app isn't
+signed with OneProfile's identity" in `logs/updates.log`), so each customer downloads it by hand
+once. Windows is signed with nothing of this.
 
 ## 13. Publishing the terms of service and privacy policy
 
@@ -898,7 +997,8 @@ email OneProfile sends is a forgotten password's code, from Cognito's own sender
    type `staging`. It deploys (no changes now), publishes the terms, privacy and billing pages and
    the site catalog. From then on every staging release is this one step.
 7. **The app**: **Actions > Release the app > Run workflow**, branch `master`, environment
-   `staging`, type `staging` (section 12). It publishes `package.json`'s version.
+   `staging`, type `staging` (section 12), once the environment has the Mac's signing secrets
+   (section 12, "The Mac's signing identity"). It publishes `package.json`'s version.
 8. **The owner's account**: `cd backend && npm run admin -- --env staging owner <owner email> --invite`,
    which prints its temporary password once; the first sign-in in the app sets your own.
 9. **Try it**: the Windows checklist ([windows.md](windows.md), "Testing a release on a Windows
@@ -940,7 +1040,8 @@ deletes prod's table and user pool. Either closes it, and both are free:
 12. **The pages and the catalog**: **Actions > Deploy prod > Run workflow**, branch `master`, type
     `prod`. From then on every prod release is this one step.
 13. **The app**: **Actions > Release the app > Run workflow**, branch `master`, environment
-    `prod`, type `prod` (section 12).
+    `prod`, type `prod` (section 12), once prod has the Mac's signing secrets (section 12, "The
+    Mac's signing identity").
     The links to give customers are `<DownloadsUrl>/releases/OneProfile-latest-win-x64.exe` and
     `-mac-universal.dmg`, with section 12's words for the unknown-developer warnings.
 14. **The prod owner's account**: `cd backend && npm run admin -- --env prod owner <owner email> --invite --yes`.
