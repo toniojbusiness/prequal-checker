@@ -109,7 +109,7 @@ test("a price change and an end go to the account's routes, and each refusal is 
   assert.equal(await refused("owner_required"), "Only the owner's account can manage Business accounts.");
 });
 
-const plan = (view: Partial<PlanView>): PlanView => ({ state: "EXPIRED", plan: "business", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: 49900, businessEndsAt: null, allowed: false, reason: "business_invited", trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, ...view });
+const plan = (view: Partial<PlanView>): PlanView => ({ state: "EXPIRED", plan: "business", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: 49900, businessEndsAt: null, allowed: false, reason: "business_invited", trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, interval: null, ...view });
 const format = { locale: "en-US", timeZone: "UTC" };
 
 test("an invited account is offered Business alone, at its own price; on it, its line renews; ended by the owner, it ends with no Resubscribe", () => {
@@ -128,5 +128,5 @@ test("an invited account is offered Business alone, at its own price; on it, its
 
   const ended = planStatus(plan({ reason: "business_ended" }), Date.parse("2026-10-15T12:00:00Z"), format);
   assert.equal(ended?.kind, "business-ended");
-  assert.deepEqual(ended?.actions.map((action) => action.plan), ["run", "pro"], "once ended, any plan");
+  assert.deepEqual(ended?.actions.map((action) => [action.plan, action.interval]), [["run", undefined], ["pro", "year"], ["pro", undefined]], "once ended, any plan");
 });

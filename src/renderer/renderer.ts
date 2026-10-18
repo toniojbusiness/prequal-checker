@@ -5,6 +5,7 @@ import { initAccount } from "./account";
 import { type AdminView, initAdmin } from "./admin";
 import { initGate } from "./gate";
 import { initGmail } from "./gmail";
+import { initInboxCleanup } from "./inboxCleanup";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
 import { initSchedule } from "./schedule";
@@ -14,11 +15,14 @@ import { initOverview } from "./adminOverview";
 import { initRuns } from "./adminRuns";
 import { initCustomers } from "./customers";
 import { initSiteRequests } from "./siteRequests";
+import { initReport } from "./report";
+import { initReports } from "./reports";
 import { initSuggestSite } from "./suggestSite";
 import { initPromotions } from "./promotions";
 import { initSession } from "./session";
 import { initUpdateRequired } from "./updateRequired";
 import { initNotice } from "./notice";
+import { initWhatsNew } from "./whatsNew";
 import { initUpdates } from "./updates";
 import { tally as joinTally } from "./text";
 import { initVirtualList } from "./virtualList";
@@ -2217,14 +2221,6 @@ function renderOverview(): void {
     show.addEventListener("click", () => api.openPanel());
     intro.push(h("div", { className: "ov-callout" }, h("p", {}, `${last.name}'s page is still open behind this overview.`), show));
   }
-  // The weekly health check, while one is due: not before the guide's steps, for a new user.
-  const remind = profile && !guide ? healthCard?.reminder() : null;
-  if (remind) {
-    const check = h("button", { className: "secondary", type: "button", textContent: "Run health check", disabled: !!why, title: why || "Runs every site once in test mode, to find the ones to fix" });
-    check.dataset.focus = "overview:health";
-    check.addEventListener("click", () => void healthCard?.confirm());
-    intro.push(h("div", { className: "ov-callout health-callout" }, h("p", {}, h("strong", { textContent: "Health check due. " }), remind), check));
-  }
   const runner = overviewRunner();
   overview.replaceChildren(
     h("header", { className: "ov-title" }, h("h1", { textContent: "Overview" }), h("p", { textContent: "Run a site from the list and its page opens here. You can type into it at any time." })),
@@ -2550,8 +2546,9 @@ async function openApp(): Promise<void> {
   const business = initBusiness(api, h, $("business-card"), cleanIpcError, () => adminView?.render());
   const promotions = initPromotions(api, h, $("promotions-card"), cleanIpcError, () => adminView?.render());
   const requests = initSiteRequests(api, h, $("requests-card"), cleanIpcError, () => adminView?.render());
+  const reports = initReports(api, h, $("reports-card"), cleanIpcError, () => adminView?.render());
   suggest = initSuggestSite(api, h, $("suggest-site"), $("suggest-open") as HTMLButtonElement, cleanIpcError, () => renderSites());
-  adminView = initAdmin(h, $("admin"), $("admin-open") as HTMLButtonElement, [overview.panel, runsPanel.panel, customers.panel, testers.panel, business.panel, promotions.panel, requests.panel], {
+  adminView = initAdmin(h, $("admin"), $("admin-open") as HTMLButtonElement, [overview.panel, runsPanel.panel, customers.panel, testers.panel, business.panel, promotions.panel, requests.panel, reports.panel], {
     // A run's page holds the panel until the run ends; any other the panel hides, as Close does.
     why: () => {
       const live = panel.siteId ? states.get(panel.siteId) : undefined;
@@ -2570,12 +2567,14 @@ async function openApp(): Promise<void> {
     business.show(plan);
     promotions.show(plan);
     requests.show(plan);
+    reports.show(plan);
     suggest?.show(plan);
     adminView?.show(plan);
   }, guideLink);
-  initSession(api, h, $("session-screen"), cleanIpcError);
+  initSession(api, h, $("session-screen"), cleanIpcError, report.open);
   const gmail = initGmail(api, h, $("gmail-card"), cleanIpcError);
   gmailCard = gmail;
+  const inbox = initInboxCleanup(api, h, $("inbox-card"), { cleanError: cleanIpcError, timeOf, log: addLog });
   // Connected once is the guide's step done, though Google ends the connection after 7 days.
   const noteGmail = (status: GmailStatus) => {
     if (!status.connected || firstRun.gmailConnected) return;
@@ -2585,6 +2584,7 @@ async function openApp(): Promise<void> {
   api.onGmail(noteGmail);
   void api.getGmail().then(noteGmail, () => undefined);
   healthCard = initHealth(api, h, $("health-card"), {
+    mac: MAC,
     cleanError: cleanIpcError,
     why: () => (!profile ? "Add your profile to run sites." : siteBusy() ? "A site is running. Wait for it to end, or stop it." : ""),
     timeOf,
@@ -2644,9 +2644,18 @@ async function openApp(): Promise<void> {
     clearLog();
     let ledger: Record<string, SiteRecord>;
     let runs: YoloRun[];
-    [, ledger, runs, panel] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, "The sites' outcomes"), orElse(api.lastYoloRuns(), [], "The last YOLO runs"), api.panel(), gmail.refresh()]);
+    [, ledger, runs, panel] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, "The sites' outcomes"), orElse(api.lastYoloRuns(), [], "The last YOLO runs"), api.panel(), gmail.refresh(), inbox.refresh()]);
     records = new Map(Object.entries(ledger));
     showRuns(runs);
+    renderSummary();
+    renderSites();
+  };
+  // A sync changed the profile in use's values or outcomes, not which profile: they are read again,
+  // its runs, their lines and the Activity log left as they are.
+  const reloaded = async () => {
+    let ledger: Record<string, SiteRecord>;
+    [, ledger] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, "The sites' outcomes")]);
+    records = new Map(Object.entries(ledger));
     renderSummary();
     renderSites();
   };
@@ -2656,8 +2665,12 @@ async function openApp(): Promise<void> {
     changed,
     why: () => (isBusy() ? "A site is running. Wait for it to end, or stop it, to change profiles." : ""),
     switched,
+    reloaded,
     log: addLog,
   });
+  // A backup's sync changed the profiles: the other computer's changes, a profile it added or deleted.
+  api.onProfilesSynced((view, reload) => void switcher?.synced(view, reload));
+  api.onBackupNotice((message, failed) => addLog(message, failed));
   // A scheduled run changed the profile in use, between its YOLO runs, the editor closed.
   api.onProfilesSwitched((view) => {
     switcher?.update(view);
@@ -2681,12 +2694,16 @@ async function openApp(): Promise<void> {
   // A run going on as the sidebar loads (it was reloaded): its banner and Stop show again.
   if (current) onStatus(current);
   else renderSites();
+  whatsNew.appOpened();
 }
 
 // The sign-in screen first: the app behind it loads once an account may use it. The notice over
 // both. Update required covers them too: a version the backend no longer serves can't sign in, but
-// can update.
+// can update. Report a problem opens over any of them.
 markOverlayScrollbars();
+const report = initReport(api, h, $("report") as HTMLDialogElement, cleanIpcError);
+$("report-open").addEventListener("click", (event) => report.open(event.currentTarget as HTMLElement));
 initNotice(api, $("notice"), localStorage, sendPanelTop);
-initUpdateRequired(api, h, $("update-screen") as HTMLDialogElement, cleanIpcError);
-initGate(api, h, $("gate"), cleanIpcError, () => void openApp());
+initUpdateRequired(api, h, $("update-screen") as HTMLDialogElement, cleanIpcError, report.open);
+const whatsNew = initWhatsNew(api, h, $("whats-new") as HTMLDialogElement, $("about"), $("update-screen") as HTMLDialogElement);
+initGate(api, h, $("gate"), cleanIpcError, () => void openApp(), report.open);

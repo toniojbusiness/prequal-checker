@@ -29,6 +29,12 @@ export interface Caller {
   owner: boolean;
   /** When the access token was issued (its `iat`), in seconds since the epoch; null in a token without one. */
   issuedAt: number | null;
+  /**
+   * When the sign-in the token is of proved the password (its `auth_time`), in seconds since the
+   * epoch: a refresh keeps it, so it is when the password (or the authenticator's code) was last
+   * typed, never just when the token was made. Null in a token without one.
+   */
+  authTime: number | null;
 }
 
 /** A machine key as the app makes them: an HMAC-SHA256, base64url (computers.ts). */
@@ -61,18 +67,26 @@ export function callerOf(event: APIGatewayProxyEventV2WithJWTAuthorizer): Caller
     deviceKey: typeof claims.device_key === "string" && DEVICE_KEY.test(claims.device_key) ? claims.device_key : null,
     username: typeof claims.username === "string" && claims.username ? claims.username : claims.sub,
     owner: groupsIn(claims["cognito:groups"]).includes(OWNER_GROUP),
-    // API Gateway hands a number claim to the function as a string.
-    issuedAt: Number.isSafeInteger(Number(claims.iat)) && Number(claims.iat) > 0 ? Number(claims.iat) : null,
+    issuedAt: secondsOf(claims.iat),
+    authTime: secondsOf(claims.auth_time),
   };
+}
+
+/** A time claim, in seconds since the epoch: API Gateway hands a number claim to the function as a string. Null for anything else. */
+function secondsOf(claim: unknown): number | null {
+  return Number.isSafeInteger(Number(claim)) && Number(claim) > 0 ? Number(claim) : null;
 }
 
 /**
  * 401 signed_out where `caller`'s token is from a sign-in the account's last password reset ended
  * (AccountItem.signedOutAt, postConfirmation.ts): issued before it. Cognito's own global sign-out
  * revoked the refresh tokens, but an access token stays valid to API Gateway's authorizer until it
- * expires, so the backend refuses it itself, and the app signs out at once. Null otherwise.
+ * expires, so the backend refuses it itself, and the app signs out at once. And 401 account_deleted
+ * for every token of an account its owner deleted (AccountItem.deletedAt, accountData.ts), however
+ * new: its user is gone from the user pool, or going. Null otherwise.
  */
-export function signedOutRefusal(account: { signedOutAt?: string } | null | undefined, caller: Pick<Caller, "issuedAt">): Response | null {
+export function signedOutRefusal(account: { signedOutAt?: string; deletedAt?: string } | null | undefined, caller: Pick<Caller, "issuedAt">): Response | null {
+  if (account?.deletedAt) return json(401, { error: "account_deleted", message: "This OneProfile account was deleted" });
   const at = account?.signedOutAt ? Date.parse(account.signedOutAt) : Number.NaN;
   if (Number.isNaN(at) || caller.issuedAt === null || caller.issuedAt * 1000 >= at) return null;
   return json(401, { error: "signed_out", message: "The account's password was reset, which signed out every computer: sign in again" });

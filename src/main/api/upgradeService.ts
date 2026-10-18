@@ -32,10 +32,11 @@ export interface UpgradeOptions {
 
 /**
  * Where every Subscribe, Switch, Resubscribe, Fix payment, Manage, Update card and Confirm payment
- * button leads: Stripe Checkout to subscribe to Pro or Business (an account the owner invited) or
- * save a card for Run, or to move to the other
+ * button leads: Stripe Checkout to subscribe to Pro, monthly or yearly, or Business (an account the
+ * owner invited) or save a card for Run, or to move to the other
  * plan (POST /billing/checkout, which sends an account already on the plan, moving to it, or with
- * a payment to fix, to the customer portal instead); the customer portal to change the card, renew
+ * a payment to fix, to the customer portal instead, and Pro's move between monthly and yearly to
+ * the portal's confirmation of it); the customer portal to change the card, renew
  * or cancel (POST /billing/portal); and for a run whose card's bank asked the customer to confirm
  * its payment, Stripe's page for that run (RunService's), all opened in the
  * browser. Payment never happens in the app, and nothing
@@ -59,10 +60,11 @@ export class UpgradeService {
   }
 
   /**
-   * Opens Stripe's page for `action` (for `plan`, where it buys one: the trial's Pro by default) in
-   * the browser, and says so, or says in words why it couldn't.
+   * Opens Stripe's page for `action` (for `plan`, where it buys one: the trial's Pro by default,
+   * billed each `interval` for Pro: monthly by default) in the browser, and says so, or says in
+   * words why it couldn't.
    */
-  async start(action: UpgradeAction, plan?: Plan): Promise<UpgradeView> {
+  async start(action: UpgradeAction, plan?: Plan, interval?: "month" | "year"): Promise<UpgradeView> {
     const { api } = this.options;
     if (!api) return SUBSCRIPTIONS_SOON;
     if (!this.options.signedIn()) return { open: true, message: "Sign in to your OneProfile account first." };
@@ -77,7 +79,7 @@ export class UpgradeService {
     let before: PlanView | null;
     try {
       [link, before] = await Promise.all([
-        checkout ? api.post<BillingLink>("/billing/checkout", { plan: plan ?? "pro" }, { timeoutMs: BILLING_TIMEOUT_MS }) : api.post<BillingLink>("/billing/portal", {}, { timeoutMs: BILLING_TIMEOUT_MS }),
+        checkout ? api.post<BillingLink>("/billing/checkout", { plan: plan ?? "pro", ...(interval ? { interval } : {}) }, { timeoutMs: BILLING_TIMEOUT_MS }) : api.post<BillingLink>("/billing/portal", {}, { timeoutMs: BILLING_TIMEOUT_MS }),
         this.options.subscription.current({ timeoutMs: 5000, retries: 1 }).catch(() => null),
       ]);
     } catch (err) {
@@ -91,6 +93,8 @@ export class UpgradeService {
       open: true,
       message: action === "update-card"
         ? "Stripe's billing page opened in your browser. Once your card is updated there, start the run again."
+        : portal && action === "switch" && interval
+        ? `Stripe's billing page opened in your browser. Confirm the move to ${interval === "year" ? "yearly" : "monthly"} billing there, and it shows here within a minute.`
         : portal
         ? "Stripe's billing page opened in your browser. What you change there shows here within a minute."
         : plan === "run"
@@ -119,7 +123,7 @@ export class UpgradeService {
 
 /** Whether the account's plan, state or billing changed between two answers. */
 function differs(a: PlanView, b: PlanView): boolean {
-  return a.state !== "unknown" && (a.state !== b.state || a.plan !== b.plan || a.periodEnd !== b.periodEnd || a.cancelAtPeriodEnd !== b.cancelAtPeriodEnd || a.graceEndsAt !== b.graceEndsAt || a.followedBy !== b.followedBy);
+  return a.state !== "unknown" && (a.state !== b.state || a.plan !== b.plan || a.periodEnd !== b.periodEnd || a.cancelAtPeriodEnd !== b.cancelAtPeriodEnd || a.graceEndsAt !== b.graceEndsAt || a.followedBy !== b.followedBy || a.interval !== b.interval);
 }
 
 /** Why a billing request didn't open Stripe's page, in words. */

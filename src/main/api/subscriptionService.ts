@@ -4,7 +4,7 @@ import type { AuthService } from "./authService";
 import { ACCOUNT_STATES, type Me, PLANS } from "./contract";
 
 /** No answer to show: signed out, offline, or a backend that doesn't say. */
-export const UNKNOWN_PLAN: PlanView = { state: "unknown", plan: null, maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null };
+export const UNKNOWN_PLAN: PlanView = { state: "unknown", plan: null, maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, interval: null };
 
 /**
  * The signed-in account's plan and state, from GET /me. A display of the backend's answer: what
@@ -115,6 +115,7 @@ function viewOf(me: Me | undefined): PlanView {
     cancelAtPeriodEnd: account.subscription?.cancelAtPeriodEnd === true,
     graceEndsAt: time(account.subscription?.graceEndsAt),
     followedBy: account.subscription?.followedBy === "run" ? "run" : null,
+    interval: account.subscription?.interval === "month" || account.subscription?.interval === "year" ? account.subscription.interval : null,
   };
 }
 

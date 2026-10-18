@@ -59,6 +59,9 @@ export type ErrorCode =
   | "device_unregistered"
   | "device_removed"
   | "signed_out"
+  | "account_deleted"
+  | "owner_cannot_delete"
+  | "recent_sign_in_required"
   | "device_not_found"
   | "device_limit_reached"
   | "swap_limit_reached"
@@ -111,6 +114,8 @@ export type ErrorCode =
   | "promotion_used_up"
   | "promotion_ended"
   | "promotion_code_taken"
+  | "backup_too_large"
+  | "backup_version_not_found"
   | "internal_error";
 
 /** GET /health. */
@@ -155,8 +160,8 @@ export interface Me {
     access: { allowed: boolean; reason: AccessReason };
     /** The free trial's sign-ups: how many it has, has taken and has left. */
     trial: TrialSignups | null;
-    /** `followedBy`: the plan that follows a cancelled one at its end (Run, where the account switched to it). */
-    subscription: { status: string; plan: Plan | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null; followedBy?: Plan | null } | null;
+    /** `interval`: how often it bills (Pro monthly or yearly; null on Run); `followedBy`: the plan that follows a cancelled one at its end (Run, where the account switched to it). */
+    subscription: { status: string; plan: Plan | null; interval?: "month" | "year" | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null; followedBy?: Plan | null } | null;
     /** On OneProfile Run, the runs charged this month (UTC) that started, and what each costs, in US cents; null on any other plan. */
     usage?: RunUsage | null;
     /** The owner's account, or a tester's while its grant runs; null for a customer's. */
@@ -631,4 +636,97 @@ export interface SiteSuggested {
   request: { name: string; url: string; domain: string; note: string | null; at: string };
   again: boolean;
   left: number;
+}
+
+/** POST /reports and POST /reports/signed-out's answer: the report kept. */
+export interface ReportSent {
+  report: { reportId: string; at: string };
+}
+
+/** A report as GET /admin/reports lists it. */
+export interface ReportListed {
+  reportId: string;
+  at: string;
+  userId: string | null;
+  /** From the user pool; null for one sent signed out, or by an account no longer in it. */
+  email: string | null;
+  installationId: string | null;
+  version: string;
+  environment: string | null;
+  platform: string;
+  os: string | null;
+  note: string | null;
+  bytes: number;
+  logs: string[];
+}
+
+/** GET /admin/reports: the owner's alone, newest first. */
+export interface ReportList {
+  reports: ReportListed[];
+}
+
+/** GET /admin/reports/{reportId}: a report whole, as the app sent it, with who and when. */
+export interface ReportWhole {
+  report: {
+    reportId: string;
+    at: string;
+    received: string | null;
+    userId: string | null;
+    installationId: string | null;
+    note: string | null;
+    app: { version: string; environment: string | null; build: string | null; platform: string; arch: string | null; os: string | null };
+    logs: { name: string; text: string; truncated: boolean }[];
+  };
+}
+
+/** One version of the account's backup (GET /backup/versions): the newest is `latest`. */
+export interface BackupVersion {
+  versionId: string;
+  /** S3's ETag, quoted: what an upload names in `ifMatch` to replace this version. */
+  etag: string;
+  size: number;
+  updatedAt: string;
+  latest: boolean;
+}
+
+/** A version with a link to download it, for a few minutes (GET /backup, GET /backup/versions/{versionId}). */
+export interface BackupLinked extends BackupVersion {
+  url: string;
+  expiresAt: string;
+}
+
+/** GET /backup. */
+export interface BackupLatest {
+  backup: BackupLinked | null;
+  maxBytes: number;
+}
+
+/** GET /backup/versions. */
+export interface BackupVersions {
+  versions: BackupVersion[];
+  maxBytes: number;
+}
+
+/** GET /backup/versions/{versionId}. */
+export interface BackupVersionLinked {
+  backup: BackupLinked;
+}
+
+/** POST /backup/upload's body. */
+export interface BackupUploadRequest {
+  size: number;
+  /** The bytes' SHA-256, base64. */
+  sha256: string;
+  /** The ETag of the version it replaces, or null for the first. */
+  ifMatch: string | null;
+}
+
+/** POST /backup/upload: where to PUT the bytes, with which headers, until when. */
+export interface BackupUpload {
+  upload: { url: string; method: "PUT"; headers: Record<string, string>; expiresAt: string };
+}
+
+/** DELETE /backup. */
+export interface BackupDeleted {
+  deleted: number;
 }

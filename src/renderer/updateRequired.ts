@@ -14,10 +14,11 @@ const STEPS: Record<Exclude<Extract<UpdateRequiredView, { required: true }>["ste
  * screen and the in-use screen too, while the backend no longer serves this version: one sentence,
  * **Update now** (where the app installs its updates, it downloads and installs the update, and
  * restarts; where it can't, as a Mac's copy run from its disk image, it opens the download, with a
- * line saying why), and the environment's installer as a fallback link. A modal dialog, in the top layer: nothing behind it takes a click, a key or focus, and
+ * line saying why), the environment's installer as a fallback link, and Report a problem
+ * (`report`), whose dialog opens over it. A modal dialog, in the top layer: nothing behind it takes a click, a key or focus, and
  * Escape doesn't close it.
  */
-export function initUpdateRequired(api: Api, h: H, screen: HTMLDialogElement, cleanError: (err: unknown) => string): void {
+export function initUpdateRequired(api: Api, h: H, screen: HTMLDialogElement, cleanError: (err: unknown) => string, report: (from: HTMLElement) => void = () => undefined): void {
   let view: UpdateRequiredView = { required: false };
   /** Update now's download opened in the browser (a Mac's), or why Update now failed. */
   let opened = false;
@@ -28,6 +29,8 @@ export function initUpdateRequired(api: Api, h: H, screen: HTMLDialogElement, cl
   const error = h("div", { className: "form-error", role: "alert", hidden: true });
   const installer = h("a", { className: "link update-installer", href: "#", textContent: "Download the installer" });
   const kicker = h("p", { className: "session-kicker" });
+  const help = h("button", { className: "link update-report", type: "button", textContent: "Report a problem" });
+  help.addEventListener("click", () => report(help));
   screen.replaceChildren(
     h(
       "div",
@@ -39,6 +42,7 @@ export function initUpdateRequired(api: Api, h: H, screen: HTMLDialogElement, cl
       h("div", { className: "account-actions" }, go),
       line,
       installer,
+      help,
     ),
   );
 

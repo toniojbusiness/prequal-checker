@@ -23,7 +23,7 @@ test("the password policy is the user pool's: 12 characters, both cases, a numbe
 });
 
 test("the terms are config/terms.json's version, and their documents are under the build's downloads URL", () => {
-  assert.equal(TERMS.version, "2026-10");
+  assert.equal(TERMS.version, "2026-11");
   const config = { state: "configured", environment: "dev", apiUrl: "https://api.example.com", region: "us-east-1", userPoolId: "us-east-1_Example1", userPoolClientId: "client", downloadsUrl: "https://d1example.cloudfront.net" } as const;
   assert.equal(documentUrl("terms", config), "https://d1example.cloudfront.net/legal/terms-of-service.html");
   assert.equal(documentUrl("privacy", config), "https://d1example.cloudfront.net/legal/privacy-policy.html");

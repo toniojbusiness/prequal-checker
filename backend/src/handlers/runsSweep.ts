@@ -4,15 +4,12 @@ import { log as defaultLog } from "../lib/log.ts";
 import { creditReferral } from "../lib/referrals.ts";
 import { rewardsFromEnvironment } from "../lib/rewards.ts";
 import { settleRun } from "../lib/runPayments.ts";
-import { REFUND_AFTER_HOURS, type RunState, runsFromEnvironment } from "../lib/runs.ts";
+import { AT_STAKE, REFUND_AFTER_HOURS, runsFromEnvironment } from "../lib/runs.ts";
 import { stripeFromEnvironment } from "../lib/stripe.ts";
 import type { RunsOptions } from "./runsStart.ts";
 
 /** How many runs one sweep settles at most: the rest wait for the next hour's. */
 export const SWEEP_BATCH = 100;
-
-/** The states whose money is at stake: the sweep settles those; any other's OPENRUNS item is left over, and deleted. */
-const AT_STAKE: ReadonlySet<RunState> = new Set(["charging", "confirming", "paid", "refunding"]);
 
 /**
  * The hourly sweep (an EventBridge schedule, docs/aws-architecture.md): every OneProfile Run run
@@ -39,6 +36,7 @@ export function sweepHandler(options: RunsOptions & { batch?: number; accounts?:
     for (const open of await runs.open(before, options.batch ?? SWEEP_BATCH)) {
       try {
         const run = await runs.run(open.userId, open.runId);
+        // Any other's OPENRUNS item is left over, and deleted.
         if (!run || !AT_STAKE.has(run.state)) {
           await runs.forget(open);
           settled.forgotten = (settled.forgotten ?? 0) + 1;

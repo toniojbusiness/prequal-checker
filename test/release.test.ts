@@ -2,7 +2,7 @@
 // from a feed, and the order a release's files go up in. Run in plain Node, as npm run release runs it.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { KEYCHAIN_HELPER_CDHASHES } from "../src/main/macSigning";
@@ -87,6 +87,18 @@ test("a Mac app is published only signed with OneProfile's identity and with the
   assert.match(macCheck({ ...good, requirement: { fails: "test-requirement: code failed to satisfy specified code requirement(s)" } }), /isn't signed with OneProfile's identity/);
   assert.match(macCheck({ ...good, "display x86_64": helper("0".repeat(40)) }), new RegExp(`OneProfile Keychain for x86_64 is 0{40}, not ${pinned.x86_64}: macOS would ask every user again`));
   assert.match(macCheck({ ...good, "display arm64": { fails: "code object is not signed at all" } }), /has no OneProfile Keychain for arm64: code object is not signed at all/);
+});
+
+test("a release is refused for a version without its notes, which What's new shows after the update", () => {
+  const script = path.resolve("scripts/release.mjs");
+  const refused = (version: string) => {
+    const code = `import(${JSON.stringify(script)}).then((r) => r.refuseWithoutNotes(${JSON.stringify(version)})).then(() => console.log("ok"), (err) => console.log(err.message))`;
+    return execFileSync(process.execPath, ["-e", code], { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  };
+  const { version } = JSON.parse(readFileSync("package.json", "utf8")) as { version: string };
+  assert.equal(refused(version), "ok");
+  assert.equal(refused(`${version}-test.1`), "ok", "a pre-release takes its version's");
+  assert.match(refused("99.0.0"), /99\.0\.0 has no notes in src\/main\/releaseNotes\.ts/);
 });
 
 /** `expression` evaluated with scripts/catalog.mjs's exports in scope, in plain Node: awaited, as some of them are async. */

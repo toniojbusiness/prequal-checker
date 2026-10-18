@@ -31,6 +31,10 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `POST /site-requests` | token, active device, session | built with site requests | `siteRequests.ts` | `adminService.ts` |
 | `GET /admin/site-requests` | token, active device, session, owner | built with site requests | `siteRequests.ts` | `adminService.ts` |
 | `POST /admin/site-requests/{domain}` | token, active device, session, owner | built with site requests | `siteRequests.ts` | `adminService.ts` |
+| `POST /reports` | token | built with problem reports | `reports.ts` | `reportService.ts` |
+| `POST /reports/signed-out` | open, installation in the body | built with problem reports | `reports.ts` | `reportService.ts` |
+| `GET /admin/reports` | token, active device, session, owner | built with problem reports | `reports.ts` | `adminService.ts` |
+| `GET /admin/reports/{reportId}` | token, active device, session, owner | built with problem reports | `reports.ts` | `adminService.ts` |
 | `POST /billing/checkout` | token, the terms, not disabled, not never billed | 8, built | `payments.ts` | `upgradeService.ts` |
 | `POST /billing/portal` | token | 8, built | `payments.ts` | `upgradeService.ts` |
 | `POST /runs` | token, active device, session | built with OneProfile Run; charged as each run starts | `payments.ts` | `runService.ts` |
@@ -42,6 +46,13 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `POST /admin/promotions` | token, active device, session, owner | built with promo codes and referrals | `rewards.ts` | `promotionService.ts` |
 | `GET /admin/promotions` | token, active device, session, owner | built with promo codes and referrals | `rewards.ts` | `promotionService.ts` |
 | `POST /admin/promotions/{promotionId}/end` | token, active device, session, owner | built with promo codes and referrals | `rewards.ts` | `promotionService.ts` |
+| `GET /account/data` | token | built with your data | `dataRights.ts` | `accountDataService.ts` |
+| `DELETE /account` | token, the password proved in the last 5 minutes, not the owner | built with your data | `dataRights.ts` | `accountDataService.ts` |
+| `GET /backup` | token, active device, the account checks | built with backups | `backups.ts` | `backupService.ts` |
+| `GET /backup/versions` | token, active device, the account checks | built with backups | `backups.ts` | `backupService.ts` |
+| `GET /backup/versions/{versionId}` | token, active device, the account checks | built with backups | `backups.ts` | `backupService.ts` |
+| `POST /backup/upload` | token, active device, the account checks | built with backups | `backups.ts` | `backupService.ts` |
+| `DELETE /backup` | token | built with backups | `backups.ts` | `backupService.ts` |
 
 ## Conventions
 
@@ -67,11 +78,12 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
     anew as a new Cognito device) is `device_unregistered` until that sign-in registers it, which
     then replaces the first. So one of the plan's devices is one computer. Every route but
     `/health`, `/me`, `/terms`, the device routes themselves, the billing routes (which check the
-    account themselves, `billingRefusal`), `DELETE /sessions/lease` and the webhook needs one (`checkedAccount`).
+    account themselves, `billingRefusal`), `DELETE /sessions/lease`, `DELETE /backup` and the webhook needs one (`checkedAccount`).
   - *session*: the installation holds the account's session lease (`POST /sessions/lease`). Every
     route that needs an active device needs it too, but the lease's own: refused `403
     session_required` (the app takes the session and asks again) or, where another computer took
-    it over from this one, `409 session_taken_over`. The lease is the installation's, so the app, a
+    it over from this one, `409 session_taken_over`. The backup routes don't need it, so a computer
+    that doesn't hold the session still backs up what it changed. The lease is the installation's, so the app, a
     spool runner and command-line runs on the computer share it. On OneProfile Business, while it
     has access, each active device holds a session of its own, all at once: none is ever refused
     for the session (`severalSessions`, `backend/src/lib/session.ts`).
@@ -82,7 +94,8 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
     change to the group reaches a sign-in at its next token, within the hour. Any other account is
     refused `403 owner_required`, after the account, device and session checks.
 - **Account checks**, on every route that does something (all but `/health`, `/me`, `/terms`, the
-  billing routes, which have their own, and the webhook; `checkedAccount` in
+  billing routes, which have their own, the problem reports, which any account or none may send,
+  `DELETE /backup`, which any signed-in account may use for its own data, and the webhook; `checkedAccount` in
   `backend/src/lib/accountCheck.ts` makes a route one): `403
   terms_required` until the current terms are accepted, `403 account_disabled`,
   `403 account_expired` with the `reason` (`GET /me`'s `account.access.reason`: a trial's sign-ups
@@ -100,9 +113,10 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 - **Update required**: the app sends `X-App-Version: <its version>` (package.json's) with every
   request. Where the environment has a minimum app version (an SSM parameter,
   `/prequal-checker/<env>/min-app-version`, set by `npm run admin -- --env <env> min-version <x.y.z>`,
-  docs/deployment.md section 14; none until one is set), every route but `GET /health` and the
-  webhook refuses an older app, or one that sends no version, with `426 update_required` and the
-  `minimumVersion`, before any other check: the owner's and testers' too. A function reads the
+  docs/deployment.md section 14; none until one is set), every route but `GET /health`, the
+  webhook and the problem reports refuses an older app, or one that sends no version, with `426 update_required` and the
+  `minimumVersion`, before any other check: the owner's and testers' too (the problem reports
+  aren't, as the Update required screen sends them too). A function reads the
   minimum once a minute, so a change applies within it; a read that fails keeps the last one read
   (none in a new container) rather than refusing everyone. `GET /health` says it
   (`minimumAppVersion`), so the app shows **Update required** before it signs in; it compares
@@ -139,6 +153,9 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 400 | `business_is_owner` | `POST /admin/business` with the owner's own email |
 | 401 | `access_token_required` | An ID token, or a token without a subject, in place of an access token |
 | 401 | `signed_out` | The token is from a sign-in the account's password reset ended (issued before its `signedOutAt`): the app signs out, saying the password was reset |
+| 401 | `account_deleted` | Every route that reads the account, for a token of an account its owner deleted (`DELETE /account`), however new: the app signs out, saying so |
+| 403 | `recent_sign_in_required` | `DELETE /account` with a token whose sign-in didn't prove the password in the last 5 minutes (its `auth_time`); `maxAgeMinutes` |
+| 403 | `owner_cannot_delete` | `DELETE /account` for the owner's account |
 | 403 | `terms_required` | The current terms aren't accepted; `current` |
 | 403 | `account_disabled`, `account_expired`, `review_required` | The account's state, above; `account_expired` adds `reason` |
 | 403 | `device_unregistered` | This sign-in hasn't registered the installation as one of the account's devices (or sent no `X-Installation-Id`): register it |
@@ -150,6 +167,8 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 404 | `device_not_found` | No such device on the account |
 | 404 | `tester_not_found` | No tester of that user id |
 | 404 | `business_not_found` | No Business invitation of that user id |
+| 404 | `report_not_found` | `GET /admin/reports/{reportId}` for a report there is no longer (kept 90 days), or an id that isn't one |
+| 413 | `report_too_large` | `POST /reports` or `/reports/signed-out` with a body past 256 KB; `maxBytes` |
 | 404 | `site_request_not_found` | `POST /admin/site-requests/{domain}` for a domain no account asked for |
 | 409 | `device_limit_reached` | The plan's devices are all in use; `maxDevices` |
 | 409 | `swap_limit_reached` | No device removals left this month; `nextSwapAt` |
@@ -175,6 +194,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `run_ended` | `POST /runs` for a run given up with no money taken (its charge never finished, or its payment page closed unpaid) |
 | 409 | `run_not_paid` | `POST /runs/{runId}/begin` for a run not charged: declined, or its charge not finished |
 | 409 | `run_begun` | `POST /runs/{runId}/refund` for a run whose first site started: it isn't refunded |
+| 429 | `reports_limit` | `POST /reports` or `/reports/signed-out` past the day's reports (UTC): 5 an account, 5 an installation, and signed out 10 a network and 100 from everyone; `limit` (`account`, `installation`, `network`, `signed-out`), `perDay`, `nextReportAt` (the next day's start) |
 | 429 | `site_requests_limit` | `POST /site-requests` past the account's 5 a day (24 hours on from each); `perDay`, `nextRequestAt` (when it may ask again) |
 | 400 | `computer_unidentified` | `POST /referrals/claim` without a machine key (`X-Machine-Key`) |
 | 404 | `referral_code_unknown` | `POST /referrals/claim` with a code that is no account's |
@@ -190,8 +210,10 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `promotion_used_up` | `POST /promotions/redeem` of a code redeemed its most times, Stripe's and the runs' together |
 | 409 | `promotion_ended` | `POST /promotions/redeem` of a code that expired or was ended |
 | 409 | `promotion_code_taken` | `POST /admin/promotions` with a code an active promotion code in Stripe has already |
+| 404 | `backup_version_not_found` | `GET /backup/versions/{versionId}` for a version the account's backup doesn't have (or no longer keeps) |
+| 413 | `backup_too_large` | `POST /backup/upload` for more than `maxBytes` (32 MB) |
 | 410 | `session_lost` | The lease renewed had run out and another installation took the session; `heldBy` |
-| 426 | `update_required` | The app is older than the environment's minimum app version, or sent no `X-App-Version`; `minimumVersion`. Every route but `GET /health` and the webhook |
+| 426 | `update_required` | The app is older than the environment's minimum app version, or sent no `X-App-Version`; `minimumVersion`. Every route but `GET /health`, the webhook and the problem reports |
 | 500 | `internal_error` | Anything else; the details are in the function's log, never in the answer |
 | 503 | `catalog_unavailable` | `GET /sites` before any site catalog is published to the environment |
 
@@ -217,7 +239,7 @@ account's items and its own clock (aws-architecture.md, "Account states"):
 ```json
 200 {
   "userId": "8f1c…",
-  "terms": { "current": "2026-10", "accepted": "2026-10", "documents": { "termsOfService": "https://d1….cloudfront.net/legal/terms-of-service.html", "privacyPolicy": "https://d1….cloudfront.net/legal/privacy-policy.html" } },
+  "terms": { "current": "2026-11", "accepted": "2026-11", "documents": { "termsOfService": "https://d1….cloudfront.net/legal/terms-of-service.html", "privacyPolicy": "https://d1….cloudfront.net/legal/privacy-policy.html" } },
   "account": {
     "state": "TRIAL",
     "plan": "pro",
@@ -275,7 +297,9 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
   has left (`signupsLeft`, never fewer than 0). The clock never ends a trial: its sign-ups do. A
   trial from the 24-hour trial before has 30, none taken. Null otherwise.
 - `account.subscription`, when there is one: its `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`,
-  `EXPIRED`, as the payment provider's webhook writes it), `plan`, `currentPeriodEnd` (null for
+  `EXPIRED`, as the payment provider's webhook writes it), `plan`, `interval` (how often it bills:
+  `month`, or `year` for Pro yearly; `month` for an item written before yearly Pro, all monthly
+  then; null for Run), `currentPeriodEnd` (null for
   Run, which has no period), `cancelAtPeriodEnd`, `graceEndsAt` (3 days from the first failed
   payment, for `PAST_DUE`; null otherwise), and `followedBy`: `run` for a Pro subscription the
   account moved to Run from (`CANCELLED`, on until `currentPeriodEnd`, then Run: from that time
@@ -382,8 +406,8 @@ a hash of the source network (its /24 or /48). Accepting a version again changes
 answers as the first time, with the first `acceptedAt`. The version is `config/terms.json`'s.
 
 ```json
-{ "version": "2026-10" }
-200 { "terms": { "current": "2026-10", "accepted": "2026-10", "acceptedAt": "2026-10-14T01:30:00Z" } }
+{ "version": "2026-11" }
+200 { "terms": { "current": "2026-11", "accepted": "2026-11", "acceptedAt": "2026-11-01T01:30:00Z" } }
 ```
 
 Errors: `400 terms_version_unknown` (with `current`), `400 bad_request`.
@@ -886,13 +910,73 @@ asked aren't told). Another request of it keeps the status.
 
 Errors: `404 site_request_not_found`, `400 bad_request`, `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
 
+### `POST /reports`
+
+Token, nothing more: no account, device or session checks, and no `426 update_required`, so a
+problem can be reported from any screen (the sign-in and account screens, the in-use screen, Update
+required). The app's problem report: an optional `note` (up to 2000 characters), the `app` (its
+`version` and `platform`, `darwin`, `win32` or `linux`, and optionally `environment`, `build`,
+`arch` and `os`), and up to 8 `logs`, each a file's `name` (`*.log`) with its `text` and whether it
+was `truncated` to its last part; the body up to 256 KB. The app scrubs the note and logs before
+sending them (aws-architecture.md, "Problem reports, as built"): no profile value, password, code,
+email's contents, token or key. Kept whole for 90 days, with the account and installation
+(`X-Installation-Id`, or the body's `installationId`) and the time; control characters but newlines
+and tabs are taken out. Each UTC day, 5 an account and 5 an installation (`429 reports_limit`). Never
+logged, nor emailed to anyone.
+
+```json
+{ "note": "The Acme sign-up stopped at the code step", "app": { "version": "1.2.9", "environment": "prod", "build": "customer", "platform": "darwin", "arch": "arm64", "os": "macOS 15.6" }, "logs": [{ "name": "errors.log", "text": "2026-10-17T21:45:46.412Z GET /sites couldn't reach the backend (ENOTFOUND)\n", "truncated": false }] }
+201 { "report": { "reportId": "3f2a9c1b-…", "at": "2026-10-17T21:46:00Z" } }
+```
+
+Errors: `400 bad_request`, `401 access_token_required`, `413 report_too_large`, `429 reports_limit`.
+
+### `POST /reports/signed-out`
+
+Open: the same report from an app with no account signed in (or whose sign-in's token the API no
+longer takes), with the installation's `installationId` (its random UUID) in the body, required.
+Each UTC day, 5 an installation, 10 a network (a hash of the address's /24 or /48) and 100 from
+everyone signed out (`429 reports_limit`).
+
+```json
+{ "note": null, "app": { "version": "1.2.8", "platform": "win32" }, "logs": [], "installationId": "0b5a4f7e-3c1d-4e2f-9a8b-7c6d5e4f3a2b" }
+201 { "report": { "reportId": "8c41d7e0-…", "at": "2026-10-17T21:46:00Z" } }
+```
+
+Errors: `400 bad_request`, `413 report_too_large`, `429 reports_limit`.
+
+### `GET /admin/reports`
+
+Token, active device, the account checks, session, owner. The newest 200 problem reports, newest
+first: `reportId`, `at`, `userId` and the account's `email` from the user pool (both null for one
+sent signed out; the email null for an account no longer in it), `installationId`, the app's
+`version`, `environment`, `platform` and `os`, the `note`, `bytes` and the `logs`' names.
+
+```json
+200 { "reports": [{ "reportId": "3f2a9c1b-…", "at": "…", "userId": "c000…", "email": "jordan@example.com", "installationId": "0b5a…", "version": "1.2.9", "environment": "prod", "platform": "darwin", "os": "macOS 15.6", "note": "…", "bytes": 4210, "logs": ["errors.log", "updates.log"] }] }
+```
+
+Errors: `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
+
+### `GET /admin/reports/{reportId}`
+
+Token, active device, the account checks, session, owner. A report whole, as kept: `reportId`,
+`at`, `received` (the backend's environment), `userId`, `installationId`, `note`, `app` and `logs`.
+
+```json
+200 { "report": { "reportId": "3f2a9c1b-…", "at": "…", "received": "prod", "userId": "c000…", "installationId": "0b5a…", "note": "…", "app": { "version": "1.2.9", "environment": "prod", "build": "customer", "platform": "darwin", "arch": "arm64", "os": "macOS 15.6" }, "logs": [{ "name": "errors.log", "text": "…", "truncated": false }] } }
+```
+
+Errors: `404 report_not_found`, `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
+
 ### `POST /billing/checkout`
 
 Token; the current terms accepted (`403 terms_required`), not turned off (`403
 account_disabled`), and not an account that is never billed, the owner's or a running tester's
 (`403 billing_exempt`). Not the other account checks: an account whose trial or subscription is over
 may choose a plan, from any of its computers. Where the app's Subscribe and Switch buttons lead,
-opened in the browser. `plan` is `pro`, `run` or `business`.
+opened in the browser. `plan` is `pro`, `run` or `business`; `interval`, `month` (where none is
+given) or `year`, is how often Pro is billed: `year` is Pro's alone.
 
 OneProfile Business is by the owner's invitation alone: `business` for an account with no open
 invitation (never invited, or its access ended by the owner) is `403 business_not_invited`,
@@ -901,6 +985,7 @@ business_invited`).
 
 ```json
 { "plan": "run" }
+{ "plan": "pro", "interval": "year" }
 200 { "url": "https://checkout.stripe.com/c/pay/cs_test_…", "opens": "checkout" }
 200 { "url": "https://billing.stripe.com/p/session/…", "opens": "portal" }
 ```
@@ -909,15 +994,23 @@ business_invited`).
   its verified email (for receipts) and its user id, and linked to the account
   (`providerCustomerId`, found by GSI1); the account's user id as its `client_reference_id`. Any
   of the customer's checkouts still open are closed first, so only one can be completed. For
-  `pro`: subscribing to Pro's price, found by its lookup key `oneprofile-pro-monthly-199` ($199 a
-  month, paid ahead; the subscriptions on its $59.95 price before, `oneprofile-pro-monthly`,
-  archived, stay on it, still Pro's). For `run`: saving a card (setup mode, cards only, Link hidden), nothing
+  `pro`: subscribing to Pro's price for `interval`, found by its lookup key:
+  `oneprofile-pro-monthly-199` ($199 a month, paid ahead; the subscriptions on its $59.95 price
+  before, `oneprofile-pro-monthly`, archived, stay on it, still Pro's), or for `year`
+  `oneprofile-pro-yearly-699` ($699 a year, paid ahead). For `run`: saving a card (setup mode, cards only, Link hidden), nothing
   charged and no subscription; the page says each run is charged $50 per profile as it starts.
   For `business`: subscribing to the account's own monthly price, its invitation's (`priceId`),
   paid ahead as Pro's; once paid, it takes the place of Run, should the account be on it.
 - On `plan` already (Stripe's word for Pro: a subscription of the customer's on; the table's for
   Run), moving to Run already (a Pro subscription `followedBy` Run), or with Pro not paid up (past
   due or unpaid: its payment to fix first): the customer portal's home page.
+- Pro the other way, monthly to yearly or yearly to monthly, for a Pro subscription on (`active`)
+  and renewing (not set to end, nor moving to Run): the customer portal's confirmation of the
+  move of its item to Pro's price for `interval` (a `subscription_update_confirm` flow, coming back
+  to `done.html`). The portal makes it at once, invoiced then (`always_invoice`): monthly to
+  yearly charges $699 less the unused part of the month; yearly to monthly credits the unused part
+  of the year to the customer's balance, which pays the monthly charges after. The same move is
+  in the portal's own page too (Manage), between Pro's two prices alone.
 - A move between the plans: Pro (paid up) to Run is Run's checkout, which saves the card; once it
   is saved, the webhook sets Pro to end at its period's end, nothing prorated or refunded, and Run
   follows it then. Run to Pro is Pro's checkout; once Pro is paid for, it takes Run's place
@@ -927,7 +1020,8 @@ business_invited`).
 - Checkout comes back to `<downloadsUrl>/billing/success.html` or `cancel.html`: pages saying to
   return to the app. Nothing here changes what the account may do: only the webhook does.
 
-Errors: `400 bad_request` (a plan that isn't `pro`, `run` or `business`), `409 plan_too_small`, `403
+Errors: `400 bad_request` (a plan that isn't `pro`, `run` or `business`, an interval that isn't
+`month` or `year`, or `year` for another plan than Pro), `409 plan_too_small`, `403
 terms_required`, `403 account_disabled`, `403 billing_exempt`, `403 business_not_invited`, `409
 business_invited`, `403 device_removed`.
 
@@ -947,6 +1041,56 @@ to end a subscription it pays). The owner's account, which can't check out, has 
 ```
 
 Errors: `409 no_billing_account`, `403 device_removed`.
+
+### `GET /account/data`
+
+Token. Everything the backend holds about the account, as a file its owner can read (the
+Account card's **Download**, saved as JSON where they pick; `backend/src/lib/dataExport.ts`): the
+user pool's sign-in (`signIn`: email, whether it is verified, when made and changed, its status,
+its two-step sign-ins, and the sign-in devices Cognito remembers, each with its name, the address
+it last signed in from and when), then every item the table holds about it, each kind under a name
+that says what it is (`account`, `termsAccepted`, `trial`, `subscription`, `computers`, `session`,
+`profileFingerprints`, `securitySignals`, `runs`, `runCovers`, `trialSignups`, `siteRequests`,
+`referralCodeYouEntered`, `referralCredits`, `promoCodesRedeemed`, `changesToYourAccess`,
+`trialComputers`, `problemsReported`, ...; one of a kind as the item, the rest as lists, `other` with its key for a
+kind it doesn't name), each item's attributes as kept but the table's keys, its time to live as
+`deletedAfter`; `problemsReportedInFull`, each problem it reported (signed in, or signed out from
+one of its installations) whole from the reports bucket, up to 3 MB together, past which one is
+said `omitted`; `backup`, where the account turned backup on, its versions kept (each one's size,
+`bytes`, and `uploadedAt`, the newest `latest`), what they hold being sealed with the user's
+passphrase; and `notIncluded`, what isn't in it and where that is (the profiles, on the computer
+and, encrypted, in the backup; the payments, Stripe's; the request logs). Any signed-in account, whatever its state,
+before the terms are accepted too; not a sign-in a reset ended, nor of a removed computer.
+
+```json
+200 { "about": "Everything OneProfile's servers hold…", "exportedAt": "2026-10-17T12:00:00Z", "userId": "…", "signIn": { "email": "sam@example.com", "rememberedDevices": [] }, "account": { "createdAt": "…" }, "computers": [ { "installationId": "…", "status": "ACTIVE" } ], "notIncluded": { "profiles": "…", "payments": "…", "requestLogs": "…" } }
+```
+
+Errors: `401 signed_out`, `401 account_deleted`, `403 device_removed`.
+
+### `DELETE /account`
+
+Token, from a sign-in that proved the password in the last 5 minutes (the access token's
+`auth_time`, which a refresh keeps: the app signs in again for it, with the password typed on the
+Account card). Deletes the account, whatever its state or plan; never the owner's. In this order,
+so a deletion that stops part way finishes when asked again: its OneProfile Run runs whose money
+is at stake settled (refunded where charged, as none will begin); in Stripe, each subscription of
+its customer still on cancelled now (nothing prorated or refunded), then the customer deleted (its
+cards and email; its payments and invoices stay, Stripe's), and a Business account's own price
+archived; its `ACCOUNT` item made the mark of the account deleted (`deletedAt`, kept a day, which
+refuses its access tokens still valid: `401 account_deleted`); every other item the table holds
+about it deleted (each problem it reported, its whole in the reports bucket first), but each of its computers' trial claims (`TRIALCOMPUTER#`), kept with the account
+taken off it, so a computer still has one trial; its backup, every version (`deleteBackup`,
+`backend/src/lib/backups.ts`); and its user deleted from the user pool, which ends every sign-in
+of it. A friend's referral the account referred is refused when its payment comes
+(`referrer_deleted`), and Stripe's last events of its subscription write nothing. Asked again
+once deleted (its mark, with a token from before), what is left is seen to.
+
+```json
+200 { "deleted": true }
+```
+
+Errors: `403 recent_sign_in_required`, `403 owner_cannot_delete`, `401 signed_out`, `403 device_removed`.
 
 ### `POST /trial/signups`
 
@@ -1094,7 +1238,7 @@ came in:
 
 | Stripe's status | The `SUBSCRIPTION` item |
 | --- | --- |
-| `active`, `trialing` | `ACTIVE` until `currentPeriodEnd`; `CANCELLED` with `currentPeriodEnd` its end when it is set to end then (`cancel_at_period_end`, `cancel_at`), `followedBy` `run` where a move to Run set it so (its metadata's `oneprofile_run_from` is that end) |
+| `active`, `trialing` | `ACTIVE` until `currentPeriodEnd` (with `interval`, its price's: Pro monthly or yearly, a move between them in the portal written as it is made); `CANCELLED` with `currentPeriodEnd` its end when it is set to end then (`cancel_at_period_end`, `cancel_at`), `followedBy` `run` where a move to Run set it so (its metadata's `oneprofile_run_from` is that end) |
 | `past_due` | `PAST_DUE`, `pastDueSince` the first failed payment's event (kept while it stays past due): access for 3 days from it |
 | `canceled` | `CANCELLED`, `currentPeriodEnd` when it ended: no access from then; or, ended at the time a move to Run set, Run's item (`ACTIVE`, `plan` `run`) |
 | `unpaid`, `paused` | `EXPIRED`: no access |
@@ -1249,3 +1393,78 @@ answer.
 
 Errors: `404 promotion_not_found` (no code of the owner's), `403 owner_required`, the device and
 account checks, `403 session_required`, `409 session_taken_over`.
+
+### `GET /backup`
+
+Token, installation, the account checks, an active device; not the session, so a computer that
+doesn't hold it still syncs what it changed. The account's backup of its profiles now
+(aws-architecture.md, "Backups, as built"), with a link that downloads it for 10 minutes, or null
+where it has none; and the biggest backup taken. What is downloaded is sealed on the computer that
+uploaded it, with a key only the user's backup passphrase makes: the backend can't open it.
+
+```json
+200 {
+  "backup": { "versionId": "3HL4kqtJlcpXroDTDmJ…", "etag": "\"9b2cf535f27731c974343645a3985328\"", "size": 48213, "updatedAt": "2026-10-17T12:00:00Z", "latest": true, "url": "https://…s3.amazonaws.com/backups/8f1c…/profiles.bin?versionId=…&X-Amz-Signature=…", "expiresAt": "2026-10-17T12:10:00Z" },
+  "maxBytes": 33554432
+}
+200 { "backup": null, "maxBytes": 33554432 }
+```
+
+The app asks as it opens, every 5 minutes while backup is on, and as its window is focused; it
+downloads only a version whose `etag` isn't the one it last synced.
+
+Errors: the account checks (`403 terms_required`, `account_disabled`, `account_expired`),
+`403 device_unregistered`, `401`.
+
+### `GET /backup/versions`
+
+As `GET /backup` is checked. The versions of the account's backup kept, newest first (at most
+200): the newest is the backup now; each earlier one is kept 30 days after a newer one replaced
+it, and the 10 replaced last however old.
+
+```json
+200 { "versions": [{ "versionId": "…", "etag": "\"…\"", "size": 48213, "updatedAt": "2026-10-17T12:00:00Z", "latest": true }, …], "maxBytes": 33554432 }
+```
+
+### `GET /backup/versions/{versionId}`
+
+As `GET /backup` is checked. One version of the account's backup, with a link that downloads it
+for 10 minutes, as `GET /backup` answers it: what **Restore an earlier backup** opens.
+
+Errors: `404 backup_version_not_found` (another account's version id is one too), as `GET /backup`'s.
+
+### `POST /backup/upload`
+
+As `GET /backup` is checked. A link to upload the account's backup, for 10 minutes, and the
+headers to send with it, signed into it. The app then `PUT`s the bytes to `url` itself: they never
+pass through the API.
+
+```json
+{ "size": 48213, "sha256": "<the bytes' SHA-256, base64>", "ifMatch": "\"9b2cf535f27731c974343645a3985328\"" }
+200 { "upload": { "url": "https://…s3.amazonaws.com/backups/8f1c…/profiles.bin?X-Amz-SignedHeaders=content-length%3Bhost%3Bif-match%3Bx-amz-checksum-sha256&X-Amz-Signature=…", "method": "PUT", "headers": { "content-length": "48213", "x-amz-checksum-sha256": "<the same SHA-256>", "if-match": "\"9b2c…\"" }, "expiresAt": "2026-10-17T12:10:00Z" } }
+```
+
+`ifMatch` is the ETag of the version the upload replaces, the one the app last synced; `null` for
+the account's first backup, which then sends `if-none-match: *` in its place. The link holds the
+upload to `size` bytes, to the bytes whose SHA-256 is `sha256`, and to that condition, so S3
+refuses the `PUT` with `412 Precondition Failed` where another computer's upload came first (the
+app then downloads that one, merges it, and asks again), and with `403` for another size or
+missing headers, and `400 BadDigest` for bytes the checksum doesn't match (it is a signed header, as S3
+checks a checksum only there). S3 answers a successful `PUT` with the new version's `ETag` and
+`x-amz-version-id`.
+
+Errors: `400 bad_request` (`size` a whole number from 1, `sha256` base64 of 32 bytes, `ifMatch`
+an S3 ETag or null), `413 backup_too_large` (with `maxBytes`), as `GET /backup`'s.
+
+### `DELETE /backup`
+
+Token. Deletes the account's backup, every version, for good. Any signed-in account may, whatever
+its plan or state and from any of its computers, as it is the account's own data; only a sign-in
+the account's password reset ended (`401 signed_out`) or whose computer was removed (`403
+device_removed`) is refused. Each computer still syncing with it finds it gone at its next check
+(`GET /backup` answers null), says so, and stops. The account's deletion does the same
+(`deleteBackup`, `backend/src/lib/backups.ts`).
+
+```json
+200 { "deleted": 14 }
+```

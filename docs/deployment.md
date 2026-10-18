@@ -135,6 +135,8 @@ A first deploy takes a few minutes. Its outputs:
 | `DownloadsBucketName` | The bucket a release uploads them to (section 12) |
 | `CatalogBucketName`, `CatalogKeyArn` | The site catalog's bucket and its signing key (section 16); the key's public key goes in `config/backend.json` |
 | `CatalogPublisherRoleArn` | The role GitHub Actions signs and uploads the catalog with (section 16) |
+| `ReportsBucketName` | The bucket customers' problem reports are kept in, 90 days each: the Admin view's Reports panel reads them |
+| `BackupBucketName` | The bucket of the accounts' backups, each sealed on its computer (aws-architecture.md, "Backups, as built"); the admin script's `backup` reads it (section 14) |
 | `DeployerRoleArn` | The role GitHub Actions deploys the stack with (section 15) |
 | `Environment` | dev, staging or prod |
 
@@ -220,7 +222,7 @@ anew.
 | `infra/` | `npm run synth -- -c env=<env>` | Writes an environment's CloudFormation template to `cdk.out/` (staging and prod need the account and region, which may be placeholders for a synth) |
 | `infra/` | `npm run diff -- -c env=<env>` | What a deploy would change |
 | `infra/` | `npm run deploy:dev`, `deploy:staging`, `deploy:prod` | Deploys that environment |
-| `infra/` | `npm run destroy:dev` | Empties dev's downloads and catalog buckets, then deletes the dev stack and its data |
+| `infra/` | `npm run destroy:dev` | Empties dev's downloads, catalog and reports buckets, then deletes the dev stack and its data |
 | `infra/` | `npm run app-config -- <env>` | Writes the environment's entry in `config/backend.json` from `cdk-outputs/<env>.json`, and the catalog key's public key from KMS |
 | `infra/` | `node scripts/changeSet.ts check\|execute <env> <name>` | GitHub Actions' deploy: lists a change set, refusing one that replaces or removes the environment's data, and runs it (section 15) |
 | root | `npm test` | The app's tests, the API layer's and the updater's included |
@@ -243,7 +245,8 @@ secret lives in the stack's `PaymentWebhookSecret`, which the webhook alone read
 
 The plans in Stripe: **OneProfile Pro**, product `oneprofile-pro`, $199 a month (price lookup key
 `oneprofile-pro-monthly-199`, paid ahead; its $59.95 price before, `oneprofile-pro-monthly`, is
-archived by the setup, and the subscriptions on it stay there), and **OneProfile Run**, product
+archived by the setup, and the subscriptions on it stay there) or $699 a year (price lookup key
+`oneprofile-pro-yearly-699`, paid ahead), and **OneProfile Run**, product
 `oneprofile-run`, with no price: choosing Run saves a card (Checkout in setup mode), and `POST
 /runs` charges each run $50 on it as it starts, one PaymentIntent a run, refunding a run that never started (`POST
 /runs/{runId}/refund`, and the hourly sweep, `runsSweep`). Starter's product (`oneprofile-starter`)
@@ -273,12 +276,13 @@ are. The Business functions read the environment's key as the billing functions 
    ```
 
 2. Deploy the environment (section 5), so its routes and outputs exist.
-3. Run the setup, a dry run first. It makes the products (Pro's, Run's and Business's) and Pro's price (by lookup key), archives
+3. Run the setup, a dry run first. It makes the products (Pro's, Run's and Business's) and Pro's monthly and yearly prices (by lookup key), archives
    Starter's and Run's old metered price, turns Run's old meter off, and in dev and staging
    cancels any subscription still on that price (nothing invoiced; in prod one stops the setup, to
    be moved by hand), makes the customer portal's settings (`manage`: the card, the invoices,
-   cancelling Pro at the period's end; no move between the plans, so the app's Switch opens a
-   checkout) and turns off the two of the plans before, and makes the webhook endpoint for the
+   Pro between its monthly and yearly prices, at once and invoiced then, cancelling Pro at the
+   period's end; no move between the plans, so the app's Switch opens a checkout) and turns off
+   the two of the plans before, and makes the webhook endpoint for the
    environment's API, its events `WEBHOOK_EVENTS` (with `invoice.created`, which puts referral
    credits on a renewal's draft: an environment set up before promo codes and referrals gets it
    at its next run), whose signing secret it puts in the stack's `PaymentWebhookSecret`. Run
@@ -418,7 +422,7 @@ aws sesv2 delete-email-identity --email-identity <each one> --profile prequal-ma
   (`git checkout <commit> && PQ_ENV=<env> npm run catalog -- --force`). It is a new version, built
   now, which signed-in apps take within 30 minutes. Copying an older `current.json` back would not
   do: an app refuses a catalog older than the one it has.
-- **Tearing down**: `npm run destroy:dev` empties dev's downloads and catalog buckets and deletes dev
+- **Tearing down**: `npm run destroy:dev` empties dev's downloads, catalog and reports buckets and deletes dev
   and its data; its catalog key is deleted 7 days later. Staging and prod refuse (termination
   protection), and even with it turned off their table, user pool, secret, buckets and catalog key
   stay.
@@ -434,6 +438,11 @@ download from its CloudFront URL, and their installed apps update from it.
 1. Raise `version` in `package.json` (semantic versioning: 1.0.1 for fixes, 1.1.0 for
    features), commit it, and tag the commit `v<version>`. The script refuses a version not
    higher than the one published, so a version's files are never replaced.
+   Give the version its notes in `src/main/releaseNotes.ts`, newest first: a few short, plain
+   lines for customers on what they will notice, nothing internal. The app shows them once, as
+   **What's new**, on its first start after updating to that version (never on a fresh install),
+   and again from the sidebar's footer or **Help > What's New in OneProfile**. The script, and
+   `npm test`, refuse a version without them.
 2. Merge it to master, then **Actions > Release the app > Run workflow**: branch `master`, the
    environment, and its name typed again (`.github/workflows/release.yml`). With the
    environment's releaser role (section 15), it runs `npm run release` as below twice, each in a
@@ -717,6 +726,8 @@ npm run admin -- --env dev audit                                  # who changed 
 npm run admin -- --env prod min-version                           # the oldest app version prod serves
 npm run admin -- --env prod min-version 1.3.0 --yes               # every older app shows Update required
 npm run admin -- --env prod min-version --clear --yes             # every version served again
+npm run admin -- --env prod backup sam@example.com                # the account's backup: versions and size, never its content
+npm run admin -- --env prod backup sam@example.com --delete --yes # deleted, every version: part of closing an account
 ```
 
 | Command | What it does |
@@ -735,6 +746,8 @@ npm run admin -- --env prod min-version --clear --yes             # every versio
 | `audit [--limit N]` | The latest records (20 by default) of role changes: each tester invited, granted or cancelled from the app, and each `owner` change, with who made it and when |
 | `min-version [<x.y.z>] [--force]` | Shows, or sets, the oldest app version the environment serves (its SSM parameter `/prequal-checker/<env>/min-app-version`; none until set). Every route but `GET /health` and the webhook then refuses an older app `426 update_required` within a minute, the owner's and testers' too (api-contract.md, "Update required"), and the app shows **Update required** until it is updated: on Windows **Update now** installs the update and restarts, on a Mac it opens the download. A version the environment's update feeds (`latest.yml`, `latest-mac.yml`) don't offer yet is refused, as it would leave every app refused with nothing to update to: publish it first (section 12), or add `--force`. An app from before this check (1.2.2 and earlier) sends no version, so it is refused too, and shows the refusal as an error rather than the screen; its own update banner still offers the update |
 | `min-version --clear` | Serves every version again: the screen goes within a minute (the app asks `GET /health` again each minute while it shows) |
+| `backup <user>` | The account's backup of its profiles (aws-architecture.md, "Backups, as built"): how many versions are kept, their size and the newest's time. What it holds is sealed with the customer's passphrase: nothing here, or anywhere of OneProfile's, can open it |
+| `backup <user> --delete` | Deletes it, every version, for good, as the customer's own **Delete backup** does: what closing an account on request does with its backup (the privacy policy's section 9). Its computers stop syncing at their next check |
 
 `show` also says the account's role (`owner`, `tester` or none), its groups and its tester grant.
 The owner's role is given only here, never by the app or a route; the owner's own account is made
@@ -795,7 +808,7 @@ Each deploy workflow calls `deploy.yml`, which, in the GitHub environment of the
    and makes the stack's change set with `cdk deploy --no-execute`.
 4. Reads it (`infra/scripts/changeSet.ts check`, its table in the run's summary), and **refuses
    one that replaces or removes the environment's data**: the table, the user pool and its app
-   client, the secrets, the downloads and catalog buckets, or the catalog key
+   client, the secrets, the downloads, catalog and reports buckets, or the catalog key
    (`DATA_RESOURCES` in `infra/lib/backendStack.ts`). Such a change is deployed from a laptop,
    its diff read first and the captain asked (section 5).
 5. Runs it and waits for the stack (`changeSet.ts execute`), then checks the environment's entry in
@@ -1727,6 +1740,22 @@ Business price (archived) and their mailboxes:
   write, and one run from the mounted disk image, offered test.5 to download with "It can't install
   itself: this account can't change ..." and "... while OneProfile runs from its disk image: drag
   OneProfile to Applications, then open it there."
+- **Pro yearly at $699** (dev, 2026-10-18, deployed from the branch under the dev lock, the diff
+  only the functions' code; master's Deploy dev redeployed master over it once, so it was deployed
+  again): the Stripe setup made the price `oneprofile-pro-yearly-699` ($699 a year), updated Pro's
+  product description ("billed monthly or yearly") and the `manage` portal settings (Pro between its
+  two prices, `always_invoice`). Two throwaway accounts through the app's services: one's
+  **OneProfile Pro yearly** opened Checkout saying "$699.00 per year" ("$58.25 / month billed
+  annually"), paid with 4242: `GET /me` `ACTIVE` Pro, `interval` `year`, renewing a year on.
+  **Switch to monthly** opened the portal's confirmation (credit of the unused year −$699.00,
+  $199.00 charged, $500.00 left on the balance, $0.00 due); confirmed, Stripe's subscription moved
+  to `oneprofile-pro-monthly-199` and `GET /me` said `interval` `month`, renewing in a month.
+  **Switch to yearly** then charged $500.03 less the $500.02 balance and moved it back (`year`).
+  Manage's portal page offered the same move (Monthly, Yearly). The other, on a test clock: its
+  yearly renewal a year on was invoiced $699 and paid, `GET /me` renewing a year later; with a card
+  that fails, the next year's renewal made it `PAST_DUE` with 3 days' grace, as a monthly one;
+  paid, `ACTIVE`; cancelled, `CANCELLED` until the year's end. Both accounts, their items and
+  Stripe customers were deleted after.
 
 The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

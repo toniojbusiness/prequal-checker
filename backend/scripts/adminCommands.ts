@@ -5,6 +5,7 @@ import { accessOf, limitsOf } from "../src/lib/accountCheck.ts";
 import { accountKey, type AuditAction, type AuditEntry, auditKey, planKey, type Sender, tableAccounts, userKey } from "../src/lib/accounts.ts";
 import { accountStatus, SUBSCRIPTION_STATUSES } from "../src/lib/accountState.ts";
 import { isVersion, MINIMUM_TTL_MS, olderThan } from "../src/lib/appVersion.ts";
+import { type Backups, deleteBackup } from "../src/lib/backups.ts";
 import { timestamp } from "../src/lib/http.ts";
 import { ENTITLEMENT_NAMES, type Entitlements, entitlementsOf, isPlan, PLAN_DEFAULTS, PLANS } from "../src/lib/plans.ts";
 import { OWNER_GROUP } from "../src/lib/roles.ts";
@@ -44,6 +45,8 @@ export const USAGE = `Usage: npm run admin -- --env <dev|staging|prod> <command>
   temporary-password <user>            Gives an account that never signed in (a tester whose temporary
                                        password ran out or was lost) a new one, and shows it once
   audit [--limit N]                    The latest records of who changed an account's role (20 by default)
+  backup <user>                        The account's backup: its versions kept, their size, the newest
+  backup <user> --delete               Deletes it, every version, for good: what closing the account does
   min-version                          The oldest app version the environment serves (none: any)
   min-version <x.y.z> [--force]        Refuses every older app (426 update_required): it shows Update
                                        required until updated. Refused where the environment's update
@@ -80,6 +83,8 @@ export interface AdminDeps {
   };
   /** The versions the environment's update feeds offer (latest.yml, latest-mac.yml): none published, none. */
   publishedVersions(): Promise<{ feed: string; version: string }[]>;
+  /** The accounts' backups, in the environment's backup bucket (its BackupBucketName output). */
+  backups(): Promise<Backups>;
 }
 
 /** A mistake in how a command was given: its message and the usage are shown. */
@@ -298,6 +303,20 @@ export async function adminCommand(argv: string[], deps: AdminDeps): Promise<str
       if (!/^\d+$/.test(given) || Number(given) < 1) throw new UsageError(`--limit takes a whole number of 1 or more, not "${given}"`);
       const { Items } = (await table.send(new QueryCommand({ TableName: tableName, KeyConditionExpression: "PK = :audit", ExpressionAttributeValues: { ":audit": "AUDIT" }, ScanIndexForward: false, Limit: Number(given) }))) as { Items?: Record<string, unknown>[] };
       return JSON.stringify((Items ?? []).map(({ PK, SK, ...entry }) => entry), null, 2);
+    }
+    case "backup": {
+      const { userId, email } = await user();
+      const who = email ?? userId;
+      const backups = await deps.backups();
+      if (flags.delete) {
+        changing();
+        const versions = await deleteBackup(userId, backups);
+        return versions ? `Deleted ${who}'s backup in ${env}: ${versions} version${versions === 1 ? "" : "s"}, for good.` : `${who} has no backup in ${env}: nothing to delete.`;
+      }
+      const versions = await backups.versions(userId);
+      if (!versions.length) return `${who} has no backup in ${env}.`;
+      const bytes = versions.reduce((n, v) => n + v.size, 0);
+      return `${who}'s backup in ${env}: ${versions.length} version${versions.length === 1 ? "" : "s"} kept, ${Math.ceil(bytes / 1024)} KB in all, the newest ${versions[0]!.updatedAt}. Sealed on the computer: it can't be opened here.`;
     }
     case "min-version": {
       const within = `within ${MINIMUM_TTL_MS / 60_000} minute`;

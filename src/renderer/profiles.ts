@@ -1,5 +1,6 @@
 import { atProfileLimit, profileLimitNote } from "../shared/plan";
 import type { Api, ProfileLimit, ProfileRef, ProfilesView } from "../shared/types";
+import { initBackup } from "./backup";
 import { initMoveFile } from "./moveFile";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -7,6 +8,8 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
 export interface ProfileSwitcher {
   /** Hidden while the profile editor is open, so its edits are never left behind by a switch. */
   setEditing(editing: boolean): void;
+  /** A backup's sync changed the profiles: `reload`, the one in use's values or outcomes too. */
+  synced(view: ProfilesView, reload: boolean): Promise<void>;
   /** The profiles as the main process has them now: after the editor saved one's details, which then counts toward the plan's people. */
   update(view: ProfilesView): void;
   render(): void;
@@ -22,6 +25,8 @@ interface Options {
   switched(view: ProfilesView): Promise<void>;
   /** The profiles changed (one added, renamed or deleted, or another in use), after `switched`. */
   changed(view: ProfilesView): Promise<void>;
+  /** A backup's sync changed the profile in use's values or outcomes (not which one is in use): they are shown again. */
+  reloaded(): Promise<void>;
   log(message: string, failed?: boolean): void;
 }
 
@@ -47,19 +52,45 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
 
   const active = (): ProfileRef => view.profiles.find((p) => p.id === view.active) ?? view.profiles[0]!;
 
+  /** An import or a restore changed the profiles: the card and everything shown of them follow. */
+  const imported = async (result: { active: string; profiles: ProfileRef[]; saved: string[]; replaced: string[] }) => {
+    const before = active();
+    view = { active: result.active, profiles: result.profiles, saved: result.saved };
+    // Another profile in use, or this one's values replaced: everything shown of it is loaded again.
+    if (result.active !== before.id || result.replaced.includes(before.name)) await opts.switched(view);
+    await opts.changed(view);
+  };
   const mover = initMoveFile(api, h, card.querySelector<HTMLElement>("#profile-move")!, {
     cleanError: opts.cleanError,
     profiles: () => view,
-    imported: async (result) => {
-      const before = active();
-      view = { active: result.active, profiles: result.profiles, saved: result.saved };
-      // Another profile in use, or this one's values replaced: everything shown of it is loaded again.
-      if (result.active !== before.id || result.replaced.includes(before.name)) await opts.switched(view);
-      await opts.changed(view);
-    },
+    imported,
     log: opts.log,
     changed: () => render(),
   });
+  const backup = initBackup(api, h, card, {
+    cleanError: opts.cleanError,
+    editing: () => editing,
+    imported,
+    resolved: (next, reload) => synced(next, reload),
+    log: opts.log,
+    changed: () => render(),
+    // The backup's panel takes the place of anything else the card asked.
+    clear: () => {
+      asking = null;
+      error.hidden = true;
+      mover.close();
+    },
+  });
+
+  /** A sync (or a conflict chosen) changed the profiles: `reload`, the one in use's values or outcomes too. */
+  async function synced(next: ProfilesView, reload: boolean): Promise<void> {
+    const before = active();
+    view = { active: next.active, profiles: next.profiles, saved: next.saved };
+    if (next.active !== before.id) await opts.switched(view);
+    else if (reload) await opts.reloaded();
+    await opts.changed(view);
+    render();
+  }
 
   const fail = (err: unknown) => {
     error.textContent = opts.cleanError(err);
@@ -164,6 +195,8 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
         disabled: !!why, title: why || "Adds the profiles of a file exported on another computer, after you choose which",
       }),
     ];
+    const backed = backup.menuItem();
+    if (backed) move.push(item([h("span", { className: "menu-check" }), label(backed.text)], () => moveTo(backed.open), { title: backed.title }));
     menu.replaceChildren(...choices, sep, ...actions, moveSep, ...move);
   }
 
@@ -181,12 +214,14 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
   function moveTo(open: () => void): void {
     asking = null;
     error.hidden = true;
+    backup.close();
     render();
     open();
   }
 
   function ask(next: NonNullable<typeof asking>): void {
     mover.close();
+    backup.close();
     asking = next;
     error.hidden = true;
     render();
@@ -252,7 +287,7 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
   function render(): void {
     const current = active();
     switcher.hidden = editing;
-    button.disabled = !!asking || mover.open();
+    button.disabled = !!asking || mover.open() || backup.open();
     card.querySelector("#profile-switch-name")!.textContent = current.name;
     button.title = `${current.name}: the profile every run uses. Click to switch, add, rename or delete profiles.`;
     const count = card.querySelector<HTMLElement>("#profile-switch-count")!;
@@ -265,6 +300,7 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     else if (!nameForm.childElementCount) renderNameForm();
     if (confirm.hidden) confirm.replaceChildren();
     else if (!confirm.childElementCount) renderConfirm();
+    backup.render();
     if (!menu.hidden) {
       const focused = (document.activeElement as HTMLElement | null)?.textContent;
       renderMenu();
@@ -298,11 +334,12 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     if (!switcher.contains(event.target as Node)) closeMenu(false);
   });
   card.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && (asking || mover.open())) {
+    if (event.key === "Escape" && (asking || mover.open() || backup.open())) {
       event.preventDefault();
       event.stopPropagation();
-      if (mover.open()) {
+      if (mover.open() || backup.open()) {
         mover.close();
+        backup.close();
         button.focus();
       } else cancel();
     }
@@ -311,14 +348,17 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
 
   return {
     setEditing(next) {
+      if (next !== editing) api.backupEditing(next);
       editing = next;
       if (editing) {
         closeMenu(false);
         asking = null;
         if (mover.open()) mover.close();
+        backup.close();
       }
       render();
     },
+    synced,
     update(next) {
       view = { active: next.active, profiles: next.profiles, saved: next.saved };
       render();

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, NoticeView, BusinessPanelView, PromotionsPanelView, RewardsView, GateView, DevicesView, GmailStatus, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfilesView, ProfileView, RunPaymentView, RunStatus, ScheduleView, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, BackupView, NoticeView, BusinessPanelView, PromotionsPanelView, RewardsView, GateView, DevicesView, GmailStatus, InboxCleanupView, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfilesView, ProfileView, RunPaymentView, RunStatus, ScheduleView, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -16,6 +16,28 @@ const api: Api = {
   unlockMoveFile: (passphrase) => ipcRenderer.invoke("move:unlock", passphrase),
   importMoveFile: (choices) => ipcRenderer.invoke("move:import", choices),
   cancelMoveFile: () => ipcRenderer.invoke("move:cancel"),
+  backupStatus: () => ipcRenderer.invoke("backup:get"),
+  onBackup: (callback) => {
+    ipcRenderer.on("backup:status", (_event, view: BackupView) => callback(view));
+  },
+  turnOnBackup: (passphrase, again) => ipcRenderer.invoke("backup:turn-on", passphrase, again),
+  unlockBackup: (passphrase) => ipcRenderer.invoke("backup:unlock", passphrase),
+  restoreBackup: (choices) => ipcRenderer.invoke("backup:restore", choices),
+  backUpNow: () => ipcRenderer.invoke("backup:now"),
+  backupVersions: () => ipcRenderer.invoke("backup:versions"),
+  openBackupVersion: (versionId) => ipcRenderer.invoke("backup:open-version", versionId),
+  restoreBackupVersion: (choices) => ipcRenderer.invoke("backup:restore-version", choices),
+  cancelBackupRestore: () => ipcRenderer.invoke("backup:cancel"),
+  stopBackup: () => ipcRenderer.invoke("backup:stop"),
+  deleteBackup: () => ipcRenderer.invoke("backup:delete"),
+  resolveBackupConflict: (copyId, choice) => ipcRenderer.invoke("backup:resolve", copyId, choice),
+  onProfilesSynced: (callback) => {
+    ipcRenderer.on("profiles:synced", (_event, view: ProfilesView, reload: boolean) => callback(view, reload));
+  },
+  backupEditing: (editing) => ipcRenderer.send("backup:editing", editing),
+  onBackupNotice: (callback) => {
+    ipcRenderer.on("backup:notice", (_event, message: string, failed: boolean) => callback(message, failed));
+  },
   getProfile: () => ipcRenderer.invoke("profile:get"),
   saveProfile: (input) => ipcRenderer.invoke("profile:save", input),
   revealSecret: (field) => ipcRenderer.invoke("profile:reveal", field),
@@ -62,6 +84,13 @@ const api: Api = {
   onGmail: (callback) => {
     ipcRenderer.on("gmail:status", (_event, status: GmailStatus) => callback(status));
   },
+  inboxCleanup: () => ipcRenderer.invoke("inbox:get"),
+  setInboxCleanup: (on, withSchedule) => ipcRenderer.invoke("inbox:set", on, withSchedule),
+  cleanInbox: () => ipcRenderer.invoke("inbox:clean"),
+  stopInboxCleanup: () => ipcRenderer.send("inbox:stop"),
+  onInboxCleanup: (callback) => {
+    ipcRenderer.on("inbox:status", (_event, view: InboxCleanupView) => callback(view));
+  },
   panel: () => ipcRenderer.invoke("panel:get"),
   onPanel: (callback) => {
     ipcRenderer.on("panel:status", (_event, panel: PanelStatus) => callback(panel));
@@ -102,7 +131,7 @@ const api: Api = {
     ipcRenderer.on("plan:status", (_event, view: PlanView) => callback(view));
   },
   getUpgrade: () => ipcRenderer.invoke("upgrade:get"),
-  startUpgrade: (action, plan) => ipcRenderer.invoke("upgrade:start", action, plan),
+  startUpgrade: (action, plan, interval) => ipcRenderer.invoke("upgrade:start", action, plan, interval),
   signUp: (email, password, agreed, referralCode) => ipcRenderer.invoke("auth:sign-up", email, password, agreed, referralCode ?? ""),
   resendCode: () => ipcRenderer.invoke("auth:resend"),
   signIn: (email, password) => ipcRenderer.invoke("auth:sign-in", email, password),
@@ -132,6 +161,8 @@ const api: Api = {
   },
   getDevices: () => ipcRenderer.invoke("devices:get"),
   removeDevice: (installationId) => ipcRenderer.invoke("devices:remove", installationId),
+  downloadAccountData: () => ipcRenderer.invoke("account:download-data"),
+  deleteAccount: (password, code, removeProfiles) => ipcRenderer.invoke("account:delete", password, code, removeProfiles),
   onDevices: (callback) => {
     ipcRenderer.on("devices:status", (_event, view: DevicesView) => callback(view));
   },
@@ -166,6 +197,12 @@ const api: Api = {
   getSiteRequests: () => ipcRenderer.invoke("admin:site-requests"),
   setSiteRequestStatus: (domain, status) => ipcRenderer.invoke("admin:site-request-status", domain, status),
   suggestSite: (name, url, note) => ipcRenderer.invoke("sites:suggest", name, url, note),
+  getReports: () => ipcRenderer.invoke("admin:reports"),
+  getReport: (reportId) => ipcRenderer.invoke("admin:report", reportId),
+  saveReport: (reportId) => ipcRenderer.invoke("admin:report-save", reportId),
+  prepareReport: (note) => ipcRenderer.invoke("report:prepare", note),
+  sendReport: (id) => ipcRenderer.invoke("report:send", id),
+  reportShown: (open) => ipcRenderer.send("report:shown", open),
   getRewards: () => ipcRenderer.invoke("rewards:get"),
   enterReferralCode: (code) => ipcRenderer.invoke("rewards:referral", code),
   redeemPromotion: (code) => ipcRenderer.invoke("rewards:promotion", code),
@@ -187,6 +224,12 @@ const api: Api = {
     ipcRenderer.on("notice:changed", (_event, view: NoticeView) => callback(view));
   },
   openNotice: () => ipcRenderer.send("notice:open"),
+  getWhatsNew: () => ipcRenderer.invoke("whats-new:get"),
+  whatsNewSeen: () => ipcRenderer.send("whats-new:seen"),
+  coverWhatsNew: (open) => ipcRenderer.send("whats-new:cover", open),
+  onShowWhatsNew: (callback) => {
+    ipcRenderer.on("whats-new:show", () => callback());
+  },
   getUpdate: () => ipcRenderer.invoke("update:get"),
   onUpdate: (callback) => {
     ipcRenderer.on("update:changed", (_event, view: UpdateView) => callback(view));

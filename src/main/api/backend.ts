@@ -2,8 +2,10 @@ import path from "node:path";
 import { registryOf } from "../catalog";
 import type { Vault } from "../profiles";
 import { AccessGate } from "./accessGate";
+import { AccountDataService } from "./accountDataService";
 import { AdminService, SiteRequestService } from "./adminService";
 import { ApiClient } from "./apiClient";
+import { BackupService } from "./backupService";
 import { AuthService } from "./authService";
 import { BusinessService } from "./businessService";
 import { type BackendConfig, builtBackend } from "./config";
@@ -11,6 +13,7 @@ import type { Me } from "./contract";
 import { DeviceService } from "./deviceService";
 import { machineKeyReader } from "./machineKey";
 import { ProfileService } from "./profileService";
+import { ReportService } from "./reportService";
 import { PromotionService } from "./promotionService";
 import { RewardsService } from "./rewardsService";
 import { RunService } from "./runService";
@@ -47,7 +50,7 @@ export interface BackendOptions {
 /**
  * The app's backend (docs/aws-architecture.md) and every part of the app that talks to it, a
  * service a file: signing in, the subscription, this installation and the account's devices, the
- * session, the site catalog, profiles, OneProfile Run's runs, referrals and promo codes, the owner's testers, Business accounts and promo codes, the status line,
+ * session, the site catalog, profiles, OneProfile Run's runs, referrals and promo codes, the owner's testers, Business accounts and promo codes, problem reports, the status line,
  * and the gate the app opens through (accessGate.ts): an account signed in, that the backend let in
  * within the last day. Nothing here runs until asked.
  *
@@ -56,8 +59,10 @@ export interface BackendOptions {
  * (its terms, its state, this computer not yet one of its devices) asks the backend
  * again what the account is, so the Account card says it: the card only explains the backend's
  * answers, and never decides or unlocks anything itself. One that says another computer took
- * the account's session over (409 session_taken_over) tells the session; a route that needs the
- * session (403 session_required) has it taken, and is asked again. One that says this version is
+ * the account's session over (409 session_taken_over) tells the session; one that says the account
+ * was deleted (401 account_deleted, from another computer) signs it out here, forgetting its
+ * device; a route that needs the session (403 session_required) has it taken, and is asked again.
+ * One that says this version is
  * older than the environment serves (426 update_required), as GET /health's minimum may too, tells
  * the update gate (updateGate.ts).
  */
@@ -80,10 +85,16 @@ export class Backend {
   readonly admin: AdminService;
   /** Suggesting a site, for any signed-in account. */
   readonly siteRequests: SiteRequestService;
+  /** Reporting a problem, signed in or not. */
+  readonly reports: ReportService;
   readonly rewards: RewardsService;
   readonly promotions: PromotionService;
+  /** The account's data downloaded, and the account deleted. */
+  readonly data: AccountDataService;
   readonly status: StatusService;
   readonly upgrade: UpgradeService;
+  /** The account's backup of its profiles, sealed on this computer (backupSync.ts decides when). */
+  readonly backup: BackupService;
   /** Whether the backend still serves this version of the app. */
   readonly updates: UpdateGate;
 
@@ -114,6 +125,7 @@ export class Backend {
               if (code === "update_required") this.updates.refused(answer.details?.minimumVersion);
               else if (code === "device_removed" || (path === "/me" && (body as Me | undefined)?.device?.status === "REMOVED")) this.auth.removedHere();
               else if (code === "signed_out") this.auth.signedOutByReset();
+              else if (code === "account_deleted") this.auth.accountDeleted();
               else if (code) this.refused(path, code);
               this.session.observe(answer);
             },
@@ -121,6 +133,8 @@ export class Backend {
             ...(options.fetch ? { fetch: options.fetch } : {}),
           })
         : null;
+    // The signed-out problem report's: no token, nothing of an account.
+    const open = this.config.state === "configured" ? new ApiClient({ baseUrl: this.config.apiUrl, userAgent, appVersion: options.appVersion, ...(options.fetch ? { fetch: options.fetch } : {}) }) : null;
     this.subscription = new SubscriptionService(this.api, this.auth);
     this.gate = new AccessGate({ auth: this.auth, subscription: this.subscription, config: this.config, file: path.join(options.userData, "access-check.bin"), vault: options.vault, ...(options.busy ? { busy: options.busy } : {}) });
     this.device = new DeviceService(options.userData, this.api, { signedIn: () => this.auth.signedIn(), appVersion: options.appVersion, ...(options.computerName ? { label: options.computerName } : {}) });
@@ -128,8 +142,10 @@ export class Backend {
     this.business = new BusinessService(this.api, () => this.auth.signedIn());
     this.admin = new AdminService(this.api, () => this.auth.signedIn());
     this.siteRequests = new SiteRequestService(this.api);
+    this.reports = new ReportService(this.api, open, { signedIn: () => this.auth.signedIn(), installationId: () => this.device.installationId() });
     this.rewards = new RewardsService(this.api, this.subscription, () => this.auth.signedIn());
     this.promotions = new PromotionService(this.api, () => this.auth.signedIn());
+    this.data = new AccountDataService(this.api, this.auth);
     this.session = new SessionService(this.api, { signedIn: () => this.auth.signedIn() });
     // Signed out, however (here, elsewhere, or removed), the devices, testers, Business accounts, rewards, promo codes and session known are another account's.
     this.auth.onChange((view) => {
@@ -159,6 +175,7 @@ export class Backend {
     this.profiles = new ProfileService(this.api, () => this.auth.signedIn(), () => this.auth.userId());
     this.runs = new RunService(options.userData, this.api, { signedIn: () => this.auth.signedIn(), plan: () => this.subscription.last().plan, billed: () => void this.subscription.refresh() });
     this.status = new StatusService(this.config, this.api, (minimum) => this.updates.told(minimum));
+    this.backup = new BackupService(this.api, options.fetch);
     this.upgrade = new UpgradeService({
       api: this.api,
       signedIn: () => this.auth.signedIn(),

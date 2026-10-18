@@ -4,7 +4,8 @@
 // of a profile, its sites, runs, Activity or Gmail shows, or is answered to the window, until an
 // account is signed in; no other page can be loaded in the window to ask for it; signing out hides
 // it all again and keeps it on disk; a second account on the same computer sees none of the first's
-// profiles. PQ_SHOTS=<dir> keeps a screenshot of each screen, in Light and Dark.
+// profiles; Report a problem sends the logs signed out from the sign-in screen, and with the account
+// from the sidebar, the profile's values taken out. PQ_SHOTS=<dir> keeps a screenshot of each screen, in Light and Dark.
 import { app } from "electron";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -163,6 +164,34 @@ void app.whenReady().then(async () => {
       assert.ok(readdirSync(profiles).some((id) => existsSync(path.join(profiles, id, "profile.bin"))), "the encrypted profile is still on disk");
     });
 
+    await check("Report a problem from the sign-in screen sends the logs signed out, the saved profile's values, the user's folder and codes taken out, as shown", async () => {
+      const { page } = open!;
+      // A line as a site's error could leave in the log: the saved profile's values in it, and a code.
+      const logs = path.join(userDataIn(home), "logs");
+      mkdirSync(logs, { recursive: true });
+      writeFileSync(path.join(logs, "errors.log"), `2026-10-17T10:00:00.000Z WARNING acme-signup said: "Sam Sample at 1 Example Street, ${PROFILE.email}, SSN ${PROFILE.ssn}: enter the code 482913" in ${path.join(home, "Library")}\n`);
+      await click(page, "Report a problem");
+      await page.until(`!!document.querySelector("#report .report-log")`, "what is sent");
+      const shown = await page.js<{ facts: string[]; text: string }>(`(() => ({ facts: [...document.querySelectorAll("#report .report-facts dd")].map((d) => d.textContent), text: [...document.querySelectorAll("#report .report-log-text")].map((p) => p.textContent).join("\\n") }))()`);
+      assert.equal(shown.facts[2], "Not signed in: sent with this computer's installation id");
+      assert.match(shown.text, /acme-signup said: "\[profile\] \[profile\] at \[profile\], \[profile\], SSN \[profile\]: enter the code \[number\]" in ~\/Library/);
+      await page.js(`(() => { const n = document.querySelector("[name=report-note]"); n.value = "Can't sign in. I'm Sam Sample"; n.dispatchEvent(new Event("input")); })()`);
+      await page.until(`!document.querySelector("#report .report-note-sent").hidden`, "the note as it goes");
+      await page.shot("7a-report-signed-out");
+      await page.js(`document.querySelector("#report button[type=submit]").click()`);
+      await page.until(`!!document.querySelector("#report .report-thanks")`, "the thanks");
+      const [sent] = fake.reports;
+      assert.equal(sent?.route, "POST /reports/signed-out");
+      assert.equal(sent?.user, null);
+      assert.match(String(sent?.body.installationId), /^[0-9a-f-]{36}$/);
+      assert.equal(sent?.body.note, "Can't sign in. I'm [profile] [profile]");
+      const text = JSON.stringify(sent?.body);
+      for (const value of ["Sam", "Sample", "Example Street", PROFILE.email, PROFILE.ssn, "482913", home]) assert.ok(!text.includes(value), `${value} was sent`);
+      assert.match(text, /OneProfile|"version":"\d+\.\d+\.\d+/);
+      await page.js(`document.querySelector("#report .report-dialog .primary").click()`);
+      await nothingShown(page, "after a report");
+    });
+
     await check("another account on this computer sees none of the first's profiles: a new empty one of its own", async () => {
       const { page } = open!;
       await signIn(page, SECOND);
@@ -221,6 +250,14 @@ void app.whenReady().then(async () => {
       const { page } = await launch();
       await signIn(page, MAIN);
       await page.until(`document.body.innerText.includes("Sam Sample")`, "the first account's profile");
+      // Signed in, Report a problem in the sidebar sends it with the account.
+      await page.js(`document.getElementById("report-open").click()`);
+      await page.until(`!!document.querySelector("#report .report-log") && document.querySelector("#report .report-facts dd:nth-of-type(3)").textContent === ${JSON.stringify(MAIN.email)}`, "the report, with the account");
+      await page.js(`document.querySelector("#report button[type=submit]").click()`);
+      await page.until(`!!document.querySelector("#report .report-thanks")`, "the thanks");
+      assert.equal(fake.reports.at(-1)?.route, "POST /reports");
+      assert.equal(fake.reports.at(-1)?.user, fake.users.get(MAIN.email)?.username);
+      await page.js(`document.querySelector("#report .report-dialog .primary").click()`);
       const profiles = await page.js<{ profiles: Array<{ name: string }> }>(`window.api.getProfiles()`);
       assert.equal(profiles.profiles.length, 1, "its own profile alone");
       // The app closed signed in: a command-line run opens on its sign-in and the backend's answer, as a worker's does.

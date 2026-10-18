@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { PLAN_PRICES_CENTS, WEBHOOK_EVENTS } from "../src/lib/payments.ts";
+import { PLAN_PRICES_CENTS, WEBHOOK_EVENTS, YEARLY_PRICES_CENTS } from "../src/lib/payments.ts";
 import { STRIPE_API_VERSION } from "../src/lib/stripe.ts";
 import { PRODUCTS, type SetupDeps, setUpStripe } from "../scripts/stripeSetup.ts";
 
@@ -98,12 +98,13 @@ function account() {
 
 test("the plans' prices are the terms of service's", () => {
   const terms = readFileSync(path.resolve(import.meta.dirname, "../../legal/terms-of-service.md"), "utf8");
-  const row = /^\| Price \| \$([\d.]+) a month \| \$([\d.]+) per profile per run \|$/m.exec(terms);
+  const row = /^\| Price \| \$([\d.,]+) a month, or \$([\d.,]+) a year \| \$([\d.,]+) per profile per run \|$/m.exec(terms);
   assert.ok(row, "the terms' price row");
-  assert.deepEqual([Math.round(Number(row[1]) * 100), Math.round(Number(row[2]) * 100)], [PLAN_PRICES_CENTS.pro, PLAN_PRICES_CENTS.run]);
+  const cents = (dollars: string | undefined) => Math.round(Number(dollars?.replace(/,/g, "")) * 100);
+  assert.deepEqual([cents(row[1]), cents(row[2]), cents(row[3])], [PLAN_PRICES_CENTS.pro, YEARLY_PRICES_CENTS.pro, PLAN_PRICES_CENTS.run]);
 });
 
-test("a first setup makes the products, Pro's monthly USD price by lookup key (Run's none), the portal's settings, and the webhook endpoint, its secret put in the stack's", async () => {
+test("a first setup makes the products, Pro's monthly and yearly USD prices by lookup key (Run's none), the portal's settings, and the webhook endpoint, its secret put in the stack's", async () => {
   const stripe = account();
   const { webhookEndpoint } = await setUpStripe(stripe.deps());
   assert.deepEqual([...stripe.products.keys()], [PRODUCTS.pro.id, PRODUCTS.run.id, PRODUCTS.business.id]);
@@ -111,13 +112,21 @@ test("a first setup makes the products, Pro's monthly USD price by lookup key (R
   assert.deepEqual([stripe.products.get("oneprofile-pro")?.unit_label, stripe.products.get("oneprofile-run")?.unit_label], [undefined, "run"], "Run's unit, as a run's payment page names it");
   assert.equal(stripe.products.get("oneprofile-run")?.description, "1 computer and any number of profiles, $50 per profile per run, charged when the run starts");
   assert.deepEqual(stripe.meters, [], "no meter: each run is charged as it starts");
-  assert.deepEqual(stripe.prices.map((p) => [p.lookup_key, p.unit_amount, p.currency, p.recurring, p.product]), [["oneprofile-pro-monthly-199", 19900, "usd", { usage_type: "licensed", interval: "month", interval_count: 1 }, "oneprofile-pro"]]);
+  assert.deepEqual(stripe.prices.map((p) => [p.lookup_key, p.unit_amount, p.currency, p.recurring, p.product, p.nickname]), [
+    ["oneprofile-pro-monthly-199", 19900, "usd", { usage_type: "licensed", interval: "month", interval_count: 1 }, "oneprofile-pro", "OneProfile Pro, monthly"],
+    ["oneprofile-pro-yearly-699", 69900, "usd", { usage_type: "licensed", interval: "year", interval_count: 1 }, "oneprofile-pro", "OneProfile Pro, yearly"],
+  ]);
+  assert.equal(stripe.products.get("oneprofile-pro")?.description, "2 computers and any number of profiles, billed monthly or yearly");
   assert.ok(stripe.prices.every((p) => !("tax_behavior" in p)), "no tax set: Stripe Tax is a later choice");
   assert.deepEqual(stripe.portals.map((p) => (p.metadata as Record<string, string>).oneprofile_portal), ["manage"]);
   const features = stripe.portals[0]?.features as Record<string, Record<string, unknown>>;
   assert.deepEqual([features.subscription_cancel?.mode, features.subscription_cancel?.proration_behavior], ["at_period_end", "none"], "cancelled at the period's end, nothing refunded");
   assert.equal(features.payment_method_update?.enabled, true);
-  assert.deepEqual(features.subscription_update, { enabled: false, default_allowed_updates: "", products: "" }, "no move between the plans in the portal (a checkout makes it), and no products listed");
+  assert.deepEqual(
+    features.subscription_update,
+    { enabled: true, default_allowed_updates: ["price"], products: [{ product: "oneprofile-pro", prices: stripe.prices.map((p) => p.id) }], proration_behavior: "always_invoice" },
+    "Pro between its monthly and yearly prices alone, at once, invoiced then: no move between the plans in the portal (a checkout makes it)",
+  );
   assert.equal(stripe.portals[0]?.default_return_url, "https://d1example.cloudfront.net/billing/done.html");
   assert.deepEqual(stripe.endpoints.map((e) => [e.url, e.api_version, e.enabled_events]), [["https://abc.execute-api.us-east-1.amazonaws.com/webhooks/stripe", STRIPE_API_VERSION, [...WEBHOOK_EVENTS]]]);
   assert.equal(webhookEndpoint, stripe.endpoints[0]?.id);
@@ -154,11 +163,14 @@ test("Pro's $59.95 price, under its lookup key before, is archived for the $199 
   await setUpStripe(stripe.deps({ say: (line) => lines.push(line) }), { dryRun: true });
   assert.equal(stripe.changes.length, 0, "a dry run changes nothing");
   assert.ok(lines.includes("would create price oneprofile-pro-monthly-199: $199 a month"), lines.join("\n"));
+  assert.ok(lines.includes("would create price oneprofile-pro-yearly-699: $699 a year"), lines.join("\n"));
   assert.ok(lines.includes("would archive price price_pro_5995 (oneprofile-pro-monthly, $59.95 a month)"), lines.join("\n"));
   await setUpStripe(stripe.deps());
-  assert.deepEqual(stripe.changes.filter((c) => c.startsWith("price") || c.startsWith("product~") || c.startsWith("subscription")), ["product~ oneprofile-pro", "price+ oneprofile-pro-monthly-199 19900", 'price~ price_pro_5995 {"active":false}']);
-  assert.equal(stripe.products.get("oneprofile-pro")?.description, "2 computers and any number of profiles, billed monthly");
-  assert.deepEqual(stripe.prices.map((p) => [p.id, p.lookup_key, p.unit_amount, p.active]), [["price_pro_5995", "oneprofile-pro-monthly", 5995, false], [stripe.prices[1]?.id, "oneprofile-pro-monthly-199", 19900, true]]);
+  assert.deepEqual(stripe.changes.filter((c) => c.startsWith("price") || c.startsWith("product~") || c.startsWith("subscription")), ["product~ oneprofile-pro", "price+ oneprofile-pro-monthly-199 19900", "price+ oneprofile-pro-yearly-699 69900", 'price~ price_pro_5995 {"active":false}']);
+  assert.equal(stripe.products.get("oneprofile-pro")?.description, "2 computers and any number of profiles, billed monthly or yearly");
+  assert.deepEqual(stripe.prices.map((p) => [p.id, p.lookup_key, p.unit_amount, p.active]), [["price_pro_5995", "oneprofile-pro-monthly", 5995, false], [stripe.prices[1]?.id, "oneprofile-pro-monthly-199", 19900, true], [stripe.prices[2]?.id, "oneprofile-pro-yearly-699", 69900, true]]);
+  const portal = (stripe.portals[0]?.features as { subscription_update: { products: unknown } }).subscription_update.products;
+  assert.deepEqual(portal, [{ product: "oneprofile-pro", prices: [stripe.prices[1]?.id, stripe.prices[2]?.id] }], "the portal moves Pro between its prices now, never to the $59.95 one");
   assert.equal(stripe.subscriptions[0]?.status, "active", "a subscription on the old price stays on it");
   stripe.changes.length = 0;
   await setUpStripe(stripe.deps());
@@ -176,7 +188,7 @@ test("Starter, a plan there is no more, is archived with its prices, never delet
   assert.ok(stripe.changes.includes("product~ oneprofile-starter") && stripe.changes.includes('price~ price_starter {"active":false}'));
   assert.deepEqual(stripe.portals.map((p) => [p.id, p.active]), [["bpc_all", true], ["bpc_down", false], ["bpc_dashboard", true], [stripe.portals[3]?.id, true]], "one of the Dashboard's own is left alone");
   const fallback = stripe.portals[0] as { metadata: Record<string, string>; features: { subscription_update: unknown } };
-  assert.deepEqual([fallback.metadata, fallback.features.subscription_update], [{}, { enabled: false, default_allowed_updates: "", products: "" }], "the default: as manage's, no plan moves, and no longer the app's");
+  assert.deepEqual([fallback.metadata, (fallback.features.subscription_update as { products: unknown }).products], [{}, [{ product: "oneprofile-pro", prices: stripe.prices.filter((p) => p.product === "oneprofile-pro").map((p) => p.id) }]], "the default: as manage's, Pro's prices alone, and no longer the app's");
   stripe.changes.length = 0;
   await setUpStripe(stripe.deps());
   assert.deepEqual(stripe.changes.filter((c) => !c.startsWith("portal~")), [], "archived already: nothing more");

@@ -125,8 +125,10 @@ pool and the table.
 | Lambda functions | `prequal-checker-<env>-runsBegin`, `-runsRefund` | `POST /runs/{runId}/begin` and `/refund`: a charged run's first site starting, after which it is never refunded; or its failure to start, refunded at once (the refund's 25 seconds) |
 | Lambda function | `prequal-checker-<env>-runsSweep` | Every hour (an EventBridge rule, `rate(1 hour)`, tried twice more on a failure): refunds each charged OneProfile Run run whose first site never started within its day (5 minutes, up to 100 runs a sweep) |
 | Lambda function | `prequal-checker-<env>-billingPortal` | `POST /billing/portal`: Stripe's customer portal for the account (25 seconds) |
+| Lambda functions | `prequal-checker-<env>-accountData`, `-accountDelete` | `GET /account/data`: everything the backend holds about the account; `DELETE /account`: the account deleted by its owner, with the password proved in the last 5 minutes (25 seconds, for Stripe's calls) ("Your data, as built") |
 | Lambda function | `prequal-checker-<env>-stripeWebhook` | `POST /webhooks/stripe`, open: Stripe's signed events, the only writer of a subscription (25 seconds) |
-| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `preSignUp` none (it asks DNS alone); `postConfirmation` `UpdateItem` on the table and Cognito's `AdminUserGlobalSignOut` on the user pool (in a policy of its own, as the pool names the function); `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret; `trialSignups` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, and Cognito's `AdminForgetDevice` on the user pool; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `sessionsLease` `Query` and `PutItem`; `sessionsRelease` `Query` and `DeleteItem`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal); `adminTestersCreate` `Query`, `PutItem`, and Cognito's `AdminCreateUser` (with a temporary password, no email) and `AdminGetUser`; `adminTestersList` `Query` on the table and on GSI1 alone, and `AdminGetUser`; `adminTestersCancel` `Query`, `PutItem`, `UpdateItem` and `AdminGetUser`; `billingCheckout` `Query`, `GetItem`, `PutItem`, `UpdateItem`, Stripe's key and `AdminGetUser`; `billingPortal` `Query` and Stripe's key; `runsStart` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and Stripe's key; `runsBegin` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and nothing of Stripe's; `runsRefund` and `runsSweep` `Query`, `GetItem`, `UpdateItem`, `DeleteItem` and Stripe's key; `stripeWebhook` `GetItem`, `PutItem`, `UpdateItem`, `Query` on GSI1 alone, Stripe's key and the webhook secret. No role may change a user's groups, attributes or password, and none may send email or call SES |
+| Lambda functions | `prequal-checker-<env>-backupGet`, `-backupVersions`, `-backupVersion`, `-backupUpload`, `-backupDelete` | `GET /backup`, `GET /backup/versions`, `GET /backup/versions/{versionId}`, `POST /backup/upload`, `DELETE /backup`: the account's backup of its profiles, sealed on the computer ("Backups, as built"): where it is, links to download and upload it, its versions, and its deletion. Each may `Query` the table (the account's checks) and only its own calls on the backup bucket's `backups/*`: `s3:GetObject`, `s3:GetObjectVersion` and the bucket's `s3:ListBucket` to read; `s3:ListBucketVersions` to list; `s3:PutObject` and `s3:GetObject` to sign an upload (S3 takes a write naming the ETag it replaces only from a signer that may read the object); `s3:ListBucketVersions`, `s3:DeleteObject` and `s3:DeleteObjectVersion` to delete |
+| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `preSignUp` none (it asks DNS alone); `postConfirmation` `UpdateItem` on the table and Cognito's `AdminUserGlobalSignOut` on the user pool (in a policy of its own, as the pool names the function); `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret; `trialSignups` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, and Cognito's `AdminForgetDevice` on the user pool; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `sessionsLease` `Query` and `PutItem`; `sessionsRelease` `Query` and `DeleteItem`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal); `adminTestersCreate` `Query`, `PutItem`, and Cognito's `AdminCreateUser` (with a temporary password, no email) and `AdminGetUser`; `adminTestersList` `Query` on the table and on GSI1 alone, and `AdminGetUser`; `adminTestersCancel` `Query`, `PutItem`, `UpdateItem` and `AdminGetUser`; `billingCheckout` `Query`, `GetItem`, `PutItem`, `UpdateItem`, Stripe's key and `AdminGetUser`; `billingPortal` `Query` and Stripe's key; `runsStart` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and Stripe's key; `runsBegin` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and nothing of Stripe's; `runsRefund` and `runsSweep` `Query`, `GetItem`, `UpdateItem`, `DeleteItem` and Stripe's key; `stripeWebhook` `GetItem`, `PutItem`, `UpdateItem`, `Query` on GSI1 alone, Stripe's key and the webhook secret; `accountData` `Query`, `GetItem`, and Cognito's `AdminGetUser` and `AdminListDevices`, and `s3:GetObject` of the reports bucket's `reports/*`; `accountDelete` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, Stripe's key, Cognito's `AdminDeleteUser`, the one role that may delete a user (the caller's own), and `s3:DeleteObject` of `reports/*`. No role may change a user's groups, attributes or password, and none may send email or call SES |
 | Cognito user pool | `prequal-checker-<env>` | Customers' accounts: self sign-up, confirmed at once by the pre sign-up trigger, email sign-in, verified email, 12-character passwords with all four character kinds, optional TOTP MFA, every device remembered (device tracking), Essentials plan; its one email, a forgotten password's code, from Cognito's own sender in every environment |
 | Cognito user pool group | `owners` | The owner's account (unrestricted, never billed), named in its access token's `cognito:groups`; only the admin script puts an account in it |
 | Cognito app client | `prequal-checker-<env>-desktop` | The desktop app: public (no secret), SRP sign-in, refresh tokens 30 days, access and ID tokens 1 hour, 10 minutes for a sign-in's steps, token revocation, no user-existence errors, OAuth off |
@@ -142,6 +144,7 @@ pool and the table.
 | CloudFront distribution | its own `*.cloudfront.net` domain (`DownloadsUrl` output) | Serves the bucket over HTTPS only (origin access control: only this distribution may read it), North America and Europe's edges |
 | CloudFront cache policy | `prequal-checker-<env>-latest` | What each release changes (every name with `latest` in it: the feeds, the latest installers), cached a minute; the rest with the managed CachingOptimized policy |
 | KMS key | alias `prequal-checker-<env>-catalog` (`CatalogKeyArn` output) | Signs the site catalog's manifests: ECDSA P-256 (`ECC_NIST_P256`, `SIGN_VERIFY`). Its public key is in the app (`config/backend.json`'s `catalogPublicKey`). It also signs the Mac's updates (`src/main/updateSignature.ts`). Its policy lets the account administer it but not use it (no `kms:*`, no grants), and `kms:Sign` to the deployer (IAM Identity Center's AdministratorAccess roles), the publisher role and the releaser role alone; no function may use it. Retained in staging and prod, as every app built for them carries its public key |
+| S3 bucket | generated (`BackupBucketName` output, `BackupBucket`) | The accounts' backups, one object an account (`backups/<userId>/profiles.bin`), sealed on the computer with a key only the user's backup passphrase makes: private, public access blocked, versioned (each upload a version; one replaced kept 30 days, and the 10 replaced last however old), encrypted (SSE-S3), HTTPS only, and every `PutObject` conditional (its policy refuses one with neither `If-Match` nor `If-None-Match`); retained in staging and prod. Only the backup functions use it |
 | S3 bucket | generated (`CatalogBucketName` output) | The signed site catalogs (`scripts/catalog.mjs`): private, public access blocked, versioned (old versions kept 90 days), encrypted (SSE-S3), HTTPS only; retained in staging and prod. Only `GET /sites` reads it, and only the deployer and the publisher write it |
 | IAM role | `prequal-checker-<env>-catalog-publisher` (`CatalogPublisherRoleArn` output) | GitHub Actions publishing the catalog as each deploy's last step (`.github/workflows/deploy.yml`) and on each push to master that changes a site (`catalog.yml`), trusted through GitHub's OpenID Connect provider as this repository's job in its GitHub environment, run from master (the token's `ref` is `refs/heads/master`, so no other branch's workflow gets it), for an hour at a time: it may read and write the bucket's `catalog/*`, list it, sign with the catalog key, and read its own stack's outputs, and nothing else |
 | IAM role | `prequal-checker-<env>-deployer` (`DeployerRoleArn` output) | GitHub Actions deploying the stack (`.github/workflows/deploy.yml`, `infra/lib/github.ts`), trusted as the publisher is, for an hour at a time: it makes, reads and runs its own stack's change sets, hands CloudFormation the CDK bootstrap's execution role, uploads to the bootstrap's bucket, reads the catalog key's public key, and uploads the terms and billing pages (the downloads bucket's `legal/*` and `billing/*`): not the releases. It assumes no other role, so it can deploy no other stack, and it signs no catalog. Its own stack's change sets run as the CDK bootstrap's execution role, which has AdministratorAccess: what a change set makes can do anything in the account, the other environments' stacks included |
@@ -222,6 +225,7 @@ stack's one line that adds it (`infra/lib/backendStack.ts`):
 | `admin.ts` | `Admin` | The owner's testers: invite, list, cancel (`/admin/testers`) |
 | `distribution.ts` | `Distribution` | Installers and updates (Phase 7): the downloads bucket and its CloudFront distribution |
 | `payments.ts` | `Payments` | Stripe (Phase 8): checkout, the portal, the webhook and its secret |
+| `dataRights.ts` | `DataRights` | The account's data: `GET /account/data` and `DELETE /account` ("Your data, as built") |
 | `github.ts` | `Deployer`, `Releaser` | GitHub Actions' deployer and releaser roles, and the OIDC trust they and the catalog publisher share (`gitHubPrincipal`: the repository's environment, run from master) |
 | `feature.ts` | `BackendFunction` | A function with its own log group and role, for any feature |
 
@@ -246,12 +250,12 @@ question is about one account, and a single query on the account's partition ans
 
 | Entity | PK | SK | GSI1PK | GSI1SK | Attributes |
 | --- | --- | --- | --- | --- | --- |
-| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` (the `ACTIVE` devices, and `PENDING` ones left from before codes were dropped) and `activeProfiles` (counters), `recentSwaps` (the last 30 days' removals of active devices, their times), `recentPersonSwaps` and `recentCorrections` (the last 30 days' person swaps and name corrections, `POST /profiles/claim`), `recentSiteRequests` (the last day's site requests, `POST /site-requests`), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `signedOutAt` (the last password reset: older access tokens are refused), `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `referralCode` (its own, made at its first `GET /me` with the terms accepted), `computers` (a string set of the `TRIALCOMPUTER#` keys of every computer `GET /me` was asked from: a referral between accounts that share one is refused), `version`. The plan isn't kept here: it is the subscription's, or the trial's |
+| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` (the `ACTIVE` devices, and `PENDING` ones left from before codes were dropped) and `activeProfiles` (counters), `recentSwaps` (the last 30 days' removals of active devices, their times), `recentPersonSwaps` and `recentCorrections` (the last 30 days' person swaps and name corrections, `POST /profiles/claim`), `recentSiteRequests` (the last day's site requests, `POST /site-requests`), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `signedOutAt` (the last password reset: older access tokens are refused), `deletedAt` (its owner deleted the account: the item is then all that is left, a day, refusing every token: "Your data, as built"), `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `referralCode` (its own, made at its first `GET /me` with the terms accepted), `computers` (a string set of the `TRIALCOMPUTER#` keys of every computer `GET /me` was asked from: a referral between accounts that share one is refused), `version`. The plan isn't kept here: it is the subscription's, or the trial's |
 | Terms acceptance | `USER#<sub>` | `TERMS#<version>` | | | `acceptedAt`, `installationId`, `network`: one an accepted version, kept as the record |
 | Trial | `USER#<sub>` | `TRIAL` | | | `plan` (`pro`), `startedAt` (the server's time), `signups` (30), `signupsUsed`, `usedUpAt` (when its last was taken), `installationId` it started on, `computer`: the key of the computer's `TRIALCOMPUTER#` claim. One from the 24-hour trial before (`endsAt`, no `signups`) is a trial of 30, none taken: its `endsAt` is read by nothing, as is a `profile` from when the trial was for one profile |
 | Trial sign-up | `RUNS#<sub>` | `TRIALSIGNUP#<site>#<person>` | | | A sign-up the trial took (`POST /trial/signups`): `profile`, `person`, `takenAt`. `<site>` is the app's code of the profile and the site (opaque, as a run's), and `<person>` the person's id (their claim's), so running it again takes none, but the profile edited into another person takes one of its own. A `TRIALSIGNUP#<site>` from before people were kept is read by nothing. In the runs partition, which the account's query never reads |
 | Trial computer | `TRIALCOMPUTER#<key>` | `CLAIM` | | | `userId` (the account whose trial it was), `claimedAt`. `<key>` is the backend's HMAC-SHA256 of the app's machine key with the fingerprint secret, base64url: never the machine id, nor the app's key of it. Kept after an account goes (the privacy policy's trial records) |
-| Subscription | `USER#<sub>` | `SUBSCRIPTION` | | | `provider` (stripe; `admin` for a test's), `providerSubscriptionId`, `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`), `plan`, `currentPeriodEnd`, `cancelAtPeriodEnd`, `pastDueSince` (the first failed payment, which the grace runs from), `followedBy` (`run`, for a Pro the account moved to Run from: Run's from its end), `lastEventAt`. OneProfile Run's is a card saved and no subscription: `ACTIVE`, `plan` `run`, no `providerSubscriptionId` |
+| Subscription | `USER#<sub>` | `SUBSCRIPTION` | | | `provider` (stripe; `admin` for a test's), `providerSubscriptionId`, `status` (`ACTIVE`, `PAST_DUE`, `CANCELLED`, `EXPIRED`), `plan`, `interval` (`month`, `year`: its price's; none on an item written before yearly Pro, all monthly, nor on Run's), `currentPeriodEnd`, `cancelAtPeriodEnd`, `pastDueSince` (the first failed payment, which the grace runs from), `followedBy` (`run`, for a Pro the account moved to Run from: Run's from its end), `lastEventAt`. OneProfile Run's is a card saved and no subscription: `ACTIVE`, `plan` `run`, no `providerSubscriptionId` |
 | Plan entitlements | `PLAN#<plan>` | `ENTITLEMENTS` | | | `maxDevices`, `maxProfiles`, `swapsPer30Days` (Pro: 2, null for any number, 2; Run: 1, null, 2; null set by the admin script's `none`), seeded from `backend/src/lib/plans.ts` the first time a plan is asked for; `updatedBy`, `updatedAt` once changed. A `PLAN#starter` item from before stays, read by nothing, as does a `trialHours` from the 24-hour trial; a `PLAN#pro` seeded before with 2 people is set to none (`plan pro --max-profiles none`) |
 | Account entitlements | `USER#<sub>` | `ENTITLEMENTS` | | | Overrides of the plan's: any of the above, `grantedBy`, `grantedAt`, `reason` |
 | Tester grant | `USER#<sub>` | `TESTER` | `TESTERS` | `USER#<sub>` | The owner's grant of free Pro-level access: `grantedBy` (the owner's user id), `grantedAt`, `endsAt` (none: until cancelled), `cancelledAt`, `cancelledBy`. Read with the rest of the account at every request |
@@ -268,6 +272,8 @@ question is about one account, and a single query on the account's partition ans
 | Run's cover | `RUNS#<sub>` | `COVER#<startedAt>#<runId>` | | | What a charged run covers for 24 hours, as the app's codes (opaque: HMACs with a key that never leaves the computer): `kind`, `profile`, `person` (its person's id), and for a site run alone `site`; a pass covers every start of its profile while it is the same person, a site alone that site. Deleted when the run is refunded. `expiresAt` (48 hours) |
 | Site request | `SITEREQUESTS` | `REQUEST#<domain>#<sub>` | | | An account's request of a site to add (`POST /site-requests`): `userId`, `name`, `url`, `domain`, `note`, `at` (when last asked), `firstAt`. One an account and domain: asking again changes it |
 | Requested domain | `SITEREQUESTS` | `DOMAIN#<domain>` | | | `domain`, `name` (the first request's), `count` (the accounts that asked), `firstAt`, `lastAt`, `status` (`new`, `planned`, `added`, `declined`: the owner's), `statusChangedAt`, `statusBy` (the owner's user id) |
+| Problem report | `REPORTS` | `REPORT#<at>#<reportId>` | | | The index of a report sent with Report a problem (`POST /reports`, `POST /reports/signed-out`): `reportId`, `at`, `userId` (null signed out), `installationId`, `version`, `environment` and `platform`/`os` (the app's), `note`, `bytes`, `logs` (their names). The report whole is the reports bucket's `reports/<reportId>.json`. `expiresAt` (90 days, as the object's lifecycle rule) |
+| Report limit | `REPORTLIMIT#<kind>#<id>` | `DAY#<YYYY-MM-DD>` | | | A UTC day's reports by an `account`, an `installation`, a `network` (its hash) or everyone `signed-out` (`all`): `count`, `expiresAt` (a day after its day) |
 | Open run | `OPENRUNS` | `<startedAt>#<sub>#<runId>` | | | A run whose money is at stake (its charge not settled, or charged and not begun): `userId`, `runId`, `startedAt`; deleted when it begins, is refused, refunded or given up. The hourly sweep reads those a day old. `expiresAt` (30 days, a backstop) |
 | Referral code | `REFERRALCODE#<code>` | `CODE` | | | `userId` (the account whose code it is), `createdAt`: put with the account's `referralCode`, each on condition there was none |
 | Referral | `USER#<sub>` | `REFERRED` | | | The friend's code the account entered (`POST /referrals/claim`): `referrerId` (the friend's account), `code`, `referredAt`, `state` (`PENDING`, `CREDITED`, `REFUSED`), `paidAt` (its first payment kept), `settledAt`, `reason` (a refusal's: `same_computer`, `same_payment_method`, `own_code`). Read with the account |
@@ -399,6 +405,11 @@ Access patterns:
     (`attribute_not_exists`) and adding 1 to the code's `PROMO#` count on condition it is below its
     room (its most, less Stripe's own redemptions), so two accounts redeeming its last at once can't
     both pass it.
+22. **A problem reported**: one `TransactWriteItems` adding 1 to each of the day's `REPORTLIMIT#`
+    counters it counts against, each on condition it is below its most (so two at once can't pass
+    it), and putting its `REPORT#` item (`attribute_not_exists`); then its object put in the
+    reports bucket, the item deleted again where that fails. **The owner's list**: a `Query` on
+    `PK = REPORTS`, newest first, 200 at most; a report whole is its object, read by its id.
 
 Time to live only tidies expired items away (it can lag by hours); every check compares times
 itself (`leaseUntil`, a code's `expiresAt`), so nothing depends on when an item is deleted.
@@ -635,7 +646,8 @@ The desktop app is untrusted: a customer can read, change or rebuild it. So:
   SES; only the device, tester and checkout routes may ask the user pool: for a user's email and
   status, to forget a device, and (the tester invite alone) to make an account, with a temporary
   password and no email. No function can disable an account, grant an override, set a
-  subscription, set a password or change a user's groups: those are the
+  subscription, set a password or change a user's groups, and only `DELETE /account` can delete a
+  user, the caller's own, with the password just proved: those are the
   administrator's script's, run with the
   operator's own credentials, and (Phase 8) payment status is the webhook's alone.
 - **The owner's role is only the operator's to give.** The owner's account is the user pool's
@@ -669,7 +681,12 @@ email, for each trial (no code proves the address is theirs).
 The customer's profile (name, date of birth, Social Security number, address, income, driver's
 license), the saved site passwords, the Gmail OAuth client and tokens, the site ledger and
 results, health checks and run logs all stay on the customer's computer, encrypted with the OS
-key as today. The backend never receives them, and the API has no route that takes them.
+key as today. The backend never receives them in a form it can read, and the API has no route
+that takes them. The one exception is the customer's own choice: with backup turned on ("Backups,
+as built"), each profile's values and site ledger are sealed on the computer with a key made from
+a passphrase the customer picks and the backend never has, and only those sealed bytes are kept,
+in S3. The Gmail connection, the YOLO history, test outcomes, health checks and logs are never in
+a backup.
 
 On the computer, in userData, the results are sealed with the profiles' vault (Electron's
 `safeStorage`, `src/main/sealed.ts`): each profile's `site-ledger.bin` and `site-ledger-test.bin`
@@ -693,8 +710,9 @@ in DynamoDB, the Cognito user id, trial and subscription state, plan, the paymen
 customer and subscription ids, each device's installation id, platform, app version, name, Cognito
 device id and dates, which installation holds the account's session and since when (and which it
 took it over from), the keyed hashes of each computer a trial started on, the app's codes of each site and profile a trial signed up, and of each profile
-claimed; in CloudWatch, request metadata including source IP addresses and user ids, for as long
-as the retention above.
+claimed; in S3, for an account that turned backup on, its backup's sealed bytes, each version's
+size and time, and nothing that opens them; in CloudWatch, request metadata including source IP
+addresses and user ids, for as long as the retention above.
 
 ### Changes that would destroy data: run `cdk diff` first
 
@@ -709,7 +727,8 @@ for `replace` (docs/deployment.md). In particular, never change after launch:
   data stays;
 - the table's or user pool's logical id (renaming the construct in `infra/lib/backendStack.ts`);
 - the catalog key (`CatalogKey`): a new key has a new public key, and every app built for the
-  environment refuses every catalog it signs until it is updated.
+  environment refuses every catalog it signs until it is updated;
+- the backup bucket (`BackupBucket`): a new one is empty, every customer's backup in the old.
 
 Retention and deletion protection mean an accident leaves the old resource in place rather than
 deleting it, but the app would then talk to the new, empty one.
@@ -732,8 +751,9 @@ Approximate list prices in us-east-1, for about 100 customers each using the app
 | S3 for installers (about 0.9 GB a release, every version kept; 20 releases about $0.40) and CloudFront (each customer's updates, a few hundred MB a month, and an update check every 4 hours: inside the free 1 TB and 10 million requests a month) | under $0.50 |
 | KMS keys signing the site catalog ($1 a key, one an environment; a signature a publish, at $0.03 a 10,000) | $3.00 |
 | The site catalog: `GET /sites` (at the start and every 30 minutes the app runs: about 50,000 requests a month), S3 for the catalogs (0.9 MB a version, kept: well under a GB a year) and their downloads (each customer downloads a new version once, about 8 GB a month at a few versions a day: inside AWS's free 100 GB of data out, about $0.70 past it) | under $0.20 |
+| The backups ("Backups, as built"): `GET /backup` every 5 minutes the app runs with backup on, a few uploads a day, and S3 storage of a few hundred kilobytes a version kept 30 days | under $0.30 |
 | The session lease (step 9): a renewal every 2 minutes, 8 hours a day, about 720,000 requests a month, measured on dev: API Gateway $0.72, DynamoDB $0.54 (a put, and a consistent query of the account's partition, about 1 read unit), CloudWatch Logs $0.40 (about 1.1 KB a renewal: the function's lines with Lambda's own, 0.8 KB, and the access log's, 0.3 KB), Lambda inside its free tier (about 150 ms a renewal) | about $1.70 |
-| **All three environments** | **about $9.80** |
+| **All three environments** | **about $10.10** |
 
 The session's renewals are about $1.30 a month in requests and $0.40 in logs; an app left open
 around the clock triples them. The interval is the server's (`renewEverySeconds`, with the lease's
@@ -1144,6 +1164,114 @@ in Admin to prioritize.
   text, never opened from the app.
 
 Cost: three functions within Lambda's free tier, and a few items a request.
+
+### Problem reports, as built
+
+The captain's ask (firstmate's brief, `data/pq-report-problem`): a **Report a problem** button that
+sends the app's logs and version in one click, so a support case takes a minute instead of a
+debugging round. No email is sent of it.
+
+- **From every screen** (`src/renderer/report.ts`): the sidebar's header, and a link on the sign-in
+  and account screens, the in-use screen and the Update required screen, open one dialog over
+  everything. The user writes an optional note and sees exactly what goes before it does: the app's
+  version, environment and build, the platform and its version, the account it goes with (or that
+  it goes without one), and the last part of each log (userData's `logs/`: `errors.log`,
+  `updates.log`, `notice.log`; and on Windows the installer's `%LOCALAPPDATA%\OneProfile\install.log`,
+  UTF-16), each to read in full. The main process makes the report and keeps it; the page sends
+  only the note and the id of the report it showed (`src/main/reportIpc.ts`).
+- **Scrubbed on the computer** (`src/main/report.ts`, tested against the logs' real lines in
+  `test/report.test.ts`): every value saved in any profile on the computer (and its Gmail
+  connection's), the account's email and the user's home folder go first, then anything shaped like
+  an email address, a token, key or credential (`token=…`, `Bearer …`, a JWT, AWS and Stripe keys,
+  long base64 or hex), a link's query, fragment and id-like path parts, an SSN, card, phone or
+  date, an IP address, and any other run of 4 or more digits (a code, a ZIP) but a log's own times,
+  versions, line numbers and UUIDs. The note is scrubbed the same, and the dialog shows it as sent.
+  Each log is its last 48 KB, from a whole line, the report cut to fit under 256 KB.
+- **Sent** (`POST /reports`, `infra/lib/reports.ts`): signed in, with the access token, and with
+  no account checks at all, so an expired account, one that hasn't accepted the terms or one whose
+  session another computer has can still report; signed out, or where the sign-in's token isn't
+  taken any more, to the open `POST /reports/signed-out` through a client that sends no token,
+  with the installation's id. Neither is refused for the app's version (the Update required
+  screen's report). Each UTC day: 5 an account and 5 an installation, and signed out also 10 a
+  network (its /24's hash) and 100 from everyone signed out, counted in one transaction with the
+  report's index item (access pattern 22); the routes are throttled to 2 a second (burst 5) and 1
+  a second (burst 3). The report is put whole in a private, encrypted bucket of its own
+  (`ReportsBucket`), its index item in the table, both gone after 90 days.
+- **Reports panel** (`GET /admin/reports`, `GET /admin/reports/{reportId}`), the owner's as every
+  Admin panel is: the newest 200, each with its account's email from the user pool (or "Signed
+  out"), the app's version, environment and platform, its time, its reference (the id's first 8
+  characters, which the app tells its sender) and its note; Show reads it whole under its row (each
+  log to open), Save writes it as a JSON file the owner chooses.
+
+Cost: three functions within Lambda's free tier, a few items and an object of up to 256 KB a report.
+### Backups, as built
+
+The captain's ask (firstmate's brief, `data/pq-cloud-backup`): an encrypted backup and sync of the
+profiles, against a lost or dead laptop, in place of carrying the move file to a new computer, that
+only the user's passphrase unlocks.
+
+- **Sealed on the computer** (`src/main/backup.ts`, on the move file's own sealing,
+  `src/main/passphraseSeal.ts`): the user turns backup on in the profile card with a passphrase,
+  typed twice, at least 12 characters, told plainly that without it the backup can't be restored,
+  by them or by OneProfile, and agreeing to that. A key is made from it with scrypt (128 MiB) and
+  a random salt, once a computer, and kept on the computer encrypted with the OS key as the
+  profiles are (`userData/backup/<userId>.bin`); the passphrase is never kept. Each upload is the
+  account's profiles as the move file carries them (each profile's values and site ledger, with
+  its name and a sync id), gzipped and sealed with AES-256-GCM under a new IV; its header (which
+  backup, how its key is made) is the cipher's additional data. Gmail, YOLO history, test outcomes
+  and anything of the computer are never in it.
+- **Kept, never read** (`infra/lib/backups.ts`, `backend/src/lib/backups.ts`): one object an
+  account, `backups/<userId>/profiles.bin`, in a private, versioned bucket of its own. The
+  functions only say where it is (`GET /backup`), list its versions, sign links for a few minutes
+  to download a version or upload a new one, and delete it. An upload's link fixes its size (32
+  MB at most), its SHA-256 (S3 refuses other bytes) and the version it replaces: `If-Match` the
+  ETag the app last synced, or `If-None-Match: *` for the first. S3's conditional write refuses it
+  (412) where another computer uploaded first, so no computer's upload is ever written over
+  another's unseen, and the bucket's policy refuses any `PutObject` that names neither, whoever
+  signed it. The bytes go straight between the app and S3, never through a function.
+- **Rolled back**: every upload is a version. One replaced is kept 30 days, and the 10 replaced
+  last however old (`noncurrentVersionExpiration`, `noncurrentVersionsToRetain`). **Restore an
+  earlier backup** downloads one (`GET /backup/versions/{versionId}`), opens it with the computer's
+  key and imports the profiles chosen, as a move file's are; the next upload makes them the
+  newest.
+- **Synced** (`src/main/backupSync.ts`, `src/main/backupMerge.ts`): the app's own process alone,
+  while it is open for the account, never a command-line run or a spool runner (whose outcomes it
+  backs up as it finds them). A sync downloads the backup where its ETag isn't the one last
+  synced, merges it three ways with this computer's profiles and the profiles as they were then
+  (kept with the key), applies what changed with each profile's files locked, and uploads the
+  result where it differs. It runs 20 seconds after the profiles last changed (never more than 10
+  minutes after the first change, so a long YOLO run is backed up as it goes), every 5 minutes for
+  the other computers' changes, as the window is focused, and at **Back up now**. What changes the
+  profile in use waits while its editor is open, and removing it waits while a site runs.
+- **Nothing changed on both sides is lost**: a profile is the same on every computer by its sync
+  id (`profiles.ts`). Its site ledger merges site by site (the later run's record, with what is
+  kept once known); its saved site passwords, Site questions answers and remembered answers merge
+  one by one; its details (the editor's fields) merge as one, as they go together. Changed on one
+  side, taken; changed differently on both, a conflict: this computer's profile stays as it is
+  (with the other's outcomes merged in), and the other's is added beside it as a copy, named for
+  that computer ("Sam (Work PC)"); the profile card asks on every computer which to keep (this
+  one, the copy's details and outcomes in its place, or both) until one does. A profile deleted
+  on one side and changed on the other is kept, changed; deleted and unchanged, deleted everywhere.
+  Two computers whose profiles are the same never upload in turn: the order isn't compared.
+- **The plan's computers**: every route but the delete needs the account's checks (terms, not
+  disabled, a trial or plan) and one of its active devices, not the session, so a computer that
+  doesn't hold it still backs up what it changed. **Delete backup** (`DELETE /backup`) needs only
+  a sign-in that isn't signed out or removed, whatever the account's state: it is the account's own
+  data. It deletes every version and marker for good, and each computer still syncing says so at
+  its next check and stops, never uploading it again.
+- **On a new computer**: after sign-in the profile card says the account has a backup; its
+  passphrase opens it (a wrong one opens nothing and changes nothing), and its profiles come in
+  as a move file's would, a profile of the same name kept beside this computer's or put in its
+  place as chosen, the new computer's empty profile going. From then on that computer syncs.
+- **Account deletion** removes the backup: `DELETE /account` (the Account card's **Delete account**)
+  calls `deleteBackup(userId)` in `backend/src/lib/backups.ts` before it deletes the user, every
+  version gone, as `DELETE /backup` does, and the app forgets the key and sync it kept of it; an
+  account closed on request is the admin script's `backup <user> --delete`. **Download my data**
+  (`GET /account/data`) lists the backup's versions, each one's size and time.
+
+Cost: five functions within Lambda's free tier, and an S3 object an account: a few hundred
+kilobytes a version, about $0.02 a GB-month, with a version every few minutes only while the
+profiles change. About 100 customers with 30 days of versions: under $0.10 a month.
 
 ### Phase 5, as built (step 9 of the captain's list): one session at a time
 
@@ -1741,6 +1869,46 @@ The captain's change: "Monthly price is now updated to $199 and per run is updat
 - **Terms**: section 4's prices and profiles, section 5's trial and section 6's run charge and plan
   moves. Prod's Stripe is still in test mode with no customer billed, so the version stays 2026-10.
 
+### Pro yearly at $699
+
+The captain's ask (firstmate's brief, `data/pq-annual-plan`): an annual plan, for better cash flow
+and fewer cancellations, at "$699" a year. It is OneProfile Pro billed yearly: the same plan
+(`plan` `pro`, its entitlements, its 2 computers), only its period and price differ.
+
+| | Pro monthly | Pro yearly |
+| --- | --- | --- |
+| Price | $199 a month, paid ahead | $699 a year, paid ahead (70% less than 12 months) |
+| In Stripe | product `oneprofile-pro`, price `oneprofile-pro-monthly-199` | the same product, price `oneprofile-pro-yearly-699` |
+
+- **Prices** (`backend/src/lib/payments.ts`): `PRICE_LOOKUP_KEYS.pro` has one key an interval
+  (`INTERVALS`: `month`, `year`), `YEARLY_PRICES_CENTS.pro` is 69900, and `planOfLookupKey` says
+  `pro` for both. The setup script makes the yearly price as it makes the monthly one.
+- **The subscription** (`ProviderSubscription.interval`, from its price's `recurring`): the
+  webhook writes the item's `interval`, and `GET /me` says it (`account.subscription.interval`;
+  `month` for an item written before, as every subscription was monthly then). Nothing else reads
+  it: renewal, past due and its grace, cancelling at the period's end, a move to Run at the paid
+  period's end, promo codes and referral credits are Pro's, a year being only a longer period.
+- **Checkout** (`POST /billing/checkout {plan: "pro", interval: "year"}`): Pro's yearly price.
+  **The move between monthly and yearly** is the customer portal's, as Stripe's own update of the
+  subscription's one item: the portal's settings (`manage`) list Pro's two prices alone, and make
+  the move at once, invoiced then (`always_invoice`): monthly to yearly charges $699 less the
+  unused part of the month; yearly to monthly puts the unused part of the year on the customer's
+  balance, which pays the monthly charges after. Never at the period's end: a change the portal
+  schedules makes a subscription schedule, which the portal then can't cancel, and which
+  `moveToRunAtPeriodEnd`'s `cancel_at_period_end` would fight. The app's Switch to yearly, or to
+  monthly, asks the checkout route with the other interval, which answers the portal's
+  confirmation of that move (a `subscription_update_confirm` flow) for a Pro subscription on and
+  renewing; Manage reaches the same move from the portal's own page. Business's subscriptions are
+  on their own prices of another product, which the portal's settings don't list: no move for them.
+- **The app** (`src/shared/plan.ts`): "OneProfile Pro yearly · $699/yr · save 70%" beside Pro's
+  monthly button on the trial's and the account's plans (the gate's and the Account card's), "Pro
+  yearly · renews Oct 17, 2027" on the line, and Switch to yearly or to monthly by it; from
+  Run, Switch to Pro yearly beside Switch to Pro.
+- **Revenue** (the owner's Overview): Stripe's monthly amount of a yearly subscription is a
+  twelfth of it (`monthlyCentsOf`), and where Stripe can't be asked, a yearly Pro's item counts $58.25.
+- **Terms**: section 4's price table, and section 6's billing, renewal, cancelling, plan moves,
+  the monthly-or-yearly move and its credits, promo codes on a yearly charge and refunds.
+
 ### Promo codes and referrals
 
 The captain's ask (firstmate's brief, `data/pq-promo-referral`): "Promo codes and referrals:
@@ -1800,3 +1968,47 @@ the account's referrals earned and has left.
 
 The terms (section 6) say what a code and a credit give; the privacy policy what is kept for them.
 The version stays 2026-10, as no customer is billed in live mode yet.
+
+### Your data, as built
+
+The captain's ask (firstmate's brief, `data/pq-data-rights`): "Self-serve account and data
+deletion and export." The Account card has a **Your data** line, with **Download** and **Delete
+account** (not on the owner's account).
+
+**Download** (`GET /account/data`, `infra/lib/dataRights.ts`) saves, as a JSON file where the user
+picks, everything the backend holds about the account: the user pool's sign-in (Cognito's
+`AdminGetUser` and `AdminListDevices`), then every item of its two partitions (`USER#`, `RUNS#`)
+and every item elsewhere that names it (its `SITEREQUESTS` requests, an `OWEDREFERRALS` and an
+`OPENRUNS` item, the `AUDIT` records of its access changed, its `REFERRALCODE#` item, the
+`TRIALCOMPUTER#` claims of its computers, and the problems it reported: their `REPORTS` index items,
+signed in or sent signed out from one of its installations, its `REPORTLIMIT#account#` counts, and
+each report whole from the reports bucket, up to 3 MB together), each kind under a name that says
+what it is (`backend/src/lib/dataExport.ts`); and what isn't in it: the profiles, which never leave the
+computer, the payments Stripe keeps, and the request logs.
+
+**Delete account** asks for the password again, and whether this computer's profiles of the
+account go too (checked; unchecked, they stay of no account, and the next account signed in here
+gets them). The app proves the password with a sign-in of its own as this computer's remembered
+device (`AuthService.confirmPassword`), whose tokens it never keeps, and asks `DELETE /account`
+with that access token alone: the backend takes it only where its `auth_time` is within 5 minutes,
+which a refresh keeps (checked on dev, 2026-10-17: a refreshed token's `iat` moves, its `auth_time`
+doesn't). The backend, in this order, so a deletion that stops part way finishes when asked again
+(`backend/src/handlers/accountDelete.ts`): settles each of its Run runs whose money is at stake
+(`settleRun`, as the sweep does: refunded where charged); cancels its Stripe customer's
+subscriptions still on (at once, nothing prorated or refunded) and deletes the customer, archiving
+a Business account's own price; replaces its `ACCOUNT` item with the mark of the account deleted
+(`deletedAt`, `signedOutAt`, `expiresAt` a day on, and until they are seen to, its referral code,
+computers' keys and installations), which every route that reads the account refuses its tokens for
+(`401 account_deleted`, `signedOutRefusal`); deletes every other item Download lists (a problem report's whole from the bucket before its
+index item), but takes the account off each of its computers' trial claims, which stay, so a
+computer still has one trial; and
+deletes its user from the user pool (`AdminDeleteUser`, the one function granted it), which ends
+every sign-in of it. The app then signs out, forgets its remembered device, and deletes or keeps
+the profiles; another computer signed in to it is signed out at its next request.
+
+Kept, and said on the screen: Stripe's records of the payments (Stripe keeps them, as the law
+requires), and the computers' trial claims naming no account. The webhook writes nothing for a
+deleted account (`accountFor`), a referral it made is refused when its friend's payment comes
+(`referrer_deleted`), and the owner's dashboard leaves its mark out. Request logs keep its user id
+for their retention, and the table's point-in-time recovery its items for up to 35 days (the
+privacy policy, section 9).

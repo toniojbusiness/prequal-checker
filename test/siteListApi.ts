@@ -16,6 +16,8 @@ const ran: string[] = [];
 const planned: string[] = [];
 /** What the update banner asked for: "install", "download". */
 const updateActions: string[] = [];
+/** What the Report a problem dialog asked for: the notes it prepared, the reports it sent, and each time it opened or closed. */
+const reports = { prepared: [] as string[], sent: [] as string[], shown: [] as boolean[] };
 
 const profile = {
   firstName: "Sam", middleName: "", lastName: "Sample", nameSuffix: "", dateOfBirth: "1990-01-01", email: "sam@example.com", username: "",
@@ -57,6 +59,26 @@ const api: Api = {
   },
   importMoveFile: async () => ({ ...profiles, added: [], replaced: [] }),
   cancelMoveFile: async () => undefined,
+  backupStatus: async () => ({ state: "off" }),
+  onBackup: on("backup"),
+  turnOnBackup: async () => ({ state: "off" }),
+  unlockBackup: async () => {
+    throw new Error("No backup in this test");
+  },
+  restoreBackup: async () => ({ ...profiles, added: [], replaced: [] }),
+  backUpNow: async () => ({ state: "off" }),
+  backupVersions: async () => [],
+  openBackupVersion: async () => {
+    throw new Error("No backup in this test");
+  },
+  restoreBackupVersion: async () => ({ ...profiles, added: [], replaced: [] }),
+  cancelBackupRestore: async () => undefined,
+  stopBackup: async () => ({ state: "off" }),
+  deleteBackup: async () => ({ state: "off" }),
+  resolveBackupConflict: async () => profiles,
+  onProfilesSynced: on("profilesSynced"),
+  backupEditing: () => undefined,
+  onBackupNotice: on("backupNotice"),
   getProfile: async () => profile,
   saveProfile: async () => profile,
   revealSecret: async () => "",
@@ -101,13 +123,18 @@ const api: Api = {
   disconnectGmail: async () => ({ clientId: "", connected: false, account: null, connecting: false }),
   openGmailGuideLink: () => undefined,
   onGmail: on("gmail"),
+  inboxCleanup: async () => ({ on: false, withSchedule: false, connected: false, going: null, last: null, sites: [] }),
+  setInboxCleanup: async (on, withSchedule) => ({ on, withSchedule, connected: false, going: null, last: null, sites: [] }),
+  cleanInbox: async () => ({ on: true, withSchedule: false, connected: false, going: null, last: null, sites: [] }),
+  stopInboxCleanup: none,
+  onInboxCleanup: on("inbox"),
   panel: async () => ({ siteId: null, open: false }),
   onPanel: on("panel"),
   openPanel: none,
   closePanel: none,
   setPanelTop: none,
   onFind: on("find"),
-  getHealth: async () => ({ check: null, lastFull: null, due: false }),
+  getHealth: async () => ({ offered: false, check: null, lastFull: null, due: false }),
   planHealth: async () => ({ count: 0, concurrency: 3, minutes: 0, address: null }),
   startHealth: async () => {},
   stopHealth: none,
@@ -129,6 +156,10 @@ const api: Api = {
   getNotice: async () => null,
   onNotice: on("notice"),
   openNotice: () => undefined,
+  getWhatsNew: async () => ({ version: "1.0.0", notes: null, unseen: [] }),
+  whatsNewSeen: () => undefined,
+  coverWhatsNew: () => undefined,
+  onShowWhatsNew: on("whatsNew"),
   getUpdate: async () => ({ state: "none" }),
   onUpdate: on("update"),
   installUpdate: async () => {
@@ -142,7 +173,7 @@ const api: Api = {
   openInstaller: () => updateActions.push("installer"),
   // No backend, so no account: the Account card stays hidden.
   getAuth: async () => noAccount,
-  getPlan: async () => ({ state: "unknown", plan: null, maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }),
+  getPlan: async () => ({ state: "unknown", plan: null, maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: false, reason: null, trialSignupsLeft: null, trialSignups: null, periodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, interval: null }),
   getUpgrade: async () => ({ open: true, message: null }),
   startUpgrade: async () => ({ open: true, message: null }),
   signUp: noBackend,
@@ -160,6 +191,12 @@ const api: Api = {
   onPlan: on("plan"),
   getDevices: async () => ({ state: "unknown", devices: [], limits: null, problem: null, notice: null }),
   removeDevice: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  downloadAccountData: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  deleteAccount: async () => {
     throw new Error("This build of the app has no account service.");
   },
   onDevices: on("devices"),
@@ -200,6 +237,23 @@ const api: Api = {
   suggestSite: async () => {
     throw new Error("This build of the app has no account service.");
   },
+  getReports: async () => ({ state: "unknown", data: null, problem: null }),
+  getReport: async () => {
+    throw new Error("This build of the app has no account service.");
+  },
+  saveReport: async () => null,
+  // A report as main would prepare it, its note scrubbed as main's is (a made-up profile's name and an email taken out).
+  prepareReport: async (note) => {
+    const sent = note.trim().replace(/Sam Sample/g, "[profile]").replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, "[email]");
+    reports.prepared.push(note);
+    const text = "2026-10-17T21:45:46.412Z Checking for update\n2026-10-17T21:45:46.801Z Update for version 1.2.9 is not available\n";
+    return { id: `p${reports.prepared.length}`, note: sent || null, app: { version: "1.2.9", environment: "dev", build: "internal", platform: "darwin", arch: "arm64", os: "macOS 15.6" }, account: null, logs: [{ name: "updates.log", text, truncated: false, bytes: text.length }], bytes: 400 };
+  },
+  sendReport: async (id) => {
+    reports.sent.push(id);
+    return "Thanks. Your report was sent: its reference is 3F2A9C1B. We'll look into it.";
+  },
+  reportShown: (open) => void reports.shown.push(open),
   getRewards: async () => ({ state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null }),
   enterReferralCode: async () => ({ state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null }),
   redeemPromotion: async () => ({ state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null }),
@@ -229,4 +283,5 @@ contextBridge.exposeInMainWorld("testHooks", {
   ran: () => [...ran],
   planned: () => [...planned],
   updateActions: () => [...updateActions],
+  reports: () => structuredClone(reports),
 });

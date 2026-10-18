@@ -1,5 +1,7 @@
 import { clipboard, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import path from "node:path";
 import { type AuthView, type BusinessPanelView, type DevicesView, type NewPromotion, type PlanView, type PromotionsPanelView, type RewardsView, type RunPaymentView, type SessionView, SITE_REQUEST_STATUSES, type SiteRequestStatus, type TestersView, type UpgradeAction, type UpgradeView } from "../shared/types";
+import { type AccountDataService, DELETED_NOTICE } from "./api/accountDataService";
 import type { AdminService, SiteRequestService } from "./api/adminService";
 import type { AuthService } from "./api/authService";
 import type { BusinessService } from "./api/businessService";
@@ -11,6 +13,7 @@ import type { SessionService } from "./api/sessionService";
 import { type SubscriptionService, UNKNOWN_PLAN } from "./api/subscriptionService";
 import type { TesterService } from "./api/testerService";
 import type { UpgradeService } from "./api/upgradeService";
+import { writeAtomic } from "./files";
 
 const UPGRADE_ACTIONS: readonly UpgradeAction[] = ["subscribe", "switch", "resubscribe", "fix-payment", "manage", "update-card", "confirm-payment"];
 
@@ -102,10 +105,10 @@ export function registerAccountIpc(
     fromSidebar(event);
     return upgrade().view();
   });
-  ipcMain.handle("upgrade:start", (event, action: unknown, plan: unknown): Promise<UpgradeView> => {
+  ipcMain.handle("upgrade:start", (event, action: unknown, plan: unknown, interval: unknown): Promise<UpgradeView> => {
     fromSidebar(event);
     if (!UPGRADE_ACTIONS.includes(action as UpgradeAction)) return Promise.resolve(upgrade().view());
-    return upgrade().start(action as UpgradeAction, plan === "pro" || plan === "run" || plan === "business" ? plan : undefined);
+    return upgrade().start(action as UpgradeAction, plan === "pro" || plan === "run" || plan === "business" ? plan : undefined, interval === "month" || interval === "year" ? interval : undefined);
   });
   let watchingTesters = false;
   const tester = (channel: string, work: (...args: unknown[]) => Promise<TestersView>) =>
@@ -167,12 +170,18 @@ export function registerBusinessIpc(fromSidebar: (event: IpcMainInvokeEvent | Ip
 }
 
 /**
- * The owner's Admin figure panels (adminService.ts): the overview, the runs, the customers and the sites
- * customers asked for, each asked of the backend as its panel opens, and a requested site's status
- * set; and suggesting a site, for any signed-in account. From the sidebar's own page only: the
+ * The owner's Admin figure panels (adminService.ts): the overview, the runs, the customers, the sites
+ * customers asked for and the problems they reported, each asked of the backend as its panel opens,
+ * a requested site's status set, and a report read whole or saved as a file the owner chooses
+ * (`save`); and suggesting a site, for any signed-in account. From the sidebar's own page only: the
  * backend refuses the owner's for any other account.
  */
-export function registerAdminIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void, admin: () => Pick<AdminService, "overview" | "runs" | "customers" | "siteRequests" | "setSiteRequestStatus">, siteRequests: () => Pick<SiteRequestService, "suggest">): void {
+export function registerAdminIpc(
+  fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void,
+  admin: () => Pick<AdminService, "overview" | "runs" | "customers" | "siteRequests" | "setSiteRequestStatus" | "reports" | "report">,
+  siteRequests: () => Pick<SiteRequestService, "suggest">,
+  save: (name: string, text: string) => Promise<string | null>,
+): void {
   const handle = (channel: string, work: (...args: unknown[]) => Promise<unknown>) =>
     ipcMain.handle(channel, (event, ...args: unknown[]) => {
       fromSidebar(event);
@@ -184,6 +193,12 @@ export function registerAdminIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMa
   handle("admin:site-requests", () => admin().siteRequests());
   handle("admin:site-request-status", (domain, status) => admin().setSiteRequestStatus(text(domain), (SITE_REQUEST_STATUSES.includes(status as SiteRequestStatus) ? status : "") as SiteRequestStatus));
   handle("sites:suggest", (name, url, note) => siteRequests().suggest(text(name), text(url), text(note)));
+  handle("admin:reports", () => admin().reports());
+  handle("admin:report", (reportId) => admin().report(text(reportId)));
+  handle("admin:report-save", async (reportId) => {
+    const report = await admin().report(text(reportId));
+    return save(`OneProfile-report-${report.reportId.slice(0, 8).toUpperCase()}.json`, `${JSON.stringify(report, null, 2)}\n`);
+  });
 }
 
 /**
@@ -280,4 +295,52 @@ export function registerPromotionsIpc(fromSidebar: (event: IpcMainInvokeEvent | 
     return promotions().create(promotion);
   });
   handle("promotions:end", (id) => promotions().end(text(id)));
+}
+
+/** What the account's data IPC works with: the service, the save dialog, and what main does of the account here. */
+export interface DataIpcDeps {
+  data(): AccountDataService;
+  /** Where to save the file named `name`, as the user picks in the system's dialog (or a --snapshot's file); null where they cancel. */
+  save(name: string): Promise<string | null>;
+  /** Throws why the account can't be deleted now: a run going on, as signing out can't. */
+  canDelete(): void;
+  /** The signed-in account's user id. */
+  userId(): string | null;
+  /** A deleted account's profiles on this computer, once it is signed out: deleted with `remove`, or else kept for the next account. What became of them, in words. */
+  profilesAfter(userId: string, remove: boolean): Promise<string>;
+  /** Says `notice` on the card (AuthService.tell). */
+  tell(notice: string): void;
+}
+
+/**
+ * The Account card's Your data line (accountDataService.ts), from the sidebar's own page only:
+ * Download, which saves everything the backend holds about the account as a JSON file where the
+ * user picks; and Delete account, with the password typed again (and the authenticator's code, if
+ * the account asks for it), and whether this computer's profiles of the account go too. Once
+ * deleted, the sign-in here has ended (the window loads the sign-in screen again), then the
+ * profiles are deleted or kept, and the card says which. The password crosses once, to the proof.
+ */
+export function registerDataIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void, deps: DataIpcDeps): void {
+  ipcMain.handle("account:download-data", async (event): Promise<{ file: string } | null> => {
+    fromSidebar(event);
+    const data = await deps.data().download();
+    const picked = await deps.save(`OneProfile account data ${new Date().toISOString().slice(0, 10)}.json`);
+    if (!picked) return null;
+    const file = path.extname(picked) ? picked : `${picked}.json`;
+    try {
+      writeAtomic(file, `${JSON.stringify(data, null, 2)}\n`);
+    } catch (err) {
+      throw new Error(`Your data couldn't be saved in ${path.dirname(file)} (${(err as NodeJS.ErrnoException).code ?? String(err)}). Choose another folder.`, { cause: err });
+    }
+    return { file: path.basename(file) };
+  });
+  ipcMain.handle("account:delete", async (event, password: unknown, code: unknown, removeProfiles: unknown): Promise<{ state: "deleted" | "code" }> => {
+    fromSidebar(event);
+    deps.canDelete();
+    const userId = deps.userId();
+    if (!userId) throw new Error("Sign in first.");
+    if ((await deps.data().deleteAccount(text(password), text(code))) === "code") return { state: "code" };
+    deps.tell(`${DELETED_NOTICE} ${await deps.profilesAfter(userId, removeProfiles === true)}`);
+    return { state: "deleted" };
+  });
 }

@@ -16,8 +16,8 @@
 
     <!--
       The sidebar, in the order it is used: the account and the profile, then the sites to run,
-      what their runs need and the scheduled run, then setting up Gmail and the weekly health
-      check, then Activity.
+      what their runs need and the scheduled run, then setting up Gmail (and, for the owner and
+      testers alone, the health check, out of sight until its shortcut), then Activity.
     -->
     <aside class="sidebar" hidden>
       <header class="brand">
@@ -30,6 +30,8 @@
           <option value="dark">Dark</option>
         </select>
         <p>Prequal checks and sign-ups, filled from your profile</p>
+        <!-- Report a problem, from every screen (report.ts): this one's, and the sign-in, account, in-use and Update required screens' own links. -->
+        <button class="link report-open" id="report-open" type="button" aria-haspopup="dialog" title="Send us a note with the app's logs, which we look at to fix what went wrong">Report a problem</button>
       </header>
 
       <!-- A new version of the app: ready to install on a restart, or to download (updates.ts). -->
@@ -66,10 +68,15 @@
           </button>
           <div class="menu" id="profile-menu" role="menu" aria-label="Profiles" hidden></div>
         </div>
+        <!-- How the backup stands, and a banner for each profile changed on two computers, to choose from (backup.ts). -->
+        <p class="backup-line" id="profile-backup" hidden></p>
+        <div class="backup-conflicts" id="profile-conflicts" hidden></div>
         <form class="profile-name-form" id="profile-name-form" hidden novalidate></form>
         <div class="banner confirm" id="profile-delete" hidden></div>
         <!-- Export and Import of the move file (moveFile.ts). -->
         <div class="move-panel" id="profile-move" hidden></div>
+        <!-- The backup's steps: turning it on, restoring it here, Back up now, an earlier backup (backup.ts). -->
+        <div class="move-panel" id="profile-backup-panel" hidden></div>
         <div class="form-error" id="profile-switch-error" role="alert" hidden></div>
         <div id="profile-summary" class="summary"></div>
         <form id="profile-form" class="profile-form" hidden novalidate></form>
@@ -200,8 +207,20 @@
         <div id="gmail-body" class="gmail-body"></div>
       </section>
 
-      <!-- Every site once in test mode, a few at a time: which changed or show bot checks (health.ts). -->
-      <section class="card" id="health-card">
+      <!-- The sign-ups' marketing email, unsubscribed from by each sender's own unsubscribe, for the profile in use (inboxCleanup.ts). -->
+      <section class="card" id="inbox-card" hidden>
+        <div class="card-head">
+          <h2>Inbox cleanup</h2>
+          <span class="pill inbox-state" id="inbox-state" hidden></span>
+          <button class="link danger" id="inbox-stop" type="button" hidden>Stop</button>
+          <button class="link" id="inbox-run" type="button" hidden>Clean up now</button>
+        </div>
+        <p class="inbox-summary" id="inbox-summary"></p>
+        <div id="inbox-body" class="inbox-body"></div>
+      </section>
+
+      <!-- Every site once in test mode, a few at a time: which changed or show bot checks (health.ts). The owner's and testers' alone, shown by Cmd/Ctrl+Shift+H. -->
+      <section class="card" id="health-card" hidden>
         <div class="card-head">
           <h2>Health check</h2>
           <span class="pill health-state" id="health-state" hidden></span>
@@ -227,6 +246,12 @@
         </div>
         <ol id="log" class="log"></ol>
       </section>
+
+      <!-- This version, and its notes again (whatsNew.ts). -->
+      <footer class="about" id="about" hidden>
+        <span class="about-version"></span>
+        <button class="link whats-new-open" type="button" hidden>What's new</button>
+      </footer>
     </aside>
 
     <main class="stage" hidden>
@@ -312,6 +337,15 @@
               <p class="admin-panel-intro">The sites customers suggested from the app, those most asked for first. Mark each planned, added or declined as you decide.</p>
               <div id="requests-body" class="testers-body"></div>
             </section>
+            <!-- The problems customers reported from the app, newest first, each to read whole or save (reports.ts). -->
+            <section class="admin-panel" id="reports-card" aria-labelledby="reports-title" hidden>
+              <header class="admin-panel-head">
+                <h2 id="reports-title">Reports</h2>
+                <p class="testers-summary" id="reports-summary" role="status"></p>
+              </header>
+              <p class="admin-panel-intro">The problems customers reported with Report a problem, newest first: their note, the app and computer, and the app's logs, with profile details, emails, codes and keys taken out on their computer. Kept 90 days.</p>
+              <div id="reports-body" class="testers-body"></div>
+            </section>
             <!-- The owner's promo codes: make one in Stripe, list them, end one (promotions.ts). -->
             <section class="admin-panel" id="promotions-card" aria-labelledby="promotions-title" hidden>
               <header class="admin-panel-head">
@@ -334,6 +368,12 @@
 
     <!-- Over everything, the sign-in and in-use screens too, while the backend no longer serves this version (updateRequired.ts): a modal dialog, the site panel hidden under it. -->
     <dialog class="update-screen" id="update-screen" aria-label="Update required"></dialog>
+
+    <!-- What's new in this version (whatsNew.ts): once after an update, as the app opens, and from the footer or the Help menu. A modal dialog, the site panel hidden under it. -->
+    <dialog class="whats-new-screen" id="whats-new"></dialog>
+
+    <!-- Over everything, Update required too, while open: an optional note, exactly what is sent, and Send report (report.ts); the site panel hidden under it. -->
+    <dialog class="report-screen" id="report"></dialog>
 
     <script src="renderer.js"></script>
   </body>

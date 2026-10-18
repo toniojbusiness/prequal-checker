@@ -7,6 +7,7 @@ import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import Stripe from "stripe";
 import { profileKeyOf } from "../src/lib/profiles.ts";
+import { CURRENT_TERMS } from "../src/lib/terms.ts";
 import { event, signedIn } from "./events.ts";
 
 // The handlers as Lambda runs them: build.mjs's bundles, the AWS SDK in them, against a stand-in
@@ -48,6 +49,13 @@ const server = createServer((req, res) => {
       res.end(CURRENT);
       return;
     }
+    // S3, path style: a problem report put in its bucket.
+    if (req.method === "PUT" && req.url?.startsWith("/prequal-checker-test-reports/")) {
+      sent.push({ target: `s3:PutObject ${req.url.split("?")[0]}`, body: JSON.parse(body) as Record<string, unknown> });
+      res.writeHead(200, { etag: '"e"' });
+      res.end();
+      return;
+    }
     // SES's v2 API is REST: its call is its path.
     const target = req.url === "/v2/email/outbound-emails" ? "SESv2.SendEmail" : String(req.headers["x-amz-target"] ?? "");
     const parsed = JSON.parse(body || "{}") as Record<string, unknown>;
@@ -79,6 +87,7 @@ before(async () => {
     AWS_ENDPOINT_URL_S3: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     AWS_ENDPOINT_URL_SSM: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     CATALOG_BUCKET: "prequal-checker-test-catalog",
+    REPORTS_BUCKET: "prequal-checker-test-reports",
     FINGERPRINT_SECRET_ARN: "arn:aws:secretsmanager:us-east-1:000000000000:secret:fp",
     USER_POOL_ID: "us-east-1_Example1",
     PAYMENT_WEBHOOK_SECRET_ARN: WEBHOOK_SECRET_ARN,
@@ -105,7 +114,7 @@ test("the bundled GET /me queries the account's partition in DynamoDB through th
 });
 
 test("the bundled GET /me starts a trial: the secret read from Secrets Manager, the trial's transaction, and the plan seeded, through the SDKs it carries", async () => {
-  accepted = "2026-10";
+  accepted = CURRENT_TERMS;
   sent.length = 0;
   try {
     const machineKey = "q5Yc0b5a4f7e3c1d4e2f9a8b7c6d5e4f3a2bQ5yC0b5";
@@ -126,8 +135,25 @@ test("the bundled GET /me starts a trial: the secret read from Secrets Manager, 
   }
 });
 
+test("the bundled POST /reports counts the report and indexes it in one transaction, and puts it in its bucket, through the SDKs it carries", async () => {
+  sent.length = 0;
+  const report = { note: "It froze", app: { version: "1.2.9", platform: "darwin" }, logs: [{ name: "errors.log", text: "line\n", truncated: false }] };
+  // An app older than the environment's minimum (the stand-in's 1.3.0) still reports: the route reads none.
+  process.env.MIN_APP_VERSION_PARAMETER = "/prequal-checker/test/min-app-version";
+  let response;
+  try {
+    response = await (await bundled("reportsCreate"))(signedIn("POST /reports", { sub: "user-123", token_use: "access" }, { body: JSON.stringify(report), headers: { "x-app-version": "1.2.2", "x-installation-id": INSTALLATION } }));
+  } finally {
+    delete process.env.MIN_APP_VERSION_PARAMETER;
+  }
+  assert.equal(response.statusCode, 201, response.body);
+  const { reportId } = JSON.parse(response.body ?? "").report;
+  assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.TransactWriteItems", `s3:PutObject /prequal-checker-test-reports/reports/${reportId}.json`]);
+  assert.deepEqual([sent[1]?.body.userId, sent[1]?.body.note, sent[1]?.body.logs], ["user-123", "It froze", report.logs]);
+});
+
 test("the bundled POST /terms writes its transaction through the SDK it carries", async () => {
-  const response = await (await bundled("terms"))(signedIn("POST /terms", { sub: "user-123", token_use: "access" }, { body: JSON.stringify({ version: "2026-10" }) }));
+  const response = await (await bundled("terms"))(signedIn("POST /terms", { sub: "user-123", token_use: "access" }, { body: JSON.stringify({ version: CURRENT_TERMS }) }));
   assert.equal(response.statusCode, 200, response.body);
   assert.equal(sent.at(-1)?.target, "DynamoDB_20120810.TransactWriteItems");
 });
@@ -137,7 +163,7 @@ const fromDevice = (routeKey: string, request: { body?: string } = {}) =>
   signedIn(routeKey, { sub: "user-123", token_use: "access", username: "user-123", device_key: DEVICE_KEY }, { ...request, headers: { "x-installation-id": INSTALLATION } });
 
 test("the bundled POST /devices/register writes the device's transaction through the SDK it carries, and emails nothing", async () => {
-  accepted = "2026-10";
+  accepted = CURRENT_TERMS;
   more = [{ PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "pro" } }];
   sent.length = 0;
   try {
@@ -152,7 +178,7 @@ test("the bundled POST /devices/register writes the device's transaction through
 });
 
 test("the bundled DELETE /devices/{id} removes the device in a transaction and has Cognito forget it", async () => {
-  accepted = "2026-10";
+  accepted = CURRENT_TERMS;
   const other = "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c";
   more = [
     { PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "pro" } },
@@ -171,7 +197,7 @@ test("the bundled DELETE /devices/{id} removes the device in a transaction and h
 });
 
 test("the bundled GET /devices and POST /profiles/claim answer through the SDKs they carry", async () => {
-  accepted = "2026-10";
+  accepted = CURRENT_TERMS;
   more = [
     { PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "run" } },
     { PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${INSTALLATION}` }, status: { S: "ACTIVE" }, cognitoDeviceKey: { S: DEVICE_KEY } },
@@ -194,7 +220,7 @@ test("the bundled GET /devices and POST /profiles/claim answer through the SDKs 
 });
 
 test("the bundled POST /trial/signups takes a trial's sign-up in one transaction, through the SDK it carries", async () => {
-  accepted = "2026-10";
+  accepted = CURRENT_TERMS;
   more = [
     { PK: { S: "USER#user-123" }, SK: { S: "TRIAL" }, plan: { S: "pro" }, startedAt: { S: "2026-10-14T00:00:00Z" }, signups: { N: "30" }, signupsUsed: { N: "2" } },
     { PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${INSTALLATION}` }, status: { S: "ACTIVE" }, cognitoDeviceKey: { S: DEVICE_KEY } },
@@ -215,7 +241,7 @@ test("the bundled POST /trial/signups takes a trial's sign-up in one transaction
 });
 
 test("the bundled GET /sites reads the catalog's current.json from S3 and signs a link to its script, through the SDK it carries", async () => {
-  accepted = "2026-10";
+  accepted = CURRENT_TERMS;
   sent.length = 0;
   try {
     // Not an active device of the account: answered as the account checks answer it, before S3 is asked.
@@ -267,7 +293,7 @@ test("the bundled billing routes run the account's checks before asking Stripe a
 });
 
 test("the bundled POST /sessions/lease takes the session with one conditional put, and takes it over with another; DELETE gives it up", async () => {
-  accepted = "2026-10";
+  accepted = CURRENT_TERMS;
   const device = { PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${INSTALLATION}` }, status: { S: "ACTIVE" }, platform: { S: "darwin" }, cognitoDeviceKey: { S: DEVICE_KEY } };
   more = [{ PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "pro" } }, device];
   sent.length = 0;
@@ -307,7 +333,7 @@ test("the bundled GET /health answers, and each bundle logs its requests", async
   assert.equal((await (await bundled("health"))({ requestContext: { requestId: "r", routeKey: "GET /health" } })).statusCode, 200);
   assert.deepEqual(
     logged.flatMap((line) => (line as { route?: string }).route ?? []),
-    ["GET /me", "GET /me", "POST /terms", "POST /devices/register", "DELETE /devices/{installationId}", "GET /devices", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "GET /sites", "POST /webhooks/stripe", "POST /webhooks/stripe", "POST /billing/checkout", "POST /billing/portal", "POST /sessions/lease", "POST /sessions/lease", "DELETE /sessions/lease", "GET /health"],
+    ["GET /me", "GET /me", "POST /reports", "POST /terms", "POST /devices/register", "DELETE /devices/{installationId}", "GET /devices", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "GET /sites", "POST /webhooks/stripe", "POST /webhooks/stripe", "POST /billing/checkout", "POST /billing/portal", "POST /sessions/lease", "POST /sessions/lease", "DELETE /sessions/lease", "GET /health"],
   );
 });
 

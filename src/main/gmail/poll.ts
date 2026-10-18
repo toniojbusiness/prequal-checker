@@ -57,3 +57,23 @@ export async function pollUntil<T>(
   }
   return undefined;
 }
+
+/**
+ * `call`'s answer, asked again while Gmail says it is asked too often (GmailBusy): after BUSY_MS,
+ * twice that after each such answer in a row, up to BUSY_MAX_MS, or as long as Gmail says if
+ * longer, `tries` times in all, then failing with the last GmailBusy. For the inbox cleanup's
+ * reads, one after another, which wait on Gmail rather than give up on a site.
+ */
+export async function unlessBusy<T>(call: () => Promise<T>, signal: AbortSignal, sleep: (ms: number, signal: AbortSignal) => Promise<void>, tries = 5): Promise<T> {
+  let busyMs = 0;
+  for (let tried = 1; ; tried++) {
+    signal.throwIfAborted();
+    try {
+      return await call();
+    } catch (err) {
+      if (!(err instanceof GmailBusy) || tried >= tries) throw err;
+      busyMs = Math.min(busyMs ? busyMs * 2 : BUSY_MS, BUSY_MAX_MS);
+      await sleep(Math.max(busyMs, err.retryAfterMs ?? 0), signal);
+    }
+  }
+}

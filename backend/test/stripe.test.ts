@@ -19,7 +19,7 @@ const stripeSubscription = (more: Partial<Stripe.Subscription> = {}) =>
     canceled_at: null,
     ended_at: null,
     metadata: { userId: "user-123", plan: "pro" },
-    items: { object: "list", data: [{ id: "si_1", object: "subscription_item", ...period, price: { id: "price_1", object: "price", lookup_key: "oneprofile-pro-monthly", metadata: {} } }] },
+    items: { object: "list", data: [{ id: "si_1", object: "subscription_item", ...period, price: { id: "price_1", object: "price", lookup_key: "oneprofile-pro-monthly", metadata: {}, recurring: { interval: "month", interval_count: 1 } } }] },
     ...more,
   }) as unknown as Stripe.Subscription;
 
@@ -39,6 +39,7 @@ test("a subscription is read with its period from its item, its plan from its pr
     customerId: "cus_1",
     status: "active",
     plan: "pro",
+    interval: "month",
     currentPeriodEnd: "2026-11-14T12:00:00Z",
     cancelsAt: null,
     endedAt: null,
@@ -53,6 +54,11 @@ test("a subscription is read with its period from its item, its plan from its pr
   assert.equal(providerSubscriptionOf(stripeSubscription({ customer: { id: "cus_2" } as Stripe.Customer })).customerId, "cus_2");
   const unknownPrice = stripeSubscription({ items: { object: "list", data: [{ id: "si_1", ...period, price: { id: "price_x", lookup_key: null, metadata: {} } }] } as unknown as Stripe.Subscription["items"] });
   assert.equal(providerSubscriptionOf(unknownPrice).plan, null);
+  assert.equal(providerSubscriptionOf(unknownPrice).interval, null, "a price that doesn't recur");
+  const yearly = stripeSubscription({ items: { object: "list", data: [{ id: "si_1", ...period, price: { id: "price_y", lookup_key: "oneprofile-pro-yearly-699", metadata: {}, recurring: { interval: "year", interval_count: 1 } } }] } as unknown as Stripe.Subscription["items"] });
+  assert.deepEqual([providerSubscriptionOf(yearly).plan, providerSubscriptionOf(yearly).interval], ["pro", "year"], "Pro yearly is Pro");
+  const twoYears = stripeSubscription({ items: { object: "list", data: [{ id: "si_1", ...period, price: { id: "price_2y", lookup_key: null, metadata: { plan: "pro" }, recurring: { interval: "year", interval_count: 2 } } }] } as unknown as Stripe.Subscription["items"] });
+  assert.equal(providerSubscriptionOf(twoYears).interval, null, "no interval of ours");
 });
 
 test("each event says which subscription, customer and account it is about", () => {
@@ -111,7 +117,12 @@ function fakeStripe() {
     return new Stripe.errors.StripeCardError({ type: "card_error", ...error, payment_intent: { ...intent } as unknown as Stripe.PaymentIntent });
   };
   const client = {
-    prices: { list: (params: unknown) => (asked.push(["prices.list", params]), list([{ id: "price_pro_1", lookup_key: "oneprofile-pro-monthly-199", recurring: { usage_type: "licensed" } }])) },
+    prices: {
+      list: (params: { lookup_keys?: string[] }) => (
+        asked.push(["prices.list", params]),
+        list(params.lookup_keys?.includes("oneprofile-pro-yearly-699") ? [{ id: "price_pro_y", lookup_key: "oneprofile-pro-yearly-699", recurring: { usage_type: "licensed", interval: "year" } }] : [{ id: "price_pro_1", lookup_key: "oneprofile-pro-monthly-199", recurring: { usage_type: "licensed" } }])
+      ),
+    },
     checkout: {
       sessions: {
         list: (params: unknown) => (asked.push(["checkout.sessions.list", params]), list([{ id: "cs_open_1" }, { id: "cs_open_2" }])),
@@ -205,6 +216,14 @@ test("Pro's checkout closes the customer's open ones first, then subscribes it t
   assert.ok(!("allowed_payment_method_types" in created) && !("automatic_tax" in created), "Stripe's dynamic payment methods, and no tax (not set up)");
 });
 
+test("Pro yearly's checkout subscribes to Pro's yearly price, by its own lookup key", async () => {
+  const { asked, stripe } = fakeStripe();
+  await stripe.createCheckout({ userId: "user-123", customerId: "cus_1", plan: "pro", interval: "year", successUrl: "https://d/billing/success.html", cancelUrl: "https://d/billing/cancel.html" });
+  assert.deepEqual(asked.find(([call]) => call === "prices.list")?.[1], { lookup_keys: ["oneprofile-pro-yearly-699"], active: true, limit: 1 });
+  const created = asked.at(-1)?.[1] as Record<string, unknown>;
+  assert.deepEqual([created.mode, created.line_items, created.allow_promotion_codes], ["subscription", [{ price: "price_pro_y", quantity: 1 }], true]);
+});
+
 test("Run's checkout saves a card for its runs (setup mode): no price, nothing charged now, and what each run is charged said on the page", async () => {
   const { asked, stripe } = fakeStripe();
   await stripe.createCheckout({ userId: "user-123", customerId: "cus_1", plan: "run", successUrl: "https://d/s", cancelUrl: "https://d/c" });
@@ -237,6 +256,18 @@ test("a customer is made once an account (an idempotency key), and the portal op
   assert.deepEqual(asked.at(-1)?.[1], { customer: "cus_1", return_url: "https://d/billing/done.html", configuration: "bpc_manage" });
   await stripe.createPortal({ customerId: "cus_1", returnUrl: "https://d/billing/done.html" });
   assert.equal(asked.filter(([call]) => call === "billingPortal.configurations.list").length, 1, "the settings are looked up once a container");
+  // A move to yearly: the portal opens on confirming it, the item moved to the yearly price, and comes back to the page after.
+  await stripe.createPortal({ customerId: "cus_1", returnUrl: "https://d/billing/done.html", switchTo: { subscriptionId: "sub_b", itemId: "si_b", interval: "year" } });
+  assert.deepEqual(asked.at(-1)?.[1], {
+    customer: "cus_1",
+    return_url: "https://d/billing/done.html",
+    configuration: "bpc_manage",
+    flow_data: {
+      type: "subscription_update_confirm",
+      subscription_update_confirm: { subscription: "sub_b", items: [{ id: "si_b", price: "price_pro_y", quantity: 1 }] },
+      after_completion: { type: "redirect", redirect: { return_url: "https://d/billing/done.html" } },
+    },
+  });
   const live = (await stripe.liveSubscriptions("cus_1")).map((s) => s.id);
   assert.deepEqual(live, ["sub_b"], "an ended one isn't live");
   assert.equal((await stripe.subscription("sub_c"))?.id, "sub_c");

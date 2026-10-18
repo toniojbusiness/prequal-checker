@@ -1,7 +1,7 @@
-import { type AdminFetched, CUSTOMER_PLANS, CUSTOMER_STATES, type CustomerPlan, type CustomerRow, type CustomerState, type OverviewFigures, type RunsFigures, SITE_REQUEST_STATUSES, type SiteRequestRow, type SiteRequestStatus } from "../../shared/types";
+import { type AdminFetched, CUSTOMER_PLANS, CUSTOMER_STATES, type CustomerPlan, type CustomerRow, type CustomerState, type OverviewFigures, type ReportApp, type ReportDetail, type ReportRow, type RunsFigures, SITE_REQUEST_STATUSES, type SiteRequestRow, type SiteRequestStatus } from "../../shared/types";
 import { ApiError, type ApiClient } from "./apiClient";
 import { backendNeeded } from "./backendNeeded";
-import type { AdminOverview, AdminRuns, CustomerList, SiteRequestChanged, SiteRequestDomain, SiteRequestList, SiteSuggested } from "./contract";
+import type { AdminOverview, AdminRuns, CustomerList, ReportList, ReportWhole, SiteRequestChanged, SiteRequestDomain, SiteRequestList, SiteSuggested } from "./contract";
 
 /** Nothing known: not asked yet, or not the owner's account. */
 export const UNKNOWN = { state: "unknown", data: null, problem: null } as const;
@@ -55,6 +55,23 @@ export class AdminService {
     // The answer's status stands over the list's, should the list have been read a moment before the change.
     const answered = statusOf(changed?.domain?.status);
     return { ...listed, data: listed.data?.map((row) => (row.domain === domain && answered ? { ...row, status: answered } : row)) ?? null };
+  }
+
+  /** The problem reports customers sent, newest first. Never throws. */
+  async reports(): Promise<AdminFetched<ReportRow[]>> {
+    return this.fetched(async (api) => reportsOf(await api.get<ReportList>("/admin/reports", { timeoutMs: 15_000, retries: 1 })));
+  }
+
+  /** A problem report whole. A refusal throws, in words. */
+  async report(reportId: string): Promise<ReportDetail> {
+    if (!/^[0-9a-f-]{36}$/i.test(String(reportId ?? ""))) throw new Error("That report isn't one of the list's.");
+    try {
+      const whole = reportOf((await backendNeeded(this.api).get<ReportWhole>(`/admin/reports/${encodeURIComponent(reportId)}`, { timeoutMs: 15_000, retries: 1 }))?.report);
+      if (!whole) throw new Error("The report answered isn't one the app can show.");
+      return whole;
+    } catch (err) {
+      throw new Error(err instanceof ApiError ? problemOf(err) : err instanceof Error ? err.message : String(err));
+    }
   }
 
   private async fetched<T>(work: (api: ApiClient) => Promise<T>): Promise<AdminFetched<T>> {
@@ -171,12 +188,50 @@ function domainsOf(domains: SiteRequestDomain[] | undefined): SiteRequestRow[] {
   });
 }
 
+/** The listed reports the panel can show. */
+function reportsOf(answer: ReportList): ReportRow[] {
+  return (Array.isArray(answer?.reports) ? answer.reports : []).flatMap((report) => {
+    const at = time(report?.at);
+    return typeof report?.reportId === "string" && at
+      ? [{ reportId: report.reportId, at, email: text(report.email), signedIn: typeof report.userId === "string", version: text(report.version), environment: text(report.environment), platform: text(report.platform), os: text(report.os), note: text(report.note), bytes: count(report.bytes), logs: (Array.isArray(report.logs) ? report.logs : []).filter((name): name is string => typeof name === "string") }]
+      : [];
+  });
+}
+
+const PLATFORMS: readonly ReportApp["platform"][] = ["darwin", "win32", "linux"];
+
+/** A report whole the panel can show, its logs as text; null for one that isn't. */
+function reportOf(report: ReportWhole["report"] | undefined): ReportDetail | null {
+  const at = time(report?.at);
+  if (!report || typeof report.reportId !== "string" || !at) return null;
+  const app = report.app ?? ({} as ReportWhole["report"]["app"]);
+  const or = (value: unknown) => (typeof value === "string" ? value : null);
+  return {
+    reportId: report.reportId,
+    at,
+    received: text(report.received),
+    userId: or(report.userId),
+    installationId: or(report.installationId),
+    note: text(report.note),
+    app: {
+      version: text(app.version),
+      environment: app.environment === "dev" || app.environment === "staging" || app.environment === "prod" ? app.environment : null,
+      build: app.build === "internal" || app.build === "customer" ? app.build : null,
+      platform: PLATFORMS.includes(app.platform as ReportApp["platform"]) ? (app.platform as ReportApp["platform"]) : "linux",
+      arch: or(app.arch),
+      os: or(app.os),
+    },
+    logs: (Array.isArray(report.logs) ? report.logs : []).flatMap((log) => (typeof log?.name === "string" && typeof log.text === "string" ? [{ name: log.name, text: log.text, truncated: log.truncated === true }] : [])),
+  };
+}
+
 /** A refusal, in words. */
 function problemOf(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.kind === "network" || err.kind === "timeout") return "Can't reach OneProfile's server. Check your internet connection and try again.";
     if (err.code === "owner_required") return "Only the owner's account can see this.";
     if (err.code === "site_request_not_found") return "Nobody asked for that site any more. Look at the list again.";
+    if (err.code === "report_not_found") return "That report is gone: reports are kept for 90 days.";
     if (err.code === "device_unregistered") return "This computer isn't added to your account yet. Open the Account card to add it, then try again.";
   }
   return "That didn't work. Try again in a moment.";

@@ -1,6 +1,6 @@
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
-import { signedIn } from "../lib/caller.ts";
+import { signedIn, signedOutRefusal } from "../lib/caller.ts";
 import { json, jsonBody, route, timestamp } from "../lib/http.ts";
 import { CURRENT_TERMS } from "../lib/terms.ts";
 
@@ -16,6 +16,9 @@ export function termsHandler(accounts: () => Accounts, now: () => Date = () => n
       const version = jsonBody(event)?.version;
       if (typeof version !== "string") return json(400, { error: "bad_request", message: 'The body is {"version": "<the terms version accepted>"}' });
       if (version !== CURRENT_TERMS) return json(400, { error: "terms_version_unknown", current: CURRENT_TERMS });
+      // Not with a sign-in a password reset ended, nor of an account deleted, whose mark it would change.
+      const refused = signedOutRefusal(await accounts().account(caller.userId), caller);
+      if (refused) return refused;
       const acceptedAt = await accounts().acceptTerms(caller.userId, { version, at: timestamp(now()), installationId: caller.installationId, network: caller.network });
       return json(200, { terms: { current: CURRENT_TERMS, accepted: version, acceptedAt } });
     }),

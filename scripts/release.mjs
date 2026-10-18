@@ -34,6 +34,9 @@ import { loadTs } from "./sites.mjs";
  * with the app's own check against config/backend.json's catalogPublicKey, then uploaded beside it
  * as `<file>.sig`. An app installs no download without it.
  *
+ * A version without its notes in src/main/releaseNotes.ts, which the app shows once after updating
+ * to it (What's new), is refused before anything is built.
+ *
  * A release is the customer build (PQ_BUILD=customer, build.mjs), whose sites come from the
  * backend's signed catalog: one with a site recipe in it is refused, before it is packaged and
  * again in each packaged app, --skip-build's included.
@@ -229,6 +232,16 @@ async function sign(out, name, { env, platform, version, key, publicKey }) {
   return `${name}${SIGNATURE_SUFFIX}`;
 }
 
+/** src/main/whatsNew.ts, which finds a version's notes in src/main/releaseNotes.ts, loaded in plain Node. */
+const whatsNewModule = () => loadTs('export * from "./src/main/whatsNew";', "whats-new-entry.ts");
+
+/** Throws unless `version` has its notes (a pre-release those of its version): What's new would show nothing after the update. */
+export async function refuseWithoutNotes(version) {
+  const { notesFor } = await whatsNewModule();
+  const notes = notesFor(version);
+  if (!notes?.notes.length) throw new Error(`${version} has no notes in src/main/releaseNotes.ts, which the app shows once after updating to it: add a few lines for customers on what changed`);
+}
+
 /** The feed published in the bucket, or null before the first release. */
 function publishedFeed(bucket, feed) {
   try {
@@ -299,6 +312,7 @@ function upload(bucket, file, key, cacheControl, dryRun, disposition) {
 async function main() {
   const env = process.env.PQ_ENV || "dev";
   const { platforms, version, skipBuild, dryRun } = options(process.argv.slice(2));
+  await refuseWithoutNotes(version);
   const { endpoints } = backendFor(env, path.join(root, "config/backend.json"));
   const downloadsUrl = endpoints?.downloadsUrl;
   const publicKey = endpoints?.catalogPublicKey;

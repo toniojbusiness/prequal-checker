@@ -630,8 +630,17 @@ export interface HealthCheck {
   sites: HealthSite[];
 }
 
-/** The health check as the sidebar shows it: the last one, and whether another is due. */
+/**
+ * The health check as the sidebar shows it: the last one, whether another is due, and whether this
+ * account may run one at all.
+ */
 export interface HealthView {
+  /**
+   * The owner's account or a tester's, as the backend last said (or a command-line run, which drives
+   * the card itself): main starts a check for these alone, and the sidebar offers its card to them
+   * alone, out of sight until its shortcut (src/renderer/health.ts, HEALTH_SHORTCUT).
+   */
+  offered: boolean;
   check: HealthCheck | null;
   /** When the last full check that ran to its end ended, ISO, or null for none. */
   lastFull: string | null;
@@ -662,6 +671,57 @@ export interface GmailStatus {
   account: string | null;
   /** A sign-in is waiting on Google in the browser. */
   connecting: boolean;
+}
+
+/** How an unsubscribe the inbox cleanup asked for went: done, left to the user (and why), or failed and tried again later. */
+export type UnsubscribeState = "unsubscribed" | "needs-you" | "failed";
+
+/** One sender's unsubscribe, as the inbox cleanup card lists it under its site. */
+export interface SenderUnsubscribe {
+  /** The domain the sender's address is on ("email.example.com"); the address itself is never kept. */
+  domain: string;
+  state: UnsubscribeState;
+  /** How it went through: the sender's one-click unsubscribe (RFC 8058), or its unsubscribe page. */
+  how?: "one-click" | "page";
+  /** Why it needs the user, or failed, in words for them. */
+  why?: string;
+  /** ISO time of the last try. */
+  at: string;
+  /** How many times it was tried: a failed one is tried again a day later, three times at most. */
+  attempts: number;
+}
+
+/** One inbox cleanup: who started it, when, and what it did. */
+export interface CleanupSummary {
+  /** "you" for Clean up now, "schedule" for one after a scheduled run's sites. */
+  by: "you" | "schedule";
+  startedAt: string;
+  endedAt?: string;
+  /** How many sites it looked at, of `sites`. */
+  checked: number;
+  sites: number;
+  unsubscribed: number;
+  needsYou: number;
+  failed: number;
+  /** Why it ended early (Gmail disconnected, stopped), in words. */
+  note?: string;
+}
+
+/**
+ * The inbox cleanup of the profile in use (src/main/inboxCleanup.ts): whether it is on and runs
+ * after scheduled runs too, the one going on, the last one, and each site's senders unsubscribed
+ * from, or that need the user, for the Gmail account connected.
+ */
+export interface InboxCleanupView {
+  on: boolean;
+  withSchedule: boolean;
+  /** Gmail is connected for the profile in use: nothing can be cleaned up without it. */
+  connected: boolean;
+  /** The cleanup going on, how many of its sites it has looked at, and whether Stop was asked. */
+  going: { done: number; total: number; stopping: boolean } | null;
+  last: CleanupSummary | null;
+  /** The sites with a sender handled, by name. */
+  sites: Array<{ id: string; name: string; senders: SenderUnsubscribe[] }>;
 }
 
 /** A saved profile, as the profile card's list names it. */
@@ -713,6 +773,8 @@ export interface MovePreviewProfile {
   sameAs: string | null;
   /** Whether that one has details saved: replacing it takes nothing from the plan's people it didn't count for. */
   sameAsSaved: boolean;
+  /** A backup's profile that is this computer's `sameAs` already, the same in both: nothing to choose (backupSync.ts). */
+  inSync?: true;
 }
 
 /** What an opened move file would add, for the user to choose from before anything changes. */
@@ -730,6 +792,40 @@ export interface MoveImportPreview {
 
 /** What to do with a move file's profile, by its place in the preview: left out, added, or (same name) put in place of this computer's. */
 export type MoveImportChoice = "skip" | "add" | "replace";
+
+/** A profile changed on two computers before they synced, both kept (backupMerge.ts): this computer's and the other's copy, by id and name here, for the user to choose. */
+export interface BackupConflictView {
+  kept: ProfileRef;
+  copy: ProfileRef;
+  /** The computer the copy's changes came from, by its name. */
+  by: string;
+}
+
+/** What the user chooses of a conflict: this computer's profile (the copy goes), the other's (it takes the copy's details and outcomes, and the copy goes), or both. */
+export type BackupChoice = "kept" | "copy" | "both";
+
+/**
+ * The account's backup as this computer stands with it (docs/moving-computers.md, "Backup";
+ * backupSync.ts): being asked; not to be had now, and why; none yet; one this computer isn't
+ * syncing with (made on another, or stopped here); one whose passphrase is to be typed again (made
+ * again elsewhere with a new one); or on, synced at a time, with what went wrong last and the
+ * conflicts to choose.
+ */
+export type BackupView =
+  | { state: "loading" }
+  | { state: "unavailable"; message: string }
+  | { state: "off" }
+  | { state: "available"; updatedAt: string }
+  | { state: "locked"; message: string }
+  | { state: "on"; syncedAt: string | null; syncing: boolean; problem: string | null; conflicts: BackupConflictView[] };
+
+/** One version of the backup, for Restore an earlier backup. */
+export interface BackupVersionView {
+  versionId: string;
+  updatedAt: string;
+  size: number;
+  latest: boolean;
+}
 
 /** The profiles after an import, with what was imported, by name, for the Activity line. */
 export interface MoveImported extends ProfilesView {
@@ -821,6 +917,13 @@ export type UpdateView =
 
 /** The owner's notice across the top of the window (src/main/notice.ts): plain text and an https:// link, or none. */
 export type NoticeView = { text: string; url: string | null } | null;
+
+/** What's new (src/main/whatsNew.ts): this version's notes, and those to show once as it starts, newest first. */
+export interface WhatsNewView {
+  version: string;
+  notes: { version: string; notes: readonly string[] } | null;
+  unseen: { version: string; notes: readonly string[] }[];
+}
 
 /**
  * Whether the backend still serves this version of the app (src/main/api/updateGate.ts): while it
@@ -946,14 +1049,17 @@ export interface PlanView {
   cancelAtPeriodEnd: boolean;
   /** A past-due subscription's end of grace (ISO 8601): 3 days from the first failed payment. */
   graceEndsAt: string | null;
-  /** The plan that follows a cancelled one at its end: Run, where the account switched to it from Pro (Pro runs to the end of the month paid for). */
+  /** The plan that follows a cancelled one at its end: Run, where the account switched to it from Pro (Pro runs to the end of the period paid for). */
   followedBy: "run" | null;
+  /** How often the subscription bills: Pro (or Business) each month, Pro each year; null on Run, or with no subscription. */
+  interval: "month" | "year" | null;
 }
 
 /**
  * What a Subscribe, Switch, Resubscribe, Fix payment, Manage, Update card or Confirm payment button
- * asks for (src/main/api/upgradeService.ts): a plan bought (Stripe Checkout: Pro's or Business's
- * subscription, or Run's card saved), a move to the other plan (a checkout of it), a cancelled subscription kept,
+ * asks for (src/main/api/upgradeService.ts): a plan bought (Stripe Checkout: Pro's, monthly or yearly, or Business's
+ * subscription, or Run's card saved), a move to the other plan (a checkout of it) or Pro's move between monthly and
+ * yearly (the customer portal's confirmation of it), a cancelled subscription kept,
  * the card changed, or the subscription managed (Stripe's customer portal); or a run's payment its
  * card's bank asked the customer to confirm (Stripe's page for that run).
  */
@@ -1214,6 +1320,69 @@ export interface SiteRequestRow {
   requests: { userId: string; email: string; name: string; url: string; note: string; at: string }[];
 }
 
+/** The app as a problem report describes it (src/main/report.ts). */
+export interface ReportApp {
+  version: string;
+  environment: "dev" | "staging" | "prod" | null;
+  build: "internal" | "customer" | null;
+  platform: "darwin" | "win32" | "linux";
+  arch: string | null;
+  /** The operating system's name and version: "macOS 15.6", "Windows 10.0.26100". */
+  os: string | null;
+}
+
+/** One of the app's logs in a report: its file's name, its last part as sent, and whether that is all of it. */
+export interface ReportLog {
+  name: string;
+  text: string;
+  truncated: boolean;
+}
+
+/**
+ * A problem report before it is sent, as the Report a problem dialog shows it: exactly what goes,
+ * the note and logs as scrubbed (src/main/report.ts). The main process keeps it by `id`, so Send
+ * sends what was shown and nothing the page could change.
+ */
+export interface ReportPreview {
+  id: string;
+  note: string | null;
+  app: ReportApp;
+  /** The account's email it is sent with; null signed out (sent with this installation's id alone). */
+  account: string | null;
+  logs: Array<ReportLog & { bytes: number }>;
+  /** The whole report's size, in bytes. */
+  bytes: number;
+}
+
+/** A problem report as the Admin view's Reports panel lists it (docs/api-contract.md, GET /admin/reports). */
+export interface ReportRow {
+  reportId: string;
+  at: string;
+  /** The account's email; "" for one sent signed out, or by an account no longer in sign-in (`signedIn` says which). */
+  email: string;
+  signedIn: boolean;
+  version: string;
+  environment: string;
+  platform: string;
+  os: string;
+  note: string;
+  bytes: number;
+  logs: string[];
+}
+
+/** A problem report whole, as GET /admin/reports/{reportId} answers it: what the app sent, with who and when. */
+export interface ReportDetail {
+  reportId: string;
+  at: string;
+  /** The environment the backend that took it is. */
+  received: string;
+  userId: string | null;
+  installationId: string | null;
+  note: string;
+  app: ReportApp;
+  logs: ReportLog[];
+}
+
 /**
  * The account's referral link and credits, and the promo code its OneProfile Run runs are charged
  * with (src/main/api/rewardsService.ts), for the Account card: a display of GET /me's answer and of
@@ -1313,6 +1482,38 @@ export interface Api {
   importMoveFile(choices: MoveImportChoice[]): Promise<MoveImported>;
   /** Forgets the chosen or opened file. */
   cancelMoveFile(): Promise<void>;
+  /** The account's backup as this computer stands with it. */
+  backupStatus(): Promise<BackupView>;
+  /** The backup's standing as it changes: synced, refused, made or deleted elsewhere. */
+  onBackup(callback: (view: BackupView) => void): void;
+  /** Turns backup on, with a new backup locked with `passphrase` (typed twice): the account's profiles uploaded at once. */
+  turnOnBackup(passphrase: string, again: string): Promise<BackupView>;
+  /** Opens the account's backup with `passphrase`, to restore it here: its profiles beside this computer's. A wrong passphrase changes nothing. */
+  unlockBackup(passphrase: string): Promise<MoveImportPreview>;
+  /** Restores the opened backup's profiles, one choice each in the preview's order, and keeps this computer in sync with it. */
+  restoreBackup(choices: MoveImportChoice[]): Promise<MoveImported>;
+  /** Syncs now. */
+  backUpNow(): Promise<BackupView>;
+  /** The backup's versions kept, newest first. */
+  backupVersions(): Promise<BackupVersionView[]>;
+  /** Opens an earlier version of the backup: its profiles beside this computer's. */
+  openBackupVersion(versionId: string): Promise<MoveImportPreview>;
+  /** Restores the opened version's profiles as chosen; the next sync makes them the backup's. */
+  restoreBackupVersion(choices: MoveImportChoice[]): Promise<MoveImported>;
+  /** Forgets the backup or version opened. */
+  cancelBackupRestore(): Promise<void>;
+  /** This computer stops syncing; the backup stays, for the account's other computers. */
+  stopBackup(): Promise<BackupView>;
+  /** Deletes the backup, every version, from OneProfile's servers; every computer stops syncing. */
+  deleteBackup(): Promise<BackupView>;
+  /** Chooses which of a conflict's two profiles to keep (or both), by the copy's id here. */
+  resolveBackupConflict(copyId: string, choice: BackupChoice): Promise<ProfilesView>;
+  /** A sync changed this computer's profiles: `reload`, the one in use's values or outcomes too. */
+  onProfilesSynced(callback: (view: ProfilesView, reload: boolean) => void): void;
+  /** The profile editor opened or closed: a sync waits while it is open, so nothing it shows is changed under it. */
+  backupEditing(editing: boolean): void;
+  /** What a sync did that the user is told: profiles added, deleted or kept twice, the backup deleted elsewhere. Never logged to a file. */
+  onBackupNotice(callback: (message: string, failed: boolean) => void): void;
   /** The saved profile in use, or null before its values are saved. */
   getProfile(): Promise<ProfileView | null>;
   saveProfile(input: ProfileInput): Promise<ProfileView>;
@@ -1380,6 +1581,14 @@ export interface Api {
   /** Opens one of the Gmail setup guide's Google pages (GMAIL_GUIDE_LINKS) in the system browser. */
   openGmailGuideLink(name: GmailGuideLink): void;
   onGmail(callback: (status: GmailStatus) => void): void;
+  inboxCleanup(): Promise<InboxCleanupView>;
+  /** Turns the profile's inbox cleanup on or off, and whether it runs after each scheduled run's sites too. */
+  setInboxCleanup(on: boolean, withSchedule: boolean): Promise<InboxCleanupView>;
+  /** Starts a cleanup now; it goes on in the main process, which pushes its progress (onInboxCleanup). */
+  cleanInbox(): Promise<InboxCleanupView>;
+  /** Ends the cleanup going on after the unsubscribe it is on. */
+  stopInboxCleanup(): void;
+  onInboxCleanup(callback: (view: InboxCleanupView) => void): void;
   panel(): Promise<PanelStatus>;
   onPanel(callback: (panel: PanelStatus) => void): void;
   /** Shows the panel's page again, after it was closed. */
@@ -1427,6 +1636,13 @@ export interface Api {
   onNotice(callback: (view: NoticeView) => void): void;
   /** Opens the notice's link in the browser. */
   openNotice(): void;
+  getWhatsNew(): Promise<WhatsNewView>;
+  /** What's new has shown its unseen notes: they don't show again at the next start. */
+  whatsNewSeen(): void;
+  /** What's new is open, or closed: the site panel is hidden under it. */
+  coverWhatsNew(open: boolean): void;
+  /** The menu's What's new was chosen. */
+  onShowWhatsNew(callback: () => void): void;
   getUpdate(): Promise<UpdateView>;
   onUpdate(callback: (view: UpdateView) => void): void;
   /** Restarts into the downloaded update; false, and nothing happens, while a run goes on. */
@@ -1449,7 +1665,7 @@ export interface Api {
   /** Whether the Subscribe, Upgrade, Fix payment and Manage buttons can do anything. */
   getUpgrade(): Promise<UpgradeView>;
   /** What such a button asks for, for `plan` where it buys one: Stripe's page, opened in the browser. */
-  startUpgrade(action: UpgradeAction, plan?: "pro" | "run" | "business"): Promise<UpgradeView>;
+  startUpgrade(action: UpgradeAction, plan?: "pro" | "run" | "business", interval?: "month" | "year"): Promise<UpgradeView>;
   /**
    * Makes an account, `agreed` being the terms checkbox (it must be ticked), and signs in to it: the
    * backend checks the email, and emails nothing. A friend's `referralCode`, if typed, is entered once the terms are accepted.
@@ -1499,6 +1715,15 @@ export interface Api {
   getDevices(): Promise<DevicesView>;
   /** Removes one of the account's computers, which signs it out; within the plan's removals in 30 days. */
   removeDevice(installationId: string): Promise<DevicesView>;
+  /** Saves everything the backend holds about the account as a file where the user picks (GET /account/data): its name, or null where they cancelled. A failure throws, in words. */
+  downloadAccountData(): Promise<{ file: string } | null>;
+  /**
+   * Deletes the account (DELETE /account) once `password` proves it, and `code` (the authenticator's,
+   * where the account asks for one: "code" answers that it does); then this computer's profiles of
+   * it too with `removeProfiles`, or else kept for the next account signed in here. Deleted, the
+   * window loads the sign-in screen again, which says so. A refusal throws, in words.
+   */
+  deleteAccount(password: string, code: string, removeProfiles: boolean): Promise<{ state: "deleted" | "code" }>;
   /** Told of the devices as they change outside a request. */
   onDevices(callback: (view: DevicesView) => void): void;
   /** Told whether the profile a run was started for is on the plan. */
@@ -1547,6 +1772,21 @@ export interface Api {
   setSiteRequestStatus(domain: string, status: SiteRequestStatus): Promise<AdminFetched<SiteRequestRow[]>>;
   /** Suggests a site to add (any signed-in account): what to tell the user, or a refusal thrown in words. */
   suggestSite(name: string, url: string, note: string): Promise<string>;
+  /** The problem reports customers sent, newest first, asked of the backend now: the owner's alone. */
+  getReports(): Promise<AdminFetched<ReportRow[]>>;
+  /** A problem report whole, asked of the backend now: the owner's alone. A refusal throws, in words. */
+  getReport(reportId: string): Promise<ReportDetail>;
+  /** Saves a problem report whole as a file the owner chooses: where it went, or null where they cancelled. A refusal throws, in words. */
+  saveReport(reportId: string): Promise<string | null>;
+  /**
+   * A problem report for `note` as it would be sent now (signed in or not, from any screen): the
+   * app, the note and the logs' last parts, scrubbed. Asked again as the note changes.
+   */
+  prepareReport(note: string): Promise<ReportPreview>;
+  /** Sends the report prepared as `id`: what to tell the user, or a refusal thrown in words. */
+  sendReport(id: string): Promise<string>;
+  /** The Report a problem dialog opened or closed: the site panel, a native view, is hidden under it while it shows. */
+  reportShown(open: boolean): void;
   /** The account's referral link and credits and its Run promo code, as GET /me last said them (asked now if not yet). */
   getRewards(): Promise<RewardsView>;
   /** Enters a friend's referral code, before the account chooses a plan. A refusal is the view's notice. */

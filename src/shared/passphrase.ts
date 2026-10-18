@@ -34,14 +34,14 @@ function bits(passphrase: string): number {
 /** Passwords everyone tries first: one in a passphrase makes it weak, however long. */
 const COMMON = /password|passphrase|qwerty|asdf|letmein|iloveyou|welcome|oneprofile|123456|abcdef/;
 
-/** The hint for `passphrase`: four or more unrelated words, or a long mix of kinds of character, is strong. */
-export function passphraseStrength(passphrase: string): PassphraseStrength {
+/** The hint for `passphrase`, locking `what` (the move file, the backup): four or more unrelated words, or a long mix of kinds of character, is strong. */
+export function passphraseStrength(passphrase: string, what = "the file"): PassphraseStrength {
   const words = passphrase.trim().split(/[\s\-_.,]+/).filter((w) => w.length >= 3);
   const flat = passphrase.toLowerCase().replace(/[^a-z0-9]/g, "");
   const weak = { level: "weak", text: "Easy to guess. Add more words, or use four or more that don't go together." } as const;
   if ([...passphrase].length < PASSPHRASE_MIN || COMMON.test(flat)) return weak;
   const strength = Math.max(bits(passphrase), new Set(words.map((w) => w.toLowerCase())).size * 16);
-  if (strength >= 90) return { level: "strong", text: "Hard to guess. Write it down: without it the file can't be opened." };
+  if (strength >= 90) return { level: "strong", text: `Hard to guess. Write it down: without it ${what} can't be opened.` };
   if (strength >= 60) return { level: "fair", text: "A few more words would make it much harder to guess." };
   return weak;
 }
