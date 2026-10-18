@@ -19,9 +19,9 @@ function synth(name: EnvironmentName, config: EnvironmentConfig = deployable[nam
 }
 
 /** Every function, by its name after the environment's prefix. */
-const FUNCTIONS = ["preSignUp", "postConfirmation", "health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "sessionsLease", "sessionsRelease", "profilesClaim", "trialSignups", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "adminBusinessCreate", "adminBusinessList", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "adminCustomers", "adminRuns", "siteRequestsCreate", "adminSiteRequestsList", "adminSiteRequestsStatus", "billingCheckout", "billingPortal", "runsStart", "runsBegin", "runsRefund", "runsSweep", "stripeWebhook", "referralsClaim", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd", "reportsCreate", "adminReportsList", "adminReportsGet", "accountData", "accountDelete", "backupGet", "backupVersions", "backupVersion", "backupUpload", "backupDelete"];
+const FUNCTIONS = ["preSignUp", "postConfirmation", "health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "sessionsLease", "sessionsRelease", "profilesClaim", "trialSignups", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "adminBusinessCreate", "adminBusinessList", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "adminCustomers", "adminRuns", "siteRequestsCreate", "adminSiteRequestsList", "adminSiteRequestsStatus", "billingCheckout", "billingPortal", "billingSwitch", "runsStart", "runsBegin", "runsRefund", "runsSweep", "stripeWebhook", "referralsClaim", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd", "reportsCreate", "adminReportsList", "adminReportsGet", "accountData", "accountDelete", "backupGet", "backupVersions", "backupVersion", "backupUpload", "backupDelete"];
 /** Every route. */
-const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /admin/business", "GET /admin/business", "POST /admin/business/{userId}/price", "POST /admin/business/{userId}/end", "GET /admin/overview", "GET /admin/customers", "GET /admin/runs", "POST /site-requests", "GET /admin/site-requests", "POST /admin/site-requests/{domain}", "POST /billing/checkout", "POST /billing/portal", "POST /runs", "POST /runs/{runId}/begin", "POST /runs/{runId}/refund", "POST /webhooks/stripe", "POST /referrals/claim", "POST /promotions/redeem", "POST /admin/promotions", "GET /admin/promotions", "POST /admin/promotions/{promotionId}/end", "POST /reports", "POST /reports/signed-out", "GET /admin/reports", "GET /admin/reports/{reportId}", "GET /account/data", "DELETE /account", "GET /backup", "GET /backup/versions", "GET /backup/versions/{versionId}", "POST /backup/upload", "DELETE /backup"];
+const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /admin/business", "GET /admin/business", "POST /admin/business/{userId}/price", "POST /admin/business/{userId}/end", "GET /admin/overview", "GET /admin/customers", "GET /admin/runs", "POST /site-requests", "GET /admin/site-requests", "POST /admin/site-requests/{domain}", "POST /billing/checkout", "POST /billing/portal", "GET /billing/switch", "POST /runs", "POST /runs/{runId}/begin", "POST /runs/{runId}/refund", "POST /webhooks/stripe", "POST /referrals/claim", "POST /promotions/redeem", "POST /admin/promotions", "GET /admin/promotions", "POST /admin/promotions/{promotionId}/end", "POST /reports", "POST /reports/signed-out", "GET /admin/reports", "GET /admin/reports/{reportId}", "GET /account/data", "DELETE /account", "GET /backup", "GET /backup/versions", "GET /backup/versions/{versionId}", "POST /backup/upload", "DELETE /backup"];
 /** The routes open to anyone: the health check, Stripe's webhook, whose every request's signature the function checks, and a problem reported signed out, a few a day an installation and a network. */
 const OPEN = ["GET /health", "POST /webhooks/stripe", "POST /reports/signed-out"];
 
@@ -126,6 +126,8 @@ for (const name of ENVIRONMENTS) {
     const throttled = {
       "POST /billing/checkout": billing,
       "POST /billing/portal": billing,
+      // A Switch's amounts, asked as the Account card shows it and as the pointer comes to it: more often than a page is opened.
+      "GET /billing/switch": { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 },
       "POST /runs/{runId}/refund": billing,
       "POST /admin/business": business,
       "POST /admin/business/{userId}/price": business,
@@ -145,7 +147,7 @@ for (const name of ENVIRONMENTS) {
     };
     assert.deepEqual(stage.Properties.RouteSettings, throttled);
     const routeIds = Object.entries(template.findResources("AWS::ApiGatewayV2::Route")).filter(([, route]) => Object.keys(throttled).includes(route.Properties.RouteKey as string)).map(([id]) => id);
-    assert.equal(routeIds.length, 15);
+    assert.equal(routeIds.length, 16);
     const stageId = Object.keys(template.findResources("AWS::ApiGatewayV2::Stage"))[0]!;
     for (const id of routeIds) assert.ok((byId(template, stageId) as { DependsOn?: string[] }).DependsOn?.includes(id), `the stage waits for ${id}, which its route settings name`);
     const format = JSON.parse((stage.Properties.AccessLogSettings as { Format: string }).Format) as Record<string, string>;
@@ -285,6 +287,7 @@ for (const name of ENVIRONMENTS) {
     };
     assert.deepEqual(calls("billingCheckout"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, stripeKey, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
     assert.deepEqual(calls("billingPortal"), [{ actions: ["dynamodb:Query"], resource: table }, stripeKey]);
+    assert.deepEqual(calls("billingSwitch"), [{ actions: ["dynamodb:Query"], resource: table }, stripeKey]);
     // A run's person is keyed with the fingerprint secret, to find their claim.
     assert.deepEqual(calls("runsStart"), [{ actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, stripeKey, fingerprint]);
     // The begin's Stripe calls are a referral's: both accounts' cards.
@@ -334,7 +337,7 @@ for (const name of ENVIRONMENTS) {
     );
     for (const [fn, statements] of Object.entries(allowed)) {
       if (!fn.endsWith("-stripeWebhook")) assert.ok(!JSON.stringify(statements).includes("PaymentWebhookSecret"), `${fn} can't read the webhook's secret`);
-      if (!/-(billingCheckout|billingPortal|runsStart|runsBegin|runsRefund|runsSweep|stripeWebhook|adminBusinessCreate|adminBusinessPrice|adminBusinessEnd|adminOverview|promotionsRedeem|adminPromotionsCreate|adminPromotionsList|adminPromotionsEnd|accountDelete)$/.test(fn)) assert.ok(!JSON.stringify(statements).includes("stripe-secret-key"), `${fn} can't read Stripe's key`);
+      if (!/-(billingCheckout|billingPortal|billingSwitch|runsStart|runsBegin|runsRefund|runsSweep|stripeWebhook|adminBusinessCreate|adminBusinessPrice|adminBusinessEnd|adminOverview|promotionsRedeem|adminPromotionsCreate|adminPromotionsList|adminPromotionsEnd|accountDelete)$/.test(fn)) assert.ok(!JSON.stringify(statements).includes("stripe-secret-key"), `${fn} can't read Stripe's key`);
       if (!/-(stripeWebhook|adminTestersList|adminBusinessList)$/.test(fn)) assert.ok(!JSON.stringify(statements).includes("/index/"), `${fn} can't query an index`);
     }
   });
@@ -387,11 +390,11 @@ for (const name of ENVIRONMENTS) {
     for (const fn of FUNCTIONS.filter((fn) => !keying.includes(fn))) assert.equal(variables(fn).FINGERPRINT_SECRET_ARN, undefined, fn);
     // The user pool, to the device and owner routes that ask it.
     for (const fn of ["devicesRegister", "devicesRemove", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "adminBusinessCreate", "adminBusinessList", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "adminCustomers", "adminSiteRequestsList", "adminReportsList", "billingCheckout", "accountData", "accountDelete"]) assert.deepEqual(variables(fn).USER_POOL_ID, { Ref: "UserPool" }, fn);
-    for (const fn of ["me", "terms", "trialSignups", "devicesList", "sessionsLease", "sessionsRelease", "profilesClaim", "siteRequestsCreate", "adminSiteRequestsStatus", "billingPortal", "runsStart", "runsBegin", "runsRefund", "runsSweep", "stripeWebhook", "referralsClaim", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd", "reportsCreate", "adminReportsGet"]) assert.equal(variables(fn).USER_POOL_ID, undefined, fn);
+    for (const fn of ["me", "terms", "trialSignups", "devicesList", "sessionsLease", "sessionsRelease", "profilesClaim", "siteRequestsCreate", "adminSiteRequestsStatus", "billingPortal", "billingSwitch", "runsStart", "runsBegin", "runsRefund", "runsSweep", "stripeWebhook", "referralsClaim", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd", "reportsCreate", "adminReportsGet"]) assert.equal(variables(fn).USER_POOL_ID, undefined, fn);
     // No function is told of an email sender.
     for (const fn of FUNCTIONS) assert.ok(!Object.keys(variables(fn)).some((variable) => variable.startsWith("CODE_EMAIL")), fn);
     // Stripe's key by its name, to the payment functions; the webhook's secret by its ARN, to the webhook; never a value.
-    const stripeFunctions = ["billingCheckout", "billingPortal", "runsStart", "runsRefund", "runsSweep", "stripeWebhook", "adminBusinessCreate", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "runsBegin", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd", "accountDelete"];
+    const stripeFunctions = ["billingCheckout", "billingPortal", "billingSwitch", "runsStart", "runsRefund", "runsSweep", "stripeWebhook", "adminBusinessCreate", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "runsBegin", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd", "accountDelete"];
     for (const fn of stripeFunctions) assert.equal(variables(fn).STRIPE_SECRET_KEY_NAME, `prequal-checker/${name}/stripe-secret-key`, fn);
     for (const fn of FUNCTIONS.filter((fn) => !stripeFunctions.includes(fn))) assert.equal(variables(fn).STRIPE_SECRET_KEY_NAME, undefined, fn);
     assert.deepEqual(variables("stripeWebhook").PAYMENT_WEBHOOK_SECRET_ARN, { Ref: "PaymentWebhookSecret" });
@@ -455,7 +458,7 @@ for (const name of ENVIRONMENTS) {
   test(`${name}: the payment functions and the owner's dashboard have time for Stripe's calls and the table's read, within API Gateway's 30 seconds; the hourly sweep, 5 minutes for a batch of runs`, () => {
     for (const fn of Object.values(template.findResources("AWS::Lambda::Function"))) {
       const name = fn.Properties.FunctionName as string;
-      const payment = /-(billingCheckout|billingPortal|runsStart|runsBegin|runsRefund|stripeWebhook|adminBusinessCreate|adminBusinessPrice|adminBusinessEnd|promotionsRedeem|adminPromotionsCreate|adminPromotionsList|adminPromotionsEnd|accountDelete)$/.test(name);
+      const payment = /-(billingCheckout|billingPortal|billingSwitch|runsStart|runsBegin|runsRefund|stripeWebhook|adminBusinessCreate|adminBusinessPrice|adminBusinessEnd|promotionsRedeem|adminPromotionsCreate|adminPromotionsList|adminPromotionsEnd|accountDelete)$/.test(name);
       const dashboard = /-(adminOverview|adminCustomers|adminRuns)$/.test(name);
       assert.equal(fn.Properties.Timeout, name.endsWith("-runsSweep") ? 300 : payment || dashboard ? 25 : 10, name);
       assert.equal(fn.Properties.MemorySize, dashboard ? 512 : 256, name);

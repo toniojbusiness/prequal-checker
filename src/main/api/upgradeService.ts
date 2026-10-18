@@ -1,6 +1,6 @@
-import type { PlanView, UpgradeAction, UpgradeView } from "../../shared/types";
+import type { PlanView, SwitchQuoteView, UpgradeAction, UpgradeView } from "../../shared/types";
 import { ApiError, type ApiClient } from "./apiClient";
-import type { BillingLink, Plan } from "./contract";
+import type { BillingLink, Plan, SwitchQuote } from "./contract";
 import type { SubscriptionService } from "./subscriptionService";
 
 /** In a build with no backend (none deployed for its environment), the buttons say this in their place. */
@@ -103,6 +103,21 @@ export class UpgradeService {
     };
   }
 
+  /**
+   * What Pro's move to its other interval comes to now (GET /billing/switch), for the Account
+   * card's Switch to say before Stripe's portal confirms it; null where there's no move to make
+   * (409 no_switch), offline, or an answer that doesn't say: the Switch then says no amount.
+   */
+  async quote(): Promise<SwitchQuoteView | null> {
+    const { api } = this.options;
+    if (!api || !this.options.signedIn()) return null;
+    try {
+      return quoteOf(await api.get<SwitchQuote | undefined>("/billing/switch", { timeoutMs: 10_000, retries: 1 }));
+    } catch {
+      return null;
+    }
+  }
+
   /** Asks GET /me again on the schedule (each answer goes to the card), until it says something other than `before`, or another watch starts. */
   private watch(before: PlanView | null): void {
     const schedule = this.options.schedule ?? WATCH_SCHEDULE;
@@ -119,6 +134,16 @@ export class UpgradeService {
     };
     tick(0);
   }
+}
+
+/** The quote as GET /billing/switch answered it; null for an answer that isn't one. */
+function quoteOf(answer: SwitchQuote | undefined): SwitchQuoteView | null {
+  const cents = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  const time = (value: unknown): value is string => typeof value === "string" && !Number.isNaN(Date.parse(value));
+  if (!answer || (answer.interval !== "month" && answer.interval !== "year")) return null;
+  const { priceCents, unusedCents, dueCents, creditCents, renewsAt, at } = answer;
+  if (![priceCents, unusedCents, dueCents, creditCents].every(cents) || !time(renewsAt) || !time(at)) return null;
+  return { interval: answer.interval, priceCents, unusedCents, dueCents, creditCents, renewsAt, at };
 }
 
 /** Whether the account's plan, state or billing changed between two answers. */

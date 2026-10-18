@@ -10,7 +10,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type WhatsNewView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type WhatsNewView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerDataIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -287,6 +287,8 @@ const snapshotAnswers: {
   reportDetail: (reportId: string) => Promise<ReportDetail>;
   /** The account a report says it goes with: the made-up one, or none on the sign-in screen. */
   account: string | null;
+  /** What the Account card's Switch to yearly or monthly comes to (GET /billing/switch): none until a shot sets one. */
+  quote: SwitchQuoteView | null;
 } | null = process.argv.includes("--snapshot")
   ? {
       overview: ADMIN_UNKNOWN,
@@ -298,6 +300,7 @@ const snapshotAnswers: {
       report: async () => "Thanks. Your report was sent: its reference is 3F2A9C1B. We'll look into it.",
       reportDetail: async () => Promise.reject(new Error("That report is gone: reports are kept for 90 days.")),
       account: "sam@example.com",
+      quote: null,
     }
   : null;
 const snapshotAdmin: Pick<AdminService, "overview" | "runs" | "customers" | "siteRequests" | "setSiteRequestStatus" | "reports" | "report"> | null = snapshotAnswers
@@ -2645,7 +2648,8 @@ function registerIpc(): void {
       devicesChanged(view);
     },
     (view) => toSidebar("plan:status", view),
-    () => backend().upgrade,
+    // A snapshot's Switch quotes what its shot sets: its made-up account has no subscription to quote.
+    () => (snapshotAnswers ? { view: () => backend().upgrade.view(), start: (...args) => backend().upgrade.start(...args), quote: async () => snapshotAnswers.quote } : backend().upgrade),
     () => backend().testers,
     (view) => toSidebar("testers:status", view),
     accountChanged,
@@ -3658,8 +3662,19 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-status-trial-used-up");
   plan({ ...paid, state: "ACTIVE", plan: "pro", reason: "subscription_active", periodEnd: new Date(Date.now() + 20 * 24 * hour).toISOString() });
   await both("account-status-active");
+  // Pro's Switch to the other interval, with what it comes to now, as GET /billing/switch quotes it (dev's
+  // preview, 10 days into a month and 30 days into a year): the card asks again as a plan moves interval.
+  const quoted = (quote: SwitchQuoteView, view: Partial<PlanView>) => {
+    if (snapshotAnswers) snapshotAnswers.quote = quote;
+    plan({ ...paid, state: "ACTIVE", plan: "pro", reason: "subscription_active", ...view });
+  };
+  quoted({ interval: "year", priceCents: 69900, unusedCents: 13481, dueCents: 56419, creditCents: 0, renewsAt: new Date(Date.now() + 365 * 24 * hour).toISOString(), at: new Date().toISOString() }, { interval: "month", periodEnd: new Date(Date.now() + 21 * 24 * hour).toISOString() });
+  await both("account-status-active-switch-quoted");
   plan({ ...paid, state: "ACTIVE", plan: "pro", reason: "subscription_active", interval: "year", periodEnd: new Date(Date.now() + 340 * 24 * hour).toISOString() });
   await both("account-status-active-yearly");
+  quoted({ interval: "month", priceCents: 19900, unusedCents: 64155, dueCents: 0, creditCents: 44255, renewsAt: new Date(Date.now() + 30 * 24 * hour).toISOString(), at: new Date().toISOString() }, { interval: "year", periodEnd: new Date(Date.now() + 335 * 24 * hour).toISOString() });
+  await both("account-status-active-yearly-switch-quoted");
+  if (snapshotAnswers) snapshotAnswers.quote = null;
   // The account's data: Download and Delete account, deleting asked first, the profiles kept or not.
   await click("Delete account");
   await js(`document.querySelector("#account-card [name=delete-password]").value = "correct-horse-battery"`);

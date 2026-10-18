@@ -434,6 +434,24 @@ test("Switch asks for the other plan; Manage, Fix payment and Resubscribe open t
   assert.equal(seen.filter((request) => request.url === "/billing/portal" && request.method === "POST").length, 3);
 });
 
+test("Pro's Switch to the other interval asks GET /billing/switch what it comes to; no move to make, offline or an answer that isn't one, none", async () => {
+  const quote = { interval: "year", priceCents: 69900, unusedCents: 13481, dueCents: 56419, creditCents: 0, renewsAt: "2027-10-28T02:07:35Z", at: "2026-10-28T02:07:35Z" };
+  answers = [byPath({ "/billing/switch": json(200, quote) })];
+  const { upgrade, opened } = upgradeService([]);
+  assert.deepEqual(await upgrade.quote(), quote);
+  const asked = seen.find((request) => request.url === "/billing/switch");
+  assert.deepEqual([asked?.method, asked?.headers.authorization], ["GET", "Bearer token"]);
+  for (const answer of [json(409, { error: "no_switch" }), json(500, { error: "internal_error" }), json(200, { ...quote, interval: "week" }), json(200, { ...quote, dueCents: -1 }), json(200, { ...quote, dueCents: 1.5 }), json(200, { ...quote, renewsAt: "soon" }), json(200, {})]) {
+    answers = [byPath({ "/billing/switch": answer })];
+    assert.equal(await upgradeService([]).upgrade.quote(), null);
+  }
+  assert.deepEqual(opened, [], "a quote opens nothing");
+  const signedOut = new UpgradeService({ api: client(), signedIn: () => false, openUrl: async () => assert.fail("nothing opens"), subscription: new SubscriptionService(client(), new SignedIn()) });
+  seen = [];
+  assert.deepEqual([await signedOut.quote(), seen.length], [null, 0]);
+  assert.equal(await new UpgradeService({ api: null, signedIn: () => true, openUrl: async () => undefined, subscription: new SubscriptionService(null, new SignedIn()) }).quote(), null);
+});
+
 test("a run that couldn't be paid for: Update card opens the portal; Confirm payment opens Stripe's page for the run, asking the backend nothing", async () => {
   answers = [byPath({ "/billing/portal": json(200, { url: "https://billing.stripe.com/p/session/test_2" }), "/me": json(200, meIn("ACTIVE", "run")) })];
   let page: string | null = "https://checkout.stripe.com/c/pay/cs_run_1";

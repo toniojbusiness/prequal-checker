@@ -188,6 +188,29 @@ export interface RunConfirmation {
   paymentMethodId: string | null;
 }
 
+/**
+ * What a move of a Pro subscription to its price for `interval` comes to, made now as the portal's
+ * settings make it (stripeSetup.ts): at once, a new billing period from now, invoiced then, the
+ * unused part of the period paid for credited. In US cents, each as Stripe's preview of the move's
+ * invoice says it, so the app shows what the portal's confirmation of it charges.
+ */
+export interface IntervalSwitchQuote {
+  /** The interval it moves to. */
+  interval: Interval;
+  /** The new price's charge for its first period, from now (less any discount the subscription has). */
+  priceCents: number;
+  /** The credit for the unused part of the period paid for. */
+  unusedCents: number;
+  /** What is charged to the card at once: the charge less the credit, and less any credit on the balance; 0 where the credit covers it. */
+  dueCents: number;
+  /** What is left on the balance as credit for the charges after, where the credit is more than the charge. */
+  creditCents: number;
+  /** When the new period ends, and the subscription next renews (ISO 8601). */
+  renewsAt: string;
+  /** When the quote is for: the move made later credits a little less of the period paid for. */
+  at: string;
+}
+
 export interface PaymentProvider {
   /** The provider's customer for an account, made for it (once: a retry within a day gets the same one) with its email, for receipts, and its user id. */
   createCustomer(account: { userId: string; email: string | null }): Promise<string>;
@@ -227,6 +250,8 @@ export interface PaymentProvider {
    * confirming the move of that Pro subscription's item to Pro's price for the interval.
    */
   createPortal(request: { customerId: string; returnUrl: string; switchTo?: { subscriptionId: string; itemId: string; interval: Interval } }): Promise<{ url: string }>;
+  /** What moving the Pro subscription `subscriptionId`'s item `itemId` to Pro's price for `interval` comes to now, as the portal makes the move (IntervalSwitchQuote): nothing changed. */
+  quoteIntervalSwitch(request: { customerId: string; subscriptionId: string; itemId: string; interval: Interval }): Promise<IntervalSwitchQuote>;
   /** The event `body` (the request's exact bytes) is, if `signature` is the provider's for it; SignatureInvalid otherwise. */
   verifyWebhook(body: Buffer, signature: string | undefined): Promise<WebhookEvent>;
   /** The subscription `id` as the provider has it now; null where it has none. */

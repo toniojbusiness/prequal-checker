@@ -254,6 +254,7 @@ const api: Api = {
     return "Thanks. Your report was sent: its reference is 3F2A9C1B. We'll look into it.";
   },
   reportShown: (open) => void reports.shown.push(open),
+  getSwitchQuote: async () => null,
   getRewards: async () => ({ state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null }),
   enterReferralCode: async () => ({ state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null }),
   redeemPromotion: async () => ({ state: "unknown", referral: null, referredBy: null, canEnterCode: false, promotion: null, canRedeem: false, notice: null }),

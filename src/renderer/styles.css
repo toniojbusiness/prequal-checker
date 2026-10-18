@@ -1230,10 +1230,14 @@ fieldset.field legend {
   gap: 2px 12px;
 }
 
+/* Each link whole; one that doesn't fit beside the other goes under it, at the end, never past the card. */
 .account-plan-switches {
   display: flex;
-  flex: none;
-  gap: 12px;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+  gap: 2px 12px;
   margin-left: auto;
 }
 

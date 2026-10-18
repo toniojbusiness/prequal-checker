@@ -1,7 +1,7 @@
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
 import { accountStatus } from "../lib/accountState.ts";
-import { type BillingOptions, billingDeps, billingPages, billingRefusal, fitsPlan } from "../lib/billing.ts";
+import { type BillingOptions, billingDeps, billingPages, billingRefusal, fitsPlan, intervalSwitchOf } from "../lib/billing.ts";
 import { businessOpen } from "../lib/business.ts";
 import { signedIn } from "../lib/caller.ts";
 import { json, jsonBody, route } from "../lib/http.ts";
@@ -27,8 +27,9 @@ import { BUSINESS_PLAN, isPlan, PLANS, RUN_PLAN } from "../lib/plans.ts";
  * move from Pro to Run saves the card now, and Pro runs to the end of the month paid for, then Run
  * follows (the webhook sets it so); a move from Run to Pro is Pro's checkout, which once paid takes
  * Run's place. A move between Pro monthly and Pro yearly, its subscription on and renewing, is the
- * customer portal's confirmation of it (the portal's settings charge the yearly price at once, less
- * the month's unused part, or credit the year's unused part to the charges after: stripeSetup.ts).
+ * customer portal's confirmation of it (the portal's settings start a new period at once, charging
+ * the yearly price less the month's unused part, or crediting the year's unused part to the charges
+ * after: stripeSetup.ts), whose amounts GET /billing/switch says first (billingSwitch.ts).
  * A move to a plan the account's computers or people don't fit is refused (409
  * plan_too_small): the terms say computers over the plan's must be removed first, and Run's any
  * number of people don't fit Pro's 2.
@@ -77,9 +78,8 @@ export function checkoutHandler(accounts: () => Accounts, options: BillingOption
       // Stripe's word on Pro, not the table's; Run has no subscription, so the table's word on it.
       const [live] = await provider.liveSubscriptions(customerId);
       // Pro the other way, monthly or yearly: the portal's confirmation of the move, for a subscription on and renewing (one ending, or moving to Run, is renewed in the portal first).
-      if (plan === "pro" && live?.plan === "pro" && live.interval && live.interval !== interval && (live.status === "active" || live.status === "trialing") && !live.cancelsAt && live.itemId) {
-        return portal("interval_switch", { subscriptionId: live.id, itemId: live.itemId });
-      }
+      const move = intervalSwitchOf(live);
+      if (plan === "pro" && move?.interval === interval) return portal("interval_switch", { subscriptionId: move.subscriptionId, itemId: move.itemId });
       const status = accountStatus({ ...record, owner: caller.owner }, now);
       const onRun = status.plan === RUN_PLAN && status.access.allowed;
       const movingToRun = status.subscription?.followedBy === RUN_PLAN;

@@ -1,4 +1,4 @@
-import type { PlanView, ProfileClaimView, ProfileLimit, UpgradeAction } from "./types";
+import type { PlanView, ProfileClaimView, ProfileLimit, SwitchQuoteView, UpgradeAction } from "./types";
 
 const NAMES = { pro: "Pro", run: "Run", business: "Business" } as const;
 
@@ -127,6 +127,39 @@ export const SWITCH_ACTIONS: Readonly<Record<"pro" | "proYearly" | "run" | "year
 };
 
 /**
+ * A Pro subscription's Switch to `to`, the other interval, saying what it comes to now where the
+ * backend quoted it (GET /billing/switch: Stripe's preview of the move, as the portal makes it):
+ * what is paid today, and what happens, at once and from today. Without a quote (asked, or the
+ * backend couldn't say), the switch as SWITCH_ACTIONS says it, and the portal shows the amounts.
+ * `day` writes the renewal's date.
+ */
+export function intervalSwitch(to: "month" | "year", quote: SwitchQuoteView | null, day: (iso: string) => string | null = () => null): PlanAction {
+  const plain = to === "year" ? SWITCH_ACTIONS.yearly : SWITCH_ACTIONS.monthly;
+  if (quote?.interval !== to) return plain;
+  const renews = day(quote.renewsAt);
+  const price = dollars(quote.priceCents);
+  const unused = dollars(quote.unusedCents);
+  // Credit on the account before (a referral's) pays what the move's own credit doesn't.
+  const balance = quote.creditCents ? 0 : Math.max(0, quote.priceCents - quote.unusedCents - quote.dueCents);
+  const andBalance = balance ? ` and ${dollars(balance)} of your account's credit` : "";
+  const charged = quote.dueCents ? `${dollars(quote.dueCents)} is charged now` : "nothing is charged now";
+  if (to === "year") {
+    return {
+      ...plain,
+      label: `Switch to yearly · ${quote.dueCents ? `pay ${dollars(quote.dueCents)} today` : "nothing to pay today"}`,
+      detail: `Pro yearly from today, instead of ${PLAN_PRICES.pro} a month: ${price} for the year, less ${unused} for the unused part of this month${andBalance}, so ${charged}. Your year starts today${renews ? ` and renews ${renews}` : ""}.`,
+    };
+  }
+  // The year's unused part pays the first month, from today; what is left of it pays the months after.
+  const pays = quote.creditCents ? `pays this month's ${price}, and the ${dollars(quote.creditCents)} left pays the months after` : `pays ${unused} of this month's ${price}${andBalance}`;
+  return {
+    ...plain,
+    label: quote.creditCents ? `Switch to monthly · ${unused} credit` : `Switch to monthly · ${quote.dueCents ? `pay ${dollars(quote.dueCents)} today` : "nothing to pay today"}`,
+    detail: `Pro monthly from today, instead of ${PLAN_PRICES.proYearly} a year: the unused part of your year, ${unused}, becomes credit that ${pays}, so ${charged}. The credit isn't paid back as money.${renews ? ` Your first month renews ${renews}.` : ""}`,
+  };
+}
+
+/**
  * OneProfile Business's checkout, at the monthly price the owner agreed for the account (null where
  * the backend didn't say): the one plan an invited account is offered.
  */
@@ -203,7 +236,7 @@ export interface DateFormat {
  * the terms to accept first (the card's terms form says that). A reason the app doesn't know is
  * said by the state alone.
  */
-export function planStatus(view: PlanView, now: number = Date.now(), format: DateFormat = {}): PlanStatus | null {
+export function planStatus(view: PlanView, now: number = Date.now(), format: DateFormat = {}, quote: SwitchQuoteView | null = null): PlanStatus | null {
   if (view.state === "unknown" || view.reason === "terms_required") return null;
   const name = view.plan ? NAMES[view.plan] : null;
   // With its year where it isn't this one's: a yearly Pro's renewal, a year ahead.
@@ -238,7 +271,9 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
       const when = view.plan === "run" ? `${PLAN_PRICES.run} a run` : renewal;
       // From Run, Pro either way; from Pro, Run (once its period paid for ends), and Pro the other way.
       const toRun = yearly ? { ...SWITCH_ACTIONS.run, detail: SWITCH_ACTIONS.run.detail?.replace("Pro month", "Pro year") } : SWITCH_ACTIONS.run;
-      const others = view.plan === "run" ? [SWITCH_ACTIONS.pro, SWITCH_ACTIONS.proYearly] : view.plan === "pro" ? [toRun, yearly ? SWITCH_ACTIONS.monthly : SWITCH_ACTIONS.yearly] : [];
+      // Pro the other way: with what it comes to now, where the backend quoted it.
+      const otherWay = intervalSwitch(yearly ? "month" : "year", view.cancelAtPeriodEnd ? null : quote, day);
+      const others = view.plan === "run" ? [SWITCH_ACTIONS.pro, SWITCH_ACTIONS.proYearly] : view.plan === "pro" ? [toRun, otherWay] : [];
       return {
         ...base,
         kind: "active",

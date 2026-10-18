@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import Stripe from "stripe";
 import { SignatureInvalid } from "../src/lib/payments.ts";
-import { paymentOf, PORTAL_METADATA_KEY, PORTAL_SETTINGS, providerSubscriptionOf, SIGNATURE_TOLERANCE_SECONDS, STRIPE_API_VERSION, stripeProvider, webhookEventOf } from "../src/lib/stripe.ts";
+import { paymentOf, PORTAL_METADATA_KEY, PORTAL_SETTINGS, providerSubscriptionOf, SIGNATURE_TOLERANCE_SECONDS, STRIPE_API_VERSION, stripeProvider, switchQuoteOf, webhookEventOf } from "../src/lib/stripe.ts";
 
 const SECRET = "whsec_test_secret_of_the_tests_0123456789";
 const period = { current_period_start: 1_791_979_200, current_period_end: 1_794_657_600 };
@@ -145,6 +145,22 @@ function fakeStripe() {
       configurations: { list: (params: unknown) => (asked.push(["billingPortal.configurations.list", params]), list([{ id: "bpc_other", metadata: {} }, { id: "bpc_manage", metadata: { [PORTAL_METADATA_KEY]: PORTAL_SETTINGS } }])) },
       sessions: { create: async (params: unknown) => (asked.push(["billingPortal.sessions.create", params]), { url: "https://billing.stripe.com/p/session/test_1" }) },
     },
+    invoices: {
+      // A monthly Pro's move to yearly, as Stripe previewed one on dev: its month's unused part credited, a year from now charged.
+      createPreview: async (params: unknown) => (
+        asked.push(["invoices.createPreview", params]),
+        {
+          total: 56419,
+          amount_due: 56419,
+          lines: {
+            data: [
+              { amount: -13481, period: { start: 1_793_153_255, end: 1_795_831_655 }, parent: { type: "subscription_item_details", subscription_item_details: { proration: true } } },
+              { amount: 69900, period: { start: 1_793_153_255, end: 1_824_689_255 }, parent: { type: "subscription_item_details", subscription_item_details: { proration: false } } },
+            ],
+          },
+        }
+      ),
+    },
     customers: {
       create: async (params: unknown, options: unknown) => (asked.push(["customers.create", [params, options]]), { id: "cus_new" }),
       retrieve: async (id: string, params: unknown) => {
@@ -272,6 +288,23 @@ test("a customer is made once an account (an idempotency key), and the portal op
   assert.deepEqual(live, ["sub_b"], "an ended one isn't live");
   assert.equal((await stripe.subscription("sub_c"))?.id, "sub_c");
   assert.equal(await stripe.subscription("sub_gone"), null);
+});
+
+test("a move between monthly and yearly is quoted from Stripe's preview of it as the portal makes it: at once, a new period from now, the unused part credited", async () => {
+  const { asked, stripe } = fakeStripe();
+  const quote = await stripe.quoteIntervalSwitch({ customerId: "cus_1", subscriptionId: "sub_b", itemId: "si_b", interval: "year" });
+  assert.deepEqual(asked.at(-1), [
+    "invoices.createPreview",
+    { customer: "cus_1", subscription: "sub_b", subscription_details: { items: [{ id: "si_b", price: "price_pro_y", quantity: 1 }], proration_behavior: "always_invoice", billing_cycle_anchor: { type: "now" } } },
+  ]);
+  assert.deepEqual(quote, { interval: "year", priceCents: 69900, unusedCents: 13481, dueCents: 56419, creditCents: 0, renewsAt: "2027-10-28T02:07:35Z", at: "2026-10-28T02:07:35Z" });
+  // Yearly to monthly, 30 days in (dev's preview): the year's unused part pays the first month, and the rest is left as credit.
+  const line = (amount: number, proration: boolean, end: number) => ({ amount, period: { start: 1_794_881_268, end }, parent: { type: "subscription_item_details" as const, subscription_item_details: { proration } } as never });
+  const monthly = switchQuoteOf({ total: -44255, amount_due: 0, lines: { data: [line(-64155, true, 1_823_825_268), line(19900, false, 1_797_473_268)] } }, "month");
+  assert.deepEqual(monthly, { interval: "month", priceCents: 19900, unusedCents: 64155, dueCents: 0, creditCents: 44255, renewsAt: "2026-12-17T02:07:48Z", at: "2026-11-17T02:07:48Z" });
+  // Credit on the balance before (a referral's) comes off what is due, and leaves the move's own credit at none.
+  assert.deepEqual([switchQuoteOf({ total: 56419, amount_due: 51419, lines: { data: [line(-13481, true, 1), line(69900, false, 1_826_000_000)] } }, "year")].map((q) => [q.dueCents, q.creditCents, q.priceCents]), [[51419, 0, 69900]]);
+  assert.throws(() => switchQuoteOf({ total: -100, amount_due: 0, lines: { data: [line(-100, true, 1)] } }, "year"), /no line for the new price/);
 });
 
 test("a card saved for Run is read from its setup session and made the customer's default; a move to Run sets Pro to end at its period's end, nothing prorated", async () => {

@@ -124,8 +124,8 @@ test("a first setup makes the products, Pro's monthly and yearly USD prices by l
   assert.equal(features.payment_method_update?.enabled, true);
   assert.deepEqual(
     features.subscription_update,
-    { enabled: true, default_allowed_updates: ["price"], products: [{ product: "oneprofile-pro", prices: stripe.prices.map((p) => p.id) }], proration_behavior: "always_invoice" },
-    "Pro between its monthly and yearly prices alone, at once, invoiced then: no move between the plans in the portal (a checkout makes it)",
+    { enabled: true, default_allowed_updates: ["price"], products: [{ product: "oneprofile-pro", prices: stripe.prices.map((p) => p.id) }], proration_behavior: "always_invoice", billing_cycle_anchor: "now" },
+    "Pro between its monthly and yearly prices alone, at once, a new period from then, invoiced then: no move between the plans in the portal (a checkout makes it)",
   );
   assert.equal(stripe.portals[0]?.default_return_url, "https://d1example.cloudfront.net/billing/done.html");
   assert.deepEqual(stripe.endpoints.map((e) => [e.url, e.api_version, e.enabled_events]), [["https://abc.execute-api.us-east-1.amazonaws.com/webhooks/stripe", STRIPE_API_VERSION, [...WEBHOOK_EVENTS]]]);

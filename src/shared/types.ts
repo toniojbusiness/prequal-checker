@@ -1066,6 +1066,28 @@ export interface PlanView {
 export type UpgradeAction = "subscribe" | "switch" | "resubscribe" | "fix-payment" | "manage" | "update-card" | "confirm-payment";
 
 /**
+ * What Pro's move between monthly and yearly comes to if it is made now (GET /billing/switch:
+ * Stripe's preview of it, as the customer portal makes it), for the Account card's Switch to yearly
+ * or Switch to monthly to say before the portal confirms it. In US cents.
+ */
+export interface SwitchQuoteView {
+  /** The interval it moves to. */
+  interval: "month" | "year";
+  /** The new price's charge for its first period, from now. */
+  priceCents: number;
+  /** The credit for the unused part of the period paid for. */
+  unusedCents: number;
+  /** What is charged at once. */
+  dueCents: number;
+  /** What is left on the account as credit for the charges after. */
+  creditCents: number;
+  /** When the new period renews (ISO 8601). */
+  renewsAt: string;
+  /** When it was quoted (ISO 8601): the move made later credits a little less. */
+  at: string;
+}
+
+/**
  * Why the last OneProfile Run run couldn't be paid for, so it didn't start (src/main/api/runService.ts),
  * for the Account card: its card refused, no card saved, or its bank asking the customer to confirm
  * the payment; with what to say and the one button that helps.
@@ -1666,6 +1688,8 @@ export interface Api {
   getUpgrade(): Promise<UpgradeView>;
   /** What such a button asks for, for `plan` where it buys one: Stripe's page, opened in the browser. */
   startUpgrade(action: UpgradeAction, plan?: "pro" | "run" | "business", interval?: "month" | "year"): Promise<UpgradeView>;
+  /** What Pro's move to its other interval comes to now, for the Account card's Switch to say; null where there is none to make, or the backend couldn't say. */
+  getSwitchQuote(): Promise<SwitchQuoteView | null>;
   /**
    * Makes an account, `agreed` being the terms checkbox (it must be ticked), and signs in to it: the
    * backend checks the email, and emails nothing. A friend's `referralCode`, if typed, is entered once the terms are accepted.

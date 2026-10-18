@@ -170,14 +170,17 @@ export async function setUpStripe(deps: SetupDeps, options: SetupOptions = {}): 
       // At the period's end: the terms keep access until the period ends, and refund nothing.
       subscription_cancel: { enabled: true, mode: "at_period_end" as const, proration_behavior: "none" as const, cancellation_reason: { enabled: true, options: ["too_expensive", "missing_features", "switched_service", "unused", "other"] as Array<"too_expensive" | "missing_features" | "switched_service" | "unused" | "other"> } },
       // Pro's prices alone, monthly and yearly (no plan's before, archived, nor Business's own): the move
-      // takes effect at once, invoiced then, the yearly price less the month's unused part, or the
-      // year's unused part credited to the monthly charges after (the terms, section 6). None is
-      // scheduled for the period's end: the portal can't cancel a subscription with a change scheduled.
+      // takes effect at once and starts a new billing period then, invoiced at once: the yearly price
+      // less the month's unused part, or the year's unused part credited to the monthly charges after
+      // (the terms, section 6), as GET /billing/switch quotes it. The billing day kept instead would
+      // make a yearly move buy only the rest of a year from the first month's day. None is scheduled
+      // for the period's end: the portal can't cancel a subscription with a change scheduled.
       subscription_update: {
         enabled: true,
         default_allowed_updates: ["price" as const],
         products: PRICED_PLANS.map((plan) => ({ product: PRODUCTS[plan].id, prices: INTERVALS.map((interval) => priceIdOf(priceIds, plan, interval)) })),
         proration_behavior: "always_invoice" as const,
+        billing_cycle_anchor: "now" as const,
       },
     },
     metadata: { [PORTAL_METADATA_KEY]: PORTAL_SETTINGS },

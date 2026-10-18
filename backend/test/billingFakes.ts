@@ -159,6 +159,16 @@ export function fakeProvider() {
       calls.push({ call: "createPortal", ...request });
       return { url: "https://billing.stripe.com/p/session/test_1" };
     },
+    async quoteIntervalSwitch(request) {
+      calls.push({ call: "quoteIntervalSwitch", ...request });
+      fail("quoteIntervalSwitch");
+      // As Stripe's preview: Pro's price for the interval from now, less half the period paid for unused.
+      const yearly = request.interval === "year";
+      const priceCents = yearly ? 69900 : 19900;
+      const unusedCents = yearly ? 9950 : 34950;
+      const total = priceCents - unusedCents;
+      return { interval: request.interval, priceCents, unusedCents, dueCents: Math.max(0, total), creditCents: Math.max(0, -total), renewsAt: yearly ? "2027-10-14T12:00:00Z" : "2026-11-14T12:00:00Z", at: "2026-10-14T12:00:00Z" };
+    },
     async verifyWebhook(body, signature) {
       const found = signature ? signed.get(signature) : undefined;
       if (!found || found.body !== body.toString("utf8")) throw new SignatureInvalid("No signatures found matching the expected signature for payload");

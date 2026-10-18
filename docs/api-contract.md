@@ -37,6 +37,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `GET /admin/reports/{reportId}` | token, active device, session, owner | built with problem reports | `reports.ts` | `adminService.ts` |
 | `POST /billing/checkout` | token, the terms, not disabled, not never billed | 8, built | `payments.ts` | `upgradeService.ts` |
 | `POST /billing/portal` | token | 8, built | `payments.ts` | `upgradeService.ts` |
+| `GET /billing/switch` | token, the terms, not disabled, not never billed | built with paying the difference to yearly | `payments.ts` | `upgradeService.ts` |
 | `POST /runs` | token, active device, session | built with OneProfile Run; charged as each run starts | `payments.ts` | `runService.ts` |
 | `POST /runs/{runId}/begin` | token, active device, session | built with Run charged as each run starts | `payments.ts` | `runService.ts` |
 | `POST /runs/{runId}/refund` | token, active device | built with Run charged as each run starts | `payments.ts` | `runService.ts` |
@@ -179,7 +180,8 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `profile_not_claimed` | `POST /runs` or `POST /trial/signups` for a person (`fingerprint`) the account didn't claim: a profile edited into another person past the plan's. The app claims it first (`POST /profiles/claim`) |
 | 403 | `trial_signups_used` | `POST /trial/signups` for a new site once the trial's sign-ups are all taken; `trial` (its counts) |
 | 409 | `no_billing_account` | `POST /billing/portal` for an account that never subscribed: it has no Stripe customer |
-| 409 | `business_invited` | `POST /billing/checkout` of `pro` or `run` for an account invited to OneProfile Business: its checkout is Business's |
+| 409 | `no_switch` | `GET /billing/switch` for an account with no Pro subscription on and renewing to move between monthly and yearly |
+| 409 | `business_invited` | `POST /billing/checkout` of `pro` or `run`, or `GET /billing/switch`, for an account invited to OneProfile Business: its checkout is Business's |
 | 409 | `business_is_tester` | `POST /admin/business` for a tester's account while its grant runs: end that first |
 | 409 | `business_exists` | `POST /admin/business` for an account invited already, its access still running: change its price instead |
 | 409 | `business_has_subscription` | `POST /admin/business` for an account with a subscription on (Pro's, paid ahead): invite it once it ends. Run can be invited |
@@ -1007,10 +1009,12 @@ business_invited`).
 - Pro the other way, monthly to yearly or yearly to monthly, for a Pro subscription on (`active`)
   and renewing (not set to end, nor moving to Run): the customer portal's confirmation of the
   move of its item to Pro's price for `interval` (a `subscription_update_confirm` flow, coming back
-  to `done.html`). The portal makes it at once, invoiced then (`always_invoice`): monthly to
-  yearly charges $699 less the unused part of the month; yearly to monthly credits the unused part
-  of the year to the customer's balance, which pays the monthly charges after. The same move is
-  in the portal's own page too (Manage), between Pro's two prices alone.
+  to `done.html`). The portal makes it at once, starting a new billing period then
+  (`billing_cycle_anchor: now`), invoiced then (`always_invoice`): monthly to yearly charges $699
+  less the unused part of the month, and the year runs from the move; yearly to monthly credits the
+  unused part of the year to the customer's balance, which pays the first month from the move and
+  the monthly charges after. The same move is in the portal's own page too (Manage), between Pro's
+  two prices alone. What it comes to is `GET /billing/switch`'s, below, which the app shows first.
 - A move between the plans: Pro (paid up) to Run is Run's checkout, which saves the card; once it
   is saved, the webhook sets Pro to end at its period's end, nothing prorated or refunded, and Run
   follows it then. Run to Pro is Pro's checkout; once Pro is paid for, it takes Run's place
@@ -1041,6 +1045,35 @@ to end a subscription it pays). The owner's account, which can't check out, has 
 ```
 
 Errors: `409 no_billing_account`, `403 device_removed`.
+
+### `GET /billing/switch`
+
+Token, refused as `POST /billing/checkout` is. What the account's move between Pro monthly and Pro
+yearly comes to if it is made now, for the app's Switch to yearly and Switch to monthly to say
+before the customer confirms it in the portal (the checkout route opens that): Stripe's preview of
+the move's invoice, made as the portal's settings make the move (at once, a new period from now,
+the unused part of the period paid for credited). Nothing is changed or charged. In US cents:
+
+```json
+200 { "interval": "year", "priceCents": 69900, "unusedCents": 13481, "dueCents": 56419, "creditCents": 0,
+      "renewsAt": "2027-10-28T02:07:35Z", "at": "2026-10-28T02:07:35Z" }
+```
+
+- `interval`: the one it moves to, the other than the subscription's. `priceCents`: the new
+  price's charge for its first period, from the move (less any discount the subscription has).
+  `unusedCents`: the credit for the unused part of the period paid for.
+- `dueCents`: what is charged to the card at once, the charge less the credit and less any credit
+  on the balance (a referral's); `creditCents`: what is left on the balance, where the credit is
+  more than the charge (yearly to monthly, most of the year left: `{ "interval": "month",
+  "priceCents": 19900, "unusedCents": 64155, "dueCents": 0, "creditCents": 44255 }`).
+- `renewsAt`: when the new period ends and renews; `at`: the time it is for. The move made later
+  credits a little less of the period paid for (under a cent a minute on Pro monthly), so the app
+  asks again once a quote is a minute old, and as the pointer comes to the Switch.
+
+Errors: `409 no_switch` (no Pro subscription on and renewing: none, Run, Business, one set to end or
+moving to Run, or one with a payment to fix, which the portal's own page takes first), `409
+business_invited`, `403 terms_required`, `403 account_disabled`, `403 billing_exempt`, `403
+device_removed`.
 
 ### `GET /account/data`
 
