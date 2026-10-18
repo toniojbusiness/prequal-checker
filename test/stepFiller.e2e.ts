@@ -1624,6 +1624,30 @@ app.whenReady().then(async () => {
     }
   }, 180_000);
 
+  await check("sends a CleanTalk page's form no sooner than 10 s after it loaded, and none once CleanTalk listed the profile's address (Kew Labs, Chaffree)", async () => {
+    const cleantalk = SIGNUP_FORM.replace("</form>", `<input type="hidden" name="ct_checkjs" value="0"></form><script>window.loadedAt = performance.now();</script>`).replace("window.created++;", "window.created++; window.sentAt = performance.now();");
+    await cdp.goto("data:text/html," + encodeURIComponent(cleantalk));
+    const logs: string[] = [];
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, log: (m: string) => void logs.push(m), handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+    assert.equal(await cdp.evaluate("window.created"), 1);
+    assert.ok((await cdp.evaluate<number>("window.sentAt")) >= 10_000, "sent 10 s or more after the page loaded");
+    assert.ok(logs.some((l) => /waiting \d+ s, as CleanTalk refuses a form sent too soon/.test(l)), logs.join(" | "));
+    assert.deepEqual(reasons, []);
+    // Listed: the form is filled but never sent, the run stopped with why.
+    await cdp.goto("data:text/html," + encodeURIComponent(cleantalk));
+    const stop = new Error("parked");
+    const parked: string[] = [];
+    const listedCtx = { ...signupCtx, cleantalkListed: () => "Chaffree", handOff: async (reason: string) => {
+      parked.push(reason);
+      throw stop;
+    } };
+    await assert.rejects(fillSteps(listedCtx, SIGNUP_RULES), stop);
+    assert.equal(await cdp.evaluate("window.created"), 0);
+    assert.match(parked[0] ?? "", /^CleanTalk, the anti-spam service this site uses, lists this profile's email address as a spam sender \(Chaffree said "Sender blacklisted"\)/);
+  }, 180_000);
+
   await check("never hides nor clicks past a bot check's box over a button (Aerin's PerimeterX frame)", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(`<button id="go" onclick="window.clicked = true">Continue</button>
       <div id="px-captcha" style="position:fixed;left:0;top:0;width:100%;height:100%;background:#fff"><iframe title="Human verification challenge" style="width:300px;height:100px;border:0"></iframe></div>`));

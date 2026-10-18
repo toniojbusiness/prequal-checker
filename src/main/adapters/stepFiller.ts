@@ -1,5 +1,6 @@
 import type { PasswordVariant, PrequalOutcome, SiteQuestionEntry } from "../../shared/types";
 import { DEEP, type Cdp } from "../cdp";
+import { CLEANTALK_MIN_MS, CLEANTALK_ON_PAGE, cleantalkSkip } from "./antiSpam";
 import { closeOfferPopup } from "./kit/overlays";
 import { blockerShowing, codeStepShowing, handOffIfBlocked, isCaptcha, theBlocker, type SiteBlocker } from "./guards";
 import { nameOf, nextPassword, ruleFromMessage, savedPasswords, withPassword } from "./passwords";
@@ -2666,6 +2667,21 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       if (!ctx.allowSubmit) return "final-step";
       if (createStayed >= CREATE_TRIES) {
         throw new Error(`The site kept showing its create page after ${CREATE_TRIES} clicks on "${create.text}", so the account wasn't made`);
+      }
+      // CleanTalk refuses a form sent too soon after its page loaded, and every form of a profile
+      // whose address it listed as a spam sender (antiSpam.ts).
+      if (await ctx.cdp.evaluate<boolean>(CLEANTALK_ON_PAGE).catch(() => false)) {
+        const listed = ctx.cleantalkListed?.();
+        if (listed) {
+          await handOff(cleantalkSkip(listed));
+          handedOff = scan.signature;
+          continue;
+        }
+        const since = await ctx.cdp.evaluate<number>("performance.now()").catch(() => CLEANTALK_MIN_MS);
+        if (since < CLEANTALK_MIN_MS) {
+          ctx.log(`Page ${page}: waiting ${Math.ceil((CLEANTALK_MIN_MS - since) / 1000)} s, as CleanTalk refuses a form sent too soon after its page loaded`);
+          await ctx.cdp.sleep(CLEANTALK_MIN_MS - since);
+        }
       }
       ctx.log(`Page ${page}: everything is filled, clicking "${create.text}"`);
       const sentAt = Date.now();

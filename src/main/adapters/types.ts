@@ -86,6 +86,11 @@ export interface AdapterContext {
    * that makes one address only so many new accounts (BigCommerce's) counts each click.
    */
   createClicked?(): void;
+  /**
+   * In a YOLO run: the site whose CleanTalk listed this profile's address as a spam sender, by
+   * name, or null where none has (antiSpam.ts). A CleanTalk page's form is then left unsent.
+   */
+  cleantalkListed?(): string | null;
 }
 
 /** What a run with AdapterContext.prequalSubmit did on the final step: submitted it, or left it for review and why. */

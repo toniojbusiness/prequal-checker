@@ -28,6 +28,7 @@ import { registerBackupIpc } from "./backupIpc";
 import { BackupSync } from "./backupSync";
 import { BUILD, HEALTH_EMAIL } from "./buildMode";
 import { followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
+import { antiSpamSkip, cleantalkListedBy } from "./adapters/antiSpam";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
 import type { Adapter, AdapterContext, EmailReader, SubmitReport } from "./adapters/types";
@@ -1398,6 +1399,8 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     createClicked: () => {
       createClicked = true;
     },
+    // A YOLO run leaves a CleanTalk page's form unsent once CleanTalk listed the profile's address.
+    ...(park && !testing ? { cleantalkListed: () => cleantalkListedBy(ledger.records(profile.email), (id) => adapters.find((a) => a.id === id)?.name ?? id) } : {}),
     log: (message) => status("running", message),
     // Between page steps: another computer has the account's session, so the run ends here, before
     // the next page is filled, never with a form half done.
@@ -1688,8 +1691,9 @@ function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mo
   }
   // A site that keeps one account per person, which this person has under another profile here:
   // left out for this profile (SiteRecord.skipped), not failed nor under Needs you (onePerPerson.ts).
-  const person = !trial && makesAccounts && result.state !== "cancelled"
-    ? personSkip({ id: adapter.id, platform }, { state, reason }, () => otherProfiles(), adapters.filter((a) => sitePlatform(a).id === platform.id).map((a) => a.id))
+  // So is a CleanTalk site, once CleanTalk listed this profile's address (antiSpam.ts).
+  const person = !trial && makesAccounts && result.state !== "cancelled" && (state === "failed" || state === "needs-user")
+    ? antiSpamSkip(reason, adapter.name) ?? personSkip({ id: adapter.id, platform }, { state, reason }, () => otherProfiles(), adapters.filter((a) => sitePlatform(a).id === platform.id).map((a) => a.id))
     : null;
   if (person) {
     const kept = ledger.record(profile.email, adapter.id, { state: result.state, done: false, reason: person, at, skipped: person });
