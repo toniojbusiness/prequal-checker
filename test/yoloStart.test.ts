@@ -2,14 +2,14 @@
 // run as ever, an Everything run of every section's sites in its order, each site once, said to
 // the backend once; a start the confirmation's count no longer matches, or one refused, saying
 // nothing to it; the request a caller sends checked; and where an Everything run is, for its
-// progress (src/renderer/yoloProgress.ts).
+// progress (src/shared/yoloProgress.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EVERYTHING, type SiteSection, type YoloRun, type YoloScope, type YoloStart } from "../src/shared/types";
 import { UNCHARGED, type StartedRun } from "../src/main/api/runService";
 import { runQueue } from "../src/main/yoloQueue";
 import { checkYoloStart, EVERYTHING_ORDER, everythingOrder, isScope, planSections, startYolo, type StartDeps } from "../src/main/yoloStart";
-import { sectionNow, sectionsOf } from "../src/renderer/yoloProgress";
+import { sectionNow, sectionsOf } from "../src/shared/yoloProgress";
 
 interface Site {
   id: string;

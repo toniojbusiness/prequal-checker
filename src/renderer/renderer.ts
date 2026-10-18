@@ -28,7 +28,7 @@ import { tally as joinTally } from "./text";
 import { initVirtualList } from "./virtualList";
 import { currentStep, FIRST_RUN_STEPS, type FirstRunState, type FirstRunStep, readFirstRun, stepsDone, testCandidates, testEnd, writeFirstRun } from "./firstRun";
 import { newSince, readSeen, writeSeen } from "./seenSites";
-import { leftText, rateText, sectionsOf, yoloProgress } from "./yoloProgress";
+import { leftText, rateText, sectionsOf, yoloProgress } from "../shared/yoloProgress";
 
 declare global {
   interface Window {

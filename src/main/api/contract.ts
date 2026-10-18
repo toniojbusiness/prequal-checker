@@ -741,3 +741,36 @@ export interface BackupUpload {
 export interface BackupDeleted {
   deleted: number;
 }
+
+/** A phone paired with this computer, as GET /phone/pairs lists it. */
+export interface PairedPhone {
+  pairId: string;
+  phone: { label?: string; platform?: string };
+  pairedAt: string;
+  /** Connected to the relay now. */
+  online: boolean;
+}
+
+/** POST /phone/pairing's body: the computer's half of a pairing. */
+export interface PairingStart {
+  pairId: string;
+  /** Its ECDH P-256 public key and its proof of the code, base64url (src/shared/phoneCrypto.ts). */
+  key: string;
+  proof: string;
+}
+
+/** GET /phone/pairing: the computer's offer, and the phone's answer once it came. */
+export interface PairingState {
+  pairing: { pairId: string; expiresAt: string; phone: { key: string; proof: string; label: string; platform: string; answeredAt: string } | null };
+}
+
+/** GET /phone/pairs. */
+export interface PairedPhones {
+  pairs: PairedPhone[];
+  max: number;
+}
+
+/** POST /phone/relay/ticket: the relay's address with a one-time ticket, until when. */
+export interface RelayTicket {
+  relay: { url: string; expiresAt: string };
+}

@@ -566,6 +566,51 @@ export interface ScheduledRun {
   passes: ScheduledPass[];
 }
 
+/** A phone paired with this computer, as the Phone card lists it. */
+export interface PairedPhoneView {
+  pairId: string;
+  /** What kind of phone it is ("iPhone"), and its platform ("ios", "android", "other"). */
+  label: string;
+  platform: string;
+  pairedAt: string;
+  /** The phone app is open and connected now. */
+  online: boolean;
+  /** It asked to be told when a YOLO run finishes. */
+  notifications: boolean;
+}
+
+/** A pairing under way, as the Phone card shows it: the code and the QR code of the phone app's address with it. */
+export interface PhonePairingView {
+  /** The code, as shown: "K7QM-3XRD". */
+  code: string;
+  /** The phone app's address with the code after its #, which the QR code holds. */
+  url: string;
+  /** The QR code, as an SVG path of its dark modules in a square of `size` units (its quiet zone in it). */
+  qr: { path: string; size: number };
+  expiresAt: string;
+  /** Waiting for the phone; the phone answered and its code is being checked; paired; or not, and why. */
+  phase: "waiting" | "checking" | "paired" | "failed";
+  message?: string;
+}
+
+/**
+ * The Phone card (src/main/phone/remote.ts): this computer's paired phones, remote control on or
+ * off, and a pairing under way. Unavailable in a build with no backend; signed out, nothing to show.
+ */
+export interface PhoneView {
+  state: "unavailable" | "signed-out" | "ready";
+  /** Remote control: the paired phones may start, stop and answer runs here. */
+  remote: boolean;
+  pairs: PairedPhoneView[];
+  /** How many phones a computer may have paired. */
+  max: number;
+  pairing: PhonePairingView | null;
+  /** Connected to the relay, listening for its phones. */
+  connected: boolean;
+  /** Why the backend couldn't be asked about the phones just now, in the user's words; null while it could. */
+  problem: string | null;
+}
+
 /** The scheduled run as the sidebar shows it. */
 export interface ScheduleView {
   schedule: Schedule | null;
