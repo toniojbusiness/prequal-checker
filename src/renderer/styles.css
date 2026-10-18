@@ -3155,6 +3155,11 @@ kbd {
   margin: 6px 0 4px;
 }
 
+.choice-option input:disabled + span {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .include-done {
   display: flex;
   align-items: center;
@@ -3235,6 +3240,12 @@ kbd {
 
 .yp-needs,
 .yp-failed {
+  font-weight: 550;
+}
+
+/* An Everything run's section now, over its pace. */
+.yp-section {
+  font-size: var(--text-sm);
   font-weight: 550;
 }
 

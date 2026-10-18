@@ -1,4 +1,4 @@
-import type { YoloRun, YoloSite } from "../shared/types";
+import { EVERYTHING, type SiteSection, type YoloPlan, type YoloRun, type YoloSite } from "../shared/types";
 
 /**
  * Where a YOLO run going on stands, for its card's progress header: worked out from the run alone
@@ -19,6 +19,34 @@ export interface YoloProgress {
   leftMs: number | null;
   /** The sites running now, in queue order. */
   running: YoloSite[];
+  /** An Everything run's section now (sectionNow), or null for a run of one section. */
+  section: SectionNow | null;
+}
+
+/** Where an Everything run is: the section it is in, and its place among the run's sections, from 1. */
+export interface SectionNow {
+  section: SiteSection;
+  at: number;
+  of: number;
+}
+
+/** Of an Everything run's sites, how many are in each section, in the order the run takes them, as its confirmation lists them. */
+export function sectionsOf(sites: readonly YoloSite[]): NonNullable<YoloPlan["sections"]> {
+  const counts = new Map<SiteSection, number>();
+  for (const s of sites) if (s.section) counts.set(s.section, (counts.get(s.section) ?? 0) + 1);
+  return [...counts].map(([section, count]) => ({ section, count, done: 0 }));
+}
+
+/**
+ * The section an Everything run is in: its first site running's (several at once can straddle
+ * two), or else its next queued one's, or else its last site's; null for a run of one section.
+ */
+export function sectionNow(run: YoloRun): SectionNow | null {
+  if (run.kind !== EVERYTHING) return null;
+  const sections = [...new Set(run.sites.map((s) => s.section).filter((s): s is SiteSection => !!s))];
+  const site = run.sites.find((s) => s.state === "running") ?? run.sites.find((s) => s.state === "queued") ?? run.sites.at(-1);
+  if (!site?.section) return null;
+  return { section: site.section, at: sections.indexOf(site.section) + 1, of: sections.length };
 }
 
 /** How far back the rate looks: long enough to smooth out one slow site, short enough to follow a change of pace. */
@@ -48,6 +76,7 @@ export function yoloProgress(run: YoloRun, now: number): YoloProgress {
     perMinute,
     leftMs: perMinute ? (left / perMinute) * 60_000 : null,
     running,
+    section: sectionNow(run),
   };
 }
 
