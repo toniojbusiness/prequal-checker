@@ -462,7 +462,12 @@ download from its CloudFront URL, and their installed apps update from it.
    environment's signed catalog, section 16), and refuses to go on if the build holds a site
    recipe anyway: a sites bundle, a source map naming a site file, or a script with a site's start
    page in it, in `dist/` before it is packaged and in each packaged app's `app.asar` after, with
-   `--skip-build` too. It builds the Windows installer (NSIS, x64) on Windows, or the Mac disk
+   `--skip-build` too. Its Electron is packaged with fuses set (`FUSES` in `scripts/release.mjs`),
+   and each packaged app's checked, in each architecture: it can't be run as plain Node
+   (`ELECTRON_RUN_AS_NODE`), given code through `NODE_OPTIONS` or a debugger through `--inspect`,
+   and runs only the `app.asar` packaged with it, checked against its hash (in the Mac's
+   `Info.plist`, which the signature covers, and in Windows' `OneProfile.exe`). The checkout's
+   build, the tests' and `npm run dist:win`'s keep Electron's defaults. It builds the Windows installer (NSIS, x64) on Windows, or the Mac disk
    image and zip (universal: Apple Silicon and Intel) on a Mac, checks the feed names the version
    and each file's SHA-512, and signs the Mac's zip, which its app installs itself: a statement of
    the file (its name, size, SHA-512, version and environment, `src/main/updateSignature.ts`)
@@ -481,7 +486,10 @@ download from its CloudFront URL, and their installed apps update from it.
    a pre-release such as `1.2.8-test.1` (a trial in dev) goes on the same feed as any version.
    Before a release that changes the installer, run **Actions > Check the Windows installer**
    (`.github/workflows/windows-installer.yml`): it installs prod's version on a Windows runner and
-   this one over it, open, closed and by its own update, with a fresh install and an uninstall.
+   this one over it, open, closed and by its own update, with a fresh install and an uninstall,
+   and one refusing to run as Node, with `NODE_OPTIONS` or under a debugger; a `cleaner` job runs
+   the app's own Windows run-folder cleaner (PowerShell, not the old `ELECTRON_RUN_AS_NODE` path) on
+   a Windows runner.
 3. The links to give customers, which always hold the newest release:
    `<DownloadsUrl>/releases/OneProfile-latest-win-x64.exe` and
    `<DownloadsUrl>/releases/OneProfile-latest-mac-universal.dmg`. CloudFront serves the new
@@ -545,7 +553,9 @@ Gatekeeper warns of a download as before. What it does:
   OneProfile Keychain is built once and committed, signed with the identity, and never changed:
   its cdhash is the same in every release (`KEYCHAIN_HELPER_CDHASHES`), so one Always Allow lasts.
   It gives the key to no program but OneProfile signed with the same certificate (the process that
-  runs it, by its code signature), and is hardened, so nothing can be loaded into it. The app asks
+  runs it, by its code signature), and is hardened, so nothing can be loaded into it. Nor can
+  another program run the signed app as its own (its fuses, step 2 above): as plain Node, with
+  `NODE_OPTIONS`, under `--inspect`, or with another `app.asar` in it. The app asks
   it silently first: where macOS would ask, the Keychain screen (`src/main/keychainScreen.ts`)
   says so before it does.
 - **A Mac installs only an update signed with it**: its own updates check the new copy against

@@ -12,6 +12,7 @@ on:
       - build/**
       - test/windows/**
       - scripts/release.mjs
+      - src/main/isolated.ts
       - package-lock.json
       - .github/workflows/windows-installer.yml
   workflow_dispatch:
@@ -64,6 +65,26 @@ jobs:
             release/prod/latest.yml
           if-no-files-found: error
           retention-days: 7
+  # The fuse-safe run-folder cleaner (src/main/isolated.ts's windowsCleaner), run on real Windows as
+  # the app runs it: a customer build can't be run as Node any more, so the Windows cleaner is
+  # PowerShell now, not the old ELECTRON_RUN_AS_NODE path. This builds no installer and installs
+  # nothing - it runs the exact command the app emits against a real temp run folder.
+  cleaner:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - run: npx esbuild src/main/isolated.ts --bundle --platform=node --format=esm --outfile=isolated-bundle.mjs --log-level=warning
+      - run: node test/windows/cleaner.mjs
   check:
     needs: build
     runs-on: windows-latest
@@ -80,6 +101,8 @@ jobs:
           - { case: restart-to-update, old: published, running: restart, mode: silent, flags: -SingleCopy -ExpectClean }
           - { case: update-on-quit, old: published, running: quit, mode: silent, flags: -SingleCopy -ExpectClean }
           - { case: fresh, old: "", running: none, mode: interactive, log: 'no installed version in Settings', flags: -SingleCopy -Uninstall -ExpectClean }
+          # What another program could make of the installed app (its fuses), and a script's run.
+          - { case: scripted, old: "", running: none, mode: interactive, flags: -Scripted -ExpectClean }
           # A customer who had staging's first Windows build (1.0.0, built on a Mac) before prod's,
           # then prod's installer: the history each case gives it before that.
           - { case: staging-uninstalled, old: staging/1.0.0, new: published, running: closed, mode: interactive, flags: -Unreachable=dzbvmexl5638v.cloudfront.net -UseFor=30 -Uninstalled -Cleaned }

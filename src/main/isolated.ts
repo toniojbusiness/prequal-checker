@@ -26,23 +26,24 @@ export function makeRunFolder(temp: string, prefix: "prequal-isolated-" | "prequ
 }
 
 /**
- * Removes what is in `dir` but `kept` (all of it, and the folder, when nothing is kept) once
- * process `pid` has ended: plain Node, as Electron runs it with ELECTRON_RUN_AS_NODE, for Windows,
- * which has no /bin/sh. Retried a while, as Windows removes no file a process still has open.
+ * The command that removes what is in `dir` but `kept` (all of it, and the folder, when nothing is
+ * kept) once process `pid` has ended, on Windows, which has no /bin/sh: Windows PowerShell, which
+ * every Windows the app runs on has (a customer's app can't run itself as Node: its RunAsNode fuse
+ * is off, scripts/release.mjs). Retried a while, as Windows removes no file a process still has
+ * open (each try a little later, as Node's rmSync retries). One line with no double quote in it, which PowerShell's -Command takes as it is.
  */
-const CLEANER = `
-const fs = require("fs");
-const path = require("path");
-const [dir, pid, kept] = process.argv.slice(1);
-const alive = () => { try { process.kill(Number(pid), 0); return true; } catch (err) { return err.code === "EPERM"; } };
-(function wait() {
-  if (alive()) return void setTimeout(wait, 200);
-  try {
-    for (const name of fs.readdirSync(dir)) if (!JSON.parse(kept).includes(name)) fs.rmSync(path.join(dir, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    if (!fs.readdirSync(dir).length) fs.rmdirSync(dir);
-  } catch {}
-})();
-`;
+export function windowsCleaner(dir: string, pid: number, kept: string[], systemRoot = process.env.SystemRoot ?? "C:\\Windows"): [string, string[]] {
+  const quoted = (text: string) => `'${text.replace(/'/g, "''")}'`;
+  const left = "@(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue | Where-Object { $kept -notcontains $_.Name })";
+  const script = [
+    `$dir = ${quoted(dir)}`,
+    `$kept = @(${kept.map(quoted).join(", ")})`,
+    `Wait-Process -Id ${pid} -ErrorAction SilentlyContinue`,
+    `foreach ($try in 1..10) { $left = ${left}; if (-not $left.Count) { break }; $left | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds (200 * $try) }`,
+    "if ((Test-Path -LiteralPath $dir) -and -not @(Get-ChildItem -LiteralPath $dir -Force).Count) { Remove-Item -LiteralPath $dir -Force }",
+  ].join("; ");
+  return [`${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`, ["-NoProfile", "-NonInteractive", "-Command", script]];
+}
 
 /**
  * Empties a run folder as its run ends: everything but what its log points to (KEPT), or with
@@ -55,8 +56,8 @@ export function endRunFolder(dir: string, all = false, afterExit = false, platfo
   if (afterExit) {
     try {
       if (platform === "win32") {
-        const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
-        spawn(process.execPath, ["-e", CLEANER, dir, String(pid), JSON.stringify(all ? [] : KEPT)], { detached: true, stdio: "ignore", windowsHide: true, env }).unref();
+        const [command, args] = windowsCleaner(dir, pid, all ? [] : KEPT);
+        spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
         return;
       }
       const keep = all ? "" : KEPT.map((name) => ` ! -name '${name}'`).join("");

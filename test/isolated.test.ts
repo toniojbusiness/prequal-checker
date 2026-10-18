@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, wr
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { endRunFolder, makeRunFolder, STALE_MS, sweepRunFolders } from "../src/main/isolated";
+import { endRunFolder, KEPT, makeRunFolder, STALE_MS, sweepRunFolders, windowsCleaner } from "../src/main/isolated";
 
 function withTemp(body: (temp: string) => void): void {
   const temp = mkdtempSync(path.join(tmpdir(), "pq-runfolders-"));
@@ -63,4 +63,14 @@ test("a start removes run folders a day old that no running process holds, and n
     assert.equal(removed, 2);
     assert.deepEqual([stale, fresh, held, old, other].map(existsSync), [false, true, true, false, true]);
   });
+});
+
+test("on Windows a run folder is emptied after the run by Windows PowerShell, never by the app run as Node, which a customer's can't", () => {
+  const [command, args] = windowsCleaner("C:\\Users\\Jo O'Neil\\AppData\\Local\\Temp\\prequal-isolated-x1", 4242, KEPT, "C:\\WINDOWS");
+  assert.equal(command, "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+  assert.deepEqual(args.slice(0, -1), ["-NoProfile", "-NonInteractive", "-Command"]);
+  const script = args.at(-1)!;
+  assert.ok(!/["\r\n]/.test(script), "one line, no double quote: what -Command takes as it is");
+  assert.ok(script.startsWith("$dir = 'C:\\Users\\Jo O''Neil\\AppData\\Local\\Temp\\prequal-isolated-x1'; $kept = @('page-shapes', 'explore', 'dumps', 'blocked-hosts'); Wait-Process -Id 4242 "), script);
+  assert.match(windowsCleaner("C:\\t\\prequal-snapshot-x", 1, [])[1].at(-1)!, /\$kept = @\(\);/, "a snapshot's keeps nothing");
 });
