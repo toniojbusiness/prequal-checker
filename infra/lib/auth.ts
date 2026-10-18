@@ -24,7 +24,8 @@ import { BackendFunction, type FeatureProps } from "./feature.ts";
  * code is emailed at sign-up, as the pre sign-up trigger checks the address and confirms the account.
  * The only email the user pool sends is a forgotten password's code, with Cognito's own sender, and
  * a password reset with it signs out every computer on the account (the post confirmation trigger).
- * And the owners group: the owner's account, unrestricted and never billed (backend/src/lib/roles.ts).
+ * And the owners group: the owner's account, unrestricted and never billed (backend/src/lib/roles.ts);
+ * and the phone app's own client, the phone companion's.
  */
 export class Auth extends Construct {
   /** The group of the owner's account (backend/src/lib/roles.ts' OWNER_GROUP): only the admin script, with the operator's own credentials, puts an account in it. */
@@ -33,6 +34,8 @@ export class Auth extends Construct {
   static readonly OWNERS_GROUP_ID = "AuthOwnersGroupAA681D42";
   readonly userPool: UserPool;
   readonly appClient: UserPoolClient;
+  /** The phone app's client (docs/aws-architecture.md, "The phone companion, as built"): its tokens are for the phone's routes alone (api.ts, PhoneJwt). */
+  readonly phoneClient: UserPoolClient;
 
   constructor(scope: Construct, id: string, props: FeatureProps & { data: Data }) {
     super(scope, id);
@@ -99,6 +102,22 @@ export class Auth extends Construct {
       idTokenValidity: Duration.hours(1),
       refreshTokenValidity: Duration.days(30),
     });
+    // The phone app's (src/phone/), as public as the desktop's and signing in the same way (SRP,
+    // its device remembered), a client of its own so its tokens open the phone's routes and no
+    // other: the API's default authorizer takes the desktop's alone.
+    this.phoneClient = this.userPool.addClient("PhoneClient", {
+      userPoolClientName: `${prefix}-phone`,
+      generateSecret: false,
+      authFlows: { userSrp: true },
+      disableOAuth: true,
+      supportedIdentityProviders: [UserPoolClientIdentityProvider.COGNITO],
+      preventUserExistenceErrors: true,
+      enableTokenRevocation: true,
+      authSessionValidity: Duration.minutes(10),
+      accessTokenValidity: Duration.hours(1),
+      idTokenValidity: Duration.hours(1),
+      refreshTokenValidity: Duration.days(30),
+    });
     // The owner's account, named in its access token's cognito:groups. No function may add a user
     // to it (none is granted a group call), so nothing in the app or the API can grant the role.
     const owners = new CfnUserPoolGroup(this, "OwnersGroup", {
@@ -122,5 +141,7 @@ export class Auth extends Construct {
       statements: [new PolicyStatement({ actions: ["cognito-idp:AdminUserGlobalSignOut"], resources: [this.userPool.userPoolArn] })],
     });
     (this.appClient.node.defaultChild as CfnUserPoolClient).overrideLogicalId("DesktopClient");
+    // Fixed as the desktop's is: a new one would sign every phone out.
+    (this.phoneClient.node.defaultChild as CfnUserPoolClient).overrideLogicalId("PhoneClient");
   }
 }

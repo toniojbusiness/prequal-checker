@@ -1,6 +1,6 @@
 import { Duration, Lazy, RemovalPolicy, Stack } from "aws-cdk-lib";
 import { AccessLogFormat } from "aws-cdk-lib/aws-apigateway";
-import { type CfnStage, HttpApi, HttpMethod, HttpNoneAuthorizer, HttpStage, LogGroupLogDestination } from "aws-cdk-lib/aws-apigatewayv2";
+import { type CfnStage, CorsHttpMethod, HttpApi, HttpMethod, HttpNoneAuthorizer, HttpStage, LogGroupLogDestination } from "aws-cdk-lib/aws-apigatewayv2";
 import { HttpUserPoolAuthorizer } from "aws-cdk-lib/aws-apigatewayv2-authorizers";
 import { HttpLambdaIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations";
 import { Alarm, ComparisonOperator, TreatMissingData } from "aws-cdk-lib/aws-cloudwatch";
@@ -16,8 +16,10 @@ import { BackendFunction, type FeatureProps } from "./feature.ts";
 
 /**
  * The HTTP API, docs/api-contract.md's routes, and GET /health. Every route takes a Cognito access
- * token unless it is added open, as /health is. No CORS: the desktop app calls it from its main
- * process, never from a web page. Every route the app calls refuses an app older than the
+ * token unless it is added open, as /health is: the desktop app's client's, or for the phone app's
+ * routes (/phone/app/...), the phone app's client's alone (PhoneJwt). The desktop app calls it from
+ * its main process, never from a web page; the phone app is a web page (src/phone/), served from the
+ * downloads distribution, so CORS lets that origin, and no other, call it from a browser. Every route the app calls refuses an app older than the
  * environment's minimum version (backend/src/lib/appVersion.ts), which its function reads from an
  * SSM parameter the administrator's script sets: none until one is set.
  */
@@ -31,15 +33,30 @@ export class Api extends Construct {
   readonly minimumAppVersion: { name: string; arn: string };
   /** The routes throttled below the stage's default, by route key: API Gateway's RouteSettings. */
   private readonly throttled: Record<string, { ThrottlingRateLimit: number; ThrottlingBurstLimit: number }> = {};
+  /** The phone app's routes' authorizer: the phone app's client's tokens, and no other's. */
+  private readonly phoneAuthorizer: HttpUserPoolAuthorizer;
 
-  constructor(scope: Construct, id: string, props: FeatureProps & { auth: Auth }) {
+  constructor(scope: Construct, id: string, props: FeatureProps & { auth: Auth; phoneOrigin: string }) {
     super(scope, id);
-    const { config, prefix, auth } = props;
+    const { config, prefix, auth, phoneOrigin } = props;
     // backend/src/lib/appVersion.ts' minimumParameterName.
     const name = `/prequal-checker/${config.name}/min-app-version`;
     this.minimumAppVersion = { name, arn: Stack.of(this).formatArn({ service: "ssm", resource: "parameter", resourceName: name.slice(1) }) };
     const authorizer = new HttpUserPoolAuthorizer("CognitoJwt", auth.userPool, { userPoolClients: [auth.appClient], identitySource: ["$request.header.Authorization"] });
-    this.httpApi = new HttpApi(this, "HttpApi", { apiName: prefix, description: `Prequal Checker API (${config.name})`, createDefaultStage: false, defaultAuthorizer: authorizer });
+    this.phoneAuthorizer = new HttpUserPoolAuthorizer("PhoneJwt", auth.userPool, { userPoolClients: [auth.phoneClient], identitySource: ["$request.header.Authorization"] });
+    this.httpApi = new HttpApi(this, "HttpApi", {
+      apiName: prefix,
+      description: `Prequal Checker API (${config.name})`,
+      createDefaultStage: false,
+      defaultAuthorizer: authorizer,
+      // The phone app's page alone (its origin: the downloads distribution's) may call it from a browser.
+      corsPreflight: {
+        allowOrigins: [phoneOrigin],
+        allowMethods: [CorsHttpMethod.GET, CorsHttpMethod.POST, CorsHttpMethod.DELETE],
+        allowHeaders: ["authorization", "content-type"],
+        maxAge: Duration.days(1),
+      },
+    });
     const accessLogs = new LogGroup(this, "AccessLogs", { logGroupName: `/aws/apigateway/${prefix}`, retention: config.logRetention, removalPolicy: RemovalPolicy.DESTROY });
     const stage = new HttpStage(this, "DefaultStage", {
       httpApi: this.httpApi,
@@ -97,15 +114,18 @@ export class Api extends Construct {
    * requests costs more than its own (calls a provider that limits the account's calls). `fn` reads
    * the minimum app version, which it refuses an older app below, unless the app never calls the
    * route (`fromApp` false: Stripe's webhook) or it answers every version (`anyVersion`: a problem
-   * report, which the Update required screen sends too).
+   * report, which the Update required screen sends too). A `phone` route (the phone app's) takes the
+   * phone app's client's tokens alone, and answers every version: the phone app is always the one
+   * published.
    */
-  route(method: keyof typeof HttpMethod, path: string, fn: LambdaFunction, options: { open?: boolean; throttle?: { rateLimit: number; burstLimit: number }; fromApp?: boolean; anyVersion?: boolean } = {}): void {
-    if (options.fromApp !== false && !options.anyVersion) {
+  route(method: keyof typeof HttpMethod, path: string, fn: LambdaFunction, options: { open?: boolean; phone?: boolean; throttle?: { rateLimit: number; burstLimit: number }; fromApp?: boolean; anyVersion?: boolean } = {}): void {
+    if (options.fromApp !== false && !options.anyVersion && !options.phone) {
       fn.addEnvironment("MIN_APP_VERSION_PARAMETER", this.minimumAppVersion.name);
       fn.addToRolePolicy(new PolicyStatement({ actions: ["ssm:GetParameter"], resources: [this.minimumAppVersion.arn] }));
     }
     const name = `${method}${path.replace(/[^A-Za-z0-9]/g, "")}`;
-    const routes = this.httpApi.addRoutes({ path, methods: [HttpMethod[method]], integration: new HttpLambdaIntegration(name, fn), ...(options.open ? { authorizer: new HttpNoneAuthorizer() } : {}) });
+    const authorizer = options.open ? new HttpNoneAuthorizer() : options.phone ? this.phoneAuthorizer : undefined;
+    const routes = this.httpApi.addRoutes({ path, methods: [HttpMethod[method]], integration: new HttpLambdaIntegration(name, fn), ...(authorizer ? { authorizer } : {}) });
     if (!options.throttle) return;
     this.throttled[`${method} ${path}`] = { ThrottlingRateLimit: options.throttle.rateLimit, ThrottlingBurstLimit: options.throttle.burstLimit };
     // A stage's route settings name routes that must be there first: CloudFormation refuses a key it can't find.

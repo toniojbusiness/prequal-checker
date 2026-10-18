@@ -19,9 +19,15 @@ function synth(name: EnvironmentName, config: EnvironmentConfig = deployable[nam
 }
 
 /** Every function, by its name after the environment's prefix. */
-const FUNCTIONS = ["preSignUp", "postConfirmation", "health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "sessionsLease", "sessionsRelease", "profilesClaim", "trialSignups", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "adminBusinessCreate", "adminBusinessList", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "adminCustomers", "adminRuns", "siteRequestsCreate", "adminSiteRequestsList", "adminSiteRequestsStatus", "billingCheckout", "billingPortal", "billingSwitch", "runsStart", "runsBegin", "runsRefund", "runsSweep", "stripeWebhook", "referralsClaim", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd", "reportsCreate", "adminReportsList", "adminReportsGet", "accountData", "accountDelete", "backupGet", "backupVersions", "backupVersion", "backupUpload", "backupDelete"];
+const FUNCTIONS = ["preSignUp", "postConfirmation", "health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "sessionsLease", "sessionsRelease", "profilesClaim", "trialSignups", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "adminBusinessCreate", "adminBusinessList", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "adminCustomers", "adminRuns", "siteRequestsCreate", "adminSiteRequestsList", "adminSiteRequestsStatus", "billingCheckout", "billingPortal", "billingSwitch", "runsStart", "runsBegin", "runsRefund", "runsSweep", "stripeWebhook", "referralsClaim", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd", "reportsCreate", "adminReportsList", "adminReportsGet", "accountData", "accountDelete", "backupGet", "backupVersions", "backupVersion", "backupUpload", "backupDelete", "phonePairingStart", "phonePairingGet", "phonePairingCancel", "phonePairsCreate", "phonePairsList", "phonePairsRemove", "relayTicket", "relaySend", "phoneAppPairingGet", "phoneAppPairingAnswer", "phoneAppUnpair", "phoneAppTicket", "phoneAppSend", "relayConnect", "relayDisconnect"];
+/** The phone companion's functions: the computer's routes, the phone app's, and the relay's own. */
+const PHONE_FUNCTIONS = FUNCTIONS.slice(FUNCTIONS.indexOf("phonePairingStart"));
 /** Every route. */
-const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /admin/business", "GET /admin/business", "POST /admin/business/{userId}/price", "POST /admin/business/{userId}/end", "GET /admin/overview", "GET /admin/customers", "GET /admin/runs", "POST /site-requests", "GET /admin/site-requests", "POST /admin/site-requests/{domain}", "POST /billing/checkout", "POST /billing/portal", "GET /billing/switch", "POST /runs", "POST /runs/{runId}/begin", "POST /runs/{runId}/refund", "POST /webhooks/stripe", "POST /referrals/claim", "POST /promotions/redeem", "POST /admin/promotions", "GET /admin/promotions", "POST /admin/promotions/{promotionId}/end", "POST /reports", "POST /reports/signed-out", "GET /admin/reports", "GET /admin/reports/{reportId}", "GET /account/data", "DELETE /account", "GET /backup", "GET /backup/versions", "GET /backup/versions/{versionId}", "POST /backup/upload", "DELETE /backup"];
+const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /admin/business", "GET /admin/business", "POST /admin/business/{userId}/price", "POST /admin/business/{userId}/end", "GET /admin/overview", "GET /admin/customers", "GET /admin/runs", "POST /site-requests", "GET /admin/site-requests", "POST /admin/site-requests/{domain}", "POST /billing/checkout", "POST /billing/portal", "GET /billing/switch", "POST /runs", "POST /runs/{runId}/begin", "POST /runs/{runId}/refund", "POST /webhooks/stripe", "POST /referrals/claim", "POST /promotions/redeem", "POST /admin/promotions", "GET /admin/promotions", "POST /admin/promotions/{promotionId}/end", "POST /reports", "POST /reports/signed-out", "GET /admin/reports", "GET /admin/reports/{reportId}", "GET /account/data", "DELETE /account", "GET /backup", "GET /backup/versions", "GET /backup/versions/{versionId}", "POST /backup/upload", "DELETE /backup", "POST /phone/pairing", "GET /phone/pairing", "DELETE /phone/pairing", "POST /phone/pairs", "GET /phone/pairs", "DELETE /phone/pairs/{pairId}", "POST /phone/relay/ticket", "POST /phone/relay/send", "GET /phone/app/pairing", "POST /phone/app/pairing", "DELETE /phone/app/pair", "POST /phone/app/ticket", "POST /phone/app/send"];
+/** The phone app's routes: its own client's tokens alone. */
+const PHONE_ROUTES = ROUTES.filter((key) => key.includes(" /phone/app/"));
+/** The relay's routes (the WebSocket API's). */
+const RELAY_ROUTES = ["$connect", "$disconnect", "ping"];
 /** The routes open to anyone: the health check, Stripe's webhook, whose every request's signature the function checks, and a problem reported signed out, a few a day an installation and a network. */
 const OPEN = ["GET /health", "POST /webhooks/stripe", "POST /reports/signed-out"];
 
@@ -61,9 +67,9 @@ function permissions(template: Template): Record<string, Array<{ actions: string
   return byFunction;
 }
 
-/** The route `key` ("GET /health") of the API. */
+/** The route `key` ("GET /health") of the HTTP API. */
 function route(template: Template, key: string): Record<string, unknown> {
-  const routes = Object.values(template.findResources("AWS::ApiGatewayV2::Route")).map((r) => r.Properties as Record<string, unknown>);
+  const routes = Object.values(template.findResources("AWS::ApiGatewayV2::Route")).map((r) => r.Properties as Record<string, unknown>).filter((r) => !RELAY_ROUTES.includes(r.RouteKey as string));
   const found = routes.find((r) => r.RouteKey === key);
   assert.ok(found, `route ${key}`);
   return found;
@@ -75,23 +81,26 @@ for (const name of ENVIRONMENTS) {
   test(`${name}: the backend's resources, named for the environment`, () => {
     template.resourceCountIs("AWS::DynamoDB::Table", 1);
     template.resourceCountIs("AWS::Cognito::UserPool", 1);
-    template.resourceCountIs("AWS::Cognito::UserPoolClient", 1);
-    template.resourceCountIs("AWS::ApiGatewayV2::Api", 1);
-    template.resourceCountIs("AWS::ApiGatewayV2::Stage", 1);
-    template.resourceCountIs("AWS::ApiGatewayV2::Authorizer", 1);
+    // The desktop app's client and the phone app's.
+    template.resourceCountIs("AWS::Cognito::UserPoolClient", 2);
+    // The HTTP API and the phone relay, each with its stage; the desktop app's authorizer and the phone app's.
+    template.resourceCountIs("AWS::ApiGatewayV2::Api", 2);
+    template.resourceCountIs("AWS::ApiGatewayV2::Stage", 2);
+    template.resourceCountIs("AWS::ApiGatewayV2::Authorizer", 2);
     template.resourceCountIs("AWS::Lambda::Function", FUNCTIONS.length);
     template.resourceCountIs("AWS::SecretsManager::Secret", 2);
     template.resourceCountIs("AWS::KMS::Key", 1);
     template.resourceCountIs("AWS::S3::Bucket", 4);
     template.hasResourceProperties("AWS::DynamoDB::Table", { TableName: `prequal-checker-${name}` });
     template.hasResourceProperties("AWS::Cognito::UserPool", { UserPoolName: `prequal-checker-${name}` });
-    template.hasResourceProperties("AWS::ApiGatewayV2::Api", { Name: `prequal-checker-${name}` });
+    template.hasResourceProperties("AWS::ApiGatewayV2::Api", { Name: `prequal-checker-${name}`, ProtocolType: "HTTP" });
+    template.hasResourceProperties("AWS::ApiGatewayV2::Api", { Name: `prequal-checker-${name}-relay`, ProtocolType: "WEBSOCKET", RouteSelectionExpression: "$request.body.action" });
     for (const fn of FUNCTIONS) template.hasResourceProperties("AWS::Lambda::Function", { FunctionName: `prequal-checker-${name}-${fn}` });
     template.hasResourceProperties("AWS::KMS::Alias", { AliasName: `alias/prequal-checker-${name}-catalog` });
     template.hasResourceProperties("AWS::Lambda::Function", { Tags: Match.arrayWith([{ Key: "environment", Value: name }]) });
   });
 
-  test(`${name}: GET /health, Stripe's webhook and the signed-out problem report are open, every other route takes a Cognito token, and nothing else is routed`, () => {
+  test(`${name}: GET /health, Stripe's webhook and the signed-out problem report are open, every other route takes a Cognito token (the phone app's routes its own client's alone), and nothing else is routed`, () => {
     for (const key of OPEN) {
       const open = route(template, key);
       assert.equal(open.AuthorizationType, "NONE", key);
@@ -102,19 +111,28 @@ for (const name of ENVIRONMENTS) {
       assert.equal(signedIn.AuthorizationType, "JWT", key);
       assert.ok(signedIn.AuthorizerId, key);
     }
-    template.resourceCountIs("AWS::ApiGatewayV2::Route", ROUTES.length);
-    template.hasResourceProperties("AWS::ApiGatewayV2::Authorizer", {
-      AuthorizerType: "JWT",
-      IdentitySource: ["$request.header.Authorization"],
-      JwtConfiguration: { Audience: [{ Ref: Match.stringLikeRegexp("DesktopClient") }], Issuer: Match.anyValue() },
-    });
+    template.resourceCountIs("AWS::ApiGatewayV2::Route", ROUTES.length + RELAY_ROUTES.length);
+    const authorizers = Object.entries(template.findResources("AWS::ApiGatewayV2::Authorizer"));
+    const audience = (client: string) => authorizers.find(([, a]) => JSON.stringify(a.Properties.JwtConfiguration.Audience) === JSON.stringify([{ Ref: client }]))?.[0];
+    const desktop = audience("DesktopClient");
+    const phone = audience("PhoneClient");
+    assert.ok(desktop && phone, "an authorizer of each client's tokens, each taking that client's alone");
+    for (const [, a] of authorizers) assert.deepEqual([a.Properties.AuthorizerType, a.Properties.IdentitySource], ["JWT", ["$request.header.Authorization"]]);
+    for (const key of ROUTES.filter((key) => !OPEN.includes(key))) {
+      assert.deepEqual(route(template, key).AuthorizerId, { Ref: PHONE_ROUTES.includes(key) ? phone : desktop }, key);
+    }
   });
 
-  test(`${name}: an HTTP API with no CORS, throttled, logging each request`, () => {
-    const api = only(template, "AWS::ApiGatewayV2::Api");
-    assert.equal(api.Properties.ProtocolType, "HTTP");
-    assert.equal(api.Properties.CorsConfiguration, undefined);
-    const stage = only(template, "AWS::ApiGatewayV2::Stage");
+  test(`${name}: an HTTP API whose CORS admits the phone app's page alone, throttled, logging each request`, () => {
+    const api = Object.values(template.findResources("AWS::ApiGatewayV2::Api")).find((a) => a.Properties.ProtocolType === "HTTP")!;
+    // The downloads distribution's origin, which serves the phone app (scripts/phone-app.mjs): no other page may call it from a browser.
+    assert.equal(api.Properties.CorsConfiguration.AllowOrigins.length, 1);
+    assert.match(JSON.stringify(api.Properties.CorsConfiguration.AllowOrigins[0]), /https:\/\/.*DistributionCdn.*DomainName/);
+    assert.deepEqual(api.Properties.CorsConfiguration.AllowMethods, ["GET", "POST", "DELETE"]);
+    assert.deepEqual(api.Properties.CorsConfiguration.AllowHeaders, ["authorization", "content-type"]);
+    assert.equal(api.Properties.CorsConfiguration.AllowCredentials, undefined, "no cookies: the token is a header");
+    assert.equal(api.Properties.CorsConfiguration.MaxAge, 86400);
+    const stage = Object.values(template.findResources("AWS::ApiGatewayV2::Stage")).find((st) => st.Properties.StageName === "$default")!;
     assert.equal(stage.Properties.StageName, "$default");
     assert.deepEqual(stage.Properties.DefaultRouteSettings, { ThrottlingRateLimit: environments[name].throttle.rateLimit, ThrottlingBurstLimit: environments[name].throttle.burstLimit });
     // The routes that call Stripe a few times a request have limits of their own, well inside what Stripe allows the account.
@@ -159,7 +177,7 @@ for (const name of ENVIRONMENTS) {
 
   test(`${name}: every log group is kept ${environments[name].logRetention} days`, () => {
     const groups = Object.values(template.findResources("AWS::Logs::LogGroup"));
-    assert.equal(groups.length, FUNCTIONS.length + 1, "each function's, and the API's access log");
+    assert.equal(groups.length, FUNCTIONS.length + 2, "each function's, and the API's and the relay's access logs");
     for (const group of groups) assert.equal(group.Properties.RetentionInDays, environments[name].logRetention);
     for (const fn of Object.values(template.findResources("AWS::Lambda::Function"))) {
       assert.equal(fn.Properties.LoggingConfig.LogFormat, "JSON");
@@ -335,6 +353,42 @@ for (const name of ENVIRONMENTS) {
       Object.entries(allowed).filter(([, statements]) => JSON.stringify(statements).includes("BackupBucket")).map(([fn]) => fn).sort(),
       ["accountData", "accountDelete", "backupDelete", "backupGet", "backupUpload", "backupVersion", "backupVersions"].map((fn) => `prequal-checker-${name}-${fn}`),
     );
+    // The phone companion: the account's partition and its phone partition read, and only the writes
+    // each makes; the relay's connections posted to (and closed) by those that tell the other side
+    // something, and no other function.
+    const posting = ["execute-api:ManageConnections"];
+    const phoneCalls: Record<string, string[]> = {
+      phonePairingStart: ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"],
+      phonePairingGet: ["dynamodb:Query"],
+      phonePairingCancel: ["dynamodb:DeleteItem", "dynamodb:Query"],
+      phonePairsCreate: ["dynamodb:DeleteItem", "dynamodb:PutItem", "dynamodb:Query"],
+      phonePairsList: ["dynamodb:Query"],
+      phonePairsRemove: ["dynamodb:DeleteItem", "dynamodb:Query"],
+      relayTicket: ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"],
+      relaySend: ["dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:UpdateItem"],
+      phoneAppPairingGet: ["dynamodb:Query", "dynamodb:UpdateItem"],
+      phoneAppPairingAnswer: ["dynamodb:Query", "dynamodb:UpdateItem"],
+      phoneAppUnpair: ["dynamodb:DeleteItem", "dynamodb:Query"],
+      phoneAppTicket: ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"],
+      phoneAppSend: ["dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:UpdateItem"],
+      relayConnect: ["dynamodb:DeleteItem", "dynamodb:PutItem", "dynamodb:Query"],
+      relayDisconnect: ["dynamodb:DeleteItem", "dynamodb:Query"],
+    };
+    const posts = ["phonePairsCreate", "phonePairsRemove", "relaySend", "phoneAppUnpair", "phoneAppSend", "relayConnect", "relayDisconnect"];
+    assert.deepEqual(Object.keys(phoneCalls).sort(), [...PHONE_FUNCTIONS].sort());
+    for (const [fn, actions] of Object.entries(phoneCalls)) {
+      const made = calls(fn)!;
+      assert.deepEqual(made[0], { actions, resource: table }, fn);
+      if (posts.includes(fn)) {
+        assert.equal(made.length, 2, fn);
+        assert.deepEqual(made[1]!.actions, posting, fn);
+        assert.match(JSON.stringify(made[1]!.resource), /PhonesRelay.*\/\*\/@connections\/\*/, fn);
+      } else assert.equal(made.length, 1, fn);
+    }
+    assert.deepEqual(
+      Object.entries(allowed).filter(([, statements]) => JSON.stringify(statements).includes("execute-api:")).map(([fn]) => fn).sort(),
+      posts.map((fn) => `prequal-checker-${name}-${fn}`).sort(),
+    );
     for (const [fn, statements] of Object.entries(allowed)) {
       if (!fn.endsWith("-stripeWebhook")) assert.ok(!JSON.stringify(statements).includes("PaymentWebhookSecret"), `${fn} can't read the webhook's secret`);
       if (!/-(billingCheckout|billingPortal|billingSwitch|runsStart|runsBegin|runsRefund|runsSweep|stripeWebhook|adminBusinessCreate|adminBusinessPrice|adminBusinessEnd|adminOverview|promotionsRedeem|adminPromotionsCreate|adminPromotionsList|adminPromotionsEnd|accountDelete)$/.test(fn)) assert.ok(!JSON.stringify(statements).includes("stripe-secret-key"), `${fn} can't read Stripe's key`);
@@ -363,11 +417,11 @@ for (const name of ENVIRONMENTS) {
     assert.deepEqual(Object.entries(permissions(template)).filter(([, statements]) => statements.some((st) => st.actions.includes("cognito-idp:AdminCreateUser"))).map(([fn]) => fn).sort(), [`prequal-checker-${name}-adminBusinessCreate`, `prequal-checker-${name}-adminTestersCreate`]);
   });
 
-  test(`${name}: each function of a route the app calls is told the minimum app version's parameter and may read it alone; Stripe's webhook, the triggers, the sweep and the problem reports (which any version sends) aren't, and no deploy makes it`, () => {
+  test(`${name}: each function of a route the app calls is told the minimum app version's parameter and may read it alone; Stripe's webhook, the triggers, the sweep, the problem reports (which any version sends), the phone app's routes (the one published) and the relay's aren't, and no deploy makes it`, () => {
     const allowed = permissions(template);
     const variables = (fn: string) => Object.values(template.findResources("AWS::Lambda::Function")).find((f) => f.Properties.FunctionName === `prequal-checker-${name}-${fn}`)?.Properties.Environment.Variables;
     const parameter = { "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, ":ssm:", { Ref: "AWS::Region" }, ":", { Ref: "AWS::AccountId" }, `:parameter/prequal-checker/${name}/min-app-version`]] };
-    const app = FUNCTIONS.filter((fn) => !["preSignUp", "postConfirmation", "runsSweep", "stripeWebhook", "reportsCreate"].includes(fn));
+    const app = FUNCTIONS.filter((fn) => !["preSignUp", "postConfirmation", "runsSweep", "stripeWebhook", "reportsCreate", "relayConnect", "relayDisconnect"].includes(fn) && !fn.startsWith("phoneApp"));
     for (const fn of FUNCTIONS) {
       const ssm = allowed[`prequal-checker-${name}-${fn}`]!.filter((st) => st.actions.some((action) => action.startsWith("ssm:")));
       assert.deepEqual(ssm, app.includes(fn) ? [{ actions: ["ssm:GetParameter"], resource: parameter }] : [], fn);
@@ -406,8 +460,10 @@ for (const name of ENVIRONMENTS) {
     assert.equal(variables("terms").DOWNLOADS_URL, undefined);
   });
 
-  test(`${name}: the app client is public, signs in with SRP, has OAuth off, and gives short-lived tokens it can revoke`, () => {
-    const client = only(template, "AWS::Cognito::UserPoolClient").Properties;
+  test(`${name}: the app clients, the desktop app's and the phone app's, are public, sign in with SRP, have OAuth off, and give short-lived tokens they can revoke`, () => {
+    for (const id of ["DesktopClient", "PhoneClient"]) {
+    const client = byId(template, id).Properties;
+    assert.equal(client.ClientName, `prequal-checker-${name}-${id === "DesktopClient" ? "desktop" : "phone"}`);
     assert.equal(client.GenerateSecret, false);
     assert.deepEqual([...(client.ExplicitAuthFlows as string[])].sort(), ["ALLOW_REFRESH_TOKEN_AUTH", "ALLOW_USER_SRP_AUTH"]);
     assert.equal(client.AllowedOAuthFlowsUserPoolClient, false);
@@ -416,6 +472,7 @@ for (const name of ENVIRONMENTS) {
     assert.deepEqual([client.AccessTokenValidity, client.IdTokenValidity, client.RefreshTokenValidity], [60, 60, 43200]);
     assert.deepEqual(client.TokenValidityUnits, { AccessToken: "minutes", IdToken: "minutes", RefreshToken: "minutes" });
     assert.equal(client.AuthSessionValidity, 10);
+    }
   });
 
   test(`${name}: customers sign themselves up with their email, and every device they sign in on is remembered`, () => {
@@ -472,9 +529,35 @@ for (const name of ENVIRONMENTS) {
   });
 
   test(`${name}: the outputs the app's config is made from`, () => {
-    for (const output of ["Environment", "Region", "ApiUrl", "UserPoolId", "UserPoolClientId", "TableName", "PaymentWebhookSecretArn", "StripeSecretKeyName", "DownloadsUrl", "DownloadsBucketName", "CatalogBucketName", "CatalogKeyArn", "BackupBucketName", "CatalogPublisherRoleArn", "DeployerRoleArn", "ReleaserRoleArn"]) template.hasOutput(output, {});
+    for (const output of ["Environment", "Region", "ApiUrl", "UserPoolId", "UserPoolClientId", "TableName", "PaymentWebhookSecretArn", "StripeSecretKeyName", "DownloadsUrl", "DownloadsBucketName", "CatalogBucketName", "CatalogKeyArn", "BackupBucketName", "CatalogPublisherRoleArn", "DeployerRoleArn", "ReleaserRoleArn", "PhoneClientId", "RelayUrl"]) template.hasOutput(output, {});
     template.hasOutput("StripeSecretKeyName", { Value: `prequal-checker/${name}/stripe-secret-key` });
     template.hasOutput("Environment", { Value: name });
+  });
+
+  test(`${name}: the phone relay is a WebSocket API whose $connect takes a ticket, whose keepalive calls no function, throttled and logging each request without its query`, () => {
+    const relay = Object.entries(template.findResources("AWS::ApiGatewayV2::Api")).find(([, a]) => a.Properties.ProtocolType === "WEBSOCKET")!;
+    const routes = Object.values(template.findResources("AWS::ApiGatewayV2::Route")).filter((r) => JSON.stringify(r.Properties.ApiId) === JSON.stringify({ Ref: relay[0] }));
+    assert.deepEqual(routes.map((r) => r.Properties.RouteKey).sort(), ["$connect", "$disconnect", "ping"]);
+    // No authorizer: a WebSocket can't send a token; $connect's function takes the one-time ticket a signed-in route gave.
+    for (const r of routes) assert.equal(r.Properties.AuthorizationType ?? "NONE", "NONE", r.Properties.RouteKey);
+    const integrations = Object.values(template.findResources("AWS::ApiGatewayV2::Integration")).filter((i) => JSON.stringify(i.Properties.ApiId) === JSON.stringify({ Ref: relay[0] }));
+    assert.deepEqual(integrations.map((i) => i.Properties.IntegrationType).sort(), ["AWS_PROXY", "AWS_PROXY", "MOCK"]);
+    const stage = Object.values(template.findResources("AWS::ApiGatewayV2::Stage")).find((st) => JSON.stringify(st.Properties.ApiId) === JSON.stringify({ Ref: relay[0] }))!;
+    assert.equal(stage.Properties.StageName, "live");
+    assert.deepEqual(stage.Properties.DefaultRouteSettings, { ThrottlingRateLimit: environments[name].throttle.rateLimit, ThrottlingBurstLimit: environments[name].throttle.burstLimit });
+    const format = JSON.parse((stage.Properties.AccessLogSettings as { Format: string }).Format) as Record<string, string>;
+    assert.equal(format.connectionId, "$context.connectionId");
+    assert.ok(!Object.values(format).some((value) => /querystring|header|body|authorization|ticket/i.test(value)), "no ticket, header or body in the access log");
+    template.hasResourceProperties("AWS::Logs::LogGroup", { LogGroupName: `/aws/apigateway/prequal-checker-${name}-relay` });
+    // Each phone function knows the table, where to post, and the address tickets connect to.
+    for (const fn of PHONE_FUNCTIONS) {
+      const variables = Object.values(template.findResources("AWS::Lambda::Function")).find((f) => f.Properties.FunctionName === `prequal-checker-${name}-${fn}`)!.Properties.Environment.Variables;
+      assert.deepEqual(variables.TABLE_NAME, { Ref: "Table" }, fn);
+      assert.match(JSON.stringify(variables.RELAY_ENDPOINT), /https:\/\/.*PhonesRelay.*\/live/, fn);
+      assert.match(JSON.stringify(variables.RELAY_URL), /wss:\/\/.*PhonesRelay.*\/live/, fn);
+    }
+    template.hasOutput("RelayUrl", { Value: Match.objectLike({ "Fn::Join": Match.anyValue() }) });
+    template.hasOutput("PhoneClientId", { Value: { Ref: "PhoneClient" } });
   });
 
   test(`${name}: installers and updates come from a private, versioned, encrypted bucket that only CloudFront reads`, () => {
@@ -677,8 +760,8 @@ for (const name of ENVIRONMENTS) {
     const downloadsAccess = downloads.map((st) => ({ actions: [st.Action].flat().sort(), resource: st.Resource }));
     const objects = (prefix: string) => ({ "Fn::Join": ["", [{ "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, `/${prefix}/*`]] });
     assert.deepEqual(downloadsAccess, [
-      { actions: ["s3:PutObject"], resource: [objects("legal"), objects("billing")] },
-    ], "the terms and billing pages: nothing else of the bucket (the releases are the releaser's), and no delete");
+      { actions: ["s3:PutObject"], resource: [objects("legal"), objects("billing"), objects("phone")] },
+    ], "the terms, the billing pages and the phone app: nothing else of the bucket (the releases are the releaser's), and no delete");
     // Nothing of the account's but the stack's own and what the CDK's bootstrap made.
     for (const statement of statements) {
       const resource = JSON.stringify(statement.Resource);
@@ -805,6 +888,7 @@ test("the table, user pool, app client, secrets, buckets and catalog key keep th
     assert.equal(resources.Table?.Type, "AWS::DynamoDB::Table");
     assert.equal(resources.UserPool?.Type, "AWS::Cognito::UserPool");
     assert.equal(resources.DesktopClient?.Type, "AWS::Cognito::UserPoolClient");
+    assert.equal(resources.PhoneClient?.Type, "AWS::Cognito::UserPoolClient");
     assert.equal(resources.PaymentWebhookSecret?.Type, "AWS::SecretsManager::Secret");
     assert.equal(resources.FingerprintSecret?.Type, "AWS::SecretsManager::Secret");
     assert.equal(resources.DownloadsBucket?.Type, "AWS::S3::Bucket");
@@ -813,7 +897,7 @@ test("the table, user pool, app client, secrets, buckets and catalog key keep th
     assert.equal(resources.CatalogKey?.Type, "AWS::KMS::Key");
     assert.equal(resources.BackupBucket?.Type, "AWS::S3::Bucket");
     // What a deploy from GitHub Actions refuses to replace (scripts/changeSet.ts): every one of them.
-    assert.deepEqual([...DATA_RESOURCES].sort(), ["BackupBucket", "CatalogBucket", "CatalogKey", "DesktopClient", "DownloadsBucket", "FingerprintSecret", "PaymentWebhookSecret", "ReportsBucket", "Table", "UserPool"]);
+    assert.deepEqual([...DATA_RESOURCES].sort(), ["BackupBucket", "CatalogBucket", "CatalogKey", "DesktopClient", "DownloadsBucket", "FingerprintSecret", "PaymentWebhookSecret", "PhoneClient", "ReportsBucket", "Table", "UserPool"]);
     for (const id of DATA_RESOURCES) assert.ok(resources[id], id);
   }
 });
@@ -821,5 +905,5 @@ test("the table, user pool, app client, secrets, buckets and catalog key keep th
 test("each feature area is its own construct, so each phase changes its own file", () => {
   const app = new App();
   const stack = new BackendStack(app, "Features", { config: environments.dev, code: backendCode() });
-  for (const feature of ["Data", "Auth", "Api", "Account", "Devices", "Sites", "Admin", "Distribution", "Payments", "Backups", "Deployer", "Releaser"]) assert.ok(stack.node.tryFindChild(feature), feature);
+  for (const feature of ["Data", "Auth", "Api", "Account", "Devices", "Sites", "Admin", "Distribution", "Payments", "Backups", "Phones", "Deployer", "Releaser"]) assert.ok(stack.node.tryFindChild(feature), feature);
 });
