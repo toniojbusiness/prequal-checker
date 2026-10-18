@@ -13,7 +13,7 @@ By ticking "I agree to the Terms of Service and Privacy Policy" when you create 
 
 OneProfile is an app you install on your own computer. You enter a profile (a person's name, date of birth, Social Security number, address, income, driver's license and similar details) once, and the app uses it to fill in sign-up forms and prequalification checks on third-party websites (stores, card issuers, lenders and other businesses that are not us, "Third-Party Sites"), in a browser window inside the app.
 
-- **It runs on your computer.** The app stores your profile, the passwords it creates or you save for Third-Party Sites, your Gmail connection and your results on your computer, encrypted with your operating system's key. They are not sent to our servers. Our servers handle your account, your subscription and your devices, as the Privacy Policy explains.
+- **It runs on your computer.** The app stores your profile, the passwords it creates or you save for Third-Party Sites, your Gmail connection and your results on your computer, encrypted with your operating system's key. They are not sent to our servers, unless you turn on backup, which sends your profiles encrypted on your computer with a passphrase only you know, so we can't read them. Our servers handle your account, your subscription, your devices and any backup, as the Privacy Policy explains.
 - **It acts on your instructions.** Each run, whether of one site or many in a row, happens because you start it. When you run a site, the app sends that site the parts of your profile its form asks for, from your computer, as you would by typing them yourself. You are the one submitting each form, through the app.
 - **It is not a lender, broker or credit bureau.** We don't make credit decisions, arrange credit, recommend products, or give financial, legal or tax advice. Any offer, approval, account or decline comes from the Third-Party Site, under its own terms.
 
@@ -94,7 +94,7 @@ You agree not to:
 
 ## 10. Your data and your computer
 
-Your profile and results are stored only on your computer, and we have no copy of them. You are responsible for your computer's security and for keeping backups. If you lose your computer, its data or its operating system account, we can't recover your profile, saved passwords or results.
+Your profile and results are stored on your computer. Unless you turn on backup, we have no copy of them, and if you lose your computer, its data or its operating system account, we can't recover your profile, saved passwords or results. With backup on, we keep a copy encrypted with your backup passphrase, which we never have: you can restore it on another computer with that passphrase, but if you forget it, the backup can't be restored, by you or by us. You are responsible for your computer's security, for keeping your passphrase, and for keeping backups.
 
 ## 11. The app and updates
 

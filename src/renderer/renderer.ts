@@ -2650,14 +2650,27 @@ async function openApp(): Promise<void> {
     renderSummary();
     renderSites();
   };
+  // A sync changed the profile in use's values or outcomes, not which profile: they are read again,
+  // its runs, their lines and the Activity log left as they are.
+  const reloaded = async () => {
+    let ledger: Record<string, SiteRecord>;
+    [, ledger] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, "The sites' outcomes")]);
+    records = new Map(Object.entries(ledger));
+    renderSummary();
+    renderSites();
+  };
   switcher = initProfiles(api, h, $("profile-card"), profiles, {
     cleanError: cleanIpcError,
     limit: () => profileLimit,
     changed,
     why: () => (isBusy() ? "A site is running. Wait for it to end, or stop it, to change profiles." : ""),
     switched,
+    reloaded,
     log: addLog,
   });
+  // A backup's sync changed the profiles: the other computer's changes, a profile it added or deleted.
+  api.onProfilesSynced((view, reload) => void switcher?.synced(view, reload));
+  api.onBackupNotice((message, failed) => addLog(message, failed));
   // A scheduled run changed the profile in use, between its YOLO runs, the editor closed.
   api.onProfilesSwitched((view) => {
     switcher?.update(view);

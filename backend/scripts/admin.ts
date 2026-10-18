@@ -8,6 +8,7 @@ import {
   CognitoIdentityProviderClient,
   UserNotFoundException,
 } from "@aws-sdk/client-cognito-identity-provider";
+import { CloudFormationClient, DescribeStacksCommand } from "@aws-sdk/client-cloudformation";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { DeleteParameterCommand, GetParameterCommand, ParameterNotFound, PutParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
@@ -16,6 +17,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { minimumParameterName } from "../src/lib/appVersion.ts";
+import { s3Backups } from "../src/lib/backups.ts";
 import { adminCommand, ENVIRONMENTS, type EnvironmentName, USAGE, UsageError } from "./adminCommands.ts";
 
 /**
@@ -24,7 +26,7 @@ import { adminCommand, ENVIRONMENTS, type EnvironmentName, USAGE, UsageError } f
  * (the one way to: no function may change a user's groups), for tests sets an account's
  * subscription, and sets the oldest app version the environment serves. It runs with the operator's own AWS credentials (AWS_PROFILE), against the
  * environment `--env` names: its table (prequal-checker-<env>), user pool and downloads (config/backend.json),
- * and its minimum app version's SSM parameter.
+ * its minimum app version's SSM parameter, and its backup bucket (the stack's BackupBucketName output).
  *
  *   AWS_PROFILE=prequal-main npm run admin -- --env dev show sam@example.com
  */
@@ -125,6 +127,12 @@ try {
         if (version) published.push({ feed, version });
       }
       return published;
+    },
+    async backups() {
+      const { Stacks } = await new CloudFormationClient({ region: backend.region }).send(new DescribeStacksCommand({ StackName: `PrequalChecker-${String(env)}` }));
+      const bucket = Stacks?.[0]?.Outputs?.find((o) => o.OutputKey === "BackupBucketName")?.OutputValue;
+      if (!bucket) throw new UsageError(`PrequalChecker-${String(env)} has no backup bucket yet: deploy it first`);
+      return s3Backups(bucket);
     },
   });
   console.log(output);

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, NoticeView, BusinessPanelView, PromotionsPanelView, RewardsView, GateView, DevicesView, GmailStatus, InboxCleanupView, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfilesView, ProfileView, RunPaymentView, RunStatus, ScheduleView, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun } from "../shared/types";
+import type { Api, AuthView, BackupView, NoticeView, BusinessPanelView, PromotionsPanelView, RewardsView, GateView, DevicesView, GmailStatus, InboxCleanupView, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfilesView, ProfileView, RunPaymentView, RunStatus, ScheduleView, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -16,6 +16,28 @@ const api: Api = {
   unlockMoveFile: (passphrase) => ipcRenderer.invoke("move:unlock", passphrase),
   importMoveFile: (choices) => ipcRenderer.invoke("move:import", choices),
   cancelMoveFile: () => ipcRenderer.invoke("move:cancel"),
+  backupStatus: () => ipcRenderer.invoke("backup:get"),
+  onBackup: (callback) => {
+    ipcRenderer.on("backup:status", (_event, view: BackupView) => callback(view));
+  },
+  turnOnBackup: (passphrase, again) => ipcRenderer.invoke("backup:turn-on", passphrase, again),
+  unlockBackup: (passphrase) => ipcRenderer.invoke("backup:unlock", passphrase),
+  restoreBackup: (choices) => ipcRenderer.invoke("backup:restore", choices),
+  backUpNow: () => ipcRenderer.invoke("backup:now"),
+  backupVersions: () => ipcRenderer.invoke("backup:versions"),
+  openBackupVersion: (versionId) => ipcRenderer.invoke("backup:open-version", versionId),
+  restoreBackupVersion: (choices) => ipcRenderer.invoke("backup:restore-version", choices),
+  cancelBackupRestore: () => ipcRenderer.invoke("backup:cancel"),
+  stopBackup: () => ipcRenderer.invoke("backup:stop"),
+  deleteBackup: () => ipcRenderer.invoke("backup:delete"),
+  resolveBackupConflict: (copyId, choice) => ipcRenderer.invoke("backup:resolve", copyId, choice),
+  onProfilesSynced: (callback) => {
+    ipcRenderer.on("profiles:synced", (_event, view: ProfilesView, reload: boolean) => callback(view, reload));
+  },
+  backupEditing: (editing) => ipcRenderer.send("backup:editing", editing),
+  onBackupNotice: (callback) => {
+    ipcRenderer.on("backup:notice", (_event, message: string, failed: boolean) => callback(message, failed));
+  },
   getProfile: () => ipcRenderer.invoke("profile:get"),
   saveProfile: (input) => ipcRenderer.invoke("profile:save", input),
   revealSecret: (field) => ipcRenderer.invoke("profile:reveal", field),

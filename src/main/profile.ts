@@ -7,7 +7,7 @@ import {
 } from "../shared/types";
 import { addAsked, applySiteAnswers, cleanSiteQuestions, findSiteQuestion, type AskedQuestion } from "./adapters/siteAnswers";
 import { updateShared, writeAtomic } from "./files";
-import { profileDir, profileVault, VAULT_UNAVAILABLE } from "./profiles";
+import { profileDir, profileVault, VAULT_UNAVAILABLE, written } from "./profiles";
 import { SITE_QUESTIONS_LISTED } from "./siteQuestionsListed";
 
 const HOUSING: HousingStatus[] = ["rent", "own", "other"];
@@ -132,6 +132,7 @@ function saveTo(file: string, input: ProfileInput): Profile {
 /** Written whole or not at all. */
 function writeProfile(profile: Profile, file: string): void {
   writeAtomic(file, profileVault().encrypt(JSON.stringify(profile)));
+  written();
 }
 
 /** Remembers the user's answer to a site question the profile has no field for. */

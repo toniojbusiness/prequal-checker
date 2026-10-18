@@ -19,9 +19,9 @@ function synth(name: EnvironmentName, config: EnvironmentConfig = deployable[nam
 }
 
 /** Every function, by its name after the environment's prefix. */
-const FUNCTIONS = ["preSignUp", "postConfirmation", "health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "sessionsLease", "sessionsRelease", "profilesClaim", "trialSignups", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "adminBusinessCreate", "adminBusinessList", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "adminCustomers", "adminRuns", "siteRequestsCreate", "adminSiteRequestsList", "adminSiteRequestsStatus", "billingCheckout", "billingPortal", "runsStart", "runsBegin", "runsRefund", "runsSweep", "stripeWebhook", "referralsClaim", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd", "reportsCreate", "adminReportsList", "adminReportsGet", "accountData", "accountDelete"];
+const FUNCTIONS = ["preSignUp", "postConfirmation", "health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "sessionsLease", "sessionsRelease", "profilesClaim", "trialSignups", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "adminBusinessCreate", "adminBusinessList", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "adminCustomers", "adminRuns", "siteRequestsCreate", "adminSiteRequestsList", "adminSiteRequestsStatus", "billingCheckout", "billingPortal", "runsStart", "runsBegin", "runsRefund", "runsSweep", "stripeWebhook", "referralsClaim", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd", "reportsCreate", "adminReportsList", "adminReportsGet", "accountData", "accountDelete", "backupGet", "backupVersions", "backupVersion", "backupUpload", "backupDelete"];
 /** Every route. */
-const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /admin/business", "GET /admin/business", "POST /admin/business/{userId}/price", "POST /admin/business/{userId}/end", "GET /admin/overview", "GET /admin/customers", "GET /admin/runs", "POST /site-requests", "GET /admin/site-requests", "POST /admin/site-requests/{domain}", "POST /billing/checkout", "POST /billing/portal", "POST /runs", "POST /runs/{runId}/begin", "POST /runs/{runId}/refund", "POST /webhooks/stripe", "POST /referrals/claim", "POST /promotions/redeem", "POST /admin/promotions", "GET /admin/promotions", "POST /admin/promotions/{promotionId}/end", "POST /reports", "POST /reports/signed-out", "GET /admin/reports", "GET /admin/reports/{reportId}", "GET /account/data", "DELETE /account"];
+const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /admin/business", "GET /admin/business", "POST /admin/business/{userId}/price", "POST /admin/business/{userId}/end", "GET /admin/overview", "GET /admin/customers", "GET /admin/runs", "POST /site-requests", "GET /admin/site-requests", "POST /admin/site-requests/{domain}", "POST /billing/checkout", "POST /billing/portal", "POST /runs", "POST /runs/{runId}/begin", "POST /runs/{runId}/refund", "POST /webhooks/stripe", "POST /referrals/claim", "POST /promotions/redeem", "POST /admin/promotions", "GET /admin/promotions", "POST /admin/promotions/{promotionId}/end", "POST /reports", "POST /reports/signed-out", "GET /admin/reports", "GET /admin/reports/{reportId}", "GET /account/data", "DELETE /account", "GET /backup", "GET /backup/versions", "GET /backup/versions/{versionId}", "POST /backup/upload", "DELETE /backup"];
 /** The routes open to anyone: the health check, Stripe's webhook, whose every request's signature the function checks, and a problem reported signed out, a few a day an installation and a network. */
 const OPEN = ["GET /health", "POST /webhooks/stripe", "POST /reports/signed-out"];
 
@@ -82,7 +82,7 @@ for (const name of ENVIRONMENTS) {
     template.resourceCountIs("AWS::Lambda::Function", FUNCTIONS.length);
     template.resourceCountIs("AWS::SecretsManager::Secret", 2);
     template.resourceCountIs("AWS::KMS::Key", 1);
-    template.resourceCountIs("AWS::S3::Bucket", 3);
+    template.resourceCountIs("AWS::S3::Bucket", 4);
     template.hasResourceProperties("AWS::DynamoDB::Table", { TableName: `prequal-checker-${name}` });
     template.hasResourceProperties("AWS::Cognito::UserPool", { UserPoolName: `prequal-checker-${name}` });
     template.hasResourceProperties("AWS::ApiGatewayV2::Api", { Name: `prequal-checker-${name}` });
@@ -307,8 +307,31 @@ for (const name of ENVIRONMENTS) {
     // user pool, read; deleted, those deleted (its runs at stake settled first, with Stripe's refund),
     // its Stripe customer, and its user in the pool, alone of the functions.
     const reportObjects = { "Fn::Join": ["", [{ "Fn::GetAtt": ["ReportsBucket", "Arn"] }, "/reports/*"]] };
-    assert.deepEqual(calls("accountData"), [{ actions: ["dynamodb:GetItem", "dynamodb:Query"], resource: table }, { actions: ["cognito-idp:AdminGetUser", "cognito-idp:AdminListDevices"], resource: pool }, { actions: ["s3:GetObject"], resource: reportObjects }]);
-    assert.deepEqual(calls("accountDelete"), [{ actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, stripeKey, { actions: ["cognito-idp:AdminDeleteUser"], resource: pool }, { actions: ["s3:DeleteObject"], resource: reportObjects }]);
+    // And the account's backup: listed (its versions' sizes and times) for the download, every version deleted with the account.
+    const backupBucket = { "Fn::GetAtt": ["BackupBucket", "Arn"] };
+    assert.deepEqual(calls("accountData"), [{ actions: ["dynamodb:GetItem", "dynamodb:Query"], resource: table }, { actions: ["cognito-idp:AdminGetUser", "cognito-idp:AdminListDevices"], resource: pool }, { actions: ["s3:GetObject"], resource: reportObjects }, { actions: ["s3:ListBucketVersions"], resource: backupBucket }]);
+    assert.deepEqual(calls("accountDelete"), [
+      { actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table },
+      stripeKey,
+      { actions: ["cognito-idp:AdminDeleteUser"], resource: pool },
+      { actions: ["s3:DeleteObject"], resource: reportObjects },
+      { actions: ["s3:ListBucketVersions"], resource: backupBucket },
+      { actions: ["s3:DeleteObject", "s3:DeleteObjectVersion"], resource: { "Fn::Join": ["", [backupBucket, "/backups/*"]] } },
+    ]);
+    // The backups: the account's partition for its checks, and its object's versions; nothing else of the bucket, nor any other bucket.
+    const backups = { "Fn::GetAtt": ["BackupBucket", "Arn"] };
+    const backupObjects = { "Fn::Join": ["", [backups, "/backups/*"]] };
+    for (const fn of ["backupGet", "backupVersion"]) {
+      assert.deepEqual(calls(fn), [{ actions: ["dynamodb:Query"], resource: table }, { actions: ["s3:GetObject", "s3:GetObjectVersion"], resource: backupObjects }, { actions: ["s3:ListBucket"], resource: backups }], fn);
+    }
+    assert.deepEqual(calls("backupVersions"), [{ actions: ["dynamodb:Query"], resource: table }, { actions: ["s3:ListBucketVersions"], resource: backups }]);
+    // A write naming the ETag it replaces needs the object's read too, S3's rule for If-Match.
+    assert.deepEqual(calls("backupUpload"), [{ actions: ["dynamodb:Query"], resource: table }, { actions: ["s3:GetObject", "s3:PutObject"], resource: backupObjects }]);
+    assert.deepEqual(calls("backupDelete"), [{ actions: ["dynamodb:Query"], resource: table }, { actions: ["s3:ListBucketVersions"], resource: backups }, { actions: ["s3:DeleteObject", "s3:DeleteObjectVersion"], resource: backupObjects }]);
+    assert.deepEqual(
+      Object.entries(allowed).filter(([, statements]) => JSON.stringify(statements).includes("BackupBucket")).map(([fn]) => fn).sort(),
+      ["accountData", "accountDelete", "backupDelete", "backupGet", "backupUpload", "backupVersion", "backupVersions"].map((fn) => `prequal-checker-${name}-${fn}`),
+    );
     for (const [fn, statements] of Object.entries(allowed)) {
       if (!fn.endsWith("-stripeWebhook")) assert.ok(!JSON.stringify(statements).includes("PaymentWebhookSecret"), `${fn} can't read the webhook's secret`);
       if (!/-(billingCheckout|billingPortal|runsStart|runsBegin|runsRefund|runsSweep|stripeWebhook|adminBusinessCreate|adminBusinessPrice|adminBusinessEnd|adminOverview|promotionsRedeem|adminPromotionsCreate|adminPromotionsList|adminPromotionsEnd|accountDelete)$/.test(fn)) assert.ok(!JSON.stringify(statements).includes("stripe-secret-key"), `${fn} can't read Stripe's key`);
@@ -446,7 +469,7 @@ for (const name of ENVIRONMENTS) {
   });
 
   test(`${name}: the outputs the app's config is made from`, () => {
-    for (const output of ["Environment", "Region", "ApiUrl", "UserPoolId", "UserPoolClientId", "TableName", "PaymentWebhookSecretArn", "StripeSecretKeyName", "DownloadsUrl", "DownloadsBucketName", "CatalogBucketName", "CatalogKeyArn", "CatalogPublisherRoleArn", "DeployerRoleArn", "ReleaserRoleArn"]) template.hasOutput(output, {});
+    for (const output of ["Environment", "Region", "ApiUrl", "UserPoolId", "UserPoolClientId", "TableName", "PaymentWebhookSecretArn", "StripeSecretKeyName", "DownloadsUrl", "DownloadsBucketName", "CatalogBucketName", "CatalogKeyArn", "BackupBucketName", "CatalogPublisherRoleArn", "DeployerRoleArn", "ReleaserRoleArn"]) template.hasOutput(output, {});
     template.hasOutput("StripeSecretKeyName", { Value: `prequal-checker/${name}/stripe-secret-key` });
     template.hasOutput("Environment", { Value: name });
   });
@@ -537,6 +560,24 @@ for (const name of ENVIRONMENTS) {
     // And the account's own data: its reports read for its download, deleted with it.
     const reaching = Object.entries(permissions(template)).filter(([, statements]) => JSON.stringify(statements).includes("ReportsBucket")).map(([fn]) => fn).sort();
     assert.deepEqual(reaching, [`prequal-checker-${name}-accountData`, `prequal-checker-${name}-accountDelete`, `prequal-checker-${name}-adminReportsGet`, `prequal-checker-${name}-reportsCreate`]);
+  });
+
+  test(`${name}: the backups are in a private, versioned, encrypted bucket of their own, each upload conditional, each replaced one kept 30 days`, () => {
+    const bucket = byId(template, "BackupBucket").Properties;
+    assert.deepEqual(bucket.PublicAccessBlockConfiguration, { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true });
+    assert.deepEqual(bucket.VersioningConfiguration, { Status: "Enabled" });
+    assert.deepEqual(bucket.BucketEncryption, { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: "AES256" } }] });
+    assert.deepEqual(bucket.OwnershipControls, { Rules: [{ ObjectOwnership: "BucketOwnerEnforced" }] });
+    assert.deepEqual(bucket.LifecycleConfiguration, {
+      Rules: [{ Id: "replaced-backups", Status: "Enabled", NoncurrentVersionExpiration: { NoncurrentDays: 30, NewerNoncurrentVersions: 10 }, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 }, ExpiredObjectDeleteMarker: true }],
+    });
+    const statements = bucketPolicy(template, "BackupBucket");
+    assert.deepEqual(statements.map((st) => st.Effect), ["Deny", "Deny"], "the bucket's policy lets no one in");
+    assert.deepEqual(statements[0]?.Condition, { Bool: { "aws:SecureTransport": "false" } });
+    assert.deepEqual([statements[1]?.Action].flat(), ["s3:PutObject"]);
+    assert.deepEqual(statements[1]?.Condition, { Null: { "s3:if-match": "true", "s3:if-none-match": "true" } });
+    const variables = (fn: string) => Object.values(template.findResources("AWS::Lambda::Function")).find((f) => f.Properties.FunctionName === `prequal-checker-${name}-${fn}`)?.Properties.Environment.Variables;
+    for (const fn of ["backupGet", "backupVersions", "backupVersion", "backupUpload", "backupDelete"]) assert.deepEqual(variables(fn).BACKUP_BUCKET, { Ref: "BackupBucket" }, fn);
   });
 }
 
@@ -674,7 +715,7 @@ test("prod and staging keep their data: retained table, user pool and secrets, p
     assert.equal(pool.Properties.DeletionProtection, "ACTIVE");
     for (const secret of Object.values(template.findResources("AWS::SecretsManager::Secret"))) assert.equal(secret.DeletionPolicy, "Retain");
     // Customers' installed apps update from the one, and load their sites from the other, whose key's public key they carry.
-    for (const id of ["DownloadsBucket", "CatalogBucket", "CatalogKey", "ReportsBucket"]) assert.equal(byId(template, id).DeletionPolicy, "Retain", id);
+    for (const id of ["DownloadsBucket", "CatalogBucket", "CatalogKey", "ReportsBucket", "BackupBucket"]) assert.equal(byId(template, id).DeletionPolicy, "Retain", id);
   }
 });
 
@@ -702,7 +743,7 @@ test("dev's data goes with its stack", () => {
   const pool = only(template, "AWS::Cognito::UserPool");
   assert.equal(pool.DeletionPolicy, "Delete");
   assert.equal(pool.Properties.DeletionProtection, "INACTIVE");
-  for (const id of ["DownloadsBucket", "CatalogBucket", "CatalogKey", "ReportsBucket"]) assert.equal(byId(template, id).DeletionPolicy, "Delete", id);
+  for (const id of ["DownloadsBucket", "CatalogBucket", "CatalogKey", "ReportsBucket", "BackupBucket"]) assert.equal(byId(template, id).DeletionPolicy, "Delete", id);
   for (const secret of Object.values(template.findResources("AWS::SecretsManager::Secret"))) assert.equal(secret.DeletionPolicy, "Delete");
 });
 
@@ -767,8 +808,9 @@ test("the table, user pool, app client, secrets, buckets and catalog key keep th
     assert.equal(resources.CatalogBucket?.Type, "AWS::S3::Bucket");
     assert.equal(resources.ReportsBucket?.Type, "AWS::S3::Bucket");
     assert.equal(resources.CatalogKey?.Type, "AWS::KMS::Key");
+    assert.equal(resources.BackupBucket?.Type, "AWS::S3::Bucket");
     // What a deploy from GitHub Actions refuses to replace (scripts/changeSet.ts): every one of them.
-    assert.deepEqual([...DATA_RESOURCES].sort(), ["CatalogBucket", "CatalogKey", "DesktopClient", "DownloadsBucket", "FingerprintSecret", "PaymentWebhookSecret", "ReportsBucket", "Table", "UserPool"]);
+    assert.deepEqual([...DATA_RESOURCES].sort(), ["BackupBucket", "CatalogBucket", "CatalogKey", "DesktopClient", "DownloadsBucket", "FingerprintSecret", "PaymentWebhookSecret", "ReportsBucket", "Table", "UserPool"]);
     for (const id of DATA_RESOURCES) assert.ok(resources[id], id);
   }
 });
@@ -776,5 +818,5 @@ test("the table, user pool, app client, secrets, buckets and catalog key keep th
 test("each feature area is its own construct, so each phase changes its own file", () => {
   const app = new App();
   const stack = new BackendStack(app, "Features", { config: environments.dev, code: backendCode() });
-  for (const feature of ["Data", "Auth", "Api", "Account", "Devices", "Sites", "Admin", "Distribution", "Payments", "Deployer", "Releaser"]) assert.ok(stack.node.tryFindChild(feature), feature);
+  for (const feature of ["Data", "Auth", "Api", "Account", "Devices", "Sites", "Admin", "Distribution", "Payments", "Backups", "Deployer", "Releaser"]) assert.ok(stack.node.tryFindChild(feature), feature);
 });

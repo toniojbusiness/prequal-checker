@@ -136,6 +136,7 @@ A first deploy takes a few minutes. Its outputs:
 | `CatalogBucketName`, `CatalogKeyArn` | The site catalog's bucket and its signing key (section 16); the key's public key goes in `config/backend.json` |
 | `CatalogPublisherRoleArn` | The role GitHub Actions signs and uploads the catalog with (section 16) |
 | `ReportsBucketName` | The bucket customers' problem reports are kept in, 90 days each: the Admin view's Reports panel reads them |
+| `BackupBucketName` | The bucket of the accounts' backups, each sealed on its computer (aws-architecture.md, "Backups, as built"); the admin script's `backup` reads it (section 14) |
 | `DeployerRoleArn` | The role GitHub Actions deploys the stack with (section 15) |
 | `Environment` | dev, staging or prod |
 
@@ -626,6 +627,8 @@ npm run admin -- --env dev audit                                  # who changed 
 npm run admin -- --env prod min-version                           # the oldest app version prod serves
 npm run admin -- --env prod min-version 1.3.0 --yes               # every older app shows Update required
 npm run admin -- --env prod min-version --clear --yes             # every version served again
+npm run admin -- --env prod backup sam@example.com                # the account's backup: versions and size, never its content
+npm run admin -- --env prod backup sam@example.com --delete --yes # deleted, every version: part of closing an account
 ```
 
 | Command | What it does |
@@ -644,6 +647,8 @@ npm run admin -- --env prod min-version --clear --yes             # every versio
 | `audit [--limit N]` | The latest records (20 by default) of role changes: each tester invited, granted or cancelled from the app, and each `owner` change, with who made it and when |
 | `min-version [<x.y.z>] [--force]` | Shows, or sets, the oldest app version the environment serves (its SSM parameter `/prequal-checker/<env>/min-app-version`; none until set). Every route but `GET /health` and the webhook then refuses an older app `426 update_required` within a minute, the owner's and testers' too (api-contract.md, "Update required"), and the app shows **Update required** until it is updated: on Windows **Update now** installs the update and restarts, on a Mac it opens the download. A version the environment's update feeds (`latest.yml`, `latest-mac.yml`) don't offer yet is refused, as it would leave every app refused with nothing to update to: publish it first (section 12), or add `--force`. An app from before this check (1.2.2 and earlier) sends no version, so it is refused too, and shows the refusal as an error rather than the screen; its own update banner still offers the update |
 | `min-version --clear` | Serves every version again: the screen goes within a minute (the app asks `GET /health` again each minute while it shows) |
+| `backup <user>` | The account's backup of its profiles (aws-architecture.md, "Backups, as built"): how many versions are kept, their size and the newest's time. What it holds is sealed with the customer's passphrase: nothing here, or anywhere of OneProfile's, can open it |
+| `backup <user> --delete` | Deletes it, every version, for good, as the customer's own **Delete backup** does: what closing an account on request does with its backup (the privacy policy's section 9). Its computers stop syncing at their next check |
 
 `show` also says the account's role (`owner`, `tester` or none), its groups and its tester grant.
 The owner's role is given only here, never by the app or a route; the owner's own account is made

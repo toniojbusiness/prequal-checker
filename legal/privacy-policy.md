@@ -9,7 +9,7 @@ This Privacy Policy explains what information OneProfile ("OneProfile", "we", "u
 
 ## In short
 
-- **Your profile never reaches us.** Your name, date of birth, Social Security number, address, income, driver's license, the passwords saved for sites, your Gmail connection and your results stay on your computer, encrypted. Our servers never receive them.
+- **Your profile never reaches us in a form we can read.** Your name, date of birth, Social Security number, address, income, driver's license, the passwords saved for sites, your Gmail connection and your results stay on your computer, encrypted. Our servers never receive them, unless you turn on backup: then your profiles are encrypted on your computer with a passphrase only you know before they are sent, so we can't read them.
 - **Our servers hold your account, not your identity:** your email address, your plan and trial, your computers, and records that keep plans to their limits, charge OneProfile Run's runs, and keep accounts secure.
 - **Stripe handles payments.** We never see your card number.
 - **No ads, no trackers, no selling.** We don't sell or share your information for advertising, and the app and these pages contain no analytics or tracking.
@@ -23,7 +23,9 @@ The app keeps the following on your computer only, encrypted with your operating
 - **Your Gmail connection:** the Google OAuth client you set up, and Google's tokens (section 2).
 - **Your results:** which sites you ran, their outcomes and the accounts made, the health check's findings, and the app's run logs.
 
-We have no route, service or copy that receives any of it, so we can't see, recover, disclose or lose it. Deleting a profile in the app deletes it, and uninstalling the app and deleting its data folder removes the rest.
+We have no route, service or copy that receives any of it in a form we can read, so we can't see, recover or disclose it. Deleting a profile in the app deletes it, and uninstalling the app and deleting its data folder removes the rest.
+
+**Backup, if you turn it on.** Backup is optional and off until you turn it on in the app. It keeps a copy of your profiles (their details, passwords, saved site passwords, Site questions answers and site outcomes; never your Gmail connection, YOLO history or logs) on our servers, to protect them if your computer is lost and to keep them in sync on your account's computers. The app encrypts the copy on your computer before sending it, with a key made from a backup passphrase you choose (scrypt, then AES-256-GCM). We never receive the passphrase or the key, so we can't read your backup, and **if you forget the passphrase, neither you nor we can restore it**. Each computer you restore it on keeps the key it made, encrypted with that computer's own key, so it can keep the backup in sync without asking for the passphrase again. You can delete your backup in the app at any time (section 11).
 
 ## 2. Gmail
 
@@ -57,6 +59,7 @@ To run your account and keep each plan to its limits, our servers (on Amazon Web
 | Referrals, credits and promo codes | Your account's referral code; the friend's referral code you entered, whose account it was, when, and how it stands (waiting for your first payment, credited, or refused and why); the credits your referrals earned, what is left of them, and the Stripe invoices they were put on; the promo codes you redeemed for OneProfile Run, when, and the run that used one. And for each computer your account is used on, the same scrambled code of its hardware identifier the trial records keep. When a referred account's first payment comes, we ask Stripe whether the two accounts saved the same card (Stripe's fingerprint of it, which isn't the card number), and keep only the answer | To credit each referral once, refuse a referral between accounts on the same computer or card, take promo codes and credits off charges, and show them in the app |
 | Terms acceptance | The version of the Terms and this policy you accepted, the time, the installation, and a one-way hash of the network you were on (your IP address's network block, not the address) | As our record that you agreed |
 | Security signals | When your account starts a session or adds a computer: the installation, a one-way hash of your network block, and your country | To detect a shared or misused account |
+| Your backup | If you turn on backup: your profiles as the app encrypted them on your computer with your backup passphrase, which we never receive, so we can't read them; each version's size and when it was made | To keep your profiles backed up and in sync on your account's computers, and to restore them on a new one |
 | Codes we email you | A one-way hash of each code we send to confirm a new computer or to move your session to another computer (made with a secret key of ours, so the code can't be worked out from it), the attempts made, and when codes were sent | To confirm the computer is yours, and to limit how many codes are sent |
 | Request logs | For each request the app makes to our servers: the time, what was asked, the result, your IP address, the app's user agent, and your account id. Never your password, tokens or what the request carried | To operate, secure and fix the Service |
 
@@ -105,6 +108,7 @@ Our servers are in the United States (Amazon Web Services' US East region). The 
 | Security signals | 30 days |
 | Emailed code hashes | 10 minutes (deleted soon after); when codes were sent, a day |
 | Request logs | About 90 days |
+| Your backup (if you turn it on) | Until you delete it in the app or close your account; each earlier version 30 days after a newer one replaces it (the 10 replaced last are kept until then) |
 | Backups | Deleted data can stay in our database's backups for up to 35 days more |
 
 Stripe keeps its own records of your payments as its policy describes.
@@ -120,6 +124,7 @@ Whatever state you live in, you can:
 - **get a copy** of the information our servers hold about you, in the app: the Account card's **Your data**, **Download**, saves it as a file. To **correct** it, message us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign);
 - **delete** your account and the information we hold, in the app: **Your data**, **Delete account**, with your password. It cancels your subscription first (at once, with no refund for the rest of its billing period), deletes your Stripe customer record and card, and can delete your profiles on that computer too. Stripe keeps its records of your payments, and section 9 says what else we keep and why;
 - **delete what's on your computer** by deleting profiles in the app, disconnecting Gmail, or uninstalling the app and deleting its data folder;
+- **delete your backup** in the app (**Backup… > Delete backup**): it is deleted from our servers at once, with every earlier version;
 - **remove a computer** from your account in the app.
 
 We answer requests made to us within 45 days. To protect your account, we confirm a request comes from you, usually by email from your account's address; the app's Download and Delete account need you signed in, and deleting needs your password typed again. We won't treat you differently for using any of these rights.
@@ -128,7 +133,7 @@ We answer requests made to us within 45 days. To protect your account, we confir
 
 We honor the rights below for every customer, whether or not a law requires it of a business our size.
 
-**California (CCPA, as amended by the CPRA).** In the last 12 months we have collected these categories of personal information, for the purposes in section 6, from the sources in section 4, and disclosed them to the service providers in section 7: identifiers (email address, account and installation ids, IP address, and the scrambled code of a computer a trial was used on); commercial information (plan, trial, subscription, run and payment records); internet or network activity (request logs and security signals); approximate geolocation (country); and account log-in details (email and password verifier, a sensitive category we use only to sign you in). We have not sold or shared personal information, including of anyone under 16, and we don't use or disclose sensitive personal information for any purpose other than providing the Service. You have the right to know what we collect, use and disclose; to access, delete and correct it; and not to be discriminated against for using these rights. You can get a copy of your information and delete your account yourself, in the app (section 11), or make a request by messaging us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign), or through an authorized agent with your signed permission; we will confirm the request with you. Retention periods are in section 9.
+**California (CCPA, as amended by the CPRA).** In the last 12 months we have collected these categories of personal information, for the purposes in section 6, from the sources in section 4, and disclosed them to the service providers in section 7: identifiers (email address, account and installation ids, IP address, and the scrambled code of a computer a trial was used on); commercial information (plan, trial, subscription, run and payment records); internet or network activity (request logs and security signals); approximate geolocation (country); and account log-in details (email and password verifier, a sensitive category we use only to sign you in); and, if you turn on backup, your profiles in encrypted form, which we can't read. We have not sold or shared personal information, including of anyone under 16, and we don't use or disclose sensitive personal information for any purpose other than providing the Service. You have the right to know what we collect, use and disclose; to access, delete and correct it; and not to be discriminated against for using these rights. You can get a copy of your information and delete your account yourself, in the app (section 11), or make a request by messaging us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign), or through an authorized agent with your signed permission; we will confirm the request with you. Retention periods are in section 9.
 
 **Nevada.** We do not sell covered information as Nevada law defines it. You may still ask us not to by messaging us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign).
 

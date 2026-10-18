@@ -23,6 +23,9 @@ import { Backend } from "./api/backend";
 import type { ClaimResult } from "./api/profileService";
 import { type StartedRun, UNCHARGED } from "./api/runService";
 import { builtBackend } from "./api/config";
+import { computerName } from "./api/deviceService";
+import { registerBackupIpc } from "./backupIpc";
+import { BackupSync } from "./backupSync";
 import { BUILD, HEALTH_EMAIL } from "./buildMode";
 import { followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
@@ -55,7 +58,7 @@ import { sealMoveFile } from "./moveFile";
 import { answerMoveDialogs, forgetMoveFile, registerMoveFileIpc } from "./moveFileIpc";
 import { logFiles, osName, type ReportBody } from "./report";
 import { registerReportIpc } from "./reportIpc";
-import { accountProfileStores, addProfile, copyProfiles, deleteProfile, forgetAccountProfiles, openProfiles, profileDir, profileId, profilePartition, profilesAccount, profilesContent, profilesHere, profilesView, profileStore, profileVault, renameProfile, savedValuesHere, switchProfile, useAccount, VAULT_UNAVAILABLE, withProfile, type Vault } from "./profiles";
+import { accountProfileStores, addProfile, copyProfiles, deleteProfile, forgetAccountProfiles, onProfilesWritten, openProfiles, profileDir, profileId, profilePartition, profilesAccount, profilesContent, profilesHere, profilesView, profileStore, profileVault, renameProfile, savedValuesHere, switchProfile, useAccount, VAULT_UNAVAILABLE, withProfile, type Vault } from "./profiles";
 import { KEEP, pruneUserData, sizeOfAsync } from "./retention";
 import { announceRunner, liveRunner, runnerView } from "./runnerPresence";
 import { plainOf, readResult, writeSealed } from "./sealed";
@@ -404,6 +407,50 @@ function signedInEmail(): string | null {
 }
 
 /**
+ * The account's backup, kept in sync with its profiles (backupSync.ts, docs/moving-computers.md
+ * "Backup"): by the app's own process alone, while the app is open for the account; never by a
+ * command-line run or a spool runner, whose outcomes the app backs up as it finds them changed.
+ */
+let backupSync: BackupSync | null = null;
+/** Whether the profile editor is open: a sync waits to change the profile in use until it closes. */
+let editorOpen = false;
+function backup(): BackupSync {
+  backupSync ??= new BackupSync({
+    service: () => (backend().config.state === "configured" ? backend().backup : null),
+    dir: path.join(app.getPath("userData"), "backup"),
+    vault,
+    account: () => (appOpen() ? profilesAccount() : null),
+    computer: () => computerName(process.platform),
+    appVersion: app.getVersion(),
+    busy: () => ({ editing: editorOpen, running: !!activeRun || !!sideRuns.size || yoloGoing() || !!health }),
+    canChangeProfile,
+    remove: async (id) => {
+      const { notice } = await removeProfile(id);
+      if (notice) toSidebar("backup:notice", notice, true);
+    },
+    profileChanged,
+    clearStorage: async (partitions) => {
+      for (const partition of partitions) {
+        const storage = session.fromPartition(partition);
+        await storage.clearStorageData();
+        await storage.clearCache();
+      }
+    },
+    synced: (view, reload) => toSidebar("profiles:synced", view, reload),
+    // The sidebar's Activity alone: these name profiles, which no log file may.
+    notice: (message, failed) => toSidebar("backup:notice", message, !!failed),
+    status: (view) => toSidebar("backup:status", view),
+    // Asked again for a restore; offline, the last answer's within the day (the gate's) counts.
+    limit: async () => {
+      await backend().subscription.current({ timeoutMs: 10_000, retries: 1 }).catch(() => undefined);
+      return profileLimit();
+    },
+    log: (line) => console.log(line),
+  });
+  return backupSync;
+}
+
+/**
  * The environment's installer for this computer (scripts/release.mjs' latest names), the Update
  * required screen's fallback; null where the build has no downloads.
  */
@@ -626,7 +673,15 @@ function createWindow(): void {
   sidebar.on("resize", layout);
   // The account's session: asked again as the window comes back, where another computer had it (it
   // may have quit), and renewed as the computer wakes, its timer long overdue.
-  sidebar.on("focus", () => backendApi?.session.retry());
+  sidebar.on("focus", () => {
+    backendApi?.session.retry();
+    backupSync?.focused();
+  });
+  // A sidebar loaded again has no editor open: a sync that waited for it goes on.
+  sidebar.webContents.on("did-start-loading", () => {
+    editorOpen = false;
+    backupSync?.free();
+  });
   powerMonitor.on("resume", () => backendApi?.session.renewNow());
 }
 
@@ -1397,6 +1452,8 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     limit?.stop();
     if (lane.panel) activeRun = null;
     else sideRuns.delete(run);
+    // A sync that waited for the run to remove the profile in use goes on.
+    backupSync?.free();
   }
   if (password) result.password = password;
   if (code) recordCode(adapter, profile, code);
@@ -2382,12 +2439,14 @@ async function removeProfile(id: string): Promise<ProfilesView & { notice?: stri
 
 /**
  * A deleted account's profiles on this computer (DELETE /account), its sign-in here ended: the app
- * shut first, so none is in use; then with `remove` each deleted, its Gmail access revoked and its
+ * shut first, so none is in use, and what it kept of the account's backup forgotten; then with `remove` each deleted, its Gmail access revoked and its
  * browser storage cleared, as Delete profile does; or else kept, of no account, for the next one
  * signed in here. What became of them, in words.
  */
 async function deletedAccountProfiles(owner: string, remove: boolean): Promise<string> {
   syncGate();
+  // Its backup was deleted with it: the key and sync this computer kept of it go, whatever becomes of the profiles.
+  backup().forgetAccount(owner);
   try {
     if (!remove) {
       forgetAccountProfiles(owner, false);
@@ -2501,6 +2560,10 @@ function registerIpc(): void {
   registerProfileIpc();
   registerScheduleIpc();
   registerInboxCleanupIpc();
+  registerBackupIpc(fromApp, backup, (open) => {
+    editorOpen = open;
+    if (!open) backup().free();
+  });
   registerMoveFileIpc({
     fromApp,
     window: () => sidebar,
@@ -4713,6 +4776,8 @@ function followGate(view: GateView): void {
       openFor = owner;
       ledger.forget();
       if (site) profileChanged();
+      editorOpen = false;
+      if (!commandLine && !snapshotGate) backup().open(owner);
     }
     console.log(`GATE ${owner ? "open" : `shut (${view.state})`}`);
   }
@@ -4743,6 +4808,7 @@ function shutApp(): void {
   ledger.forget();
   forgetGmail();
   forgetMoveFile();
+  backupSync?.close();
   warnings.length = 0;
   if (site) profileChanged();
 }
@@ -4778,6 +4844,8 @@ let deviceSeen: DevicesView["state"] | null = null;
  * the account changes: once it is an active device.
  */
 function devicesChanged(view: DevicesView): void {
+  // The backup waits for this computer to be one of the account's.
+  if (view.state === "active" && view.state !== deviceSeen && backupSync?.current().state !== "on") void backupSync?.refresh();
   if (!catalogBuild || view.state === deviceSeen) return;
   deviceSeen = view.state;
   if (view.state === "active" && backend().sites.current().state.state !== "ready") void backend().sites.refresh();
@@ -4967,6 +5035,8 @@ app.whenReady().then(async () => {
     return;
   }
   if (!openSavedProfiles()) return;
+  // What the app writes of the profiles is backed up (backupSync.ts); a command-line run's is backed up by the app.
+  if (!commandLine) onProfilesWritten(() => backupSync?.changed());
   const snapshotting = process.argv.includes("--snapshot");
   if (commandLine && !snapshotting) {
     if (!(await openAccount())) return;

@@ -19,6 +19,8 @@ function deps(env: AdminDeps["env"] = "dev", items: Record<string, Record<string
   const pool: string[] = [];
   const made = new Map<string, string>();
   const passwords: string[] = [];
+  /** Each account's backup versions, newest first. */
+  const backups = new Map<string, Array<{ versionId: string; etag: string; size: number; updatedAt: string }>>();
   const value: AdminDeps = {
     env,
     tableName: `prequal-checker-${env}`,
@@ -65,9 +67,21 @@ function deps(env: AdminDeps["env"] = "dev", items: Record<string, Record<string
       clear: async () => void (minimum.version = null),
     },
     publishedVersions: async () => feeds,
+    backups: async () => ({
+      latest: async () => null,
+      version: async () => null,
+      versions: async (userId: string) => (backups.get(userId) ?? []).map((v, i) => ({ ...v, latest: i === 0 })),
+      downloadUrl: async () => "",
+      uploadUrl: async () => ({ url: "", headers: {} }),
+      deleteAll: async (userId: string) => {
+        const count = backups.get(userId)?.length ?? 0;
+        backups.delete(userId);
+        return count;
+      },
+    }),
   };
   const writes = () => sent.filter((call) => !["QueryCommand", "GetCommand"].includes(call.name));
-  return { deps: value, sent, writes, pool, passwords, minimum };
+  return { deps: value, sent, writes, pool, passwords, minimum, backups };
 }
 
 const run = (argv: string, context = deps()) => adminCommand(argv.match(/"[^"]*"|\S+/g)!.map((arg) => arg.replace(/^"|"$/g, "")), context.deps);
@@ -313,4 +327,19 @@ test("the script itself takes --env and the command from its command line, and s
   assert.equal(wrong.status, 2);
   assert.match(wrong.stderr, /^--env takes one of dev, staging, prod/);
   assert.equal(run("help").status, 2, "no --env");
+});
+
+test("backup shows an account's backup, never what it holds, and --delete deletes every version (prod needs --yes)", async () => {
+  const context = deps("prod");
+  assert.match(await run(`--env prod backup ${USER.email}`, context), /has no backup in prod/);
+  context.backups.set(USER.userId, [
+    { versionId: "b", etag: '"b"', size: 4096, updatedAt: "2026-10-17T12:00:00.000Z" },
+    { versionId: "a", etag: '"a"', size: 2048, updatedAt: "2026-10-16T12:00:00.000Z" },
+  ]);
+  assert.equal(await run(`--env prod backup ${USER.email}`, context), `${USER.email}'s backup in prod: 2 versions kept, 6 KB in all, the newest 2026-10-17T12:00:00.000Z. Sealed on the computer: it can't be opened here.`);
+  await assert.rejects(run(`--env prod backup ${USER.email} --delete`, context), /add --yes/);
+  assert.equal(context.backups.get(USER.userId)?.length, 2);
+  assert.equal(await run(`--env prod backup ${USER.email} --delete --yes`, context), `Deleted ${USER.email}'s backup in prod: 2 versions, for good.`);
+  assert.equal(context.backups.has(USER.userId), false);
+  assert.match(await run(`--env prod backup ${USER.email} --delete --yes`, context), /nothing to delete/);
 });

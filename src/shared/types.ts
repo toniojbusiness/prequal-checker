@@ -773,6 +773,8 @@ export interface MovePreviewProfile {
   sameAs: string | null;
   /** Whether that one has details saved: replacing it takes nothing from the plan's people it didn't count for. */
   sameAsSaved: boolean;
+  /** A backup's profile that is this computer's `sameAs` already, the same in both: nothing to choose (backupSync.ts). */
+  inSync?: true;
 }
 
 /** What an opened move file would add, for the user to choose from before anything changes. */
@@ -790,6 +792,40 @@ export interface MoveImportPreview {
 
 /** What to do with a move file's profile, by its place in the preview: left out, added, or (same name) put in place of this computer's. */
 export type MoveImportChoice = "skip" | "add" | "replace";
+
+/** A profile changed on two computers before they synced, both kept (backupMerge.ts): this computer's and the other's copy, by id and name here, for the user to choose. */
+export interface BackupConflictView {
+  kept: ProfileRef;
+  copy: ProfileRef;
+  /** The computer the copy's changes came from, by its name. */
+  by: string;
+}
+
+/** What the user chooses of a conflict: this computer's profile (the copy goes), the other's (it takes the copy's details and outcomes, and the copy goes), or both. */
+export type BackupChoice = "kept" | "copy" | "both";
+
+/**
+ * The account's backup as this computer stands with it (docs/moving-computers.md, "Backup";
+ * backupSync.ts): being asked; not to be had now, and why; none yet; one this computer isn't
+ * syncing with (made on another, or stopped here); one whose passphrase is to be typed again (made
+ * again elsewhere with a new one); or on, synced at a time, with what went wrong last and the
+ * conflicts to choose.
+ */
+export type BackupView =
+  | { state: "loading" }
+  | { state: "unavailable"; message: string }
+  | { state: "off" }
+  | { state: "available"; updatedAt: string }
+  | { state: "locked"; message: string }
+  | { state: "on"; syncedAt: string | null; syncing: boolean; problem: string | null; conflicts: BackupConflictView[] };
+
+/** One version of the backup, for Restore an earlier backup. */
+export interface BackupVersionView {
+  versionId: string;
+  updatedAt: string;
+  size: number;
+  latest: boolean;
+}
 
 /** The profiles after an import, with what was imported, by name, for the Activity line. */
 export interface MoveImported extends ProfilesView {
@@ -1421,6 +1457,38 @@ export interface Api {
   importMoveFile(choices: MoveImportChoice[]): Promise<MoveImported>;
   /** Forgets the chosen or opened file. */
   cancelMoveFile(): Promise<void>;
+  /** The account's backup as this computer stands with it. */
+  backupStatus(): Promise<BackupView>;
+  /** The backup's standing as it changes: synced, refused, made or deleted elsewhere. */
+  onBackup(callback: (view: BackupView) => void): void;
+  /** Turns backup on, with a new backup locked with `passphrase` (typed twice): the account's profiles uploaded at once. */
+  turnOnBackup(passphrase: string, again: string): Promise<BackupView>;
+  /** Opens the account's backup with `passphrase`, to restore it here: its profiles beside this computer's. A wrong passphrase changes nothing. */
+  unlockBackup(passphrase: string): Promise<MoveImportPreview>;
+  /** Restores the opened backup's profiles, one choice each in the preview's order, and keeps this computer in sync with it. */
+  restoreBackup(choices: MoveImportChoice[]): Promise<MoveImported>;
+  /** Syncs now. */
+  backUpNow(): Promise<BackupView>;
+  /** The backup's versions kept, newest first. */
+  backupVersions(): Promise<BackupVersionView[]>;
+  /** Opens an earlier version of the backup: its profiles beside this computer's. */
+  openBackupVersion(versionId: string): Promise<MoveImportPreview>;
+  /** Restores the opened version's profiles as chosen; the next sync makes them the backup's. */
+  restoreBackupVersion(choices: MoveImportChoice[]): Promise<MoveImported>;
+  /** Forgets the backup or version opened. */
+  cancelBackupRestore(): Promise<void>;
+  /** This computer stops syncing; the backup stays, for the account's other computers. */
+  stopBackup(): Promise<BackupView>;
+  /** Deletes the backup, every version, from OneProfile's servers; every computer stops syncing. */
+  deleteBackup(): Promise<BackupView>;
+  /** Chooses which of a conflict's two profiles to keep (or both), by the copy's id here. */
+  resolveBackupConflict(copyId: string, choice: BackupChoice): Promise<ProfilesView>;
+  /** A sync changed this computer's profiles: `reload`, the one in use's values or outcomes too. */
+  onProfilesSynced(callback: (view: ProfilesView, reload: boolean) => void): void;
+  /** The profile editor opened or closed: a sync waits while it is open, so nothing it shows is changed under it. */
+  backupEditing(editing: boolean): void;
+  /** What a sync did that the user is told: profiles added, deleted or kept twice, the backup deleted elsewhere. Never logged to a file. */
+  onBackupNotice(callback: (message: string, failed: boolean) => void): void;
   /** The saved profile in use, or null before its values are saved. */
   getProfile(): Promise<ProfileView | null>;
   saveProfile(input: ProfileInput): Promise<ProfileView>;
