@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, BackupView, NoticeView, BusinessPanelView, PromotionsPanelView, RewardsView, GateView, DevicesView, GmailStatus, InboxCleanupView, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfilesView, ProfileView, RunPaymentView, RunStatus, ScheduleView, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun, YoloStart } from "../shared/types";
+import type { Api, AuthView, BackupView, NoticeView, BusinessPanelView, PromotionsPanelView, RewardsView, GateView, DevicesView, GmailStatus, InboxCleanupView, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfilesView, ProfileView, RunPaymentView, RunStatus, PhoneView, ScheduleView, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloRun, YoloStart } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -115,6 +115,14 @@ const api: Api = {
   stopScheduled: () => ipcRenderer.send("schedule:stop"),
   onSchedule: (callback) => {
     ipcRenderer.on("schedule:status", (_event, view: ScheduleView) => callback(view));
+  },
+  getPhone: () => ipcRenderer.invoke("phone:get"),
+  pairPhone: () => ipcRenderer.invoke("phone:pair"),
+  cancelPhonePairing: () => ipcRenderer.invoke("phone:cancel"),
+  unpairPhone: (pairId) => ipcRenderer.invoke("phone:unpair", pairId),
+  setRemoteControl: (on) => ipcRenderer.invoke("phone:remote", on),
+  onPhone: (callback) => {
+    ipcRenderer.on("phone:status", (_event, view: PhoneView) => callback(view));
   },
   onProfilesSwitched: (callback) => {
     ipcRenderer.on("profiles:switched", (_event, view: ProfilesView) => callback(view));

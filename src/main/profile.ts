@@ -3,7 +3,7 @@ import path from "node:path";
 import {
   answerKey, JOB_CATEGORIES,
   type BankAccounts, type CardPreference, type Education, type EmploymentLength, type EmploymentStatus, type HousingStatus, type Language,
-  type Gender, type HomeType, type IncomePeriod, type LoanPurpose, type MaritalStatus, type NamePrefix, type NameSuffix, type PetSex, type PetSize, type PetSpecies, type PhoneType, type Profile, type ProfileInput, type ProfileView, type SavedAnswer, type Vehicle, type VehicleUse, type YesNo,
+  type Gender, type HomeType, type IncomePeriod, type LoanPurpose, type MaritalStatus, type NamePrefix, type NameSuffix, type PetSex, type PetSize, type PetSpecies, type PhoneType, type Profile, type ProfileInput, type ProfileView, type SavedAnswer, type SiteQuestionEntry, type Vehicle, type VehicleUse, type YesNo,
 } from "../shared/types";
 import { addAsked, applySiteAnswers, cleanSiteQuestions, findSiteQuestion, type AskedQuestion } from "./adapters/siteAnswers";
 import { updateShared, writeAtomic } from "./files";
@@ -167,15 +167,16 @@ export function recordSiteQuestions(site: string, siteName: string, asked: Asked
 
 /**
  * Answers a site's question from the option the user picked on the site itself, during a
- * hand-off, where it is one of the site questions. Returns the saved profile, or null if unchanged.
+ * hand-off, where it is one of the site questions; or (`control` "text" too) as the user answered
+ * it from their paired phone (src/main/phone/remote.ts). Returns the saved profile, or null if unchanged.
  */
-export function answerSiteQuestion(site: string, question: string, answer: string): Promise<Profile | null> {
+export function answerSiteQuestion(site: string, question: string, answer: string, control: SiteQuestionEntry["control"] = "choice"): Promise<Profile | null> {
   const file = profilePath();
   return oneAtATime(file, () => {
     const stored = readStored(file);
     if (!stored || !answer.trim()) return null;
     const profile = validateProfile(stored);
-    const entry = findSiteQuestion(profile.siteQuestions.filter((e) => e.site === site), question, "choice");
+    const entry = findSiteQuestion(profile.siteQuestions.filter((e) => e.site === site), question, control);
     if (!entry) return null;
     entry.answer = answer.trim();
     delete entry.rejected;

@@ -3,7 +3,7 @@
 // send what main would (a run's status) and see what the sidebar asked for (the sites it ran).
 import { contextBridge } from "electron";
 import { fixtureSites } from "../src/main/fixtureSites";
-import type { Api, AuthView, ProfileView, ScheduleView } from "../src/shared/types";
+import type { Api, AuthView, PhoneView, ProfileView, ScheduleView } from "../src/shared/types";
 
 const count = Number(process.argv.find((a) => a.startsWith("--fixture-sites="))?.split("=")[1] ?? 1500);
 const { sites, records, other } = fixtureSites(count);
@@ -38,6 +38,8 @@ const profile = {
 
 const profiles = { active: "a", profiles: [{ id: "a", name: "Sam Sample" }, { id: "b", name: "Sam Sample Jr" }], saved: ["a", "b"] };
 const none = () => {};
+/** No phone paired: the Phone card's view in a build with a backend, signed in. */
+const noPhone: PhoneView = { state: "ready", remote: true, pairs: [], max: 5, pairing: null, connected: false, problem: null };
 const noSchedule: ScheduleView = { schedule: null, next: null, last: null, openAtLogin: false, loginItems: false };
 const noAccount: AuthView = { available: false, email: null, step: null, terms: null, lastEmail: null, notice: null };
 const noBackend = async (): Promise<AuthView> => {
@@ -145,6 +147,12 @@ const api: Api = {
   setOpenAtLogin: async () => noSchedule,
   stopScheduled: none,
   onSchedule: on("schedule"),
+  getPhone: async () => noPhone,
+  pairPhone: async () => noPhone,
+  cancelPhonePairing: async () => noPhone,
+  unpairPhone: async () => noPhone,
+  setRemoteControl: async () => noPhone,
+  onPhone: on("phone"),
   onProfilesSwitched: on("profilesSwitched"),
   setEditing: none,
   getTheme: async () => "light",

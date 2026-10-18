@@ -208,7 +208,7 @@ export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly S
   if (email?.kind !== "code") return "";
   if (email.typedAt && Date.now() - email.typedAt < REFUSED_MS) {
     email.typedAt = undefined;
-    return "The site didn't take the code from your email.";
+    return `The site didn't take ${email.typedFrom === "phone" ? "the code from your phone" : "the code from your email"}.`;
   }
   const stop = new AbortController();
   // Ends with the wait, or with the run, which the read then reports.
@@ -222,31 +222,44 @@ export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly S
   }
   // Stopped early: the code box went, the user having entered the code.
   if (!("found" in read)) return read.missing === "" ? true : read.missing;
+  return enterCode(ctx, blockers, blocker, read.found, read.from ?? "email");
+}
+
+/**
+ * Types `code` into the code box of the code step `blocker` (of `blockers`), and sends it as
+ * enterEmailedCode does: the code from the user's email, or one they typed on their paired phone
+ * (`from`, src/main/phone/remote.ts) while the run waited on it. Returns true once the code is in, or
+ * why it isn't, as a sentence for the hand-off to lead with. The code is typed and dropped.
+ */
+export async function enterCode(ctx: AdapterContext, blockers: readonly SiteBlocker[], blocker: string, code: string, from: "email" | "phone"): Promise<true | string> {
+  const email = ctx.email?.kind === "code" ? ctx.email : undefined;
+  const came = from === "email" ? "The code reached your Gmail" : "Your phone sent the code";
+  const typedWords = from === "email" ? "the code from your email" : "the code from your phone";
   const what = blockers.find((b) => b.what === blocker);
   let boxes: string[] = [];
   try {
     boxes = await ctx.cdp.evaluate<string[]>(CODE_BOXES(what?.selector));
-    if (!boxes.length) return "The code reached your Gmail, but I couldn't find the box to type it in.";
+    if (!boxes.length) return `${came}, but I couldn't find the box to type it in.`;
     // A site can clear its box as it takes the code: the step gone is the code taken (Harris Teeter's).
     const stillAsked = async () => (await blockerShowing(ctx.cdp, blockers).catch(() => blocker)) === blocker;
-    if (!(await typeCode(ctx, boxes, read.found, stillAsked))) return "The code reached your Gmail, but the box didn't keep all of it.";
+    if (!(await typeCode(ctx, boxes, code, stillAsked))) return `${came}, but the box didn't keep all of it.`;
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
-    return `The code reached your Gmail, but I couldn't type it in (${err instanceof Error ? err.message : String(err)}).`;
+    return `${came}, but I couldn't type it in (${err instanceof Error ? err.message : String(err)}).`;
   }
-  email.typedAt = Date.now();
-  ctx.log("Typed the code from your email");
-  if (email.confirm) {
+  if (email) Object.assign(email, { typedAt: Date.now(), typedFrom: from });
+  ctx.log(`Typed ${typedWords}`);
+  if (email?.confirm) {
     try {
       await clickButton(ctx.cdp, email.confirm, 10_000);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
-      return "I typed the code from your email, but couldn't find the button that sends it.";
+      return `I typed ${typedWords}, but couldn't find the button that sends it.`;
     }
   }
   // A code box of a bigger form, its other boxes still to fill, goes in with them: the run fills
   // the rest, and the form's own button sends it all (Nike's).
-  if (!email.confirm && (await ctx.cdp.evaluate<boolean>(IN_BIGGER_FORM(boxes, what?.selector)))) return true;
+  if (!email?.confirm && (await ctx.cdp.evaluate<boolean>(IN_BIGGER_FORM(boxes, what?.selector)))) return true;
   // The site checks the code, and moves on or says it's wrong. A code step that still shows a
   // moment after its box is filled, with no declared button, is sent once: by its own form's button
   // (SEND_CODE: Etsy's "Submit", Booking.com's "Verify email"), else by Enter in its box, as a
@@ -255,7 +268,7 @@ export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly S
   // that (Musely's stayed, the code typed). One that still shows after that goes to the user.
   const typed = Date.now();
   const deadline = typed + SENT_MS;
-  let sent = !!email.confirm;
+  let sent = !!email?.confirm;
   do {
     await ctx.cdp.sleep(1000);
     if (await stepGone(ctx, boxes, blockers)) return true;
@@ -271,8 +284,8 @@ export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly S
       }
     }
   } while (Date.now() < deadline);
-  email.typedAt = undefined;
-  return "I typed the code from your email and sent it, but the site still shows its code step, so the account isn't made.";
+  if (email) email.typedAt = undefined;
+  return `I typed ${typedWords} and sent it, but the site still shows its code step, so the account isn't made.`;
 }
 
 /**

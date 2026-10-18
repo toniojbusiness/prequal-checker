@@ -2477,6 +2477,149 @@ fieldset.field legend {
   margin-right: auto;
 }
 
+/* The paired phone (phone.ts) */
+
+.phone-state {
+  flex: none;
+  margin-left: auto;
+}
+
+#phone-card .card-head h2 {
+  margin-right: 8px;
+}
+
+.phone-body {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.phone-intro,
+.phone-remote-note,
+.phone-details {
+  margin: 0;
+  color: var(--muted);
+}
+
+.phone-remote-note,
+.phone-details {
+  font-size: var(--text-sm);
+}
+
+.phone-problem {
+  margin: 0;
+  color: var(--warn-text);
+  font-size: var(--text-sm);
+}
+
+.phone-pairing {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--accent-soft);
+}
+
+.phone-pairing.failed {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: var(--danger-soft);
+}
+
+.phone-pairing-code {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* White and black whatever the theme: a camera reads dark modules on a light ground. */
+.phone-qr {
+  display: block;
+  width: 132px;
+  height: 132px;
+  border-radius: var(--radius-sm);
+}
+
+.phone-code-label {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.phone-code {
+  margin: 2px 0 0;
+  font-size: var(--text-3xl);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  color: var(--text);
+}
+
+.phone-steps {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: 18px;
+  font-size: var(--text-sm);
+}
+
+.phone-pairing-status {
+  margin: 0;
+  font-weight: 550;
+}
+
+.phone-pairing-status.failed {
+  color: var(--danger);
+}
+
+.phone-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.phone-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.phone-row-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.phone-name {
+  margin: 0;
+  font-weight: 550;
+}
+
+.phone-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--border);
+}
+
+.phone-dot.online {
+  background: var(--success-text);
+}
+
+.phone-confirm {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.phone-row .link {
+  flex: none;
+}
+
+.phone-remote {
+  margin-top: var(--space-1);
+}
+
 /* Health check */
 
 /* Its confirmation: the question, then what the check does, a line each. */

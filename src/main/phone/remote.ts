@@ -1,5 +1,5 @@
 import { boxKey, type BoxKey, codeKey, computerProofOf, newPairId, newPairingCode, newPairingKeys, open, PAIRING_MS, pairKeysOf, phoneProofOf, proofHolds, proofOf, Received, seal, shownCode } from "../../shared/phoneCrypto";
-import { commandOf, type ComputerMessage, type PhoneCommand, type PlanView, type PromptView, type QuestionAsked, type StateMessage } from "../../shared/phoneProtocol";
+import { commandOf, type ComputerMessage, type PhoneCommand, type PromptView, type QuestionAsked, type StateMessage, type YoloPlanView } from "../../shared/phoneProtocol";
 import { RelayClient, type RelayFrame, type RelayOptions } from "../../shared/relayClient";
 import type { PairedPhoneView, PhonePairingView, PhoneView, YoloScope } from "../../shared/types";
 import type { PhoneService } from "../api/phoneService";
@@ -31,7 +31,7 @@ export interface RemoteHost {
   /** This computer's name and platform, as the account's computers list it. */
   computer(): Promise<{ label: string; platform: string }>;
   snapshot(): Promise<HostSnapshot>;
-  plan(profileId: string, scope: YoloScope): Promise<PlanView>;
+  plan(profileId: string, scope: YoloScope): Promise<YoloPlanView>;
   /** Starts a YOLO run of `scope` for profile `profileId` (switching to it first), as the sidebar's YOLO does: throws why it can't, in the user's words. */
   start(start: { profileId: string; scope: YoloScope; count: number; parallel: number }): Promise<void>;
   /** Starts the scheduled run now: throws why it can't. */

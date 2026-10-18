@@ -8,6 +8,7 @@ import { initGmail } from "./gmail";
 import { initInboxCleanup } from "./inboxCleanup";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
+import { initPhone } from "./phone";
 import { initSchedule } from "./schedule";
 import { initTesters } from "./testers";
 import { initBusiness } from "./business";
@@ -2764,6 +2765,7 @@ async function openApp(): Promise<void> {
     timeOf,
     log: addLog,
   });
+  initPhone(api, h, $("phone-card"), { cleanError: cleanIpcError, log: addLog });
   renderSummary();
   // A run going on as the sidebar loads (it was reloaded): its banner and Stop show again.
   if (current) onStatus(current);

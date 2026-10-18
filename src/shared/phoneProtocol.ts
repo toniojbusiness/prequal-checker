@@ -100,7 +100,7 @@ export interface StartChoice {
 }
 
 /** A YOLO run's plan for the phone's confirmation: as the sidebar's (YoloPlan), for a profile. */
-export interface PlanView {
+export interface YoloPlanView {
   scope: YoloScope;
   profileId: string;
   count: number;
@@ -151,7 +151,7 @@ export interface DoneMessage {
 export interface PlanMessage {
   t: "plan";
   re: string;
-  plan: PlanView | null;
+  plan: YoloPlanView | null;
   error?: string;
 }
 

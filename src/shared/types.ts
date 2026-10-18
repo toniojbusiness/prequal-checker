@@ -1709,6 +1709,17 @@ export interface Api {
   /** Ends the scheduled run going on: its YOLO run after its sites running, and its wait to run failed sites again. */
   stopScheduled(): void;
   onSchedule(callback: (view: ScheduleView) => void): void;
+  /** The Phone card: this computer's paired phones, remote control, and a pairing under way (src/main/phone/remote.ts). */
+  getPhone(): Promise<PhoneView>;
+  /** Starts pairing a phone: a code and a QR code to scan, for 10 minutes. */
+  pairPhone(): Promise<PhoneView>;
+  cancelPhonePairing(): Promise<PhoneView>;
+  /** Unpairs a phone, on this computer and on the phone. */
+  unpairPhone(pairId: string): Promise<PhoneView>;
+  /** Turns remote control from the paired phones on or off. */
+  setRemoteControl(on: boolean): Promise<PhoneView>;
+  /** Tells `callback` each time the card changes: a phone paired, connected or gone, a pairing's step. */
+  onPhone(callback: (view: PhoneView) => void): void;
   /** The main process changed the profile in use itself, for a scheduled run: everything shown of the last one is dropped. */
   onProfilesSwitched(callback: (view: ProfilesView) => void): void;
   /** Whether the profile editor is open: a scheduled run waits for it to close before changing profiles. */

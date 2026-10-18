@@ -252,7 +252,7 @@ test("remote control off: the phone is told only that, and its commands are refu
 test("what a run waits on: a code typed on the phone, questions answered, and a step set aside where it may be", async () => {
   const t = await paired();
   const code = t.remote.prompt({ site: "Acme", kind: "code", reason: "Acme emailed a code", until: Date.now() + 45_000, canSkip: false });
-  const state = (await t.say({ t: "hello" })) as { prompts: Array<{ id: string; kind: string; until?: string; canSkip: boolean }> };
+  const state = (await t.say({ t: "hello" })) as unknown as { prompts: Array<{ id: string; kind: string; until?: string; canSkip: boolean }> };
   assert.deepEqual(state.prompts.map((p) => [p.id, p.kind, p.canSkip, !!p.until]), [[code.id, "code", false, true]]);
   assert.equal((await t.say({ t: "skip", prompt: code.id }))?.ok, false, "a code's own wait can't be set aside");
   assert.equal((await t.say({ t: "answer", prompt: code.id, code: "48213" }))?.ok, true);
