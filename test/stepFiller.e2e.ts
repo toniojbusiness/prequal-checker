@@ -185,6 +185,15 @@ app.whenReady().then(async () => {
     assert.equal(await cdp.evaluate<boolean>("!!window.clicked"), false);
   });
 
+  await check("reads a page whose list item button has no text, its value a number (iprefer's <li role=button>)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form action="javascript:void(0)"><label for="fn">First name</label><input id="fn" required>
+      <button type="button" onclick="document.body.innerHTML = '<p>Review</p><button>Check my eligibility</button>'">Next</button></form>
+      <ol><li role="button" value="3" style="display:inline-block;width:20px;height:20px;background:#ccc"></li></ol>`));
+    handOffs.length = 0;
+    assert.equal(await fillSteps(ctx, RULES), "final-step");
+    assert.deepEqual(handOffs, []);
+  });
+
   await check("accepts a Discover-style lookup that keeps exactly the typed street", async () => {
     // Discover (observed live): picking a suggestion leaves just the street in the box,
     // identical to what was typed, and fills City and ZIP as separate fields.

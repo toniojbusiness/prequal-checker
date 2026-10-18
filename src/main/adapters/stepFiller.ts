@@ -692,7 +692,8 @@ const SCAN = (form?: string, newPassword?: string) => `(() => {
     .map(el => ({
       pqId: tag(el),
       // Web-component buttons (Chase's) repeat their text for screen readers: "Find my offers Find my offers".
-      text: (textOf(el) || el.value || el.getAttribute("aria-label") || "").trim().replace(/^(.+) \\1$/, "$1"),
+      // A list item's value is a number (iprefer's <li role=button>): read as text.
+      text: String(textOf(el) || el.value || el.getAttribute("aria-label") || "").trim().replace(/^(.+) \\1$/, "$1"),
       disabled: el.disabled || el.getAttribute("aria-disabled") === "true",
       form: formOf(el),
     }))
@@ -859,7 +860,7 @@ const COVER_CLOSE = (selector: string, keep: readonly RegExp[] = []) => `(() => 
     // Nor one holding a button the run's own steps take (Sephora's sign-up dialog, an email box and
     // its "Continue"): that is the form.
     const keep = ${JSON.stringify(keep.map((re) => [re.source, re.flags]))}.map(([s, f]) => new RegExp(s, f));
-    const buttonText = b => (b.innerText || b.value || b.getAttribute("aria-label") || "").trim();
+    const buttonText = b => String(b.innerText || b.value || b.getAttribute("aria-label") || "").trim();
     if (keep.length && deepAll("button, [role=button], input[type=submit]", cover).some(b => b.getClientRects().length > 0 && keep.some(re => re.test(buttonText(b))))) return null;
     const controls = deepAll("button, a, [role=button], [aria-label], [class*=close i]", cover).filter(c => c.getClientRects().length > 0);
     const closer = controls.find(c => { const w = words(c); return /^(close|dismiss|no|no,? thanks|not now|maybe later|skip|x|×|✕|✖)$|\\bclose\\b|\\bdismiss\\b/i.test(w) && !/accept|agree|allow|sign ?up|subscribe|spin|submit/i.test(c.innerText || ""); });
@@ -868,7 +869,7 @@ const COVER_CLOSE = (selector: string, keep: readonly RegExp[] = []) => `(() => 
     // Settings"): declined where it offers that (TrustArc's "Required Only"), else acknowledged, as
     // using the site agrees to it (Venetian's TrustArc bar: "CONTINUE TO SITE").
     if (!/cookie/i.test(cover.innerText || "")) return null;
-    const said = c => (c.innerText || c.value || "").trim();
+    const said = c => String(c.innerText || c.value || "").trim();
     return controls.find(c => /^(reject|decline)( all)?( cookies)?$|^(only )?(necessary|essential|required)( cookies)?( only)?$/i.test(said(c)))
       ?? controls.find(c => /^(ok|okay|got it|i understand|understood|continue|continue to (the )?(web)?site)$/i.test(said(c)));
   };

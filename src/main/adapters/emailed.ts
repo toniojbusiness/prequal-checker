@@ -67,7 +67,7 @@ const SEND_BUTTON = (box: string, step?: string) => `(() => {
   const re = new RegExp(${JSON.stringify(SEND_CODE.source)}, "i");
   // A web component's button (Etsy's <clg-button>) shows its host's wording through a slot, and
   // reads as having none of its own.
-  const said = b => (b.innerText || b.value || b.getAttribute("aria-label") || (b.getRootNode() instanceof ShadowRoot ? b.getRootNode().host.textContent : "") || "").trim();
+  const said = b => String(b.innerText || b.value || b.getAttribute("aria-label") || (b.getRootNode() instanceof ShadowRoot ? b.getRootNode().host.textContent : "") || "").trim();
   const sends = within => deepAll("button, input[type=submit], [role=button]", within)
     .filter(b => b.getClientRects().length > 0 && !b.disabled && b.getAttribute("aria-disabled") !== "true" && re.test(said(b)));
   // Else the page's one such button, where the step's markup holds none (Etsy's).
