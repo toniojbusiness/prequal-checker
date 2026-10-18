@@ -14,7 +14,7 @@ import { keepInBackground } from "../src/main/background";
 import type { BackupView, ProfileInput, ProfilesView, SiteRecord } from "../src/shared/types";
 import { App, buildApp, click, commandLine, fill, type Page, shots, SIGNED_IN, signIn } from "./appDriver";
 import { check, finish } from "./e2eChecks";
-import { FakeCognito, TESTER_ACCOUNT } from "./fakeCognito";
+import { FakeCognito, TESTER_ACCOUNT, TERMS_VERSION } from "./fakeCognito";
 
 keepInBackground();
 
@@ -53,7 +53,7 @@ void app.whenReady().then(async () => {
   const fake = new FakeCognito();
   await fake.start();
   const user = fake.addUser(MAIN.email, MAIN.password);
-  user.termsAccepted = "2026-10";
+  user.termsAccepted = TERMS_VERSION;
   user.account = TESTER_ACCOUNT;
   const dir = mkdtempSync(path.join(tmpdir(), "prequal-backup-"));
   const homeA = path.join(dir, "first-computer");
