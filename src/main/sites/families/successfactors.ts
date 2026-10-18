@@ -49,7 +49,8 @@ export async function waitForCreateForm(ctx: AdapterContext, startUrl: string): 
 const PRIVACY_ACCEPTED = "#fbclc_dpcsId";
 
 /**
- * Employers' career sites on SAP SuccessFactors Recruiting (`career<N>.successfactors.com/career?company=<id>`),
+ * Employers' career sites on SAP SuccessFactors Recruiting (`career<N>.successfactors.com/career?company=<id>`,
+ * or `career<N>.successfactors.eu` for tenants in SAP's EU data centres, and `career<N>.sapsf.com`),
  * each with its own candidate account. "Create an Account" (`#careerform`) asks the email twice,
  * the password twice (upper and lower case and a number, 8 or more, is safe), the first and last
  * name, the country of residence (the United States), on some tenants a phone with its country
@@ -64,7 +65,7 @@ export function successFactorsSignup(id: string, name: string, startUrl: string,
     id,
     name,
     startUrl,
-    allowedDomains: ["successfactors.com", "sapsf.com"],
+    allowedDomains: ["successfactors.com", "successfactors.eu", "sapsf.com"],
     category: "services",
     async fill(ctx) {
       await waitForCreateForm(ctx, startUrl);
