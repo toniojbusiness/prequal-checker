@@ -139,6 +139,8 @@ const api: Api = {
   },
   getDevices: () => ipcRenderer.invoke("devices:get"),
   removeDevice: (installationId) => ipcRenderer.invoke("devices:remove", installationId),
+  downloadAccountData: () => ipcRenderer.invoke("account:download-data"),
+  deleteAccount: (password, code, removeProfiles) => ipcRenderer.invoke("account:delete", password, code, removeProfiles),
   onDevices: (callback) => {
     ipcRenderer.on("devices:status", (_event, view: DevicesView) => callback(view));
   },

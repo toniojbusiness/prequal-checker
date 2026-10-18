@@ -11,7 +11,7 @@ import { needsYou, type ProfileInput } from "../src/shared/types";
 import { copyGmailClient, gmailStatus, saveGmailClient } from "../src/main/gmail/gmail";
 import { isDone, isSkipped, SiteLedger } from "../src/main/ledger";
 import { loadProfile, recordSiteQuestions, rememberAnswer, saveProfile } from "../src/main/profile";
-import { addProfile, BACKUP, cleanName, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilesAccount, profilesView, profileStore, renameProfile, SIGNED_OUT, switchProfile, useAccount, withProfile, type Vault } from "../src/main/profiles";
+import { accountProfileStores, addProfile, BACKUP, forgetAccountProfiles, cleanName, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilesAccount, profilesView, profileStore, renameProfile, SIGNED_OUT, switchProfile, useAccount, withProfile, type Vault } from "../src/main/profiles";
 import { testProfile } from "./profile";
 
 /** The OneProfile account whose profiles these are (its Cognito user id). */
@@ -484,3 +484,40 @@ test("a list of profiles made again from their folders names no account: the nex
   assert.notEqual(profileId(), mine, "the first account lost it to the one that signed in after the list was made again");
 });
 
+
+test("a deleted account's profiles here: deleted with their folders, another account's left; or kept, of no account, for the next to sign in", async () => {
+  const root = newRoot();
+  openProfiles(root, vault, null);
+  useAccount(ACCOUNT);
+  await saveProfile(input());
+  addProfile("Work", false);
+  const mine = profilesView().profiles.map((p) => p.id);
+  useAccount("account-alex");
+  const alex = profileId();
+  // Not while in use: the account is signed out first.
+  useAccount(ACCOUNT);
+  assert.throws(() => forgetAccountProfiles(ACCOUNT, true), /in use/);
+  useAccount(null);
+  const stores = accountProfileStores(ACCOUNT);
+  assert.deepEqual(stores.map((store) => store.dir), mine.map((id) => path.join(root, "profiles", id)));
+  assert.deepEqual(forgetAccountProfiles(ACCOUNT, true), stores);
+  for (const id of mine) assert.ok(!existsSync(path.join(root, "profiles", id)));
+  useAccount("account-alex");
+  assert.deepEqual(profilesView().profiles.map((p) => p.id), [alex]);
+  // The last account's deleted too: no list left, and the next account starts anew.
+  useAccount(null);
+  forgetAccountProfiles("account-alex", true);
+  assert.ok(!existsSync(path.join(root, "profiles.bin")));
+  useAccount("account-jo");
+  assert.deepEqual(profilesView().profiles.map((p) => p.name), ["Profile 1"]);
+
+  // Kept: the next account signed in here gets them.
+  const kept = newRoot();
+  openProfiles(kept, vault, null);
+  useAccount(ACCOUNT);
+  await saveProfile(input());
+  useAccount(null);
+  assert.deepEqual(forgetAccountProfiles(ACCOUNT, false), []);
+  useAccount("account-jo");
+  assert.equal((await loadProfile())?.lastName, testProfile.lastName);
+});

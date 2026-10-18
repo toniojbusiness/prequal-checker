@@ -2,6 +2,7 @@ import path from "node:path";
 import { registryOf } from "../catalog";
 import type { Vault } from "../profiles";
 import { AccessGate } from "./accessGate";
+import { AccountDataService } from "./accountDataService";
 import { AdminService, SiteRequestService } from "./adminService";
 import { ApiClient } from "./apiClient";
 import { AuthService } from "./authService";
@@ -57,8 +58,10 @@ export interface BackendOptions {
  * (its terms, its state, this computer not yet one of its devices) asks the backend
  * again what the account is, so the Account card says it: the card only explains the backend's
  * answers, and never decides or unlocks anything itself. One that says another computer took
- * the account's session over (409 session_taken_over) tells the session; a route that needs the
- * session (403 session_required) has it taken, and is asked again. One that says this version is
+ * the account's session over (409 session_taken_over) tells the session; one that says the account
+ * was deleted (401 account_deleted, from another computer) signs it out here, forgetting its
+ * device; a route that needs the session (403 session_required) has it taken, and is asked again.
+ * One that says this version is
  * older than the environment serves (426 update_required), as GET /health's minimum may too, tells
  * the update gate (updateGate.ts).
  */
@@ -85,6 +88,8 @@ export class Backend {
   readonly reports: ReportService;
   readonly rewards: RewardsService;
   readonly promotions: PromotionService;
+  /** The account's data downloaded, and the account deleted. */
+  readonly data: AccountDataService;
   readonly status: StatusService;
   readonly upgrade: UpgradeService;
   /** Whether the backend still serves this version of the app. */
@@ -117,6 +122,7 @@ export class Backend {
               if (code === "update_required") this.updates.refused(answer.details?.minimumVersion);
               else if (code === "device_removed" || (path === "/me" && (body as Me | undefined)?.device?.status === "REMOVED")) this.auth.removedHere();
               else if (code === "signed_out") this.auth.signedOutByReset();
+              else if (code === "account_deleted") this.auth.accountDeleted();
               else if (code) this.refused(path, code);
               this.session.observe(answer);
             },
@@ -136,6 +142,7 @@ export class Backend {
     this.reports = new ReportService(this.api, open, { signedIn: () => this.auth.signedIn(), installationId: () => this.device.installationId() });
     this.rewards = new RewardsService(this.api, this.subscription, () => this.auth.signedIn());
     this.promotions = new PromotionService(this.api, () => this.auth.signedIn());
+    this.data = new AccountDataService(this.api, this.auth);
     this.session = new SessionService(this.api, { signedIn: () => this.auth.signedIn() });
     // Signed out, however (here, elsewhere, or removed), the devices, testers, Business accounts, rewards, promo codes and session known are another account's.
     this.auth.onChange((view) => {

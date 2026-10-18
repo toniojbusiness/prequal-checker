@@ -19,9 +19,9 @@ function synth(name: EnvironmentName, config: EnvironmentConfig = deployable[nam
 }
 
 /** Every function, by its name after the environment's prefix. */
-const FUNCTIONS = ["preSignUp", "postConfirmation", "health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "sessionsLease", "sessionsRelease", "profilesClaim", "trialSignups", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "adminBusinessCreate", "adminBusinessList", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "adminCustomers", "adminRuns", "siteRequestsCreate", "adminSiteRequestsList", "adminSiteRequestsStatus", "billingCheckout", "billingPortal", "runsStart", "runsBegin", "runsRefund", "runsSweep", "stripeWebhook", "referralsClaim", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd", "reportsCreate", "adminReportsList", "adminReportsGet"];
+const FUNCTIONS = ["preSignUp", "postConfirmation", "health", "me", "terms", "devicesRegister", "devicesList", "devicesRemove", "sessionsLease", "sessionsRelease", "profilesClaim", "trialSignups", "sites", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "adminBusinessCreate", "adminBusinessList", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "adminCustomers", "adminRuns", "siteRequestsCreate", "adminSiteRequestsList", "adminSiteRequestsStatus", "billingCheckout", "billingPortal", "runsStart", "runsBegin", "runsRefund", "runsSweep", "stripeWebhook", "referralsClaim", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd", "reportsCreate", "adminReportsList", "adminReportsGet", "accountData", "accountDelete"];
 /** Every route. */
-const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /admin/business", "GET /admin/business", "POST /admin/business/{userId}/price", "POST /admin/business/{userId}/end", "GET /admin/overview", "GET /admin/customers", "GET /admin/runs", "POST /site-requests", "GET /admin/site-requests", "POST /admin/site-requests/{domain}", "POST /billing/checkout", "POST /billing/portal", "POST /runs", "POST /runs/{runId}/begin", "POST /runs/{runId}/refund", "POST /webhooks/stripe", "POST /referrals/claim", "POST /promotions/redeem", "POST /admin/promotions", "GET /admin/promotions", "POST /admin/promotions/{promotionId}/end", "POST /reports", "POST /reports/signed-out", "GET /admin/reports", "GET /admin/reports/{reportId}"];
+const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /admin/business", "GET /admin/business", "POST /admin/business/{userId}/price", "POST /admin/business/{userId}/end", "GET /admin/overview", "GET /admin/customers", "GET /admin/runs", "POST /site-requests", "GET /admin/site-requests", "POST /admin/site-requests/{domain}", "POST /billing/checkout", "POST /billing/portal", "POST /runs", "POST /runs/{runId}/begin", "POST /runs/{runId}/refund", "POST /webhooks/stripe", "POST /referrals/claim", "POST /promotions/redeem", "POST /admin/promotions", "GET /admin/promotions", "POST /admin/promotions/{promotionId}/end", "POST /reports", "POST /reports/signed-out", "GET /admin/reports", "GET /admin/reports/{reportId}", "GET /account/data", "DELETE /account"];
 /** The routes open to anyone: the health check, Stripe's webhook, whose every request's signature the function checks, and a problem reported signed out, a few a day an installation and a network. */
 const OPEN = ["GET /health", "POST /webhooks/stripe", "POST /reports/signed-out"];
 
@@ -139,10 +139,13 @@ for (const name of ENVIRONMENTS) {
       // Problem reports, a few a day an account or installation; signed out, open to anyone, slower.
       "POST /reports": requests,
       "POST /reports/signed-out": business,
+      // The account's data downloaded, a click now and then; and deleted, a few of Stripe's calls.
+      "GET /account/data": business,
+      "DELETE /account": billing,
     };
     assert.deepEqual(stage.Properties.RouteSettings, throttled);
     const routeIds = Object.entries(template.findResources("AWS::ApiGatewayV2::Route")).filter(([, route]) => Object.keys(throttled).includes(route.Properties.RouteKey as string)).map(([id]) => id);
-    assert.equal(routeIds.length, 13);
+    assert.equal(routeIds.length, 15);
     const stageId = Object.keys(template.findResources("AWS::ApiGatewayV2::Stage"))[0]!;
     for (const id of routeIds) assert.ok((byId(template, stageId) as { DependsOn?: string[] }).DependsOn?.includes(id), `the stage waits for ${id}, which its route settings name`);
     const format = JSON.parse((stage.Properties.AccessLogSettings as { Format: string }).Format) as Record<string, string>;
@@ -300,9 +303,15 @@ for (const name of ENVIRONMENTS) {
     // The owner's promo codes are Stripe's: the table only says who the owner is, and each code's runs redeemed.
     assert.deepEqual(calls("adminPromotionsCreate"), [{ actions: ["dynamodb:Query"], resource: table }, stripeKey]);
     for (const fn of ["adminPromotionsList", "adminPromotionsEnd"]) assert.deepEqual(calls(fn), [{ actions: ["dynamodb:GetItem", "dynamodb:Query"], resource: table }, stripeKey], fn);
+    // The account's data: its partitions and the shared ones' items naming it, and its sign-in in the
+    // user pool, read; deleted, those deleted (its runs at stake settled first, with Stripe's refund),
+    // its Stripe customer, and its user in the pool, alone of the functions.
+    const reportObjects = { "Fn::Join": ["", [{ "Fn::GetAtt": ["ReportsBucket", "Arn"] }, "/reports/*"]] };
+    assert.deepEqual(calls("accountData"), [{ actions: ["dynamodb:GetItem", "dynamodb:Query"], resource: table }, { actions: ["cognito-idp:AdminGetUser", "cognito-idp:AdminListDevices"], resource: pool }, { actions: ["s3:GetObject"], resource: reportObjects }]);
+    assert.deepEqual(calls("accountDelete"), [{ actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, stripeKey, { actions: ["cognito-idp:AdminDeleteUser"], resource: pool }, { actions: ["s3:DeleteObject"], resource: reportObjects }]);
     for (const [fn, statements] of Object.entries(allowed)) {
       if (!fn.endsWith("-stripeWebhook")) assert.ok(!JSON.stringify(statements).includes("PaymentWebhookSecret"), `${fn} can't read the webhook's secret`);
-      if (!/-(billingCheckout|billingPortal|runsStart|runsBegin|runsRefund|runsSweep|stripeWebhook|adminBusinessCreate|adminBusinessPrice|adminBusinessEnd|adminOverview|promotionsRedeem|adminPromotionsCreate|adminPromotionsList|adminPromotionsEnd)$/.test(fn)) assert.ok(!JSON.stringify(statements).includes("stripe-secret-key"), `${fn} can't read Stripe's key`);
+      if (!/-(billingCheckout|billingPortal|runsStart|runsBegin|runsRefund|runsSweep|stripeWebhook|adminBusinessCreate|adminBusinessPrice|adminBusinessEnd|adminOverview|promotionsRedeem|adminPromotionsCreate|adminPromotionsList|adminPromotionsEnd|accountDelete)$/.test(fn)) assert.ok(!JSON.stringify(statements).includes("stripe-secret-key"), `${fn} can't read Stripe's key`);
       if (!/-(stripeWebhook|adminTestersList|adminBusinessList)$/.test(fn)) assert.ok(!JSON.stringify(statements).includes("/index/"), `${fn} can't query an index`);
     }
   });
@@ -319,9 +328,11 @@ for (const name of ENVIRONMENTS) {
     const granted = Object.values(permissions(template)).flatMap((statements) => statements.flatMap((st) => st.actions));
     for (const action of granted) {
       // Listing the owners' group (the dashboard's) reads it, and changes nothing.
-      assert.ok(!/^cognito-idp:(?!ListUsersInGroup$)(.*Group.*|AdminUpdateUserAttributes|AdminSetUserPassword|AdminConfirmSignUp|AdminEnableUser|AdminDisableUser|AdminDeleteUser|AdminInitiateAuth|AdminRespondToAuthChallenge|\*)$/.test(action), action);
+      assert.ok(!/^cognito-idp:(?!ListUsersInGroup$)(.*Group.*|AdminUpdateUserAttributes|AdminSetUserPassword|AdminConfirmSignUp|AdminEnableUser|AdminDisableUser|AdminInitiateAuth|AdminRespondToAuthChallenge|\*)$/.test(action), action);
       assert.ok(!/^(iam|sts):/.test(action), action);
     }
+    // Only DELETE /account may delete a user: the caller's own, which the owner's can't be (backend/src/handlers/accountDelete.ts).
+    assert.deepEqual(Object.entries(permissions(template)).filter(([, statements]) => statements.some((st) => st.actions.includes("cognito-idp:AdminDeleteUser"))).map(([fn]) => fn), [`prequal-checker-${name}-accountDelete`]);
     // Only the owner's invites, a tester's and a Business account's, may make an account.
     assert.deepEqual(Object.entries(permissions(template)).filter(([, statements]) => statements.some((st) => st.actions.includes("cognito-idp:AdminCreateUser"))).map(([fn]) => fn).sort(), [`prequal-checker-${name}-adminBusinessCreate`, `prequal-checker-${name}-adminTestersCreate`]);
   });
@@ -352,12 +363,12 @@ for (const name of ENVIRONMENTS) {
     for (const fn of keying) assert.deepEqual(variables(fn).FINGERPRINT_SECRET_ARN, { Ref: "FingerprintSecret" }, fn);
     for (const fn of FUNCTIONS.filter((fn) => !keying.includes(fn))) assert.equal(variables(fn).FINGERPRINT_SECRET_ARN, undefined, fn);
     // The user pool, to the device and owner routes that ask it.
-    for (const fn of ["devicesRegister", "devicesRemove", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "adminBusinessCreate", "adminBusinessList", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "adminCustomers", "adminSiteRequestsList", "adminReportsList", "billingCheckout"]) assert.deepEqual(variables(fn).USER_POOL_ID, { Ref: "UserPool" }, fn);
+    for (const fn of ["devicesRegister", "devicesRemove", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "adminBusinessCreate", "adminBusinessList", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "adminCustomers", "adminSiteRequestsList", "adminReportsList", "billingCheckout", "accountData", "accountDelete"]) assert.deepEqual(variables(fn).USER_POOL_ID, { Ref: "UserPool" }, fn);
     for (const fn of ["me", "terms", "trialSignups", "devicesList", "sessionsLease", "sessionsRelease", "profilesClaim", "siteRequestsCreate", "adminSiteRequestsStatus", "billingPortal", "runsStart", "runsBegin", "runsRefund", "runsSweep", "stripeWebhook", "referralsClaim", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd", "reportsCreate", "adminReportsGet"]) assert.equal(variables(fn).USER_POOL_ID, undefined, fn);
     // No function is told of an email sender.
     for (const fn of FUNCTIONS) assert.ok(!Object.keys(variables(fn)).some((variable) => variable.startsWith("CODE_EMAIL")), fn);
     // Stripe's key by its name, to the payment functions; the webhook's secret by its ARN, to the webhook; never a value.
-    const stripeFunctions = ["billingCheckout", "billingPortal", "runsStart", "runsRefund", "runsSweep", "stripeWebhook", "adminBusinessCreate", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "runsBegin", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd"];
+    const stripeFunctions = ["billingCheckout", "billingPortal", "runsStart", "runsRefund", "runsSweep", "stripeWebhook", "adminBusinessCreate", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "runsBegin", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd", "accountDelete"];
     for (const fn of stripeFunctions) assert.equal(variables(fn).STRIPE_SECRET_KEY_NAME, `prequal-checker/${name}/stripe-secret-key`, fn);
     for (const fn of FUNCTIONS.filter((fn) => !stripeFunctions.includes(fn))) assert.equal(variables(fn).STRIPE_SECRET_KEY_NAME, undefined, fn);
     assert.deepEqual(variables("stripeWebhook").PAYMENT_WEBHOOK_SECRET_ARN, { Ref: "PaymentWebhookSecret" });
@@ -421,7 +432,7 @@ for (const name of ENVIRONMENTS) {
   test(`${name}: the payment functions and the owner's dashboard have time for Stripe's calls and the table's read, within API Gateway's 30 seconds; the hourly sweep, 5 minutes for a batch of runs`, () => {
     for (const fn of Object.values(template.findResources("AWS::Lambda::Function"))) {
       const name = fn.Properties.FunctionName as string;
-      const payment = /-(billingCheckout|billingPortal|runsStart|runsBegin|runsRefund|stripeWebhook|adminBusinessCreate|adminBusinessPrice|adminBusinessEnd|promotionsRedeem|adminPromotionsCreate|adminPromotionsList|adminPromotionsEnd)$/.test(name);
+      const payment = /-(billingCheckout|billingPortal|runsStart|runsBegin|runsRefund|stripeWebhook|adminBusinessCreate|adminBusinessPrice|adminBusinessEnd|promotionsRedeem|adminPromotionsCreate|adminPromotionsList|adminPromotionsEnd|accountDelete)$/.test(name);
       const dashboard = /-(adminOverview|adminCustomers|adminRuns)$/.test(name);
       assert.equal(fn.Properties.Timeout, name.endsWith("-runsSweep") ? 300 : payment || dashboard ? 25 : 10, name);
       assert.equal(fn.Properties.MemorySize, dashboard ? 512 : 256, name);
@@ -522,9 +533,10 @@ for (const name of ENVIRONMENTS) {
     const statements = bucketPolicy(template, "ReportsBucket");
     assert.deepEqual(statements.map((st) => st.Effect), ["Deny"], "the bucket's policy lets no one in");
     const variables = (fn: string) => Object.values(template.findResources("AWS::Lambda::Function")).find((f) => f.Properties.FunctionName === `prequal-checker-${name}-${fn}`)?.Properties.Environment.Variables;
-    for (const fn of ["reportsCreate", "adminReportsGet"]) assert.deepEqual(variables(fn).REPORTS_BUCKET, { Ref: "ReportsBucket" }, fn);
+    for (const fn of ["reportsCreate", "adminReportsGet", "accountData", "accountDelete"]) assert.deepEqual(variables(fn).REPORTS_BUCKET, { Ref: "ReportsBucket" }, fn);
+    // And the account's own data: its reports read for its download, deleted with it.
     const reaching = Object.entries(permissions(template)).filter(([, statements]) => JSON.stringify(statements).includes("ReportsBucket")).map(([fn]) => fn).sort();
-    assert.deepEqual(reaching, [`prequal-checker-${name}-adminReportsGet`, `prequal-checker-${name}-reportsCreate`]);
+    assert.deepEqual(reaching, [`prequal-checker-${name}-accountData`, `prequal-checker-${name}-accountDelete`, `prequal-checker-${name}-adminReportsGet`, `prequal-checker-${name}-reportsCreate`]);
   });
 }
 

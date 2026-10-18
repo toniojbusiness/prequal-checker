@@ -101,7 +101,7 @@ While your account is in good standing, we give you a limited, personal, non-exc
 
 ## 12. Suspension and termination
 
-- **By you.** You can stop using the Service and cancel at any time (section 6). To close your account and have its data deleted, ask us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign) (see the Privacy Policy).
+- **By you.** You can stop using the Service and cancel at any time (section 6). To close your account and have its data deleted, delete it in the app (the Account card's **Your data**, **Delete account**), which cancels any subscription at once, with no refund for the rest of its month, or ask us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign) (see the Privacy Policy).
 - **By us.** We may suspend or close your account, or require you to confirm a code before it is used again, if we reasonably believe you have broken these Terms, your account is being shared or used in an unusual way, it is at risk, a payment is past due beyond the grace period or disputed, or the law requires it. Where we can, we will tell you why and give you a chance to fix the problem first. If we close your account for a reason other than your breach of these Terms, we will refund any part of a month you have paid for and can no longer use.
 - **The Service changing.** We may change or stop parts of the Service, including support for particular Third-Party Sites. If we stop offering the Service altogether, we will tell you at least 30 days ahead and refund any part of a month you have paid for after it stops.
 - **What lasts.** Sections 7 to 10 and 12 to 17 continue to apply after your account ends.

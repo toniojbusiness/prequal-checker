@@ -111,6 +111,13 @@ export function fakeProvider() {
       calls.push({ call: "liveSubscriptions", customerId });
       return [...subscriptions.values()].filter((s) => s.customerId === customerId && ["active", "trialing", "past_due", "unpaid"].includes(s.status)).reverse();
     },
+    async deleteCustomer(customerId) {
+      calls.push({ call: "deleteCustomer", customerId });
+      fail("deleteCustomer");
+      // Stripe cancels what the customer still has.
+      for (const [id, found] of subscriptions) if (found.customerId === customerId && found.status !== "canceled") subscriptions.set(id, { ...found, status: "canceled", endedAt: "2026-10-14T12:00:00Z" });
+      customers.delete(customerId);
+    },
     async createCheckout(request) {
       calls.push({ call: "createCheckout", ...request });
       return { url: `https://checkout.stripe.com/c/pay/cs_test_${request.plan}` };

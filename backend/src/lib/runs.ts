@@ -67,6 +67,9 @@ export type RunKind = (typeof RUN_KINDS)[number];
 export const RUN_STATES = ["charging", "confirming", "paid", "begun", "declined", "refunding", "refunded", "abandoned", "retry"] as const;
 export type RunState = (typeof RUN_STATES)[number];
 
+/** The states whose money is at stake: a run in one is settled (runPayments.ts, settleRun) by the sweep, or as its account is deleted. */
+export const AT_STAKE: ReadonlySet<RunState> = new Set(["charging", "confirming", "paid", "refunding"]);
+
 /**
  * Why a charged run was refunded: the app said it failed to start before its first site
  * (`start_failed`, with its words); its first site never started within REFUND_AFTER_HOURS

@@ -175,6 +175,12 @@ export interface PaymentProvider {
   /** The customer's subscriptions that still bill or give access (active, trialing, past_due, unpaid), newest first. */
   liveSubscriptions(customerId: string): Promise<ProviderSubscription[]>;
   /**
+   * Deletes the customer, as its account is deleted (DELETE /account): its cards and email go, and
+   * any subscription it still has is cancelled; its payments, invoices and refunds stay, as the
+   * provider keeps them. One deleted already is no error.
+   */
+  deleteCustomer(customerId: string): Promise<void>;
+  /**
    * A Checkout page for the account `userId` (its client_reference_id) and the customer, coming
    * back to `successUrl` or `cancelUrl`: for Pro, subscribing to its price (found by its lookup
    * key); for Business, to the account's own price (`priceId`, its invitation's); for Run, saving a

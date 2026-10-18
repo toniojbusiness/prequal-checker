@@ -16,6 +16,14 @@ export interface AccountItem {
    * refresh tokens.
    */
   signedOutAt?: string;
+  /**
+   * When its owner deleted the account (DELETE /account, accountData.ts): all that is left of it is
+   * this item, with `expiresAt` a day on, so every route refuses its access tokens that are still
+   * valid to API Gateway's authorizer (signedOutRefusal) until the table's time to live tidies it.
+   */
+  deletedAt?: string;
+  /** On a deleted account's mark, until its deletion has seen to them: the installations it had, whose problem reports go with it. */
+  installations?: Set<string> | string[];
   disabledReason?: string;
   /** The devices that hold one of the plan's: ACTIVE ones (and PENDING ones left from before codes were dropped). */
   activeDevices?: number;

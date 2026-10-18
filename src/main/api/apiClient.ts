@@ -90,6 +90,8 @@ export interface RequestOptions {
   timeoutMs?: number;
   /** For a GET: how many times it is tried again, in place of the client's. */
   retries?: number;
+  /** An access token of the request's own, in place of the sign-in's: a sign-in made just now to prove the password (DELETE /account). */
+  token?: string;
 }
 
 /**
@@ -169,7 +171,7 @@ export class ApiClient {
     const headers: Record<string, string> = { accept: "application/json" };
     if (this.options.userAgent) headers["user-agent"] = this.options.userAgent;
     if (this.options.appVersion) headers["x-app-version"] = this.options.appVersion;
-    const token = await this.options.token?.();
+    const token = request.token ?? (await this.options.token?.());
     if (token) {
       headers.authorization = `Bearer ${token}`;
       const installation = this.options.installationId?.();

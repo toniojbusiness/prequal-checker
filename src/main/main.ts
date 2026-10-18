@@ -13,7 +13,7 @@ import { pathToFileURL } from "node:url";
 import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type WhatsNewView, type UpdateRequiredView, type UpdateView, type YoloPlan, type YoloRun, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
-import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
+import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerDataIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
 import { LOCKED, UNREACHABLE } from "./api/accessGate";
 import { type AdminService, type SiteRequestService, UNKNOWN as ADMIN_UNKNOWN } from "./api/adminService";
 import { TRIAL_USED_UP } from "./api/runService";
@@ -55,7 +55,7 @@ import { sealMoveFile } from "./moveFile";
 import { answerMoveDialogs, forgetMoveFile, registerMoveFileIpc } from "./moveFileIpc";
 import { logFiles, osName, type ReportBody } from "./report";
 import { registerReportIpc } from "./reportIpc";
-import { addProfile, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilePartition, profilesAccount, profilesContent, profilesHere, profilesView, profileStore, profileVault, renameProfile, savedValuesHere, switchProfile, useAccount, VAULT_UNAVAILABLE, withProfile, type Vault } from "./profiles";
+import { accountProfileStores, addProfile, copyProfiles, deleteProfile, forgetAccountProfiles, openProfiles, profileDir, profileId, profilePartition, profilesAccount, profilesContent, profilesHere, profilesView, profileStore, profileVault, renameProfile, savedValuesHere, switchProfile, useAccount, VAULT_UNAVAILABLE, withProfile, type Vault } from "./profiles";
 import { KEEP, pruneUserData, sizeOfAsync } from "./retention";
 import { announceRunner, liveRunner, runnerView } from "./runnerPresence";
 import { plainOf, readResult, writeSealed } from "./sealed";
@@ -2380,6 +2380,34 @@ async function removeProfile(id: string): Promise<ProfilesView & { notice?: stri
   return { ...profilesView(), ...(notice ? { notice } : {}) };
 }
 
+/**
+ * A deleted account's profiles on this computer (DELETE /account), its sign-in here ended: the app
+ * shut first, so none is in use; then with `remove` each deleted, its Gmail access revoked and its
+ * browser storage cleared, as Delete profile does; or else kept, of no account, for the next one
+ * signed in here. What became of them, in words.
+ */
+async function deletedAccountProfiles(owner: string, remove: boolean): Promise<string> {
+  syncGate();
+  try {
+    if (!remove) {
+      forgetAccountProfiles(owner, false);
+      return "Its profiles stay on this computer, encrypted: the next OneProfile account signed in here gets them.";
+    }
+    const stores = accountProfileStores(owner);
+    const failed = (await Promise.all(stores.map((store) => revokeGmailOf(store.dir)))).filter(Boolean);
+    forgetAccountProfiles(owner, true);
+    for (const { partition } of stores) {
+      const storage = session.fromPartition(partition);
+      await storage.clearStorageData();
+      await storage.clearCache();
+    }
+    const deleted = stores.length === 1 ? "Its profile on this computer is deleted too." : `Its ${stores.length} profiles on this computer are deleted too.`;
+    return failed.length ? `${deleted} Google couldn't be reached to revoke their Gmail access: remove the app's access at myaccount.google.com/connections.` : deleted;
+  } catch (err) {
+    return `Its profiles on this computer couldn't be ${remove ? "deleted" : "kept for the next account"} (${err instanceof Error ? err.message : String(err)}).`;
+  }
+}
+
 function registerProfileIpc(): void {
   ipcMain.handle("profiles:get", (event): ProfilesView => {
     fromApp(event);
@@ -2505,6 +2533,20 @@ function registerIpc(): void {
       if (activeRun || sideRuns.size || yoloGoing() || health) throw new Error("A site is running. Wait for it to end, or stop it, to sign out.");
     },
   );
+  registerDataIpc(fromSidebar, {
+    data: () => backend().data,
+    save: async (name) => {
+      const answer = await dialog.showSaveDialog(sidebar, { title: "Download your OneProfile data", defaultPath: path.join(app.getPath("downloads"), name), buttonLabel: "Save", filters: [{ name: "JSON", extensions: ["json"] }] });
+      return answer.canceled || !answer.filePath ? null : answer.filePath;
+    },
+    // Deleting signs out, which shuts the app: not while a run fills a page.
+    canDelete: () => {
+      if (activeRun || sideRuns.size || yoloGoing() || health) throw new Error("A site is running. Wait for it to end, or stop it, to delete your account.");
+    },
+    userId: () => backend().auth.userId(),
+    profilesAfter: deletedAccountProfiles,
+    tell: (notice) => backend().auth.tell(notice),
+  });
   registerBusinessIpc(fromSidebar, () => backend().business, (view) => toSidebar("business:status", view));
   registerAdminIpc(fromSidebar, () => snapshotAdmin ?? backend().admin, () => snapshotSuggest ?? backend().siteRequests, async (name, text) => {
     const { canceled, filePath } = await dialog.showSaveDialog(sidebar, { title: "Save the report", defaultPath: path.join(app.getPath("downloads"), name), filters: [{ name: "Report", extensions: ["json"] }] });
@@ -3495,6 +3537,13 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   await both("account-status-trial-used-up");
   plan({ ...paid, state: "ACTIVE", plan: "pro", reason: "subscription_active", periodEnd: new Date(Date.now() + 20 * 24 * hour).toISOString() });
   await both("account-status-active");
+  // The account's data: Download and Delete account, deleting asked first, the profiles kept or not.
+  await click("Delete account");
+  await js(`document.querySelector("#account-card [name=delete-password]").value = "correct-horse-battery"`);
+  await both("account-delete-confirm");
+  await js(`document.querySelector("#account-card [name=delete-profiles]").click()`);
+  await both("account-delete-keep-profiles");
+  await click("Cancel");
   const run = { ...paid, state: "ACTIVE", plan: "run", reason: "subscription_active", usage: { runs: 2, centsPerRun: 5000 } } as const;
   plan(run);
   await both("account-status-active-run");

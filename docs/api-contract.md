@@ -46,6 +46,8 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `POST /admin/promotions` | token, active device, session, owner | built with promo codes and referrals | `rewards.ts` | `promotionService.ts` |
 | `GET /admin/promotions` | token, active device, session, owner | built with promo codes and referrals | `rewards.ts` | `promotionService.ts` |
 | `POST /admin/promotions/{promotionId}/end` | token, active device, session, owner | built with promo codes and referrals | `rewards.ts` | `promotionService.ts` |
+| `GET /account/data` | token | built with your data | `dataRights.ts` | `accountDataService.ts` |
+| `DELETE /account` | token, the password proved in the last 5 minutes, not the owner | built with your data | `dataRights.ts` | `accountDataService.ts` |
 
 ## Conventions
 
@@ -144,6 +146,9 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 400 | `business_is_owner` | `POST /admin/business` with the owner's own email |
 | 401 | `access_token_required` | An ID token, or a token without a subject, in place of an access token |
 | 401 | `signed_out` | The token is from a sign-in the account's password reset ended (issued before its `signedOutAt`): the app signs out, saying the password was reset |
+| 401 | `account_deleted` | Every route that reads the account, for a token of an account its owner deleted (`DELETE /account`), however new: the app signs out, saying so |
+| 403 | `recent_sign_in_required` | `DELETE /account` with a token whose sign-in didn't prove the password in the last 5 minutes (its `auth_time`); `maxAgeMinutes` |
+| 403 | `owner_cannot_delete` | `DELETE /account` for the owner's account |
 | 403 | `terms_required` | The current terms aren't accepted; `current` |
 | 403 | `account_disabled`, `account_expired`, `review_required` | The account's state, above; `account_expired` adds `reason` |
 | 403 | `device_unregistered` | This sign-in hasn't registered the installation as one of the account's devices (or sent no `X-Installation-Id`): register it |
@@ -1014,6 +1019,53 @@ to end a subscription it pays). The owner's account, which can't check out, has 
 ```
 
 Errors: `409 no_billing_account`, `403 device_removed`.
+
+### `GET /account/data`
+
+Token. Everything the backend holds about the account, as a file its owner can read (the
+Account card's **Download**, saved as JSON where they pick; `backend/src/lib/dataExport.ts`): the
+user pool's sign-in (`signIn`: email, whether it is verified, when made and changed, its status,
+its two-step sign-ins, and the sign-in devices Cognito remembers, each with its name, the address
+it last signed in from and when), then every item the table holds about it, each kind under a name
+that says what it is (`account`, `termsAccepted`, `trial`, `subscription`, `computers`, `session`,
+`profileFingerprints`, `securitySignals`, `runs`, `runCovers`, `trialSignups`, `siteRequests`,
+`referralCodeYouEntered`, `referralCredits`, `promoCodesRedeemed`, `changesToYourAccess`,
+`trialComputers`, `problemsReported`, ...; one of a kind as the item, the rest as lists, `other` with its key for a
+kind it doesn't name), each item's attributes as kept but the table's keys, its time to live as
+`deletedAfter`; `problemsReportedInFull`, each problem it reported (signed in, or signed out from
+one of its installations) whole from the reports bucket, up to 3 MB together, past which one is
+said `omitted`; and `notIncluded`, what isn't in it and where that is (the profiles, on the
+computer; the payments, Stripe's; the request logs). Any signed-in account, whatever its state,
+before the terms are accepted too; not a sign-in a reset ended, nor of a removed computer.
+
+```json
+200 { "about": "Everything OneProfile's servers hold…", "exportedAt": "2026-10-17T12:00:00Z", "userId": "…", "signIn": { "email": "sam@example.com", "rememberedDevices": [] }, "account": { "createdAt": "…" }, "computers": [ { "installationId": "…", "status": "ACTIVE" } ], "notIncluded": { "profiles": "…", "payments": "…", "requestLogs": "…" } }
+```
+
+Errors: `401 signed_out`, `401 account_deleted`, `403 device_removed`.
+
+### `DELETE /account`
+
+Token, from a sign-in that proved the password in the last 5 minutes (the access token's
+`auth_time`, which a refresh keeps: the app signs in again for it, with the password typed on the
+Account card). Deletes the account, whatever its state or plan; never the owner's. In this order,
+so a deletion that stops part way finishes when asked again: its OneProfile Run runs whose money
+is at stake settled (refunded where charged, as none will begin); in Stripe, each subscription of
+its customer still on cancelled now (nothing prorated or refunded), then the customer deleted (its
+cards and email; its payments and invoices stay, Stripe's), and a Business account's own price
+archived; its `ACCOUNT` item made the mark of the account deleted (`deletedAt`, kept a day, which
+refuses its access tokens still valid: `401 account_deleted`); every other item the table holds
+about it deleted (each problem it reported, its whole in the reports bucket first), but each of its computers' trial claims (`TRIALCOMPUTER#`), kept with the account
+taken off it, so a computer still has one trial; and its user deleted from the user pool, which ends
+every sign-in of it. A friend's referral the account referred is refused when its payment comes
+(`referrer_deleted`), and Stripe's last events of its subscription write nothing. Asked again
+once deleted (its mark, with a token from before), what is left is seen to.
+
+```json
+200 { "deleted": true }
+```
+
+Errors: `403 recent_sign_in_required`, `403 owner_cannot_delete`, `401 signed_out`, `403 device_removed`.
 
 ### `POST /trial/signups`
 

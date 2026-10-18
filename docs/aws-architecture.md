@@ -125,8 +125,9 @@ pool and the table.
 | Lambda functions | `prequal-checker-<env>-runsBegin`, `-runsRefund` | `POST /runs/{runId}/begin` and `/refund`: a charged run's first site starting, after which it is never refunded; or its failure to start, refunded at once (the refund's 25 seconds) |
 | Lambda function | `prequal-checker-<env>-runsSweep` | Every hour (an EventBridge rule, `rate(1 hour)`, tried twice more on a failure): refunds each charged OneProfile Run run whose first site never started within its day (5 minutes, up to 100 runs a sweep) |
 | Lambda function | `prequal-checker-<env>-billingPortal` | `POST /billing/portal`: Stripe's customer portal for the account (25 seconds) |
+| Lambda functions | `prequal-checker-<env>-accountData`, `-accountDelete` | `GET /account/data`: everything the backend holds about the account; `DELETE /account`: the account deleted by its owner, with the password proved in the last 5 minutes (25 seconds, for Stripe's calls) ("Your data, as built") |
 | Lambda function | `prequal-checker-<env>-stripeWebhook` | `POST /webhooks/stripe`, open: Stripe's signed events, the only writer of a subscription (25 seconds) |
-| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `preSignUp` none (it asks DNS alone); `postConfirmation` `UpdateItem` on the table and Cognito's `AdminUserGlobalSignOut` on the user pool (in a policy of its own, as the pool names the function); `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret; `trialSignups` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, and Cognito's `AdminForgetDevice` on the user pool; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `sessionsLease` `Query` and `PutItem`; `sessionsRelease` `Query` and `DeleteItem`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal); `adminTestersCreate` `Query`, `PutItem`, and Cognito's `AdminCreateUser` (with a temporary password, no email) and `AdminGetUser`; `adminTestersList` `Query` on the table and on GSI1 alone, and `AdminGetUser`; `adminTestersCancel` `Query`, `PutItem`, `UpdateItem` and `AdminGetUser`; `billingCheckout` `Query`, `GetItem`, `PutItem`, `UpdateItem`, Stripe's key and `AdminGetUser`; `billingPortal` `Query` and Stripe's key; `runsStart` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and Stripe's key; `runsBegin` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and nothing of Stripe's; `runsRefund` and `runsSweep` `Query`, `GetItem`, `UpdateItem`, `DeleteItem` and Stripe's key; `stripeWebhook` `GetItem`, `PutItem`, `UpdateItem`, `Query` on GSI1 alone, Stripe's key and the webhook secret. No role may change a user's groups, attributes or password, and none may send email or call SES |
+| IAM role (one a function) | generated | Each function may write its own log group, and make only its own calls: `preSignUp` none (it asks DNS alone); `postConfirmation` `UpdateItem` on the table and Cognito's `AdminUserGlobalSignOut` on the user pool (in a policy of its own, as the pool names the function); `me` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table and the fingerprint secret; `trialSignups` `Query`, `GetItem`, `PutItem`, `UpdateItem` on the table's read; `terms` `GetItem`, `PutItem`, `UpdateItem`; `devicesRegister` `Query`, `GetItem`, `PutItem`, `UpdateItem`, and Cognito's `AdminForgetDevice` on the user pool; `devicesList` `Query`, `GetItem`, `PutItem`; `devicesRemove` those and `UpdateItem`, `DeleteItem`, and `AdminForgetDevice`; `sessionsLease` `Query` and `PutItem`; `sessionsRelease` `Query` and `DeleteItem`; `profilesClaim` `Query`, `GetItem`, `PutItem`, `UpdateItem` and the fingerprint secret; `sites` `Query`, and `s3:GetObject` of the catalog bucket's `catalog/*` and its `s3:ListBucket` (so a catalog not published yet is told from a refusal); `adminTestersCreate` `Query`, `PutItem`, and Cognito's `AdminCreateUser` (with a temporary password, no email) and `AdminGetUser`; `adminTestersList` `Query` on the table and on GSI1 alone, and `AdminGetUser`; `adminTestersCancel` `Query`, `PutItem`, `UpdateItem` and `AdminGetUser`; `billingCheckout` `Query`, `GetItem`, `PutItem`, `UpdateItem`, Stripe's key and `AdminGetUser`; `billingPortal` `Query` and Stripe's key; `runsStart` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and Stripe's key; `runsBegin` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and nothing of Stripe's; `runsRefund` and `runsSweep` `Query`, `GetItem`, `UpdateItem`, `DeleteItem` and Stripe's key; `stripeWebhook` `GetItem`, `PutItem`, `UpdateItem`, `Query` on GSI1 alone, Stripe's key and the webhook secret; `accountData` `Query`, `GetItem`, and Cognito's `AdminGetUser` and `AdminListDevices`, and `s3:GetObject` of the reports bucket's `reports/*`; `accountDelete` `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, Stripe's key, Cognito's `AdminDeleteUser`, the one role that may delete a user (the caller's own), and `s3:DeleteObject` of `reports/*`. No role may change a user's groups, attributes or password, and none may send email or call SES |
 | Cognito user pool | `prequal-checker-<env>` | Customers' accounts: self sign-up, confirmed at once by the pre sign-up trigger, email sign-in, verified email, 12-character passwords with all four character kinds, optional TOTP MFA, every device remembered (device tracking), Essentials plan; its one email, a forgotten password's code, from Cognito's own sender in every environment |
 | Cognito user pool group | `owners` | The owner's account (unrestricted, never billed), named in its access token's `cognito:groups`; only the admin script puts an account in it |
 | Cognito app client | `prequal-checker-<env>-desktop` | The desktop app: public (no secret), SRP sign-in, refresh tokens 30 days, access and ID tokens 1 hour, 10 minutes for a sign-in's steps, token revocation, no user-existence errors, OAuth off |
@@ -222,6 +223,7 @@ stack's one line that adds it (`infra/lib/backendStack.ts`):
 | `admin.ts` | `Admin` | The owner's testers: invite, list, cancel (`/admin/testers`) |
 | `distribution.ts` | `Distribution` | Installers and updates (Phase 7): the downloads bucket and its CloudFront distribution |
 | `payments.ts` | `Payments` | Stripe (Phase 8): checkout, the portal, the webhook and its secret |
+| `dataRights.ts` | `DataRights` | The account's data: `GET /account/data` and `DELETE /account` ("Your data, as built") |
 | `github.ts` | `Deployer`, `Releaser` | GitHub Actions' deployer and releaser roles, and the OIDC trust they and the catalog publisher share (`gitHubPrincipal`: the repository's environment, run from master) |
 | `feature.ts` | `BackendFunction` | A function with its own log group and role, for any feature |
 
@@ -246,7 +248,7 @@ question is about one account, and a single query on the account's partition ans
 
 | Entity | PK | SK | GSI1PK | GSI1SK | Attributes |
 | --- | --- | --- | --- | --- | --- |
-| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` (the `ACTIVE` devices, and `PENDING` ones left from before codes were dropped) and `activeProfiles` (counters), `recentSwaps` (the last 30 days' removals of active devices, their times), `recentPersonSwaps` and `recentCorrections` (the last 30 days' person swaps and name corrections, `POST /profiles/claim`), `recentSiteRequests` (the last day's site requests, `POST /site-requests`), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `signedOutAt` (the last password reset: older access tokens are refused), `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `referralCode` (its own, made at its first `GET /me` with the terms accepted), `computers` (a string set of the `TRIALCOMPUTER#` keys of every computer `GET /me` was asked from: a referral between accounts that share one is refused), `version`. The plan isn't kept here: it is the subscription's, or the trial's |
+| User (the account) | `USER#<sub>` | `ACCOUNT` | `CUSTOMER#stripe#<customerId>` once a customer exists | `USER#<sub>` | `createdAt`, `activeDevices` (the `ACTIVE` devices, and `PENDING` ones left from before codes were dropped) and `activeProfiles` (counters), `recentSwaps` (the last 30 days' removals of active devices, their times), `recentPersonSwaps` and `recentCorrections` (the last 30 days' person swaps and name corrections, `POST /profiles/claim`), `recentSiteRequests` (the last day's site requests, `POST /site-requests`), `profileSalt`, `termsVersion`, `termsAcceptedAt`, `reviewRequired`, `signedOutAt` (the last password reset: older access tokens are refused), `deletedAt` (its owner deleted the account: the item is then all that is left, a day, refusing every token: "Your data, as built"), `disabledAt`, `disabledReason`, `disabledBy` (an administrator's, with the admin script), `providerCustomerId`, `referralCode` (its own, made at its first `GET /me` with the terms accepted), `computers` (a string set of the `TRIALCOMPUTER#` keys of every computer `GET /me` was asked from: a referral between accounts that share one is refused), `version`. The plan isn't kept here: it is the subscription's, or the trial's |
 | Terms acceptance | `USER#<sub>` | `TERMS#<version>` | | | `acceptedAt`, `installationId`, `network`: one an accepted version, kept as the record |
 | Trial | `USER#<sub>` | `TRIAL` | | | `plan` (`pro`), `startedAt` (the server's time), `signups` (30), `signupsUsed`, `usedUpAt` (when its last was taken), `installationId` it started on, `computer`: the key of the computer's `TRIALCOMPUTER#` claim. One from the 24-hour trial before (`endsAt`, no `signups`) is a trial of 30, none taken: its `endsAt` is read by nothing, as is a `profile` from when the trial was for one profile |
 | Trial sign-up | `RUNS#<sub>` | `TRIALSIGNUP#<site>#<person>` | | | A sign-up the trial took (`POST /trial/signups`): `profile`, `person`, `takenAt`. `<site>` is the app's code of the profile and the site (opaque, as a run's), and `<person>` the person's id (their claim's), so running it again takes none, but the profile edited into another person takes one of its own. A `TRIALSIGNUP#<site>` from before people were kept is read by nothing. In the runs partition, which the account's query never reads |
@@ -642,7 +644,8 @@ The desktop app is untrusted: a customer can read, change or rebuild it. So:
   SES; only the device, tester and checkout routes may ask the user pool: for a user's email and
   status, to forget a device, and (the tester invite alone) to make an account, with a temporary
   password and no email. No function can disable an account, grant an override, set a
-  subscription, set a password or change a user's groups: those are the
+  subscription, set a password or change a user's groups, and only `DELETE /account` can delete a
+  user, the caller's own, with the password just proved: those are the
   administrator's script's, run with the
   operator's own credentials, and (Phase 8) payment status is the webhook's alone.
 - **The owner's role is only the operator's to give.** The owner's account is the user pool's
@@ -1844,3 +1847,47 @@ the account's referrals earned and has left.
 
 The terms (section 6) say what a code and a credit give; the privacy policy what is kept for them.
 The version stays 2026-10, as no customer is billed in live mode yet.
+
+### Your data, as built
+
+The captain's ask (firstmate's brief, `data/pq-data-rights`): "Self-serve account and data
+deletion and export." The Account card has a **Your data** line, with **Download** and **Delete
+account** (not on the owner's account).
+
+**Download** (`GET /account/data`, `infra/lib/dataRights.ts`) saves, as a JSON file where the user
+picks, everything the backend holds about the account: the user pool's sign-in (Cognito's
+`AdminGetUser` and `AdminListDevices`), then every item of its two partitions (`USER#`, `RUNS#`)
+and every item elsewhere that names it (its `SITEREQUESTS` requests, an `OWEDREFERRALS` and an
+`OPENRUNS` item, the `AUDIT` records of its access changed, its `REFERRALCODE#` item, the
+`TRIALCOMPUTER#` claims of its computers, and the problems it reported: their `REPORTS` index items,
+signed in or sent signed out from one of its installations, its `REPORTLIMIT#account#` counts, and
+each report whole from the reports bucket, up to 3 MB together), each kind under a name that says
+what it is (`backend/src/lib/dataExport.ts`); and what isn't in it: the profiles, which never leave the
+computer, the payments Stripe keeps, and the request logs.
+
+**Delete account** asks for the password again, and whether this computer's profiles of the
+account go too (checked; unchecked, they stay of no account, and the next account signed in here
+gets them). The app proves the password with a sign-in of its own as this computer's remembered
+device (`AuthService.confirmPassword`), whose tokens it never keeps, and asks `DELETE /account`
+with that access token alone: the backend takes it only where its `auth_time` is within 5 minutes,
+which a refresh keeps (checked on dev, 2026-10-17: a refreshed token's `iat` moves, its `auth_time`
+doesn't). The backend, in this order, so a deletion that stops part way finishes when asked again
+(`backend/src/handlers/accountDelete.ts`): settles each of its Run runs whose money is at stake
+(`settleRun`, as the sweep does: refunded where charged); cancels its Stripe customer's
+subscriptions still on (at once, nothing prorated or refunded) and deletes the customer, archiving
+a Business account's own price; replaces its `ACCOUNT` item with the mark of the account deleted
+(`deletedAt`, `signedOutAt`, `expiresAt` a day on, and until they are seen to, its referral code,
+computers' keys and installations), which every route that reads the account refuses its tokens for
+(`401 account_deleted`, `signedOutRefusal`); deletes every other item Download lists (a problem report's whole from the bucket before its
+index item), but takes the account off each of its computers' trial claims, which stay, so a
+computer still has one trial; and
+deletes its user from the user pool (`AdminDeleteUser`, the one function granted it), which ends
+every sign-in of it. The app then signs out, forgets its remembered device, and deletes or keeps
+the profiles; another computer signed in to it is signed out at its next request.
+
+Kept, and said on the screen: Stripe's records of the payments (Stripe keeps them, as the law
+requires), and the computers' trial claims naming no account. The webhook writes nothing for a
+deleted account (`accountFor`), a referral it made is refused when its friend's payment comes
+(`referrer_deleted`), and the owner's dashboard leaves its mark out. Request logs keep its user id
+for their retention, and the table's point-in-time recovery its items for up to 35 days (the
+privacy policy, section 9).

@@ -1619,6 +1619,15 @@ export interface Api {
   getDevices(): Promise<DevicesView>;
   /** Removes one of the account's computers, which signs it out; within the plan's removals in 30 days. */
   removeDevice(installationId: string): Promise<DevicesView>;
+  /** Saves everything the backend holds about the account as a file where the user picks (GET /account/data): its name, or null where they cancelled. A failure throws, in words. */
+  downloadAccountData(): Promise<{ file: string } | null>;
+  /**
+   * Deletes the account (DELETE /account) once `password` proves it, and `code` (the authenticator's,
+   * where the account asks for one: "code" answers that it does); then this computer's profiles of
+   * it too with `removeProfiles`, or else kept for the next account signed in here. Deleted, the
+   * window loads the sign-in screen again, which says so. A refusal throws, in words.
+   */
+  deleteAccount(password: string, code: string, removeProfiles: boolean): Promise<{ state: "deleted" | "code" }>;
   /** Told of the devices as they change outside a request. */
   onDevices(callback: (view: DevicesView) => void): void;
   /** Told whether the profile a run was started for is on the plan. */

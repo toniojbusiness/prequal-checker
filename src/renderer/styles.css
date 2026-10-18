@@ -1349,6 +1349,21 @@ fieldset.field legend {
   margin-top: 6px;
 }
 
+/* Your data, Download and Delete account: set apart from the lines above it, the two links together at its end. */
+#account-card.folded .account-data {
+  margin-top: 6px;
+}
+
+.account-data .link + .link {
+  margin-left: 0;
+}
+
+/* Deleting the account, asked under its line: what goes and what stays, the profiles' choice, the password. */
+.account-delete .account-line {
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
 /* A friend's referral code or a promo code, asked under its line on the Account card: its field, what was wrong, Cancel and Apply. */
 .account-code {
   display: grid;

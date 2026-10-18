@@ -416,6 +416,38 @@ export function deleteProfile(id: string): void {
   if (current?.id === id) use(mine.find((p) => p.id === next)!);
 }
 
+/** The folders and browser storage of the account `owner`'s profiles, for what is kept outside them to be cleared before they are deleted. */
+export function accountProfileStores(owner: string): Array<{ dir: string; partition: string }> {
+  if (!existsSync(indexPath())) return [];
+  return readIndex().profiles.filter((p) => p.owner === owner).map((entry) => ({ dir: dirOf(entry.id), partition: entry.partition }));
+}
+
+/**
+ * The profiles of the account `owner`, deleted (DELETE /account) as it is signed out (none of them
+ * in use): with `remove`, deleted, each folder with it, and answered (accountProfileStores'); otherwise
+ * kept, of no account, so the next account signed in here gets them (useAccount). With none left,
+ * profiles.bin goes too, and the next account signed in starts with a new one.
+ */
+export function forgetAccountProfiles(owner: string, remove: boolean): Array<{ dir: string; partition: string }> {
+  if (account === owner) throw new Error("The account's profiles are in use");
+  if (!existsSync(indexPath())) return [];
+  return locked(() => {
+    const index = readIndex();
+    const { [owner]: _active, ...actives } = index.actives ?? {};
+    const theirs = index.profiles.filter((p) => p.owner === owner);
+    if (!remove) {
+      for (const entry of theirs) delete entry.owner;
+      writeIndex({ ...index, actives });
+      return [];
+    }
+    const profiles = index.profiles.filter((p) => p.owner !== owner);
+    if (profiles.length) writeIndex({ ...index, active: profiles.some((p) => p.id === index.active) ? index.active : profiles[0]!.id, actives, profiles });
+    else rmSync(indexPath(), { force: true });
+    for (const entry of theirs) rmSync(dirOf(entry.id), { recursive: true, force: true });
+    return theirs.map((entry) => ({ dir: dirOf(entry.id), partition: entry.partition }));
+  });
+}
+
 /** A profile's own files that a move file carries (moveFile.ts): its values and its real site ledger, both encrypted. */
 const PROFILE_FILE = "profile.bin";
 const LEDGER_FILE = "site-ledger.bin";
