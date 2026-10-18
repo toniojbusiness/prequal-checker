@@ -33,11 +33,18 @@ async function tickConsent(ctx: AdapterContext): Promise<void> {
 const CREATE_LINK = '[data-automation-id="createAccountLink"]';
 const VERIFY_PASSWORD = 'input[data-automation-id="verifyPassword"]';
 
+/** Page-side: whether a button or link reads exactly the words `pattern` (a regex source) matches. */
+const reads = (pattern: string) => `[...document.querySelectorAll("button, a, [role=button]")].some((e) => /^\\s*${pattern}\\s*$/i.test(e.textContent ?? ""))`;
+/** Page-side: the create link or form shows. */
+const CREATE_SHOWS = `!!document.querySelector('${CREATE_LINK}, ${VERIFY_PASSWORD}') || ${reads("create account")}`;
+
 /**
  * Large employers' career sites on Workday (`<tenant>.wd<N>.myworkdayjobs.com/<site>`), each with
  * its own candidate account, apart from any store account. The site's /login page is its sign-in
- * form, whose "Create Account" button opens the create form: Email Address, Password and Verify
- * New Password (upper and lower case, a number and a special character, 8 or more), a consent box
+ * form (on Workday's newer sign-in page, behind its "Sign in with email" button, below the Google,
+ * LinkedIn and Apple ones, which are never used), whose "Create Account" button opens the create
+ * form: Email Address, Password and Verify New Password (upper and lower case, a number and a
+ * special character, 8 or more), a consent box
  * on most sites (ticked), and a hidden "website" box for bots, left empty. That form's own "Create
  * Account" creates the account; any profile or resume page after it is left alone.
  */
@@ -51,11 +58,12 @@ export function workdayCareersSignup(id: string, name: string, startUrl: string)
     category: "services",
     async fill(ctx) {
       // Some tenants' sign-in pages draw the create link without its automation id.
-      await ctx.cdp.waitUntil(
-        `!!document.querySelector('${CREATE_LINK}, ${VERIFY_PASSWORD}') || [...document.querySelectorAll("button, a, [role=button]")].some((e) => /^\\s*create account\\s*$/i.test(e.textContent ?? ""))`,
-        45_000,
-        "Workday's sign-in or create form",
-      );
+      await ctx.cdp.waitUntil(`${CREATE_SHOWS} || ${reads("sign in with email")}`, 45_000, "Workday's sign-in or create form");
+      if (!(await ctx.cdp.evaluate<boolean>(CREATE_SHOWS))) {
+        await clickButton(ctx.cdp, /^sign in with email$/i, 5000);
+        ctx.log("Opened the email sign-in, for its Create Account");
+        await ctx.cdp.waitUntil(CREATE_SHOWS, 20_000, "Workday's Create Account");
+      }
       if (!(await ctx.cdp.exists(VERIFY_PASSWORD))) {
         if (await ctx.cdp.exists(CREATE_LINK)) await ctx.cdp.click(CREATE_LINK);
         else await clickButton(ctx.cdp, /^create account$/i, 5000).catch(() => clickLink(ctx.cdp, /^create account$/i));
