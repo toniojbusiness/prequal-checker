@@ -155,9 +155,9 @@ test("marks the sites whose platform sends no codes now as waiting, runs the oth
   });
   const seen: Array<string | undefined> = [];
   const runSite = d.runSite;
-  d.runSite = async (a, lane) => {
+  d.runSite = async (a, lane, entry) => {
     seen.push(run.sites[0]!.deferred?.reason);
-    return runSite(a, lane);
+    return runSite(a, lane, entry);
   };
   await runQueue(run, d);
   assert.deepEqual(d.ran.map((r) => r.id), ["a", "b", "shop"]);
@@ -166,6 +166,140 @@ test("marks the sites whose platform sends no codes now as waiting, runs the oth
   assert.equal(run.sites[0]!.deferred, undefined, "no longer marked waiting once it ran");
   assert.ok(waits.some((w) => /^The site left waits for its platform: Shopify sends/.test(w)));
   openAt = 0;
+});
+
+test("a site its platform refused goes back in the queue, waiting for the platform, and runs again once it reopens", async () => {
+  let openAt = 0;
+  const sites = [site("big", undefined, "bigcommerce"), site("a")];
+  const run = newRun(sites);
+  const refusedBefore: boolean[] = [];
+  const d = deps(sites, {
+    quota: (a) => (a.platform === "bigcommerce" && Date.now() < openAt ? { open: false, until: openAt, reason: "BigCommerce stopped making this address new accounts", accounts: true } : { open: true }),
+  });
+  d.runSite = async (a, _lane, entry) => {
+    if (a.id !== "big") return { state: "done", reason: "Sign-up sent." };
+    refusedBefore.push(!!entry.platformRefused);
+    if (entry.platformRefused) return { state: "done", reason: "Sign-up sent." };
+    openAt = Date.now() + 200;
+    const until = new Date(openAt).toISOString();
+    return { state: "queued", reason: "BigCommerce didn't make the account", deferred: { until, reason: "BigCommerce didn't make the account" } };
+  };
+  const deferred: Array<string | undefined> = [];
+  d.publish = (r) => {
+    if (r.sites[0]!.state === "queued" && r.sites[0]!.platformRefused) deferred.push(r.sites[0]!.deferred?.reason);
+  };
+  const t0 = Date.now();
+  await runQueue(run, d);
+  assert.deepEqual(refusedBefore, [false, true], "run again once, told it was refused before");
+  assert.ok(Date.now() - t0 >= 190, "waited for the platform to reopen");
+  assert.ok(deferred.some((r) => r && /^Waits for bigcommerce to make this address new accounts again, about /.test(r)), `shown waiting: ${deferred.join(" | ")}`);
+  assert.equal(run.sites[0]!.state, "done");
+  assert.equal(run.sites[0]!.deferred, undefined);
+});
+
+test("a run the user started runs its failed sites once more at its end, after the retry wait, but not permanent failures nor skipped sites", async () => {
+  const sites = ["flaky", "cert", "bug", "wall", "person", "ok"].map((id) => site(id));
+  const run = newRun(sites);
+  const tries = new Map<string, number>();
+  const d = deps(sites);
+  d.retryAfterMs = 150;
+  d.runSite = async (a) => {
+    const n = (tries.get(a.id) ?? 0) + 1;
+    tries.set(a.id, n);
+    switch (a.id) {
+      case "flaky": return n === 1 ? { state: "failed", reason: 'Timed out waiting for "#careerform"' } : { state: "done", reason: "Sign-up sent." };
+      case "cert": return { state: "failed", reason: "net::ERR_CERT_DATE_INVALID loading https://cert.example/" };
+      case "bug": return { state: "failed", reason: "Page script failed: TypeError: (el.value || \"\").trim is not a function" };
+      case "wall": return { state: "skipped", reason: "bot check" };
+      case "person": return { state: "skipped", reason: "This person already has an account here (another profile, Sam), and the site allows one per person, so it is skipped for this profile." };
+      default: return { state: "done", reason: "Sign-up sent." };
+    }
+  };
+  const waits: string[] = [];
+  d.publish = (r) => {
+    if (r.waiting) waits.push(r.waiting.reason);
+  };
+  const t0 = Date.now();
+  await runQueue(run, d);
+  assert.deepEqual(Object.fromEntries(tries), { flaky: 2, cert: 1, bug: 1, wall: 1, person: 1, ok: 1 });
+  assert.ok(Date.now() - t0 >= 140, "waited before the retry");
+  assert.ok(waits.some((w) => /^The site that failed runs once more at /.test(w)), waits.join(" | "));
+  const flaky = run.sites.find((s) => s.id === "flaky")!;
+  assert.equal(flaky.state, "done");
+  assert.equal(flaky.retried, true);
+  assert.ok(run.retriedAt && run.endedAt);
+  assert.equal(run.waiting, undefined);
+});
+
+test("a failed site is run once more only once, and not at all without the retry wait set or once Stop is clicked", async () => {
+  const sites = [site("down")];
+  const fails = async (): Promise<Settled> => ({ state: "failed", reason: "Timed out" });
+  const once = newRun(sites);
+  const d = deps(sites, { outcome: fails });
+  d.retryAfterMs = 0;
+  await runQueue(once, d);
+  assert.equal(d.ran.length, 2, "run, then once more");
+  const none = deps(sites, { outcome: fails });
+  await runQueue(newRun(sites), none);
+  assert.equal(none.ran.length, 1, "no retry for a run that isn't the user's");
+  const stopped = newRun(sites);
+  const s = deps(sites, { outcome: fails });
+  s.retryAfterMs = 5000;
+  let end: (() => void) | null = null;
+  s.onWait = (e) => {
+    end = e;
+  };
+  // Stop, a moment into the wait, as the app's does: stopping set, and the wait ended.
+  s.publish = (r) => {
+    if (r.waiting) setTimeout(() => {
+      r.stopping = true;
+      end?.();
+    }, 20);
+  };
+  const t0 = Date.now();
+  await runQueue(stopped, s);
+  assert.ok(Date.now() - t0 < 2000, "Stop ended the wait");
+  assert.equal(s.ran.length, 1);
+  assert.equal(stopped.sites[0]!.state, "failed");
+});
+
+test("at its end, a run looks in Gmail once more for the codes and links that came late, and runs those sites again, once", async () => {
+  const sites = [site("linked", ["linked.com"]), site("coded", ["coded.com"]), site("never", ["never.com"]), site("asks"), site("ok")];
+  sites[0]!.emailed = { from: ["linked.com"], link: "linked.example" };
+  const run = newRun(sites);
+  const d = deps(sites);
+  const runs: Array<{ id: string; late?: string }> = [];
+  d.runSite = async (a, _lane, entry) => {
+    runs.push({ id: a.id, ...(entry.lateEmail ? { late: entry.lateEmail.kind } : {}) });
+    if (entry.lateEmail) return { state: "done", reason: "Sign-up sent, and the link it emailed you was opened." };
+    if (a.id === "asks") return { state: "needs-user", reason: "Your profile has no answer for: Shoe size", need: "question" };
+    if (a.id === "ok") return { state: "done", reason: "Sign-up sent." };
+    const what = a.id === "linked" ? "link" : "code";
+    return { state: "needs-user", reason: `Sign-up sent, but it may not be finished. No email from ${a.id} with a ${what} reached your Gmail in 45 seconds.`, need: "code" };
+  };
+  const looked: Array<{ id: string; kind: string; since: number }> = [];
+  d.emailCame = async (a, kind, since) => {
+    looked.push({ id: a.id, kind, since });
+    return a.id !== "never";
+  };
+  await runQueue(run, d);
+  assert.deepEqual(looked.map((l) => `${l.id} ${l.kind}`), ["linked link", "coded code", "never code"], "only the sites whose email didn't come, each as its site emails");
+  assert.ok(looked.every((l) => l.since > 0 && l.since <= Date.now()), "from when each site's run started");
+  assert.deepEqual(runs.slice(5), [{ id: "linked", late: "link" }, { id: "coded", late: "code" }], "run again once each, told the email came late");
+  const at = (id: string) => run.sites.find((s) => s.id === id)!;
+  assert.equal(at("linked").state, "done");
+  assert.equal(at("never").state, "needs-user", "left under Needs you as it was");
+  assert.equal(at("asks").state, "needs-user");
+  assert.ok(run.endedAt);
+});
+
+test("without a Gmail sweep, a site whose email didn't come is left under Needs you", async () => {
+  const sites = [site("coded", ["coded.com"])];
+  const d = deps(sites, { outcome: async () => ({ state: "needs-user", reason: "No email from coded with a code reached your Gmail in 45 seconds.", need: "code" }) });
+  const run = newRun(sites);
+  await runQueue(run, d);
+  assert.equal(d.ran.length, 1);
+  assert.equal(run.sites[0]!.state, "needs-user");
 });
 
 test("spaces the starts of sites running at once", async () => {

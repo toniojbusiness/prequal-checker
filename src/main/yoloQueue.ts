@@ -40,6 +40,11 @@ export interface Settled {
   wall?: string;
   /** The site didn't run, and no other is to start (`reason` says why: the free trial's sign-ups used); it stays queued, for Continue. */
   stop?: boolean;
+  /**
+   * Its platform refused the account, and makes the address no new ones until `until` (ISO): the
+   * site goes back in the queue, waiting for it (YoloSite.deferred), rather than under Needs you.
+   */
+  deferred?: { until: string; reason: string };
 }
 
 /** What a YOLO run's queue runs with, so a test can stand in for the sites and the clock's waits. */
@@ -49,8 +54,8 @@ export interface QueueDeps<L> {
   platformOf(adapter: Adapter): Platform;
   /** Whether the site's platform will send the run's address a code now, `pending` codes being asked for meanwhile. */
   quota(adapter: Adapter, pending: number): Promise<QuotaState> | QuotaState;
-  /** Runs one site, in one of the lanes, and says how it left it. */
-  runSite(adapter: Adapter, lane: L): Promise<Settled>;
+  /** Runs one site, in one of the lanes, and says how it left it; `entry` is its place in the run. */
+  runSite(adapter: Adapter, lane: L, entry: YoloSite): Promise<Settled>;
   /** Where sites run, one at a time each: as many as the run takes at once. The first is the site panel. */
   lanes: L[];
   /** The least time between a site's run ending and the next starting. */
@@ -67,6 +72,66 @@ export interface QueueDeps<L> {
   onWait?(end: (() => void) | null): void;
   /** How long the queue waits after a site met a bot wall (WALL_WAIT_MS). */
   wallWaitMs?: number;
+  /**
+   * A run the user started: once its queue is through, its failed sites that may go better a second
+   * time (toRetry) run once more, this long after the last of them failed, so no site is loaded
+   * more often than the spool runner's pace allows. Unset: none is (a scheduled run retries its
+   * own, a pass over Needs you waits for the user).
+   */
+  retryAfterMs?: number;
+  /**
+   * Whether the email with the site's code or link (`kind`) has reached Gmail since `since` (ms):
+   * a sweep at the run's end, for each site left under Needs you as its email didn't come in the
+   * site's own wait (lateEmailSites). Unset: no sweep (a test run reads no Gmail).
+   */
+  emailCame?(adapter: Adapter, kind: "code" | "link", since: number): Promise<boolean>;
+}
+
+/** A site's run left under Needs you as its emailed code or link didn't reach Gmail in its wait (gmailReader's words). */
+const EMAIL_MISSING = /\bNo email from .+ with a (code|link) reached your Gmail\b/;
+
+/**
+ * The sites of a run, with what their site emails, that the sweep at its end looks for in Gmail
+ * once more: those under Needs you for an emailed code or link that didn't come in the site's own
+ * wait (WAIT_MS), once each, so a late one is used rather than left for the user.
+ */
+export function lateEmailSites(run: YoloRun, adapter: (id: string) => Adapter | null): Array<{ entry: YoloSite; adapter: Adapter; kind: "code" | "link" }> {
+  return run.sites.flatMap((entry) => {
+    if (entry.state !== "needs-user" || entry.lateEmail || !EMAIL_MISSING.test(entry.reason)) return [];
+    const site = adapter(entry.id);
+    if (!site?.emailed) return [];
+    return [{ entry, adapter: site, kind: "link" in site.emailed ? ("link" as const) : ("code" as const) }];
+  });
+}
+
+/**
+ * A failure that a second try won't change: the site's certificate expired or its name no longer
+ * found (mapleblockmeat's ERR_CERT_DATE_INVALID), the site gone from the app, a script error in
+ * the run itself (iprefer's ".trim is not a function"), or the profile's own data, which only the
+ * user can change.
+ */
+const PERMANENT_FAILURE = /\bERR_(CERT_[A-Z_]+|SSL_[A-Z_]+|NAME_NOT_RESOLVED|ADDRESS_INVALID)\b|\bUnknown site "|\b(TypeError|ReferenceError|SyntaxError)\b|\bis not a function\b|\bCannot read properties of\b|\byour profile\b|\bsave your profile\b/i;
+
+/**
+ * The sites of a run that are run once more at its end: those that failed, but not twice (one
+ * retried already), nor for a reason a second try won't change (PERMANENT_FAILURE). A site
+ * skipped (a bot check, one account per person) or under Needs you isn't: it would meet the same
+ * wall, or wait for the same answer.
+ */
+export function toRetry(run: YoloRun): YoloSite[] {
+  return run.sites.filter((s) => s.state === "failed" && !s.retried && !PERMANENT_FAILURE.test(s.reason));
+}
+
+/** When a run's failed sites may run again: `afterMs` after the last of them failed. */
+export function retryTime(runs: readonly YoloRun[], now: number, afterMs: number): number {
+  const ends = runs.flatMap((run) => toRetry(run).map((s) => (s.endedAt ? Date.parse(s.endedAt) : now)));
+  return Math.max(now, ...ends) + afterMs;
+}
+
+/** Why a run waits before running its failed sites again, until `until`. */
+export function retryWaitReason(count: number, until: number): string {
+  const clock = new Date(until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return `${count === 1 ? "The site that failed runs" : `The ${count} sites that failed run`} once more at ${clock}, so no site is loaded too often.`;
 }
 
 /**
@@ -162,7 +227,7 @@ export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], dep
     const alone = await deps.quota(adapter, 0);
     if (!alone.open) {
       const clock = new Date(alone.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-      entry.deferred = { until: new Date(alone.until).toISOString(), reason: `Waits for ${platform.name} to send this address codes again, about ${clock}.` };
+      entry.deferred = { until: new Date(alone.until).toISOString(), reason: `Waits for ${platform.name} to ${alone.accounts ? "make this address new accounts" : "send this address codes"} again, about ${clock}.` };
       if (!soonest || alone.until < soonest.until) soonest = alone;
       continue;
     }
@@ -229,9 +294,22 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
     void (async () => {
       let settled: Settled;
       try {
-        settled = skipWall(await deps.runSite(deps.adapter(entry.id), lane));
+        settled = skipWall(await deps.runSite(deps.adapter(entry.id), lane, entry));
       } catch (err) {
         settled = { state: "failed", reason: err instanceof Error ? err.message : String(err) };
+      }
+      if (settled.deferred) {
+        // Refused by its platform, which now waits: queued again, as a site waiting for it from the
+        // start is, once only (YoloSite.platformRefused).
+        Object.assign(entry, { state: "queued", reason: "", deferred: settled.deferred, platformRefused: true });
+        delete entry.startedAt;
+        deps.log?.(`YOLO ${entry.id} deferred: ${settled.deferred.reason}`);
+        running.delete(entry);
+        free.push(lane);
+        ends++;
+        deps.publish(run);
+        wake();
+        return;
       }
       if (settled.stop) {
         // Not run: left as it was, and the queue stops, those running going on to their end.
@@ -266,12 +344,65 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
     })();
   };
 
+  /** Whether the run's failed sites have had their one more run (QueueDeps.retryAfterMs). */
+  let retried = deps.retryAfterMs === undefined;
+  /** Whether Gmail has been looked in once more for the emails that didn't come (QueueDeps.emailCame). */
+  let swept = !deps.emailCame;
   for (;;) {
     const seen = ends;
     const more = run.sites.some((s) => s.state === "queued");
     if (run.stopping || !more) {
-      if (!running.size) break;
-      await ended(seen);
+      if (running.size) {
+        await ended(seen);
+        continue;
+      }
+      if (run.stopping) break;
+      if (!swept) {
+        swept = true;
+        // Emails that came after their site's wait: a link is opened, a code's site run once more.
+        const late: YoloSite[] = [];
+        for (const { entry, adapter, kind } of lateEmailSites(run, (id) => {
+          try {
+            return deps.adapter(id);
+          } catch {
+            return null;
+          }
+        })) {
+          if (run.stopping) break;
+          const since = Date.parse(entry.startedAt ?? run.startedAt);
+          if (await deps.emailCame!(adapter, kind, since).catch(() => false)) {
+            Object.assign(entry, { state: "queued", reason: "", lateEmail: { kind, since: new Date(since).toISOString() } });
+            delete entry.need;
+            delete entry.startedAt;
+            delete entry.endedAt;
+            late.push(entry);
+          }
+        }
+        if (late.length) {
+          deps.log?.(`YOLO late emails: ${late.map((e) => e.id).join(" ")}`);
+          deps.publish(run);
+          continue;
+        }
+      }
+      if (retried) break;
+      retried = true;
+      const again = toRetry(run);
+      if (!again.length) break;
+      // Its failed sites, once more: after a wait that only Stop or Go on now ends early.
+      const until = retryTime([run], Date.now(), deps.retryAfterMs!);
+      run.waiting = { until: new Date(until).toISOString(), reason: retryWaitReason(again.length, until) };
+      deps.log?.(`YOLO waiting ${Math.round((until - Date.now()) / 1000)} s: ${run.waiting.reason}`);
+      deps.publish(run);
+      if (until > Date.now()) await pause(until - Date.now(), true);
+      delete run.waiting;
+      if (run.stopping) break;
+      for (const entry of again) {
+        Object.assign(entry, { state: "queued", reason: "", retried: true });
+        delete entry.startedAt;
+        delete entry.endedAt;
+      }
+      run.retriedAt = new Date().toISOString();
+      deps.publish(run);
       continue;
     }
     if (!free.length) {

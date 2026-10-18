@@ -15,11 +15,12 @@ import type { Adapter, PrequalAdapter } from "../src/main/adapters/types";
 import upgradeLoan from "../src/main/sites/upgrade-loan";
 import usBank from "../src/main/sites/us-bank";
 import wellsFargo from "../src/main/sites/wells-fargo";
-import { clickButton, fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
+import { clickButton, clickPastCovers, fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
 import { clickLink } from "../src/main/adapters/kit/links";
 import { closeOfferPopup } from "../src/main/adapters/kit/overlays";
 import { declineCookies } from "../src/main/adapters/kit/cookieBanner";
 import { followEmailedLink, PASSWORD_SET } from "../src/main/adapters/emailed";
+import { withPasswordRule } from "../src/main/adapters/kit/password";
 import { enterEmail } from "../src/main/adapters/kit/emailFirst";
 import type { AdapterContext, SubmitReport } from "../src/main/adapters/types";
 import { needOf, type Profile } from "../src/shared/types";
@@ -183,6 +184,15 @@ app.whenReady().then(async () => {
       <button onclick="window.clicked=true">Continue</button>`));
     assert.equal(await fillSteps(ctx, RULES), "unrecognized-page");
     assert.equal(await cdp.evaluate<boolean>("!!window.clicked"), false);
+  });
+
+  await check("reads a page whose list item button has no text, its value a number (iprefer's <li role=button>)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form action="javascript:void(0)"><label for="fn">First name</label><input id="fn" required>
+      <button type="button" onclick="document.body.innerHTML = '<p>Review</p><button>Check my eligibility</button>'">Next</button></form>
+      <ol><li role="button" value="3" style="display:inline-block;width:20px;height:20px;background:#ccc"></li></ol>`));
+    handOffs.length = 0;
+    assert.equal(await fillSteps(ctx, RULES), "final-step");
+    assert.deepEqual(handOffs, []);
   });
 
   await check("accepts a Discover-style lookup that keeps exactly the typed street", async () => {
@@ -1046,6 +1056,23 @@ app.whenReady().then(async () => {
     assert.ok(!one.logs.some((l) => /turned down/.test(l)), one.logs.join("\n"));
   });
 
+  await check("says the site's password rule where no saved password fits it, its create button waiting for one (Unity by Hard Rock)", async () => {
+    // Its create button stays greyed out until both password boxes are filled.
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace('<button id="create">', '<button id="create" disabled>') + `<script>f.addEventListener("input", () => { create.disabled = !(pw.value && pw2.value); });</script>`));
+    const reasons: string[] = [];
+    const ruled = withPasswordRule({ ...ctx, profile: signupProfile, allowSubmit: true, handOff: async (reason: string) => {
+      reasons.push(reason);
+      throw new Error("parked");
+    } }, /^[a-z]{1,4}$/, "Example takes only passwords of 1 to 4 small letters");
+    await fillSteps(ruled, SIGNUP_RULES).catch(() => "");
+    assert.equal(reasons[0], "It needs Create a password and Confirm password filled in. Example takes only passwords of 1 to 4 small letters, and none of your saved passwords is one, so choose one for this site. Then click Continue in the sidebar.");
+    // Boxes the site doesn't mark required, its button greyed out until they are filled (Hard Rock's).
+    await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace(/ type="password" required/g, ' type="password"').replace('<button id="create">', '<button id="create" disabled>') + `<script>f.addEventListener("input", () => { create.disabled = !(pw.value && pw2.value); });</script>`));
+    reasons.length = 0;
+    await fillSteps(ruled, SIGNUP_RULES).catch(() => "");
+    assert.match(reasons[0] ?? "", /Your profile has no answer for: Create a password, Confirm password[^.]*\. Example takes only passwords of 1 to 4 small letters, and none of your saved passwords is one, so choose one for this site\./);
+  });
+
   await check("a sign-up test run stops on the create button, and a prequalification never agrees to terms", async () => {
     await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM));
     const signupCtx = { ...ctx, profile: signupProfile, handOff: async () => {} };
@@ -1602,6 +1629,58 @@ app.whenReady().then(async () => {
       assert.deepEqual(reasons, []);
       assert.equal(await cdp.evaluate("window.created"), 1);
     }
+  });
+
+  await check("hides an ad or banner over the create button that has no way to close it, else clicks it by script, then creates the account (Memphis Flyer, SharkNinja, Staples)", async () => {
+    const at = (style: string) => `<script>const r = create.getBoundingClientRect(); const c = document.getElementById("cover"); Object.assign(c.style, { left: "0", width: "100%", top: (r.top - 10 + scrollY) + "px", height: (r.height + 20) + "px", border: "0", background: "#eee", zIndex: "9", ${style} });</script>`;
+    for (const [what, cover, log] of [
+      ["an ad's frame laid over it", `<iframe id="cover" class="ad-slot" srcdoc="<p>Advertisement</p>"></iframe>${at('position: "absolute"')}`, /^Hid an ad or banner/],
+      ["a fixed banner with no close button", `<div id="cover" class="exponea-banner">Get 10% off today</div>${at('position: "fixed", top: "0"')}`, /^Hid an ad or banner/],
+      ["a box of the page laid over it", `<div id="cover">Chat with us</div>${at('position: "absolute"')}`, /^Clicked the form's button by script/],
+    ] as const) {
+      await cdp.goto("data:text/html," + encodeURIComponent(SIGNUP_FORM.replace("</form>", `</form>${cover}`)));
+      // The fixed banner sits where the button is once the page has scrolled to it.
+      await cdp.evaluate(`void (create.scrollIntoView({ block: "center", behavior: "instant" }), document.getElementById("cover").style.position === "fixed" && Object.assign(document.getElementById("cover").style, { top: (create.getBoundingClientRect().top - 10) + "px" }))`);
+      const reasons: string[] = [];
+      const logs: string[] = [];
+      const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, log: (m: string) => void logs.push(m), handOff: async (reason: string) => void reasons.push(reason) };
+      assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted", what);
+      assert.deepEqual(reasons, [], what);
+      assert.equal(await cdp.evaluate("window.created"), 1, what);
+      assert.ok(logs.some((l) => log.test(l)), `${what}: ${logs.join(" | ")}`);
+    }
+  }, 180_000);
+
+  await check("sends a CleanTalk page's form no sooner than 10 s after it loaded, and none once CleanTalk listed the profile's address (Kew Labs, Chaffree)", async () => {
+    const cleantalk = SIGNUP_FORM.replace("</form>", `<input type="hidden" name="ct_checkjs" value="0"></form><script>window.loadedAt = performance.now();</script>`).replace("window.created++;", "window.created++; window.sentAt = performance.now();");
+    await cdp.goto("data:text/html," + encodeURIComponent(cleantalk));
+    const logs: string[] = [];
+    const reasons: string[] = [];
+    const signupCtx = { ...ctx, profile: signupProfile, allowSubmit: true, log: (m: string) => void logs.push(m), handOff: async (reason: string) => void reasons.push(reason) };
+    assert.equal(await fillSteps(signupCtx, SIGNUP_RULES), "submitted");
+    assert.equal(await cdp.evaluate("window.created"), 1);
+    assert.ok((await cdp.evaluate<number>("window.sentAt")) >= 10_000, "sent 10 s or more after the page loaded");
+    assert.ok(logs.some((l) => /waiting \d+ s, as CleanTalk refuses a form sent too soon/.test(l)), logs.join(" | "));
+    assert.deepEqual(reasons, []);
+    // Listed: the form is filled but never sent, the run stopped with why.
+    await cdp.goto("data:text/html," + encodeURIComponent(cleantalk));
+    const stop = new Error("parked");
+    const parked: string[] = [];
+    const listedCtx = { ...signupCtx, cleantalkListed: () => "Chaffree", handOff: async (reason: string) => {
+      parked.push(reason);
+      throw stop;
+    } };
+    await assert.rejects(fillSteps(listedCtx, SIGNUP_RULES), stop);
+    assert.equal(await cdp.evaluate("window.created"), 0);
+    assert.match(parked[0] ?? "", /^CleanTalk, the anti-spam service this site uses, lists this profile's email address as a spam sender \(Chaffree said "Sender blacklisted"\)/);
+  }, 180_000);
+
+  await check("never hides nor clicks past a bot check's box over a button (Aerin's PerimeterX frame)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<button id="go" onclick="window.clicked = true">Continue</button>
+      <div id="px-captcha" style="position:fixed;left:0;top:0;width:100%;height:100%;background:#fff"><iframe title="Human verification challenge" style="width:300px;height:100px;border:0"></iframe></div>`));
+    await assert.rejects(clickPastCovers(cdp, "#go"), /off screen or covered/);
+    assert.equal(await cdp.evaluate("window.clicked || false"), false);
+    assert.equal(await cdp.evaluate(`getComputedStyle(document.getElementById("px-captcha")).visibility`), "visible");
   });
 
   {
@@ -2949,6 +3028,17 @@ app.whenReady().then(async () => {
     await handOffIfBlocked({ ...ctx, email, handOff: async (reason: string) => void reasons.push(reason) });
     assert.deepEqual(reasons, []);
     assert.equal(await cdp.evaluate("window.sent"), "4KQZ7B");
+  });
+
+  await check("sends a typed code with the button beside its box where the declared button's words aren't on the page (Eventbrite)", async () => {
+    await cdp.goto("data:text/html," + encodeURIComponent(`<form onsubmit="event.preventDefault(); window.sent = otp.value; document.body.innerHTML = '<p>Let us set up your account</p>'">
+      <p>Check your email for a code</p><label for="otp">Enter code</label><input id="otp" autocomplete="one-time-code">
+      <button>Verify</button></form><button type="button">Resend code</button>`));
+    const reasons: string[] = [];
+    const email = { kind: "code" as const, confirm: /^submit$/i, read: async () => ({ found: "604918" }) };
+    await handOffIfBlocked({ ...ctx, email, handOff: async (reason: string) => void reasons.push(reason) });
+    assert.deepEqual(reasons, []);
+    assert.equal(await cdp.evaluate("window.sent"), "604918");
   });
 
   await check("finds and types an emailed code into boxes labelled only \"Digit 1 of 6\" (Harris Teeter)", async () => {

@@ -321,8 +321,10 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
  * `emailed` declaration. Each read searches only for messages from the declared senders received
  * since the run started, or the last 3 minutes if that is later, checking each one's sender and
  * time again; reads the newest that holds a code (or link) first, and never one already used.
+ * Each read waits `waitMs` (WAIT_MS) at most; with `fromStart`, it searches from `startedAt`
+ * however long ago (a sweep at a run's end for an email that came after the site's own wait).
  */
-export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; startedAt: number; log(message: string): void }): EmailReader | undefined {
+export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; startedAt: number; log(message: string): void; waitMs?: number; fromStart?: boolean }): EmailReader | undefined {
   const declared = adapter.emailed;
   if (!declared) return undefined;
   const used = new Set<string>();
@@ -333,10 +335,13 @@ export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; starte
     async read(stop) {
       if (!(await gmailStatus()).connected) return { missing: "Gmail isn't connected, so your email wasn't read." };
       const signal = AbortSignal.any([run.signal, ...(stop ? [stop] : [])]);
-      const since = Math.max(run.startedAt, Date.now() - LOOK_BACK_MS);
-      const deadline = Date.now() + WAIT_MS;
+      const since = run.fromStart ? run.startedAt : Math.max(run.startedAt, Date.now() - LOOK_BACK_MS);
+      const waitMs = run.waitMs ?? WAIT_MS;
+      const deadline = Date.now() + waitMs;
       const unread = new Set<string>();
-      run.log(`Waiting up to ${waitWords()} for the ${what} ${adapter.name} emails you to reach Gmail. You can enter it in the panel yourself instead.`);
+      run.log(run.fromStart
+        ? `Looking in Gmail once more for the ${what} ${adapter.name} emailed you`
+        : `Waiting up to ${waitWords(waitMs)} for the ${what} ${adapter.name} emails you to reach Gmail. You can enter it in the panel yourself instead.`);
       try {
         const found = await pollUntil(async () => {
           const list = await gmail<{ messages?: Array<{ id: string }> }>(messagesSearch(declared.from, since, 10), signal);
@@ -366,7 +371,7 @@ export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; starte
       }
       if (run.signal.aborted) throw run.signal.reason;
       if (signal.aborted) return { missing: "" };
-      return { missing: `No email from ${adapter.name} with a ${what} reached your Gmail in ${waitWords()}.` };
+      return { missing: run.fromStart ? `No email from ${adapter.name} with a ${what} has reached your Gmail since the sign-up was sent.` : `No email from ${adapter.name} with a ${what} reached your Gmail in ${waitWords(waitMs)}.` };
     },
   };
 }

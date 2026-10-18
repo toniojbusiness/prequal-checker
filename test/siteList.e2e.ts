@@ -8,7 +8,7 @@
 import { app, BrowserWindow } from "electron";
 import { build } from "esbuild";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { CATEGORIES, CATEGORY_ORDER } from "../src/shared/categories";
@@ -466,6 +466,46 @@ app.whenReady().then(async () => {
       assert.equal(await js(`document.getElementById("report").open`), false);
       assert.deepEqual((await js<{ shown: boolean[] }>(`window.testHooks.reports()`)).shown, [true, false], "the site panel is hidden while it shows, and back after");
       assert.equal(await js(`document.activeElement.id`), "report-open", "the keyboard goes back where it was");
+    });
+
+    await check("offers the other profile's answers to unanswered site questions, one by one or all at once, filled in only when taken", async () => {
+      const q = (site: string, siteName: string, question: string, options: string[] = []) => ({ site, siteName, question, control: "choice", options, answer: "", at: "2026-10-17T20:00:00.000Z" });
+      const questions = [q("nike-signup", "Nike", "Shopping Preference", ["Men's", "Women's"]), q("princess-signup", "Princess Cruises", "Have you cruised with us before?", ["Yes", "No"]), q("sixflags-signup", "Six Flags", "Select Home Park")];
+      await js(`window.testHooks.offer(${JSON.stringify([
+        { site: "nike-signup", question: "Shopping Preference", answer: "Men's", from: "Sam Sample" },
+        { site: "princess-signup", question: "Have you cruised with us before?", answer: "No", from: "Sam Sample" },
+      ])})`);
+      const profileNow = await js<Record<string, unknown>>(`(async () => (await window.api.getProfile()))()`);
+      await js(`window.testHooks.emit("profile", ${JSON.stringify({ ...profileNow, siteQuestions: questions })}); ${frame}`);
+      await js(`document.getElementById("profile-questions").click(); ${frame}`);
+      const offered = () => js<string[]>(`[...document.querySelectorAll(".site-question-offer, .site-question-use-all button")].map((b) => b.textContent)`);
+      for (let waited = 0; !(await offered()).length; waited += 50) {
+        if (waited > 5000) throw new Error("No answer was offered");
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      assert.deepEqual(await offered(), ["Use all 2 answers from Sam Sample", "Use the answer from Sam Sample", "Use the answer from Sam Sample"]);
+      const values = () => js<string[]>(`[...document.querySelectorAll(".site-question select, .site-question input")].map((c) => c.value)`);
+      assert.deepEqual(await values(), ["", "", ""], "nothing filled in before it is taken");
+      await js(`document.getElementById("site-questions").scrollIntoView({ block: "start" }); ${frame}`);
+      const shot = process.env.PQ_SHOTS;
+      if (shot) writeFileSync(path.join(shot, "site-question-offers.png"), (await win.webContents.capturePage()).toPNG());
+      // One taken: its box filled, its button gone, and Use all gone with one left.
+      await js(`document.querySelector(".site-question-offer").click(); ${frame}`);
+      assert.deepEqual(await values(), ["Men's", "", ""]);
+      assert.deepEqual(await offered(), ["Use the answer from Sam Sample"]);
+      await js(`document.querySelector(".site-question-offer").click(); ${frame}`);
+      assert.deepEqual(await values(), ["Men's", "No", ""]);
+      await js(`document.querySelector("#profile-form button[type=submit]").click()`);
+      for (let waited = 0; !(await js<unknown[]>(`window.testHooks.savedProfiles()`)).length; waited += 50) {
+        if (waited > 5000) throw new Error("The profile wasn't saved");
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      const saved = (await js<Array<{ siteAnswers: unknown[] }>>(`window.testHooks.savedProfiles()`)).at(-1)!;
+      assert.deepEqual(saved.siteAnswers, [
+        { site: "nike-signup", question: "Shopping Preference", answer: "Men's" },
+        { site: "princess-signup", question: "Have you cruised with us before?", answer: "No" },
+      ]);
+      await js(`window.testHooks.offer([]); window.testHooks.emit("profile", ${JSON.stringify(profileNow)}); ${frame}`);
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });

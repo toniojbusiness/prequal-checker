@@ -57,7 +57,8 @@ export function endRunFolder(dir: string, all = false, afterExit = false, platfo
     try {
       if (platform === "win32") {
         const [command, args] = windowsCleaner(dir, pid, all ? [] : KEPT);
-        spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
+        // One that can't start (no PowerShell) says so, rather than end the exiting app on an error.
+        spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true }).on("error", (err) => console.error(`Could not start removing the run folder ${dir}`, err)).unref();
         return;
       }
       const keep = all ? "" : KEPT.map((name) => ` ! -name '${name}'`).join("");
