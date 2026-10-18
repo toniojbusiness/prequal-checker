@@ -31,6 +31,7 @@ const KNOWN: Array<{ id: string; name: string; families: RegExp }> = [
 
 /** The other family files' platforms, as their brands name them. */
 const FAMILY_NAMES: Record<string, string> = {
+  americommerce: "AmeriCommerce",
   "anf-join": "Abercrombie & Fitch Co.",
   "chicos-fas": "Chico's FAS",
   cornerstone: "Cornerstone Brands",
