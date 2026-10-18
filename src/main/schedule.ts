@@ -5,7 +5,9 @@ import { whyNotSaved } from "./files";
 import type { Vault } from "./profiles";
 import { type Kind, readResult, vaultUnavailable, writeSealed } from "./sealed";
 import { PACE } from "./spool";
-import { MAX_PARALLEL } from "./yoloQueue";
+import { MAX_PARALLEL, retryTime as queueRetryTime, toRetry } from "./yoloQueue";
+
+export { toRetry };
 
 /**
  * A scheduled YOLO run: at a time of day, once or every day, while the app is open (it can open
@@ -95,15 +97,9 @@ export function tallyOf(run: YoloRun): Required<Pick<ScheduledPass, "done" | "ne
   return { done: count("done"), needsYou: count("needs-user"), failed: count("failed"), skipped: count("skipped") };
 }
 
-/** The sites of a run its scheduled run runs again: those that failed, once. */
-export function toRetry(run: YoloRun): YoloSite[] {
-  return run.sites.filter((s) => s.state === "failed" && !s.retried);
-}
-
-/** When the scheduled run may run these runs' failed sites again: RETRY_AFTER_MS after the last of them failed. */
+/** When the scheduled run may run these runs' failed sites again (toRetry): RETRY_AFTER_MS after the last of them failed. */
 export function retryTime(runs: readonly YoloRun[], now: number): number {
-  const ends = runs.flatMap((run) => toRetry(run).map((s) => (s.endedAt ? Date.parse(s.endedAt) : now)));
-  return Math.max(now, ...ends) + RETRY_AFTER_MS;
+  return queueRetryTime(runs, now, RETRY_AFTER_MS);
 }
 
 /** What a scheduled run runs with, so a test can stand in for the app's profiles and YOLO runs. */

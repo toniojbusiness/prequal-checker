@@ -1,7 +1,7 @@
 import { withPasswordRule } from "../../adapters/kit/password";
 import { choice, type SiteQuestion } from "../../adapters/questions";
 import { clickButton, fillSteps } from "../../adapters/stepFiller";
-import type { SignupAdapter } from "../../adapters/types";
+import type { AdapterContext, SignupAdapter } from "../../adapters/types";
 
 /** Its phone's country code, on the tenants that ask a phone: the United States' +1. */
 const QUESTIONS: SiteQuestion[] = [
@@ -18,6 +18,34 @@ export interface SuccessFactorsTenant {
 }
 
 const COUNTRY = "select#fbclc_country";
+/** The create form, ready: its button showing. */
+const CREATE_FORM = "form#careerform #fbclc_createAccountButton";
+/** How long the create form is waited for, each time. */
+const FORM_WAIT_MS = 45_000;
+
+/** Page-side: what the page shows, in a clause, for the log: its title, path and first words. */
+const PAGE_SHOWS = `(() => {
+  const words = (document.body?.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 160);
+  return '"' + document.title.trim() + '" at ' + location.pathname + (words ? ', saying "' + words + '"' : ", with nothing written on it");
+})()`;
+
+/**
+ * Waits for the create form, and where it doesn't show in FORM_WAIT_MS, logs what the page shows
+ * instead and loads the page once more, waiting as long again: on 2026-10-17 9 tenants' forms
+ * didn't show in 45 s where 11 others' did minutes apart, each of the 9 made on another day.
+ */
+export async function waitForCreateForm(ctx: AdapterContext, startUrl: string): Promise<void> {
+  try {
+    await ctx.cdp.waitFor(CREATE_FORM, FORM_WAIT_MS);
+    return;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    const shows = await ctx.cdp.evaluate<string>(PAGE_SHOWS).catch(() => "nothing that could be read");
+    ctx.log(`The create form didn't show in ${FORM_WAIT_MS / 1000} s: the page shows ${shows}. Loading it once more`);
+  }
+  await ctx.cdp.goto(startUrl);
+  await ctx.cdp.waitFor(CREATE_FORM, FORM_WAIT_MS);
+}
 const PRIVACY_ACCEPTED = "#fbclc_dpcsId";
 
 /**
@@ -39,7 +67,7 @@ export function successFactorsSignup(id: string, name: string, startUrl: string,
     allowedDomains: ["successfactors.com", "sapsf.com"],
     category: "services",
     async fill(ctx) {
-      await ctx.cdp.waitFor("form#careerform #fbclc_createAccountButton", 45_000);
+      await waitForCreateForm(ctx, startUrl);
       await ctx.cdp.select(COUNTRY, "United States");
       const accepted = () => ctx.cdp.evaluate<boolean>(`!!document.querySelector('${PRIVACY_ACCEPTED}')?.value`);
       if (!(await accepted())) {

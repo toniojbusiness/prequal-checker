@@ -89,6 +89,29 @@ test("a Mac app is published only signed with OneProfile's identity and with the
   assert.match(macCheck({ ...good, "display arm64": { fails: "code object is not signed at all" } }), /has no OneProfile Keychain for arm64: code object is not signed at all/);
 });
 
+/** What checkFuses says of a binary whose fuse wires are `wires` (each as Electron writes it: "1" on, "0" off, "r" removed): "ok", or the error it throws. */
+function fuseCheck(...wires: string[]): string {
+  const binary = wires.map((wire) => `junk-dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX\u0001${String.fromCharCode(wire.length)}${wire}-junk`).join("");
+  const script = path.resolve("scripts/release.mjs");
+  const code = `import(${JSON.stringify(script)}).then((r) => { try { r.checkFuses(${JSON.stringify(path.resolve("release/dev/win-unpacked/OneProfile.exe"))}, Buffer.from(${JSON.stringify(binary)}, "latin1")); console.log("ok"); } catch (err) { console.log(err.message); } })`;
+  return execFileSync(process.execPath, ["-e", code], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+
+test("a customer's app can't be run as Node, with NODE_OPTIONS or under --inspect, and runs only the app.asar it was packaged with", () => {
+  assert.deepEqual(release("(r) => r.FUSES"), { runAsNode: false, enableNodeOptionsEnvironmentVariable: false, enableNodeCliInspectArguments: false, enableEmbeddedAsarIntegrityValidation: true, onlyLoadAppFromAsar: true });
+  // Electron 44's wire: RunAsNode, cookie encryption, NODE_OPTIONS, --inspect, asar integrity, asar only, V8 snapshot, file:// privileges.
+  assert.equal(fuseCheck("01001101"), "ok");
+  assert.equal(fuseCheck("01001101", "00001101"), "ok", "both of the universal app's architectures");
+  assert.match(fuseCheck("10110001"), /OneProfile\.exe isn't packaged with the fuses a customer's app has: runAsNode must be off, not on; enableNodeOptionsEnvironmentVariable must be off, not on; enableNodeCliInspectArguments must be off, not on; enableEmbeddedAsarIntegrityValidation must be on, not off; onlyLoadAppFromAsar must be on, not off$/);
+  assert.match(fuseCheck("00001101", "10001101"), /runAsNode must be off, not on$/, "an architecture left as Electron has it");
+  assert.match(fuseCheck("00r01101"), /enableNodeOptionsEnvironmentVariable must be off, not there/);
+  assert.match(fuseCheck(), /has no Electron fuse wire/);
+  assert.deepEqual(release(`(r) => [r.fusedBinary(${JSON.stringify(path.resolve("release/dev/mac-universal/OneProfile.app/Contents/Resources/app.asar"))}), r.fusedBinary(${JSON.stringify(path.resolve("release/prod/win-unpacked/resources/app.asar"))})]`), [
+    path.resolve("release/dev/mac-universal/OneProfile.app/Contents/Frameworks/Electron Framework.framework/Electron Framework"),
+    path.resolve("release/prod/win-unpacked/OneProfile.exe"),
+  ]);
+});
+
 test("a release is refused for a version without its notes, which What's new shows after the update", () => {
   const script = path.resolve("scripts/release.mjs");
   const refused = (version: string) => {

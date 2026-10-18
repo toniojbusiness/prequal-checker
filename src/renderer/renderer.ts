@@ -1,5 +1,5 @@
 import { type Category, CATEGORIES, CATEGORY_ORDER } from "../shared/categories";
-import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type GmailStatus, type Need, type ProfileInput, type ProfileLimit, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SiteSection, inSection, sectionKind, SITE_SECTIONS, type SitesView, type Theme, EVERYTHING, type YoloPlan, type YoloRun, type YoloScope, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type GmailStatus, type Need, type OfferedAnswer, type ProfileInput, type ProfileLimit, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SiteSection, inSection, sectionKind, SITE_SECTIONS, type SitesView, type Theme, EVERYTHING, type YoloPlan, type YoloRun, type YoloScope, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { atProfileLimit, NO_PROFILE_LIMIT, profileLimitNote } from "../shared/plan";
 import { initAccount } from "./account";
 import { type AdminView, initAdmin } from "./admin";
@@ -503,6 +503,8 @@ function openForm(scrollTo?: "site-questions"): void {
   ]);
   const saved = renderSavedAnswers(profile?.savedAnswers ?? []);
   const asked = renderSiteQuestions(profile?.siteQuestions ?? []);
+  // Answers the other profiles here gave, offered once they are read: never filled in untaken.
+  if (profile?.siteQuestions.some((q) => !q.answer)) void api.otherSiteAnswers().then(asked.offer, () => undefined);
   const error = h("div", { className: "form-error", hidden: true });
   const cancel = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
   // Add only for a profile with nothing saved yet; one saved, even one that can't be read, is edited.
@@ -573,10 +575,12 @@ function openForm(scrollTo?: "site-questions"): void {
 /**
  * Site questions: what sites asked that nothing above answers, by site, unanswered sites first,
  * each with a dropdown of the site's options or a box to type in, and Remove. Saved with the
- * profile as answers to apply (SiteAnswerInput), so questions a run adds meanwhile stay.
+ * profile as answers to apply (SiteAnswerInput), so questions a run adds meanwhile stay. `offer`
+ * adds, to each unanswered one another profile here answered (OfferedAnswer), "Use the answer from
+ * <profile>", and above them "Use all N answers from <profile>": each fills the box in, to save.
  */
-function renderSiteQuestions(entries: SiteQuestionEntry[]): { nodes: HTMLElement[]; current: () => SiteAnswerInput[] } {
-  const inputs: Array<{ entry: SiteQuestionEntry; read: () => string; removed: () => boolean }> = [];
+function renderSiteQuestions(entries: SiteQuestionEntry[]): { nodes: HTMLElement[]; current: () => SiteAnswerInput[]; offer: (offers: OfferedAnswer[]) => void } {
+  const inputs: Array<{ entry: SiteQuestionEntry; read: () => string; removed: () => boolean; row: HTMLElement; take: (offer: OfferedAnswer) => void }> = [];
   const open = entries.filter((e) => !e.answer).length;
   const bySite = new Map<string, SiteQuestionEntry[]>();
   for (const entry of entries) bySite.set(entry.site, [...(bySite.get(entry.site) ?? []), entry]);
@@ -603,7 +607,14 @@ function renderSiteQuestions(entries: SiteQuestionEntry[]): { nodes: HTMLElement
       removed = true;
       row.remove();
     });
-    inputs.push({ entry, read: () => (control as HTMLInputElement | HTMLSelectElement).value.trim(), removed: () => removed });
+    // Another profile's answer, taken: in the box, or the list's option (added where it isn't one).
+    const take = (offer: OfferedAnswer) => {
+      if (control instanceof HTMLSelectElement && ![...control.options].some((o) => o.value === offer.answer)) control.append(h("option", { value: offer.answer, textContent: offer.answer }));
+      (control as HTMLInputElement | HTMLSelectElement).value = offer.answer;
+      row.classList.remove("open");
+      row.querySelector(".site-question-offer")?.remove();
+    };
+    inputs.push({ entry, read: () => (control as HTMLInputElement | HTMLSelectElement).value.trim(), removed: () => removed, row, take });
     return row;
   };
   const list = groups.length
@@ -611,8 +622,39 @@ function renderSiteQuestions(entries: SiteQuestionEntry[]): { nodes: HTMLElement
     : [h("p", { className: "saved-empty", textContent: "None yet. When a site asks something your profile can't answer, it's listed here for you to answer once." })];
   const head = h("h3", { className: "form-section", id: "site-questions" }, "Site questions", ...(open ? [h("span", { className: "tab-count", textContent: `${open} to answer` })] : []));
   const intro = h("p", { className: "field-hint site-questions-intro", textContent: "Questions sites asked that nothing above answers. Answer one here and later runs on that site fill it in." });
+  const useAll = h("div", { className: "site-question-use-all", hidden: true });
+  const offer = (offers: OfferedAnswer[]) => {
+    const pending = (from?: string) => offers.flatMap((o) => {
+      const input = inputs.find((i) => !i.removed() && i.entry.site === o.site && i.entry.question === o.question && !i.read() && (!from || o.from === from));
+      return input ? [{ o, input }] : [];
+    });
+    for (const { o, input } of pending()) {
+      const use = h("button", { className: "link site-question-offer", type: "button", textContent: `Use the answer from ${o.from}`, title: `Fills in "${o.answer}", ${o.from}'s answer to this question; saved with Save changes` });
+      use.addEventListener("click", () => {
+        input.take(o);
+        renderUseAll();
+      });
+      input.row.querySelector(".field")?.after(use);
+    }
+    const renderUseAll = () => {
+      const from = [...new Set(pending().map(({ o }) => o.from))];
+      useAll.replaceChildren(...from.flatMap((name) => {
+        const left = pending(name);
+        if (left.length < 2) return [];
+        const all = h("button", { className: "secondary", type: "button", textContent: `Use all ${left.length} answers from ${name}`, title: `Fills in ${name}'s answers to these questions; saved with Save changes` });
+        all.addEventListener("click", () => {
+          for (const { o, input } of pending(name)) input.take(o);
+          renderUseAll();
+        });
+        return [all];
+      }));
+      useAll.hidden = !useAll.childElementCount;
+    };
+    renderUseAll();
+  };
   return {
-    nodes: [head, intro, h("div", { className: "site-question-sites" }, ...list)],
+    offer,
+    nodes: [head, intro, useAll, h("div", { className: "site-question-sites" }, ...list)],
     current: () =>
       inputs.flatMap(({ entry, read, removed }) =>
         removed() ? [{ site: entry.site, question: entry.question, answer: "", remove: true }] : read() !== entry.answer ? [{ site: entry.site, question: entry.question, answer: read() }] : []),

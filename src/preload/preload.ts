@@ -40,6 +40,7 @@ const api: Api = {
   },
   getProfile: () => ipcRenderer.invoke("profile:get"),
   saveProfile: (input) => ipcRenderer.invoke("profile:save", input),
+  otherSiteAnswers: () => ipcRenderer.invoke("profile:otherAnswers"),
   revealSecret: (field) => ipcRenderer.invoke("profile:reveal", field),
   onProfile: (callback) => {
     ipcRenderer.on("profile:update", (_event, profile: ProfileView) => callback(profile));

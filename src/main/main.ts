@@ -10,7 +10,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type WhatsNewView, type UpdateRequiredView, type UpdateView, type PhoneView, EVERYTHING, sectionKind, type YoloPlan, type YoloRun, type YoloScope, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type OfferedAnswer, type WhatsNewView, type UpdateRequiredView, type UpdateView, type PhoneView, EVERYTHING, sectionKind, type YoloPlan, type YoloRun, type YoloScope, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerDataIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -28,10 +28,11 @@ import { registerBackupIpc } from "./backupIpc";
 import { BackupSync } from "./backupSync";
 import { BUILD, HEALTH_EMAIL } from "./buildMode";
 import { enterCode, followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
+import { antiSpamSkip, cleantalkListedBy } from "./adapters/antiSpam";
 import { beforeContinue, fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
 import type { Adapter, AdapterContext, EmailReader, SubmitReport } from "./adapters/types";
-import { CodeQuotas, countsAccounts, quotaFile, type CodeResult, type QuotaState } from "./codeQuota";
+import { accountResult, CodeQuotas, countsAccounts, quotaFile, type CodeResult, type QuotaState } from "./codeQuota";
 import { checkOrder, HealthStore, healthFile, healthProfile, minutesFor } from "./healthCheck";
 import { runHealthCheck } from "./healthRunner";
 import { Cdp, DEEP, readPage } from "./cdp";
@@ -42,10 +43,13 @@ import { HOLDS_VALUE, redactor, siteSays } from "./adapters/redact";
 import { scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { WAIT_MS as EMAIL_WAIT_MS } from "./gmail/poll";
 import { cleanupMessage, cleanupMessages, copyGmailClient, countMessagesFrom, forgetGmail, gmailReader, newestUnsubscribeLink, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
+import { POLL_MS } from "./gmail/poll";
 import { cleanupFile, cleanupSites, InboxCleanup, MESSAGES_PER_SITE } from "./inboxCleanup";
 import { oneClickUnsubscribe, pageUnsubscribe } from "./unsubscribe";
 import { hiddenLane, type Lane } from "./lanes";
 import { isDone, isSkipped, lastRecordsIn, savedLedger, SiteLedger } from "./ledger";
+import { ONE_PER_PERSON_PLATFORMS, type OtherProfile, personSkip } from "./onePerPerson";
+import { answersFromOthers } from "./sharedAnswers";
 import { fixtureSites, overviewFixture, type SiteFixture } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
 import { isSimpleSignup, needsSsn } from "./simpleSignups";
@@ -64,7 +68,7 @@ import { KEEP, pruneUserData, sizeOfAsync } from "./retention";
 import { announceRunner, liveRunner, runnerView } from "./runnerPresence";
 import { plainOf, readResult, writeSealed } from "./sealed";
 import { sealUserData, YOLO_RUN } from "./sealing";
-import { checkSchedule, dueAt, GRACE_MS, nextDue, parallelHere, runScheduled, ScheduleStore, scheduleFile, timeAfter, type ScheduleRecord } from "./schedule";
+import { checkSchedule, dueAt, GRACE_MS, nextDue, parallelHere, RETRY_AFTER_MS, runScheduled, ScheduleStore, scheduleFile, timeAfter, type ScheduleRecord } from "./schedule";
 import { siteFrom } from "./siteBundles";
 import type { RunningView, YoloPlanView } from "../shared/phoneProtocol";
 import { type HostSnapshot, type PromptHandle, RemoteControl } from "./phone/remote";
@@ -1224,6 +1228,8 @@ interface RunResult {
   password?: PasswordVariant;
   /** A YOLO run's prequalification: whether its final step was submitted, and how it came out, or why not. */
   prequal?: SubmitReport;
+  /** A real run clicked the sign-up's create button (AdapterContext.createClicked), made or not. */
+  createClicked?: boolean;
 }
 
 /** A parked run's hand-off: the run ends there rather than waiting for the user. */
@@ -1288,6 +1294,16 @@ function notifyNeedsYou(adapter: Adapter, reason: string): void {
 }
 
 /**
+ * How a YOLO run's queue has a site run: `defer`, a create its platform refuses goes back in the
+ * queue (recordOutcome); `lateLink`, only the link its site emailed after its run had moved on is
+ * opened, searched for from then (ms), the sign-up sent already (YoloSite.lateEmail).
+ */
+interface QueuedRun {
+  defer?: boolean;
+  lateLink?: number;
+}
+
+/**
  * Runs one site, and saves how it ended to the ledger. In "park" mode (a YOLO run), a hand-off
  * ends the run as "parked" instead of waiting for the user, and the run stops at its time limit,
  * so neither holds up the queue. Otherwise a hand-off waits for the user's Continue, or Skip,
@@ -1295,11 +1311,12 @@ function notifyNeedsYou(adapter: Adapter, reason: string): void {
  * them to look at it, before the next site replaces it. The run goes on in the site panel, or in
  * a YOLO run of several sites at once, in its `lane`. Returns how the run leaves the site.
  */
-async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warning?: string, lane: Lane = panelLane(), stop?: AbortSignal, test = false): Promise<Settled> {
+async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warning?: string, lane: Lane = panelLane(), stop?: AbortSignal, test = false, queued: QueuedRun = {}): Promise<Settled> {
   const siteId = adapter.id;
   // Not run on the free trial (its sign-ups used, or not a sign-up): said, and nothing recorded;
   // a YOLO run stops there, the site left for Continue. A test run creates nothing, so takes none.
-  const refused = test ? null : await trialRefusal(adapter, profile);
+  // A late link's run only opens the link of a sign-up the trial counted already.
+  const refused = test || queued.lateLink ? null : await trialRefusal(adapter, profile);
   if (refused) {
     if (mode === "single") sendStatus(siteId, "failed", refused, null);
     if (realCli) cliLog(`RUN ${siteId} not run: ${refused}`);
@@ -1307,7 +1324,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
     return { state: "queued", reason: refused, stop: true };
   }
   try {
-    return await runSiteNow(adapter, profile, mode, warning, lane, stop, test);
+    return await runSiteNow(adapter, profile, mode, warning, lane, stop, test, queued);
   } finally {
     afterTrialRun();
   }
@@ -1318,7 +1335,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
  * run from the sidebar (Api.testSite) is run as the command line's test runs are, in this app's
  * own storage: it stops before the final button, reads no Gmail and records no outcome.
  */
-async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, warning: string | undefined, lane: Lane, stop: AbortSignal | undefined, test = false): Promise<Settled> {
+async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, warning: string | undefined, lane: Lane, stop: AbortSignal | undefined, test = false, queued: QueuedRun = {}): Promise<Settled> {
   const siteId = adapter.id;
   const park = mode === "park";
   const testing = trial || test;
@@ -1342,6 +1359,8 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
   let result: RunResult = { state: "failed", message: "The run ended without a status" };
   /** The saved password last typed into a password box; null once the box keeps one the user typed. */
   let password: PasswordVariant | null = null;
+  /** Whether the run clicked a sign-up's create button (AdapterContext.createClicked). */
+  let createClicked = false;
   /** What a YOLO run did on a prequalification's final step (ctx.prequalSubmit). */
   let prequal: SubmitReport | undefined;
   /** The emailed code the run asked the site for, when, and how it went (codeQuota.ts). */
@@ -1387,6 +1406,11 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     passwordTyped: (variant) => {
       password = variant;
     },
+    createClicked: () => {
+      createClicked = true;
+    },
+    // A YOLO run leaves a CleanTalk page's form unsent once CleanTalk listed the profile's address.
+    ...(park && !testing ? { cleantalkListed: () => cleantalkListedBy(ledger.records(profile.email), (id) => adapters.find((a) => a.id === id)?.name ?? id) } : {}),
     log: (message) => status("running", message),
     // Between page steps: another computer has the account's session, so the run ends here, before
     // the next page is filled, never with a form half done.
@@ -1396,7 +1420,10 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
       throw signal.reason;
     },
     // Never in a test run or test YOLO run: a code typed there would create the account.
-    email: adapter.emailed && !testing ? watchedReader(phoneReader(gmailReader(adapter, { signal, startedAt: Date.now(), log: (message) => status("running", message) }), adapter), codeAsked) : undefined,
+    // A late link's run looks for it once more, from when its sign-up was sent.
+    email: adapter.emailed && !testing
+      ? watchedReader(phoneReader(gmailReader(adapter, { signal, log: (message) => status("running", message), ...(queued.lateLink ? { startedAt: queued.lateLink, fromStart: true, waitMs: POLL_MS } : { startedAt: Date.now() }) }), adapter), codeAsked)
+      : undefined,
     handOff: async (reason) => {
       // A run stopped meanwhile would never resume.
       signal.throwIfAborted();
@@ -1490,12 +1517,19 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     ctx.replies = (at) => replies!.since(at);
     ctx.sending = () => replies!.sending();
     if (warning) status("running", warning);
-    status("running", `Opening ${adapter.name}`);
-    await cdp.goto(adapter.startUrl);
-    await handOffIfBlocked(ctx);
-    arrived = true;
-    await requireSoftPullDisclosure(cdp, adapter);
-    const outcome = await fillOrSignedIn(adapter, withSitePassword(ctx, siteId));
+    let outcome: FillOutcome;
+    if (queued.lateLink) {
+      // Sent already: only its link is opened, from the email that came after its run moved on.
+      arrived = true;
+      outcome = "submitted";
+    } else {
+      status("running", `Opening ${adapter.name}`);
+      await cdp.goto(adapter.startUrl);
+      await handOffIfBlocked(ctx);
+      arrived = true;
+      await requireSoftPullDisclosure(cdp, adapter);
+      outcome = await fillOrSignedIn(adapter, withSitePassword(ctx, siteId));
+    }
     signal.throwIfAborted();
     // The panel moves on to the next site, so the user sees a prequalification's end first.
     const review = mode === "pass" && (adapter.kind ?? "prequal") === "prequal" ? PASS_REVIEW[outcome] : undefined;
@@ -1562,6 +1596,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     backupSync?.free();
   }
   if (password) result.password = password;
+  if (createClicked) result.createClicked = true;
   if (code) recordCode(adapter, profile, code);
   if (test) {
     // Its page is cleared, so nothing a test stopped short of can be sent from it; the run's last
@@ -1573,7 +1608,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     }
     return { state: result.state === "failed" ? "failed" : "done", reason: redactReason(profile, result.message) };
   }
-  const settled = recordOutcome(adapter, profile, result, mode, startedAt);
+  const settled = recordOutcome(adapter, profile, result, mode, startedAt, !!queued.defer);
   return { ...settled, ...(wall && result.state !== "cancelled" ? { wall } : {}) };
 }
 
@@ -1665,7 +1700,7 @@ function redactReason(profile: Profile, message: string): string {
  * watched also updates the site's entry in its section's last YOLO run, so a site run from
  * Needs you leaves it there once it's finished.
  */
-function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mode: RunMode, startedAt: string): Settled {
+function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mode: RunMode, startedAt: string, defer = false): Settled {
   const park = mode === "park";
   const attended = !park && !testRun;
   const [state, message] = yoloOutcome(adapter, result, attended);
@@ -1681,10 +1716,35 @@ function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mo
   // Which saved password to sign in with: only for an account the run made.
   const password = account === "created" ? result.password : undefined;
   // A platform that makes one address only so many new accounts (BigCommerce) counts each real
-  // run that clicked the create button, made or not (codeQuota.ts), so later runs are paced.
+  // run that clicked the create button, made or not (codeQuota.ts accountResult), so later runs
+  // are paced, and one it refused closes it.
   const platform = sitePlatform(adapter);
-  if (!trial && makesAccounts && result.outcome === "submitted" && countsAccounts(platform)) {
-    quotas.record(platform, profile.email, { at: Date.parse(startedAt), site: adapter.id, result: account === "created" ? "received" : "unknown" });
+  const counted = !trial && makesAccounts && countsAccounts(platform)
+    ? accountResult({ clicked: !!result.createClicked, created: account === "created", outcome: result.outcome, state: result.state })
+    : null;
+  if (counted) quotas.record(platform, profile.email, { at: Date.parse(startedAt), site: adapter.id, result: counted });
+  // Refused by its platform, which now makes this address no new accounts for a while: in a YOLO
+  // run that may (`defer`), the site waits for it in the queue, its ledger entry left as it was.
+  if (counted === "missing" && defer && park) {
+    const quota = quotas.state(platform, profile.email);
+    if (!quota.open) {
+      const clock = new Date(quota.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+      const waits = `${platform.name} didn't make the account, as it makes one address only so many new accounts, so it runs again once ${platform.name} makes this address new accounts again, about ${clock}.`;
+      return { state: "queued", reason: waits, deferred: { until: new Date(quota.until).toISOString(), reason: waits } };
+    }
+  }
+  // A site that keeps one account per person, which this person has under another profile here:
+  // left out for this profile (SiteRecord.skipped), not failed nor under Needs you (onePerPerson.ts).
+  // So is a CleanTalk site, once CleanTalk listed this profile's address (antiSpam.ts).
+  const person = !trial && makesAccounts && result.state !== "cancelled" && (state === "failed" || state === "needs-user")
+    ? antiSpamSkip(reason, adapter.name) ?? personSkip({ id: adapter.id, platform }, { state, reason }, () => otherProfiles(), ONE_PER_PERSON_PLATFORMS.has(platform.id) ? adapters.filter((a) => sitePlatform(a).id === platform.id).map((a) => a.id) : [])
+    : null;
+  if (person) {
+    const kept = ledger.record(profile.email, adapter.id, { state: result.state, done: false, reason: person, at, skipped: person });
+    toSidebar("ledger:update", adapter.id, kept);
+    const settled: Settled = { state: "skipped", reason: person };
+    if (attended) settleYoloEntry(adapter, { ...settled, startedAt, endedAt: at });
+    return settled;
   }
   const record: SiteRecord = {
     state: park && state === "needs-user" ? "parked" : result.state, done: state === "done", reason, at,
@@ -1698,6 +1758,34 @@ function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mo
   // A run stopped part way leaves the site as it was.
   if (attended && result.state !== "cancelled") settleYoloEntry(adapter, { ...settled, startedAt, endedAt: at });
   return settled;
+}
+
+/**
+ * The answers the account's other profiles here gave to the profile in use's unanswered site
+ * questions (answersFromOthers), for the editor to offer. None where a profile can't be read.
+ */
+async function otherSiteAnswers(): Promise<OfferedAnswer[]> {
+  const mine = await loadProfile().catch(() => null);
+  if (!mine) return [];
+  const active = profilesView().profiles.find((p) => p.id === profileId())?.name;
+  try {
+    const others = profilesContent()
+      .filter((c) => c.name !== active && c.profile)
+      .map((c) => ({ name: c.name, siteQuestions: validateProfile(c.profile as Partial<Profile>).siteQuestions }));
+    return answersFromOthers(validateProfile(mine).siteQuestions, others);
+  } catch (err) {
+    console.error("Could not read the other profiles' site answers", err);
+    return [];
+  }
+}
+
+/** The other profiles on this computer, each with the sites its ledger has an account on (personSkip). */
+function otherProfiles(): OtherProfile[] {
+  const { active, profiles } = profilesView();
+  return profiles.filter((p) => p.id !== active).map((p) => ({
+    name: p.name,
+    accounts: Object.entries(lastRecordsIn(profileStore(p.id).dir, trial)).filter(([, r]) => r.account).map(([id]) => id),
+  }));
 }
 
 /**
@@ -2055,10 +2143,12 @@ async function runYolo(run: YoloRun, charge: StartedRun = UNCHARGED): Promise<vo
       platformOf: sitePlatform,
       quota: async (adapter, pending) => quotas.state(sitePlatform(adapter), await runEmail(), Date.now(), pending),
       // Read for each site, as the profile can change while the queue runs.
-      runSite: async (adapter, lane) => {
+      runSite: async (adapter, lane, entry) => {
         started = true;
         await first();
-        return runSite(adapter, await profileForRun(), run.attended ? "pass" : "park", undefined, lane);
+        const lateLink = entry.lateEmail?.kind === "link" ? Date.parse(entry.lateEmail.since) : undefined;
+        // A site its platform refused once in this run goes under Needs you the second time.
+        return runSite(adapter, await profileForRun(), run.attended ? "pass" : "park", undefined, lane, undefined, false, { defer: !entry.platformRefused, ...(lateLink ? { lateLink } : {}) });
       },
       lanes: [panelLane(), ...hidden],
       // A command-line run loads its sites no faster than one every --gap seconds.
@@ -2070,6 +2160,12 @@ async function runYolo(run: YoloRun, charge: StartedRun = UNCHARGED): Promise<vo
       onWait: (end) => {
         endYoloWait = end;
       },
+      // A run the user started runs its failed sites once more at its end; a scheduled run does that
+      // itself (schedule.ts), a pass over Needs you waits for the user, and a command-line run ends.
+      ...(!run.attended && !scheduled && !cliYoloIds ? { retryAfterMs: RETRY_AFTER_MS } : {}),
+      // At its end, Gmail looked in once more for the codes and links that came after their site's
+      // wait (a test run reads none), each site's own wait kept at WAIT_MS.
+      ...(!run.attended && !cliYoloIds && !trial ? { emailCame: lateEmailCame } : {}),
     });
   } catch (err) {
     // Failed before any site started: a charged run is refunded.
@@ -2081,6 +2177,12 @@ async function runYolo(run: YoloRun, charge: StartedRun = UNCHARGED): Promise<vo
     // The phones that asked are told it finished, once a site of it ran.
     if (started && run.endedAt) notifyFinished(run);
   }
+}
+
+/** Whether `adapter`'s emailed code or link has reached Gmail since `since` (ms): one look, for the sweep at a YOLO run's end. */
+async function lateEmailCame(adapter: Adapter, _kind: "code" | "link", since: number): Promise<boolean> {
+  const reader = gmailReader(adapter, { signal: new AbortController().signal, startedAt: since, fromStart: true, waitMs: POLL_MS, log: () => undefined });
+  return !!reader && "found" in (await reader.read());
 }
 
 function stopYolo(): void {
@@ -2545,7 +2647,8 @@ async function phoneStart(start: { profileId: string; scope: YoloScope; count: n
     profileChanged();
     toSidebar("profiles:switched", profilesView());
   }
-  await startYoloRun(checkYoloStart({ scope: start.scope, count: start.count, includeDone: false, parallel: Math.min(start.parallel, Math.max(start.count, 1)) }));
+  // Sites at once as the sidebar takes it: up to this computer's most (MAX_PARALLEL, from its memory and processor), and no more than the sites.
+  await startYoloRun(checkYoloStart({ scope: start.scope, count: start.count, includeDone: false, parallel: Math.max(1, Math.min(start.parallel, MAX_PARALLEL, start.count)) }));
 }
 
 /** The scheduled run started now, from the phone, as it starts at its time. */
@@ -3056,6 +3159,10 @@ function registerIpc(): void {
     const limit = profileLimit();
     if (!saved.includes(active) && atProfileLimit(limit, saved.length)) throw new Error(profileLimitNote(limit));
     return profileView(await saveProfile(input));
+  });
+  ipcMain.handle("profile:otherAnswers", async (event): Promise<OfferedAnswer[]> => {
+    fromApp(event);
+    return otherSiteAnswers();
   });
   ipcMain.handle("profile:reveal", async (event, field: Revealable) => {
     fromApp(event);

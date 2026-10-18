@@ -3,7 +3,7 @@
 // send what main would (a run's status) and see what the sidebar asked for (the sites it ran).
 import { contextBridge } from "electron";
 import { fixtureSites } from "../src/main/fixtureSites";
-import type { Api, AuthView, PhoneView, ProfileView, ScheduleView } from "../src/shared/types";
+import type { Api, AuthView, OfferedAnswer, PhoneView, ProfileInput, ProfileView, ScheduleView } from "../src/shared/types";
 
 const count = Number(process.argv.find((a) => a.startsWith("--fixture-sites="))?.split("=")[1] ?? 1500);
 const { sites, records, other } = fixtureSites(count);
@@ -18,6 +18,9 @@ const planned: string[] = [];
 const updateActions: string[] = [];
 /** What the Report a problem dialog asked for: the notes it prepared, the reports it sent, and each time it opened or closed. */
 const reports = { prepared: [] as string[], sent: [] as string[], shown: [] as boolean[] };
+/** Other profiles' answers the editor is offered (testHooks.offer), and the profiles it saved. */
+let offers: OfferedAnswer[] = [];
+const savedProfiles: ProfileInput[] = [];
 
 const profile = {
   firstName: "Sam", middleName: "", lastName: "Sample", nameSuffix: "", dateOfBirth: "1990-01-01", email: "sam@example.com", username: "",
@@ -82,7 +85,11 @@ const api: Api = {
   backupEditing: () => undefined,
   onBackupNotice: on("backupNotice"),
   getProfile: async () => profile,
-  saveProfile: async () => profile,
+  saveProfile: async (input) => {
+    savedProfiles.push(input);
+    return profile;
+  },
+  otherSiteAnswers: async () => offers,
   revealSecret: async () => "",
   onProfile: on("profile"),
   listSites: async () => sites,
@@ -294,4 +301,8 @@ contextBridge.exposeInMainWorld("testHooks", {
   planned: () => [...planned],
   updateActions: () => [...updateActions],
   reports: () => structuredClone(reports),
+  offer: (list: OfferedAnswer[]) => {
+    offers = list;
+  },
+  savedProfiles: () => structuredClone(savedProfiles),
 });

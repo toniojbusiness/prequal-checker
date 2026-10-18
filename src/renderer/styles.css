@@ -1111,6 +1111,21 @@ fieldset.field legend {
   height: var(--control-height);
 }
 
+/* Another profile's answer to take: under the question, Remove staying beside it. */
+.site-question .site-question-offer {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  justify-self: start;
+  height: auto;
+}
+
+.site-question-use-all {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .site-question-rejected,
 .site-question .field-hint {
   grid-column: 1 / -1;

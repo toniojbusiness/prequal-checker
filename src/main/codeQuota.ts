@@ -55,7 +55,7 @@ const HOUR = 60 * MINUTE;
  */
 export const KNOWN_LIMITS: Record<string, Omit<CodeLimit, "source">> = {
   shopify: { codes: 4, windowMs: 65 * MINUTE, pauseMs: 3 * HOUR },
-  bigcommerce: { codes: 4, windowMs: 30 * MINUTE, pauseMs: 2 * HOUR, counts: "accounts" },
+  bigcommerce: { codes: 4, windowMs: 60 * MINUTE, pauseMs: HOUR, counts: "accounts" },
 };
 
 /**
@@ -64,11 +64,29 @@ export const KNOWN_LIMITS: Record<string, Omit<CodeLimit, "source">> = {
  * answered "An internal error occurred while trying to create your account", still 15 minutes on,
  * and a store refused then made both addresses' accounts 2 hours after the last refusal; on
  * 2026-10-13 one address had made 8 in 25 minutes, a few minutes apart, and 22 that day. So it is
- * a window, not a lifetime limit, paced at 4 new accounts per address per 30 minutes
+ * a window, not a lifetime limit. On 2026-10-17 one address made 4 accounts at 03:07-03:12, had
+ * every create from 03:37 refused but one, and made 4 more at 04:09-04:13, less than 2 minutes
+ * after a refusal: about 4 per 60 minutes, a refusal not keeping the address blocked longer. So
+ * it is paced at 4 new accounts per address per 60 minutes, and left an hour after a refusal
  * (KNOWN_LIMITS.bigcommerce).
  */
 export function countsAccounts(platform: Platform): boolean {
   return KNOWN_LIMITS[platform.id]?.counts === "accounts";
+}
+
+/**
+ * What a real sign-up run records for a platform that counts new accounts (countsAccounts), once
+ * it clicked the create button (`clicked`), made or not: "received" for the account made
+ * (`created`), "missing" for one the platform refused (the run ended without it, set aside or
+ * failed), and "unknown" where that can't be told: the site took the form but the account isn't
+ * finished yet (`outcome` "submitted"), or the run was stopped part way (`state` "cancelled").
+ * Nothing for a run that never clicked it, nor for a site that had the account already.
+ */
+export function accountResult(run: { clicked: boolean; created: boolean; outcome?: string; state: string }): CodeResult | null {
+  if (!run.clicked || run.outcome === "existing-account") return null;
+  if (run.created) return "received";
+  if (run.state === "cancelled" || run.outcome === "submitted") return "unknown";
+  return "missing";
 }
 
 /** After a code that never came, where no limit is known: the platform is left this long. */
@@ -85,7 +103,7 @@ const KEEP_MS = 7 * 24 * HOUR;
 /** Whether a run may ask the platform for a code for this address now, and if not, until when and why. */
 export type QuotaState =
   | { open: true }
-  | { open: false; until: number; reason: string };
+  | { open: false; until: number; reason: string; accounts?: true };
 
 /** "3:10 PM", for a reason the sidebar and a command-line run show. */
 function clock(ms: number): string {
@@ -109,6 +127,7 @@ export function quotaState(platform: Platform, requests: readonly CodeRequest[],
       return {
         open: false,
         until,
+        ...(limit?.counts === "accounts" ? { accounts: true as const } : {}),
         reason: `${platform.name} stopped ${limit?.counts === "accounts" ? "making this address new accounts" : "sending this address codes"} at ${clock(requests.at(-1)!.at)}${misses > 1 ? ` (${misses} times in a row)` : ""}, so its sites wait until ${clock(until)}.`,
       };
     }
@@ -122,6 +141,7 @@ export function quotaState(platform: Platform, requests: readonly CodeRequest[],
   return {
     open: false,
     until: Math.max(until, now + MINUTE),
+    ...(limit.counts === "accounts" ? { accounts: true as const } : {}),
     reason: limit.counts === "accounts"
       ? `${platform.name} makes one address about ${limit.codes} new account${limit.codes === 1 ? "" : "s"} per ${per}, and this one has had ${recent.length + pending}, so its sites wait until ${clock(Math.max(until, now + MINUTE))}.`
       : `${platform.name} sends one address about ${limit.codes} code${limit.codes === 1 ? "" : "s"} per ${per}${limit.source === "learned" ? " (learned when it stopped sending them)" : ""}, and this one has had ${recent.length + pending}, so its sites wait until ${clock(Math.max(until, now + MINUTE))}.`,

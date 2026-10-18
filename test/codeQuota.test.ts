@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { CodeQuotas, countsAccounts, KNOWN_LIMITS, learnLimit, quotaFile, quotaState, type CodeRequest } from "../src/main/codeQuota";
+import { accountResult, CodeQuotas, countsAccounts, KNOWN_LIMITS, learnLimit, quotaFile, quotaState, type CodeRequest } from "../src/main/codeQuota";
 import type { Platform } from "../src/main/platforms";
 
 const MIN = 60_000;
@@ -35,19 +35,41 @@ test("Shopify is paced at 4 codes an address per 65 minutes: the 5th waits until
   assert.deepEqual(quotaState(shopify, four, shopifyLimit, T0 + 65 * MIN), { open: true }, "open once the first code is 65 minutes old");
 });
 
-test("BigCommerce is paced at 4 new accounts an address per 30 minutes, which count its create runs, not codes", () => {
+test("BigCommerce is paced at 4 new accounts an address per 60 minutes, which count its create runs, not codes", () => {
   const bigcommerce: Platform = { id: "bigcommerce", name: "BigCommerce", shared: true };
   assert.equal(countsAccounts(bigcommerce), true);
   assert.equal(countsAccounts(shopify), false);
   const limit = { ...KNOWN_LIMITS.bigcommerce!, source: "known" as const };
-  // 2026-10-15: five created within two minutes, then every create refused.
+  // 2026-10-17: four made at 03:07-03:12, every create from 03:37 refused, four more from 04:09.
   const four = [0, 0.5, 1, 1.5].map((m) => asked(m, "received", `shop${m}-signup`));
   assert.deepEqual(quotaState(bigcommerce, four.slice(0, 3), limit, T0 + 2 * MIN), { open: true });
   const state = quotaState(bigcommerce, four, limit, T0 + 2 * MIN);
-  assert.equal(!state.open && state.until, T0 + 30 * MIN);
-  assert.match(!state.open ? state.reason : "", /^BigCommerce makes one address about 4 new accounts per 30 min, and this one has had 4, so its sites wait until /);
+  assert.equal(!state.open && state.until, T0 + 60 * MIN);
+  assert.equal(!state.open && state.accounts, true, "said to wait for new accounts, not codes");
+  assert.match(!state.open ? state.reason : "", /^BigCommerce makes one address about 4 new accounts per 1 h, and this one has had 4, so its sites wait until /);
+  assert.equal(quotaState(bigcommerce, four, limit, T0 + 30 * MIN).open, false, "still closed half an hour on, when 1.3.0 opened it");
   assert.equal(quotaState(bigcommerce, four.slice(0, 2), limit, T0 + 2 * MIN, 2).open, false, "create runs still going count too");
-  assert.deepEqual(quotaState(bigcommerce, four, limit, T0 + 30 * MIN), { open: true });
+  assert.deepEqual(quotaState(bigcommerce, four, limit, T0 + 60 * MIN), { open: true });
+});
+
+test("a BigCommerce create refused is counted as a miss, so it closes the platform; a made one as received", () => {
+  const ran = (over: Partial<Parameters<typeof accountResult>[0]>) => accountResult({ clicked: true, created: false, state: "parked", ...over });
+  assert.equal(ran({ created: true, outcome: "submitted", state: "submitted" }), "received");
+  // "The site hasn't created the account yet. It says: An internal error occurred..." sets it aside.
+  assert.equal(ran({}), "missing", "set aside after the click: refused");
+  assert.equal(ran({ state: "failed" }), "missing", "failed after the click: refused");
+  assert.equal(ran({ outcome: "submitted", state: "submitted" }), "unknown", "sent, its account not finished yet");
+  assert.equal(ran({ state: "cancelled" }), "unknown", "stopped part way");
+  assert.equal(ran({ outcome: "existing-account", state: "stopped" }), null, "the store had the account: none new");
+  assert.equal(ran({ clicked: false }), null, "never clicked: nothing asked of the platform");
+  // The refusal recorded: the platform closes for its pause, though the window held fewer than 4.
+  const bigcommerce: Platform = { id: "bigcommerce", name: "BigCommerce", shared: true };
+  const limit = { ...KNOWN_LIMITS.bigcommerce!, source: "known" as const };
+  const requests = [asked(0), asked(1), asked(2), asked(3), asked(61, "missing"), asked(62, "missing")];
+  const state = quotaState(bigcommerce, requests, limit, T0 + 63 * MIN);
+  assert.equal(state.open, false);
+  assert.match(!state.open ? state.reason : "", /^BigCommerce stopped making this address new accounts at .* \(2 times in a row\)/);
+  assert.equal(!state.open && state.until, T0 + (62 + 120) * MIN, "an hour, doubled for the second refusal in a row");
 });
 
 test("codes being asked for count against the limit before their results are in", () => {

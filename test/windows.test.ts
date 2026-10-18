@@ -72,7 +72,9 @@ test("a background launch on Windows keeps off the taskbar, shows unfocused, and
   assert.deepEqual(chromiumSwitches("darwin"), []);
 });
 
-test("on Windows an isolated run's folder is emptied by a process of its own once the run's process has ended", async () => {
+// Windows PowerShell does it (isolated.ts windowsCleaner), which only Windows has: the Windows
+// installer workflow runs this cleaner on a real Windows runner (test/windows/cleaner.mjs).
+test("on Windows an isolated run's folder is emptied by a process of its own once the run's process has ended", { skip: process.platform !== "win32" && "Windows PowerShell runs only on Windows" }, async () => {
   await withTemp(async (temp) => {
     const dir = makeRunFolder(temp, "prequal-isolated-");
     for (const sub of ["Partitions/abc/Cache", "page-shapes/chase/1"]) mkdirSync(path.join(dir, sub), { recursive: true });

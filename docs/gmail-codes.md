@@ -99,7 +99,10 @@ An app in testing mode gets sign-ins that last 7 days. Once one has expired, the
   is read.
 - **Only for a short while.** A run waits up to 45 seconds for the email, checking every 2 seconds
   (less often for a while when Gmail says it is asked too often).
-  You can type the code in the panel yourself meanwhile, which ends the wait.
+  You can type the code in the panel yourself meanwhile, which ends the wait. At its end, a YOLO
+  run looks once more for each site it left under Needs you as its email didn't come in time,
+  searching from when that site's sign-up was sent: a link that came is opened, and a site whose
+  code came is run once more.
 - **Nothing is kept.** The code is typed into the site's code box and dropped; a link is opened
   in the panel, only on the site's own domain. Email bodies, subjects and codes are never logged,
   saved or shown in the activity list.
@@ -126,7 +129,8 @@ emailed: { from: ["example.com"], link: "example.com" },
 
 `from` lists sender addresses or domains (a domain takes its subdomains). `code` replaces the
 default pattern (4 to 8 digits near "code" or "verification"); `confirm` names the button that
-sends a typed code in where nothing else clicks it; `linkPattern` picks a link the default
+sends a typed code in where nothing else clicks it (where the page doesn't show it, the code is
+sent as on a step with none declared); `linkPattern` picks a link the default
 wording ("verify", "confirm", "activate") misses. Leave the declaration off when the sender isn't
 known: the step then goes to the user as before.
 

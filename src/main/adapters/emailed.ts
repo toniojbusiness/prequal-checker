@@ -67,7 +67,7 @@ const SEND_BUTTON = (box: string, step?: string) => `(() => {
   const re = new RegExp(${JSON.stringify(SEND_CODE.source)}, "i");
   // A web component's button (Etsy's <clg-button>) shows its host's wording through a slot, and
   // reads as having none of its own.
-  const said = b => (b.innerText || b.value || b.getAttribute("aria-label") || (b.getRootNode() instanceof ShadowRoot ? b.getRootNode().host.textContent : "") || "").trim();
+  const said = b => String(b.innerText || b.value || b.getAttribute("aria-label") || (b.getRootNode() instanceof ShadowRoot ? b.getRootNode().host.textContent : "") || "").trim();
   const sends = within => deepAll("button, input[type=submit], [role=button]", within)
     .filter(b => b.getClientRects().length > 0 && !b.disabled && b.getAttribute("aria-disabled") !== "true" && re.test(said(b)));
   // Else the page's one such button, where the step's markup holds none (Etsy's).
@@ -249,12 +249,16 @@ export async function enterCode(ctx: AdapterContext, blockers: readonly SiteBloc
   }
   if (email) Object.assign(email, { typedAt: Date.now(), typedFrom: from });
   ctx.log(`Typed ${typedWords}`);
+  // A declared button the page no longer shows by its words (Eventbrite's "Submit", gone in a run
+  // on 2026-10-17): the code is sent as a step with no declared button is, below.
+  let confirmed = false;
   if (email?.confirm) {
     try {
       await clickButton(ctx.cdp, email.confirm, 10_000);
+      confirmed = true;
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
-      return `I typed ${typedWords}, but couldn't find the button that sends it.`;
+      ctx.log("Couldn't find the site's button that sends the code by its words, so sending it with the button beside the box, else Enter");
     }
   }
   // A code box of a bigger form, its other boxes still to fill, goes in with them: the run fills
@@ -268,7 +272,7 @@ export async function enterCode(ctx: AdapterContext, blockers: readonly SiteBloc
   // that (Musely's stayed, the code typed). One that still shows after that goes to the user.
   const typed = Date.now();
   const deadline = typed + SENT_MS;
-  let sent = !!email?.confirm;
+  let sent = confirmed;
   do {
     await ctx.cdp.sleep(1000);
     if (await stepGone(ctx, boxes, blockers)) return true;
