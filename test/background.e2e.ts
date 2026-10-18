@@ -84,7 +84,7 @@ app.whenReady().then(async () => {
     try {
       const built = path.join(dir, "app");
       mkdirSync(path.join(built, "renderer"), { recursive: true });
-      // Its name, so it uses the app's own Keychain key, as `electron .` does.
+      // Its name, as `electron .` has it.
       writeFileSync(path.join(built, "package.json"), JSON.stringify({ name: "prequal-checker", main: "main.js" }));
       const common: BuildOptions = { bundle: true, logLevel: "warning", external: ["electron"] };
       await Promise.all([
@@ -94,10 +94,11 @@ app.whenReady().then(async () => {
       ]);
       for (const file of ["index.html", "styles.css"]) cpSync(path.join(root, "src/renderer", file), path.join(built, "renderer", file));
       const shots = path.join(dir, "shots");
-      // Not PQ_BACKGROUND from this run: the flag alone puts it in the background.
+      // Not PQ_BACKGROUND from this run: the flag alone puts it in the background. A mock keychain,
+      // as the other tests' launches: the Keychain's key is no part of this, and a real one can ask.
       const env = { ...process.env };
       delete env.PQ_BACKGROUND;
-      const child = spawn(process.execPath, [built, "--snapshot", shots], { env, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(process.execPath, [built, "--use-mock-keychain", "--snapshot", shots], { env, stdio: ["ignore", "pipe", "pipe"] });
       let output = "";
       child.stdout.on("data", (d) => (output += d));
       child.stderr.on("data", (d) => (output += d));
