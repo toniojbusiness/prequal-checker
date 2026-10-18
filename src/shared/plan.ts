@@ -88,7 +88,7 @@ export function replaceQuestion(view: ProfileClaimView): string {
 }
 
 /** Where the terms say to reach us (legal/terms-of-service.md, section 3). */
-export const SUPPORT = "message us on Reddit: u/tonioreign";
+export const SUPPORT = "message us on Telegram: @toniojx";
 
 /**
  * A button of the card's: what it asks for (UpgradeService), and for a purchase, the plan and

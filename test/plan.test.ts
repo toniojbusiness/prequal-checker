@@ -241,7 +241,7 @@ test("turned off: what it means and where to ask, with no button", () => {
   const off = status({ state: "DISABLED", plan: null, allowed: false, reason: "account_disabled" });
   assert.equal(off?.kind, "disabled");
   assert.equal(off?.tone, "danger");
-  assert.equal(off?.text, "OneProfile can't be used with it. If you think that's a mistake, message us on Reddit: u/tonioreign.");
+  assert.equal(off?.text, "OneProfile can't be used with it. If you think that's a mistake, message us on Telegram: @toniojx.");
   assert.deepEqual(off?.actions, []);
 });
 
@@ -254,7 +254,7 @@ test("the prices and the trial's sign-ups said are the terms of service's, and t
   const terms = readFileSync(`${__dirname}/../legal/terms-of-service.md`, "utf8");
   assert.ok(terms.includes(`| Price | ${PLAN_PRICES.pro} a month, or ${PLAN_PRICES.proYearly} a year | ${PLAN_PRICES.run} per profile per run |`));
   assert.ok(terms.includes(`free for ${TRIAL_SIGNUPS} sign-ups`), "the trial's size");
-  assert.ok(terms.includes("u/tonioreign"));
+  assert.ok(terms.includes("Telegram: @toniojx"));
 });
 
 test("the owner's account and a running tester's are a line; a tester's ended offers Subscribe", () => {

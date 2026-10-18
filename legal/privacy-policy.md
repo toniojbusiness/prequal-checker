@@ -1,7 +1,7 @@
 ---
 title: Privacy Policy
-version: 2026-10
-effective: 2026-10-14
+version: 2026-11
+effective: 2026-11-01
 status: final
 ---
 
@@ -11,6 +11,7 @@ This Privacy Policy explains what information OneProfile ("OneProfile", "we", "u
 
 - **Your profile never reaches us in a form we can read.** Your name, date of birth, Social Security number, address, income, driver's license, the passwords saved for sites, your Gmail connection and your results stay on your computer, encrypted. Our servers never receive them, unless you turn on backup: then your profiles are encrypted on your computer with a passphrase only you know before they are sent, so we can't read them.
 - **Our servers hold your account, not your identity:** your email address, your plan and trial, your computers, and records that keep plans to their limits, charge OneProfile Run's runs, and keep accounts secure.
+- **Gmail is read on your computer only,** with read-only access, to finish your sign-ups and, if you turn on Inbox cleanup, to unsubscribe you from those sites' marketing email. Nothing from your email reaches us.
 - **Stripe handles payments.** We never see your card number.
 - **No ads, no trackers, no selling.** We don't sell or share your information for advertising, and the app and these pages contain no analytics or tracking.
 
@@ -22,6 +23,7 @@ The app keeps the following on your computer only, encrypted with your operating
 - **Passwords** the app creates for, or you save for, the sites it signs you up to.
 - **Your Gmail connection:** the Google OAuth client you set up, and Google's tokens (section 2).
 - **Your results:** which sites you ran, their outcomes and the accounts made, the health check's findings, and the app's run logs.
+- **Inbox cleanup's record,** if you turn it on: which senders it unsubscribed you from and how that went (section 2).
 
 We have no route, service or copy that receives any of it in a form we can read, so we can't see, recover or disclose it. Deleting a profile in the app deletes it, and uninstalling the app and deleting its data folder removes the rest.
 
@@ -29,18 +31,32 @@ We have no route, service or copy that receives any of it in a form we can read,
 
 ## 2. Gmail
 
-Connecting Gmail is optional. It lets the app read the codes and links that sites email you when you sign up, so it can finish a sign-up for you.
+Connecting Gmail is optional. It lets the app do two things for you, on your computer:
 
-- **Your own Google client.** You connect Gmail through an OAuth client that you create in your own Google Cloud project. Google grants access to your client, on your computer; no OneProfile server is involved, and we never receive your Google tokens or any email.
-- **Read-only, and narrow.** The app asks for one permission, `gmail.readonly`, which can't send, change or delete mail. During a run, it searches only for messages from the senders the site you are running is known to use, received within the last few minutes, and reads only those, to find the code or link.
-- **Nothing kept.** The code is typed into the site's form and discarded, and a link is opened only on that site's own domain. The app doesn't store, log or display the contents, subjects or codes of your email. The tokens are stored encrypted on your computer.
+- **finish a sign-up,** by reading the code or link a site emails you when you sign up;
+- **clean up your inbox,** if you turn on Inbox cleanup: unsubscribe you from the marketing email of the sites the app signed you up for.
+
+How the app uses Gmail:
+
+- **Your own Google client.** You connect Gmail through an OAuth client that you create in your own Google Cloud project. Google grants access to your client, on your computer; no OneProfile server is involved, and we never receive your Google tokens or any email. The tokens are stored encrypted on your computer.
+- **Read-only.** The app asks for one permission, `gmail.readonly`, and no other. It can't send, change, label, move, archive or delete email.
+- **Sign-up codes and links.** During a run, the app searches only for email from the senders the site you are running is known to use, received within the last few minutes, and reads only those, to find the code or link. The code is typed into the site's form and discarded, and a link is opened only on that site's own domain.
+- **Nothing else kept.** The app doesn't store, log or display the contents, subjects or codes of your email. The only thing it keeps about your email is Inbox cleanup's record, below.
 - **You can disconnect at any time,** in the app or at <https://myaccount.google.com/connections>.
 
-**Limited Use.** OneProfile's use and transfer of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. Information from Gmail is used only to read the sign-up codes and links you ask the app to complete; it is never transferred to us or anyone else, never used for advertising, never sold, never used to train AI or machine-learning models, and never read by a person.
+**Inbox cleanup.** Inbox cleanup is off until you turn it on, and each profile has its own. It runs when you click **Clean up now**, and, if you tick **Also after each scheduled run**, after each scheduled run of that profile.
+
+- **What it reads.** It searches only for email from the senders of the sites the app made an account on for that profile, received since that sign-up. For each site it looks at up to the 10 newest of those emails, leaving out Spam and Trash, and reads only their Gmail labels and four headers: From, Subject, List-Unsubscribe and List-Unsubscribe-Post. It reads an email's body only when those headers give no secure (https) unsubscribe address, and then only to find the unsubscribe link; the body is then discarded.
+- **Which email it uses.** Only marketing email. It never unsubscribes by email in Gmail's Updates, or by email about your account, its password or security, a code or verification link, a welcome, an order, a receipt, shipping, a bill, a booking, a membership, credit, or an application and its result.
+- **What it sends, and to whom.** Once for each sender, from your computer directly to that sender (or the service that sends its email), never to us: either a one-click unsubscribe request (the standard one, "List-Unsubscribe=One-Click", sent to the address the email gives, with no cookies or other data), or a visit to the sender's own unsubscribe page, in a hidden window with no cookies or saved sign-ins, clicking at most one confirm button. Nothing is typed into the page, and no sign-in is attempted. As with any website you visit, the sender sees your computer's IP address. Senders whose page asks you to sign in or needs more than one click, and those that unsubscribe only by email, are left for you to unsubscribe from yourself, and the app tells you which.
+- **What it keeps, on your computer only.** Whether the cleanup is on; for each Gmail account (known only by a scrambled code), each sender's domain, which site it belongs to, how its unsubscribe went and when, with the sender's address kept only as a scrambled code; and the last cleanup's counts. It is encrypted with your operating system's key, in the profile's data, isn't part of your backup, and is deleted with the profile. No full address, unsubscribe link, subject or content of any email is kept, logged or sent to us.
+- **How to stop it.** Turn off Inbox cleanup on the profile's card, or disconnect Gmail. The app can't undo an unsubscribe already made: to get a sender's email again, subscribe again on its site.
+
+**Limited Use.** OneProfile's use and transfer of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. The app asks only for `gmail.readonly`, and uses information from Gmail only for the two features you ask it for: reading the codes and links of the sign-ups you run, and, if you turn on Inbox cleanup, unsubscribing you from the marketing email of the sites it signed you up for. That information is read on your computer and never transferred to us. It leaves your computer only to go back where it came from, as these features need: a sign-up's code or link to the site that sent it, and an unsubscribe request to the sender whose email offered it. It is never transferred to anyone else, never used for advertising, never sold, never used to decide anyone's credit or eligibility for anything, never used to train AI or machine-learning models, and never read by a person.
 
 ## 3. Information you send to third-party sites
 
-When you run a site, the app fills in that site's form with the parts of your profile it asks for and submits it from your computer, as you instructed. That information goes directly to the site (a store, card issuer or lender), not through us, and the site's own privacy policy governs what it does with it. Read the policy of each site you use.
+When you run a site, the app fills in that site's form with the parts of your profile it asks for and submits it from your computer, as you instructed. That information goes directly to the site (a store, card issuer or lender), not through us, and the site's own privacy policy governs what it does with it. Read the policy of each site you use. Inbox cleanup's unsubscribe requests also go from your computer directly to each email's sender (section 2).
 
 ## 4. Information our servers hold
 
@@ -65,7 +81,7 @@ To run your account and keep each plan to its limits, our servers (on Amazon Web
 
 We get this information from you (your email address and the names you choose), from the app on your computer (the rest), from Stripe (your subscription's status), and from us (any tester access we give you).
 
-**Downloads and updates.** The app and its updates are downloaded from our content delivery network (Amazon CloudFront), and, while you are signed in, the sites the app runs from our storage (Amazon S3); each receives your IP address and the file requested in order to deliver it. We haven't turned on logs of these downloads. These policy pages are served by CloudFront too, and set no cookies.
+**Downloads and updates.** The app and its updates are downloaded from our content delivery network (Amazon CloudFront), and, while you are signed in, the sites the app runs from our storage (Amazon S3); each receives your IP address and the file requested in order to deliver it. At its start and every hour, the app also fetches from CloudFront the notice it shows across the top of its window, with no account details or credentials of any kind. We haven't turned on logs of these downloads. These policy pages are served by CloudFront too, and set no cookies.
 
 ## 5. Payments
 
@@ -108,7 +124,7 @@ Our servers are in the United States (Amazon Web Services' US East region). The 
 | Security signals | 30 days |
 | Emailed code hashes | 10 minutes (deleted soon after); when codes were sent, a day |
 | Request logs | About 90 days |
-| Your backup (if you turn it on) | Until you delete it in the app or close your account; each earlier version 30 days after a newer one replaces it (the 10 replaced last are kept until then) |
+| Your backup (if you turn it on) | Until you delete it in the app or delete your account. Each earlier version is kept 30 days after a newer one replaces it, and the 10 most recent earlier versions are kept until newer ones replace them; all are deleted when you delete your backup or your account |
 | Backups | Deleted data can stay in our database's backups for up to 35 days more |
 
 Stripe keeps its own records of your payments as its policy describes.
@@ -121,9 +137,9 @@ Everything between the app and our servers is encrypted in transit (HTTPS), and 
 
 Whatever state you live in, you can:
 
-- **get a copy** of the information our servers hold about you, in the app: the Account card's **Your data**, **Download**, saves it as a file. To **correct** it, message us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign);
-- **delete** your account and the information we hold, in the app: **Your data**, **Delete account**, with your password. It cancels your subscription first (at once, with no refund for the rest of its billing period), deletes your Stripe customer record and card, and can delete your profiles on that computer too. Stripe keeps its records of your payments, and section 9 says what else we keep and why;
-- **delete what's on your computer** by deleting profiles in the app, disconnecting Gmail, or uninstalling the app and deleting its data folder;
+- **get a copy** of the information our servers hold about you, in the app: the Account card's **Your data**, **Download**, saves it as a file. To **correct** it, message us on Telegram: @toniojx (https://t.me/toniojx);
+- **delete** your account and the information we hold, in the app: **Your data**, **Delete account**, with your password. It cancels your subscription first (at once, with no refund for the rest of its billing period), refunds a OneProfile Run run that was charged but never started, deletes your backup and your Stripe customer record and card, and can delete your profiles on that computer too. Stripe keeps its records of your payments, and section 9 says what else we keep and why;
+- **delete what's on your computer** by deleting profiles in the app (with their Inbox cleanup records), disconnecting Gmail, or uninstalling the app and deleting its data folder;
 - **delete your backup** in the app (**Backup… > Delete backup**): it is deleted from our servers at once, with every earlier version;
 - **remove a computer** from your account in the app.
 
@@ -133,24 +149,24 @@ We answer requests made to us within 45 days. To protect your account, we confir
 
 We honor the rights below for every customer, whether or not a law requires it of a business our size.
 
-**California (CCPA, as amended by the CPRA).** In the last 12 months we have collected these categories of personal information, for the purposes in section 6, from the sources in section 4, and disclosed them to the service providers in section 7: identifiers (email address, account and installation ids, IP address, and the scrambled code of a computer a trial was used on); commercial information (plan, trial, subscription, run and payment records); internet or network activity (request logs and security signals); approximate geolocation (country); and account log-in details (email and password verifier, a sensitive category we use only to sign you in); and, if you turn on backup, your profiles in encrypted form, which we can't read. We have not sold or shared personal information, including of anyone under 16, and we don't use or disclose sensitive personal information for any purpose other than providing the Service. You have the right to know what we collect, use and disclose; to access, delete and correct it; and not to be discriminated against for using these rights. You can get a copy of your information and delete your account yourself, in the app (section 11), or make a request by messaging us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign), or through an authorized agent with your signed permission; we will confirm the request with you. Retention periods are in section 9.
+**California (CCPA, as amended by the CPRA).** In the last 12 months we have collected these categories of personal information, for the purposes in section 6, from the sources in section 4, and disclosed them to the service providers in section 7: identifiers (email address, account and installation ids, IP address, and the scrambled code of a computer a trial was used on); commercial information (plan, trial, subscription, run and payment records); internet or network activity (request logs and security signals); approximate geolocation (country); and account log-in details (email and password verifier, a sensitive category we use only to sign you in); and, if you turn on backup, your profiles in encrypted form, which we can't read. We have not sold or shared personal information, including of anyone under 16, and we don't use or disclose sensitive personal information for any purpose other than providing the Service. You have the right to know what we collect, use and disclose; to access, delete and correct it; and not to be discriminated against for using these rights. You can get a copy of your information and delete your account yourself, in the app (section 11), or make a request by messaging us on Telegram: @toniojx (https://t.me/toniojx), or through an authorized agent with your signed permission; we will confirm the request with you. Retention periods are in section 9.
 
-**Nevada.** We do not sell covered information as Nevada law defines it. You may still ask us not to by messaging us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign).
+**Nevada.** We do not sell covered information as Nevada law defines it. You may still ask us not to by messaging us on Telegram: @toniojx (https://t.me/toniojx).
 
-**Other states.** Residents of states with consumer privacy laws (such as Virginia, Colorado, Connecticut, Utah, Texas and Oregon) have similar rights to access, correct, delete and get a copy of their personal information, and to opt out of its sale, targeted advertising and profiling. We don't sell personal information or use it for targeted advertising or profiling. To make a request, message us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign). If we decline it, you can appeal by replying to our answer, and if we decline the appeal you can contact your state's attorney general.
+**Other states.** Residents of states with consumer privacy laws (such as Virginia, Colorado, Connecticut, Utah, Texas and Oregon) have similar rights to access, correct, delete and get a copy of their personal information, and to opt out of its sale, targeted advertising and profiling. We don't sell personal information or use it for targeted advertising or profiling. To make a request, message us on Telegram: @toniojx (https://t.me/toniojx). If we decline it, you can appeal by replying to our answer, and if we decline the appeal you can contact your state's attorney general.
 
 **Global Privacy Control and Do Not Track.** We don't track you across sites or sell your information, so there is nothing for these signals to turn off; we treat them as a request to opt out regardless.
 
 ## 13. Children
 
-The Service is for adults 18 and over in the United States. We don't knowingly collect information from anyone under 18. If you believe a child has created an account, message us on Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign), and we will delete it.
+The Service is for adults 18 and over in the United States. We don't knowingly collect information from anyone under 18. If you believe a child has created an account, message us on Telegram: @toniojx (https://t.me/toniojx), and we will delete it.
 
 ## 14. Changes to this policy
 
-When we update this policy, we change its version at the top and tell you by email or in the app before the change takes effect. If the change is material, the app asks you to accept the new version the next time you sign in.
+When we update this policy, we change its version at the top and tell you by email or in the app before the change takes effect. If the change is material, the app asks you to accept the new version before you go on using the Service.
 
 ## 15. Contact
 
 OneProfile
 
-Questions and requests: Reddit: u/tonioreign (https://www.reddit.com/user/tonioreign)
+Questions and requests: Telegram: @toniojx (https://t.me/toniojx)

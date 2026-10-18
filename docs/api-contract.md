@@ -239,7 +239,7 @@ account's items and its own clock (aws-architecture.md, "Account states"):
 ```json
 200 {
   "userId": "8f1c…",
-  "terms": { "current": "2026-10", "accepted": "2026-10", "documents": { "termsOfService": "https://d1….cloudfront.net/legal/terms-of-service.html", "privacyPolicy": "https://d1….cloudfront.net/legal/privacy-policy.html" } },
+  "terms": { "current": "2026-11", "accepted": "2026-11", "documents": { "termsOfService": "https://d1….cloudfront.net/legal/terms-of-service.html", "privacyPolicy": "https://d1….cloudfront.net/legal/privacy-policy.html" } },
   "account": {
     "state": "TRIAL",
     "plan": "pro",
@@ -406,8 +406,8 @@ a hash of the source network (its /24 or /48). Accepting a version again changes
 answers as the first time, with the first `acceptedAt`. The version is `config/terms.json`'s.
 
 ```json
-{ "version": "2026-10" }
-200 { "terms": { "current": "2026-10", "accepted": "2026-10", "acceptedAt": "2026-10-14T01:30:00Z" } }
+{ "version": "2026-11" }
+200 { "terms": { "current": "2026-11", "accepted": "2026-11", "acceptedAt": "2026-11-01T01:30:00Z" } }
 ```
 
 Errors: `400 terms_version_unknown` (with `current`), `400 bad_request`.

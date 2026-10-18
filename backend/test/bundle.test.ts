@@ -7,6 +7,7 @@ import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import Stripe from "stripe";
 import { profileKeyOf } from "../src/lib/profiles.ts";
+import { CURRENT_TERMS } from "../src/lib/terms.ts";
 import { event, signedIn } from "./events.ts";
 
 // The handlers as Lambda runs them: build.mjs's bundles, the AWS SDK in them, against a stand-in
@@ -113,7 +114,7 @@ test("the bundled GET /me queries the account's partition in DynamoDB through th
 });
 
 test("the bundled GET /me starts a trial: the secret read from Secrets Manager, the trial's transaction, and the plan seeded, through the SDKs it carries", async () => {
-  accepted = "2026-10";
+  accepted = CURRENT_TERMS;
   sent.length = 0;
   try {
     const machineKey = "q5Yc0b5a4f7e3c1d4e2f9a8b7c6d5e4f3a2bQ5yC0b5";
@@ -152,7 +153,7 @@ test("the bundled POST /reports counts the report and indexes it in one transact
 });
 
 test("the bundled POST /terms writes its transaction through the SDK it carries", async () => {
-  const response = await (await bundled("terms"))(signedIn("POST /terms", { sub: "user-123", token_use: "access" }, { body: JSON.stringify({ version: "2026-10" }) }));
+  const response = await (await bundled("terms"))(signedIn("POST /terms", { sub: "user-123", token_use: "access" }, { body: JSON.stringify({ version: CURRENT_TERMS }) }));
   assert.equal(response.statusCode, 200, response.body);
   assert.equal(sent.at(-1)?.target, "DynamoDB_20120810.TransactWriteItems");
 });
@@ -162,7 +163,7 @@ const fromDevice = (routeKey: string, request: { body?: string } = {}) =>
   signedIn(routeKey, { sub: "user-123", token_use: "access", username: "user-123", device_key: DEVICE_KEY }, { ...request, headers: { "x-installation-id": INSTALLATION } });
 
 test("the bundled POST /devices/register writes the device's transaction through the SDK it carries, and emails nothing", async () => {
-  accepted = "2026-10";
+  accepted = CURRENT_TERMS;
   more = [{ PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "pro" } }];
   sent.length = 0;
   try {
@@ -177,7 +178,7 @@ test("the bundled POST /devices/register writes the device's transaction through
 });
 
 test("the bundled DELETE /devices/{id} removes the device in a transaction and has Cognito forget it", async () => {
-  accepted = "2026-10";
+  accepted = CURRENT_TERMS;
   const other = "1c6b5f8e-4d2e-4f3a-8b9c-8d7e6f5a4b3c";
   more = [
     { PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "pro" } },
@@ -196,7 +197,7 @@ test("the bundled DELETE /devices/{id} removes the device in a transaction and h
 });
 
 test("the bundled GET /devices and POST /profiles/claim answer through the SDKs they carry", async () => {
-  accepted = "2026-10";
+  accepted = CURRENT_TERMS;
   more = [
     { PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "run" } },
     { PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${INSTALLATION}` }, status: { S: "ACTIVE" }, cognitoDeviceKey: { S: DEVICE_KEY } },
@@ -219,7 +220,7 @@ test("the bundled GET /devices and POST /profiles/claim answer through the SDKs 
 });
 
 test("the bundled POST /trial/signups takes a trial's sign-up in one transaction, through the SDK it carries", async () => {
-  accepted = "2026-10";
+  accepted = CURRENT_TERMS;
   more = [
     { PK: { S: "USER#user-123" }, SK: { S: "TRIAL" }, plan: { S: "pro" }, startedAt: { S: "2026-10-14T00:00:00Z" }, signups: { N: "30" }, signupsUsed: { N: "2" } },
     { PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${INSTALLATION}` }, status: { S: "ACTIVE" }, cognitoDeviceKey: { S: DEVICE_KEY } },
@@ -240,7 +241,7 @@ test("the bundled POST /trial/signups takes a trial's sign-up in one transaction
 });
 
 test("the bundled GET /sites reads the catalog's current.json from S3 and signs a link to its script, through the SDK it carries", async () => {
-  accepted = "2026-10";
+  accepted = CURRENT_TERMS;
   sent.length = 0;
   try {
     // Not an active device of the account: answered as the account checks answer it, before S3 is asked.
@@ -292,7 +293,7 @@ test("the bundled billing routes run the account's checks before asking Stripe a
 });
 
 test("the bundled POST /sessions/lease takes the session with one conditional put, and takes it over with another; DELETE gives it up", async () => {
-  accepted = "2026-10";
+  accepted = CURRENT_TERMS;
   const device = { PK: { S: "USER#user-123" }, SK: { S: `DEVICE#${INSTALLATION}` }, status: { S: "ACTIVE" }, platform: { S: "darwin" }, cognitoDeviceKey: { S: DEVICE_KEY } };
   more = [{ PK: { S: "USER#user-123" }, SK: { S: "SUBSCRIPTION" }, status: { S: "ACTIVE" }, plan: { S: "pro" } }, device];
   sent.length = 0;
