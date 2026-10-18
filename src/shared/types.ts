@@ -330,6 +330,23 @@ export function sectionKind(section: SiteSection): SiteInfo["kind"] {
   return section === "simple" ? "signup" : section;
 }
 
+/** A YOLO run of every section's sites at once, each site once (src/main/yoloStart.ts): its YoloScope. */
+export const EVERYTHING = "everything";
+
+/** What a YOLO run takes: one section's sites, or every section's (EVERYTHING). */
+export type YoloScope = SiteSection | typeof EVERYTHING;
+
+/** A YOLO run to start, as the sidebar, a scheduled run and the phone's relay ask for one (src/main/yoloStart.ts checkYoloStart). */
+export interface YoloStart {
+  scope: YoloScope;
+  /** How many sites its confirmation said it runs: the start is refused where the list has changed since. */
+  count: number;
+  /** With the sites done or with an account, too. */
+  includeDone: boolean;
+  /** How many sites at once, 1 to MAX_PARALLEL (src/main/yoloQueue.ts). */
+  parallel: number;
+}
+
 /**
  * The site panel, as the sidebar shows it: the site whose page it holds (the last one run), or
  * null before any, and whether it is showing. It hides, for the overview, once the user closes it.
@@ -447,15 +464,17 @@ export interface YoloSite {
   deferred?: { until: string; reason: string };
   /** Run again, once, by its scheduled run after it failed. */
   retried?: boolean;
+  /** In an Everything run: the section it is run under (a simple sign-up's is "simple"). */
+  section?: SiteSection;
 }
 
 /**
- * A YOLO run: every site in one section run one after another. Saved after every change, so
- * it survives closing the app. It holds no profile values.
+ * A YOLO run: every site in one section, or in every section (EVERYTHING), run one after another.
+ * Saved after every change, so it survives closing the app. It holds no profile values.
  */
 export interface YoloRun {
-  /** The section it runs (SiteSection), under the name it has always been saved with. */
-  kind: SiteSection;
+  /** What it runs (YoloScope): a section, under the name it has always been saved with, or EVERYTHING. */
+  kind: YoloScope;
   /** Started with --test-yolo: every run was a test run, and nothing was created. */
   test: boolean;
   startedAt: string;
@@ -471,7 +490,7 @@ export interface YoloRun {
   resumedAt?: string;
   /** ISO time its scheduled run ran its failed sites again. */
   retriedAt?: string;
-  /** How many of the section's sites it left out as done or with an account. */
+  /** How many of its sites (its section's, or every section's) it left out as done or with an account. */
   skipped?: number;
   /** How many of its sites it takes at once, when more than one: the first in the site panel, the others beside it, unseen. */
   parallel?: number;
@@ -564,9 +583,9 @@ export function yoloLeft(run: YoloRun): YoloSite[] {
   return run.sites.filter((s) => s.state === "queued" || s.state === "stopped");
 }
 
-/** What a YOLO run of a section would do, for its confirmation. */
+/** What a YOLO run of a section, or of every section, would do, for its confirmation. */
 export interface YoloPlan {
-  kind: SiteSection;
+  kind: YoloScope;
   /** The sites it runs. */
   count: number;
   /** The sites it leaves out, as done or with an account, unless asked to include them. */
@@ -577,6 +596,10 @@ export interface YoloPlan {
    * platform: they run once it does, the others first.
    */
   waiting?: Array<{ platform: string; count: number; until: string }>;
+  /** An Everything run's sections, in the order it runs them: each one's sites it runs, and those it leaves out as done. */
+  sections?: Array<{ section: SiteSection; count: number; done: number }>;
+  /** An Everything run on the free trial: it takes only the sign-ups and simple sign-ups, all the trial covers. */
+  trialOnly?: boolean;
 }
 
 /** How many days after a full health check the app reminds the user to run another. */
@@ -1566,14 +1589,15 @@ export interface Api {
   reload(): void;
   cancel(): void;
   onStatus(callback: (status: RunStatus) => void): void;
-  planYolo(section: SiteSection): Promise<YoloPlan>;
+  /** What a YOLO run of a section, or of every section (EVERYTHING), would do, for its confirmation. */
+  planYolo(scope: YoloScope): Promise<YoloPlan>;
   /**
    * Starts the confirmed plan, with its done sites if `includeDone`, `parallel` sites at once (1
    * unless given); `count` must still match it.
    */
-  startYolo(section: SiteSection, count: number, includeDone: boolean, parallel?: number): Promise<void>;
-  /** Continues the section's last YOLO run with the `count` sites it didn't get to, `parallel` at once. */
-  resumeYolo(section: SiteSection, count: number, parallel?: number): Promise<void>;
+  startYolo(scope: YoloScope, count: number, includeDone: boolean, parallel?: number): Promise<void>;
+  /** Continues the last YOLO run of the section, or of every section, with the `count` sites it didn't get to, `parallel` at once. */
+  resumeYolo(scope: YoloScope, count: number, parallel?: number): Promise<void>;
   /** What a pass over the section's Needs you sites (those of `need`, or all with null) would do, for its confirmation. */
   planPass(section: SiteSection, need: Need | null): Promise<YoloPlan>;
   /**
@@ -1585,7 +1609,7 @@ export interface Api {
   stopYolo(): void;
   /** Ends a YOLO run's wait before its next site now. */
   endYoloWait(): void;
-  /** The latest YOLO run of each section, saved, and the run going on, if any. */
+  /** The latest YOLO run of each section and of every section (EVERYTHING), saved, and the run going on, if any. */
   lastYoloRuns(): Promise<YoloRun[]>;
   onYolo(callback: (run: YoloRun) => void): void;
   /** Each site's last outcome for the saved profile's email, by site id. */

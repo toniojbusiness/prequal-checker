@@ -64,9 +64,10 @@ export const UNCHARGED: StartedRun = { answer: null, begin: async () => undefine
 /**
  * OneProfile Run's runs (docs/aws-architecture.md, "OneProfile Run, charged as each run starts"):
  * one run is a YOLO pass over every section for one profile, or one site run alone, charged on
- * the account's saved card as it starts. Each YOLO start from the sidebar (a section's YOLO, its
- * Continue, a pass over Needs you) and each site run alone is said to the backend before it
- * starts (POST /runs), which alone decides whether it is charged: within 24 hours of a charged
+ * the account's saved card as it starts. Each YOLO start from the sidebar (a section's YOLO, an
+ * Everything run of every section's, their Continue, a pass over Needs you) and each site run
+ * alone is said to the backend before it starts (POST /runs), once, which alone decides whether it
+ * is charged: within 24 hours of a charged
  * pass, the same profile's YOLO starts and sites are part of it, while it is the same person. The
  * app says only which run it is, by an id it makes, whether it is a YOLO start or a site alone,
  * codes of the profile and the site: HMACs with a key made here, kept in userData/run-key.json,

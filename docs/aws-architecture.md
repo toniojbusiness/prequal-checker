@@ -1640,8 +1640,9 @@ Infrastructure (`infra/lib/payments.ts`): the `runsStart` function, its own role
 as the other payment functions, and `POST /runs` behind the Cognito authorizer. The portal's
 function no longer reads a plan: `Query` alone.
 
-App: `src/main/api/runService.ts` says each run before it starts (`meteredForRun` in `main.ts`: a
-YOLO start for a section's YOLO run, its Continue and a pass over Needs you; a site alone for a
+App: `src/main/api/runService.ts` says each run before it starts (`chargedForRun` in `main.ts`: a
+YOLO start for a section's YOLO run, an Everything run of every section's sites (one start
+however many sections it runs), their Continue and a pass over Needs you; a site alone for a
 site run from the list and each spool runner's job; never a test run), trying again with the same run id on no answer; only an account the backend
 last said is on Run (`SubscriptionService.last`) waits on the answer, and doesn't start a run that
 couldn't be counted, saying why. A second start while one is being said is refused. Its key is
