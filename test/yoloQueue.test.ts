@@ -142,13 +142,19 @@ test("counts the sites running on a code-limited platform as codes asked for, so
 });
 
 test("marks the sites whose platform sends no codes now as waiting, runs the others first, then waits for the platform", async () => {
-  let openAt = Date.now() + 300;
+  // Shopify opens 300 ms after the queue first asks, and not before a and b have started, as a busy
+  // machine can start them later than that.
+  let openAt: number | undefined;
   const sites = [site("shop", ["shop.com"], "shopify"), site("a"), site("b")];
   const run = newRun(sites);
   const waits: string[] = [];
   const d = deps(sites, {
     ms: 30,
-    quota: (a) => (a.platform === "shopify" && Date.now() < openAt ? { open: false, until: openAt, reason: "Shopify sends one address about 5 codes per 65 min" } : { open: true }),
+    quota: (a) => {
+      if (a.platform !== "shopify") return { open: true };
+      openAt ??= Date.now() + 300;
+      return Date.now() < openAt || d.ran.length < 2 ? { open: false, until: Math.max(openAt, Date.now() + 50), reason: "Shopify sends one address about 5 codes per 65 min" } : { open: true };
+    },
     publish: (r) => {
       if (r.waiting?.limit) waits.push(r.waiting.reason);
     },
@@ -169,12 +175,15 @@ test("marks the sites whose platform sends no codes now as waiting, runs the oth
 });
 
 test("a site its platform refused goes back in the queue, waiting for the platform, and runs again once it reopens", async () => {
+  // BigCommerce reopens 200 ms after it refused, and not before the site has been shown waiting for
+  // it, as a busy machine can take longer than that to look again.
   let openAt = 0;
+  let shown = false;
   const sites = [site("big", undefined, "bigcommerce"), site("a")];
   const run = newRun(sites);
   const refusedBefore: boolean[] = [];
   const d = deps(sites, {
-    quota: (a) => (a.platform === "bigcommerce" && Date.now() < openAt ? { open: false, until: openAt, reason: "BigCommerce stopped making this address new accounts", accounts: true } : { open: true }),
+    quota: (a) => (a.platform === "bigcommerce" && openAt && (Date.now() < openAt || !shown) ? { open: false, until: Math.max(openAt, Date.now() + 50), reason: "BigCommerce stopped making this address new accounts", accounts: true } : { open: true }),
   });
   d.runSite = async (a, _lane, entry) => {
     if (a.id !== "big") return { state: "done", reason: "Sign-up sent." };
@@ -187,6 +196,7 @@ test("a site its platform refused goes back in the queue, waiting for the platfo
   const deferred: Array<string | undefined> = [];
   d.publish = (r) => {
     if (r.sites[0]!.state === "queued" && r.sites[0]!.platformRefused) deferred.push(r.sites[0]!.deferred?.reason);
+    shown ||= deferred.some((reason) => reason?.startsWith("Waits for bigcommerce"));
   };
   const t0 = Date.now();
   await runQueue(run, d);

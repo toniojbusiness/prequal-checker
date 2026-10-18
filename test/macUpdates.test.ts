@@ -90,6 +90,9 @@ class FakeChecker extends EventEmitter {
 const releases = path.join(dir, "releases");
 let feedUrl = "";
 const server = createServer((req, res) => {
+  // A connection per request: fetch reuses an idle one, and on a busy machine the server can close
+  // it for its keep-alive timeout as the next request goes out on it (ECONNRESET).
+  res.setHeader("Connection", "close");
   const file = path.join(releases, decodeURIComponent(new URL(req.url ?? "/", "http://127.0.0.1").pathname.replace(/^\/releases\//, "")));
   if (!file.startsWith(releases) || !existsSync(file)) return void res.writeHead(404).end();
   res.writeHead(200).end(readFileSync(file));
