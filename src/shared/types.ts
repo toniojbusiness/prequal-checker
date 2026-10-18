@@ -464,6 +464,11 @@ export interface YoloSite {
   deferred?: { until: string; reason: string };
   /** Run again, once, by its scheduled run after it failed. */
   retried?: boolean;
+  /**
+   * Its platform refused its account once in this run (BigCommerce's limit on new accounts), so it
+   * went back in the queue to wait for it: a second refusal leaves it under Needs you.
+   */
+  platformRefused?: boolean;
   /** In an Everything run: the section it is run under (a simple sign-up's is "simple"). */
   section?: SiteSection;
 }

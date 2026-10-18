@@ -2594,6 +2594,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       ctx.log(`Page ${page}: everything is filled, clicking "${create.text}"`);
       const sentAt = Date.now();
       const alertsBefore = await alertsNow(ctx);
+      ctx.createClicked?.();
       await clickPastCover(ctx, sel(create.pqId));
       await waitForAnswer(ctx, scan, { at: sentAt, alerts: alertsBefore }, (text) => saysAccountExists(text, EXISTING_ACCOUNT_REPLY), form);
       // Sites often challenge the click itself (a CAPTCHA or a code), or refuse it with an error.

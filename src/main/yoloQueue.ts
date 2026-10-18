@@ -40,6 +40,11 @@ export interface Settled {
   wall?: string;
   /** The site didn't run, and no other is to start (`reason` says why: the free trial's sign-ups used); it stays queued, for Continue. */
   stop?: boolean;
+  /**
+   * Its platform refused the account, and makes the address no new ones until `until` (ISO): the
+   * site goes back in the queue, waiting for it (YoloSite.deferred), rather than under Needs you.
+   */
+  deferred?: { until: string; reason: string };
 }
 
 /** What a YOLO run's queue runs with, so a test can stand in for the sites and the clock's waits. */
@@ -49,8 +54,8 @@ export interface QueueDeps<L> {
   platformOf(adapter: Adapter): Platform;
   /** Whether the site's platform will send the run's address a code now, `pending` codes being asked for meanwhile. */
   quota(adapter: Adapter, pending: number): Promise<QuotaState> | QuotaState;
-  /** Runs one site, in one of the lanes, and says how it left it. */
-  runSite(adapter: Adapter, lane: L): Promise<Settled>;
+  /** Runs one site, in one of the lanes, and says how it left it; `entry` is its place in the run. */
+  runSite(adapter: Adapter, lane: L, entry: YoloSite): Promise<Settled>;
   /** Where sites run, one at a time each: as many as the run takes at once. The first is the site panel. */
   lanes: L[];
   /** The least time between a site's run ending and the next starting. */
@@ -162,7 +167,7 @@ export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], dep
     const alone = await deps.quota(adapter, 0);
     if (!alone.open) {
       const clock = new Date(alone.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-      entry.deferred = { until: new Date(alone.until).toISOString(), reason: `Waits for ${platform.name} to send this address codes again, about ${clock}.` };
+      entry.deferred = { until: new Date(alone.until).toISOString(), reason: `Waits for ${platform.name} to ${alone.accounts ? "make this address new accounts" : "send this address codes"} again, about ${clock}.` };
       if (!soonest || alone.until < soonest.until) soonest = alone;
       continue;
     }
@@ -229,9 +234,22 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
     void (async () => {
       let settled: Settled;
       try {
-        settled = skipWall(await deps.runSite(deps.adapter(entry.id), lane));
+        settled = skipWall(await deps.runSite(deps.adapter(entry.id), lane, entry));
       } catch (err) {
         settled = { state: "failed", reason: err instanceof Error ? err.message : String(err) };
+      }
+      if (settled.deferred) {
+        // Refused by its platform, which now waits: queued again, as a site waiting for it from the
+        // start is, once only (YoloSite.platformRefused).
+        Object.assign(entry, { state: "queued", reason: "", deferred: settled.deferred, platformRefused: true });
+        delete entry.startedAt;
+        deps.log?.(`YOLO ${entry.id} deferred: ${settled.deferred.reason}`);
+        running.delete(entry);
+        free.push(lane);
+        ends++;
+        deps.publish(run);
+        wake();
+        return;
       }
       if (settled.stop) {
         // Not run: left as it was, and the queue stops, those running going on to their end.

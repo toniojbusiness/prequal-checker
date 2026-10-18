@@ -31,7 +31,7 @@ import { followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed
 import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
 import type { Adapter, AdapterContext, EmailReader, SubmitReport } from "./adapters/types";
-import { CodeQuotas, countsAccounts, quotaFile, type CodeResult, type QuotaState } from "./codeQuota";
+import { accountResult, CodeQuotas, countsAccounts, quotaFile, type CodeResult, type QuotaState } from "./codeQuota";
 import { checkOrder, HealthStore, healthFile, healthProfile, minutesFor } from "./healthCheck";
 import { runHealthCheck } from "./healthRunner";
 import { Cdp, DEEP, readPage } from "./cdp";
@@ -1217,6 +1217,8 @@ interface RunResult {
   password?: PasswordVariant;
   /** A YOLO run's prequalification: whether its final step was submitted, and how it came out, or why not. */
   prequal?: SubmitReport;
+  /** A real run clicked the sign-up's create button (AdapterContext.createClicked), made or not. */
+  createClicked?: boolean;
 }
 
 /** A parked run's hand-off: the run ends there rather than waiting for the user. */
@@ -1288,7 +1290,7 @@ function notifyNeedsYou(adapter: Adapter, reason: string): void {
  * them to look at it, before the next site replaces it. The run goes on in the site panel, or in
  * a YOLO run of several sites at once, in its `lane`. Returns how the run leaves the site.
  */
-async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warning?: string, lane: Lane = panelLane(), stop?: AbortSignal, test = false): Promise<Settled> {
+async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warning?: string, lane: Lane = panelLane(), stop?: AbortSignal, test = false, defer = false): Promise<Settled> {
   const siteId = adapter.id;
   // Not run on the free trial (its sign-ups used, or not a sign-up): said, and nothing recorded;
   // a YOLO run stops there, the site left for Continue. A test run creates nothing, so takes none.
@@ -1300,7 +1302,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
     return { state: "queued", reason: refused, stop: true };
   }
   try {
-    return await runSiteNow(adapter, profile, mode, warning, lane, stop, test);
+    return await runSiteNow(adapter, profile, mode, warning, lane, stop, test, defer);
   } finally {
     afterTrialRun();
   }
@@ -1311,7 +1313,7 @@ async function runSite(adapter: Adapter, profile: Profile, mode: RunMode, warnin
  * run from the sidebar (Api.testSite) is run as the command line's test runs are, in this app's
  * own storage: it stops before the final button, reads no Gmail and records no outcome.
  */
-async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, warning: string | undefined, lane: Lane, stop: AbortSignal | undefined, test = false): Promise<Settled> {
+async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, warning: string | undefined, lane: Lane, stop: AbortSignal | undefined, test = false, defer = false): Promise<Settled> {
   const siteId = adapter.id;
   const park = mode === "park";
   const testing = trial || test;
@@ -1335,6 +1337,8 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
   let result: RunResult = { state: "failed", message: "The run ended without a status" };
   /** The saved password last typed into a password box; null once the box keeps one the user typed. */
   let password: PasswordVariant | null = null;
+  /** Whether the run clicked a sign-up's create button (AdapterContext.createClicked). */
+  let createClicked = false;
   /** What a YOLO run did on a prequalification's final step (ctx.prequalSubmit). */
   let prequal: SubmitReport | undefined;
   /** The emailed code the run asked the site for, when, and how it went (codeQuota.ts). */
@@ -1377,6 +1381,9 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     captchaAtSubmit: !!adapter.captchaAtSubmit,
     passwordTyped: (variant) => {
       password = variant;
+    },
+    createClicked: () => {
+      createClicked = true;
     },
     log: (message) => status("running", message),
     // Between page steps: another computer has the account's session, so the run ends here, before
@@ -1519,6 +1526,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     backupSync?.free();
   }
   if (password) result.password = password;
+  if (createClicked) result.createClicked = true;
   if (code) recordCode(adapter, profile, code);
   if (test) {
     // Its page is cleared, so nothing a test stopped short of can be sent from it; the run's last
@@ -1530,7 +1538,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     }
     return { state: result.state === "failed" ? "failed" : "done", reason: redactReason(profile, result.message) };
   }
-  const settled = recordOutcome(adapter, profile, result, mode, startedAt);
+  const settled = recordOutcome(adapter, profile, result, mode, startedAt, defer);
   return { ...settled, ...(wall && result.state !== "cancelled" ? { wall } : {}) };
 }
 
@@ -1622,7 +1630,7 @@ function redactReason(profile: Profile, message: string): string {
  * watched also updates the site's entry in its section's last YOLO run, so a site run from
  * Needs you leaves it there once it's finished.
  */
-function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mode: RunMode, startedAt: string): Settled {
+function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mode: RunMode, startedAt: string, defer = false): Settled {
   const park = mode === "park";
   const attended = !park && !testRun;
   const [state, message] = yoloOutcome(adapter, result, attended);
@@ -1638,10 +1646,22 @@ function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mo
   // Which saved password to sign in with: only for an account the run made.
   const password = account === "created" ? result.password : undefined;
   // A platform that makes one address only so many new accounts (BigCommerce) counts each real
-  // run that clicked the create button, made or not (codeQuota.ts), so later runs are paced.
+  // run that clicked the create button, made or not (codeQuota.ts accountResult), so later runs
+  // are paced, and one it refused closes it.
   const platform = sitePlatform(adapter);
-  if (!trial && makesAccounts && result.outcome === "submitted" && countsAccounts(platform)) {
-    quotas.record(platform, profile.email, { at: Date.parse(startedAt), site: adapter.id, result: account === "created" ? "received" : "unknown" });
+  const counted = !trial && makesAccounts && countsAccounts(platform)
+    ? accountResult({ clicked: !!result.createClicked, created: account === "created", outcome: result.outcome, state: result.state })
+    : null;
+  if (counted) quotas.record(platform, profile.email, { at: Date.parse(startedAt), site: adapter.id, result: counted });
+  // Refused by its platform, which now makes this address no new accounts for a while: in a YOLO
+  // run that may (`defer`), the site waits for it in the queue, its ledger entry left as it was.
+  if (counted === "missing" && defer && park) {
+    const quota = quotas.state(platform, profile.email);
+    if (!quota.open) {
+      const clock = new Date(quota.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+      const waits = `${platform.name} didn't make the account, as it makes one address only so many new accounts, so it runs again once ${platform.name} makes this address new accounts again, about ${clock}.`;
+      return { state: "queued", reason: waits, deferred: { until: new Date(quota.until).toISOString(), reason: waits } };
+    }
   }
   const record: SiteRecord = {
     state: park && state === "needs-user" ? "parked" : result.state, done: state === "done", reason, at,
@@ -2012,10 +2032,11 @@ async function runYolo(run: YoloRun, charge: StartedRun = UNCHARGED): Promise<vo
       platformOf: sitePlatform,
       quota: async (adapter, pending) => quotas.state(sitePlatform(adapter), await runEmail(), Date.now(), pending),
       // Read for each site, as the profile can change while the queue runs.
-      runSite: async (adapter, lane) => {
+      runSite: async (adapter, lane, entry) => {
         started = true;
         await first();
-        return runSite(adapter, await profileForRun(), run.attended ? "pass" : "park", undefined, lane);
+        // A site its platform refused once in this run goes under Needs you the second time.
+        return runSite(adapter, await profileForRun(), run.attended ? "pass" : "park", undefined, lane, undefined, false, !entry.platformRefused);
       },
       lanes: [panelLane(), ...hidden],
       // A command-line run loads its sites no faster than one every --gap seconds.

@@ -81,6 +81,11 @@ export interface AdapterContext {
   replies?(at: number): Promise<SiteReply[]>;
   /** Whether a request of the site's that could answer a form is still on its way (see `replies`). */
   sending?(): boolean;
+  /**
+   * Called as a real run clicks a sign-up's create button (fillSteps), made or not: a platform
+   * that makes one address only so many new accounts (BigCommerce's) counts each click.
+   */
+  createClicked?(): void;
 }
 
 /** What a run with AdapterContext.prequalSubmit did on the final step: submitted it, or left it for review and why. */

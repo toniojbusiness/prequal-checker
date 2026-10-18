@@ -155,9 +155,9 @@ test("marks the sites whose platform sends no codes now as waiting, runs the oth
   });
   const seen: Array<string | undefined> = [];
   const runSite = d.runSite;
-  d.runSite = async (a, lane) => {
+  d.runSite = async (a, lane, entry) => {
     seen.push(run.sites[0]!.deferred?.reason);
-    return runSite(a, lane);
+    return runSite(a, lane, entry);
   };
   await runQueue(run, d);
   assert.deepEqual(d.ran.map((r) => r.id), ["a", "b", "shop"]);
@@ -166,6 +166,35 @@ test("marks the sites whose platform sends no codes now as waiting, runs the oth
   assert.equal(run.sites[0]!.deferred, undefined, "no longer marked waiting once it ran");
   assert.ok(waits.some((w) => /^The site left waits for its platform: Shopify sends/.test(w)));
   openAt = 0;
+});
+
+test("a site its platform refused goes back in the queue, waiting for the platform, and runs again once it reopens", async () => {
+  let openAt = 0;
+  const sites = [site("big", undefined, "bigcommerce"), site("a")];
+  const run = newRun(sites);
+  const refusedBefore: boolean[] = [];
+  const d = deps(sites, {
+    quota: (a) => (a.platform === "bigcommerce" && Date.now() < openAt ? { open: false, until: openAt, reason: "BigCommerce stopped making this address new accounts", accounts: true } : { open: true }),
+  });
+  d.runSite = async (a, _lane, entry) => {
+    if (a.id !== "big") return { state: "done", reason: "Sign-up sent." };
+    refusedBefore.push(!!entry.platformRefused);
+    if (entry.platformRefused) return { state: "done", reason: "Sign-up sent." };
+    openAt = Date.now() + 200;
+    const until = new Date(openAt).toISOString();
+    return { state: "queued", reason: "BigCommerce didn't make the account", deferred: { until, reason: "BigCommerce didn't make the account" } };
+  };
+  const deferred: Array<string | undefined> = [];
+  d.publish = (r) => {
+    if (r.sites[0]!.state === "queued" && r.sites[0]!.platformRefused) deferred.push(r.sites[0]!.deferred?.reason);
+  };
+  const t0 = Date.now();
+  await runQueue(run, d);
+  assert.deepEqual(refusedBefore, [false, true], "run again once, told it was refused before");
+  assert.ok(Date.now() - t0 >= 190, "waited for the platform to reopen");
+  assert.ok(deferred.some((r) => r && /^Waits for bigcommerce to make this address new accounts again, about /.test(r)), `shown waiting: ${deferred.join(" | ")}`);
+  assert.equal(run.sites[0]!.state, "done");
+  assert.equal(run.sites[0]!.deferred, undefined);
 });
 
 test("spaces the starts of sites running at once", async () => {
