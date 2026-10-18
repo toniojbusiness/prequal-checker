@@ -16,7 +16,7 @@
 
     <!--
       The sidebar, in the order it is used: the account and the profile, then the sites to run,
-      what their runs need and the scheduled run, then setting up Gmail (and, for the owner and
+      what their runs need, the scheduled run and the paired phone, then setting up Gmail (and, for the owner and
       testers alone, the health check, out of sight until its shortcut), then Activity.
     -->
     <aside class="sidebar" hidden>
@@ -202,6 +202,16 @@
         <p class="schedule-next" id="schedule-next"></p>
         <div class="schedule-last" id="schedule-last" hidden></div>
         <form class="schedule-form" id="schedule-form" hidden novalidate></form>
+      </section>
+
+      <!-- A paired phone watches, starts and stops runs here, answers what they wait on, and is told when a YOLO run finishes (phone.ts). Hidden in a build with no backend. -->
+      <section class="card" id="phone-card" hidden>
+        <div class="card-head">
+          <h2>Phone</h2>
+          <span class="pill phone-state" id="phone-state" hidden></span>
+          <button class="link" id="phone-pair" type="button" hidden>Pair a phone</button>
+        </div>
+        <div id="phone-body" class="phone-body"></div>
       </section>
 
       <section class="card" id="gmail-card">

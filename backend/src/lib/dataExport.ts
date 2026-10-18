@@ -35,6 +35,15 @@ const SECTIONS: ReadonlyArray<{ pk: string; sk?: string; name: string; id?: stri
   { pk: "RUNS#", sk: "RUN#", name: "runs", id: "runId" },
   { pk: "RUNS#", sk: "COVER#", name: "runCovers", id: "cover" },
   { pk: "RUNS#", sk: "CREDITUSE#", name: "creditsOnInvoices", id: "invoiceId" },
+  { pk: "PHONE#", sk: "PAIRING", name: "phonePairing" },
+  { pk: "PHONE#", sk: "PAIR#", name: "pairedPhones", id: "pairId" },
+  { pk: "PHONE#", sk: "CONN#", name: "phoneConnections", id: "connectionId" },
+  { pk: "PHONEUSE#", sk: "LIMIT#", name: "phoneRequestsCounted", id: "window" },
+  // A ticket to the relay given, by its hash, and the ticket's own item while it lasts (a minute).
+  { pk: "PHONEUSE#", sk: "TICKET#", name: "relayTicketsGiven", id: "ticket" },
+  { pk: "TICKET#", name: "relayTickets", id: "ticket" },
+  // Each connection's second item, which the relay finds its account by.
+  { pk: "RELAYCONN#", name: "phoneConnectionLookups", id: "connectionId" },
   { pk: "SITEREQUESTS", name: "siteRequests" },
   { pk: "OWEDREFERRALS", name: "referralCreditOwed" },
   { pk: "OPENRUNS", name: "runsBeingSettled" },

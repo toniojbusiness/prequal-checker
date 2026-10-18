@@ -106,11 +106,13 @@ export interface EmailReader {
    * connected"), as a sentence for the hand-off. `stop` ends the wait early, with nothing to say
    * (""); the run's own end rejects it.
    */
-  read(stop?: AbortSignal): Promise<{ found: string } | { missing: string }>;
+  read(stop?: AbortSignal): Promise<{ found: string; from?: "email" | "phone" } | { missing: string }>;
   /** From the site's declaration: the button that sends a typed code in. */
   confirm?: RegExp;
   /** When a code from the email was last typed: one the site turns down goes to the user. */
   typedAt?: number;
+  /** Where that code came from: the user's email, or their paired phone (src/main/phone/remote.ts), which waited on them for it. */
+  typedFrom?: "email" | "phone";
 }
 
 /**

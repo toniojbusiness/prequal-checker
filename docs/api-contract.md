@@ -54,6 +54,20 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `GET /backup/versions/{versionId}` | token, active device, the account checks | built with backups | `backups.ts` | `backupService.ts` |
 | `POST /backup/upload` | token, active device, the account checks | built with backups | `backups.ts` | `backupService.ts` |
 | `DELETE /backup` | token | built with backups | `backups.ts` | `backupService.ts` |
+| `POST /phone/pairing` | token, active device, the account checks | built with the phone companion | `phones.ts` | `phoneService.ts` |
+| `GET /phone/pairing` | token, active device, the account checks | built with the phone companion | `phones.ts` | `phoneService.ts` |
+| `DELETE /phone/pairing` | token, active device, the account checks | built with the phone companion | `phones.ts` | `phoneService.ts` |
+| `POST /phone/pairs` | token, active device, the account checks | built with the phone companion | `phones.ts` | `phoneService.ts` |
+| `GET /phone/pairs` | token, active device, the account checks | built with the phone companion | `phones.ts` | `phoneService.ts` |
+| `DELETE /phone/pairs/{pairId}` | token, active device, the account checks | built with the phone companion | `phones.ts` | `phoneService.ts` |
+| `POST /phone/relay/ticket` | token, active device, the account checks | built with the phone companion | `phones.ts` | `phoneService.ts` |
+| `POST /phone/relay/send` | token, active device, the account checks | built with the phone companion | `phones.ts` | `phoneService.ts` |
+| `GET /phone/app/pairing` | the phone app's token, the account checks | built with the phone companion | `phones.ts` | the phone app (`src/phone/link.ts`) |
+| `POST /phone/app/pairing` | the phone app's token, the account checks | built with the phone companion | `phones.ts` | the phone app |
+| `DELETE /phone/app/pair` | the phone app's token, the account checks, its pair | built with the phone companion | `phones.ts` | the phone app |
+| `POST /phone/app/ticket` | the phone app's token, the account checks, its pair | built with the phone companion | `phones.ts` | the phone app |
+| `POST /phone/app/send` | the phone app's token, the account checks, its pair | built with the phone companion | `phones.ts` | the phone app |
+| The relay (WebSocket): `$connect`, `$disconnect`, `ping` | a ticket (`$connect`) | built with the phone companion | `phones.ts` | `src/shared/relayClient.ts` |
 
 ## Conventions
 
@@ -468,7 +482,9 @@ Token, the account checks. Removes a device. An `ACTIVE` device's removal is one
 a `PENDING` one's (left from before codes were dropped), which never was in use, isn't. At once its every request is refused (`403
 device_removed`, its lease's renewals too), a session it held is freed for another computer, and
 Cognito forgets its device (`AdminForgetDevice`), so its refresh token is refused: the app there is
-signed out at its next request. It may come back only by signing in again and registering, within the plan's
+signed out at its next request. Its phones are unpaired from it (each told, as `DELETE
+/phone/pairs/{pairId}` tells it), its offer to pair one withdrawn, and its connections to the phone
+relay closed. It may come back only by signing in again and registering, within the plan's
 devices. Removing a removed device again answers as the first time, using no removal. One
 transaction on the account's version (access pattern 4).
 
@@ -1085,7 +1101,8 @@ it last signed in from and when), then every item the table holds about it, each
 that says what it is (`account`, `termsAccepted`, `trial`, `subscription`, `computers`, `session`,
 `profileFingerprints`, `securitySignals`, `runs`, `runCovers`, `trialSignups`, `siteRequests`,
 `referralCodeYouEntered`, `referralCredits`, `promoCodesRedeemed`, `changesToYourAccess`,
-`trialComputers`, `problemsReported`, ...; one of a kind as the item, the rest as lists, `other` with its key for a
+`trialComputers`, `problemsReported`, `pairedPhones`, `phonePairing`, `phoneConnections`,
+`phoneRequestsCounted`, `relayTickets`, ...; one of a kind as the item, the rest as lists, `other` with its key for a
 kind it doesn't name), each item's attributes as kept but the table's keys, its time to live as
 `deletedAfter`; `problemsReportedInFull`, each problem it reported (signed in, or signed out from
 one of its installations) whole from the reports bucket, up to 3 MB together, past which one is
@@ -1113,9 +1130,11 @@ cards and email; its payments and invoices stay, Stripe's), and a Business accou
 archived; its `ACCOUNT` item made the mark of the account deleted (`deletedAt`, kept a day, which
 refuses its access tokens still valid: `401 account_deleted`); every other item the table holds
 about it deleted (each problem it reported, its whole in the reports bucket first), but each of its computers' trial claims (`TRIALCOMPUTER#`), kept with the account
-taken off it, so a computer still has one trial; its backup, every version (`deleteBackup`,
-`backend/src/lib/backups.ts`); and its user deleted from the user pool, which ends every sign-in
-of it. A friend's referral the account referred is refused when its payment comes
+taken off it, so a computer still has one trial, and its paired phones and tickets to the phone
+relay with the rest; its backup, every version (`deleteBackup`, `backend/src/lib/backups.ts`); each
+of its computers' and phones' connections to the relay told the account is gone and closed (the
+`ended` frame, "The relay" below), so a phone app open on it says so at once; and its user deleted
+from the user pool, which ends every sign-in of it. A friend's referral the account referred is refused when its payment comes
 (`referrer_deleted`), and Stripe's last events of its subscription write nothing. Asked again
 once deleted (its mark, with a token from before), what is left is seen to.
 
@@ -1501,3 +1520,185 @@ device_removed`) is refused. Each computer still syncing with it finds it gone a
 ```json
 200 { "deleted": 14 }
 ```
+
+## The phone companion's routes
+
+A phone signed in with the phone app (`src/phone/`, aws-architecture.md "The phone companion, as
+built") pairs with one of the account's computers; then each tells the other, through the relay,
+what the computer runs and what the phone asks. What they say is sealed end to end with the pair's
+keys (`src/shared/phoneCrypto.ts`), which the backend never has: these routes keep only what routes
+a message (which computer, which phone's sign-in, which connections are open), and pass each
+message on without keeping it. The computer's routes (`/phone/pairing`, `/phone/pairs`,
+`/phone/relay`) are checked as `GET /backup` is: token, installation, the account checks and an
+active device, not the session. The phone app's (`/phone/app/...`) take the phone app's own client's
+tokens alone (API Gateway's `PhoneJwt` authorizer: the desktop app's are refused there, and its
+tokens are refused everywhere else), the account's sign-out marks (`401 signed_out`,
+`account_deleted`) and the account checks; a phone takes no device and no session, and needs
+neither, and isn't refused for its version. Its pair is the one bound to its sign-in's Cognito
+device (the access token's `device_key`): `403 phone_device_required` for a token with none.
+
+Rate limits, counted in a partition of the account's own (`PHONEUSE#`, apart from the one each
+request reads, with a reference to each ticket given), answered `429 rate_limited` with `retryAt`,
+the next window's start: 20 pairing offers an hour an account; 30 looks at the offer and answers an hour
+from its phones; 120 tickets an hour a computer or a pair; 240 messages a minute each way of a pair.
+
+### `POST /phone/pairing`
+
+The computer's half of pairing a phone: a new pair id, its ECDH P-256 public key (65 bytes,
+uncompressed, base64url) and its proof of the code it shows (an HMAC-SHA-256, base64url). Kept as
+the account's one offer for 10 minutes, in place of any other.
+
+```json
+POST { "pairId": "kqbdtEEXi8UPmBJ6pk2uoA", "key": "BA…", "proof": "7V…" }
+201 { "pairing": { "pairId": "kqbdtEEXi8UPmBJ6pk2uoA", "expiresAt": "2026-10-18T05:00:00Z" } }
+```
+
+Errors: `400 bad_request`, `409 phones_full` (the computer has its 5 phones paired, `max`),
+`429 rate_limited`, as `GET /backup`'s.
+
+### `GET /phone/pairing`
+
+The computer's offer, which it asks every 2 seconds while it shows the code, and the phone's half
+once the phone answered: its public key and proof, what kind of phone it is and its platform.
+
+```json
+200 { "pairing": { "pairId": "kqbd…", "expiresAt": "2026-10-18T05:00:00Z", "phone": null } }
+200 { "pairing": { "pairId": "kqbd…", "expiresAt": "…", "phone": { "key": "BB…", "proof": "Qk…", "label": "iPhone", "platform": "ios", "answeredAt": "2026-10-18T04:51:02Z" } } }
+```
+
+Errors: `404 no_pairing` (none, expired, or another computer's offer since).
+
+### `DELETE /phone/pairing`
+
+Withdraws the computer's offer, where it is still this computer's: the user closed its code, or the
+phone's proof didn't hold. `200 { "cancelled": true }` either way.
+
+### `POST /phone/pairs`
+
+Finishes the pairing, once the computer checked the phone's proof: one transaction deletes the
+offer, puts the pair (`PAIR#<pairId>`: this computer, the phone's kind and platform, and its
+sign-in's Cognito device) and deletes the pair the phone had before, as a phone pairs with one
+computer at a time; that pair's computer and phone are told (`unpaired`, below).
+
+```json
+POST { "pairId": "kqbdtEEXi8UPmBJ6pk2uoA" }
+201 { "pair": { "pairId": "kqbd…", "phone": { "label": "iPhone", "platform": "ios" }, "pairedAt": "2026-10-18T04:51:05Z", "online": false } }
+```
+
+Errors: `404 no_pairing` (the offer isn't this computer's answered one), `409 phones_full`.
+
+### `GET /phone/pairs`
+
+This computer's paired phones, oldest first, each with whether the phone app is connected now, and
+how many a computer may have.
+
+```json
+200 { "pairs": [{ "pairId": "kqbd…", "phone": { "label": "iPhone", "platform": "ios" }, "pairedAt": "…", "online": true }], "max": 5 }
+```
+
+### `DELETE /phone/pairs/{pairId}`
+
+Unpairs a phone from the computer: the pair deleted, the phone told down its connections, and
+those connections closed. `200 { "removed": true }`. Errors: `404 not_paired`.
+
+### `POST /phone/relay/ticket`
+
+A ticket the computer connects to the relay with, for 60 seconds, once: the relay's address with it.
+Only its SHA-256 is kept.
+
+```json
+201 { "relay": { "url": "wss://….execute-api.us-east-1.amazonaws.com/live?ticket=…", "expiresAt": "2026-10-18T04:52:01Z" } }
+```
+
+Errors: `409 no_phones` (nothing to listen for), `429 rate_limited`.
+
+### `POST /phone/relay/send`
+
+A message the computer sealed for one of its phones (`box`, base64url, 48 KB at most), sent on
+down that phone's connections at once and kept nowhere. How many it reached: 0 where the phone app
+isn't open.
+
+```json
+POST { "pairId": "kqbd…", "box": "AeR…" }
+200 { "delivered": 1 }
+```
+
+Errors: `400 bad_request`, `404 not_paired`, `429 rate_limited`.
+
+### `GET /phone/app/pairing`
+
+The phone app's, as it pairs: the account's offer, which it checks the code typed on it against
+(the computer's proof) before it answers.
+
+```json
+200 { "pairing": { "pairId": "kqbd…", "key": "BA…", "proof": "7V…", "computer": { "label": "SAMS-MAC", "platform": "darwin" }, "expiresAt": "…" } }
+```
+
+Errors: `404 no_pairing`, `409 pairing_answered` (another phone answered it first), `429 rate_limited`.
+
+### `POST /phone/app/pairing`
+
+The phone's half: its public key, its proof of the code over both keys, and what kind of phone it is
+(a label of up to 40 characters, and `ios`, `android` or `other`). Kept once on the offer, with its
+sign-in's Cognito device.
+
+```json
+POST { "pairId": "kqbd…", "key": "BB…", "proof": "Qk…", "label": "iPhone", "platform": "ios" }
+202 { "answered": true }
+```
+
+Errors: `400 bad_request`, `404 no_pairing`, `409 pairing_answered` (or expired), `429 rate_limited`.
+
+### `DELETE /phone/app/pair`
+
+Unpairs from the phone: its pair deleted, its computer told, its own connections closed.
+`200 { "removed": true }`. Errors: `404 not_paired`.
+
+### `POST /phone/app/ticket`
+
+The phone's pair (which computer, since when, and whether it is connected now) and a ticket to the
+relay, as `POST /phone/relay/ticket`'s. The phone app asks as it opens and as it reconnects.
+
+```json
+201 { "pair": { "pairId": "kqbd…", "computer": { "label": "SAMS-MAC", "platform": "darwin" }, "pairedAt": "…", "online": true }, "relay": { "url": "wss://…?ticket=…", "expiresAt": "…" } }
+```
+
+Errors: `404 not_paired`, `429 rate_limited`.
+
+### `POST /phone/app/send`
+
+A message the phone sealed for its computer, as `POST /phone/relay/send`: `{ "box" }`, answered
+`200 { "delivered": n }`. Errors: `400 bad_request`, `404 not_paired`, `429 rate_limited`.
+
+### The relay
+
+A WebSocket API (`RelayUrl`, its stage `live`), with no authorizer: `$connect` takes the `ticket`
+in the address's query once (`401` and closed without one, and for a ticket whose account was
+deleted, whose computer was removed, or whose phone's pair was undone since it was given), records
+the connection, and tells the other side of each of its pairs. A side only listens: what it says goes by the routes above. The
+backend posts these frames down a connection:
+
+```json
+{ "type": "box", "pairId": "kqbd…", "box": "AeR…" }
+{ "type": "presence", "pairId": "kqbd…", "side": "phone", "online": true }
+{ "type": "unpaired", "pairId": "kqbd…" }
+{ "type": "ended", "reason": "account_deleted" }
+```
+
+`unpaired` is the pair undone from the other side, or replaced by the phone's next; `ended` is the
+account deleted (`DELETE /account`), just before the backend closes the connection: the phone app
+forgets its pair, its sign-in and its device, and says the account was deleted.
+
+A connection idle for 10 minutes is closed: each side sends `{"action":"ping"}` every 4 minutes,
+which a mock integration answers with nothing. API Gateway closes every connection after 2 hours;
+the side connects again with a new ticket.
+
+What a box holds (sealed: the backend never reads it) is `src/shared/phoneProtocol.ts`: the
+computer's `state` (what it runs and its progress, what a run waits on, what it can start, the
+profile's recent results and unanswered site questions, the scheduled run, and the pair's own
+VAPID key), and its `done` and `plan` answers; the phone's `hello`, `plan`, `start`, `scheduleNow`,
+`stop`, `answer` (a code, or questions' answers), `skip`, `question` and `push` (its push
+subscription, or none). Each carries its own id and time: a side acts on a message once, and only
+within 10 minutes of when it was sealed; the computer keeps the ids it took with the pair (sealed
+on it), so one relayed again after the app restarts is refused too.
+

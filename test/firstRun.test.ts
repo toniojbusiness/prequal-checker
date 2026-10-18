@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { currentStep, readFirstRun, stepsDone, testCandidates, testEnd, writeFirstRun, FIRST_RUN_KEY } from "../src/renderer/firstRun";
 import { newSince, readSeen, writeSeen } from "../src/renderer/seenSites";
-import { leftText, rateText, yoloProgress } from "../src/renderer/yoloProgress";
+import { leftText, rateText, yoloProgress } from "../src/shared/yoloProgress";
 import type { SiteInfo, YoloRun, YoloSite } from "../src/shared/types";
 
 function memory(): Storage {

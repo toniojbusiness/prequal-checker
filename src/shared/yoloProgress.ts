@@ -1,4 +1,4 @@
-import { EVERYTHING, type SiteSection, type YoloPlan, type YoloRun, type YoloSite } from "../shared/types";
+import { EVERYTHING, type SiteSection, type YoloPlan, type YoloRun, type YoloSite } from "./types";
 
 /**
  * Where a YOLO run going on stands, for its card's progress header: worked out from the run alone

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { Cognito, CognitoError } from "../src/main/api/cognito";
+import { Cognito, CognitoError } from "../src/shared/cognito";
 import { documentUrl, TERMS } from "../src/main/api/terms";
 import { PASSWORD_POLICY, passwordProblem } from "../src/shared/password";
 

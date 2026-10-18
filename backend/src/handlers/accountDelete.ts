@@ -10,6 +10,7 @@ import type { PaymentProvider } from "../lib/payments.ts";
 import { computersOf } from "../lib/referrals.ts";
 import { settleRun } from "../lib/runPayments.ts";
 import { AT_STAKE, type RunItem, type Runs, runsFromEnvironment } from "../lib/runs.ts";
+import { type Relay, relayFromEnvironment } from "../lib/relay.ts";
 import { stripeFromEnvironment } from "../lib/stripe.ts";
 import { type UserRecords, userRecordsFromEnvironment } from "../lib/users.ts";
 
@@ -22,6 +23,8 @@ export interface AccountDeleteOptions {
   runs?: () => Runs;
   /** The accounts' backups (backups.ts). */
   backups?: () => Backups;
+  /** The phone relay (relay.ts), whose connections of the account are told and closed. */
+  relay?: () => Relay;
   log?: Log;
 }
 
@@ -39,8 +42,10 @@ export interface AccountDeleteOptions {
  * refuses its access tokens still valid to the authorizer (accountData.ts); then every other item
  * the table holds about it deleted (and each problem it reported, its whole in the reports bucket
  * first), its computers' trial claims kept with the account taken off; then its backup, every
- * version of it (backups.ts, deleteBackup); and last the user in the user pool, which ends every
- * sign-in of it. Asked again once deleted,
+ * version of it (backups.ts, deleteBackup); then each of its computers' and phones' connections to
+ * the phone relay told the account is gone, and closed (their items went with the rest), so a phone
+ * app open on it says so at once; and last the user in the user pool, which ends every sign-in of
+ * it. Asked again once deleted,
  * with a token of before (the mark refuses every other route), what is left is seen to again.
  */
 export function accountDeleteHandler(accounts: () => Accounts, options: AccountDeleteOptions = {}) {
@@ -50,6 +55,7 @@ export function accountDeleteHandler(accounts: () => Accounts, options: AccountD
   const provider = options.provider ?? (() => stripeFromEnvironment());
   const runs = options.runs ?? (() => runsFromEnvironment());
   const backups = options.backups ?? backupsFromEnvironment;
+  const relay = options.relay ?? relayFromEnvironment;
   const log = options.log ?? defaultLog;
   return route<APIGatewayProxyEventV2WithJWTAuthorizer>(
     signedIn(async ({ caller }) => {
@@ -71,15 +77,45 @@ export function accountDeleteHandler(accounts: () => Accounts, options: AccountD
         await data().markDeleted(caller.userId, timestamp(now()), pointers);
         log.info("account marked deleted", { runsSettled: settled, ...billing });
       }
-      const erased = await data().erase(caller.userId, await data().held(caller.userId, pointers));
+      const held = await data().held(caller.userId, pointers);
+      const erased = await data().erase(caller.userId, held);
       await data().pointersSeenTo(caller.userId);
       const backupVersions = await deleteBackup(caller.userId, backups());
+      const relayEnded = await endConnections(held);
       await users().deleteUser(caller.username);
-      log.info("account deleted", { items: erased, backupVersions, again: !!marked });
+      log.info("account deleted", { items: erased, backupVersions, relayEnded, again: !!marked });
       return json(200, { deleted: true });
     }),
     log,
   );
+
+  /**
+   * Tells each of the account's relay connections (of `items`, their items deleted now) that it is
+   * gone, and closes it: how many. Never what stops the deletion: a connection the relay can't reach
+   * is closed by API Gateway within 2 hours, and refused a ticket to come back.
+   */
+  async function endConnections(items: readonly HeldItem[]): Promise<number> {
+    const connections = items.filter((item) => item.PK.startsWith("PHONE#") && item.SK.startsWith("CONN#") && typeof item.connectionId === "string").map((item) => item.connectionId as string);
+    if (!connections.length) return 0;
+    let ended = 0;
+    try {
+      const to = relay();
+      await Promise.all(
+        connections.map(async (connectionId) => {
+          try {
+            await to.post(connectionId, { type: "ended", reason: "account_deleted" });
+            await to.close(connectionId);
+            ended++;
+          } catch (err) {
+            log.warn("relay connection not ended", { error: err instanceof Error ? err.message : String(err) });
+          }
+        }),
+      );
+    } catch (err) {
+      log.warn("relay not reached", { error: err instanceof Error ? err.message : String(err) });
+    }
+    return ended;
+  }
 
   /** Settles each of the account's runs whose money is at stake (of `items`), as none of them will begin now: how many. */
   async function settleRuns(userId: string, items: readonly HeldItem[]): Promise<number> {

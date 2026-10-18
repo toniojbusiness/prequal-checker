@@ -16,6 +16,7 @@ import type { EnvironmentConfig } from "./environments.ts";
 import type { FeatureProps } from "./feature.ts";
 import { Deployer, Releaser } from "./github.ts";
 import { Payments } from "./payments.ts";
+import { Phones } from "./phones.ts";
 import { Reports } from "./reports.ts";
 import { Rewards } from "./rewards.ts";
 import { SiteRequests } from "./siteRequests.ts";
@@ -23,12 +24,12 @@ import { Sites } from "./sites.ts";
 
 /**
  * What holds the environment's data, by its fixed logical id: the table, the user pool and its app
- * client, the secrets, the buckets customers' apps update and load their sites from, the key
+ * clients, the secrets, the buckets customers' apps update and load their sites from, the key
  * their apps check catalogs with, the bucket their problem reports are kept in, and the bucket
  * of their backups. A deploy from GitHub Actions refuses to replace or remove any of
  * them (scripts/changeSet.ts): such a change is deployed from a laptop, its diff read first.
  */
-export const DATA_RESOURCES = ["Table", "UserPool", "DesktopClient", "PaymentWebhookSecret", "FingerprintSecret", "DownloadsBucket", "CatalogBucket", "CatalogKey", "ReportsBucket", "BackupBucket"] as const;
+export const DATA_RESOURCES = ["Table", "UserPool", "DesktopClient", "PhoneClient", "PaymentWebhookSecret", "FingerprintSecret", "DownloadsBucket", "CatalogBucket", "CatalogKey", "ReportsBucket", "BackupBucket"] as const;
 
 export interface BackendStackProps extends StackProps {
   config: EnvironmentConfig;
@@ -51,12 +52,14 @@ export class BackendStack extends Stack {
 
     const data = new Data(this, "Data", feature);
     const auth = new Auth(this, "Auth", { ...feature, data });
-    const api = new Api(this, "Api", { ...feature, auth });
-    const features = { ...feature, api, data };
-    // Made before the account, which links the terms' documents published on it.
+    // Made before the API, whose CORS admits the phone app it serves, and the account, which links the terms' documents published on it.
     const distribution = new Distribution(this, "Distribution", feature);
+    const api = new Api(this, "Api", { ...feature, auth, phoneOrigin: distribution.url });
+    const features = { ...feature, api, data };
     new Account(this, "Account", { ...features, downloadsUrl: distribution.url });
-    new Devices(this, "Devices", { ...features, auth });
+    // Made before the devices and the account's data, whose removal and deletion close connections to the phone relay.
+    const phones = new Phones(this, "Phones", features);
+    new Devices(this, "Devices", { ...features, auth, relay: phones.stage });
     const sites = new Sites(this, "Sites", features);
     new Admin(this, "Admin", { ...features, auth });
     new Business(this, "Business", { ...features, auth });
@@ -67,7 +70,7 @@ export class BackendStack extends Stack {
     new Rewards(this, "Rewards", features);
     // Made before the account's data, whose deletion deletes the account's backup.
     const backups = new Backups(this, "Backups", features);
-    new DataRights(this, "DataRights", { ...features, auth, reports: reports.bucket, backups: backups.bucket });
+    new DataRights(this, "DataRights", { ...features, auth, reports: reports.bucket, backups: backups.bucket, relay: phones.stage });
     const deployer = config.github ? new Deployer(this, "Deployer", { ...feature, github: config.github, downloads: distribution.bucket, catalogKey: sites.key }) : null;
     const releaser = config.github ? new Releaser(this, "Releaser", { ...feature, github: config.github, downloads: distribution.bucket, catalogKey: sites.key }) : null;
 
@@ -78,6 +81,8 @@ export class BackendStack extends Stack {
     output("ApiUrl", api.httpApi.apiEndpoint, "The API's base URL");
     output("UserPoolId", auth.userPool.userPoolId, "The Cognito user pool");
     output("UserPoolClientId", auth.appClient.userPoolClientId, "The desktop app's Cognito app client (public, no secret)");
+    output("PhoneClientId", auth.phoneClient.userPoolClientId, "The phone app's Cognito app client (public, no secret), which scripts/phone-app.mjs builds it with");
+    output("RelayUrl", phones.url, "The phone relay's WebSocket address, which the phone app's page may connect to (its Content-Security-Policy)");
     output("TableName", data.table.tableName, "The DynamoDB table");
     output("PaymentWebhookSecretArn", payments.webhookSecret.secretArn, "The secret Stripe's webhook signing secret goes in");
     output("StripeSecretKeyName", config.stripeSecretKey, "Where in Secrets Manager the owner puts the environment's Stripe secret key");

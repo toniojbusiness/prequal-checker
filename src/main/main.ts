@@ -10,7 +10,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type OfferedAnswer, type WhatsNewView, type UpdateRequiredView, type UpdateView, EVERYTHING, sectionKind, type YoloPlan, type YoloRun, type YoloScope, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type OfferedAnswer, type WhatsNewView, type UpdateRequiredView, type UpdateView, type PhoneView, EVERYTHING, sectionKind, type YoloPlan, type YoloRun, type YoloScope, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerDataIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -27,9 +27,9 @@ import { computerName } from "./api/deviceService";
 import { registerBackupIpc } from "./backupIpc";
 import { BackupSync } from "./backupSync";
 import { BUILD, HEALTH_EMAIL } from "./buildMode";
-import { followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
+import { enterCode, followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
 import { antiSpamSkip, cleantalkListedBy } from "./adapters/antiSpam";
-import { fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
+import { beforeContinue, fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
 import type { Adapter, AdapterContext, EmailReader, SubmitReport } from "./adapters/types";
 import { accountResult, CodeQuotas, countsAccounts, quotaFile, type CodeResult, type QuotaState } from "./codeQuota";
@@ -41,6 +41,7 @@ import { whyNotSaved, writeAtomic } from "./files";
 import { withSitePassword } from "./adapters/passwords";
 import { HOLDS_VALUE, redactor, siteSays } from "./adapters/redact";
 import { scanPage, type FillOutcome } from "./adapters/stepFiller";
+import { WAIT_MS as EMAIL_WAIT_MS } from "./gmail/poll";
 import { cleanupMessage, cleanupMessages, copyGmailClient, countMessagesFrom, forgetGmail, gmailReader, newestUnsubscribeLink, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
 import { POLL_MS } from "./gmail/poll";
 import { cleanupFile, cleanupSites, InboxCleanup, MESSAGES_PER_SITE } from "./inboxCleanup";
@@ -69,6 +70,10 @@ import { plainOf, readResult, writeSealed } from "./sealed";
 import { sealUserData, YOLO_RUN } from "./sealing";
 import { checkSchedule, dueAt, GRACE_MS, nextDue, parallelHere, RETRY_AFTER_MS, runScheduled, ScheduleStore, scheduleFile, timeAfter, type ScheduleRecord } from "./schedule";
 import { siteFrom } from "./siteBundles";
+import type { RunningView, YoloPlanView } from "../shared/phoneProtocol";
+import { type HostSnapshot, type PromptHandle, RemoteControl } from "./phone/remote";
+import { finishedSummary, lastEnded, lastRunOf, questionsOf, resultsOf, scheduleWhat, scopeTitle, siteRunning, yoloRunning } from "./phone/snapshot";
+import { PhoneStore } from "./phone/store";
 import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from "./spool";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { Notices } from "./notice";
@@ -809,6 +814,8 @@ const SHUT_CHANNELS = new Set(["notice:changed", "whats-new:show", "gate:status"
  * (signed out), only what the sign-in screen shows goes.
  */
 function toSidebar(channel: string, ...args: unknown[]): void {
+  // What the sidebar shows of a run, a paired phone watching shows too.
+  if (PHONE_CHANNELS.has(channel)) remote?.changed();
   if (!SHUT_CHANNELS.has(channel) && !appOpen()) return;
   if (sidebar && !sidebar.isDestroyed() && !sidebar.webContents.isDestroyed()) sidebar.webContents.send(channel, ...args);
 }
@@ -1368,6 +1375,8 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     if (realCli) cliLog(`RUN ${siteId} ${state}: ${redactReason(profile, message)}`);
   };
   const shapesDir = path.join(app.getPath("userData"), "page-shapes", siteId, new Date().toISOString().replace(/[:.]/g, "-"));
+  // Its site questions' answers: one the phone gives while the run waits is filled as the page is filled again.
+  const siteQuestions = profile.siteQuestions.filter((q) => q.site === siteId);
   const ctx: AdapterContext = {
     cdp,
     profile,
@@ -1384,7 +1393,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
       showProfile(await answerSiteQuestion(siteId, question, answer));
       status("running", `Saved your answer to "${question}" to your profile`);
     },
-    siteQuestions: profile.siteQuestions.filter((q) => q.site === siteId),
+    siteQuestions,
     recordQuestions: async (asked) => {
       showProfile(await recordSiteQuestions(siteId, adapter.name, asked));
       const names = (list: typeof asked) => list.map((q) => `"${q.question}"`).join(", ");
@@ -1413,7 +1422,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     // Never in a test run or test YOLO run: a code typed there would create the account.
     // A late link's run looks for it once more, from when its sign-up was sent.
     email: adapter.emailed && !testing
-      ? watchedReader(gmailReader(adapter, { signal, log: (message) => status("running", message), ...(queued.lateLink ? { startedAt: queued.lateLink, fromStart: true, waitMs: POLL_MS } : { startedAt: Date.now() }) }), codeAsked)
+      ? watchedReader(phoneReader(gmailReader(adapter, { signal, log: (message) => status("running", message), ...(queued.lateLink ? { startedAt: queued.lateLink, fromStart: true, waitMs: POLL_MS } : { startedAt: Date.now() }) }), adapter), codeAsked)
       : undefined,
     handOff: async (reason) => {
       // A run stopped meanwhile would never resume.
@@ -1446,17 +1455,51 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     run.controller.abort(new Parked(parkedReason(reason)));
     throw signal.reason;
   }
-  /** Waits for the user's answer to a hand-off, telling them if they aren't looking. */
+  /**
+   * Waits for the user's answer to a hand-off, telling them if they aren't looking: Continue or
+   * Skip in the sidebar, or from a watching phone (phone/remote.ts) Skip, the code it typed (typed
+   * here into the site's code box), or its answers to the site's questions (saved, and filled as the
+   * page is filled again).
+   */
   async function waitForUser(reason: string): Promise<Answer> {
     signal.throwIfAborted();
-    notifyNeedsYou(adapter, redactReason(profile, reason));
+    const redacted = redactReason(profile, reason);
+    notifyNeedsYou(adapter, redacted);
+    let prompt: PromptHandle | null = null;
     try {
       return await new Promise<Answer>((resolve, reject) => {
         run.resume = resolve;
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        const listen = async (current: PromptHandle | null) => {
+          prompt = current;
+          const answer = await current?.answer;
+          if (!answer || run.resume !== resolve) return;
+          if ("skip" in answer) return resolve("skip");
+          if ("code" in answer) {
+            const typed = await enterCode(ctx, [], "a verification code", answer.code, "phone").catch((err: unknown) => (err instanceof DOMException && err.name === "AbortError" ? "" : String(err)));
+            if (typed === true) return resolve("continue");
+            if (run.resume !== resolve) return;
+            status("needs-user", `${typed} ${reason}`.trim());
+            return listen(remote?.prompt({ site: adapter.name, kind: "code", reason: redactReason(profile, `${typed} ${reason}`.trim()), canSkip: true }) ?? null);
+          }
+          for (const { question, answer: given } of answer.answers) {
+            const entry = siteQuestions.find((q) => q.question === question) ?? (await loadProfile())?.siteQuestions.find((q) => q.site === siteId && q.question === question);
+            // As the phone's Site questions answer them (phoneQuestion): a choice only one of the site's options.
+            if (!entry || (entry.control === "choice" && !entry.options.includes(given))) continue;
+            const saved = await answerSiteQuestion(siteId, question, given, entry.control);
+            if (saved) showProfile(saved);
+            const kept = siteQuestions.find((q) => q.question === question);
+            if (kept) Object.assign(kept, { answer: given });
+            else siteQuestions.push({ ...entry, answer: given });
+          }
+          status("running", "Answered from your phone");
+          resolve("continue");
+        };
+        void handOffPrompt(adapter, reason, redacted).then(listen);
       });
     } finally {
       run.resume = null;
+      (prompt as PromptHandle | null)?.end();
       app.dock?.setBadge("");
       notice?.close();
     }
@@ -2131,6 +2174,8 @@ async function runYolo(run: YoloRun, charge: StartedRun = UNCHARGED): Promise<vo
   } finally {
     for (const lane of hidden) lane.close();
     afterTrialRun();
+    // The phones that asked are told it finished, once a site of it ran.
+    if (started && run.endedAt) notifyFinished(run);
   }
 }
 
@@ -2385,6 +2430,11 @@ async function startScheduled(account: string, schedule: Schedule, at: string): 
     scheduled = null;
     publish(run);
     console.log(`SCHEDULE ended${run.note ? `: ${run.note}` : ""}`);
+    // The phones that asked are told it finished, once one of its YOLO runs ran.
+    if (run.passes.some((p) => p.done !== undefined)) {
+      const sum = (key: "done" | "needsYou" | "failed") => run.passes.reduce((n, p) => n + (p[key] ?? 0), 0);
+      void remote?.notify("YOLO run finished", `Scheduled run: ${sum("done")} done${sum("needsYou") ? `, ${sum("needsYou")} ${sum("needsYou") === 1 ? "needs" : "need"} you` : ""}${sum("failed") ? `, ${sum("failed")} failed` : ""}.${run.note ? ` ${run.note}` : ""}`);
+    }
   }
 }
 
@@ -2472,6 +2522,248 @@ function registerScheduleIpc(): void {
     if (!appEvent(event)) return;
     editing = open === true;
   });
+}
+
+// The phone companion: a paired phone watches, starts, stops and answers runs here (phone/remote.ts)
+
+/** This computer's paired phones, an account's each (phone/store.ts). */
+const phoneStore = new PhoneStore(path.join(app.getPath("userData"), "phone"), vault);
+/** Remote control from the paired phones: the app's own launch alone (startPhones), never a command-line run, a spool runner or a snapshot. */
+let remote: RemoteControl | null = null;
+
+/** The sidebar's channels whose news a watching phone is told too (remote.changed). */
+const PHONE_CHANNELS = new Set(["yolo:status", "run:status", "schedule:status", "profiles:switched", "ledger:update", "health:status", "session:status", "update:required", "profile:update"]);
+
+/** The phone app's address, for the pairing's QR code: the environment's downloads distribution's /phone/, or null in a build with no backend. */
+function phoneUrl(): string | null {
+  const built = builtBackend();
+  return built.state === "configured" && built.downloadsUrl ? `${built.downloadsUrl}/phone/` : null;
+}
+
+/** Why no run may start here now, as the phone says it: an update required, another computer's session, a health check; null where a start may be asked. */
+function phoneBlocked(): string | null {
+  if (backendApi?.updates.current()) return "OneProfile on your computer is out of date. Update it there to keep using it.";
+  if (sessionSeen === "elsewhere" || sessionSeen === "taken-over") return "OneProfile is in use on another computer. Choose Use it here instead on this computer to run sites here.";
+  if (health) return "A health check is running on your computer.";
+  return null;
+}
+
+/** What the phone shows of the app now (phone/snapshot.ts): never a profile value. */
+/** The newest saved YOLO run that ended, of a profile's folder: read once a folder, as this session's own runs are in memory. */
+let savedLastRun: { dir: string; run: YoloRun | null } | null = null;
+
+/** The last YOLO run that ended, of the profile in use. */
+function lastEndedYolo(): YoloRun | null {
+  const dir = yoloDir();
+  if (savedLastRun?.dir !== dir) savedLastRun = { dir, run: lastEnded(Object.values(savedYoloRuns())) };
+  return lastEnded([savedLastRun.run, yolo]);
+}
+
+async function phoneSnapshot(): Promise<HostSnapshot> {
+  const { active, profiles } = profilesView();
+  const stored = await loadProfile();
+  const redact = stored ? (message: string) => redactReason(stored, message) : (message: string) => message;
+  // A step waiting on the user, without its clause to click the sidebar's Continue: the phone has its own buttons.
+  const told = (status: RunStatus): RunStatus => (status.state === "needs-user" ? { ...status, message: beforeContinue(status.message) || status.message } : status);
+  const statuses = new Map<string, RunStatus>();
+  for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) if (run.status) statuses.set(run.status.siteId, told(run.status));
+  const name = profiles.find((p) => p.id === active)?.name;
+  const several = profiles.length > 1 ? name : undefined;
+  let running: RunningView | null = null;
+  if (yoloGoing()) {
+    const pass = scheduled?.run.passes.findIndex((p) => p.state === "running") ?? -1;
+    const place = scheduled && pass !== -1 ? `Scheduled · ${pass + 1} of ${scheduled.run.passes.length}` : scheduled ? "Scheduled" : undefined;
+    running = yoloRunning(yolo!, statuses, redact, Date.now(), several, place);
+  } else if (activeRun?.status) {
+    running = siteRunning(adapters.find((a) => a.id === activeRun!.status!.siteId)?.name ?? "A site", told(activeRun.status), redact);
+  } else if (scheduled) {
+    // Between its YOLO runs, or waiting to run its failed sites again: what it did so far.
+    const { run } = scheduled;
+    const sum = (key: "done" | "needsYou" | "failed" | "skipped") => run.passes.reduce((n, p) => n + (p[key] ?? 0), 0);
+    const ended = sum("done") + sum("needsYou") + sum("failed") + sum("skipped");
+    running = {
+      kind: "yolo",
+      title: "Scheduled run",
+      startedAt: run.dueAt,
+      total: ended,
+      ended,
+      done: sum("done"),
+      needs: sum("needsYou"),
+      failed: sum("failed"),
+      now: [],
+      stopping: !!run.stopping,
+      ...(run.retryAt ? { waiting: { until: run.retryAt, reason: `It runs its ${sum("failed")} failed ${sum("failed") === 1 ? "site" : "sites"} once more then.` } } : {}),
+    };
+  } else if (health) {
+    const checked = health.check.sites.filter((s) => s.state === "checked").length;
+    running = { kind: "health", title: "Health check", total: health.check.sites.length, ended: checked, done: checked, needs: 0, failed: 0, now: [], stopping: health.check.stopping };
+  }
+  const sections = SITE_SECTIONS.filter((section) => yoloSites(section).length);
+  const schedule = scheduleView().schedule;
+  const sites = adapters.map((a) => ({ id: a.id, name: a.name, kind: a.kind ?? "prequal" }));
+  return {
+    blocked: phoneBlocked(),
+    profiles,
+    profile: active,
+    choices: [...(sections.length > 1 ? [EVERYTHING as YoloScope] : []), ...sections].map((scope) => ({ scope, title: scopeTitle(scope) })),
+    maxParallel: MAX_PARALLEL,
+    running,
+    schedule: schedule ? { what: scheduleWhat(schedule, profiles), next: scheduleView().next } : null,
+    lastRun: lastRunOf(lastEndedYolo(), several),
+    results: stored ? resultsOf(ledger.records(testEmail ?? stored.email), sites) : [],
+    questions: stored ? questionsOf(profileView(stored).siteQuestions, adapters) : [],
+  };
+}
+
+/** A YOLO run's plan for the phone, for profile `profileId` (the one in use, or another's, read without switching to it). */
+async function phonePlan(profileId: string, scope: YoloScope): Promise<YoloPlanView> {
+  const { active, profiles } = profilesView();
+  const entry = profiles.find((p) => p.id === profileId);
+  if (!entry) throw new Error("That profile isn't on this computer any more.");
+  const plan = profileId === active ? await planYolo(scope) : await withProfile(entry.name, () => planYolo(scope));
+  return {
+    scope,
+    profileId,
+    count: plan.count,
+    done: plan.done,
+    test: plan.test,
+    ...(plan.sections ? { sections: plan.sections.map((s) => ({ title: scopeTitle(s.section), count: s.count, done: s.done })) } : {}),
+    ...(plan.trialOnly ? { trialOnly: true } : {}),
+    ...(plan.waiting ? { waiting: plan.waiting } : {}),
+  };
+}
+
+/**
+ * A YOLO run started from the phone: the profile `profileId` made the one in use first, as a
+ * scheduled run changes profiles (not while anything runs, the editor is open or Gmail signs in),
+ * then started as the sidebar's YOLO starts one (startYoloRun): every rule a start here meets.
+ */
+async function phoneStart(start: { profileId: string; scope: YoloScope; count: number; parallel: number }): Promise<void> {
+  if (start.profileId !== profileId()) {
+    const why = scheduleBusy(true);
+    if (why) throw new Error(`Not now: ${why}.`);
+    canChangeProfile();
+    switchProfile(start.profileId);
+    profileChanged();
+    toSidebar("profiles:switched", profilesView());
+  }
+  // Sites at once as the sidebar takes it: up to this computer's most (MAX_PARALLEL, from its memory and processor), and no more than the sites.
+  await startYoloRun(checkYoloStart({ scope: start.scope, count: start.count, includeDone: false, parallel: Math.max(1, Math.min(start.parallel, MAX_PARALLEL, start.count)) }));
+}
+
+/** The scheduled run started now, from the phone, as it starts at its time. */
+async function phoneScheduleNow(): Promise<void> {
+  const account = profilesAccount();
+  const schedule = account ? scheduleRecord(account).schedule : null;
+  if (!account || !schedule) throw new Error("There's no scheduled run on your computer. Set one up in its Scheduled card.");
+  if (scheduled) throw new Error("The scheduled run is going on already.");
+  canRun();
+  const why = scheduleBusy(false);
+  if (why) throw new Error(`Not now: ${why}.`);
+  void startScheduled(account, schedule, new Date().toISOString());
+}
+
+/** Stops what runs, from the phone: the scheduled run, a YOLO run (after the sites running), a site run alone, or the health check. */
+function phoneStop(): void {
+  if (scheduled) return stopScheduled();
+  if (yoloGoing()) return stopYolo();
+  if (activeRun) {
+    activeRun.controller.abort(new Error("Cancelled"));
+    if (!site.webContents.isDestroyed()) site.webContents.stop();
+    return;
+  }
+  if (health) return stopHealth();
+  throw new Error("Nothing is running on your computer.");
+}
+
+/** A site question of the profile in use answered from the phone, for the site's next run: one the profile lists, unanswered or not. */
+async function phoneQuestion(siteId: string, question: string, answer: string): Promise<void> {
+  const stored = await loadProfile();
+  const entry = stored?.siteQuestions.find((q) => q.site === siteId && q.question === question);
+  if (!entry) throw new Error("That question isn't listed for your profile any more.");
+  if (entry.control === "choice" && !entry.options.includes(answer)) throw new Error("That isn't one of the site's options.");
+  const saved = await answerSiteQuestion(siteId, question, answer, entry.control);
+  if (!saved) throw new Error("The answer couldn't be saved.");
+  showProfile(saved);
+}
+
+/** Remote control, from this launch on: the app's own (not a command-line run, a spool runner or a snapshot), following the gate's account. */
+function startPhones(): void {
+  remote = new RemoteControl({
+    phone: () => (backendApi?.api ? backendApi.phone : null),
+    store: phoneStore,
+    host: {
+      account: () => (appOpen() && backendApi?.auth.signedIn() ? openFor : null),
+      phoneUrl,
+      computer: async () => ({ label: await computerName(process.platform), platform: process.platform }),
+      snapshot: phoneSnapshot,
+      plan: phonePlan,
+      start: phoneStart,
+      scheduleNow: phoneScheduleNow,
+      stop: phoneStop,
+      question: phoneQuestion,
+      show: (view) => toSidebar("phone:status", view),
+      log: (line) => console.log(line),
+    },
+  });
+  remote.follow();
+}
+
+/**
+ * Wraps a run's emailed-code reader (gmailReader's) so a watching phone can type the code: while
+ * the run waits on it (up to EMAIL_WAIT_MS, as for Gmail), the phones are shown it, and whichever
+ * comes first, Gmail's code or the phone's, is typed. Where Gmail isn't connected, the run waits on
+ * the phone alone. With no phone watching, the reader is as it was.
+ */
+function phoneReader(reader: EmailReader | undefined, adapter: Adapter): EmailReader | undefined {
+  if (reader?.kind !== "code") return reader;
+  const read = reader.read.bind(reader);
+  reader.read = async (stop) => {
+    if (!remote?.phoneWatching()) return read(stop);
+    const ours = new AbortController();
+    const prompt = remote.prompt({ site: adapter.name, kind: "code", reason: `${adapter.name} emailed you a code. Type it here, and it goes in the site's code box.`, until: Date.now() + EMAIL_WAIT_MS, canSkip: false });
+    const gmail = read(stop ? AbortSignal.any([stop, ours.signal]) : ours.signal);
+    try {
+      const timeout = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), EMAIL_WAIT_MS));
+      const stopped = new Promise<"stopped">((resolve) => stop?.addEventListener("abort", () => resolve("stopped"), { once: true }));
+      const phone = prompt.answer.then((answer) => (answer && "code" in answer ? answer.code : null));
+      // Gmail's word first, unless it can't give a code: then the phone's, until the wait is over.
+      const first = await Promise.race([gmail.then((got) => ({ gmail: got })), phone.then((code) => ({ code })), stopped, timeout]);
+      if (typeof first === "object" && "code" in first && first.code) return { found: first.code, from: "phone" };
+      if (typeof first === "object" && "gmail" in first && ("found" in first.gmail || first.gmail.missing === "")) return first.gmail;
+      if (first === "stopped") return { missing: "" };
+      if (first === "timeout") return gmail;
+      const after = await Promise.race([phone.then((code) => ({ code })), stopped, timeout]);
+      if (typeof after === "object" && after.code) return { found: after.code, from: "phone" };
+      return after === "stopped" ? { missing: "" } : (first as { gmail: Awaited<typeof gmail> }).gmail;
+    } finally {
+      prompt.end();
+      ours.abort();
+    }
+  };
+  return reader;
+}
+
+/** The phone's prompt of a run waiting on the user at a hand-off: what for, and what the phone can answer with. */
+async function handOffPrompt(adapter: Adapter, reason: string, redacted: string): Promise<PromptHandle | null> {
+  if (!remote?.phoneWatching()) return null;
+  const need = needOf(reason);
+  // The run's words, but the clause to click the sidebar's Continue: the phone has its own buttons.
+  const said = beforeContinue(redacted);
+  if (need === "code") return remote.prompt({ site: adapter.name, kind: "code", reason: `${adapter.name} is waiting for the code it emailed you. Type it here, and it goes in the site's code box.`, canSkip: true });
+  if (need === "question") {
+    const questions = (await loadProfile())?.siteQuestions.filter((q) => q.site === adapter.id && !q.answer && (q.control === "text" || q.options.length)) ?? [];
+    if (questions.length) return remote.prompt({ site: adapter.name, kind: "question", reason: said, questions: questions.map(({ question, control, options }) => ({ question, control, options })), canSkip: true });
+  }
+  return remote.prompt({ site: adapter.name, kind: "step", reason: `${said} That needs you at the computer: do it in the site panel there, or skip this site from here.`, canSkip: true });
+}
+
+/** A YOLO run's end, told to each phone that asked: the run's summary (not a pass over Needs you's, nor each of a scheduled run's YOLO runs, whose own end is told). */
+function notifyFinished(run: YoloRun): void {
+  if (!remote || run.attended || run.test || scheduled) return;
+  const { active, profiles } = profilesView();
+  const { title, body } = finishedSummary(run, profiles.length > 1 ? profiles.find((p) => p.id === active)?.name : undefined);
+  void remote.notify(title, body);
 }
 
 // Health checks: every site once in test mode, a few at a time (healthRunner.ts)
@@ -2644,6 +2936,8 @@ async function deletedAccountProfiles(owner: string, remove: boolean): Promise<s
   syncGate();
   // Its backup was deleted with it: the key and sync this computer kept of it go, whatever becomes of the profiles.
   backup().forgetAccount(owner);
+  // So were its phones' pairs: their keys go too.
+  remote?.forget(owner);
   try {
     if (!remove) {
       forgetAccountProfiles(owner, false);
@@ -2959,6 +3253,30 @@ function registerIpc(): void {
     const runs = savedYoloRuns();
     if (yolo && !yolo.attended) runs[yolo.kind] = yolo;
     return [...Object.values(runs), ...(yolo?.attended ? [yolo] : [])];
+  });
+  ipcMain.handle("phone:get", (event): PhoneView => {
+    fromApp(event);
+    return remote?.view() ?? { state: "unavailable", remote: false, pairs: [], max: 0, pairing: null, connected: false, problem: null };
+  });
+  ipcMain.handle("phone:pair", async (event): Promise<PhoneView> => {
+    fromApp(event);
+    if (!remote) throw new Error("This copy of OneProfile can't pair a phone.");
+    return remote.pair();
+  });
+  ipcMain.handle("phone:cancel", async (event): Promise<PhoneView> => {
+    fromApp(event);
+    if (!remote) throw new Error("This copy of OneProfile can't pair a phone.");
+    return remote.cancelPairing();
+  });
+  ipcMain.handle("phone:unpair", async (event, pairId: unknown): Promise<PhoneView> => {
+    fromApp(event);
+    if (!remote || typeof pairId !== "string" || !/^[A-Za-z0-9_-]{22}$/.test(pairId)) throw new Error("Bad phone request");
+    return remote.unpair(pairId);
+  });
+  ipcMain.handle("phone:remote", (event, on: unknown): PhoneView => {
+    fromApp(event);
+    if (!remote || typeof on !== "boolean") throw new Error("Bad phone request");
+    return remote.setRemote(on);
   });
   ipcMain.handle("ledger:get", async (event) => {
     fromApp(event);
@@ -5023,6 +5341,8 @@ function followGate(view: GateView): void {
   }
   // Its page loads again, so nothing of the account stays in the window's memory either.
   if (was && owner !== was && sidebar && !sidebar.isDestroyed()) sidebar.webContents.reload();
+  // The paired phones follow the account: listened for while it is open here.
+  remote?.follow();
 }
 
 /**
@@ -5079,6 +5399,8 @@ let deviceSeen: DevicesView["state"] | null = null;
  * the account changes: once it is an active device.
  */
 function devicesChanged(view: DevicesView): void {
+  // The paired phones too: the backend lists a computer's only once it is one of the account's.
+  if (view.state === "active") remote?.refresh();
   // The backup waits for this computer to be one of the account's.
   if (view.state === "active" && view.state !== deviceSeen && backupSync?.current().state !== "on") void backupSync?.refresh();
   if (!catalogBuild || view.state === deviceSeen) return;
@@ -5404,6 +5726,7 @@ app.whenReady().then(async () => {
   startUpdates();
   startNotices();
   startSchedules();
+  startPhones();
   // From here on an error nothing caught is logged and shown, and the app goes on: a dialog
   // would sit over a run in progress, and quitting would cut it short.
   process.on("uncaughtException", (err) => caughtLate("uncaught exception", err));

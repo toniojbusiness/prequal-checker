@@ -9,7 +9,7 @@ This Privacy Policy explains what information OneProfile ("OneProfile", "we", "u
 
 ## In short
 
-- **Your profile never reaches us in a form we can read.** Your name, date of birth, Social Security number, address, income, driver's license, the passwords saved for sites, your Gmail connection and your results stay on your computer, encrypted. Our servers never receive them, unless you turn on backup: then your profiles are encrypted on your computer with a passphrase only you know before they are sent, so we can't read them.
+- **Your profile never reaches us in a form we can read.** Your name, date of birth, Social Security number, address, income, driver's license, the passwords saved for sites, your Gmail connection and your results stay on your computer, encrypted. Our servers never receive them, unless you turn on backup: then your profiles are encrypted on your computer with a passphrase only you know before they are sent, so we can't read them. A phone you pair is shown your runs and how they went, encrypted end to end, and never your profiles' details.
 - **Our servers hold your account, not your identity:** your email address, your plan and trial, your computers, and records that keep plans to their limits, charge OneProfile Run's runs, and keep accounts secure.
 - **Gmail is read on your computer only,** with read-only access, to finish your sign-ups and, if you turn on Inbox cleanup, to unsubscribe you from those sites' marketing email. Nothing from your email reaches us.
 - **Stripe handles payments.** We never see your card number.
@@ -28,6 +28,8 @@ The app keeps the following on your computer only, encrypted with your operating
 We have no route, service or copy that receives any of it in a form we can read, so we can't see, recover or disclose it. Deleting a profile in the app deletes it, and uninstalling the app and deleting its data folder removes the rest.
 
 **Backup, if you turn it on.** Backup is optional and off until you turn it on in the app. It keeps a copy of your profiles (their details, passwords, saved site passwords, Site questions answers and site outcomes; never your Gmail connection, YOLO history or logs) on our servers, to protect them if your computer is lost and to keep them in sync on your account's computers. The app encrypts the copy on your computer before sending it, with a key made from a backup passphrase you choose (scrypt, then AES-256-GCM). We never receive the passphrase or the key, so we can't read your backup, and **if you forget the passphrase, neither you nor we can restore it**. Each computer you restore it on keeps the key it made, encrypted with that computer's own key, so it can keep the backup in sync without asking for the passphrase again. You can delete your backup in the app at any time (section 11).
+
+**The phone app, if you pair a phone.** Pairing is optional. The phone app, opened in your phone's browser or from its home screen, signs in to your account and pairs with one of your computers by a code that computer shows. It shows what the computer runs, the sites' names and how their runs went, what a run waits on and the questions sites asked, and lets you start and stop runs and type a code a site emailed you; your profiles' details never go to the phone. The phone keeps its sign-in and the pairing's keys in the browser's storage, encrypted with a key the browser keeps and can't hand out. What your computer and your phone say to each other is encrypted end to end with keys they agree when you pair, which we never receive: our servers pass it between them without keeping it, and can't read it. If you turn on the phone's notifications, your computer sends "YOLO run finished" and its summary to your phone's notification service (Apple's, Google's, Mozilla's or Microsoft's, as your phone's browser uses), encrypted so that service can't read it; it doesn't pass through our servers.
 
 ## 2. Gmail
 
@@ -76,6 +78,7 @@ To run your account and keep each plan to its limits, our servers (on Amazon Web
 | Terms acceptance | The version of the Terms and this policy you accepted, the time, the installation, and a one-way hash of the network you were on (your IP address's network block, not the address) | As our record that you agreed |
 | Security signals | When your account starts a session or adds a computer: the installation, a one-way hash of your network block, and your country | To detect a shared or misused account |
 | Your backup | If you turn on backup: your profiles as the app encrypted them on your computer with your backup passphrase, which we never receive, so we can't read them; each version's size and when it was made | To keep your profiles backed up and in sync on your account's computers, and to restore them on a new one |
+| Paired phones | If you pair a phone: for each, the kind of phone it said it is (such as "iPhone") and its platform, Amazon Cognito's id of its sign-in device, the computer it is paired with and when; a pairing offer while the computer shows its code (10 minutes); while the phone app or the desktop app is open, its connection to our relay and since when; one-time tickets to connect with, as one-way hashes, for a minute; and how many pairing and relay requests were made in each hour or minute. Never what your computer and phone say to each other, which is encrypted end to end and passed on without being kept | To let your phone see and start your computer's runs, to keep it to the phone and computer you paired, and to keep requests to a reasonable number |
 | Codes we email you | A one-way hash of each code we send to confirm a new computer or to move your session to another computer (made with a secret key of ours, so the code can't be worked out from it), the attempts made, and when codes were sent | To confirm the computer is yours, and to limit how many codes are sent |
 | Request logs | For each request the app makes to our servers: the time, what was asked, the result, your IP address, the app's user agent, and your account id. Never your password, tokens or what the request carried | To operate, secure and fix the Service |
 
@@ -124,6 +127,7 @@ Our servers are in the United States (Amazon Web Services' US East region). The 
 | Security signals | 30 days |
 | Emailed code hashes | 10 minutes (deleted soon after); when codes were sent, a day |
 | Request logs | About 90 days |
+| Paired phones | Until you unpair the phone (from the phone or the computer) or delete your account; pairing offers, connections, tickets and request counts a few hours at most (deleted within 2 days) |
 | Your backup (if you turn it on) | Until you delete it in the app or delete your account. Each earlier version is kept 30 days after a newer one replaces it, and the 10 most recent earlier versions are kept until newer ones replace them; all are deleted when you delete your backup or your account |
 | Backups | Deleted data can stay in our database's backups for up to 35 days more |
 
@@ -141,7 +145,8 @@ Whatever state you live in, you can:
 - **delete** your account and the information we hold, in the app: **Your data**, **Delete account**, with your password. It cancels your subscription first (at once, with no refund for the rest of its billing period), refunds a OneProfile Run run that was charged but never started, deletes your backup and your Stripe customer record and card, and can delete your profiles on that computer too. Stripe keeps its records of your payments, and section 9 says what else we keep and why;
 - **delete what's on your computer** by deleting profiles in the app (with their Inbox cleanup records), disconnecting Gmail, or uninstalling the app and deleting its data folder;
 - **delete your backup** in the app (**Backup… > Delete backup**): it is deleted from our servers at once, with every earlier version;
-- **remove a computer** from your account in the app.
+- **remove a computer** from your account in the app;
+- **unpair a phone** from the phone app or the computer's Phone card: what we hold about the pairing is deleted at once.
 
 We answer requests made to us within 45 days. To protect your account, we confirm a request comes from you, usually by email from your account's address; the app's Download and Delete account need you signed in, and deleting needs your password typed again. We won't treat you differently for using any of these rights.
 

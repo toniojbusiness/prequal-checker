@@ -3,6 +3,7 @@ import { DeleteObjectCommand, GetObjectCommand, S3Client } from "@aws-sdk/client
 import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { accountKey, referralCodeKey, trialComputerKey, userKey } from "./accounts.ts";
 import type { Caller } from "./caller.ts";
+import { connectionPointerKey, phoneKey, phoneUseKey, ticketKey } from "./phones.ts";
 import { objectKey, REPORTS } from "./reports.ts";
 import { OWED_REFERRALS } from "./rewards.ts";
 import { OPEN_RUNS, runsKey } from "./runs.ts";
@@ -53,7 +54,8 @@ export function signedInRecently(caller: Pick<Caller, "authTime">, now: Date): b
 
 export interface AccountData {
   /**
-   * Every item the table holds about the account `userId`: its two partitions (USER#, RUNS#), its
+   * Every item the table holds about the account `userId`: its three partitions (USER#, RUNS#, and
+   * PHONE#, its paired phones', with the pointers of its connections to the relay), its
    * site requests, the referral owed and the runs open of it, the records of changes to its access
    * (AUDIT), its problem reports' index items and its day's count of them, its referral code's item
    * and its computers' trial claims, of `pointers`.
@@ -139,9 +141,16 @@ export function tableAccountData(
         names: { "#user": "userId", ...(from.length ? { "#installation": "installationId" } : {}) },
         values: { ":user": userId, ...Object.fromEntries(from.map((id, i) => [`:i${i}`, id])) },
       };
+      const [phone, use] = await Promise.all([partition(phoneKey(userId)), partition(phoneUseKey(userId))]);
+      const connections = phone.filter((item) => item.SK.startsWith("CONN#")).map((item) => item.SK.slice("CONN#".length));
+      const tickets = use.filter((item) => item.SK.startsWith("TICKET#")).map((item) => item.SK.slice("TICKET#".length));
       const found = await Promise.all([
         partition(userKey(userId)),
         partition(runsKey(userId)),
+        Promise.resolve(phone),
+        ...connections.map((connectionId) => named(connectionPointerKey(connectionId), userId)),
+        Promise.resolve(use),
+        ...tickets.map((hash) => named(ticketKey(hash), userId)),
         partition("SITEREQUESTS", naming("userId", userId)),
         partition(OWED_REFERRALS, naming("userId", userId)),
         partition(OPEN_RUNS, naming("userId", userId)),

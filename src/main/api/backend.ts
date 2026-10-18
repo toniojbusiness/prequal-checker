@@ -12,6 +12,7 @@ import { type BackendConfig, builtBackend } from "./config";
 import type { Me } from "./contract";
 import { DeviceService } from "./deviceService";
 import { machineKeyReader } from "./machineKey";
+import { PhoneService } from "./phoneService";
 import { ProfileService } from "./profileService";
 import { ReportService } from "./reportService";
 import { PromotionService } from "./promotionService";
@@ -95,6 +96,8 @@ export class Backend {
   readonly upgrade: UpgradeService;
   /** The account's backup of its profiles, sealed on this computer (backupSync.ts decides when). */
   readonly backup: BackupService;
+  /** This computer's paired phones and the relay to them (src/main/phone/remote.ts decides what it says). */
+  readonly phone: PhoneService;
   /** Whether the backend still serves this version of the app. */
   readonly updates: UpdateGate;
 
@@ -176,6 +179,7 @@ export class Backend {
     this.runs = new RunService(options.userData, this.api, { signedIn: () => this.auth.signedIn(), plan: () => this.subscription.last().plan, billed: () => void this.subscription.refresh() });
     this.status = new StatusService(this.config, this.api, (minimum) => this.updates.told(minimum));
     this.backup = new BackupService(this.api, options.fetch);
+    this.phone = new PhoneService(this.api);
     this.upgrade = new UpgradeService({
       api: this.api,
       signedIn: () => this.auth.signedIn(),

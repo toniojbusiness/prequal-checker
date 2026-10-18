@@ -128,6 +128,7 @@ A first deploy takes a few minutes. Its outputs:
 | --- | --- |
 | `ApiUrl` | The API's base URL |
 | `UserPoolId`, `UserPoolClientId`, `Region` | What the app signs in with (Phase 3): public, not secrets |
+| `PhoneClientId`, `RelayUrl` | The phone app's Cognito app client and the phone relay's WebSocket address (aws-architecture.md, "The phone companion, as built"): `npm run phone-app` builds the app with them, and they aren't in `config/backend.json` (the desktop app asks the backend for the relay's address with each ticket) |
 | `TableName` | The DynamoDB table |
 | `PaymentWebhookSecretArn` | The secret Stripe's webhook signing secret goes in (section 9) |
 | `StripeSecretKeyName` | Where in Secrets Manager the owner puts the environment's Stripe key (section 9) |
@@ -230,6 +231,7 @@ anew.
 | root | `npm run catalog` | Builds the site catalog, signs it with `PQ_ENV`'s key and publishes it, unless it is the one published (section 16) |
 | root | `npm run legal` | Renders the terms of service and privacy policy and publishes them for `PQ_ENV` (section 13) |
 | root | `npm run billing-pages` | Renders the pages Stripe's Checkout and portal come back to and publishes them for `PQ_ENV` (section 9) |
+| root | `npm run phone-app` | Builds the phone app for `PQ_ENV` from its stack's outputs and publishes it to the downloads distribution's `/phone/` (`-- --dry-run` builds it into `release/phone/` with placeholder endpoints and uploads nothing) |
 | root | `npm run notice -- <env> ...` | Shows, publishes or clears the notice across the top of the app (section 13, "The notice") |
 
 A synth needs no AWS credentials: `npm run synth` with no profile synthesizes dev as an
@@ -826,7 +828,8 @@ Each deploy workflow calls `deploy.yml`, which, in the GitHub environment of the
 5. Runs it and waits for the stack (`changeSet.ts execute`), then checks the environment's entry in
    `config/backend.json` against the stack's outputs: a changed one is a warning, with the diff to
    commit in the run's summary.
-6. Publishes the terms and privacy pages (section 13) and the billing pages (section 9).
+6. Publishes the terms and privacy pages (section 13), the billing pages (section 9) and the phone
+   app (`npm run phone-app`, at `<DownloadsUrl>/phone/`).
 7. Takes the catalog publisher role, `prequal-checker-<env>-catalog-publisher`, and publishes the
    site catalog (section 16), unless it is the one published.
 
@@ -847,8 +850,8 @@ nothing else: it may not assume the CDK bootstrap's deploy role, which could dep
 the account, so the CDK CLI says "could not be used to assume ... Proceeding anyway" and goes on
 with the deployer's own credentials: it makes and runs its stack's change sets, hands
 CloudFormation the bootstrap's execution role, uploads to the bootstrap's bucket, reads the catalog
-key's public key, and uploads to the downloads bucket's `legal/` and `billing/`, and nothing else
-of it. It can't sign a catalog; the publisher can do nothing else. The releaser (the release
+key's public key, and uploads to the downloads bucket's `legal/`, `billing/` and `phone/`, and
+nothing else of it. It can't sign a catalog; the publisher can do nothing else. The releaser (the release
 workflow's) may read its stack's outputs, list the downloads bucket (so a feed not published yet,
 at an environment's first release, answers 404 rather than 403), read and write its `releases/`,
 and sign the Mac's update with the catalog key (section 12), and nothing else: the release job
@@ -1785,6 +1788,26 @@ Business price (archived) and their mailboxes:
   seconds, never not allowed, and the balance −$442.55. Its first monthly renewal a month on was
   paid from the balance ($0 charged, $243.55 left). No other invoice: the first month's renewal date
   passed with nothing charged. The account, its items and its Stripe customer were deleted after.
+
+- **The phone companion** (dev, 2026-10-18, deployed from the branch under the dev lock three
+  times, master's Deploy dev redeploying master over it between; each diff adding the relay, its
+  stage, the phone functions and roles, the phone app's client and the `PhoneJwt` authorizer, and
+  changing only the HTTP API's CORS, the data-rights functions and the deployer's policy): `PQ_ENV=dev
+  npm run phone-app` published the phone app to `https://ds8hgu56nq2pu.cloudfront.net/phone/`. The
+  first deploy failed on the relay stage's access log ("CloudWatch Logs role ARN must be set in
+  account settings": a WebSocket stage's log needs the account's API Gateway role, which no stack
+  sets), so the stage has none. A phone-sized Chrome (412 by 915, Android's user agent, touch) and
+  the desktop app on a scratch home, with a local stand-in of a sign-up site that emails a code,
+  through four throwaway accounts: paired by the QR code's link (BarcodeDetector read the QR code
+  back as that address) and by the code typed; Everything and Quotes YOLO runs and a scheduled
+  run started from the phone, watched, and stopped; an emailed code typed on the phone, in a YOLO
+  run's wait and in a site run's hand-off (the stand-in got it); a site at a CAPTCHA skipped from
+  the phone; a site question answered and saved to the profile; "YOLO run finished" pushed through
+  FCM to the phone's service worker; remote control off; unpaired from the phone and from the
+  computer, each told the other at once and left only rate counters. Deleting the account in the
+  app told the phone at once ("This OneProfile account was deleted.") and left nothing of it
+  (`accountDelete` logged `relayEnded: 2`). Each account was deleted in the app after; the third's
+  phone items by hand, as master's code, which dev ran by then, doesn't know them.
 
 The bootstrap is done for 976033325938 in us-east-1. (A
 first trial of dev in another of the captain's accounts was deleted with its bootstrap stack; nothing

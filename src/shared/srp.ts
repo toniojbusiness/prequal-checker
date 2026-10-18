@@ -1,4 +1,5 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { concat, fromBase64, fromHex as bytesOf, randomBytes, toBase64, toHex, utf8 } from "./bytes";
+import { hmacSha256, sha256 } from "./sha256";
 
 /**
  * SRP-6a as Cognito's user pools do it (docs/aws-architecture.md, "Signing in"): the password is
@@ -6,7 +7,8 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
  * same protocol signs a remembered device in with its own random secret. This follows AWS's own
  * client (amazon-cognito-identity-js's AuthenticationHelper), and test/srp.test.ts holds vectors
  * from it: the 3072-bit group of RFC 3526, g = 2, SHA-256, numbers hashed in their signed
- * (two's-complement) hex form, and HKDF's "Caldera Derived Key" for the 16-byte key.
+ * (two's-complement) hex form, and HKDF's "Caldera Derived Key" for the 16-byte key. The desktop
+ * app's main process and the phone app (src/phone/) sign in with it alike: it uses no Node module.
  */
 
 /** RFC 3526's 3072-bit MODP group's prime. */
@@ -23,9 +25,9 @@ export function padHex(n: bigint): string {
   return /^[89a-f]/.test(hex) ? `00${hex}` : hex;
 }
 
-const sha256 = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
+const sha256Hex = (data: string | Uint8Array): string => toHex(sha256(typeof data === "string" ? utf8(data) : data));
 /** SHA-256 of the bytes hex `hex` holds, as hex. */
-export const hexHash = (hex: string): string => sha256(Buffer.from(hex, "hex"));
+export const hexHash = (hex: string): string => sha256Hex(bytesOf(hex));
 export const fromHex = (hex: string): bigint => BigInt(`0x${hex}`);
 
 /** x mod N, never negative. */
@@ -47,7 +49,7 @@ export const k = fromHex(hexHash(`${padHex(N)}${padHex(g)}`));
 
 /** x = H(salt | H(<pool> <user>:<password>)): the password, as the verifier was made from it. */
 export function passwordHash(pool: string, user: string, password: string, saltHex: string): bigint {
-  return fromHex(hexHash(`${padHex(fromHex(saltHex))}${sha256(`${pool}${user}:${password}`)}`));
+  return fromHex(hexHash(`${padHex(fromHex(saltHex))}${sha256Hex(`${pool}${user}:${password}`)}`));
 }
 
 /** u = H(A | B), the scrambler both sides compute. */
@@ -56,15 +58,14 @@ export function scrambler(A: bigint, B: bigint): bigint {
 }
 
 /** The 16-byte key from the shared S: HKDF with u as its salt, its info "Caldera Derived Key", one block. */
-export function derivedKey(S: bigint, u: bigint): Buffer {
-  const prk = createHmac("sha256", Buffer.from(padHex(u), "hex")).update(Buffer.from(padHex(S), "hex")).digest();
-  return createHmac("sha256", prk).update(Buffer.concat([Buffer.from("Caldera Derived Key", "utf8"), Buffer.from([1])])).digest().subarray(0, 16);
+export function derivedKey(S: bigint, u: bigint): Uint8Array {
+  const prk = hmacSha256(bytesOf(padHex(u)), bytesOf(padHex(S)));
+  return hmacSha256(prk, concat(utf8("Caldera Derived Key"), new Uint8Array([1]))).subarray(0, 16);
 }
 
 /** PASSWORD_CLAIM_SIGNATURE: the key's HMAC of the pool, the user, Cognito's SECRET_BLOCK and the time sent with it. */
-export function claimSignature(key: Buffer, pool: string, user: string, secretBlock: string, timestamp: string): string {
-  const message = Buffer.concat([Buffer.from(pool, "utf8"), Buffer.from(user, "utf8"), Buffer.from(secretBlock, "base64"), Buffer.from(timestamp, "utf8")]);
-  return createHmac("sha256", key).update(message).digest("base64");
+export function claimSignature(key: Uint8Array, pool: string, user: string, secretBlock: string, timestamp: string): string {
+  return toBase64(hmacSha256(key, concat(utf8(pool), utf8(user), fromBase64(secretBlock), utf8(timestamp))));
 }
 
 /**
@@ -78,7 +79,7 @@ export class SrpSession {
   constructor(
     readonly pool: string,
     /** The secret a, 128 random bytes: given only by the tests. */
-    private readonly a: bigint = fromHex(randomBytes(128).toString("hex")),
+    private readonly a: bigint = fromHex(toHex(randomBytes(128))),
   ) {
     this.A = modPow(g, a);
     if (this.A === 0n) throw new Error("SRP's A came out 0");
@@ -94,7 +95,7 @@ export class SrpSession {
    * and the password of `user` (USER_ID_FOR_SRP, or a device's key). The password is used here
    * and kept nowhere.
    */
-  key(user: string, password: string, srpB: string, saltHex: string): Buffer {
+  key(user: string, password: string, srpB: string, saltHex: string): Uint8Array {
     const B = fromHex(srpB);
     if (mod(B) === 0n) throw new Error("Cognito's SRP_B is 0 mod N: refusing it");
     const u = scrambler(this.A, B);
@@ -104,7 +105,7 @@ export class SrpSession {
   }
 
   /** The claim's PASSWORD_CLAIM_SIGNATURE, for `user`, over Cognito's SECRET_BLOCK and the TIMESTAMP sent with it. */
-  signature(key: Buffer, user: string, secretBlock: string, timestamp: string): string {
+  signature(key: Uint8Array, user: string, secretBlock: string, timestamp: string): string {
     return claimSignature(key, this.pool, user, secretBlock, timestamp);
   }
 }
@@ -130,7 +131,7 @@ export interface DeviceSecret {
  * A new device's secret: a random password, and its verifier g^x for `groupKey` and `deviceKey`
  * (NewDeviceMetadata's DeviceGroupKey and DeviceKey). `password` and `saltHex` are given only by the tests.
  */
-export function deviceSecret(groupKey: string, deviceKey: string, password = randomBytes(40).toString("base64"), saltHex = padHex(fromHex(randomBytes(16).toString("hex")))): DeviceSecret {
+export function deviceSecret(groupKey: string, deviceKey: string, password = toBase64(randomBytes(40)), saltHex = padHex(fromHex(toHex(randomBytes(16))))): DeviceSecret {
   const verifier = padHex(modPow(g, passwordHash(groupKey, deviceKey, password, saltHex)));
-  return { password, verifierConfig: { Salt: Buffer.from(saltHex, "hex").toString("base64"), PasswordVerifier: Buffer.from(verifier, "hex").toString("base64") } };
+  return { password, verifierConfig: { Salt: toBase64(bytesOf(saltHex)), PasswordVerifier: toBase64(bytesOf(verifier)) } };
 }

@@ -1,3 +1,4 @@
+import type { WebSocketStage } from "aws-cdk-lib/aws-apigatewayv2";
 import { PolicyStatement } from "aws-cdk-lib/aws-iam";
 import { Construct } from "constructs";
 import type { Api } from "./api.ts";
@@ -10,12 +11,14 @@ import { BackendFunction, type FeatureProps } from "./feature.ts";
  * of the plan's devices for this sign-in; GET /devices; DELETE /devices/{installationId}, which
  * removes one within the plan's swaps and has Cognito forget it; and POST and DELETE
  * /sessions/lease, the account's one session at a time, which another of its computers may take
- * over. Each function is granted only the calls it makes: on the table and the user pool.
+ * over. Each function is granted only the calls it makes: on the table and the user pool, and a
+ * removal's on the phone relay's connections (`relay`, phones.ts), as it cuts the computer off from
+ * its phones.
  */
 export class Devices extends Construct {
-  constructor(scope: Construct, id: string, props: FeatureProps & { api: Api; data: Data; auth: Auth }) {
+  constructor(scope: Construct, id: string, props: FeatureProps & { api: Api; data: Data; auth: Auth; relay: WebSocketStage }) {
     super(scope, id);
-    const { api, data, auth } = props;
+    const { api, data, auth, relay } = props;
     const environment = { TABLE_NAME: data.table.tableName };
 
     // Reads the account's partition and its plan (seeding it the first time); registers a device
@@ -38,15 +41,17 @@ export class Devices extends Construct {
 
     // Reads the account's partition and its plan (seeding it the first time); removes a device (a
     // transaction of two updates), and its lease if it held the session (a delete); has the user
-    // pool forget its device.
+    // pool forget its device; and undoes its phones' pairs (deletes), telling them and closing its
+    // connections to the relay.
     const remove = new BackendFunction(this, "Remove", {
       ...props,
       handler: "devicesRemove",
       description: "DELETE /devices/{installationId}: removes a device, within the plan's swaps, and signs it out",
-      environment: { ...environment, USER_POOL_ID: auth.userPool.userPoolId },
+      environment: { ...environment, USER_POOL_ID: auth.userPool.userPoolId, RELAY_ENDPOINT: relay.callbackUrl },
     });
     data.grant(remove.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
     remove.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["cognito-idp:AdminForgetDevice"], resources: [auth.userPool.userPoolArn] }));
+    relay.grantManagementApiAccess(remove.role);
     api.route("DELETE", "/devices/{installationId}", remove.function);
 
     // Reads the account's partition; takes, renews or takes over the session (a conditional put).

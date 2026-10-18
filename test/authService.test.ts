@@ -12,7 +12,7 @@ import { after, afterEach, before, beforeEach, test } from "node:test";
 import { ApiClient } from "../src/main/api/apiClient";
 import { AccountDataService, DELETED_NOTICE } from "../src/main/api/accountDataService";
 import { AuthService, DELETED_ELSEWHERE_NOTICE, PASSWORD_RESET_NOTICE, REMOVED_NOTICE, RESET_NOTICE } from "../src/main/api/authService";
-import { Cognito } from "../src/main/api/cognito";
+import { Cognito } from "../src/shared/cognito";
 import type { BackendConfig } from "../src/main/api/config";
 import type { AuthView } from "../src/shared/types";
 import { FakeCognito, MFA_CODE, POOL_ID, RESET_CODE, TERMS_VERSION } from "./fakeCognito";

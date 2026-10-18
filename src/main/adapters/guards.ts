@@ -250,6 +250,15 @@ const CLICK_CONTINUE = /click Continue(?: in the sidebar| here)?(?: once it show
  * from the last ", then", "; " or ". " before it, gives way to running the site again.
  */
 export function parkedReason(reason: string): string {
+  return `${beforeContinue(reason)} Run it again to get back to this step.`.trim();
+}
+
+/**
+ * A hand-off's reason without its clause that says to click the sidebar's Continue (from the last
+ * ", then", "; " or ". " before it), ending in a full stop: for where there is no Continue to
+ * click, a YOLO run's parked site (parkedReason) or the paired phone (src/main/phone/remote.ts).
+ */
+export function beforeContinue(reason: string): string {
   const text = reason.trim();
   const match = CLICK_CONTINUE.exec(text);
   let kept = text;
@@ -259,7 +268,7 @@ export function parkedReason(reason: string): string {
     kept = cut > 0 ? before.slice(0, cut).trimEnd() : "";
   }
   if (kept && !/[.!?]$/.test(kept)) kept += ".";
-  return `${kept} Run it again to get back to this step.`.trim();
+  return kept;
 }
 
 /**

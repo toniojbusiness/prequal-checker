@@ -8,6 +8,7 @@ import { initGmail } from "./gmail";
 import { initInboxCleanup } from "./inboxCleanup";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
+import { initPhone } from "./phone";
 import { initSchedule, parallelNote } from "./schedule";
 import { initTesters } from "./testers";
 import { initBusiness } from "./business";
@@ -28,7 +29,7 @@ import { tally as joinTally } from "./text";
 import { initVirtualList } from "./virtualList";
 import { currentStep, FIRST_RUN_STEPS, type FirstRunState, type FirstRunStep, readFirstRun, stepsDone, testCandidates, testEnd, writeFirstRun } from "./firstRun";
 import { newSince, readSeen, writeSeen } from "./seenSites";
-import { leftText, rateText, sectionsOf, yoloProgress } from "./yoloProgress";
+import { leftText, rateText, sectionsOf, yoloProgress } from "../shared/yoloProgress";
 
 declare global {
   interface Window {
@@ -2820,6 +2821,7 @@ async function openApp(): Promise<void> {
     log: addLog,
     maxParallel: () => maxParallel,
   });
+  initPhone(api, h, $("phone-card"), { cleanError: cleanIpcError, log: addLog });
   renderSummary();
   // A run going on as the sidebar loads (it was reloaded): its banner and Stop show again.
   if (current) onStatus(current);
