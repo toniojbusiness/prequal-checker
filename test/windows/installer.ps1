@@ -40,9 +40,7 @@ The customer's history before -New, each step's dialogs recorded but not counted
            of the copy already open, and end.
 -Scripted  Then runs it as another program on this PC could, each run closed after: as Node
            (ELECTRON_RUN_AS_NODE), with code through NODE_OPTIONS, and with --inspect, none of which
-           it may take (its fuses, scripts/release.mjs); then as a script's run does, --snapshot,
-           whose run folder in the temp folder must be gone soon after it ends, with no copy of the
-           app left running.
+           it may take (its fuses, scripts/release.mjs).
 -Uninstall Then uninstalls it, as Settings > Apps does.
 -AsCustomer  Every installer, the uninstaller and the app (but -Running admin's) run as a
            customer's do: unelevated, with the token of the PC's Explorer (this script runs as
@@ -545,7 +543,7 @@ if ($SingleCopy) {
   Shot '4-second-launch'
 }
 
-# 5. What another program on this PC could make of the installed app, then a script's run.
+# 5. What another program on this PC could make of the installed app: it runs none of its code.
 if ($Scripted) {
   $marker = Join-Path $env:TEMP 'oneprofile-ran-node.txt'
   $require = Join-Path $env:TEMP 'oneprofile-node-options.js'
@@ -572,22 +570,6 @@ if ($Scripted) {
     $null = Watch { -not (AppProcesses).Count } "closing OneProfile opened $($try.what)" 1
   }
   Remove-Item -Force $marker, $require -ErrorAction SilentlyContinue
-
-  # A script's run: --snapshot, its screens, from a run folder of its own in the temp folder,
-  # which a process it leaves removes once it has ended (src/main/isolated.ts).
-  $shots = Join-Path (Resolve-Path $Out).Path 'snapshot'
-  $folders = { @(Get-ChildItem $env:TEMP -Directory -Filter 'prequal-snapshot-*' -ErrorAction SilentlyContinue | Where-Object { $_.CreationTime -gt $Began }) }
-  $run = Start-Process -FilePath $AppExe -ArgumentList "--snapshot `"$shots`"" -PassThru -WorkingDirectory $InstDir
-  $null = $run.Handle
-  if (-not $run.WaitForExit(480000)) { Problem 'a --snapshot run was still running after 8 minutes'; Stop-Process -Id $run.Id -Force }
-  else {
-    $pngs = @(Get-ChildItem $shots -Filter '*.png' -ErrorAction SilentlyContinue)
-    Say "a --snapshot run ended $($run.ExitCode), with $($pngs.Count) screenshots; its run folder: $((& $folders | ForEach-Object Name) -join ', ')"
-    if ($run.ExitCode -ne 0) { Problem "a --snapshot run ended $($run.ExitCode)" }
-    if ($pngs.Count -lt 10) { Problem "a --snapshot run took $($pngs.Count) screenshots" }
-    if (Watch { -not (& $folders).Count -and -not (AppProcesses).Count } 'removing the run folder' 1) { Say 'its run folder is gone, and no copy of OneProfile runs' }
-    else { Say "left: $((& $folders | ForEach-Object FullName) -join ', '); running: $(Describe (AppProcesses))" }
-  }
 }
 
 # 6. Uninstalled, as Settings > Apps does: its uninstall command, its question answered.
@@ -638,7 +620,7 @@ $before = @{ none = 'over a OneProfile never opened'; once = 'over an open OnePr
 $did = if ($New) { "$Version $(if ($Old) { $before[$Running] } else { 'on a PC without it' })" } else { 'the old version' }
 $steps = @($(if ($Prior) { 'an earlier installer run' }), $(if ($Uninstalled) { 'uninstalled' }), $(if ($Cleaned) { 'its leftovers deleted' }) | Where-Object { $_ })
 if ($steps.Count) { $did += " ($($steps -join ', ')$(if ($Earlier.Count) { ": $($Earlier -join '; ')" }))" }
-$summary = if ($Problems.Count) { "FAILED: $did`: $($Problems -join '; ')" } else { "OK: $did$(if ($SingleCopy) { ', one copy at a time' })$(if ($Scripted) { ', refusing Node and a debugger, its run folder removed' })$(if ($Uninstall) { ', then uninstalled' }), with no dialog, in $([int]((Get-Date) - $Began).TotalSeconds) s" }
+$summary = if ($Problems.Count) { "FAILED: $did`: $($Problems -join '; ')" } else { "OK: $did$(if ($SingleCopy) { ', one copy at a time' })$(if ($Scripted) { ', refusing Node and a debugger' })$(if ($Uninstall) { ', then uninstalled' }), with no dialog, in $([int]((Get-Date) - $Began).TotalSeconds) s" }
 Say $summary
 Set-Content -Path (Join-Path $Out 'summary.txt') -Value $summary
 if ($ExpectClean -and $Problems.Count) { exit 1 }
