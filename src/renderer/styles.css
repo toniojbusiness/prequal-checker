@@ -1666,6 +1666,72 @@ fieldset.field legend {
   font-weight: 550;
 }
 
+/*
+ * The Keychain screen (keychain.ts), the sign-in screen's look in a window of its own, a little
+ * wider for its steps, numbered as first run's.
+ */
+.keychain-card {
+  width: min(520px, 100%);
+  text-wrap: pretty;
+}
+
+.keychain-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+
+.keychain-steps {
+  display: grid;
+  gap: var(--space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.keychain-step {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  column-gap: var(--space-3);
+  line-height: 1.5;
+}
+
+.keychain-mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-full);
+  font-size: var(--text-sm);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.keychain-step strong {
+  font-weight: 600;
+}
+
+/* The folder to type after Command-Shift-G: whole on a line of its own, selectable at a click. */
+.keychain-folder {
+  display: block;
+  margin-top: var(--space-2);
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.keychain-status {
+  margin-top: calc(-1 * var(--space-2));
+  text-align: center;
+  font-size: var(--text-md);
+}
+
 /* The terms checkbox, its links opening the documents in the browser. */
 .agree {
   display: flex;

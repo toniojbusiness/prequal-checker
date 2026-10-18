@@ -1,36 +1,15 @@
 import { PASSWORD_POLICY, passwordProblem } from "../shared/password";
 import { type PlanAction, planStatus, termLines } from "../shared/plan";
 import type { AccountDocument, Api, AuthView, GateView, PlanView, UpgradeView } from "../shared/types";
+import { logo } from "./logo";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
 /** The signed-out screen's form: its own state, while no step of the main process's is under way. */
 type Form = "sign-in" | "sign-up" | "forgot";
 
-const SVG = "http://www.w3.org/2000/svg";
-
 /** What the trial or plan step says where GET /me answered nothing of the account. */
 const PLAN_UNKNOWN = "OneProfile's server didn't say what your account can do. Check your internet connection and try again.";
-
-/** OneProfile's mark: a profile's card, filled in. */
-function logo(): SVGSVGElement {
-  const svg = document.createElementNS(SVG, "svg");
-  svg.setAttribute("viewBox", "0 0 48 48");
-  svg.setAttribute("aria-hidden", "true");
-  svg.classList.add("gate-logo");
-  const parts: Array<[string, Record<string, string>]> = [
-    ["rect", { x: "0", y: "0", width: "48", height: "48", rx: "12", class: "gate-logo-tile" }],
-    ["circle", { cx: "18", cy: "20", r: "5", class: "gate-logo-mark" }],
-    ["path", { d: "M10 34c1.2-5 4.4-7.5 8-7.5s6.8 2.5 8 7.5", class: "gate-logo-line" }],
-    ["path", { d: "M29 18h10M29 24h10M29 30h6", class: "gate-logo-line" }],
-  ];
-  for (const [tag, attributes] of parts) {
-    const el = document.createElementNS(SVG, tag);
-    for (const [name, value] of Object.entries(attributes)) el.setAttribute(name, value);
-    svg.append(el);
-  }
-  return svg;
-}
 
 /**
  * The window until the app opens (GateView, src/main/api/accessGate.ts): OneProfile's name and

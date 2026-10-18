@@ -1321,27 +1321,30 @@ In place, except the release workflow:
   on start (after 10 seconds) and every 4 hours. On Windows, installed with the installer, it
   downloads the update in the background and shows "Restart to update", which waits while a run
   goes on; quitting installs it too. On a Mac (from 1.2.8) the same, by the app's own updater
-  (`src/main/macUpdates.ts`), as Squirrel.Mac, electron-updater's, won't install an unsigned app:
-  it downloads the zip, checks its SHA-512 against the feed and the release's signature against
-  the key the app is built with, unpacks it with `ditto` and checks the app in it (bundle id,
-  version, `codesign --verify`), and on the restart or quit a script left running after the app
-  moves the old copy aside, the new one in its place (the old one back if that fails) and opens
-  it. What the app downloads itself carries no quarantine flag, so Gatekeeper doesn't ask again.
-  Where the copy can't be replaced (run from the disk image, from where macOS moved it, or from a
-  folder the account can't change), where a download doesn't check out, and from the Windows zip,
-  it shows "A new version is available" with a link to the download, and on a Mac why.
-  Command-line, `--isolated` and spool runs, `--test-mode`, the checkout's `npm start`, and
-  `PQ_UPDATES=0` or `--no-updates` never check. A failed check is logged (`logs/updates.log` in
-  userData) and tried again at the next one.
-- **Unsigned builds** (the captain's decision). Windows SmartScreen warns about an unrecognized
-  app on download and first run, and macOS refuses an app from an unidentified developer until
-  it is allowed in System Settings > Privacy & Security (windows.md and deployment.md show both
-  steps). The Mac build is ad-hoc signed (no certificate or key: Apple Silicon runs nothing
-  unsigned at all). Updates are checked by the SHA-512 in the feed, which catches a damaged
-  download but not a replaced one, so the bucket's `releases/` is written by the releaser and the
-  account's administrators alone; a Mac's update is also checked against the release's signature
-  (the catalog key's), so whoever could change the bucket or CloudFront but not sign can't have a
-  Mac install anything. Windows' installer has no such signature yet.
+  (`src/main/macUpdates.ts`), as Squirrel.Mac, electron-updater's, won't install an app without an
+  Apple Developer ID: it downloads the zip, checks its SHA-512 against the feed and the release's
+  signature against the key the app is built with, unpacks it with `ditto` and checks the app in it
+  (bundle id, version, `codesign --verify`, OneProfile's own signing identity), and on the restart
+  or quit a script left running after the app moves the old copy aside, the new one in its place
+  (the old one back if that fails) and opens it. What the app downloads itself carries no
+  quarantine flag, so Gatekeeper doesn't ask again. Where the copy can't be replaced (run from the
+  disk image, from where macOS moved it, or from a folder the account can't change), where a
+  download doesn't check out, and from the Windows zip, it shows "A new version is available" with
+  a link to the download, and on a Mac why. Command-line, `--isolated` and spool runs,
+  `--test-mode`, the checkout's `npm start`, and `PQ_UPDATES=0` or `--no-updates` never check. A
+  failed check is logged (`logs/updates.log` in userData) and tried again at the next one.
+- **No Apple or Microsoft signature** (the captain's decision). Windows SmartScreen warns about
+  an unrecognized app on download and first run, and macOS refuses an app from an unidentified
+  developer until it is allowed in System Settings > Privacy & Security (windows.md and
+  deployment.md show both steps). The Mac build is signed with OneProfile's own self-signed
+  identity, which Gatekeeper doesn't know (deployment.md, "The Mac's signing identity"): its
+  updates must carry it, and the key to the saved data is read by OneProfile Keychain, a helper
+  whose cdhash every release keeps, so macOS asks once, not at each update. Updates are checked
+  by the SHA-512 in the feed, which catches a damaged download but not a replaced one, so the
+  bucket's `releases/` is written by the releaser and the account's administrators alone; a Mac's
+  update is also checked against the release's signature (the catalog key's), so whoever could
+  change the bucket or CloudFront but not sign can't have a Mac install anything. Windows'
+  installer has no such signature yet.
 - **From GitHub Actions** (`.github/workflows/release.yml`), run by hand from master with the
   environment's name typed: a Mac runner builds both platforms and publishes them with the
   environment's releaser role, which may read the stack's outputs, list the bucket, read and
