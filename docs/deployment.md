@@ -675,8 +675,10 @@ take drafts, for review.
    until they do, every route that does something answers `403 terms_required`. Each acceptance is
    recorded with its version and time.
 
-The terms promise notice before a new version takes effect (section 16 of the terms), and 30 days
-before a new price: email customers before step 3.
+The terms promise notice of a new version before it takes effect, by email or in the app (section
+16 of the terms). The app's own acceptance screen is that notice: OneProfile emails customers
+nothing but a forgotten password's code (section 10 above), so no email goes out before step 3. A new
+price is a promise of its own: section 6 of the terms says customers are emailed 30 days before it.
 
 A correction that changes no one's rights (a typo) can be published under the same version, and
 is out within 5 minutes.
